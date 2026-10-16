@@ -1,8 +1,11 @@
-//! OrchardPane Mac-on-Windows Input Bridge.
+//! `OrchardPane` Mac-on-Windows Input Bridge.
 
 pub mod keymap;
 
-use keymap::*;
+use keymap::{
+    map_special_dom_code, CONTROL_L, CONTROL_R, DOWN, F11, LEFT, MAC_COMMAND_L, MAC_COMMAND_R,
+    MAC_OPTION_L, MAC_OPTION_R, RIGHT, SHIFT_L, SPACE, TAB, UP,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +44,7 @@ impl Default for MacInputConfig {
     }
 }
 
+#[derive(Debug)]
 pub struct MacInputBridge {
     pub config: MacInputConfig,
     scroll_velocity_y: f32,

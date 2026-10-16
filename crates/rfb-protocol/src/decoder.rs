@@ -34,6 +34,16 @@ pub struct FrameDecoder {
     zrle_stream: Decompress,
 }
 
+impl std::fmt::Debug for FrameDecoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FrameDecoder")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("canvas_rgba_len", &self.canvas_rgba.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl FrameDecoder {
     pub fn new(width: u16, height: u16) -> Self {
         Self {
@@ -156,7 +166,7 @@ impl FrameDecoder {
             -232 => Ok(Some(DecodedUpdate::CursorMoved { x, y })),
             -239 => {
                 let pixel_len = (w as usize) * (h as usize) * 4;
-                let mask_row_bytes = (w as usize + 7) / 8;
+                let mask_row_bytes = (w as usize).div_ceil(8);
                 let mask_len = mask_row_bytes * (h as usize);
                 let mut pixels = vec![0u8; pixel_len];
                 let mut mask = vec![0u8; mask_len];
@@ -227,7 +237,7 @@ impl FrameDecoder {
 
 #[inline]
 pub fn bgra_to_rgba_in_place(buf: &mut [u8]) {
-    for px in buf.chunks_exact_mut(4) {
+    for px in buf.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
         px[3] = 255;
     }

@@ -1,21 +1,11 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { MacViewport } from "./components/MacViewport";
 import { ConnectModal, ConnectFormValues } from "./components/ConnectModal";
-
-export interface MacNode {
-  id: string;
-  name: string;
-  host: string;
-  port: number;
-  width: number;
-  height: number;
-  rttMs: number | null;
-  connected: boolean;
-}
+import type { DiscoveredPeer, ServerInit, PeerDevice } from "./types/ipc";
 
 export function App() {
-  const [macs, setMacs] = useState<MacNode[]>([
+  const [macs, setMacs] = useState<PeerDevice[]>([
     {
       id: "mac-mini-1",
       name: "Mac Mini #1 (Primary)",
@@ -40,7 +30,7 @@ export function App() {
   const [activeMacId, setActiveMacId] = useState<string>("mac-mini-1");
   const [terminalPassthrough, setTerminalPassthrough] = useState<boolean>(false);
   const [edgePortal, setEdgePortal] = useState<boolean>(false);
-  const [connectTarget, setConnectTarget] = useState<MacNode | null>(null);
+  const [connectTarget, setConnectTarget] = useState<PeerDevice | null>(null);
   const [scanning, setScanning] = useState<boolean>(false);
 
   useEffect(() => {
@@ -48,6 +38,7 @@ export function App() {
       if (e.ctrlKey && e.code === "Backquote") {
         e.preventDefault();
         setActiveMacId((prev) => {
+          if (macs.length === 0) return prev;
           const idx = macs.findIndex((m) => m.id === prev);
           const next = macs[(idx + 1) % macs.length];
           return next ? next.id : prev;
@@ -63,51 +54,62 @@ export function App() {
   const handleScanLan = async () => {
     setScanning(true);
     try {
-      const discovered = await invoke<any[]>("discover_macs");
+      const discovered = await invoke<DiscoveredPeer[]>("discover_macs");
       if (discovered.length > 0) {
-        const mapped: MacNode[] = discovered.map((d, idx) => ({
+        const mapped: PeerDevice[] = discovered.map((d, idx) => ({
           id: `mac-lan-${idx + 1}`,
-          name: d.instance_name || `Mac Mini (${d.ip})`,
+          name: d.instance_name || `Peer (${d.ip})`,
           host: d.ip,
           port: d.port || 5900,
           width: 1920,
           height: 1080,
           rttMs: d.rtt_ms ?? null,
           connected: false,
+          isAppleServer: d.is_apple_screen_sharing,
         }));
         setMacs(mapped);
-        setActiveMacId(mapped[0].id);
+        const first = mapped[0];
+        if (first) {
+          setActiveMacId(first.id);
+        }
       }
-    } catch {
+    } catch (err: unknown) {
+      console.error("Failed to discover LAN peers:", err);
     } finally {
       setScanning(false);
     }
   };
 
   const handleConnectSubmit = async (values: ConnectFormValues) => {
-    const targetId = connectTarget?.id ?? `mac-${Date.now()}`;
-    const info = await invoke<any>("connect_mac", {
-      macId: targetId,
-      host: values.host,
-      port: values.port,
-      username: values.username.trim() ? values.username.trim() : null,
-      password: values.password,
-    });
-    setMacs((prev) => {
-      const exists = prev.some((m) => m.id === targetId);
-      const updated: MacNode = {
-        id: targetId,
-        name: info.desktop_name || values.name,
+    const targetId = connectTarget?.id ?? `peer-${Date.now()}`;
+    try {
+      const info = await invoke<ServerInit>("connect_mac", {
+        macId: targetId,
         host: values.host,
         port: values.port,
-        width: info.width || 1920,
-        height: info.height || 1080,
-        rttMs: connectTarget?.rttMs ?? 0.5,
-        connected: true,
-      };
-      return exists ? prev.map((m) => (m.id === targetId ? updated : m)) : [...prev, updated];
-    });
-    setActiveMacId(targetId);
+        username: values.username.trim() ? values.username.trim() : null,
+        password: values.password,
+      });
+      setMacs((prev) => {
+        const exists = prev.some((m) => m.id === targetId);
+        const updated: PeerDevice = {
+          id: targetId,
+          name: info.desktop_name || values.name,
+          host: values.host,
+          port: values.port,
+          width: info.width || 1920,
+          height: info.height || 1080,
+          rttMs: connectTarget?.rttMs ?? 0.5,
+          connected: true,
+          isAppleServer: info.is_apple_server,
+        };
+        return exists ? prev.map((m) => (m.id === targetId ? updated : m)) : [...prev, updated];
+      });
+      setActiveMacId(targetId);
+    } catch (err: unknown) {
+      console.error("Failed to connect to peer:", err);
+      throw err;
+    }
   };
 
   const toggleTerminalMode = async () => {
@@ -115,11 +117,16 @@ export function App() {
     setTerminalPassthrough(next);
     try {
       await invoke("set_terminal_passthrough", { enabled: next });
-    } catch {}
+    } catch (err: unknown) {
+      console.warn("Failed to set terminal passthrough mode:", err);
+    }
   };
 
   const triggerGesture = (gesture: string) => {
-    invoke("trigger_mac_gesture", { macId: activeMac.id, gesture }).catch(() => {});
+    if (!activeMac) return;
+    invoke("trigger_mac_gesture", { macId: activeMac.id, gesture }).catch((err: unknown) => {
+      console.warn("Failed to trigger gesture:", err);
+    });
   };
 
   return (
@@ -132,12 +139,12 @@ export function App() {
           </button>
         </div>
         <div style={{ fontSize: 11, color: "#9ca3af" }}>
-          Press <code>Ctrl + `</code> to swap active Mac Mini
+          Press <code>Ctrl + `</code> to swap active peer
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1, overflowY: "auto" }}>
           {macs.map((mac) => {
-            const isActive = mac.id === activeMac.id;
+            const isActive = activeMac ? mac.id === activeMac.id : false;
             return (
               <div
                 key={mac.id}
@@ -179,8 +186,8 @@ export function App() {
           className="primary"
           onClick={() =>
             setConnectTarget({
-              id: `mac-mini-${macs.length + 1}`,
-              name: `Mac Mini #${macs.length + 1}`,
+              id: `peer-${macs.length + 1}`,
+              name: `Peer #${macs.length + 1}`,
               host: "",
               port: 5900,
               width: 1920,
@@ -190,46 +197,58 @@ export function App() {
             })
           }
         >
-          + Add Mac Mini by IP / Hostname
+          + Add Peer by IP / Hostname
         </button>
       </aside>
 
       <main style={{ flex: 1, display: "flex", flexDirection: "column" }}>
-        <header style={{ height: 50, borderBottom: "1px solid #1e2536", background: "#0f1420", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 16px" }}>
-          <div style={{ fontSize: 13 }}>
-            <strong>{activeMac.name}</strong> ({activeMac.host}:{activeMac.port})
-          </div>
-          <div style={{ display: "flex", gap: 6 }}>
-            <button onClick={toggleTerminalMode}>
-              {terminalPassthrough ? "Terminal Ctrl: ON" : "Mac ⌘ Swap: ON"}
-            </button>
-            <button onClick={() => setEdgePortal(!edgePortal)}>
-              {edgePortal ? "Edge Portal: ON" : "Edge Portal: OFF"}
-            </button>
-            <button onClick={() => triggerGesture("MissionControl")}>Mission Control (⌃↑)</button>
-            <button onClick={() => triggerGesture("AppExpose")}>App Exposé (⌃↓)</button>
-            <button onClick={() => triggerGesture("Spotlight")}>Spotlight (⌘Space)</button>
-            <button onClick={() => triggerGesture("SpaceLeft")}>Space ◀</button>
-            <button onClick={() => triggerGesture("SpaceRight")}>Space ▶</button>
-            <button onClick={() => triggerGesture("ScreenshotArea")}>Screenshot (⌘⇧4)</button>
-          </div>
-        </header>
+        {activeMac ? (
+          <>
+            <header style={{ height: 50, borderBottom: "1px solid #1e2536", background: "#0f1420", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 16px" }}>
+              <div style={{ fontSize: 13 }}>
+                <strong>{activeMac.name}</strong> ({activeMac.host}:{activeMac.port})
+              </div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button onClick={toggleTerminalMode}>
+                  {terminalPassthrough ? "Terminal Ctrl: ON" : "Mac ⌘ Swap: ON"}
+                </button>
+                <button onClick={() => setEdgePortal(!edgePortal)}>
+                  {edgePortal ? "Edge Portal: ON" : "Edge Portal: OFF"}
+                </button>
+                <button onClick={() => triggerGesture("MissionControl")}>Mission Control (⌃↑)</button>
+                <button onClick={() => triggerGesture("AppExpose")}>App Exposé (⌃↓)</button>
+                <button onClick={() => triggerGesture("Spotlight")}>Spotlight (⌘Space)</button>
+                <button onClick={() => triggerGesture("SpaceLeft")}>Space ◀</button>
+                <button onClick={() => triggerGesture("SpaceRight")}>Space ▶</button>
+                <button onClick={() => triggerGesture("ScreenshotArea")}>Screenshot (⌘⇧4)</button>
+              </div>
+            </header>
 
-        <MacViewport
-          macId={activeMac.id}
-          width={activeMac.width}
-          height={activeMac.height}
-          connected={activeMac.connected}
-          onEdgePortalTrigger={
-            edgePortal
-              ? () => {
-                  const idx = macs.findIndex((m) => m.id === activeMac.id);
-                  const next = macs[(idx + 1) % macs.length];
-                  if (next) setActiveMacId(next.id);
-                }
-              : undefined
-          }
-        />
+            <MacViewport
+              macId={activeMac.id}
+              width={activeMac.width}
+              height={activeMac.height}
+              connected={activeMac.connected}
+              onEdgePortalTrigger={
+                edgePortal
+                  ? () => {
+                      const idx = macs.findIndex((m) => m.id === activeMac.id);
+                      const next = macs[(idx + 1) % macs.length];
+                      if (next) setActiveMacId(next.id);
+                    }
+                  : undefined
+              }
+            />
+          </>
+        ) : (
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#9ca3af", gap: 12 }}>
+            <div style={{ fontSize: 28 }}>🖥️</div>
+            <div style={{ fontSize: 16, fontWeight: 600, color: "#e5e7eb" }}>No Active Device Selected</div>
+            <div style={{ fontSize: 13, maxWidth: 360, textAlign: "center", lineHeight: 1.5 }}>
+              Scan your local network to discover peers or add a device manually using the button in the sidebar.
+            </div>
+          </div>
+        )}
       </main>
 
       {connectTarget && (

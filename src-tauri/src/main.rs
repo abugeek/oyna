@@ -10,6 +10,7 @@ use orchardpane_mac_input_bridge::{MacInputBridge, MacInputConfig, MacSystemGest
 use orchardpane_rfb_protocol::{Credentials, ServerInit};
 use session::{MacSessionHandle, SessionCommand};
 
+#[derive(Debug)]
 struct AppState {
     sessions: Mutex<HashMap<String, MacSessionHandle>>,
     input_bridge: Mutex<MacInputBridge>,
@@ -17,7 +18,10 @@ struct AppState {
 
 #[tauri::command]
 async fn discover_macs() -> Result<Vec<DiscoveredMac>, String> {
-    Ok(scan_mac_minis(700).await)
+    tracing::info!("Starting LAN discovery scan");
+    let results = scan_mac_minis(700).await;
+    tracing::info!(count = results.len(), "LAN discovery scan completed");
+    Ok(results)
 }
 
 #[tauri::command]
@@ -30,19 +34,27 @@ async fn connect_mac(
     username: Option<String>,
     password: String,
 ) -> Result<ServerInit, String> {
+    tracing::info!(%mac_id, %host, port, "Connecting to peer");
     let creds = Credentials { username, password };
     let handle = MacSessionHandle::spawn(app, mac_id.clone(), &host, port, &creds)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            tracing::error!(%mac_id, %host, port, error = %e, "Failed to connect to peer");
+            e.to_string()
+        })?;
     let info = handle.server_init.clone();
-    state.sessions.lock().await.insert(mac_id, handle);
+    state.sessions.lock().await.insert(mac_id.clone(), handle);
+    tracing::info!(%mac_id, desktop_name = %info.desktop_name, "Peer connected successfully");
     Ok(info)
 }
 
 #[tauri::command]
 async fn disconnect_mac(state: tauri::State<'_, AppState>, mac_id: String) -> Result<(), String> {
+    tracing::info!(%mac_id, "Disconnect requested");
     if let Some(handle) = state.sessions.lock().await.remove(&mac_id) {
-        let _ = handle.cmd_tx.send(SessionCommand::Disconnect).await;
+        if let Err(e) = handle.cmd_tx.send(SessionCommand::Disconnect).await {
+            tracing::warn!(%mac_id, error = %e, "Failed to send disconnect command");
+        }
     }
     Ok(())
 }
@@ -54,6 +66,10 @@ async fn set_terminal_passthrough(
 ) -> Result<(), String> {
     let mut bridge = state.input_bridge.lock().await;
     bridge.config.swap_ctrl_and_cmd = !enabled;
+    tracing::debug!(
+        terminal_passthrough = enabled,
+        "Updated terminal passthrough mode"
+    );
     Ok(())
 }
 
@@ -72,10 +88,13 @@ async fn send_windows_key(
     if let Some(sym) = keysym {
         let sessions = state.sessions.lock().await;
         if let Some(handle) = sessions.get(&mac_id) {
-            let _ = handle
+            if let Err(e) = handle
                 .cmd_tx
                 .send(SessionCommand::KeyEvent { down, keysym: sym })
-                .await;
+                .await
+            {
+                tracing::warn!(%mac_id, error = %e, "Failed to send key event");
+            }
         }
     }
     Ok(())
@@ -91,10 +110,13 @@ async fn send_pointer_event(
 ) -> Result<(), String> {
     let sessions = state.sessions.lock().await;
     if let Some(handle) = sessions.get(&mac_id) {
-        let _ = handle
+        if let Err(e) = handle
             .cmd_tx
             .send(SessionCommand::PointerEvent { button_mask, x, y })
-            .await;
+            .await
+        {
+            tracing::warn!(%mac_id, error = %e, "Failed to send pointer event");
+        }
     }
     Ok(())
 }
@@ -116,7 +138,7 @@ async fn send_wheel_event(
     if steps_x != 0 || steps_y != 0 {
         let sessions = state.sessions.lock().await;
         if let Some(handle) = sessions.get(&mac_id) {
-            let _ = handle
+            if let Err(e) = handle
                 .cmd_tx
                 .send(SessionCommand::WheelSteps {
                     x,
@@ -124,7 +146,10 @@ async fn send_wheel_event(
                     steps_x,
                     steps_y,
                 })
-                .await;
+                .await
+            {
+                tracing::warn!(%mac_id, error = %e, "Failed to send wheel steps");
+            }
         }
     }
     Ok(())
@@ -140,13 +165,16 @@ async fn trigger_mac_gesture(
     let sessions = state.sessions.lock().await;
     if let Some(handle) = sessions.get(&mac_id) {
         for step in chord {
-            let _ = handle
+            if let Err(e) = handle
                 .cmd_tx
                 .send(SessionCommand::KeyEvent {
                     down: step.down,
                     keysym: step.keysym,
                 })
-                .await;
+                .await
+            {
+                tracing::warn!(%mac_id, error = %e, "Failed to send gesture key action");
+            }
         }
     }
     Ok(())
@@ -160,16 +188,29 @@ async fn send_clipboard_to_mac(
 ) -> Result<(), String> {
     let sessions = state.sessions.lock().await;
     if let Some(handle) = sessions.get(&mac_id) {
-        let _ = handle
+        if let Err(e) = handle
             .cmd_tx
             .send(SessionCommand::ClientClipboard(text))
-            .await;
+            .await
+        {
+            tracing::warn!(%mac_id, error = %e, "Failed to send clipboard text");
+        }
     }
     Ok(())
 }
 
 fn main() {
-    tauri::Builder::default()
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "orchardpane=debug,info".into()),
+        )
+        .with_target(true)
+        .init();
+
+    tracing::info!("Initializing OrchardPane runtime");
+
+    if let Err(e) = tauri::Builder::default()
         .manage(AppState {
             sessions: Mutex::new(HashMap::new()),
             input_bridge: Mutex::new(MacInputBridge::new(MacInputConfig::default())),
@@ -186,5 +227,7 @@ fn main() {
             send_clipboard_to_mac,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running OrchardPane Tauri application");
+    {
+        tracing::error!(error = %e, "Fatal error running OrchardPane Tauri application");
+    }
 }

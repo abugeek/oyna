@@ -119,9 +119,9 @@ pub fn build_ard_auth_payload(
     credentials_block[64 + pass_copy_len] = 0;
 
     let cipher = Aes128::new(&aes_key);
-    for chunk in credentials_block.chunks_exact_mut(16) {
-        let mut block = aes::cipher::generic_array::GenericArray::from_mut_slice(chunk);
-        cipher.encrypt_block(&mut block);
+    for chunk in credentials_block.as_chunks_mut::<16>().0 {
+        let block = aes::cipher::generic_array::GenericArray::from_mut_slice(chunk);
+        cipher.encrypt_block(block);
     }
 
     (credentials_block, client_pub_padded)

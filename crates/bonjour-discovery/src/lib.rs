@@ -28,24 +28,24 @@ pub async fn scan_mac_minis(timeout_ms: u64) -> Vec<DiscoveredMac> {
         if let Ok(receiver) = mdns.browse(RFB_MDNS_SERVICE) {
             let deadline = Instant::now() + Duration::from_millis(timeout_ms);
             while Instant::now() < deadline {
-                if let Ok(event) = receiver.recv_timeout(Duration::from_millis(60)) {
-                    if let ServiceEvent::ServiceResolved(info) = event {
-                        if let Some(ip) = info.get_addresses().iter().next() {
-                            let ip_str = ip.to_string();
-                            let port = info.get_port();
-                            let (rtt_ms, is_apple) = probe_rfb_banner(&ip_str, port).await;
-                            by_ip.insert(
-                                ip_str.clone(),
-                                DiscoveredMac {
-                                    instance_name: info.get_fullname().to_string(),
-                                    hostname: info.get_hostname().trim_end_matches('.').to_string(),
-                                    ip: ip_str,
-                                    port,
-                                    rtt_ms,
-                                    is_apple_screen_sharing: is_apple,
-                                },
-                            );
-                        }
+                if let Ok(ServiceEvent::ServiceResolved(info)) =
+                    receiver.recv_timeout(Duration::from_millis(60))
+                {
+                    if let Some(ip) = info.get_addresses().iter().next() {
+                        let ip_str = ip.to_string();
+                        let port = info.get_port();
+                        let (rtt_ms, is_apple) = probe_rfb_banner(&ip_str, port).await;
+                        by_ip.insert(
+                            ip_str.clone(),
+                            DiscoveredMac {
+                                instance_name: info.get_fullname().to_string(),
+                                hostname: info.get_hostname().trim_end_matches('.').to_string(),
+                                ip: ip_str,
+                                port,
+                                rtt_ms,
+                                is_apple_screen_sharing: is_apple,
+                            },
+                        );
                     }
                 }
             }
@@ -56,7 +56,7 @@ pub async fn scan_mac_minis(timeout_ms: u64) -> Vec<DiscoveredMac> {
     if let Some(prefix) = detect_local_ipv4_prefix() {
         let mut tasks = Vec::with_capacity(254);
         for host_byte in 1..=254u8 {
-            let ip = format!("{}.{}", prefix, host_byte);
+            let ip = format!("{prefix}.{host_byte}");
             if by_ip.contains_key(&ip) {
                 continue;
             }
@@ -64,9 +64,9 @@ pub async fn scan_mac_minis(timeout_ms: u64) -> Vec<DiscoveredMac> {
                 let (rtt, is_apple) = probe_rfb_banner(&ip, 5900).await;
                 rtt.map(|ms| DiscoveredMac {
                     instance_name: if is_apple {
-                        format!("macOS Screen Sharing ({})", ip)
+                        format!("macOS Screen Sharing ({ip})")
                     } else {
-                        format!("RFB Server ({})", ip)
+                        format!("RFB Server ({ip})")
                     },
                     hostname: ip.clone(),
                     ip,
@@ -89,7 +89,7 @@ pub async fn scan_mac_minis(timeout_ms: u64) -> Vec<DiscoveredMac> {
 }
 
 pub async fn probe_rfb_banner(ip: &str, port: u16) -> (Option<f64>, bool) {
-    let Ok(addr) = format!("{}:{}", ip, port).parse::<SocketAddr>() else {
+    let Ok(addr) = format!("{ip}:{port}").parse::<SocketAddr>() else {
         return (None, false);
     };
     let start = Instant::now();

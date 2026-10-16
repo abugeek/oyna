@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState, type FC, type FormEvent } from "react";
 
 export interface ConnectFormValues {
   name: string;
@@ -14,7 +14,7 @@ interface Props {
   onSubmit: (values: ConnectFormValues) => Promise<void>;
 }
 
-export const ConnectModal: React.FC<Props> = ({ initial, onClose, onSubmit }) => {
+export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
   const [name, setName] = useState(initial?.name ?? "Mac Mini");
   const [host, setHost] = useState(initial?.host ?? "192.168.1.100");
   const [port, setPort] = useState(initial?.port ?? 5900);
@@ -23,15 +23,15 @@ export const ConnectModal: React.FC<Props> = ({ initial, onClose, onSubmit }) =>
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
     try {
       await onSubmit({ name, host, port, username, password });
       onClose();
-    } catch (err: any) {
-      setError(String(err));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
@@ -43,9 +43,9 @@ export const ConnectModal: React.FC<Props> = ({ initial, onClose, onSubmit }) =>
         onSubmit={handleSubmit}
         style={{ width: 420, background: "#121723", border: "1px solid #283147", borderRadius: 12, padding: 22, display: "flex", flexDirection: "column", gap: 14 }}
       >
-        <div style={{ fontSize: 16, fontWeight: 700 }}>Connect Headless Mac Mini</div>
+        <div style={{ fontSize: 16, fontWeight: 700 }}>Connect Peer Device</div>
         <div style={{ fontSize: 12, color: "#9ca3af", lineHeight: 1.45 }}>
-          Enter your macOS account credentials for native <strong>Apple Remote Desktop (Security Type 30 DH)</strong> login, or leave Username blank for legacy VNC Password auth.
+          Enter your remote account credentials for native <strong>Apple Remote Desktop (Security Type 30 DH)</strong> login, or leave Username blank for standard VNC Password auth.
         </div>
 
         <div>
@@ -65,12 +65,12 @@ export const ConnectModal: React.FC<Props> = ({ initial, onClose, onSubmit }) =>
         </div>
 
         <div>
-          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>macOS Username (for Apple ARD Type 30 Auth)</label>
-          <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. alex (optional for VNC-only)" />
+          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>Username (Optional, for Apple ARD Type 30 Auth)</label>
+          <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. alex (leave blank for VNC-only)" />
         </div>
 
         <div>
-          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>macOS or VNC Password</label>
+          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>Password</label>
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         </div>
 
@@ -83,7 +83,7 @@ export const ConnectModal: React.FC<Props> = ({ initial, onClose, onSubmit }) =>
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
           <button type="button" onClick={onClose}>Cancel</button>
           <button type="submit" className="primary" disabled={loading}>
-            {loading ? "Handshaking RFB 003.889..." : "Connect Mac Mini"}
+            {loading ? "Connecting..." : "Connect Peer"}
           </button>
         </div>
       </form>

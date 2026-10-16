@@ -1,19 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FC, type MouseEvent, type WheelEvent, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-
-interface DirtyRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  rgba_base64: string;
-}
-
-interface FrameBatchPayload {
-  mac_id: string;
-  rects: DirtyRect[];
-}
+import type { FrameBatchPayload } from "../types/ipc";
 
 interface Props {
   macId: string;
@@ -23,7 +11,7 @@ interface Props {
   onEdgePortalTrigger?: (direction: "left" | "right") => void;
 }
 
-export const MacViewport: React.FC<Props> = ({
+export const MacViewport: FC<Props> = ({
   macId,
   width,
   height,
@@ -62,11 +50,13 @@ export const MacViewport: React.FC<Props> = ({
 
     return () => {
       clearInterval(timer);
-      unlistenPromise.then((unlisten) => unlisten());
+      unlistenPromise.then((unlisten) => unlisten()).catch((err: unknown) => {
+        console.warn("Failed to unlisten from frame updates:", err);
+      });
     };
   }, [macId]);
 
-  const toRemoteCoords = (e: React.MouseEvent<HTMLCanvasElement>): [number, number] => {
+  const toRemoteCoords = (e: MouseEvent<HTMLCanvasElement>): [number, number] => {
     const canvas = canvasRef.current;
     if (!canvas) return [0, 0];
     const rect = canvas.getBoundingClientRect();
@@ -75,7 +65,7 @@ export const MacViewport: React.FC<Props> = ({
     return [rx, ry];
   };
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const handleMouseMove = (e: MouseEvent<HTMLCanvasElement>) => {
     if (!connected) return;
     const [x, y] = toRemoteCoords(e);
     if (onEdgePortalTrigger) {
@@ -87,10 +77,12 @@ export const MacViewport: React.FC<Props> = ({
       buttonMask: buttonMaskRef.current,
       x,
       y,
-    }).catch(() => {});
+    }).catch((err: unknown) => {
+      console.warn("Failed to send pointer move event:", err);
+    });
   };
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const handleMouseDown = (e: MouseEvent<HTMLCanvasElement>) => {
     if (!connected) return;
     e.currentTarget.focus();
     const [x, y] = toRemoteCoords(e);
@@ -102,10 +94,12 @@ export const MacViewport: React.FC<Props> = ({
       buttonMask: buttonMaskRef.current,
       x,
       y,
-    }).catch(() => {});
+    }).catch((err: unknown) => {
+      console.warn("Failed to send pointer down event:", err);
+    });
   };
 
-  const handleMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const handleMouseUp = (e: MouseEvent<HTMLCanvasElement>) => {
     if (!connected) return;
     const [x, y] = toRemoteCoords(e);
     if (e.button === 0) buttonMaskRef.current &= ~1;
@@ -116,10 +110,12 @@ export const MacViewport: React.FC<Props> = ({
       buttonMask: buttonMaskRef.current,
       x,
       y,
-    }).catch(() => {});
+    }).catch((err: unknown) => {
+      console.warn("Failed to send pointer up event:", err);
+    });
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+  const handleWheel = (e: WheelEvent<HTMLCanvasElement>) => {
     if (!connected) return;
     const [x, y] = toRemoteCoords(e);
     invoke("send_wheel_event", {
@@ -128,10 +124,12 @@ export const MacViewport: React.FC<Props> = ({
       y,
       deltaX: e.deltaX,
       deltaY: e.deltaY,
-    }).catch(() => {});
+    }).catch((err: unknown) => {
+      console.warn("Failed to send wheel event:", err);
+    });
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+  const handleKeyDown = (e: KeyboardEvent<HTMLCanvasElement>) => {
     if (!connected) return;
     if (e.ctrlKey && e.code === "Backquote") return;
     e.preventDefault();
@@ -141,10 +139,12 @@ export const MacViewport: React.FC<Props> = ({
       domCode: e.code,
       keyChar: ch,
       down: true,
-    }).catch(() => {});
+    }).catch((err: unknown) => {
+      console.warn("Failed to send key down event:", err);
+    });
   };
 
-  const handleKeyUp = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+  const handleKeyUp = (e: KeyboardEvent<HTMLCanvasElement>) => {
     if (!connected) return;
     if (e.ctrlKey && e.code === "Backquote") return;
     e.preventDefault();
@@ -154,7 +154,9 @@ export const MacViewport: React.FC<Props> = ({
       domCode: e.code,
       keyChar: ch,
       down: false,
-    }).catch(() => {});
+    }).catch((err: unknown) => {
+      console.warn("Failed to send key up event:", err);
+    });
   };
 
   return (
@@ -182,7 +184,7 @@ export const MacViewport: React.FC<Props> = ({
         }}
       />
       <div style={{ position: "absolute", bottom: 12, right: 16, background: "rgba(15,20,32,0.82)", border: "1px solid #263047", padding: "4px 10px", borderRadius: 6, fontSize: 11, color: "#93c5fd" }}>
-        {connected ? `Live Stream • ${width}×${height} • ${fps} upd/s` : "Disconnected — Click Connect to start macOS Screen Sharing"}
+        {connected ? `Live Stream • ${width}×${height} • ${fps} upd/s` : "Disconnected — Click Connect to start Screen Sharing"}
       </div>
     </div>
   );

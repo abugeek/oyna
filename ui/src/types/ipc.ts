@@ -1,0 +1,110 @@
+/**
+ * Typed IPC contracts matching Tauri backend Rust payloads and commands.
+ */
+
+export interface DiscoveredPeer {
+  instance_name: string;
+  hostname: string;
+  ip: string;
+  port: number;
+  rtt_ms: number | null;
+  is_apple_screen_sharing: boolean;
+}
+
+export interface ServerInit {
+  width: number;
+  height: number;
+  desktop_name: string;
+  is_apple_server: boolean;
+}
+
+export interface DirtyRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rgba_base64: string;
+}
+
+export interface FrameBatchPayload {
+  mac_id: string;
+  rects: DirtyRect[];
+}
+
+export interface CursorShape {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hot_x: number;
+  hot_y: number;
+  rgba_base64: string;
+}
+
+export interface CursorUpdatePayload {
+  mac_id: string;
+  cursor: CursorShape;
+}
+
+export interface ClipboardPayload {
+  mac_id: string;
+  text: string;
+}
+
+export interface PeerDevice {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  width: number;
+  height: number;
+  rttMs: number | null;
+  connected: boolean;
+  isAppleServer?: boolean;
+}
+
+export interface PeerConnectionStateEvent {
+  mac_id: string;
+  connected: boolean;
+  error?: string;
+}
+
+export interface ConnectPeerArgs {
+  macId: string;
+  host: string;
+  port: number;
+  username: string | null;
+  password: string;
+}
+
+export interface SendWindowsKeyArgs {
+  macId: string;
+  domCode: string;
+  keyChar: string | null;
+  down: boolean;
+}
+
+export interface SendPointerEventArgs {
+  macId: string;
+  buttonMask: number;
+  x: number;
+  y: number;
+}
+
+export interface SendWheelEventArgs {
+  macId: string;
+  x: number;
+  y: number;
+  deltaX: number;
+  deltaY: number;
+}
+
+export interface TriggerGestureArgs {
+  macId: string;
+  gesture: string;
+}
+
+export interface SendClipboardArgs {
+  macId: string;
+  text: string;
+}

@@ -60,12 +60,14 @@ pub enum ServerEvent {
     Bell,
 }
 
+#[derive(Debug)]
 pub struct RfbWriter {
     writer: OwnedWriteHalf,
     pub width: u16,
     pub height: u16,
 }
 
+#[derive(Debug)]
 pub struct RfbReader {
     reader: OwnedReadHalf,
     pub decoder: FrameDecoder,
@@ -76,7 +78,7 @@ pub async fn connect_split(
     port: u16,
     creds: &Credentials,
 ) -> Result<(ServerInit, RfbReader, RfbWriter), RfbError> {
-    let addr = format!("{}:{}", host, port);
+    let addr = format!("{host}:{port}");
     let mut stream = TcpStream::connect(&addr).await?;
     stream.set_nodelay(true)?;
 
@@ -88,8 +90,7 @@ pub async fn connect_split(
     }
     let is_apple_server = banner_str.contains("003.889");
 
-    stream.write_all(b"RFB 003.008
-").await?;
+    stream.write_all(b"RFB 003.008\n").await?;
     stream.flush().await?;
 
     let count = stream.read_u8().await?;
@@ -108,8 +109,7 @@ pub async fn connect_split(
         && creds
             .username
             .as_deref()
-            .map(|u| !u.trim().is_empty())
-            .unwrap_or(false)
+            .is_some_and(|u| !u.trim().is_empty())
     {
         stream.write_u8(30).await?;
         stream.flush().await?;
