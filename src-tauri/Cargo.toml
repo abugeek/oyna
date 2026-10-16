@@ -1,0 +1,18 @@
+[package]
+name = "orchardpane-tauri"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+orchardpane-rfb-protocol = { path = "../crates/rfb-protocol" }
+orchardpane-mac-input-bridge = { path = "../crates/mac-input-bridge" }
+orchardpane-bonjour-discovery = { path = "../crates/bonjour-discovery" }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tauri = { version = "2.1", features = [] }
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = [] }

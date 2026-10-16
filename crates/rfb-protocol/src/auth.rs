@@ -1,0 +1,168 @@
+//! RFB Security Type 2 (VNC DES) and Security Type 30 (Apple Remote Desktop DH + AES-128).
+
+use aes::cipher::{BlockEncrypt, KeyInit};
+use aes::Aes128;
+use des::Des;
+use md5::{Digest, Md5};
+use num_bigint::BigUint;
+use rand::RngCore;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+use crate::RfbError;
+
+#[inline]
+pub fn reverse_bits(b: u8) -> u8 {
+    b.reverse_bits()
+}
+
+pub async fn authenticate_vnc_des(stream: &mut TcpStream, password: &str) -> Result<(), RfbError> {
+    let mut challenge = [0u8; 16];
+    stream.read_exact(&mut challenge).await?;
+
+    let mut key = [0u8; 8];
+    for (i, byte) in password.as_bytes().iter().take(8).enumerate() {
+        key[i] = reverse_bits(*byte);
+    }
+
+    let cipher = Des::new_from_slice(&key)
+        .map_err(|e| RfbError::AuthFailed(format!("DES key init failed: {e}")))?;
+
+    let mut block1 = des::cipher::generic_array::GenericArray::clone_from_slice(&challenge[0..8]);
+    let mut block2 = des::cipher::generic_array::GenericArray::clone_from_slice(&challenge[8..16]);
+    cipher.encrypt_block(&mut block1);
+    cipher.encrypt_block(&mut block2);
+
+    let mut response = [0u8; 16];
+    response[0..8].copy_from_slice(&block1);
+    response[8..16].copy_from_slice(&block2);
+
+    stream.write_all(&response).await?;
+    stream.flush().await?;
+    Ok(())
+}
+
+pub async fn authenticate_apple_ard(
+    stream: &mut TcpStream,
+    username: &str,
+    password: &str,
+) -> Result<(), RfbError> {
+    let generator = stream.read_u16().await?;
+    let key_len = stream.read_u16().await? as usize;
+    if key_len == 0 || key_len > 1024 {
+        return Err(RfbError::AuthFailed(format!(
+            "Invalid ARD DH key length: {key_len}"
+        )));
+    }
+
+    let mut prime_bytes = vec![0u8; key_len];
+    let mut server_pub_bytes = vec![0u8; key_len];
+    stream.read_exact(&mut prime_bytes).await?;
+    stream.read_exact(&mut server_pub_bytes).await?;
+
+    let mut priv_bytes = vec![0u8; key_len];
+    rand::thread_rng().fill_bytes(&mut priv_bytes);
+    let mut rand_pad = [0u8; 128];
+    rand::thread_rng().fill_bytes(&mut rand_pad);
+
+    let (credentials_block, client_pub_padded) = build_ard_auth_payload(
+        generator,
+        &prime_bytes,
+        &server_pub_bytes,
+        &priv_bytes,
+        username,
+        password,
+        &rand_pad,
+    );
+
+    stream.write_all(&credentials_block).await?;
+    stream.write_all(&client_pub_padded).await?;
+    stream.flush().await?;
+    Ok(())
+}
+
+pub fn build_ard_auth_payload(
+    generator: u16,
+    prime_bytes: &[u8],
+    server_pub_bytes: &[u8],
+    priv_bytes: &[u8],
+    username: &str,
+    password: &str,
+    random_fill: &[u8; 128],
+) -> ([u8; 128], Vec<u8>) {
+    let key_len = prime_bytes.len();
+    let p = BigUint::from_bytes_be(prime_bytes);
+    let g = BigUint::from(generator);
+    let server_pub = BigUint::from_bytes_be(server_pub_bytes);
+    let b = BigUint::from_bytes_be(priv_bytes);
+
+    let client_pub = g.modpow(&b, &p);
+    let shared_secret = server_pub.modpow(&b, &p);
+
+    let secret_padded = pad_be_bytes(&shared_secret.to_bytes_be(), key_len);
+    let client_pub_padded = pad_be_bytes(&client_pub.to_bytes_be(), key_len);
+
+    let mut hasher = Md5::new();
+    hasher.update(&secret_padded);
+    let aes_key = hasher.finalize();
+
+    let mut credentials_block = *random_fill;
+
+    let user_bytes = username.as_bytes();
+    let user_copy_len = user_bytes.len().min(63);
+    credentials_block[..user_copy_len].copy_from_slice(&user_bytes[..user_copy_len]);
+    credentials_block[user_copy_len] = 0;
+
+    let pass_bytes = password.as_bytes();
+    let pass_copy_len = pass_bytes.len().min(63);
+    credentials_block[64..64 + pass_copy_len].copy_from_slice(&pass_bytes[..pass_copy_len]);
+    credentials_block[64 + pass_copy_len] = 0;
+
+    let cipher = Aes128::new(&aes_key);
+    for chunk in credentials_block.chunks_exact_mut(16) {
+        let mut block = aes::cipher::generic_array::GenericArray::from_mut_slice(chunk);
+        cipher.encrypt_block(&mut block);
+    }
+
+    (credentials_block, client_pub_padded)
+}
+
+pub fn pad_be_bytes(raw: &[u8], target_len: usize) -> Vec<u8> {
+    if raw.len() >= target_len {
+        raw[raw.len() - target_len..].to_vec()
+    } else {
+        let mut out = vec![0u8; target_len];
+        out[target_len - raw.len()..].copy_from_slice(raw);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_reverse_bits_for_vnc_des() {
+        assert_eq!(reverse_bits(0b1000_0000), 0b0000_0001);
+        assert_eq!(reverse_bits(0b1101_0010), 0b0100_1011);
+    }
+
+    #[test]
+    fn test_ard_payload_framing() {
+        let prime = vec![0xFFu8; 128];
+        let server_pub = vec![0x02u8; 128];
+        let priv_key = vec![0x03u8; 128];
+        let fill = [0xAAu8; 128];
+        let (cred, pub_key) = build_ard_auth_payload(
+            2,
+            &prime,
+            &server_pub,
+            &priv_key,
+            "macuser",
+            "secret123",
+            &fill,
+        );
+        assert_eq!(cred.len(), 128);
+        assert_eq!(pub_key.len(), 128);
+    }
+}

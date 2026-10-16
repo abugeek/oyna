@@ -1,0 +1,48 @@
+name: Build & Release OrchardPane Installers
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  test-rust-crates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run Workspace Unit Tests
+        run: cargo test --workspace --exclude orchardpane-tauri
+
+  build-tauri:
+    needs: test-rust-crates
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ""
+          - platform: macos-latest
+            args: "--target aarch64-apple-darwin"
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install UI dependencies
+        working-directory: ./ui
+        run: npm install
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: ./src-tauri
+          tagName: v__VERSION__
+          releaseName: "OrchardPane v__VERSION__"
+          releaseBody: "Cross-platform native release of OrchardPane."
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
