@@ -82,6 +82,14 @@ pub async fn connect_split(
     let mut stream = TcpStream::connect(&addr).await?;
     stream.set_nodelay(true)?;
 
+    let local_ip = stream.local_addr()?.ip();
+    let peer_ip = stream.peer_addr()?.ip();
+    if local_ip == peer_ip {
+        return Err(RfbError::AuthFailed(format!(
+            "Self-connection blocked: stream connected to local interface ({peer_ip}) to prevent mirror recursion loop"
+        )));
+    }
+
     let mut banner = [0u8; 12];
     stream.read_exact(&mut banner).await?;
     let banner_str = String::from_utf8_lossy(&banner).to_string();

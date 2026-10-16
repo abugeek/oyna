@@ -35,6 +35,14 @@ async fn connect_mac(
     username: Option<String>,
     password: String,
 ) -> Result<ServerInit, String> {
+    if orchardpane_bonjour_discovery::is_local_address(&host) {
+        let msg = format!(
+            "Refusing to connect to this machine's own display ({host}) to prevent an infinite screen-mirroring loop."
+        );
+        tracing::warn!(%mac_id, %host, "{msg}");
+        return Err(msg);
+    }
+
     tracing::info!(%mac_id, %host, port, "Connecting to peer");
     let creds = Credentials { username, password };
     let handle = MacSessionHandle::spawn(app, mac_id.clone(), &host, port, &creds)

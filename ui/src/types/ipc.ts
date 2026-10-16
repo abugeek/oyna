@@ -9,6 +9,7 @@ export interface DiscoveredPeer {
   port: number;
   rtt_ms: number | null;
   is_apple_screen_sharing: boolean;
+  alternate_ips?: string[];
 }
 
 export interface ServerInit {

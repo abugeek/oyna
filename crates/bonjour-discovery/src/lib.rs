@@ -1,15 +1,19 @@
-//! Dual-Mode Mac Mini Discovery Engine (Bonjour mDNS + Fast /24 Port 5900 Banner Prober).
+//! Dual-Mode Discovery Engine (Bonjour mDNS + Fast /24 Port 5900 Banner Prober)
+//! with multi-NIC deduplication and local loopback guard.
 
-use std::collections::HashMap;
-use std::net::{SocketAddr, UdpSocket};
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
+use tokio::sync::Semaphore;
 
 pub const RFB_MDNS_SERVICE: &str = "_rfb._tcp.local.";
+pub const ORCHARD_MDNS_SERVICE: &str = "_orchardpane._tcp.local.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveredMac {
@@ -19,11 +23,117 @@ pub struct DiscoveredMac {
     pub port: u16,
     pub rtt_ms: Option<f64>,
     pub is_apple_screen_sharing: bool,
+    #[serde(default)]
+    pub alternate_ips: Vec<String>,
+}
+
+pub type DiscoveredPeer = DiscoveredMac;
+
+/// Returns all local IPv4 and IPv6 addresses across all network interfaces,
+/// including loopback addresses and the primary outbound route address.
+pub fn get_local_ip_set() -> HashSet<IpAddr> {
+    let mut ips = HashSet::new();
+    ips.insert(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    ips.insert(IpAddr::V6(Ipv6Addr::LOCALHOST));
+
+    if let Ok(interfaces) = if_addrs::get_if_addrs() {
+        for iface in interfaces {
+            ips.insert(iface.addr.ip());
+        }
+    }
+
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                ips.insert(addr.ip());
+            }
+        }
+    }
+
+    ips
+}
+
+/// Checks whether a host string refers to the local machine.
+pub fn is_local_address(host: &str) -> bool {
+    let trimmed = host.trim().trim_end_matches('.').to_lowercase();
+    if trimmed == "localhost" || trimmed == "127.0.0.1" || trimmed == "::1" || trimmed == "0.0.0.0"
+    {
+        return true;
+    }
+
+    let local_ips = get_local_ip_set();
+    if let Ok(ip) = trimmed.parse::<IpAddr>() {
+        return local_ips.contains(&ip);
+    }
+
+    // Check against local computer hostname
+    if let Ok(interfaces) = if_addrs::get_if_addrs() {
+        for iface in interfaces {
+            let iface_name = iface.name.to_lowercase();
+            if iface_name == trimmed {
+                return true;
+            }
+        }
+    }
+
+    // Check system hostname if resolvable
+    if let Ok(addrs) = format!("{trimmed}:0").parse::<SocketAddr>() {
+        if local_ips.contains(&addrs.ip()) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Cleans mDNS service suffix from full service instance names.
+pub fn clean_service_fullname(fullname: &str) -> String {
+    let clean = fullname
+        .trim_end_matches('.')
+        .trim_end_matches("._rfb._tcp.local")
+        .trim_end_matches("._orchardpane._tcp.local")
+        .trim_end_matches('.');
+    if clean.is_empty() {
+        fullname.to_string()
+    } else {
+        clean.to_string()
+    }
+}
+
+/// Selects the best primary IP from a list of addresses (preferring routable IPv4).
+pub fn pick_primary_ip(addrs: &[IpAddr]) -> Option<IpAddr> {
+    // 1. Non-loopback, non-link-local IPv4
+    for &addr in addrs {
+        if let IpAddr::V4(v4) = addr {
+            if !v4.is_loopback() && !v4.is_link_local() {
+                return Some(addr);
+            }
+        }
+    }
+    // 2. Global / ULA IPv6
+    for &addr in addrs {
+        if let IpAddr::V6(v6) = addr {
+            if !v6.is_loopback() && !v6.is_unicast_link_local() {
+                return Some(addr);
+            }
+        }
+    }
+    // 3. Any other IPv4
+    for &addr in addrs {
+        if addr.is_ipv4() {
+            return Some(addr);
+        }
+    }
+    // 4. Any other IPv6
+    addrs.first().copied()
 }
 
 pub async fn scan_mac_minis(timeout_ms: u64) -> Vec<DiscoveredMac> {
-    let mut by_ip: HashMap<String, DiscoveredMac> = HashMap::new();
+    let local_ips = get_local_ip_set();
+    let mut seen_ips: HashSet<IpAddr> = HashSet::new();
+    let mut by_canonical_key: HashMap<String, DiscoveredMac> = HashMap::new();
 
+    // 1. Bonjour mDNS Browse Phase
     if let Ok(mdns) = ServiceDaemon::new() {
         if let Ok(receiver) = mdns.browse(RFB_MDNS_SERVICE) {
             let deadline = Instant::now() + Duration::from_millis(timeout_ms);
@@ -31,21 +141,58 @@ pub async fn scan_mac_minis(timeout_ms: u64) -> Vec<DiscoveredMac> {
                 if let Ok(ServiceEvent::ServiceResolved(info)) =
                     receiver.recv_timeout(Duration::from_millis(60))
                 {
-                    if let Some(ip) = info.get_addresses().iter().next() {
-                        let ip_str = ip.to_string();
-                        let port = info.get_port();
-                        let (rtt_ms, is_apple) = probe_rfb_banner(&ip_str, port).await;
-                        by_ip.insert(
-                            ip_str.clone(),
-                            DiscoveredMac {
-                                instance_name: info.get_fullname().to_string(),
-                                hostname: info.get_hostname().trim_end_matches('.').to_string(),
-                                ip: ip_str,
-                                port,
-                                rtt_ms,
-                                is_apple_screen_sharing: is_apple,
-                            },
-                        );
+                    let remote_addrs: Vec<IpAddr> = info
+                        .get_addresses()
+                        .iter()
+                        .copied()
+                        .filter(|ip| !local_ips.contains(ip))
+                        .collect();
+
+                    if remote_addrs.is_empty() {
+                        continue;
+                    }
+
+                    for ip in &remote_addrs {
+                        seen_ips.insert(*ip);
+                    }
+
+                    let port = info.get_port();
+                    if let Some(primary_ip) = pick_primary_ip(&remote_addrs) {
+                        let primary_ip_str = primary_ip.to_string();
+                        let (rtt_ms, is_apple) = probe_rfb_banner(&primary_ip_str, port).await;
+
+                        let clean_instance = clean_service_fullname(info.get_fullname());
+                        let raw_host = info.get_hostname().trim_end_matches('.');
+                        let canonical_key = if raw_host.is_empty() {
+                            primary_ip_str.clone()
+                        } else {
+                            raw_host.to_lowercase()
+                        };
+
+                        let alternate_ips: Vec<String> = remote_addrs
+                            .iter()
+                            .filter(|ip| **ip != primary_ip)
+                            .map(ToString::to_string)
+                            .collect();
+
+                        let peer = DiscoveredMac {
+                            instance_name: clean_instance,
+                            hostname: raw_host.to_string(),
+                            ip: primary_ip_str,
+                            port,
+                            rtt_ms,
+                            is_apple_screen_sharing: is_apple,
+                            alternate_ips,
+                        };
+
+                        // Merge if canonical key exists
+                        if let Some(existing) = by_canonical_key.get_mut(&canonical_key) {
+                            if peer.rtt_ms.unwrap_or(9999.0) < existing.rtt_ms.unwrap_or(9999.0) {
+                                *existing = peer;
+                            }
+                        } else {
+                            by_canonical_key.insert(canonical_key, peer);
+                        }
                     }
                 }
             }
@@ -53,37 +200,50 @@ pub async fn scan_mac_minis(timeout_ms: u64) -> Vec<DiscoveredMac> {
         let _ = mdns.shutdown();
     }
 
+    // 2. Subnet /24 Prober Phase (Bounded concurrency)
     if let Some(prefix) = detect_local_ipv4_prefix() {
+        let semaphore = Arc::new(Semaphore::new(48));
         let mut tasks = Vec::with_capacity(254);
+
         for host_byte in 1..=254u8 {
-            let ip = format!("{prefix}.{host_byte}");
-            if by_ip.contains_key(&ip) {
-                continue;
+            let ip_str = format!("{prefix}.{host_byte}");
+            if let Ok(parsed) = ip_str.parse::<IpAddr>() {
+                if local_ips.contains(&parsed) || seen_ips.contains(&parsed) {
+                    continue;
+                }
             }
+
+            let sem = Arc::clone(&semaphore);
             tasks.push(tokio::spawn(async move {
-                let (rtt, is_apple) = probe_rfb_banner(&ip, 5900).await;
+                let Ok(_permit) = sem.acquire().await else {
+                    return None;
+                };
+                let (rtt, is_apple) = probe_rfb_banner(&ip_str, 5900).await;
                 rtt.map(|ms| DiscoveredMac {
                     instance_name: if is_apple {
-                        format!("macOS Screen Sharing ({ip})")
+                        format!("macOS Screen Sharing ({ip_str})")
                     } else {
-                        format!("RFB Server ({ip})")
+                        format!("RFB Server ({ip_str})")
                     },
-                    hostname: ip.clone(),
-                    ip,
+                    hostname: ip_str.clone(),
+                    ip: ip_str,
                     port: 5900,
                     rtt_ms: Some(ms),
                     is_apple_screen_sharing: is_apple,
+                    alternate_ips: Vec::new(),
                 })
             }));
         }
+
         for t in tasks {
-            if let Ok(Some(mac)) = t.await {
-                by_ip.insert(mac.ip.clone(), mac);
+            if let Ok(Some(peer)) = t.await {
+                let key = peer.ip.clone();
+                by_canonical_key.entry(key).or_insert(peer);
             }
         }
     }
 
-    let mut list: Vec<DiscoveredMac> = by_ip.into_values().collect();
+    let mut list: Vec<DiscoveredMac> = by_canonical_key.into_values().collect();
     list.sort_by(|a, b| a.ip.cmp(&b.ip));
     list
 }
@@ -120,4 +280,144 @@ fn detect_local_ipv4_prefix() -> Option<String> {
         return Some(format!("{}.{}.{}", octets[0], octets[1], octets[2]));
     }
     None
+}
+
+/// Merges candidate discovered peers into an existing map, deduplicating
+/// by canonical hostname, IP, and alternate IPs while picking the lowest RTT.
+pub fn merge_discovered_peers<S: ::std::hash::BuildHasher>(
+    existing: &mut HashMap<String, DiscoveredMac, S>,
+    candidates: Vec<DiscoveredMac>,
+) {
+    for candidate in candidates {
+        let key = if candidate.hostname.is_empty() {
+            candidate.ip.clone()
+        } else {
+            candidate.hostname.to_lowercase()
+        };
+
+        if let Some(prev) = existing.get_mut(&key) {
+            if candidate.rtt_ms.unwrap_or(9999.0) < prev.rtt_ms.unwrap_or(9999.0) {
+                let mut alt = prev.alternate_ips.clone();
+                if !alt.contains(&prev.ip) && prev.ip != candidate.ip {
+                    alt.push(prev.ip.clone());
+                }
+                *prev = candidate;
+                prev.alternate_ips.extend(alt);
+            } else if !prev.alternate_ips.contains(&candidate.ip) && prev.ip != candidate.ip {
+                prev.alternate_ips.push(candidate.ip);
+            }
+        } else {
+            let mut merged = false;
+            for prev in existing.values_mut() {
+                if prev.ip == candidate.ip || prev.alternate_ips.contains(&candidate.ip) {
+                    if !prev.alternate_ips.contains(&candidate.ip) && prev.ip != candidate.ip {
+                        prev.alternate_ips.push(candidate.ip.clone());
+                    }
+                    merged = true;
+                    break;
+                }
+            }
+            if !merged {
+                existing.insert(key, candidate);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn test_local_ip_set_contains_loopback_and_primary_nic() {
+        let local_ips = get_local_ip_set();
+        assert!(local_ips.contains(&IpAddr::V4(Ipv4Addr::LOCALHOST)));
+        assert!(local_ips.contains(&IpAddr::V6(Ipv6Addr::LOCALHOST)));
+        assert!(is_local_address("127.0.0.1"));
+        assert!(is_local_address("localhost"));
+        assert!(is_local_address("::1"));
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn test_pick_primary_ip_prefers_routable_ipv4() {
+        let fe80: IpAddr = "fe80::1ff:fe00:1".parse().unwrap();
+        let ipv4: IpAddr = "192.168.1.42".parse().unwrap();
+        let addrs = vec![fe80, ipv4];
+        let primary = pick_primary_ip(&addrs);
+        assert_eq!(primary, Some(ipv4));
+    }
+
+    #[test]
+    fn test_clean_service_fullname() {
+        assert_eq!(
+            clean_service_fullname("My MacBook Pro._rfb._tcp.local."),
+            "My MacBook Pro"
+        );
+        assert_eq!(
+            clean_service_fullname("Studio-PC._orchardpane._tcp.local."),
+            "Studio-PC"
+        );
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    fn test_deduplicate_mdns_ipv6_and_subnet_ipv4() {
+        let mut map = HashMap::new();
+        let mdns_peer = DiscoveredMac {
+            instance_name: "Studio Workstation".into(),
+            hostname: "workstation.local".into(),
+            ip: "192.168.1.42".into(),
+            port: 5900,
+            rtt_ms: Some(0.8),
+            is_apple_screen_sharing: true,
+            alternate_ips: vec!["fe80::123".into()],
+        };
+        let subnet_peer = DiscoveredMac {
+            instance_name: "RFB Server (192.168.1.42)".into(),
+            hostname: "192.168.1.42".into(),
+            ip: "192.168.1.42".into(),
+            port: 5900,
+            rtt_ms: Some(1.2),
+            is_apple_screen_sharing: true,
+            alternate_ips: vec![],
+        };
+
+        merge_discovered_peers(&mut map, vec![mdns_peer, subnet_peer]);
+        assert_eq!(map.len(), 1);
+        let merged = map.values().next().expect("peer");
+        assert_eq!(merged.instance_name, "Studio Workstation");
+        assert_eq!(merged.ip, "192.168.1.42");
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    fn test_multi_homed_host_deduplication() {
+        let mut map = HashMap::new();
+        let ethernet = DiscoveredMac {
+            instance_name: "Studio Mac".into(),
+            hostname: "studio-mac.local".into(),
+            ip: "192.168.1.42".into(),
+            port: 5900,
+            rtt_ms: Some(0.4),
+            is_apple_screen_sharing: true,
+            alternate_ips: vec![],
+        };
+        let wifi = DiscoveredMac {
+            instance_name: "Studio Mac".into(),
+            hostname: "studio-mac.local".into(),
+            ip: "192.168.1.43".into(),
+            port: 5900,
+            rtt_ms: Some(2.1),
+            is_apple_screen_sharing: true,
+            alternate_ips: vec![],
+        };
+
+        merge_discovered_peers(&mut map, vec![ethernet, wifi]);
+        assert_eq!(map.len(), 1);
+        let merged = map.values().next().expect("peer");
+        assert_eq!(merged.ip, "192.168.1.42");
+        assert!(merged.alternate_ips.contains(&"192.168.1.43".to_string()));
+    }
 }

@@ -496,6 +496,8 @@ def scan_lan_for_macs() -> list[dict]:
 
     def probe(host_id: int):
         ip = f"{prefix}.{host_id}"
+        if ip == local_ip:
+            return None
         t0 = time.perf_counter()
         try:
             with socket.create_connection((ip, 5900), timeout=0.15) as sock:

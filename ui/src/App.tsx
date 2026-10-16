@@ -102,7 +102,15 @@ export function App() {
           const nextList = [...prev];
           for (const d of discovered) {
             const osKind: PeerOsKind = d.is_apple_screen_sharing ? "macos" : "unknown";
-            const existingIdx = nextList.findIndex((p) => p.host === d.ip);
+            const canonicalId = `peer-${(d.hostname || d.ip).replace(/[^a-zA-Z0-9]/g, "-")}:${d.port || 5900}`;
+            const existingIdx = nextList.findIndex(
+              (p) =>
+                p.id === canonicalId ||
+                p.host === d.ip ||
+                (d.hostname && p.host.toLowerCase() === d.hostname.toLowerCase()) ||
+                (d.alternate_ips && d.alternate_ips.includes(p.host))
+            );
+
             if (existingIdx >= 0) {
               const existing = nextList[existingIdx];
               if (existing) {
@@ -115,7 +123,7 @@ export function App() {
               }
             } else {
               const newPeer: PeerDevice = {
-                id: `peer-${d.ip.replace(/[^a-zA-Z0-9]/g, "-")}-${d.port || 5900}`,
+                id: canonicalId,
                 name: d.instance_name || (d.is_apple_screen_sharing ? `macOS Host (${d.ip})` : `Remote Host (${d.ip})`),
                 host: d.ip,
                 port: d.port || 5900,
@@ -134,7 +142,7 @@ export function App() {
         if (!activePeerId && discovered.length > 0) {
           const firstDiscovered = discovered[0];
           if (firstDiscovered) {
-            setActivePeerId(`peer-${firstDiscovered.ip.replace(/[^a-zA-Z0-9]/g, "-")}-${firstDiscovered.port || 5900}`);
+            setActivePeerId(`peer-${(firstDiscovered.hostname || firstDiscovered.ip).replace(/[^a-zA-Z0-9]/g, "-")}:${firstDiscovered.port || 5900}`);
           }
         }
       }
