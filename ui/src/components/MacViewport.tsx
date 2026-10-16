@@ -184,8 +184,10 @@ export const MacViewport: FC<Props> = ({
         }}
       />
       <div style={{ position: "absolute", bottom: 12, right: 16, background: "rgba(15,20,32,0.82)", border: "1px solid #263047", padding: "4px 10px", borderRadius: 6, fontSize: 11, color: "#93c5fd" }}>
-        {connected ? `Live Stream • ${width}×${height} • ${fps} upd/s` : "Disconnected — Click Connect to start Screen Sharing"}
+        {connected ? `Live Stream • ${width}×${height} • ${fps} upd/s` : "Disconnected — Click Connect to start remote session"}
       </div>
     </div>
   );
 };
+
+export const RemoteViewport = MacViewport;

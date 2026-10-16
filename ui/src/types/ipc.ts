@@ -51,6 +51,26 @@ export interface ClipboardPayload {
   text: string;
 }
 
+export type PeerOsKind = "macos" | "windows" | "linux" | "unknown";
+export type PeerProtocol = "rfb" | "orchard-stream";
+export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
+
+export interface SavedPeerProfile {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  osKind: string;
+  protocol: string;
+  width: number;
+  height: number;
+  rttMs: number | null;
+  savedUsername: string | null;
+  hasSavedPassword: boolean;
+  isFavorite: boolean;
+  lastConnectedAt: number | null;
+}
+
 export interface PeerDevice {
   id: string;
   name: string;
@@ -61,6 +81,9 @@ export interface PeerDevice {
   rttMs: number | null;
   connected: boolean;
   isAppleServer?: boolean;
+  osKind?: PeerOsKind;
+  hasSavedPassword?: boolean;
+  savedUsername?: string | null;
 }
 
 export interface PeerConnectionStateEvent {

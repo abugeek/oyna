@@ -505,8 +505,8 @@ def scan_lan_for_macs() -> list[dict]:
                 if banner.startswith("RFB "):
                     is_apple = "003.889" in banner
                     return {
-                        "id": f"mac-{host_id}",
-                        "name": f"Mac Mini ({ip})" if is_apple else f"VNC Host ({ip})",
+                        "id": f"peer-{host_id}",
+                        "name": f"macOS Host ({ip})" if is_apple else f"VNC Host ({ip})",
                         "host": ip,
                         "port": 5900,
                         "rttMs": rtt,
@@ -528,7 +528,7 @@ STANDALONE_HTML = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
-<title>OrchardPane - Standalone Mac Mini Studio</title>
+<title>OrchardPane - Standalone Remote Desktop Studio</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
   body { background: #090b10; color: #f3f4f6; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: flex; height: 100vh; overflow: hidden; }
@@ -551,20 +551,20 @@ STANDALONE_HTML = """<!doctype html>
       <strong style="font-size:16px;">OrchardPane</strong>
       <button onclick="scanLan()">Scan LAN</button>
     </div>
-    <div style="font-size:11px;color:#9ca3af;">Press <code>Ctrl + `</code> to swap Mac Minis</div>
+    <div style="font-size:11px;color:#9ca3af;">Press <code>Ctrl + `</code> to swap active peers</div>
     <div id="mac-list" style="display:flex;flex-direction:column;gap:8px;flex:1;overflow-y:auto;"></div>
     <div style="border-top:1px solid #1e2536;padding-top:10px;display:flex;flex-direction:column;gap:6px;">
-      <div style="font-size:12px;font-weight:600;">Connect Mac Mini (:5900)</div>
-      <input id="host" placeholder="IP or mac-mini.local" value="192.168.1.100"/>
-      <input id="user" placeholder="macOS Username (Apple ARD Type 30)"/>
-      <input id="pass" type="password" placeholder="macOS or VNC Password"/>
-      <button class="primary" onclick="connectMac()">Connect Mac Mini</button>
+      <div style="font-size:12px;font-weight:600;">Connect Remote Host (:5900)</div>
+      <input id="host" placeholder="IP or hostname" value=""/>
+      <input id="user" placeholder="Username (Apple ARD Type 30 / OS User)"/>
+      <input id="pass" type="password" placeholder="Password / PIN"/>
+      <button class="primary" onclick="connectMac()">Connect Remote Host</button>
       <div id="status" style="font-size:11px;color:#93c5fd;">Ready</div>
     </div>
   </aside>
   <main>
     <header>
-      <div id="active-title" style="font-size:13px;font-weight:600;">No Mac Connected</div>
+      <div id="active-title" style="font-size:13px;font-weight:600;">No Peer Connected</div>
       <div style="display:flex;gap:6px;">
         <button onclick="sendGesture('MissionControl')">Mission Control (⌃↑)</button>
         <button onclick="sendGesture('AppExpose')">App Exposé (⌃↓)</button>

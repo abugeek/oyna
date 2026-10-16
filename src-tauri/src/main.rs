@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod session;
+mod storage;
 
 use std::collections::HashMap;
 use tokio::sync::Mutex;
@@ -199,6 +200,48 @@ async fn send_clipboard_to_mac(
     Ok(())
 }
 
+#[tauri::command]
+async fn list_saved_peers() -> Result<Vec<storage::SavedPeerProfile>, String> {
+    Ok(storage::load_saved_peers())
+}
+
+#[tauri::command]
+async fn upsert_saved_peer(
+    mut profile: storage::SavedPeerProfile,
+    password: Option<String>,
+) -> Result<storage::SavedPeerProfile, String> {
+    if let Some(pwd) = password {
+        if !pwd.is_empty() {
+            storage::save_keyring_password(&profile.id, &pwd)?;
+            profile.has_saved_password = true;
+        }
+    }
+    let mut peers = storage::load_saved_peers();
+    if let Some(idx) = peers.iter().position(|p| p.id == profile.id) {
+        peers[idx] = profile.clone();
+    } else {
+        peers.push(profile.clone());
+    }
+    storage::save_saved_peers(&peers)?;
+    tracing::info!(peer_id = %profile.id, name = %profile.name, "Upserted saved peer profile");
+    Ok(profile)
+}
+
+#[tauri::command]
+async fn remove_saved_peer(peer_id: String) -> Result<(), String> {
+    let mut peers = storage::load_saved_peers();
+    peers.retain(|p| p.id != peer_id);
+    storage::save_saved_peers(&peers)?;
+    let _ = storage::delete_keyring_password(&peer_id);
+    tracing::info!(%peer_id, "Removed saved peer profile");
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_saved_password(peer_id: String) -> Result<Option<String>, String> {
+    storage::get_keyring_password(&peer_id)
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -225,6 +268,10 @@ fn main() {
             send_wheel_event,
             trigger_mac_gesture,
             send_clipboard_to_mac,
+            list_saved_peers,
+            upsert_saved_peer,
+            remove_saved_peer,
+            get_saved_password,
         ])
         .run(tauri::generate_context!())
     {
