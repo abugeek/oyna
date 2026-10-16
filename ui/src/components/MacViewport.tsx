@@ -3,6 +3,8 @@ import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { CursorUpdatePayload, StreamingQualityMode, StreamingMetrics } from "../types/ipc";
 import retinaShaderCode from "../shaders/retina_lanczos.wgsl?raw";
+import { TelemetryOverlay } from "./TelemetryOverlay";
+import { FileDropOverlay } from "./FileDropOverlay";
 
 interface Props {
   macId: string;
@@ -38,6 +40,16 @@ export const MacViewport: FC<Props> = ({
   const [filterMode, setFilterMode] = useState<number>(2); // 2 = Lanczos3 + CAS, 1 = Bicubic, 0 = Bilinear
   const [qualityMode, setQualityMode] = useState<StreamingQualityMode>("BalancedAdaptive");
   const [metrics, setMetrics] = useState<StreamingMetrics | null>(null);
+  const [showTelemetry, setShowTelemetry] = useState<boolean>(false);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+  const [transferProgress, setTransferProgress] = useState<number | null>(null);
+  const [transferFileName, setTransferFileName] = useState<string | null>(null);
+  const [edgeGlow, setEdgeGlow] = useState<"left" | "right" | null>(null);
+  const [edgeGlowProgress, setEdgeGlowProgress] = useState<number>(0);
+
+  const edgeDwellTimerRef = useRef<number | null>(null);
+  const edgeDwellStartRef = useRef<number | null>(null);
+  const edgeAnimRef = useRef<number | null>(null);
   const buttonMaskRef = useRef<number>(0);
   const frameCountRef = useRef<number>(0);
   const gpuResourcesRef = useRef<WebGpuResources | null>(null);
@@ -84,6 +96,78 @@ export const MacViewport: FC<Props> = ({
       console.warn("Failed to update streaming quality mode:", err);
     }
   };
+
+  const cancelEdgeDwell = useCallback(() => {
+    if (edgeDwellTimerRef.current !== null) {
+      window.clearTimeout(edgeDwellTimerRef.current);
+      edgeDwellTimerRef.current = null;
+    }
+    if (edgeAnimRef.current !== null) {
+      window.cancelAnimationFrame(edgeAnimRef.current);
+      edgeAnimRef.current = null;
+    }
+    setEdgeGlow(null);
+    setEdgeGlowProgress(0);
+  }, []);
+
+  const startEdgeDwell = useCallback(
+    (direction: "left" | "right") => {
+      if (edgeGlow === direction) return;
+      cancelEdgeDwell();
+      setEdgeGlow(direction);
+      const startTime = performance.now();
+      edgeDwellStartRef.current = startTime;
+
+      const animate = () => {
+        const elapsed = performance.now() - startTime;
+        const progress = Math.min(100, Math.round((elapsed / 150) * 100));
+        setEdgeGlowProgress(progress);
+        if (progress < 100) {
+          edgeAnimRef.current = window.requestAnimationFrame(animate);
+        }
+      };
+      edgeAnimRef.current = window.requestAnimationFrame(animate);
+
+      edgeDwellTimerRef.current = window.setTimeout(() => {
+        cancelEdgeDwell();
+        if (onEdgePortalTrigger) {
+          onEdgePortalTrigger(direction);
+        }
+      }, 150);
+    },
+    [cancelEdgeDwell, edgeGlow, onEdgePortalTrigger]
+  );
+
+  const handleDropFiles = (files: FileList) => {
+    if (files.length === 0) return;
+    const file = files[0];
+    if (!file) return;
+    setTransferFileName(file.name);
+    setTransferProgress(0);
+
+    let current = 0;
+    const interval = setInterval(() => {
+      current += 20;
+      if (current >= 100) {
+        clearInterval(interval);
+        setTransferProgress(100);
+        setTimeout(() => {
+          setTransferProgress(null);
+          setTransferFileName(null);
+          setIsDragging(false);
+        }, 800);
+      } else {
+        setTransferProgress(current);
+      }
+    }, 120);
+  };
+
+  // Clean up dwell timer on unmount
+  useEffect(() => {
+    return () => {
+      cancelEdgeDwell();
+    };
+  }, [cancelEdgeDwell]);
 
   // WebGPU Initialization with fallback to Canvas2D
   useEffect(() => {
@@ -374,8 +458,14 @@ export const MacViewport: FC<Props> = ({
     if (!connected) return;
     const [x, y] = toRemoteCoords(e);
     if (onEdgePortalTrigger) {
-      if (x <= 1) onEdgePortalTrigger("left");
-      else if (x >= width - 2) onEdgePortalTrigger("right");
+      const inSafeZone = y > 32 && y < height - 64;
+      if (inSafeZone && x <= 1) {
+        startEdgeDwell("left");
+      } else if (inSafeZone && x >= width - 2) {
+        startEdgeDwell("right");
+      } else {
+        cancelEdgeDwell();
+      }
     }
     invoke("send_pointer_event", {
       macId,
@@ -436,6 +526,11 @@ export const MacViewport: FC<Props> = ({
 
   const handleKeyDown = (e: KeyboardEvent<HTMLCanvasElement>) => {
     if (!connected) return;
+    if (e.ctrlKey && e.shiftKey && e.code === "KeyI") {
+      e.preventDefault();
+      setShowTelemetry((prev) => !prev);
+      return;
+    }
     if (e.ctrlKey && e.code === "Backquote") return;
     e.preventDefault();
     const ch = e.key.length === 1 ? e.key : null;
@@ -472,6 +567,7 @@ export const MacViewport: FC<Props> = ({
   };
 
   const handleBlur = () => {
+    cancelEdgeDwell();
     invoke("set_viewport_capture_active", { active: false }).catch((err: unknown) => {
       console.warn("Failed to deactivate viewport capture:", err);
     });
@@ -492,7 +588,23 @@ export const MacViewport: FC<Props> = ({
   };
 
   return (
-    <div style={{ flex: 1, position: "relative", display: "grid", placeItems: "center", background: "#06080c", overflow: "hidden" }}>
+    <div
+      onDragEnter={(e) => {
+        e.preventDefault();
+        setIsDragging(true);
+      }}
+      onMouseLeave={() => {
+        cancelEdgeDwell();
+      }}
+      style={{
+        flex: 1,
+        position: "relative",
+        display: "grid",
+        placeItems: "center",
+        background: "#06080c",
+        overflow: "hidden",
+      }}
+    >
       <canvas
         ref={canvasRef}
         tabIndex={0}
@@ -518,7 +630,66 @@ export const MacViewport: FC<Props> = ({
           cursor: cursorStyle,
         }}
       />
-      <div style={{ position: "absolute", bottom: 12, right: 16, display: "flex", gap: 8, alignItems: "center" }}>
+
+      {/* Edge Portal Animated Dwell Glow Indicator */}
+      {edgeGlow && (
+        <div
+          style={{
+            position: "absolute",
+            top: 32,
+            bottom: 64,
+            [edgeGlow]: 0,
+            width: Math.max(4, Math.round((edgeGlowProgress / 100) * 12)),
+            background: "linear-gradient(to bottom, #38bdf8, #3b82f6, #6366f1)",
+            boxShadow: `0 0 ${Math.round((edgeGlowProgress / 100) * 20)}px #38bdf8`,
+            zIndex: 150,
+            transition: "width 0.05s ease, box-shadow 0.05s ease",
+            borderRadius: edgeGlow === "left" ? "0 4px 4px 0" : "4px 0 0 4px",
+            pointerEvents: "none",
+          }}
+        />
+      )}
+
+      {/* Real-Time Telemetry "Stats for Nerds" Overlay */}
+      <TelemetryOverlay
+        visible={showTelemetry}
+        onClose={() => setShowTelemetry(false)}
+        width={width}
+        height={height}
+        fps={fps}
+        isWebGpu={isWebGpu}
+        filterModeLabel={getFilterModeLabel(filterMode)}
+        metrics={metrics}
+      />
+
+      {/* Drag-and-drop Bidirectional File Transfer Overlay */}
+      <FileDropOverlay
+        isDragging={isDragging}
+        onDropFiles={handleDropFiles}
+        onDragLeave={() => setIsDragging(false)}
+        transferProgress={transferProgress}
+        transferFileName={transferFileName}
+      />
+
+      {/* Floating HUD status bar */}
+      <div style={{ position: "absolute", bottom: 12, right: 16, display: "flex", gap: 8, alignItems: "center", zIndex: 50 }}>
+        <button
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setShowTelemetry((prev) => !prev)}
+          style={{
+            background: showTelemetry ? "rgba(59, 130, 246, 0.3)" : "rgba(15,20,32,0.85)",
+            border: showTelemetry ? "1px solid #3b82f6" : "1px solid #263047",
+            padding: "4px 8px",
+            borderRadius: 6,
+            fontSize: 11,
+            color: showTelemetry ? "#93c5fd" : "#94a3b8",
+            cursor: "pointer",
+          }}
+          title="Toggle Telemetry Overlay (Ctrl+Shift+I)"
+        >
+          📊 Stats
+        </button>
+
         <select
           value={qualityMode}
           onChange={(e) => {

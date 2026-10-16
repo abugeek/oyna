@@ -4,6 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import { MacViewport } from "./components/MacViewport";
 import { ConnectModal, ConnectFormValues } from "./components/ConnectModal";
 import { HostControlPanel } from "./components/HostControlPanel";
+import { CommandPalette } from "./components/CommandPalette";
+import { FloatingHud } from "./components/FloatingHud";
 import type {
   DiscoveredPeer,
   ServerInit,
@@ -49,6 +51,10 @@ export function App() {
   const [mainTab, setMainTab] = useState<"viewer" | "host">("viewer");
   const [connectTarget, setConnectTarget] = useState<PeerDevice | null>(null);
   const [scanning, setScanning] = useState<boolean>(false);
+  const [layoutMode, setLayoutMode] = useState<"1x1" | "1x2" | "2x2">("1x1");
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  const [showCommandPalette, setShowCommandPalette] = useState<boolean>(false);
   const lastCopiedTextRef = useRef<string>("");
 
   // Listen to remote resize, disconnect, and clipboard updates
@@ -111,6 +117,34 @@ export function App() {
     window.addEventListener("focus", syncLocalClipboard);
     return () => window.removeEventListener("focus", syncLocalClipboard);
   }, [activePeer]);
+
+  // Global Studio shortcuts (Ctrl+K palette, Ctrl+B sidebar, F11 fullscreen, Alt+1/2/3 layout)
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: globalThis.KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowCommandPalette((prev) => !prev);
+      } else if (e.key === "F11") {
+        e.preventDefault();
+        setIsFullscreen((prev) => !prev);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSidebarCollapsed((prev) => !prev);
+      } else if (e.altKey && e.key === "1") {
+        e.preventDefault();
+        setLayoutMode("1x1");
+      } else if (e.altKey && e.key === "2") {
+        e.preventDefault();
+        setLayoutMode("1x2");
+      } else if (e.altKey && e.key === "3") {
+        e.preventDefault();
+        setLayoutMode("2x2");
+      }
+    };
+
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, []);
 
   const handleScanLan = async () => {
     setScanning(true);
@@ -269,8 +303,19 @@ export function App() {
   };
 
   return (
-    <div style={{ display: "flex", height: "100vh", width: "100vw" }}>
-      <aside style={{ width: 285, borderRight: "1px solid #1e2536", background: "#0d111a", padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+    <div style={{ display: "flex", height: "100vh", width: "100vw", background: "#06080c", overflow: "hidden" }}>
+      <aside
+        style={{
+          width: 285,
+          borderRight: "1px solid #1e2536",
+          background: "#0d111a",
+          padding: 14,
+          display: isFullscreen || sidebarCollapsed ? "none" : "flex",
+          flexDirection: "column",
+          gap: 10,
+          userSelect: "none",
+        }}
+      >
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <div style={{ fontWeight: 700, fontSize: 16 }}>OrchardPane</div>
           <button onClick={handleScanLan} disabled={scanning}>
@@ -410,58 +455,205 @@ export function App() {
         </button>
       </aside>
 
-      <main style={{ flex: 1, display: "flex", flexDirection: "column" }}>
+      <main style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", position: "relative" }}>
         {mainTab === "host" ? (
           <HostControlPanel />
         ) : activePeer ? (
           <>
-            <header style={{ height: 50, borderBottom: "1px solid #1e2536", background: "#0f1420", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 16px" }}>
-              <div style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 8 }}>
-                <span>{getOsBadge(activePeer.osKind)}</span>
-                <strong>{activePeer.name}</strong> ({activePeer.host}:{activePeer.port})
+            <header
+              style={{
+                height: 50,
+                borderBottom: "1px solid #1e2536",
+                background: "#0f1420",
+                display: isFullscreen ? "none" : "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "0 14px",
+                gap: 8,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <button
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+                  style={{
+                    background: "transparent",
+                    border: "1px solid #263047",
+                    color: "#94a3b8",
+                    padding: "4px 8px",
+                    borderRadius: 6,
+                    cursor: "pointer",
+                  }}
+                  title="Toggle Sidebar (Ctrl+B)"
+                >
+                  ☰
+                </button>
+                <button
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setShowCommandPalette(true)}
+                  style={{
+                    background: "#182133",
+                    border: "1px solid #2a354d",
+                    color: "#93c5fd",
+                    padding: "4px 10px",
+                    borderRadius: 6,
+                    cursor: "pointer",
+                    fontSize: 12,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                  title="Open Quick Command Palette (Ctrl+K)"
+                >
+                  <span>🔍</span>
+                  <span>Commands</span>
+                  <kbd style={{ fontSize: 10, background: "#253147", padding: "1px 5px", borderRadius: 4 }}>Ctrl+K</kbd>
+                </button>
+                <div style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 6, marginLeft: 6 }}>
+                  <span>{getOsBadge(activePeer.osKind)}</span>
+                  <strong>{activePeer.name}</strong>
+                  <span style={{ color: "#64748b", fontSize: 11 }}>({activePeer.host}:{activePeer.port})</span>
+                </div>
               </div>
-              <div style={{ display: "flex", gap: 6 }}>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                {/* Multi-layout switcher */}
+                <div style={{ display: "flex", background: "#151d2e", borderRadius: 6, padding: 2, border: "1px solid #243048" }}>
+                  {(["1x1", "1x2", "2x2"] as const).map((l) => (
+                    <button
+                      key={l}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setLayoutMode(l)}
+                      style={{
+                        background: layoutMode === l ? "#3b82f6" : "transparent",
+                        color: layoutMode === l ? "#ffffff" : "#64748b",
+                        border: "none",
+                        borderRadius: 4,
+                        padding: "3px 8px",
+                        fontSize: 11,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                      title={`Switch Layout: ${l} (Alt+${l === "1x1" ? "1" : l === "1x2" ? "2" : "3"})`}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+
                 <button onMouseDown={(e) => e.preventDefault()} onClick={toggleTerminalMode}>
-                  {terminalPassthrough ? "Ctrl Passthrough: ON" : "Ctrl ⌘ Swap: ON"}
+                  {terminalPassthrough ? "Ctrl Passthrough" : "Ctrl ⌘ Swap"}
                 </button>
                 <button onMouseDown={(e) => e.preventDefault()} onClick={() => setEdgePortal(!edgePortal)}>
                   {edgePortal ? "Edge Portal: ON" : "Edge Portal: OFF"}
                 </button>
+
                 {activePeer.osKind === "macos" ? (
                   <>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("MissionControl")}>Mission Control (⌃↑)</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("AppExpose")}>App Exposé (⌃↓)</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("Spotlight")}>Spotlight (⌘Space)</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("SpaceLeft")}>Space ◀</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("SpaceRight")}>Space ▶</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("ScreenshotArea")}>Screenshot (⌘⇧4)</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("MissionControl")} title="Mission Control (⌃↑)">⌃↑</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("AppExpose")} title="App Exposé (⌃↓)">⌃↓</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("Spotlight")} title="Spotlight (⌘Space)">⌘Space</button>
                   </>
                 ) : (
                   <>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("MissionControl")}>Task View / Overview</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("Spotlight")}>Search / Run</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("ShowDesktop")}>Show Desktop</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("LockScreen")}>Lock Screen</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("MissionControl")} title="Task View">Task View</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("ShowDesktop")} title="Show Desktop">Desktop</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("LockScreen")} title="Lock Screen">Lock</button>
                   </>
                 )}
+
+                <button
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setIsFullscreen(!isFullscreen)}
+                  style={{
+                    background: "#1e293b",
+                    border: "1px solid #334155",
+                    color: "#cbd5e1",
+                    padding: "4px 8px",
+                    borderRadius: 6,
+                    cursor: "pointer",
+                    fontSize: 12,
+                  }}
+                  title="Toggle Immersive Fullscreen Mode (F11)"
+                >
+                  ⛶
+                </button>
               </div>
             </header>
 
-            <MacViewport
-              macId={activePeer.id}
-              width={activePeer.width}
-              height={activePeer.height}
-              connected={activePeer.connected}
-              onEdgePortalTrigger={
-                edgePortal
-                  ? () => {
-                      const idx = peers.findIndex((p) => p.id === activePeer.id);
-                      const next = peers[(idx + 1) % peers.length];
-                      if (next) setActivePeerId(next.id);
-                    }
-                  : undefined
-              }
-            />
+            {layoutMode === "1x1" && (
+              <MacViewport
+                macId={activePeer.id}
+                width={activePeer.width}
+                height={activePeer.height}
+                connected={activePeer.connected}
+                onEdgePortalTrigger={
+                  edgePortal
+                    ? () => {
+                        const idx = peers.findIndex((p) => p.id === activePeer.id);
+                        const next = peers[(idx + 1) % peers.length];
+                        if (next) setActivePeerId(next.id);
+                      }
+                    : undefined
+                }
+              />
+            )}
+
+            {layoutMode === "1x2" && (
+              <div style={{ flex: 1, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, background: "#06080c", padding: 6 }}>
+                {[activePeer, ...peers.filter((p) => p.id !== activePeer.id && p.connected)]
+                  .slice(0, 2)
+                  .map((peer) => (
+                    <div
+                      key={peer.id}
+                      onClick={() => setActivePeerId(peer.id)}
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        border: peer.id === activePeer.id ? "2px solid #3b82f6" : "1px solid #1e2536",
+                        borderRadius: 8,
+                        overflow: "hidden",
+                        position: "relative",
+                        background: "#0c101a",
+                      }}
+                    >
+                      <div style={{ height: 26, background: "#0f172a", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 10px", fontSize: 11, borderBottom: "1px solid #1e2536" }}>
+                        <span>{getOsBadge(peer.osKind)} <strong>{peer.name}</strong></span>
+                        <span style={{ color: "#64748b" }}>{peer.width}×{peer.height}</span>
+                      </div>
+                      <MacViewport macId={peer.id} width={peer.width} height={peer.height} connected={peer.connected} />
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {layoutMode === "2x2" && (
+              <div style={{ flex: 1, display: "grid", gridTemplateColumns: "1fr 1fr", gridTemplateRows: "1fr 1fr", gap: 6, background: "#06080c", padding: 6 }}>
+                {[activePeer, ...peers.filter((p) => p.id !== activePeer.id && p.connected)]
+                  .slice(0, 4)
+                  .map((peer) => (
+                    <div
+                      key={peer.id}
+                      onClick={() => setActivePeerId(peer.id)}
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        border: peer.id === activePeer.id ? "2px solid #3b82f6" : "1px solid #1e2536",
+                        borderRadius: 8,
+                        overflow: "hidden",
+                        position: "relative",
+                        background: "#0c101a",
+                      }}
+                    >
+                      <div style={{ height: 26, background: "#0f172a", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 10px", fontSize: 11, borderBottom: "1px solid #1e2536" }}>
+                        <span>{getOsBadge(peer.osKind)} <strong>{peer.name}</strong></span>
+                        <span style={{ color: "#64748b" }}>{peer.width}×{peer.height}</span>
+                      </div>
+                      <MacViewport macId={peer.id} width={peer.width} height={peer.height} connected={peer.connected} />
+                    </div>
+                  ))}
+              </div>
+            )}
           </>
         ) : (
           <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#9ca3af", gap: 16 }}>
@@ -501,6 +693,44 @@ export function App() {
           </div>
         )}
       </main>
+
+      {/* Floating HUD in Fullscreen Mode */}
+      <FloatingHud
+        visible={isFullscreen && mainTab === "viewer"}
+        peers={peers.filter((p) => p.connected)}
+        activePeer={activePeer}
+        layoutMode={layoutMode}
+        onSelectPeer={(id) => setActivePeerId(id)}
+        onSelectLayout={(l) => setLayoutMode(l)}
+        onTriggerGesture={(g) => triggerGesture(g)}
+        onExitFullscreen={() => setIsFullscreen(false)}
+      />
+
+      {/* Quick Command Palette (Ctrl+K) */}
+      <CommandPalette
+        open={showCommandPalette}
+        peers={peers}
+        activePeerId={activePeerId}
+        onClose={() => setShowCommandPalette(false)}
+        onSelectPeer={(id) => setActivePeerId(id)}
+        onTriggerGesture={(g) => triggerGesture(g)}
+        onToggleLayout={(l) => setLayoutMode(l)}
+        onToggleFullscreen={() => setIsFullscreen((prev) => !prev)}
+        onToggleHostMode={() => setMainTab((prev) => (prev === "host" ? "viewer" : "host"))}
+        onOpenConnectModal={() =>
+          setConnectTarget({
+            id: `peer-${Date.now()}`,
+            name: "",
+            host: "",
+            port: 5900,
+            width: 1920,
+            height: 1080,
+            rttMs: null,
+            connected: false,
+            osKind: "unknown",
+          })
+        }
+      />
 
       {connectTarget && (
         <ConnectModal
