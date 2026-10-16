@@ -181,3 +181,24 @@ export interface HostStatus {
   auth_mode: HostAuthMode;
   guests: GuestInfo[];
 }
+
+export type StreamingQualityMode =
+  | "UltraText"
+  | "BalancedAdaptive"
+  | "HighFramerate"
+  | "LanBroadcast";
+
+export type VideoCodec = "H264" | "Hevc" | "Av1" | "ZstdLossless";
+
+export interface StreamingMetrics {
+  current_mode: StreamingQualityMode;
+  active_codec: VideoCodec;
+  fps: number;
+  bandwidth_kbps: number;
+  rtt_ms: number;
+  decode_time_ms: number;
+  packet_loss_pct: number;
+  total_video_frames: number;
+  total_lossless_tiles: number;
+  multicast_enabled: boolean;
+}

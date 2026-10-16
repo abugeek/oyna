@@ -11,6 +11,9 @@ use tokio::sync::Mutex;
 use host::{HostManager, HostStatus, StartHostRequest};
 use orchardpane_bonjour_discovery::{scan_mac_minis, DiscoveredMac};
 use orchardpane_mac_input_bridge::{MacInputBridge, MacInputConfig, MacSystemGesture};
+use orchardpane_orchard_stream::{
+    ControlMessage, StreamEngine, StreamingMetrics, StreamingQualityMode,
+};
 use orchardpane_rfb_protocol::{Credentials, ServerInit};
 use orchardpane_screen_capture::DisplayInfo;
 use session::{MacSessionHandle, SessionCommand};
@@ -20,6 +23,7 @@ struct AppState {
     sessions: Mutex<HashMap<String, MacSessionHandle>>,
     input_bridge: Mutex<MacInputBridge>,
     host: HostManager,
+    stream_engine: Mutex<StreamEngine>,
 }
 
 #[tauri::command]
@@ -347,6 +351,35 @@ async fn set_guest_permission(
     state.host.set_guest_permission(&guest_id, view_only).await
 }
 
+#[tauri::command]
+async fn set_streaming_quality_mode(
+    state: tauri::State<'_, AppState>,
+    mode: StreamingQualityMode,
+) -> Result<(), String> {
+    let mut engine = state.stream_engine.lock().await;
+    engine.set_quality_mode(mode);
+    tracing::info!(?mode, "Streaming quality mode updated");
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_streaming_metrics(
+    state: tauri::State<'_, AppState>,
+) -> Result<StreamingMetrics, String> {
+    let engine = state.stream_engine.lock().await;
+    Ok(engine.get_metrics())
+}
+
+#[tauri::command]
+async fn report_qos_feedback(
+    state: tauri::State<'_, AppState>,
+    feedback: ControlMessage,
+) -> Result<(), String> {
+    let mut engine = state.stream_engine.lock().await;
+    engine.handle_qos_feedback(&feedback);
+    Ok(())
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -365,6 +398,11 @@ fn main() {
             sessions: Mutex::new(HashMap::new()),
             input_bridge: Mutex::new(MacInputBridge::new(MacInputConfig::default())),
             host: HostManager::new(),
+            stream_engine: Mutex::new(StreamEngine::new(
+                1920,
+                1080,
+                StreamingQualityMode::BalancedAdaptive,
+            )),
         })
         .invoke_handler(tauri::generate_handler![
             discover_macs,
@@ -389,6 +427,9 @@ fn main() {
             get_host_status,
             kick_guest,
             set_guest_permission,
+            set_streaming_quality_mode,
+            get_streaming_metrics,
+            report_qos_feedback,
         ])
         .run(tauri::generate_context!())
     {

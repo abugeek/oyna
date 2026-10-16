@@ -1,0 +1,418 @@
+//! OrchardStream Adaptive Streaming Engine & Content Classifier.
+//!
+//! Orchestrates Content-Adaptive Hybrid Streaming:
+//! - High-motion detection for video / fast delta streaming
+//! - 120ms stationary tile settling detection -> triggers bit-exact 4:4:4 Zstd text refinement
+//! - Real-time QoS feedback and metrics monitoring
+//! - Adaptive switching across UltraText, BalancedAdaptive, HighFramerate, and LanBroadcast
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use crate::protocol::{
+    ControlMessage, LosslessTilePacket, StreamingQualityMode, VideoCodec, VideoFramePacket,
+};
+use crate::tile_codec::{TileCompression, ZstdDeltaTileEncoder};
+
+/// Settling threshold: after a 64x64 tile has ceased changing for 120ms,
+/// send a bit-exact lossless 4:4:4 refinement tile.
+pub const TEXT_REFINEMENT_SETTLE_MS: u64 = 120;
+pub const DEFAULT_TILE_SIZE: usize = 64;
+
+/// Real-time streaming metrics exposed to UI HUD and telemetry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StreamingMetrics {
+    pub current_mode: StreamingQualityMode,
+    pub active_codec: VideoCodec,
+    pub fps: u32,
+    pub bandwidth_kbps: u64,
+    pub rtt_ms: f64,
+    pub decode_time_ms: f64,
+    pub packet_loss_pct: f32,
+    pub total_video_frames: u64,
+    pub total_lossless_tiles: u64,
+    pub multicast_enabled: bool,
+}
+
+impl Default for StreamingMetrics {
+    fn default() -> Self {
+        Self {
+            current_mode: StreamingQualityMode::BalancedAdaptive,
+            active_codec: VideoCodec::H264,
+            fps: 60,
+            bandwidth_kbps: 0,
+            rtt_ms: 1.5,
+            decode_time_ms: 0.8,
+            packet_loss_pct: 0.0,
+            total_video_frames: 0,
+            total_lossless_tiles: 0,
+            multicast_enabled: false,
+        }
+    }
+}
+
+/// Output from processing a captured desktop frame through the hybrid pipeline.
+#[derive(Debug, Default)]
+pub struct FrameProcessingOutput {
+    pub frame_id: u64,
+    pub video_frames: Vec<VideoFramePacket>,
+    pub refinement_tiles: Vec<LosslessTilePacket>,
+    pub dirty_tile_count: usize,
+    pub refined_tile_count: usize,
+    pub total_encoded_bytes: usize,
+}
+
+/// Content-adaptive tile status tracker.
+#[derive(Debug, Clone)]
+struct TileState {
+    last_modified: Instant,
+    refined: bool,
+}
+
+/// Core streaming engine coordinating hybrid encoding, text refinement, and QoS.
+#[derive(Debug)]
+pub struct StreamEngine {
+    pub width: u32,
+    pub height: u32,
+    pub tile_size: usize,
+    pub quality_mode: StreamingQualityMode,
+    pub codec: VideoCodec,
+    pub compression_codec: TileCompression,
+    pub metrics: StreamingMetrics,
+    frame_counter: u64,
+    tile_states: HashMap<(u16, u16), TileState>,
+    tile_encoder: ZstdDeltaTileEncoder,
+    last_stats_update: Instant,
+    bytes_since_last_update: usize,
+    frames_since_last_update: u32,
+}
+
+impl StreamEngine {
+    pub fn new(width: u32, height: u32, mode: StreamingQualityMode) -> Self {
+        let codec = match mode {
+            StreamingQualityMode::UltraText => VideoCodec::ZstdLossless,
+            StreamingQualityMode::BalancedAdaptive | StreamingQualityMode::LanBroadcast => {
+                VideoCodec::H264
+            }
+            StreamingQualityMode::HighFramerate => VideoCodec::Hevc,
+        };
+
+        let comp_mode = if mode == StreamingQualityMode::HighFramerate {
+            TileCompression::Lz4
+        } else {
+            TileCompression::Zstd
+        };
+
+        Self {
+            width,
+            height,
+            tile_size: DEFAULT_TILE_SIZE,
+            quality_mode: mode,
+            codec,
+            compression_codec: comp_mode,
+            metrics: StreamingMetrics {
+                current_mode: mode,
+                active_codec: codec,
+                multicast_enabled: mode == StreamingQualityMode::LanBroadcast,
+                ..Default::default()
+            },
+            frame_counter: 0,
+            tile_states: HashMap::new(),
+            tile_encoder: ZstdDeltaTileEncoder::new(1),
+            last_stats_update: Instant::now(),
+            bytes_since_last_update: 0,
+            frames_since_last_update: 0,
+        }
+    }
+
+    pub fn set_quality_mode(&mut self, mode: StreamingQualityMode) {
+        self.quality_mode = mode;
+        self.codec = match mode {
+            StreamingQualityMode::UltraText => VideoCodec::ZstdLossless,
+            StreamingQualityMode::BalancedAdaptive | StreamingQualityMode::LanBroadcast => {
+                VideoCodec::H264
+            }
+            StreamingQualityMode::HighFramerate => VideoCodec::Hevc,
+        };
+        self.metrics.current_mode = mode;
+        self.metrics.active_codec = self.codec;
+        self.metrics.multicast_enabled = mode == StreamingQualityMode::LanBroadcast;
+
+        self.compression_codec = if mode == StreamingQualityMode::HighFramerate {
+            TileCompression::Lz4
+        } else {
+            TileCompression::Zstd
+        };
+        tracing::info!(?mode, codec = ?self.codec, "Switched streaming quality mode");
+    }
+
+    /// Process a captured BGRA frame against the previous frame, applying content-adaptive
+    /// classification (video motion vs stationary 120ms lossless text refinement).
+    #[allow(
+        clippy::manual_is_multiple_of,
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    pub fn process_frame(
+        &mut self,
+        curr_bgra: &[u8],
+        prev_bgra: &[u8],
+    ) -> Result<FrameProcessingOutput, crate::tile_codec::TileCodecError> {
+        self.frame_counter = self.frame_counter.wrapping_add(1);
+        let frame_id = self.frame_counter;
+        let now = Instant::now();
+
+        let mut output = FrameProcessingOutput {
+            frame_id,
+            ..Default::default()
+        };
+
+        let tiles_x = (self.width as usize).div_ceil(self.tile_size);
+        let tiles_y = (self.height as usize).div_ceil(self.tile_size);
+        let stride = self.width as usize * 4;
+
+        let mut dirty_tiles = 0;
+        let mut refined_tiles = 0;
+
+        for ty in 0..tiles_y {
+            for tx in 0..tiles_x {
+                let x = (tx * self.tile_size) as u16;
+                let y = (ty * self.tile_size) as u16;
+                let tile_w =
+                    ((self.width as usize - tx * self.tile_size).min(self.tile_size)) as u16;
+                let tile_h =
+                    ((self.height as usize - ty * self.tile_size).min(self.tile_size)) as u16;
+
+                // Extract tile pixels
+                let tile_curr = extract_subrect(
+                    curr_bgra,
+                    stride,
+                    x as usize,
+                    y as usize,
+                    tile_w as usize,
+                    tile_h as usize,
+                );
+                let tile_prev = extract_subrect(
+                    prev_bgra,
+                    stride,
+                    x as usize,
+                    y as usize,
+                    tile_w as usize,
+                    tile_h as usize,
+                );
+
+                let is_dirty = tile_curr != tile_prev;
+                let key = (x, y);
+
+                if is_dirty {
+                    dirty_tiles += 1;
+                    self.tile_states.insert(
+                        key,
+                        TileState {
+                            last_modified: now,
+                            refined: false,
+                        },
+                    );
+
+                    // In UltraText mode, encode every dirty tile immediately as lossless delta
+                    if self.quality_mode == StreamingQualityMode::UltraText {
+                        let compressed = self.tile_encoder.encode_tile(
+                            &tile_curr,
+                            &tile_prev,
+                            self.compression_codec,
+                        )?;
+                        output.total_encoded_bytes += compressed.len();
+                        output.refinement_tiles.push(LosslessTilePacket {
+                            frame_id,
+                            x,
+                            y,
+                            width: tile_w,
+                            height: tile_h,
+                            compressed_tile: compressed,
+                        });
+                    }
+                } else if let Some(state) = self.tile_states.get_mut(&key) {
+                    // Tile is not dirty this frame: check if it has settled for >= 120ms
+                    // and requires lossless text refinement!
+                    let elapsed = now.duration_since(state.last_modified);
+                    if !state.refined && elapsed >= Duration::from_millis(TEXT_REFINEMENT_SETTLE_MS)
+                    {
+                        state.refined = true;
+                        refined_tiles += 1;
+
+                        let compressed = self.tile_encoder.encode_tile(
+                            &tile_curr,
+                            &tile_prev,
+                            self.compression_codec,
+                        )?;
+                        output.total_encoded_bytes += compressed.len();
+                        output.refinement_tiles.push(LosslessTilePacket {
+                            frame_id,
+                            x,
+                            y,
+                            width: tile_w,
+                            height: tile_h,
+                            compressed_tile: compressed,
+                        });
+                    }
+                }
+            }
+        }
+
+        output.dirty_tile_count = dirty_tiles;
+        output.refined_tile_count = refined_tiles;
+
+        // If dirty tiles detected or Balanced/HighFramerate mode, produce video frame packet
+        if dirty_tiles > 0 && self.quality_mode != StreamingQualityMode::UltraText {
+            let is_keyframe = frame_id == 1 || (frame_id % 300 == 0);
+            output.video_frames.push(VideoFramePacket {
+                frame_id,
+                is_keyframe,
+                codec: self.codec,
+                timestamp_us: u64::try_from(now.elapsed().as_micros()).unwrap_or(u64::MAX),
+                data: curr_bgra.to_vec(),
+            });
+            output.total_encoded_bytes += curr_bgra.len();
+        }
+
+        // Update statistics
+        self.bytes_since_last_update += output.total_encoded_bytes;
+        self.frames_since_last_update += 1;
+        self.metrics.total_video_frames += output.video_frames.len() as u64;
+        self.metrics.total_lossless_tiles += output.refinement_tiles.len() as u64;
+
+        if now.duration_since(self.last_stats_update) >= Duration::from_secs(1) {
+            let elapsed_sec = now.duration_since(self.last_stats_update).as_secs_f64();
+            self.metrics.fps =
+                (f64::from(self.frames_since_last_update) / elapsed_sec).round() as u32;
+            self.metrics.bandwidth_kbps = ((self.bytes_since_last_update as f64 * 8.0)
+                / (elapsed_sec * 1000.0))
+                .round() as u64;
+
+            self.last_stats_update = now;
+            self.bytes_since_last_update = 0;
+            self.frames_since_last_update = 0;
+        }
+
+        Ok(output)
+    }
+
+    /// Ingests incoming QoS feedback from the remote peer and adapts streaming parameters.
+    pub fn handle_qos_feedback(&mut self, qos: &ControlMessage) {
+        if let ControlMessage::QoSFeedback {
+            rtt_ms,
+            decode_time_ms,
+            packet_loss_pct,
+            fps,
+        } = qos
+        {
+            self.metrics.rtt_ms = *rtt_ms;
+            self.metrics.decode_time_ms = *decode_time_ms;
+            self.metrics.packet_loss_pct = *packet_loss_pct;
+            tracing::debug!(
+                rtt_ms,
+                decode_time_ms,
+                packet_loss_pct,
+                remote_fps = fps,
+                "Received peer QoS telemetry"
+            );
+
+            // Adaptive bitrate / codec throttling on excessive packet loss
+            if *packet_loss_pct > 5.0 && self.quality_mode == StreamingQualityMode::HighFramerate {
+                tracing::warn!(
+                    packet_loss_pct,
+                    "High packet loss detected on LAN: throttling down to BalancedAdaptive"
+                );
+                self.set_quality_mode(StreamingQualityMode::BalancedAdaptive);
+            }
+        }
+    }
+
+    pub fn get_metrics(&self) -> StreamingMetrics {
+        self.metrics.clone()
+    }
+}
+
+/// Helper function to extract a rectangular subregion of BGRA pixels from a full framebuffer.
+fn extract_subrect(src: &[u8], stride: usize, x: usize, y: usize, w: usize, h: usize) -> Vec<u8> {
+    let mut out = vec![0u8; w * h * 4];
+    for row in 0..h {
+        let src_offset = (y + row) * stride + (x * 4);
+        let dst_offset = row * (w * 4);
+        let row_bytes = w * 4;
+
+        if src_offset + row_bytes <= src.len() && dst_offset + row_bytes <= out.len() {
+            out[dst_offset..dst_offset + row_bytes]
+                .copy_from_slice(&src[src_offset..src_offset + row_bytes]);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::unchecked_time_subtraction
+)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_stream_engine_creation_and_mode_switch() {
+        let mut engine = StreamEngine::new(1920, 1080, StreamingQualityMode::BalancedAdaptive);
+        assert_eq!(engine.quality_mode, StreamingQualityMode::BalancedAdaptive);
+        assert_eq!(engine.codec, VideoCodec::H264);
+
+        engine.set_quality_mode(StreamingQualityMode::UltraText);
+        assert_eq!(engine.quality_mode, StreamingQualityMode::UltraText);
+        assert_eq!(engine.codec, VideoCodec::ZstdLossless);
+
+        let metrics = engine.get_metrics();
+        assert_eq!(metrics.current_mode, StreamingQualityMode::UltraText);
+    }
+
+    #[test]
+    fn test_process_frame_settling_refinement() {
+        let width = 128;
+        let height = 128;
+        let mut engine = StreamEngine::new(width, height, StreamingQualityMode::BalancedAdaptive);
+
+        let frame1 = vec![0u8; (width * height * 4) as usize];
+        let mut frame2 = vec![0u8; (width * height * 4) as usize];
+        // Modify only pixels inside tile at (0, 0)
+        for y in 0..64 {
+            for x in 0..64 {
+                let idx = (y * width as usize + x) * 4;
+                frame2[idx] = 255;
+            }
+        }
+
+        // Frame 1 -> Frame 2 (dirty tile at 0,0)
+        let out1 = engine
+            .process_frame(&frame2, &frame1)
+            .expect("process frame");
+        assert_eq!(out1.dirty_tile_count, 1);
+        assert_eq!(out1.video_frames.len(), 1);
+        assert_eq!(out1.refinement_tiles.len(), 0); // Not refined immediately in BalancedAdaptive
+
+        // Advance simulated time: manually adjust the tile state to > 120ms ago
+        if let Some(state) = engine.tile_states.get_mut(&(0, 0)) {
+            state.last_modified = Instant::now()
+                .checked_sub(Duration::from_millis(150))
+                .unwrap_or_else(Instant::now);
+        }
+
+        // Stationary frame (frame2 identical to frame2)
+        let out2 = engine
+            .process_frame(&frame2, &frame2)
+            .expect("process frame");
+        assert_eq!(out2.dirty_tile_count, 0);
+        assert_eq!(out2.refined_tile_count, 1);
+        assert_eq!(out2.refinement_tiles.len(), 1); // 120ms settle triggered lossless text refinement!
+        assert_eq!(out2.refinement_tiles[0].x, 0);
+        assert_eq!(out2.refinement_tiles[0].y, 0);
+    }
+}

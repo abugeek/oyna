@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FC, type MouseEvent, type WheelEvent, type KeyboardEvent } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { CursorUpdatePayload } from "../types/ipc";
+import type { CursorUpdatePayload, StreamingQualityMode, StreamingMetrics } from "../types/ipc";
 import retinaShaderCode from "../shaders/retina_lanczos.wgsl?raw";
 
 interface Props {
@@ -36,6 +36,8 @@ export const MacViewport: FC<Props> = ({
   const [cursorStyle, setCursorStyle] = useState<string>("default");
   const [isWebGpu, setIsWebGpu] = useState<boolean>(false);
   const [filterMode, setFilterMode] = useState<number>(2); // 2 = Lanczos3 + CAS, 1 = Bicubic, 0 = Bilinear
+  const [qualityMode, setQualityMode] = useState<StreamingQualityMode>("BalancedAdaptive");
+  const [metrics, setMetrics] = useState<StreamingMetrics | null>(null);
   const buttonMaskRef = useRef<number>(0);
   const frameCountRef = useRef<number>(0);
   const gpuResourcesRef = useRef<WebGpuResources | null>(null);
@@ -62,6 +64,26 @@ export const MacViewport: FC<Props> = ({
       });
     };
   }, [macId]);
+
+  // Periodic OrchardStream QoS telemetry feedback polling
+  useEffect(() => {
+    if (!connected) return;
+    const intervalId = setInterval(() => {
+      invoke<StreamingMetrics>("get_streaming_metrics")
+        .then((m) => setMetrics(m))
+        .catch(() => {});
+    }, 2000);
+    return () => clearInterval(intervalId);
+  }, [connected]);
+
+  const handleQualityModeChange = async (mode: StreamingQualityMode) => {
+    setQualityMode(mode);
+    try {
+      await invoke("set_streaming_quality_mode", { mode });
+    } catch (err: unknown) {
+      console.warn("Failed to update streaming quality mode:", err);
+    }
+  };
 
   // WebGPU Initialization with fallback to Canvas2D
   useEffect(() => {
@@ -497,6 +519,29 @@ export const MacViewport: FC<Props> = ({
         }}
       />
       <div style={{ position: "absolute", bottom: 12, right: 16, display: "flex", gap: 8, alignItems: "center" }}>
+        <select
+          value={qualityMode}
+          onChange={(e) => {
+            void handleQualityModeChange(e.target.value as StreamingQualityMode);
+          }}
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            background: "rgba(15,20,32,0.85)",
+            border: "1px solid #3b82f6",
+            padding: "4px 8px",
+            borderRadius: 6,
+            fontSize: 11,
+            color: "#60a5fa",
+            cursor: "pointer",
+            outline: "none",
+          }}
+          title="OrchardStream Quality Preset"
+        >
+          <option value="BalancedAdaptive">Balanced (60fps + 4:4:4 Text)</option>
+          <option value="UltraText">Ultra Text (Pixel-Perfect)</option>
+          <option value="HighFramerate">High Framerate (120/144Hz)</option>
+          <option value="LanBroadcast">LAN Broadcast (1-to-Many)</option>
+        </select>
         {isWebGpu && (
           <button
             onMouseDown={(e) => e.preventDefault()}
@@ -517,7 +562,7 @@ export const MacViewport: FC<Props> = ({
         )}
         <div style={{ background: "rgba(15,20,32,0.85)", border: "1px solid #263047", padding: "4px 10px", borderRadius: 6, fontSize: 11, color: "#93c5fd" }}>
           {connected
-            ? `${isWebGpu ? "⚡ WebGPU" : "🎨 Canvas2D"} • ${width}×${height} • ${fps} FPS`
+            ? `${isWebGpu ? "⚡ WebGPU" : "🎨 Canvas2D"} • ${width}×${height} • ${fps} FPS${metrics ? ` • ${metrics.rtt_ms.toFixed(1)}ms RTT • ${(metrics.bandwidth_kbps / 1000).toFixed(1)} Mbps` : ""}`
             : "Disconnected — Click Connect to start remote session"}
         </div>
       </div>

@@ -6,6 +6,7 @@ members = [
     "crates/bonjour-discovery",
     "crates/screen-capture",
     "crates/input-injector",
+    "crates/orchard-stream",
     "src-tauri",
 ]
 
@@ -31,6 +32,8 @@ num-bigint = "0.4"
 rand = "0.8"
 mdns-sd = "0.11"
 base64 = "0.22"
+zstd = "0.13"
+lz4_flex = "0.11"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
