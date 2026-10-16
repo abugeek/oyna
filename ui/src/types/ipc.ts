@@ -33,12 +33,10 @@ export interface FrameBatchPayload {
 }
 
 export interface CursorShape {
-  x: number;
-  y: number;
+  hotspot_x: number;
+  hotspot_y: number;
   width: number;
   height: number;
-  hot_x: number;
-  hot_y: number;
   rgba_base64: string;
 }
 
@@ -50,6 +48,17 @@ export interface CursorUpdatePayload {
 export interface ClipboardPayload {
   mac_id: string;
   text: string;
+}
+
+export interface PeerResizedPayload {
+  mac_id: string;
+  width: number;
+  height: number;
+}
+
+export interface PeerDisconnectedPayload {
+  mac_id: string;
+  reason: string;
 }
 
 export type PeerOsKind = "macos" | "windows" | "linux" | "unknown";

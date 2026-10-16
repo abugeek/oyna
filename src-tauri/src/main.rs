@@ -53,7 +53,14 @@ async fn connect_mac(
             e.to_string()
         })?;
     let info = handle.server_init.clone();
-    state.sessions.lock().await.insert(mac_id.clone(), handle);
+    {
+        let mut sessions = state.sessions.lock().await;
+        if let Some(old) = sessions.remove(&mac_id) {
+            tracing::info!(%mac_id, "Cleanly disconnecting previous session before replacing on reconnect");
+            let _ = old.cmd_tx.send(SessionCommand::Disconnect).await;
+        }
+        sessions.insert(mac_id.clone(), handle);
+    }
     tracing::info!(%mac_id, desktop_name = %info.desktop_name, "Peer connected successfully");
     Ok(info)
 }

@@ -98,10 +98,8 @@ impl FrameDecoder {
                 stream.read_exact(&mut compressed).await?;
 
                 let expected_len = (w as usize) * (h as usize) * 4;
-                let mut out = vec![0u8; expected_len];
-                self.zlib_stream
-                    .decompress(&compressed, &mut out, FlushDecompress::Sync)
-                    .map_err(|e| RfbError::Decode(format!("Zlib decompress error: {e}")))?;
+                let mut out =
+                    decompress_stream_chunk(&mut self.zlib_stream, &compressed, expected_len)?;
                 bgra_to_rgba_in_place(&mut out);
                 self.blit_rect(x, y, w, h, &out);
                 Ok(Some(DecodedUpdate::Rect(DirtyRect {
@@ -118,13 +116,8 @@ impl FrameDecoder {
                 stream.read_exact(&mut compressed).await?;
 
                 let max_uncompressed = (w as usize) * (h as usize) * 5 + 8192;
-                let mut decompressed = vec![0u8; max_uncompressed];
-                let before_out = self.zrle_stream.total_out();
-                self.zrle_stream
-                    .decompress(&compressed, &mut decompressed, FlushDecompress::Sync)
-                    .map_err(|e| RfbError::Decode(format!("ZRLE decompress error: {e}")))?;
-                let produced = (self.zrle_stream.total_out() - before_out) as usize;
-                decompressed.truncate(produced);
+                let decompressed =
+                    decompress_stream_chunk(&mut self.zrle_stream, &compressed, max_uncompressed)?;
 
                 let rgba = decode_zrle_tiles(&decompressed, w, h)?;
                 self.blit_rect(x, y, w, h, &rgba);
@@ -235,6 +228,51 @@ impl FrameDecoder {
     }
 }
 
+pub fn decompress_stream_chunk(
+    decomp: &mut Decompress,
+    compressed: &[u8],
+    initial_cap: usize,
+) -> Result<Vec<u8>, RfbError> {
+    let mut out = Vec::with_capacity(initial_cap);
+    let mut in_offset = 0usize;
+    let mut temp = [0u8; 16384];
+
+    while in_offset < compressed.len() {
+        let before_in = decomp.total_in();
+        let before_out = decomp.total_out();
+        let status = decomp
+            .decompress(&compressed[in_offset..], &mut temp, FlushDecompress::Sync)
+            .map_err(|e| RfbError::Decode(format!("zlib stream error: {e}")))?;
+        let consumed = (decomp.total_in() - before_in) as usize;
+        let produced = (decomp.total_out() - before_out) as usize;
+        in_offset += consumed;
+        if produced > 0 {
+            out.extend_from_slice(&temp[..produced]);
+        }
+        if consumed == 0 && produced == 0 {
+            if matches!(status, flate2::Status::Ok | flate2::Status::BufError) {
+                break;
+            }
+            return Err(RfbError::Decode("zlib decompress stream stalled".into()));
+        }
+    }
+
+    loop {
+        let before_out = decomp.total_out();
+        let _status = decomp
+            .decompress(&[], &mut temp, FlushDecompress::Sync)
+            .map_err(|e| RfbError::Decode(format!("zlib flush error: {e}")))?;
+        let produced = (decomp.total_out() - before_out) as usize;
+        if produced > 0 {
+            out.extend_from_slice(&temp[..produced]);
+        } else {
+            break;
+        }
+    }
+
+    Ok(out)
+}
+
 #[inline]
 pub fn bgra_to_rgba_in_place(buf: &mut [u8]) {
     for px in buf.as_chunks_mut::<4>().0 {
@@ -331,23 +369,6 @@ pub fn decode_zrle_tiles(data: &[u8], width: u16, height: u16) -> Result<Vec<u8>
                         }
                     }
                 }
-                17..=127 => {
-                    let palette_size = (subencoding as usize).min(127);
-                    let mut palette = vec![[0u8; 4]; palette_size];
-                    for p in &mut palette {
-                        *p = read_cpixel(data, &mut cursor);
-                    }
-                    for i in 0..(tw * th) {
-                        let idx = if cursor < data.len() {
-                            let b = data[cursor] as usize;
-                            cursor += 1;
-                            b
-                        } else {
-                            0
-                        };
-                        write_tile_pixel(&mut out, i, palette[idx.min(palette_size - 1)]);
-                    }
-                }
                 128 => {
                     let total_pixels = tw * th;
                     let mut p_idx = 0usize;
@@ -407,9 +428,157 @@ pub fn decode_zrle_tiles(data: &[u8], width: u16, height: u16) -> Result<Vec<u8>
                         }
                     }
                 }
-                _ => {}
+                invalid => {
+                    return Err(RfbError::Decode(format!(
+                        "Invalid ZRLE subencoding: {invalid} (RFC 6143 reserves subencodings 17..=127 and 129)"
+                    )));
+                }
             }
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use flate2::{Compress, Compression, FlushCompress};
+
+    #[test]
+    fn test_zrle_subencoding_0_raw_tile() {
+        // 2x2 tile = 4 pixels, subencoding 0 (raw tile)
+        let data = vec![
+            0, // subencoding 0
+            10, 20, 30, // pixel 0 (b, g, r)
+            40, 50, 60, // pixel 1
+            70, 80, 90, // pixel 2
+            100, 110, 120, // pixel 3
+        ];
+        let decoded = decode_zrle_tiles(&data, 2, 2).expect("decode failed");
+        assert_eq!(decoded.len(), 16);
+        assert_eq!(&decoded[0..4], &[30, 20, 10, 255]);
+        assert_eq!(&decoded[4..8], &[60, 50, 40, 255]);
+        assert_eq!(&decoded[8..12], &[90, 80, 70, 255]);
+        assert_eq!(&decoded[12..16], &[120, 110, 100, 255]);
+    }
+
+    #[test]
+    fn test_zrle_subencoding_1_solid_tile() {
+        // 2x2 tile = 4 pixels, subencoding 1 (solid color)
+        let data = vec![1, 15, 25, 35];
+        let decoded = decode_zrle_tiles(&data, 2, 2).expect("decode failed");
+        assert_eq!(decoded.len(), 16);
+        for px in decoded.as_chunks::<4>().0 {
+            assert_eq!(px, &[35, 25, 15, 255]);
+        }
+    }
+
+    #[test]
+    fn test_zrle_subencoding_2_to_16_packed_palette() {
+        // 2x2 tile, subencoding 2 (palette size 2, 1 bit per pixel)
+        // palette: color 0 = [10, 20, 30] -> [30, 20, 10, 255]
+        //          color 1 = [40, 50, 60] -> [60, 50, 40, 255]
+        // Row 0: 0b0100_0000 (col 0 = idx 0, col 1 = idx 1)
+        // Row 1: 0b1000_0000 (col 0 = idx 1, col 1 = idx 0)
+        let data = vec![
+            2, // subencoding 2
+            10,
+            20,
+            30, // color 0
+            40,
+            50,
+            60,          // color 1
+            0b0100_0000, // row 0
+            0b1000_0000, // row 1
+        ];
+        let decoded = decode_zrle_tiles(&data, 2, 2).expect("decode failed");
+        assert_eq!(decoded.len(), 16);
+        assert_eq!(&decoded[0..4], &[30, 20, 10, 255]);
+        assert_eq!(&decoded[4..8], &[60, 50, 40, 255]);
+        assert_eq!(&decoded[8..12], &[60, 50, 40, 255]);
+        assert_eq!(&decoded[12..16], &[30, 20, 10, 255]);
+    }
+
+    #[test]
+    fn test_zrle_subencoding_128_plain_rle_multi_byte_run() {
+        // 20x20 = 400 pixels. Subencoding 128 (plain RLE).
+        // 1 cpixel followed by run length: 255 + 44 = 299 (+ 1 implicit) = 300 pixels
+        let mut data = vec![128, 11, 22, 33, 255, 44];
+        // Next 100 pixels with another color, run length 99 (+1) = 100
+        data.extend_from_slice(&[44, 55, 66, 99]);
+
+        let decoded = decode_zrle_tiles(&data, 20, 20).expect("decode failed");
+        assert_eq!(decoded.len(), 400 * 4);
+        for px in decoded[..300 * 4].as_chunks::<4>().0 {
+            assert_eq!(px, &[33, 22, 11, 255]);
+        }
+        for px in decoded[300 * 4..].as_chunks::<4>().0 {
+            assert_eq!(px, &[66, 55, 44, 255]);
+        }
+    }
+
+    #[test]
+    fn test_zrle_subencoding_130_to_255_palette_rle() {
+        // 4x1 = 4 pixels. Subencoding 130 (palette size 2).
+        let data = vec![
+            130, // palette size 2
+            1, 2, 3, // color 0 -> [3, 2, 1, 255]
+            7, 8, 9,    // color 1 -> [9, 8, 7, 255]
+            0x00, // single pixel of color 0
+            0x81, 2, // run of (1 + 2) = 3 pixels of color 1
+        ];
+        let decoded = decode_zrle_tiles(&data, 4, 1).expect("decode failed");
+        assert_eq!(decoded.len(), 16);
+        assert_eq!(&decoded[0..4], &[3, 2, 1, 255]);
+        assert_eq!(&decoded[4..8], &[9, 8, 7, 255]);
+        assert_eq!(&decoded[8..12], &[9, 8, 7, 255]);
+        assert_eq!(&decoded[12..16], &[9, 8, 7, 255]);
+    }
+
+    #[test]
+    fn test_multi_chunk_zlib_decompression_over_64kb() {
+        let original_data: Vec<u8> = (0..120_000u32).map(|i| (i % 251) as u8).collect();
+        let mut compressor = Compress::new(Compression::default(), true);
+        let mut compressed = vec![0u8; 150_000];
+        let status = compressor
+            .compress(&original_data, &mut compressed, FlushCompress::Sync)
+            .expect("compress failed");
+        assert!(matches!(
+            status,
+            flate2::Status::Ok | flate2::Status::BufError
+        ));
+        let comp_len = compressor.total_out() as usize;
+        compressed.truncate(comp_len);
+
+        let mut decompressor = Decompress::new(true);
+        let reconstructed = decompress_stream_chunk(&mut decompressor, &compressed, 120_000)
+            .expect("decompress failed");
+        assert_eq!(reconstructed.len(), original_data.len());
+        assert_eq!(reconstructed, original_data);
+    }
+
+    #[test]
+    fn test_blit_rect_out_of_bounds_clipping() {
+        let mut decoder = FrameDecoder::new(100, 100);
+        let rgba = vec![255u8; 50 * 50 * 4];
+        // Blit partially overflowing right and bottom edge (90..140 x 90..140)
+        decoder.blit_rect(90, 90, 50, 50, &rgba);
+
+        // Check that within bounds (90..100, 90..100) was copied safely
+        let offset = (95 * 100 + 95) * 4;
+        assert_eq!(
+            &decoder.canvas_rgba[offset..offset + 4],
+            &[255, 255, 255, 255]
+        );
+        // And outside bounds remains 0
+        assert_eq!(&decoder.canvas_rgba[0..4], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn test_invalid_zrle_subencoding_returns_error() {
+        let data = vec![17, 10, 20, 30];
+        let res = decode_zrle_tiles(&data, 2, 2);
+        assert!(res.is_err());
+    }
 }

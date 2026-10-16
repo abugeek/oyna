@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FC, type MouseEvent, type WheelEvent, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { FrameBatchPayload } from "../types/ipc";
+import type { FrameBatchPayload, CursorUpdatePayload } from "../types/ipc";
 
 interface Props {
   macId: string;
@@ -20,6 +20,7 @@ export const MacViewport: FC<Props> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [fps, setFps] = useState<number>(0);
+  const [cursorStyle, setCursorStyle] = useState<string>("default");
   const buttonMaskRef = useRef<number>(0);
 
   // Auto-focus canvas when connected or active device changes
@@ -71,6 +72,41 @@ export const MacViewport: FC<Props> = ({
       clearInterval(timer);
       unlistenPromise.then((unlisten) => unlisten()).catch((err: unknown) => {
         console.warn("Failed to unlisten from frame updates:", err);
+      });
+    };
+  }, [macId]);
+
+  useEffect(() => {
+    const unlistenCursor = listen<CursorUpdatePayload>("mac-cursor-update", (event) => {
+      if (event.payload.mac_id !== macId) return;
+      const { width: cWidth, height: cHeight, hotspot_x, hotspot_y, rgba_base64 } = event.payload.cursor;
+      if (cWidth === 0 || cHeight === 0) {
+        setCursorStyle("none");
+        return;
+      }
+      try {
+        const offscreen = document.createElement("canvas");
+        offscreen.width = cWidth;
+        offscreen.height = cHeight;
+        const oCtx = offscreen.getContext("2d");
+        if (!oCtx) return;
+        const binary = atob(rgba_base64);
+        const bytes = new Uint8ClampedArray(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const imgData = new ImageData(bytes, cWidth, cHeight);
+        oCtx.putImageData(imgData, 0, 0);
+        const dataUrl = offscreen.toDataURL("image/png");
+        setCursorStyle(`url(${dataUrl}) ${hotspot_x} ${hotspot_y}, default`);
+      } catch (err: unknown) {
+        console.warn("Failed to render hardware cursor:", err);
+      }
+    });
+
+    return () => {
+      unlistenCursor.then((unlisten) => unlisten()).catch((err: unknown) => {
+        console.warn("Failed to unlisten from cursor updates:", err);
       });
     };
   }, [macId]);
@@ -218,6 +254,7 @@ export const MacViewport: FC<Props> = ({
           boxShadow: "0 20px 50px rgba(0,0,0,0.65)",
           borderRadius: 6,
           background: "#0f1420",
+          cursor: cursorStyle,
         }}
       />
       <div style={{ position: "absolute", bottom: 12, right: 16, background: "rgba(15,20,32,0.82)", border: "1px solid #263047", padding: "4px 10px", borderRadius: 6, fontSize: 11, color: "#93c5fd" }}>

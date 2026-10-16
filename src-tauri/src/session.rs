@@ -30,6 +30,11 @@ pub(crate) enum SessionCommand {
         steps_y: i32,
     },
     ClientClipboard(String),
+    EnableContinuousUpdates,
+    UpdateDimensions {
+        width: u16,
+        height: u16,
+    },
     Disconnect,
 }
 
@@ -51,6 +56,19 @@ pub(crate) struct ClipboardPayload {
     pub text: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PeerResizedPayload {
+    pub mac_id: String,
+    pub width: u16,
+    pub height: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PeerDisconnectedPayload {
+    pub mac_id: String,
+    pub reason: String,
+}
+
 #[derive(Debug)]
 pub(crate) struct MacSessionHandle {
     pub server_init: ServerInit,
@@ -69,9 +87,12 @@ impl MacSessionHandle {
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<SessionCommand>(256);
         let write_mac_id = mac_id.clone();
         let read_mac_id = mac_id;
+        let cmd_tx_clone = cmd_tx.clone();
+        let app_reader = app.clone();
 
         tokio::spawn(async move {
             let mut poll_ticker = interval(Duration::from_millis(16));
+            let mut continuous_enabled = true;
             loop {
                 tokio::select! {
                     Some(cmd) = cmd_rx.recv() => {
@@ -119,6 +140,24 @@ impl MacSessionHandle {
                                     tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to send clipboard text");
                                 }
                             }
+                            SessionCommand::EnableContinuousUpdates => {
+                                continuous_enabled = true;
+                                if let Err(e) = writer.enable_continuous_updates(true, 0, 0, writer.width, writer.height).await {
+                                    tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to re-enable continuous updates");
+                                }
+                            }
+                            SessionCommand::UpdateDimensions { width, height } => {
+                                writer.width = width;
+                                writer.height = height;
+                                if let Err(e) = writer.request_framebuffer_update(false).await {
+                                    tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to request full update after resize");
+                                }
+                                if continuous_enabled {
+                                    if let Err(e) = writer.enable_continuous_updates(true, 0, 0, width, height).await {
+                                        tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to re-enable continuous updates on resize");
+                                    }
+                                }
+                            }
                             SessionCommand::Disconnect => {
                                 tracing::info!(mac_id = %write_mac_id, "Disconnecting RFB session loop");
                                 break;
@@ -126,9 +165,11 @@ impl MacSessionHandle {
                         }
                     }
                     _ = poll_ticker.tick() => {
-                        if let Err(e) = writer.request_framebuffer_update(true).await {
-                            tracing::warn!(mac_id = %write_mac_id, error = %e, "Framebuffer update request failed, terminating session");
-                            break;
+                        if !continuous_enabled {
+                            if let Err(e) = writer.request_framebuffer_update(true).await {
+                                tracing::warn!(mac_id = %write_mac_id, error = %e, "Framebuffer update request failed, terminating session");
+                                break;
+                            }
                         }
                     }
                 }
@@ -144,7 +185,7 @@ impl MacSessionHandle {
                             match u {
                                 DecodedUpdate::Rect(r) => rects.push(r),
                                 DecodedUpdate::Cursor(c) => {
-                                    if let Err(e) = app.emit(
+                                    if let Err(e) = app_reader.emit(
                                         "mac-cursor-update",
                                         CursorUpdatePayload {
                                             mac_id: read_mac_id.clone(),
@@ -154,11 +195,29 @@ impl MacSessionHandle {
                                         tracing::warn!(mac_id = %read_mac_id, error = %e, "Failed to emit mac-cursor-update");
                                     }
                                 }
-                                _ => {}
+                                DecodedUpdate::CursorMoved { x, y } => {
+                                    tracing::trace!(mac_id = %read_mac_id, x, y, "Remote cursor position changed");
+                                }
+                                DecodedUpdate::Resized { width, height } => {
+                                    tracing::info!(mac_id = %read_mac_id, width, height, "Remote screen resized");
+                                    let _ = cmd_tx_clone
+                                        .send(SessionCommand::UpdateDimensions { width, height })
+                                        .await;
+                                    if let Err(e) = app_reader.emit(
+                                        "peer-resized",
+                                        PeerResizedPayload {
+                                            mac_id: read_mac_id.clone(),
+                                            width,
+                                            height,
+                                        },
+                                    ) {
+                                        tracing::warn!(mac_id = %read_mac_id, error = %e, "Failed to emit peer-resized");
+                                    }
+                                }
                             }
                         }
                         if !rects.is_empty() {
-                            if let Err(e) = app.emit(
+                            if let Err(e) = app_reader.emit(
                                 "mac-frame-update",
                                 FrameBatchPayload {
                                     mac_id: read_mac_id.clone(),
@@ -170,7 +229,7 @@ impl MacSessionHandle {
                         }
                     }
                     ServerEvent::RemoteClipboard(text) => {
-                        if let Err(e) = app.emit(
+                        if let Err(e) = app_reader.emit(
                             "mac-clipboard-update",
                             ClipboardPayload {
                                 mac_id: read_mac_id.clone(),
@@ -180,8 +239,28 @@ impl MacSessionHandle {
                             tracing::warn!(mac_id = %read_mac_id, error = %e, "Failed to emit mac-clipboard-update");
                         }
                     }
-                    _ => {}
+                    ServerEvent::ContinuousUpdatesEnded => {
+                        tracing::debug!(mac_id = %read_mac_id, "Continuous updates ended by server, re-enabling");
+                        let _ = cmd_tx_clone
+                            .send(SessionCommand::EnableContinuousUpdates)
+                            .await;
+                    }
+                    ServerEvent::Bell => {
+                        tracing::debug!(mac_id = %read_mac_id, "Server sent bell");
+                    }
                 }
+            }
+
+            tracing::info!(mac_id = %read_mac_id, "RFB reader loop finished, notifying writer and UI");
+            let _ = cmd_tx_clone.send(SessionCommand::Disconnect).await;
+            if let Err(e) = app_reader.emit(
+                "peer-disconnected",
+                PeerDisconnectedPayload {
+                    mac_id: read_mac_id.clone(),
+                    reason: "Remote peer closed connection or session terminated".into(),
+                },
+            ) {
+                tracing::warn!(mac_id = %read_mac_id, error = %e, "Failed to emit peer-disconnected");
             }
         });
 

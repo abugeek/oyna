@@ -379,6 +379,19 @@ class MacRfbSession:
             except Exception:
                 self.connected = False
 
+    def disconnect(self) -> None:
+        self.connected = False
+        if self.sock:
+            try:
+                self.sock.shutdown(socket.SHUT_RDWR)
+            except Exception:
+                pass
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+            self.sock = None
+
     def _reader_loop(self) -> None:
         try:
             while self.connected:
@@ -777,6 +790,9 @@ class OrchardPaneHttpHandler(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
         if self.path == "/api/connect":
             try:
+                old_sess = SESSIONS.pop(body["macId"], None)
+                if old_sess:
+                    old_sess.disconnect()
                 sess = MacRfbSession(
                     body["macId"],
                     body["host"],

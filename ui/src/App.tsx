@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { MacViewport } from "./components/MacViewport";
 import { ConnectModal, ConnectFormValues } from "./components/ConnectModal";
 import type {
@@ -8,6 +9,9 @@ import type {
   PeerDevice,
   SavedPeerProfile,
   PeerOsKind,
+  PeerResizedPayload,
+  PeerDisconnectedPayload,
+  ClipboardPayload,
 } from "./types/ipc";
 
 function detectOsKind(isApple: boolean, desktopName: string, selectedKind: PeerOsKind): PeerOsKind {
@@ -43,60 +47,68 @@ export function App() {
   const [edgePortal, setEdgePortal] = useState<boolean>(false);
   const [connectTarget, setConnectTarget] = useState<PeerDevice | null>(null);
   const [scanning, setScanning] = useState<boolean>(false);
+  const lastCopiedTextRef = useRef<string>("");
 
-  // Load saved peer profiles on startup from disk
+  // Listen to remote resize, disconnect, and clipboard updates
   useEffect(() => {
-    invoke<SavedPeerProfile[]>("list_saved_peers")
-      .then((saved) => {
-        if (saved && saved.length > 0) {
-          const loaded: PeerDevice[] = saved.map((s) => ({
-            id: s.id,
-            name: s.name,
-            host: s.host,
-            port: s.port,
-            width: s.width || 1920,
-            height: s.height || 1080,
-            rttMs: s.rttMs,
-            connected: false,
-            osKind: s.osKind as PeerOsKind,
-            savedUsername: s.savedUsername,
-            hasSavedPassword: s.hasSavedPassword,
-          }));
-          setPeers(loaded);
-          const first = loaded[0];
-          if (first) {
-            setActivePeerId(first.id);
-          }
-        }
-      })
-      .catch((err: unknown) => {
-        console.warn("Failed to load saved peers:", err);
-      });
-  }, []);
+    const unlistenResized = listen<PeerResizedPayload>("peer-resized", (event) => {
+      const { mac_id, width, height } = event.payload;
+      setPeers((prev) =>
+        prev.map((p) => (p.id === mac_id ? { ...p, width, height } : p))
+      );
+    });
 
-  // Keyboard shortcut to switch active device
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.code === "Backquote") {
-        e.preventDefault();
-        if (activePeerId) {
-          invoke("release_all_keys", { macId: activePeerId }).catch((err: unknown) => {
-            console.warn("Failed to release keys on device switch:", err);
-          });
-        }
-        setActivePeerId((prev) => {
-          if (peers.length === 0) return null;
-          const idx = peers.findIndex((p) => p.id === prev);
-          const next = peers[(idx + 1) % peers.length];
-          return next ? next.id : prev;
+    const unlistenDisconnected = listen<PeerDisconnectedPayload>("peer-disconnected", (event) => {
+      const { mac_id } = event.payload;
+      setPeers((prev) =>
+        prev.map((p) => (p.id === mac_id ? { ...p, connected: false } : p))
+      );
+    });
+
+    const unlistenClipboard = listen<ClipboardPayload>("mac-clipboard-update", (event) => {
+      if (event.payload.text) {
+        lastCopiedTextRef.current = event.payload.text;
+        navigator.clipboard.writeText(event.payload.text).catch((err: unknown) => {
+          console.warn("Failed to write to local clipboard:", err);
         });
       }
+    });
+
+    return () => {
+      unlistenResized.then((fn) => fn()).catch((err: unknown) => {
+        console.warn("Failed to unlisten from peer-resized:", err);
+      });
+      unlistenDisconnected.then((fn) => fn()).catch((err: unknown) => {
+        console.warn("Failed to unlisten from peer-disconnected:", err);
+      });
+      unlistenClipboard.then((fn) => fn()).catch((err: unknown) => {
+        console.warn("Failed to unlisten from mac-clipboard-update:", err);
+      });
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [peers, activePeerId]);
+  }, []);
 
   const activePeer = peers.find((p) => p.id === activePeerId) ?? peers[0] ?? null;
+
+  // Sync local clipboard to remote peer on window focus
+  useEffect(() => {
+    const syncLocalClipboard = async () => {
+      if (!activePeer || !activePeer.connected) return;
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text && text !== lastCopiedTextRef.current) {
+          lastCopiedTextRef.current = text;
+          invoke("send_clipboard_to_mac", { macId: activePeer.id, text }).catch((err: unknown) => {
+            console.warn("Failed to send clipboard to peer:", err);
+          });
+        }
+      } catch {
+        // Clipboard read may be blocked if document focus is restricted
+      }
+    };
+
+    window.addEventListener("focus", syncLocalClipboard);
+    return () => window.removeEventListener("focus", syncLocalClipboard);
+  }, [activePeer]);
 
   const handleScanLan = async () => {
     setScanning(true);

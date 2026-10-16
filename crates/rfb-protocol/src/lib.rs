@@ -184,6 +184,9 @@ pub async fn connect_split(
         ])
         .await?;
     writer.request_framebuffer_update(false).await?;
+    writer
+        .enable_continuous_updates(true, 0, 0, width, height)
+        .await?;
 
     let reader = RfbReader {
         reader: reader_half,
@@ -232,6 +235,26 @@ impl RfbWriter {
         buf[1] = u8::from(incremental);
         buf[6..8].copy_from_slice(&self.width.to_be_bytes());
         buf[8..10].copy_from_slice(&self.height.to_be_bytes());
+        self.writer.write_all(&buf).await?;
+        self.writer.flush().await?;
+        Ok(())
+    }
+
+    pub async fn enable_continuous_updates(
+        &mut self,
+        enable: bool,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+    ) -> Result<(), RfbError> {
+        let mut buf = [0u8; 10];
+        buf[0] = 150;
+        buf[1] = u8::from(enable);
+        buf[2..4].copy_from_slice(&x.to_be_bytes());
+        buf[4..6].copy_from_slice(&y.to_be_bytes());
+        buf[6..8].copy_from_slice(&w.to_be_bytes());
+        buf[8..10].copy_from_slice(&h.to_be_bytes());
         self.writer.write_all(&buf).await?;
         self.writer.flush().await?;
         Ok(())
