@@ -4,6 +4,8 @@ members = [
     "crates/rfb-protocol",
     "crates/mac-input-bridge",
     "crates/bonjour-discovery",
+    "crates/screen-capture",
+    "crates/input-injector",
     "src-tauri",
 ]
 

@@ -3,6 +3,12 @@
 pub mod auth;
 pub mod decoder;
 pub mod encodings;
+pub mod server;
+
+pub use server::{
+    encode_raw_rect, encode_zrle_rect, start_rfb_server, GuestEvent, GuestInfo, HostAuthMode,
+    HostConfig, HostServerHandle, ServerFrame, ServerRect,
+};
 
 use bytes::{BufMut, BytesMut};
 use serde::{Deserialize, Serialize};

@@ -141,3 +141,43 @@ export interface SendClipboardArgs {
   macId: string;
   text: string;
 }
+
+export interface DisplayInfo {
+  id: number;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  is_primary: boolean;
+  scale_factor: number;
+}
+
+export type HostAuthMode =
+  | "None"
+  | { Pin: string }
+  | { Password: string };
+
+export interface StartHostRequest {
+  display_id: number;
+  auth_mode: HostAuthMode;
+  port: number;
+  default_view_only: boolean;
+}
+
+export interface GuestInfo {
+  id: string;
+  addr: string;
+  connected_at_secs: number;
+  view_only: boolean;
+}
+
+export interface HostStatus {
+  is_hosting: boolean;
+  bound_port: number;
+  display_name: string;
+  display_width: number;
+  display_height: number;
+  auth_mode: HostAuthMode;
+  guests: GuestInfo[];
+}

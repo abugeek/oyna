@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { MacViewport } from "./components/MacViewport";
 import { ConnectModal, ConnectFormValues } from "./components/ConnectModal";
+import { HostControlPanel } from "./components/HostControlPanel";
 import type {
   DiscoveredPeer,
   ServerInit,
@@ -45,6 +46,7 @@ export function App() {
   const [activePeerId, setActivePeerId] = useState<string | null>(null);
   const [terminalPassthrough, setTerminalPassthrough] = useState<boolean>(false);
   const [edgePortal, setEdgePortal] = useState<boolean>(false);
+  const [mainTab, setMainTab] = useState<"viewer" | "host">("viewer");
   const [connectTarget, setConnectTarget] = useState<PeerDevice | null>(null);
   const [scanning, setScanning] = useState<boolean>(false);
   const lastCopiedTextRef = useRef<string>("");
@@ -275,6 +277,44 @@ export function App() {
             {scanning ? "Scanning..." : "Scan LAN"}
           </button>
         </div>
+
+        <div style={{ display: "flex", gap: 4, backgroundColor: "#111824", padding: 3, borderRadius: 8 }}>
+          <button
+            type="button"
+            onClick={() => setMainTab("viewer")}
+            style={{
+              flex: 1,
+              padding: "6px 8px",
+              fontSize: 12,
+              borderRadius: 6,
+              border: "none",
+              backgroundColor: mainTab === "viewer" ? "#2563eb" : "transparent",
+              color: mainTab === "viewer" ? "#fff" : "#9ca3af",
+              cursor: "pointer",
+              fontWeight: 600,
+            }}
+          >
+            Remote Viewer
+          </button>
+          <button
+            type="button"
+            onClick={() => setMainTab("host")}
+            style={{
+              flex: 1,
+              padding: "6px 8px",
+              fontSize: 12,
+              borderRadius: 6,
+              border: "none",
+              backgroundColor: mainTab === "host" ? "#2563eb" : "transparent",
+              color: mainTab === "host" ? "#fff" : "#9ca3af",
+              cursor: "pointer",
+              fontWeight: 600,
+            }}
+          >
+            Share Screen
+          </button>
+        </div>
+
         <div style={{ fontSize: 11, color: "#9ca3af" }}>
           Press <code>Ctrl + `</code> to cycle active device
         </div>
@@ -371,7 +411,9 @@ export function App() {
       </aside>
 
       <main style={{ flex: 1, display: "flex", flexDirection: "column" }}>
-        {activePeer ? (
+        {mainTab === "host" ? (
+          <HostControlPanel />
+        ) : activePeer ? (
           <>
             <header style={{ height: 50, borderBottom: "1px solid #1e2536", background: "#0f1420", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 16px" }}>
               <div style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 8 }}>

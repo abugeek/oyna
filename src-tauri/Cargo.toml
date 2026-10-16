@@ -8,6 +8,8 @@ license.workspace = true
 orchardpane-rfb-protocol = { path = "../crates/rfb-protocol" }
 orchardpane-mac-input-bridge = { path = "../crates/mac-input-bridge" }
 orchardpane-bonjour-discovery = { path = "../crates/bonjour-discovery" }
+orchardpane-screen-capture = { path = "../crates/screen-capture" }
+orchardpane-input-injector = { path = "../crates/input-injector" }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

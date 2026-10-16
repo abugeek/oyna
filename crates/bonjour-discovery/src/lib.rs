@@ -1,6 +1,9 @@
 //! Dual-Mode Discovery Engine (Bonjour mDNS + Fast /24 Port 5900 Banner Prober)
 //! with multi-NIC deduplication and local loopback guard.
 
+pub mod advertiser;
+pub use advertiser::HostAdvertiser;
+
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;

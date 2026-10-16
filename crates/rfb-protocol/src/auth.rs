@@ -16,10 +16,8 @@ pub fn reverse_bits(b: u8) -> u8 {
     b.reverse_bits()
 }
 
-pub async fn authenticate_vnc_des(stream: &mut TcpStream, password: &str) -> Result<(), RfbError> {
-    let mut challenge = [0u8; 16];
-    stream.read_exact(&mut challenge).await?;
-
+/// Computes standard 16-byte VNC DES authentication response for a given challenge and password.
+pub fn compute_vnc_response(challenge: &[u8; 16], password: &str) -> Result<[u8; 16], RfbError> {
     let mut key = [0u8; 8];
     for (i, byte) in password.as_bytes().iter().take(8).enumerate() {
         key[i] = reverse_bits(*byte);
@@ -36,7 +34,14 @@ pub async fn authenticate_vnc_des(stream: &mut TcpStream, password: &str) -> Res
     let mut response = [0u8; 16];
     response[0..8].copy_from_slice(&block1);
     response[8..16].copy_from_slice(&block2);
+    Ok(response)
+}
 
+pub async fn authenticate_vnc_des(stream: &mut TcpStream, password: &str) -> Result<(), RfbError> {
+    let mut challenge = [0u8; 16];
+    stream.read_exact(&mut challenge).await?;
+
+    let response = compute_vnc_response(&challenge, password)?;
     stream.write_all(&response).await?;
     stream.flush().await?;
     Ok(())

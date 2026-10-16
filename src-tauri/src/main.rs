@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod host;
 mod session;
 mod storage;
 mod win_keyboard_hook;
@@ -7,15 +8,18 @@ mod win_keyboard_hook;
 use std::collections::HashMap;
 use tokio::sync::Mutex;
 
+use host::{HostManager, HostStatus, StartHostRequest};
 use orchardpane_bonjour_discovery::{scan_mac_minis, DiscoveredMac};
 use orchardpane_mac_input_bridge::{MacInputBridge, MacInputConfig, MacSystemGesture};
 use orchardpane_rfb_protocol::{Credentials, ServerInit};
+use orchardpane_screen_capture::DisplayInfo;
 use session::{MacSessionHandle, SessionCommand};
 
 #[derive(Debug)]
 struct AppState {
     sessions: Mutex<HashMap<String, MacSessionHandle>>,
     input_bridge: Mutex<MacInputBridge>,
+    host: HostManager,
 }
 
 #[tauri::command]
@@ -299,6 +303,50 @@ async fn get_saved_password(peer_id: String) -> Result<Option<String>, String> {
     storage::get_keyring_password(&peer_id)
 }
 
+#[tauri::command]
+async fn list_local_displays() -> Result<Vec<DisplayInfo>, String> {
+    Ok(HostManager::list_displays())
+}
+
+#[tauri::command]
+async fn start_hosting(
+    window: tauri::Window,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    req: StartHostRequest,
+) -> Result<HostStatus, String> {
+    #[cfg(target_os = "windows")]
+    let hwnd = window.hwnd().map_or(0, |h| h.0 as isize);
+    #[cfg(not(target_os = "windows"))]
+    let hwnd = 0isize;
+
+    state.host.start_hosting(app, req, hwnd).await
+}
+
+#[tauri::command]
+async fn stop_hosting(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.host.stop_hosting().await
+}
+
+#[tauri::command]
+async fn get_host_status(state: tauri::State<'_, AppState>) -> Result<HostStatus, String> {
+    Ok(state.host.get_status().await)
+}
+
+#[tauri::command]
+async fn kick_guest(state: tauri::State<'_, AppState>, guest_id: String) -> Result<(), String> {
+    state.host.kick_guest(&guest_id).await
+}
+
+#[tauri::command]
+async fn set_guest_permission(
+    state: tauri::State<'_, AppState>,
+    guest_id: String,
+    view_only: bool,
+) -> Result<(), String> {
+    state.host.set_guest_permission(&guest_id, view_only).await
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -316,6 +364,7 @@ fn main() {
         .manage(AppState {
             sessions: Mutex::new(HashMap::new()),
             input_bridge: Mutex::new(MacInputBridge::new(MacInputConfig::default())),
+            host: HostManager::new(),
         })
         .invoke_handler(tauri::generate_handler![
             discover_macs,
@@ -334,6 +383,12 @@ fn main() {
             upsert_saved_peer,
             remove_saved_peer,
             get_saved_password,
+            list_local_displays,
+            start_hosting,
+            stop_hosting,
+            get_host_status,
+            kick_guest,
+            set_guest_permission,
         ])
         .run(tauri::generate_context!())
     {

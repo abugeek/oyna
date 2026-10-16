@@ -70,6 +70,21 @@ impl PixelFormat {
         }
     }
 
+    pub fn rgba32_little_endian() -> Self {
+        Self {
+            bits_per_pixel: 32,
+            depth: 24,
+            big_endian_flag: 0,
+            true_colour_flag: 1,
+            red_max: 255,
+            green_max: 255,
+            blue_max: 255,
+            red_shift: 0,
+            green_shift: 8,
+            blue_shift: 16,
+        }
+    }
+
     pub fn write_to(&self, buf: &mut BytesMut) {
         buf.put_u8(self.bits_per_pixel);
         buf.put_u8(self.depth);
