@@ -1,6 +1,7 @@
 //! Asynchronous background session tasks for each connected Mac Mini.
 
 use serde::{Deserialize, Serialize};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 use tokio::time::{interval, Duration};
@@ -69,10 +70,21 @@ pub(crate) struct PeerDisconnectedPayload {
     pub reason: String,
 }
 
-#[derive(Debug)]
+use std::sync::Arc;
+use tokio::sync::Mutex;
+
 pub(crate) struct MacSessionHandle {
     pub server_init: ServerInit,
     pub cmd_tx: mpsc::Sender<SessionCommand>,
+    pub frame_channel: Arc<Mutex<Option<Channel<InvokeResponseBody>>>>,
+}
+
+impl std::fmt::Debug for MacSessionHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MacSessionHandle")
+            .field("server_init", &self.server_init)
+            .finish_non_exhaustive()
+    }
 }
 
 impl MacSessionHandle {
@@ -89,6 +101,9 @@ impl MacSessionHandle {
         let read_mac_id = mac_id;
         let cmd_tx_clone = cmd_tx.clone();
         let app_reader = app.clone();
+        let frame_channel: Arc<Mutex<Option<Channel<InvokeResponseBody>>>> =
+            Arc::new(Mutex::new(None));
+        let reader_channel = Arc::clone(&frame_channel);
 
         tokio::spawn(async move {
             let mut poll_ticker = interval(Duration::from_millis(16));
@@ -177,6 +192,8 @@ impl MacSessionHandle {
         });
 
         tokio::spawn(async move {
+            let mut current_w = server_init.width;
+            let mut current_h = server_init.height;
             while let Ok(event) = reader.read_next_event().await {
                 match event {
                     ServerEvent::FrameUpdates(updates) => {
@@ -200,6 +217,8 @@ impl MacSessionHandle {
                                 }
                                 DecodedUpdate::Resized { width, height } => {
                                     tracing::info!(mac_id = %read_mac_id, width, height, "Remote screen resized");
+                                    current_w = width;
+                                    current_h = height;
                                     let _ = cmd_tx_clone
                                         .send(SessionCommand::UpdateDimensions { width, height })
                                         .await;
@@ -217,14 +236,27 @@ impl MacSessionHandle {
                             }
                         }
                         if !rects.is_empty() {
-                            if let Err(e) = app_reader.emit(
-                                "mac-frame-update",
-                                FrameBatchPayload {
-                                    mac_id: read_mac_id.clone(),
-                                    rects,
-                                },
-                            ) {
-                                tracing::warn!(mac_id = %read_mac_id, error = %e, "Failed to emit mac-frame-update");
+                            let packed = orchardpane_rfb_protocol::pack_binary_frame_batch(
+                                current_w, current_h, &rects,
+                            );
+                            let mut sent_via_channel = false;
+                            if let Some(ch) = reader_channel.lock().await.as_ref() {
+                                if let Err(e) = ch.send(InvokeResponseBody::Raw(packed)) {
+                                    tracing::warn!(mac_id = %read_mac_id, error = %e, "Failed to send binary frame over channel");
+                                } else {
+                                    sent_via_channel = true;
+                                }
+                            }
+                            if !sent_via_channel {
+                                if let Err(e) = app_reader.emit(
+                                    "mac-frame-update",
+                                    FrameBatchPayload {
+                                        mac_id: read_mac_id.clone(),
+                                        rects,
+                                    },
+                                ) {
+                                    tracing::warn!(mac_id = %read_mac_id, error = %e, "Failed to emit mac-frame-update");
+                                }
                             }
                         }
                     }
@@ -267,6 +299,7 @@ impl MacSessionHandle {
         Ok(Self {
             server_init,
             cmd_tx,
+            frame_channel,
         })
     }
 }

@@ -144,6 +144,20 @@ async fn release_all_keys(state: tauri::State<'_, AppState>, mac_id: String) -> 
 }
 
 #[tauri::command]
+async fn stream_frames(
+    state: tauri::State<'_, AppState>,
+    mac_id: String,
+    on_frame: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
+) -> Result<(), String> {
+    let sessions = state.sessions.lock().await;
+    if let Some(handle) = sessions.get(&mac_id) {
+        *handle.frame_channel.lock().await = Some(on_frame);
+        tracing::info!(%mac_id, "Attached binary frame stream channel to peer session");
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn set_viewport_capture_active(active: bool) -> Result<(), String> {
     win_keyboard_hook::set_viewport_capture_active(active);
     Ok(())
@@ -311,6 +325,7 @@ fn main() {
             send_windows_key,
             release_all_keys,
             set_viewport_capture_active,
+            stream_frames,
             send_pointer_event,
             send_wheel_event,
             trigger_mac_gesture,

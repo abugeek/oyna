@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type FC, type MouseEvent, type WheelEvent, type KeyboardEvent } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useRef, useState, type FC, type MouseEvent, type WheelEvent, type KeyboardEvent } from "react";
+import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { FrameBatchPayload, CursorUpdatePayload } from "../types/ipc";
+import type { CursorUpdatePayload } from "../types/ipc";
+import retinaShaderCode from "../shaders/retina_lanczos.wgsl?raw";
 
 interface Props {
   macId: string;
@@ -9,6 +10,18 @@ interface Props {
   height: number;
   connected: boolean;
   onEdgePortalTrigger?: (direction: "left" | "right") => void;
+}
+
+interface WebGpuResources {
+  device: GPUDevice;
+  context: GPUCanvasContext;
+  pipeline: GPURenderPipeline;
+  uniformBuffer: GPUBuffer;
+  sampler: GPUSampler;
+  texture: GPUTexture;
+  bindGroup: GPUBindGroup;
+  currentWidth: number;
+  currentHeight: number;
 }
 
 export const MacViewport: FC<Props> = ({
@@ -21,7 +34,15 @@ export const MacViewport: FC<Props> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [fps, setFps] = useState<number>(0);
   const [cursorStyle, setCursorStyle] = useState<string>("default");
+  const [isWebGpu, setIsWebGpu] = useState<boolean>(false);
+  const [filterMode, setFilterMode] = useState<number>(2); // 2 = Lanczos3 + CAS, 1 = Bicubic, 0 = Bilinear
   const buttonMaskRef = useRef<number>(0);
+  const frameCountRef = useRef<number>(0);
+  const gpuResourcesRef = useRef<WebGpuResources | null>(null);
+  const filterModeRef = useRef<number>(filterMode);
+  useEffect(() => {
+    filterModeRef.current = filterMode;
+  }, [filterMode]);
 
   // Auto-focus canvas when connected or active device changes
   useEffect(() => {
@@ -42,40 +63,247 @@ export const MacViewport: FC<Props> = ({
     };
   }, [macId]);
 
+  // WebGPU Initialization with fallback to Canvas2D
   useEffect(() => {
-    let frameCount = 0;
-    const timer = setInterval(() => {
-      setFps(frameCount);
-      frameCount = 0;
-    }, 1000);
+    let cancelled = false;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
 
-    const unlistenPromise = listen<FrameBatchPayload>("mac-frame-update", (event) => {
-      if (event.payload.mac_id !== macId) return;
+    const setupGpu = async () => {
+      if (!navigator.gpu) {
+        setIsWebGpu(false);
+        return;
+      }
+      try {
+        const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+        if (!adapter || cancelled) return;
+        const device = await adapter.requestDevice();
+        if (cancelled) return;
+        const context = canvas.getContext("webgpu");
+        if (!context || cancelled) return;
+
+        const format = navigator.gpu.getPreferredCanvasFormat();
+        context.configure({
+          device,
+          format,
+          alphaMode: "opaque",
+        });
+
+        const shaderModule = device.createShaderModule({
+          code: retinaShaderCode,
+        });
+
+        const pipeline = device.createRenderPipeline({
+          layout: "auto",
+          vertex: {
+            module: shaderModule,
+            entryPoint: "vs_main",
+          },
+          fragment: {
+            module: shaderModule,
+            entryPoint: "fs_main",
+            targets: [{ format }],
+          },
+          primitive: {
+            topology: "triangle-list",
+          },
+        });
+
+        const uniformBuffer = device.createBuffer({
+          size: 32,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        });
+
+        const sampler = device.createSampler({
+          magFilter: "linear",
+          minFilter: "linear",
+        });
+
+        const texture = device.createTexture({
+          size: [width, height],
+          format: "rgba8unorm",
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+        });
+
+        const bindGroup = device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: texture.createView() },
+            { binding: 1, resource: sampler },
+            { binding: 2, resource: { buffer: uniformBuffer } },
+          ],
+        });
+
+        if (!cancelled) {
+          gpuResourcesRef.current = {
+            device,
+            context,
+            pipeline,
+            uniformBuffer,
+            sampler,
+            texture,
+            bindGroup,
+            currentWidth: width,
+            currentHeight: height,
+          };
+          setIsWebGpu(true);
+        }
+      } catch (err) {
+        console.warn("WebGPU setup skipped or failed, using Canvas2D:", err);
+        setIsWebGpu(false);
+      }
+    };
+
+    setupGpu().catch((err: unknown) => {
+      console.warn("Failed to setup GPU:", err);
+      setIsWebGpu(false);
+    });
+
+    return () => {
+      cancelled = true;
+      if (gpuResourcesRef.current) {
+        gpuResourcesRef.current.texture.destroy();
+        gpuResourcesRef.current.uniformBuffer.destroy();
+        gpuResourcesRef.current = null;
+      }
+    };
+  }, [width, height]);
+
+  // Recreate texture when resolution changes
+  useEffect(() => {
+    const gpu = gpuResourcesRef.current;
+    if (gpu && (gpu.currentWidth !== width || gpu.currentHeight !== height)) {
+      gpu.texture.destroy();
+      gpu.texture = gpu.device.createTexture({
+        size: [width, height],
+        format: "rgba8unorm",
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      });
+      gpu.bindGroup = gpu.device.createBindGroup({
+        layout: gpu.pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: gpu.texture.createView() },
+          { binding: 1, resource: gpu.sampler },
+          { binding: 2, resource: { buffer: gpu.uniformBuffer } },
+        ],
+      });
+      gpu.currentWidth = width;
+      gpu.currentHeight = height;
+    }
+  }, [width, height]);
+
+  // FPS Timer
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setFps(frameCountRef.current);
+      frameCountRef.current = 0;
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // WebGPU Render pass
+  const renderWebGpu = useCallback((gpu: WebGpuResources, mode: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const uniformData = new Float32Array([
+      gpu.currentWidth,
+      gpu.currentHeight,
+      canvas.width,
+      canvas.height,
+      0.85, // CAS sharpness
+      0,
+    ]);
+    const u32View = new Uint32Array(uniformData.buffer);
+    u32View[5] = mode;
+
+    gpu.device.queue.writeBuffer(gpu.uniformBuffer, 0, uniformData.buffer);
+
+    const commandEncoder = gpu.device.createCommandEncoder();
+    const textureView = gpu.context.getCurrentTexture().createView();
+    const renderPass = commandEncoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: textureView,
+          clearValue: { r: 0.04, g: 0.05, b: 0.08, a: 1.0 },
+          loadOp: "clear",
+          storeOp: "store",
+        },
+      ],
+    });
+    renderPass.setPipeline(gpu.pipeline);
+    renderPass.setBindGroup(0, gpu.bindGroup);
+    renderPass.draw(6);
+    renderPass.end();
+    gpu.device.queue.submit([commandEncoder.finish()]);
+  }, []);
+
+  // Zero-copy binary frame handling
+  const handleBinaryFrame = useCallback((buffer: ArrayBuffer) => {
+    frameCountRef.current += 1;
+    const view = new DataView(buffer);
+    if (view.byteLength < 8) return;
+    const rectCount = view.getUint16(4, true);
+    let offset = 8;
+
+    const gpu = gpuResourcesRef.current;
+    if (gpu) {
+      for (let i = 0; i < rectCount; i++) {
+        if (offset + 8 > view.byteLength) break;
+        const rx = view.getUint16(offset, true);
+        const ry = view.getUint16(offset + 2, true);
+        const rw = view.getUint16(offset + 4, true);
+        const rh = view.getUint16(offset + 6, true);
+        offset += 8;
+        const byteLen = rw * rh * 4;
+        if (offset + byteLen > view.byteLength) break;
+        const rgba = new Uint8Array(buffer, offset, byteLen);
+        offset += byteLen;
+
+        gpu.device.queue.writeTexture(
+          { texture: gpu.texture, origin: { x: rx, y: ry, z: 0 } },
+          rgba,
+          { bytesPerRow: rw * 4, rowsPerImage: rh },
+          { width: rw, height: rh, depthOrArrayLayers: 1 }
+        );
+      }
+      requestAnimationFrame(() => renderWebGpu(gpu, filterModeRef.current));
+    } else {
+      // Canvas2D Fallback
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-
-      frameCount += 1;
-      for (const rect of event.payload.rects) {
-        const binary = atob(rect.rgba_base64);
-        const bytes = new Uint8ClampedArray(binary.length);
-        for (let i = 0; i < binary.length; i++) {
-          bytes[i] = binary.charCodeAt(i);
-        }
-        const imgData = new ImageData(bytes, rect.width, rect.height);
-        ctx.putImageData(imgData, rect.x, rect.y);
+      for (let i = 0; i < rectCount; i++) {
+        if (offset + 8 > view.byteLength) break;
+        const rx = view.getUint16(offset, true);
+        const ry = view.getUint16(offset + 2, true);
+        const rw = view.getUint16(offset + 4, true);
+        const rh = view.getUint16(offset + 6, true);
+        offset += 8;
+        const byteLen = rw * rh * 4;
+        if (offset + byteLen > view.byteLength) break;
+        const bytes = new Uint8ClampedArray(buffer, offset, byteLen);
+        offset += byteLen;
+        const imgData = new ImageData(bytes, rw, rh);
+        ctx.putImageData(imgData, rx, ry);
       }
-    });
+    }
+  }, [renderWebGpu]);
 
-    return () => {
-      clearInterval(timer);
-      unlistenPromise.then((unlisten) => unlisten()).catch((err: unknown) => {
-        console.warn("Failed to unlisten from frame updates:", err);
-      });
+  // Subscribe to Tauri binary Channel
+  useEffect(() => {
+    const frameChannel = new Channel<ArrayBuffer>();
+    frameChannel.onmessage = (buffer: ArrayBuffer) => {
+      handleBinaryFrame(buffer);
     };
-  }, [macId]);
 
+    invoke("stream_frames", { macId, onFrame: frameChannel }).catch((err: unknown) => {
+      console.warn("Failed to subscribe to binary frame channel:", err);
+    });
+  }, [macId, handleBinaryFrame]);
+
+  // Hardware cursor synchronization
   useEffect(() => {
     const unlistenCursor = listen<CursorUpdatePayload>("mac-cursor-update", (event) => {
       if (event.payload.mac_id !== macId) return;
@@ -230,6 +458,17 @@ export const MacViewport: FC<Props> = ({
     });
   };
 
+  const getFilterModeLabel = (mode: number) => {
+    switch (mode) {
+      case 2:
+        return "Lanczos3 + CAS";
+      case 1:
+        return "Bicubic";
+      default:
+        return "Bilinear";
+    }
+  };
+
   return (
     <div style={{ flex: 1, position: "relative", display: "grid", placeItems: "center", background: "#06080c", overflow: "hidden" }}>
       <canvas
@@ -257,8 +496,30 @@ export const MacViewport: FC<Props> = ({
           cursor: cursorStyle,
         }}
       />
-      <div style={{ position: "absolute", bottom: 12, right: 16, background: "rgba(15,20,32,0.82)", border: "1px solid #263047", padding: "4px 10px", borderRadius: 6, fontSize: 11, color: "#93c5fd" }}>
-        {connected ? `Live Stream • ${width}×${height} • ${fps} upd/s` : "Disconnected — Click Connect to start remote session"}
+      <div style={{ position: "absolute", bottom: 12, right: 16, display: "flex", gap: 8, alignItems: "center" }}>
+        {isWebGpu && (
+          <button
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setFilterMode((prev) => (prev + 1) % 3)}
+            style={{
+              background: "rgba(15,20,32,0.85)",
+              border: "1px solid #3b82f6",
+              padding: "4px 8px",
+              borderRadius: 6,
+              fontSize: 11,
+              color: "#60a5fa",
+              cursor: "pointer",
+            }}
+            title="Toggle Resampling Filter Mode"
+          >
+            Scaling: {getFilterModeLabel(filterMode)}
+          </button>
+        )}
+        <div style={{ background: "rgba(15,20,32,0.85)", border: "1px solid #263047", padding: "4px 10px", borderRadius: 6, fontSize: 11, color: "#93c5fd" }}>
+          {connected
+            ? `${isWebGpu ? "⚡ WebGPU" : "🎨 Canvas2D"} • ${width}×${height} • ${fps} FPS`
+            : "Disconnected — Click Connect to start remote session"}
+        </div>
       </div>
     </div>
   );

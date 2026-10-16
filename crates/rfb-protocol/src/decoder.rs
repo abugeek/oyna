@@ -76,7 +76,7 @@ impl FrameDecoder {
                     y,
                     width: w,
                     height: h,
-                    rgba_base64: BASE64.encode(&raw),
+                    rgba: raw,
                 })))
             }
             1 => {
@@ -89,7 +89,7 @@ impl FrameDecoder {
                     y,
                     width: w,
                     height: h,
-                    rgba_base64: BASE64.encode(&copied),
+                    rgba: copied,
                 })))
             }
             6 => {
@@ -107,7 +107,7 @@ impl FrameDecoder {
                     y,
                     width: w,
                     height: h,
-                    rgba_base64: BASE64.encode(&out),
+                    rgba: out,
                 })))
             }
             16 => {
@@ -126,7 +126,7 @@ impl FrameDecoder {
                     y,
                     width: w,
                     height: h,
-                    rgba_base64: BASE64.encode(&rgba),
+                    rgba,
                 })))
             }
             -223 => {

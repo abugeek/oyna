@@ -49,7 +49,40 @@ pub struct DirtyRect {
     pub y: u16,
     pub width: u16,
     pub height: u16,
-    pub rgba_base64: String,
+    pub rgba: Vec<u8>,
+}
+
+/// Serializes a batch of dirty rectangles into the compact binary wire format:
+/// Header (8 bytes):
+///   0..2: u16 (LE) frame_width
+///   2..4: u16 (LE) frame_height
+///   4..6: u16 (LE) rect_count
+///   6..8: u16 (LE) flags
+/// Per rect:
+///   +0..2: u16 (LE) x
+///   +2..4: u16 (LE) y
+///   +4..6: u16 (LE) w
+///   +6..8: u16 (LE) h
+///   +8..8+(w*h*4): [u8] rgba
+pub fn pack_binary_frame_batch(frame_w: u16, frame_h: u16, rects: &[DirtyRect]) -> Vec<u8> {
+    let mut total_size = 8usize;
+    for r in rects {
+        total_size += 8 + r.rgba.len();
+    }
+    let mut out = Vec::with_capacity(total_size);
+    out.extend_from_slice(&frame_w.to_le_bytes());
+    out.extend_from_slice(&frame_h.to_le_bytes());
+    out.extend_from_slice(&(rects.len() as u16).to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // flags
+
+    for r in rects {
+        out.extend_from_slice(&r.x.to_le_bytes());
+        out.extend_from_slice(&r.y.to_le_bytes());
+        out.extend_from_slice(&r.width.to_le_bytes());
+        out.extend_from_slice(&r.height.to_le_bytes());
+        out.extend_from_slice(&r.rgba);
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -345,5 +378,52 @@ impl RfbReader {
             150 => Ok(ServerEvent::ContinuousUpdatesEnded),
             _ => Ok(ServerEvent::FrameUpdates(vec![])),
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod lib_tests {
+    use super::*;
+
+    #[test]
+    fn test_pack_binary_frame_batch_layout() {
+        let rects = vec![
+            DirtyRect {
+                x: 10,
+                y: 20,
+                width: 2,
+                height: 1,
+                rgba: vec![1, 2, 3, 4, 5, 6, 7, 8],
+            },
+            DirtyRect {
+                x: 30,
+                y: 40,
+                width: 1,
+                height: 1,
+                rgba: vec![9, 10, 11, 12],
+            },
+        ];
+        let packed = pack_binary_frame_batch(1920, 1080, &rects);
+        // Header: 8 bytes
+        assert_eq!(&packed[0..2], &1920u16.to_le_bytes());
+        assert_eq!(&packed[2..4], &1080u16.to_le_bytes());
+        assert_eq!(&packed[4..6], &2u16.to_le_bytes());
+        assert_eq!(&packed[6..8], &0u16.to_le_bytes());
+
+        // Rect 0: 8 bytes metadata + 8 bytes rgba = 16 bytes (offset 8..24)
+        assert_eq!(&packed[8..10], &10u16.to_le_bytes());
+        assert_eq!(&packed[10..12], &20u16.to_le_bytes());
+        assert_eq!(&packed[12..14], &2u16.to_le_bytes());
+        assert_eq!(&packed[14..16], &1u16.to_le_bytes());
+        assert_eq!(&packed[16..24], &[1, 2, 3, 4, 5, 6, 7, 8]);
+
+        // Rect 1: 8 bytes metadata + 4 bytes rgba = 12 bytes (offset 24..36)
+        assert_eq!(&packed[24..26], &30u16.to_le_bytes());
+        assert_eq!(&packed[26..28], &40u16.to_le_bytes());
+        assert_eq!(&packed[28..30], &1u16.to_le_bytes());
+        assert_eq!(&packed[30..32], &1u16.to_le_bytes());
+        assert_eq!(&packed[32..36], &[9, 10, 11, 12]);
+        assert_eq!(packed.len(), 36);
     }
 }
