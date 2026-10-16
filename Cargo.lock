@@ -2309,6 +2309,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "orchardpane-e2e-tests"
+version = "1.0.0"
+dependencies = [
+ "bytes",
+ "orchardpane-bonjour-discovery",
+ "orchardpane-input-injector",
+ "orchardpane-mac-input-bridge",
+ "orchardpane-orchard-stream",
+ "orchardpane-rfb-protocol",
+ "orchardpane-screen-capture",
+ "rand",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "orchardpane-input-injector"
 version = "1.0.0"
 dependencies = [
