@@ -79,6 +79,11 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.code === "Backquote") {
         e.preventDefault();
+        if (activePeerId) {
+          invoke("release_all_keys", { macId: activePeerId }).catch((err: unknown) => {
+            console.warn("Failed to release keys on device switch:", err);
+          });
+        }
         setActivePeerId((prev) => {
           if (peers.length === 0) return null;
           const idx = peers.findIndex((p) => p.id === prev);
@@ -89,7 +94,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [peers]);
+  }, [peers, activePeerId]);
 
   const activePeer = peers.find((p) => p.id === activePeerId) ?? peers[0] ?? null;
 
@@ -228,6 +233,11 @@ export function App() {
   };
 
   const toggleTerminalMode = async () => {
+    if (activePeerId) {
+      invoke("release_all_keys", { macId: activePeerId }).catch((err: unknown) => {
+        console.warn("Failed to release keys on terminal mode toggle:", err);
+      });
+    }
     const next = !terminalPassthrough;
     setTerminalPassthrough(next);
     try {
@@ -357,27 +367,27 @@ export function App() {
                 <strong>{activePeer.name}</strong> ({activePeer.host}:{activePeer.port})
               </div>
               <div style={{ display: "flex", gap: 6 }}>
-                <button onClick={toggleTerminalMode}>
+                <button onMouseDown={(e) => e.preventDefault()} onClick={toggleTerminalMode}>
                   {terminalPassthrough ? "Ctrl Passthrough: ON" : "Ctrl ⌘ Swap: ON"}
                 </button>
-                <button onClick={() => setEdgePortal(!edgePortal)}>
+                <button onMouseDown={(e) => e.preventDefault()} onClick={() => setEdgePortal(!edgePortal)}>
                   {edgePortal ? "Edge Portal: ON" : "Edge Portal: OFF"}
                 </button>
                 {activePeer.osKind === "macos" ? (
                   <>
-                    <button onClick={() => triggerGesture("MissionControl")}>Mission Control (⌃↑)</button>
-                    <button onClick={() => triggerGesture("AppExpose")}>App Exposé (⌃↓)</button>
-                    <button onClick={() => triggerGesture("Spotlight")}>Spotlight (⌘Space)</button>
-                    <button onClick={() => triggerGesture("SpaceLeft")}>Space ◀</button>
-                    <button onClick={() => triggerGesture("SpaceRight")}>Space ▶</button>
-                    <button onClick={() => triggerGesture("ScreenshotArea")}>Screenshot (⌘⇧4)</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("MissionControl")}>Mission Control (⌃↑)</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("AppExpose")}>App Exposé (⌃↓)</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("Spotlight")}>Spotlight (⌘Space)</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("SpaceLeft")}>Space ◀</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("SpaceRight")}>Space ▶</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("ScreenshotArea")}>Screenshot (⌘⇧4)</button>
                   </>
                 ) : (
                   <>
-                    <button onClick={() => triggerGesture("MissionControl")}>Task View / Overview</button>
-                    <button onClick={() => triggerGesture("Spotlight")}>Search / Run</button>
-                    <button onClick={() => triggerGesture("ShowDesktop")}>Show Desktop</button>
-                    <button onClick={() => triggerGesture("LockScreen")}>Lock Screen</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("MissionControl")}>Task View / Overview</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("Spotlight")}>Search / Run</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("ShowDesktop")}>Show Desktop</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("LockScreen")}>Lock Screen</button>
                   </>
                 )}
               </div>

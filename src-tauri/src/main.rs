@@ -2,6 +2,7 @@
 
 mod session;
 mod storage;
+mod win_keyboard_hook;
 
 use std::collections::HashMap;
 use tokio::sync::Mutex;
@@ -91,8 +92,8 @@ async fn send_windows_key(
     down: bool,
 ) -> Result<(), String> {
     let keysym = {
-        let bridge = state.input_bridge.lock().await;
-        bridge.translate_windows_key(&dom_code, key_char)
+        let mut bridge = state.input_bridge.lock().await;
+        bridge.process_key_event(&dom_code, key_char, down)
     };
     if let Some(sym) = keysym {
         let sessions = state.sessions.lock().await;
@@ -106,6 +107,38 @@ async fn send_windows_key(
             }
         }
     }
+    Ok(())
+}
+
+#[tauri::command]
+async fn release_all_keys(state: tauri::State<'_, AppState>, mac_id: String) -> Result<(), String> {
+    let actions = {
+        let mut bridge = state.input_bridge.lock().await;
+        bridge.drain_pressed_keys()
+    };
+    if !actions.is_empty() {
+        let sessions = state.sessions.lock().await;
+        if let Some(handle) = sessions.get(&mac_id) {
+            for action in actions {
+                if let Err(e) = handle
+                    .cmd_tx
+                    .send(SessionCommand::KeyEvent {
+                        down: action.down,
+                        keysym: action.keysym,
+                    })
+                    .await
+                {
+                    tracing::warn!(%mac_id, error = %e, "Failed to send release key event");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_viewport_capture_active(active: bool) -> Result<(), String> {
+    win_keyboard_hook::set_viewport_capture_active(active);
     Ok(())
 }
 
@@ -173,17 +206,12 @@ async fn trigger_mac_gesture(
     let chord = MacInputBridge::synthesize_gesture(gesture);
     let sessions = state.sessions.lock().await;
     if let Some(handle) = sessions.get(&mac_id) {
-        for step in chord {
-            if let Err(e) = handle
-                .cmd_tx
-                .send(SessionCommand::KeyEvent {
-                    down: step.down,
-                    keysym: step.keysym,
-                })
-                .await
-            {
-                tracing::warn!(%mac_id, error = %e, "Failed to send gesture key action");
-            }
+        if let Err(e) = handle
+            .cmd_tx
+            .send(SessionCommand::ExecuteChord(chord))
+            .await
+        {
+            tracing::warn!(%mac_id, error = %e, "Failed to send gesture chord");
         }
     }
     Ok(())
@@ -261,6 +289,8 @@ fn main() {
 
     tracing::info!("Initializing OrchardPane runtime");
 
+    win_keyboard_hook::init_keyboard_hook();
+
     if let Err(e) = tauri::Builder::default()
         .manage(AppState {
             sessions: Mutex::new(HashMap::new()),
@@ -272,6 +302,8 @@ fn main() {
             disconnect_mac,
             set_terminal_passthrough,
             send_windows_key,
+            release_all_keys,
+            set_viewport_capture_active,
             send_pointer_event,
             send_wheel_event,
             trigger_mac_gesture,

@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 use tokio::time::{interval, Duration};
 
+use orchardpane_mac_input_bridge::KeyAction;
 use orchardpane_rfb_protocol::decoder::{CursorShape, DecodedUpdate};
 use orchardpane_rfb_protocol::{
     connect_split, Credentials, DirtyRect, RfbError, ServerEvent, ServerInit,
@@ -16,6 +17,7 @@ pub(crate) enum SessionCommand {
         down: bool,
         keysym: u32,
     },
+    ExecuteChord(Vec<KeyAction>),
     PointerEvent {
         button_mask: u8,
         x: u16,
@@ -77,6 +79,18 @@ impl MacSessionHandle {
                             SessionCommand::KeyEvent { down, keysym } => {
                                 if let Err(e) = writer.send_key_event(down, keysym).await {
                                     tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to send key event");
+                                }
+                            }
+                            SessionCommand::ExecuteChord(chord) => {
+                                for step in chord {
+                                    if let Err(e) = writer.send_key_event(step.down, step.keysym).await {
+                                        tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to send chord step");
+                                    }
+                                    if step.down {
+                                        tokio::time::sleep(Duration::from_millis(18)).await;
+                                    } else {
+                                        tokio::time::sleep(Duration::from_millis(12)).await;
+                                    }
                                 }
                             }
                             SessionCommand::PointerEvent { button_mask, x, y } => {

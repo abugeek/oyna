@@ -568,11 +568,11 @@ STANDALONE_HTML = """<!doctype html>
     <header>
       <div id="active-title" style="font-size:13px;font-weight:600;">No Peer Connected</div>
       <div style="display:flex;gap:6px;">
-        <button onclick="sendGesture('MissionControl')">Mission Control (⌃↑)</button>
-        <button onclick="sendGesture('AppExpose')">App Exposé (⌃↓)</button>
-        <button onclick="sendGesture('Spotlight')">Spotlight (⌘Space)</button>
-        <button onclick="sendGesture('SpaceLeft')">Space ◀</button>
-        <button onclick="sendGesture('SpaceRight')">Space ▶</button>
+        <button onmousedown="event.preventDefault()" onclick="sendGesture('MissionControl')">Mission Control (⌃↑)</button>
+        <button onmousedown="event.preventDefault()" onclick="sendGesture('AppExpose')">App Exposé (⌃↓)</button>
+        <button onmousedown="event.preventDefault()" onclick="sendGesture('Spotlight')">Spotlight (⌘Space)</button>
+        <button onmousedown="event.preventDefault()" onclick="sendGesture('SpaceLeft')">Space ◀</button>
+        <button onmousedown="event.preventDefault()" onclick="sendGesture('SpaceRight')">Space ▶</button>
       </div>
     </header>
     <div id="viewport-wrap">
@@ -806,8 +806,11 @@ class OrchardPaneHttpHandler(http.server.BaseHTTPRequestHandler):
                 mods, key = chord
                 for m in mods:
                     sess.send_key(True, m)
+                time.sleep(0.018)
                 sess.send_key(True, key)
+                time.sleep(0.022)
                 sess.send_key(False, key)
+                time.sleep(0.012)
                 for m in reversed(mods):
                     sess.send_key(False, m)
             self._send_json({"ok": True})

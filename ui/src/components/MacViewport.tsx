@@ -22,6 +22,25 @@ export const MacViewport: FC<Props> = ({
   const [fps, setFps] = useState<number>(0);
   const buttonMaskRef = useRef<number>(0);
 
+  // Auto-focus canvas when connected or active device changes
+  useEffect(() => {
+    if (connected && canvasRef.current) {
+      canvasRef.current.focus();
+    }
+  }, [connected, macId]);
+
+  // Clean up keyboard hook capture and release keys on unmount or disconnection
+  useEffect(() => {
+    return () => {
+      invoke("set_viewport_capture_active", { active: false }).catch((err: unknown) => {
+        console.warn("Failed to deactivate viewport capture:", err);
+      });
+      invoke("release_all_keys", { macId }).catch((err: unknown) => {
+        console.warn("Failed to release keys on unmount:", err);
+      });
+    };
+  }, [macId]);
+
   useEffect(() => {
     let frameCount = 0;
     const timer = setInterval(() => {
@@ -159,6 +178,22 @@ export const MacViewport: FC<Props> = ({
     });
   };
 
+  const handleFocus = () => {
+    if (!connected) return;
+    invoke("set_viewport_capture_active", { active: true }).catch((err: unknown) => {
+      console.warn("Failed to activate viewport capture:", err);
+    });
+  };
+
+  const handleBlur = () => {
+    invoke("set_viewport_capture_active", { active: false }).catch((err: unknown) => {
+      console.warn("Failed to deactivate viewport capture:", err);
+    });
+    invoke("release_all_keys", { macId }).catch((err: unknown) => {
+      console.warn("Failed to release keys on blur:", err);
+    });
+  };
+
   return (
     <div style={{ flex: 1, position: "relative", display: "grid", placeItems: "center", background: "#06080c", overflow: "hidden" }}>
       <canvas
@@ -173,6 +208,8 @@ export const MacViewport: FC<Props> = ({
         onWheel={handleWheel}
         onKeyDown={handleKeyDown}
         onKeyUp={handleKeyUp}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
         style={{
           maxWidth: "100%",
           maxHeight: "100%",
