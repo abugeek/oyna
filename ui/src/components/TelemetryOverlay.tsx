@@ -32,6 +32,8 @@ export const TelemetryOverlay: FC<Props> = ({
   const lossPct = metrics ? metrics.packet_loss_pct.toFixed(1) : "0.0";
   const codec = metrics ? metrics.active_codec : "H264";
   const mode = metrics ? metrics.current_mode : "BalancedAdaptive";
+  const negotiatedEncoding = metrics?.active_encoding?.trim() ?? "";
+  const transport = metrics?.transport?.trim() || "RFB";
 
   return (
     <div
@@ -77,11 +79,13 @@ export const TelemetryOverlay: FC<Props> = ({
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px 12px" }}>
         <div>
           <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Transport</span>
-          <div style={{ fontWeight: 600, color: "#93c5fd" }}>OrchardStream (QUIC)</div>
+          <div style={{ fontWeight: 600, color: "#93c5fd" }}>{transport}</div>
         </div>
         <div>
           <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Video Codec</span>
-          <div style={{ fontWeight: 600, color: "#a78bfa" }}>{codec} (Hybrid 4:4:4)</div>
+          <div style={{ fontWeight: 600, color: "#a78bfa" }}>
+            {negotiatedEncoding || `${codec} (Hybrid 4:4:4)`}
+          </div>
         </div>
 
         <div>

@@ -295,44 +295,28 @@ pub async fn connect_split(
     writer
         .set_pixel_format(&PixelFormat::bgra32_little_endian())
         .await?;
-    let pseudo_encodings = [
-        Encoding::CursorPos,
-        Encoding::RichCursor,
-        Encoding::DesktopSize,
-        Encoding::ExtendedDesktopSize,
-    ];
-    let mut encodings = if is_orchard_host {
-        vec![
+    let encodings = if is_orchard_host {
+        let mut encodings = vec![
             Encoding::OrchardXorZstd,
             Encoding::Zrle,
             Encoding::Zlib,
             Encoding::CopyRect,
             Encoding::Raw,
-        ]
+        ];
+        encodings.extend_from_slice(&pseudo_encodings());
+        encodings
     } else if is_apple_server {
-        // Apple's fast path. Apple's own Screen Sharing client never uses
-        // ZRLE: its quality tiers advertise zlib plus the still-image codecs
-        // (0x3e8/0x3e9/0x3ea) or the DCT codec 0x3f3. With ZRLE in the list
-        // the server picks ZRLE, its slowest encoder, so it is deliberately
-        // omitted here. 0x3ea is the 16-bit-per-pixel "High Quality" codec
-        // over the shared zlib pipeline (roughly 2-6x less wire traffic than
-        // ZRLE at the same resolution); 0x06 is the lossless 32-bit zlib
-        // pass-through fallback. Both are decoded by this crate.
-        vec![
-            Encoding::AppleRgb565,
-            Encoding::Zlib,
-            Encoding::CopyRect,
-            Encoding::Raw,
-        ]
+        apple_encodings(false)
     } else {
-        vec![
+        let mut encodings = vec![
             Encoding::Zrle,
             Encoding::Zlib,
             Encoding::CopyRect,
             Encoding::Raw,
-        ]
+        ];
+        encodings.extend_from_slice(&pseudo_encodings());
+        encodings
     };
-    encodings.extend_from_slice(&pseudo_encodings);
     writer.set_encodings(&encodings).await?;
     writer.request_framebuffer_update(false).await?;
 
@@ -351,6 +335,42 @@ pub async fn connect_split(
         reader,
         writer,
     ))
+}
+
+/// Pseudo-encodings advertised in every session so cursor and resize events
+/// are delivered as rectangles.
+pub const fn pseudo_encodings() -> [Encoding; 4] {
+    [
+        Encoding::CursorPos,
+        Encoding::RichCursor,
+        Encoding::DesktopSize,
+        Encoding::ExtendedDesktopSize,
+    ]
+}
+
+/// Encodings advertised to an Apple Screen Sharing host, including the pseudo
+/// encodings every session needs.
+///
+/// Apple's own client never uses ZRLE: its quality tiers advertise zlib plus
+/// the still-image codecs (0x3e8/0x3e9/0x3ea) or the DCT codec 0x3f3. With
+/// ZRLE in the list the server picks ZRLE, its slowest encoder, so it is
+/// deliberately omitted here. 0x3ea is the 16-bit-per-pixel "High Quality"
+/// codec over the shared zlib pipeline (roughly 2-6x less wire traffic than
+/// ZRLE at the same resolution); 0x06 is the lossless 32-bit zlib
+/// pass-through tier selected by `lossless`. Both are decoded by this crate.
+pub fn apple_encodings(lossless: bool) -> Vec<Encoding> {
+    let mut encodings = if lossless {
+        vec![Encoding::Zlib, Encoding::CopyRect, Encoding::Raw]
+    } else {
+        vec![
+            Encoding::AppleRgb565,
+            Encoding::Zlib,
+            Encoding::CopyRect,
+            Encoding::Raw,
+        ]
+    };
+    encodings.extend_from_slice(&pseudo_encodings());
+    encodings
 }
 
 impl RfbWriter {
@@ -372,6 +392,42 @@ impl RfbWriter {
         for enc in encodings {
             buf.put_i32(enc.code());
         }
+        self.writer.write_all(&buf).await?;
+        self.writer.flush().await?;
+        Ok(())
+    }
+
+    /// Arms Apple's server-driven framebuffer streaming (`AutoFrameBufferUpdate`,
+    /// private message `0x09`, 16 bytes). After arming, the server pushes
+    /// updates as the screen changes and the client must not keep polling with
+    /// `FramebufferUpdateRequest`; a non-incremental request is still valid for
+    /// one-off full repaints and re-arms after display transitions.
+    ///
+    /// Not armed by default: on the unencrypted standard-RFB path the daemon
+    /// accepts the message but keeps the connection request-driven, so the
+    /// session would stall (verified live: only the stall-watchdog full-frame
+    /// requests produced updates). Native clients reach push streaming through
+    /// the encrypted record layer plus `SetDisplayConfiguration`; this is kept
+    /// as a documented primitive for that path and for the `0x451` re-arm.
+    ///
+    /// `selected_screen` `0xffff_ffff` means "all/main displays"; `version` 1
+    /// is the incremental streaming flag used by Apple's own client.
+    pub async fn send_auto_framebuffer_update(
+        &mut self,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+    ) -> Result<(), RfbError> {
+        let mut buf = [0u8; 16];
+        buf[0] = 0x09;
+        buf[1] = 0;
+        buf[2..4].copy_from_slice(&1u16.to_be_bytes());
+        buf[4..8].copy_from_slice(&0xffff_ffffu32.to_be_bytes());
+        buf[8..10].copy_from_slice(&x.to_be_bytes());
+        buf[10..12].copy_from_slice(&y.to_be_bytes());
+        buf[12..14].copy_from_slice(&w.to_be_bytes());
+        buf[14..16].copy_from_slice(&h.to_be_bytes());
         self.writer.write_all(&buf).await?;
         self.writer.flush().await?;
         Ok(())
@@ -638,6 +694,48 @@ mod lib_tests {
         assert_eq!(&packed[30..32], &1u16.to_le_bytes());
         assert_eq!(&packed[32..36], &[9, 10, 11, 12]);
         assert_eq!(packed.len(), 36);
+    }
+
+    #[test]
+    fn test_apple_encoding_tiers_keep_pseudo_encodings() {
+        let fast = apple_encodings(false);
+        assert_eq!(fast[0], Encoding::AppleRgb565);
+        assert!(fast.contains(&Encoding::Zlib));
+        assert!(!fast.contains(&Encoding::Zrle));
+        assert_eq!(&fast[fast.len() - 4..], &pseudo_encodings());
+
+        let lossless = apple_encodings(true);
+        assert_eq!(lossless[0], Encoding::Zlib);
+        assert!(!lossless.contains(&Encoding::AppleRgb565));
+        assert_eq!(&lossless[lossless.len() - 4..], &pseudo_encodings());
+    }
+
+    #[tokio::test]
+    async fn test_auto_framebuffer_update_wire_layout() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).await.unwrap();
+        let (mut server, _) = listener.accept().await.unwrap();
+        let (_read_half, write_half) = client.into_split();
+        let mut writer = RfbWriter {
+            writer: write_half,
+            width: 1920,
+            height: 1080,
+        };
+
+        writer
+            .send_auto_framebuffer_update(0, 0, 1920, 1080)
+            .await
+            .unwrap();
+
+        let mut buf = [0u8; 16];
+        server.read_exact(&mut buf).await.unwrap();
+        assert_eq!(buf[0], 0x09);
+        assert_eq!(buf[1], 0);
+        assert_eq!(&buf[2..4], &1u16.to_be_bytes());
+        assert_eq!(&buf[4..8], &0xffff_ffffu32.to_be_bytes());
+        assert_eq!(&buf[8..12], &[0, 0, 0, 0]);
+        assert_eq!(&buf[12..16], &[0x07, 0x80, 0x04, 0x38]);
     }
 
     #[tokio::test]

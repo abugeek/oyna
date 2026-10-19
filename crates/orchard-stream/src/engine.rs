@@ -35,6 +35,14 @@ pub struct StreamingMetrics {
     pub rtt_ms: f64,
     pub decode_time_ms: f64,
     pub packet_loss_pct: f32,
+    /// Encoding the server is actually using for framebuffer rectangles (for
+    /// example `"Apple 0x3ea (RGB565)"`). Empty until the first frame arrives;
+    /// unlike `active_codec` this reflects the negotiated wire codec, not the
+    /// quality preset's preferred media codec.
+    pub active_encoding: String,
+    /// Transport actually in use for this session, for example
+    /// `"Apple Screen Sharing (RFB 3.889)"` or `"OrchardStream (QUIC)"`.
+    pub transport: String,
     pub total_video_frames: u64,
     pub total_lossless_tiles: u64,
     pub multicast_enabled: bool,
@@ -51,6 +59,8 @@ impl Default for StreamingMetrics {
             rtt_ms: 1.5,
             decode_time_ms: 0.8,
             packet_loss_pct: 0.0,
+            active_encoding: String::new(),
+            transport: String::new(),
             total_video_frames: 0,
             total_lossless_tiles: 0,
             multicast_enabled: false,
@@ -407,6 +417,19 @@ impl StreamEngine {
     /// the UI metrics poll so throughput/FPS fall back to zero while idle.
     pub fn tick(&mut self) {
         self.flush_metrics_if_due(Instant::now());
+    }
+
+    /// Records the framebuffer encoding the server is currently using, so the
+    /// telemetry overlay can show the negotiated codec instead of the quality
+    /// preset's preferred media codec.
+    pub fn note_encoding(&mut self, label: Option<&str>) {
+        let Some(label) = label else {
+            return;
+        };
+        if self.metrics.active_encoding != label {
+            self.metrics.active_encoding.clear();
+            self.metrics.active_encoding.push_str(label);
+        }
     }
 }
 

@@ -85,10 +85,15 @@ Matched samples from the live session (rendered by the app vs. the raw wire word
 
 ## Follow-ups
 
-- `0x09` (FramebufferUpdate push mode) to remove request/response latency from the loop.
-- Re-send `SetEncodings` when the quality preset changes (e.g. lossless Zlib for
-  `UltraText`, `0x3ea` for `Balanced`), instead of fixing the list at handshake time.
-- Report the **negotiated** encoding in telemetry (today the overlay shows the engine's
-  quality-mode codec, e.g. "H264", even for an RFB/`0x3ea` session).
+All three near-term follow-ups were completed in
+[Task 25](../25-apple-codec-renegotiation-and-telemetry-accuracy/IMPLEMENTATION_PLAN.md):
+
+- `0x09` (FramebufferUpdate push mode) — **tested, not enabled**: the daemon ignores the
+  arming on the unencrypted standard-RFB path, so suppressing requests starves the stream.
+- Re-send `SetEncodings` when the quality preset changes — **done** (`UltraText` negotiates
+  bit-exact 32-bit zlib, other tiers keep `0x3ea`), including the inflate-reset logic for
+  Apple's codec switch.
+- Report the **negotiated** encoding in telemetry — **done** (`active_encoding` +
+  `transport` in `StreamingMetrics`, shown in the overlay).
 - `0x3f3` Multi-Variant DCT for weak links, and the HEVC/QUIC media path for
   Moonlight-class motion.

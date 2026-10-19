@@ -164,10 +164,20 @@ impl MacSessionHandle {
         stream_engine: Arc<Mutex<StreamEngine>>,
     ) -> Result<Self, RfbError> {
         let (server_init, mut reader, mut writer) = connect_split(host, port, creds).await?;
+        let is_orchard_host = server_init.desktop_name.contains("OrchardPane");
+        let is_apple_server = server_init.is_apple_server;
         {
             let mut eng = stream_engine.lock().await;
             eng.width = u32::from(server_init.width);
             eng.height = u32::from(server_init.height);
+            eng.metrics.transport = if is_orchard_host {
+                "OrchardStream (QUIC)"
+            } else if is_apple_server {
+                "Apple Screen Sharing (RFB 3.889)"
+            } else {
+                "RFB"
+            }
+            .to_string();
         }
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<SessionCommand>(256);
         let (frame_barrier_tx, mut frame_barrier_rx) = mpsc::unbounded_channel::<FrameBarrier>();
@@ -190,8 +200,6 @@ impl MacSessionHandle {
         let local_disconnect_writer = Arc::clone(&local_disconnect);
         let local_disconnect_reader = Arc::clone(&local_disconnect);
 
-        let is_orchard_host = server_init.desktop_name.contains("OrchardPane");
-
         tokio::spawn(async move {
             let mut ping_ticker = interval(Duration::from_secs(2));
             // Watchdog: guarantees the single-outstanding flow control can
@@ -208,6 +216,37 @@ impl MacSessionHandle {
                     Some(cmd) = cmd_rx.recv() => {
                         match cmd {
                             SessionCommand::SetQualityMode(mode) => {
+                                if is_apple_server {
+                                    // Apple hosts re-negotiate their codec
+                                    // tier with a fresh SetEncodings call:
+                                    // UltraText asks for bit-exact 32-bit zlib,
+                                    // every other preset keeps the 0x3ea fast
+                                    // path. Ask for a full repaint so the new
+                                    // codec covers the screen immediately.
+                                    let lossless = mode == "UltraText";
+                                    let encodings = orchardpane_rfb_protocol::apple_encodings(lossless);
+                                    if let Err(e) = writer.set_encodings(&encodings).await {
+                                        tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to renegotiate Apple encodings");
+                                        continue;
+                                    }
+                                    tracing::info!(
+                                        mac_id = %write_mac_id,
+                                        %mode,
+                                        lossless,
+                                        "Renegotiated Apple screen sharing encodings"
+                                    );
+                                    if outstanding_requests == 0 {
+                                        if let Err(e) = writer.request_framebuffer_update(false).await {
+                                            tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to request full repaint after encoding change");
+                                            break;
+                                        }
+                                        outstanding_requests = 1;
+                                    } else {
+                                        pending_full_refresh = true;
+                                    }
+                                    last_progress = tokio::time::Instant::now();
+                                    continue;
+                                }
                                 if !is_orchard_host {
                                     tracing::debug!(
                                         mac_id = %write_mac_id,
@@ -503,9 +542,14 @@ impl MacSessionHandle {
                             );
                             let decode_ms = t0.elapsed().as_secs_f64() * 1000.0;
                             let packed_len = packed.len();
+                            let encoding = reader
+                                .decoder
+                                .last_frame_encoding()
+                                .and_then(orchardpane_rfb_protocol::encodings::encoding_label);
                             {
                                 let mut engine = engine_reader.lock().await;
                                 engine.record_incoming_frame(packed_len, decode_ms, rect_count);
+                                engine.note_encoding(encoding);
                             }
                             let delivered = broadcast_frame(&reader_channels, packed).await;
                             if delivered == 0 {

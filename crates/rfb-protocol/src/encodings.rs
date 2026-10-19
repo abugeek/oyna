@@ -47,6 +47,22 @@ impl Encoding {
     }
 }
 
+/// Human-readable name for a wire encoding identifier, used by telemetry so
+/// the UI can report the codec the server actually chose instead of the
+/// quality preset's preferred media codec.
+pub fn encoding_label(encoding: i32) -> Option<&'static str> {
+    Some(match encoding {
+        0 => "Raw",
+        1 => "CopyRect",
+        6 => "Zlib (lossless)",
+        7 => "Tight",
+        16 => "ZRLE",
+        0x3ea => "Apple 0x3ea (RGB565)",
+        -320 => "OrchardXorZstd",
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PixelFormat {
     pub bits_per_pixel: u8,

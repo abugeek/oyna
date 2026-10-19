@@ -103,6 +103,13 @@ Clippy/ESLint/TS warnings, live-verified over WebView2 CDP):
 
 24. [**`24-apple-fast-path-codec-and-wire-telemetry`**](./24-apple-fast-path-codec-and-wire-telemetry/IMPLEMENTATION_PLAN.md) — Negotiate Apple's `0x3ea` "High Quality" still-image codec (`Encoding::AppleRgb565`) instead of ZRLE for macOS hosts (ZRLE omitted so `screensharingd` cannot pick its slowest encoder), implement the decoder for its real on-wire layout (big-endian byte pair, three 5-bit channels in bits 14..0, bit 15 unused — fitted against lossless ZRLE frames to 3.6/255 mean error), add a `CountingReader` wire-byte counter so telemetry distinguishes true socket bandwidth (`network_kbps`, "Network (Wire)") from decoded pixel throughput, and decay idle telemetry to zero via `StreamEngine::tick()`. Result: 37–44 FPS at 6.2–7.5 Mbps versus ~33 Mbps on the old ZRLE path.
 
+### Phase 11: Live Codec Renegotiation & Codec-Accurate Telemetry (Completed ✅)
+
+Task 25 closed the Task 24 follow-ups (78/78 Rust tests passing, 0 Clippy/ESLint/TS
+warnings, live-verified over WebView2 CDP):
+
+25. [**`25-apple-codec-renegotiation-and-telemetry-accuracy`**](./25-apple-codec-renegotiation-and-telemetry-accuracy/IMPLEMENTATION_PLAN.md) — Report the **negotiated** wire encoding (`FrameDecoder::last_frame_encoding` → `StreamingMetrics.active_encoding`) and the real transport in the overlay instead of the preset's media codec; renegotiate Apple encodings on quality-preset changes (`UltraText` → bit-exact 32-bit zlib, other tiers → `0x3ea`) with an RFC 1950 header check that resets the shared inflate stream only when `screensharingd` actually restarts it; and record that `0x09` push streaming is **not** honoured on the unencrypted standard-RFB path (arming it starved the stream to watchdog-pulled full repaints), keeping the wire primitive documented but disabled.
+
 
 
 

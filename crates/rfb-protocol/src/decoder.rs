@@ -49,6 +49,9 @@ pub struct FrameDecoder {
     /// Encodings already observed in this session (logged once each so live
     /// diagnostics can confirm which encoder the server actually chose).
     seen_encodings: std::collections::HashSet<i32>,
+    /// Most recent non-pseudo encoding decoded in this session, used by the
+    /// telemetry overlay to report the negotiated codec.
+    last_frame_encoding: Option<i32>,
 }
 
 impl std::fmt::Debug for FrameDecoder {
@@ -64,6 +67,20 @@ impl std::fmt::Debug for FrameDecoder {
 /// Validates framebuffer dimensions before allocating the backing canvas.
 pub fn validate_framebuffer_size(width: u16, height: u16) -> Result<(), RfbError> {
     rgba_byte_len(width, height).map(|_| ())
+}
+
+/// Detects an RFC 1950 zlib stream header (CMF/FLG pair) at the start of a
+/// compressed rectangle payload: deflate method, window <= 32 KiB, and a
+/// valid FCHECK so the two-byte header is a multiple of 31.
+fn is_zlib_stream_header(payload: &[u8]) -> bool {
+    match payload {
+        [cmf, flg, ..] => {
+            cmf & 0x0f == 8
+                && (cmf >> 4) <= 7
+                && (u16::from(*cmf) << 8 | u16::from(*flg)) % 31 == 0
+        }
+        _ => false,
+    }
 }
 
 fn rgba_byte_len(width: u16, height: u16) -> Result<usize, RfbError> {
@@ -99,6 +116,23 @@ impl FrameDecoder {
             zlib_stream: Decompress::new(true),
             zrle_stream: Decompress::new(true),
             seen_encodings: std::collections::HashSet::new(),
+            last_frame_encoding: None,
+        }
+    }
+
+    /// Encoding the server is currently using for framebuffer rectangles,
+    /// ignoring cursor/size pseudo-rectangles.
+    pub fn last_frame_encoding(&self) -> Option<i32> {
+        self.last_frame_encoding
+    }
+
+    /// Resets the shared inflate stream when Apple restarted it at a codec
+    /// switch. Only called before the first rectangle of a new tier: a
+    /// restarted deflate stream starts with an RFC 1950 header, while a
+    /// continued one starts mid-block and must keep the existing state.
+    fn prepare_zlib_stream(&mut self, encoding_switch: bool, compressed: &[u8]) {
+        if encoding_switch && is_zlib_stream_header(compressed) {
+            self.zlib_stream.reset(true);
         }
     }
 
@@ -116,11 +150,26 @@ impl FrameDecoder {
         h: u16,
         encoding: i32,
     ) -> Result<Option<DecodedUpdate>, RfbError> {
+        // Apple restarts its deflate context only sometimes when the encoding
+        // tier changes between the still-image codec (0x3ea) and standard zlib
+        // (6), which share the client-side inflate stream. A restarted stream
+        // begins with an RFC 1950 header; a continued one starts mid-block.
+        // Resetting on a continued stream corrupts the inflate state, so the
+        // header is the discriminator (see `prepare_zlib_stream`).
+        let encoding_switch = matches!(
+            (self.last_frame_encoding, encoding),
+            (Some(0x3ea), 6) | (Some(6), 0x3ea)
+        );
         if self.seen_encodings.insert(encoding) {
             tracing::info!(
                 encoding,
                 "First framebuffer rectangle with this encoding in session"
             );
+        }
+        // -320 (OrchardXorZstd) is a real frame codec even though it is
+        // negative; every other negative encoding is a pseudo-rectangle.
+        if encoding >= 0 || encoding == -320 {
+            self.last_frame_encoding = Some(encoding);
         }
         match encoding {
             0 => {
@@ -140,6 +189,7 @@ impl FrameDecoder {
             6 => {
                 let compressed = read_blob(stream, "Zlib", MAX_COMPRESSED_RECT_BYTES).await?;
                 let expected_len = rgba_byte_len(w, h)?;
+                self.prepare_zlib_stream(encoding_switch, &compressed);
                 let mut out =
                     decompress_stream_chunk(&mut self.zlib_stream, &compressed, expected_len)?;
                 if out.len() != expected_len {
@@ -175,6 +225,7 @@ impl FrameDecoder {
                 let compressed =
                     read_blob(stream, "AppleRGB565", MAX_COMPRESSED_RECT_BYTES).await?;
                 let expected_len = rgba_byte_len(w, h)? / 2;
+                self.prepare_zlib_stream(encoding_switch, &compressed);
                 let raw =
                     decompress_stream_chunk(&mut self.zlib_stream, &compressed, expected_len)?;
                 if raw.len() != expected_len {
@@ -828,6 +879,94 @@ mod tests {
     use flate2::{Compress, Compression, FlushCompress};
 
     #[test]
+    fn test_zlib_stream_header_detection() {
+        assert!(is_zlib_stream_header(&[0x78, 0x9c, 0x00]));
+        assert!(is_zlib_stream_header(&[0x78, 0x01, 0xff]));
+        assert!(is_zlib_stream_header(&[0x78, 0xda]));
+        // Mid-block continuation bytes are not a zlib header.
+        assert!(!is_zlib_stream_header(&[0xec, 0xfd, 0x67, 0xf8]));
+        assert!(!is_zlib_stream_header(&[0x78]));
+        assert!(!is_zlib_stream_header(&[]));
+    }
+
+    fn zlib_rect_wire(compressed: &[u8]) -> Vec<u8> {
+        let mut wire = Vec::with_capacity(4 + compressed.len());
+        wire.extend_from_slice(&(compressed.len() as u32).to_be_bytes());
+        wire.extend_from_slice(compressed);
+        wire
+    }
+
+    fn compress_chunk(compressor: &mut Compress, data: &[u8]) -> Vec<u8> {
+        let mut buffer = Vec::with_capacity(data.len() + 1024);
+        compressor
+            .compress_vec(data, &mut buffer, FlushCompress::Sync)
+            .expect("compress failed");
+        compressor
+            .compress_vec(&[], &mut buffer, FlushCompress::Sync)
+            .expect("flush failed");
+        buffer
+    }
+
+    #[tokio::test]
+    async fn test_codec_switch_continuation_keeps_inflate_state() {
+        // Apple sometimes continues the deflate stream when it switches between
+        // 0x3ea and standard zlib. The continuation has no zlib header, so the
+        // decoder must keep its inflate state.
+        let apple_pixels: Vec<u8> = (0..2048u32).map(|i| (i % 253) as u8).collect();
+        let zlib_pixels: Vec<u8> = (0..4096u32).map(|i| (i % 241) as u8).collect();
+        let mut compressor = Compress::new(Compression::default(), true);
+        let first_chunk = compress_chunk(&mut compressor, &apple_pixels);
+        let second_chunk = compress_chunk(&mut compressor, &zlib_pixels);
+        assert!(!is_zlib_stream_header(&second_chunk));
+
+        let mut decoder = FrameDecoder::new(32, 32);
+        let mut cursor = std::io::Cursor::new(zlib_rect_wire(&first_chunk));
+        decoder
+            .decode_rect(&mut cursor, 0, 0, 32, 32, 0x3ea)
+            .await
+            .expect("0x3ea rect failed")
+            .expect("expected rect");
+        assert_eq!(decoder.last_frame_encoding(), Some(0x3ea));
+
+        let mut cursor = std::io::Cursor::new(zlib_rect_wire(&second_chunk));
+        decoder
+            .decode_rect(&mut cursor, 0, 0, 32, 32, 6)
+            .await
+            .expect("continued zlib rect failed")
+            .expect("expected rect");
+        assert_eq!(decoder.last_frame_encoding(), Some(6));
+    }
+
+    #[tokio::test]
+    async fn test_codec_switch_restarted_stream_resets_inflate() {
+        // When the server does restart its deflate context at a codec switch,
+        // the new stream begins with a zlib header and the decoder must reset.
+        let apple_pixels: Vec<u8> = (0..2048u32).map(|i| (i % 253) as u8).collect();
+        let zlib_pixels: Vec<u8> = (0..4096u32).map(|i| (i % 241) as u8).collect();
+        let mut first_compressor = Compress::new(Compression::default(), true);
+        let first_chunk = compress_chunk(&mut first_compressor, &apple_pixels);
+        let mut restarted_compressor = Compress::new(Compression::default(), true);
+        let second_chunk = compress_chunk(&mut restarted_compressor, &zlib_pixels);
+        assert!(is_zlib_stream_header(&second_chunk));
+
+        let mut decoder = FrameDecoder::new(32, 32);
+        let mut cursor = std::io::Cursor::new(zlib_rect_wire(&first_chunk));
+        decoder
+            .decode_rect(&mut cursor, 0, 0, 32, 32, 0x3ea)
+            .await
+            .expect("0x3ea rect failed")
+            .expect("expected rect");
+
+        let mut cursor = std::io::Cursor::new(zlib_rect_wire(&second_chunk));
+        decoder
+            .decode_rect(&mut cursor, 0, 0, 32, 32, 6)
+            .await
+            .expect("restarted zlib rect failed")
+            .expect("expected rect");
+        assert_eq!(decoder.last_frame_encoding(), Some(6));
+    }
+
+    #[test]
     fn test_apple_rgb565_to_rgba_verified_samples() {
         // Vectors taken from a live Mac screen sharing session whose raw
         // `0x3ea` dump was compared against a lossless ZRLE frame of the same
@@ -1134,6 +1273,29 @@ mod tests {
         }
         let offset = (3 * 4 + 3) * 4;
         assert_eq!(&decoder.canvas_rgba[offset..offset + 4], &[30, 20, 10, 255]);
+    }
+
+    #[tokio::test]
+    async fn test_last_frame_encoding_ignores_pseudo_rects() {
+        let mut decoder = FrameDecoder::new(4, 4);
+        assert_eq!(decoder.last_frame_encoding(), None);
+
+        let wire = vec![10, 20, 30, 0];
+        let mut cursor = std::io::Cursor::new(wire);
+        decoder
+            .decode_rect(&mut cursor, 0, 0, 1, 1, 0)
+            .await
+            .expect("decode failed")
+            .expect("expected rect");
+        assert_eq!(decoder.last_frame_encoding(), Some(0));
+
+        // Cursor-position pseudo-rectangles must not hide the frame codec.
+        let mut cursor = std::io::Cursor::new([0u8; 4]);
+        decoder
+            .decode_rect(&mut cursor, 0, 0, 0, 0, -232)
+            .await
+            .expect("cursor pseudo-rect failed");
+        assert_eq!(decoder.last_frame_encoding(), Some(0));
     }
 
     #[tokio::test]

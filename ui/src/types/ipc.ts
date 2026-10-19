@@ -200,6 +200,10 @@ export interface StreamingMetrics {
   rtt_ms: number;
   decode_time_ms: number;
   packet_loss_pct: number;
+  /** Wire encoding the server is actually using (empty until the first frame). */
+  active_encoding: string;
+  /** Transport actually in use, e.g. "Apple Screen Sharing (RFB 3.889)". */
+  transport: string;
   total_video_frames: number;
   total_lossless_tiles: number;
   multicast_enabled: boolean;
