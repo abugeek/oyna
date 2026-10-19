@@ -6,3 +6,5 @@ ui/dist/
 Thumbs.db
 *.log
 *.exe
+__pycache__/
+*.pyc

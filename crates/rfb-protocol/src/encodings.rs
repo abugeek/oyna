@@ -18,6 +18,7 @@ pub enum Encoding {
     QemuExtendedKeyEvent,
     ExtendedDesktopSize,
     ContinuousUpdates,
+    OrchardXorZstd,
 }
 
 impl Encoding {
@@ -36,6 +37,7 @@ impl Encoding {
             Self::QemuExtendedKeyEvent => -258,
             Self::ExtendedDesktopSize => -308,
             Self::ContinuousUpdates => -313,
+            Self::OrchardXorZstd => -320,
         }
     }
 }

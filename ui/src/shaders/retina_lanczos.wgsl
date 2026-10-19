@@ -75,7 +75,7 @@ fn sample_lanczos3(uv: vec2<f32>) -> vec4<f32> {
     if (sum_weight > 0.0001) {
         return sum_color / sum_weight;
     }
-    return textureSample(mac_texture, mac_sampler, uv);
+    return textureSampleLevel(mac_texture, mac_sampler, uv, 0.0);
 }
 
 // Bicubic Catmull-Rom 4x4 Resampling Filter
@@ -96,10 +96,10 @@ fn sample_bicubic(uv: vec2<f32>) -> vec4<f32> {
     let tc1 = tc0 + (w1 / max(wl1, vec2<f32>(0.0001, 0.0001)) - 1.0) * inv_src;
     let tc2 = tc0 + (w3 / max(wl2, vec2<f32>(0.0001, 0.0001)) + 1.0) * inv_src;
 
-    let c0 = textureSample(mac_texture, mac_sampler, vec2<f32>(tc1.x, tc1.y));
-    let c1 = textureSample(mac_texture, mac_sampler, vec2<f32>(tc2.x, tc1.y));
-    let c2 = textureSample(mac_texture, mac_sampler, vec2<f32>(tc1.x, tc2.y));
-    let c3 = textureSample(mac_texture, mac_sampler, vec2<f32>(tc2.x, tc2.y));
+    let c0 = textureSampleLevel(mac_texture, mac_sampler, vec2<f32>(tc1.x, tc1.y), 0.0);
+    let c1 = textureSampleLevel(mac_texture, mac_sampler, vec2<f32>(tc2.x, tc1.y), 0.0);
+    let c2 = textureSampleLevel(mac_texture, mac_sampler, vec2<f32>(tc1.x, tc2.y), 0.0);
+    let c3 = textureSampleLevel(mac_texture, mac_sampler, vec2<f32>(tc2.x, tc2.y), 0.0);
 
     let row1 = mix(c1, c0, wl1.x);
     let row2 = mix(c3, c2, wl1.x);
@@ -109,11 +109,11 @@ fn sample_bicubic(uv: vec2<f32>) -> vec4<f32> {
 // Contrast Adaptive Sharpening (CAS)
 fn apply_cas(uv: vec2<f32>, base_color: vec4<f32>) -> vec4<f32> {
     let step = 1.0 / uniforms.src_size;
-    let a = textureSample(mac_texture, mac_sampler, uv + vec2<f32>(0.0, -step.y)).rgb;
-    let b = textureSample(mac_texture, mac_sampler, uv + vec2<f32>(-step.x, 0.0)).rgb;
+    let a = textureSampleLevel(mac_texture, mac_sampler, uv + vec2<f32>(0.0, -step.y), 0.0).rgb;
+    let b = textureSampleLevel(mac_texture, mac_sampler, uv + vec2<f32>(-step.x, 0.0), 0.0).rgb;
     let c = base_color.rgb;
-    let d = textureSample(mac_texture, mac_sampler, uv + vec2<f32>(step.x, 0.0)).rgb;
-    let e = textureSample(mac_texture, mac_sampler, uv + vec2<f32>(0.0, step.y)).rgb;
+    let d = textureSampleLevel(mac_texture, mac_sampler, uv + vec2<f32>(step.x, 0.0), 0.0).rgb;
+    let e = textureSampleLevel(mac_texture, mac_sampler, uv + vec2<f32>(0.0, step.y), 0.0).rgb;
 
     let min_rgb = min(c, min(min(a, b), min(d, e)));
     let max_rgb = max(c, max(max(a, b), max(d, e)));
@@ -130,7 +130,7 @@ fn apply_cas(uv: vec2<f32>, base_color: vec4<f32>) -> vec4<f32> {
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (uniforms.filter_mode == 0u) {
         // Bilinear
-        return textureSample(mac_texture, mac_sampler, in.uv);
+        return textureSampleLevel(mac_texture, mac_sampler, in.uv, 0.0);
     } else if (uniforms.filter_mode == 1u) {
         // Bicubic Catmull-Rom
         return sample_bicubic(in.uv);

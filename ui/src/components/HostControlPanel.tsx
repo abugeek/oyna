@@ -61,10 +61,14 @@ export const HostControlPanel: FC = () => {
     const unlistenDisconnected = listen("host-guest-disconnected", () => {
       void refreshStatus();
     });
+    const unlistenSwitched = listen("host-display-switched", () => {
+      void refreshStatus();
+    });
 
     return () => {
       unlistenConnected.then((fn) => fn()).catch(() => {});
       unlistenDisconnected.then((fn) => fn()).catch(() => {});
+      unlistenSwitched.then((fn) => fn()).catch(() => {});
     };
   }, [refreshStatus]);
 
@@ -187,9 +191,45 @@ export const HostControlPanel: FC = () => {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "16px", backgroundColor: "#1f2937", padding: "16px", borderRadius: "8px", marginBottom: "20px" }}>
             <div>
               <span style={{ fontSize: "0.75rem", color: "#9ca3af", textTransform: "uppercase" }}>Display</span>
-              <div style={{ fontWeight: "600", color: "#f3f4f6", marginTop: "4px" }}>
-                {hostStatus?.display_name} ({hostStatus?.display_width}x{hostStatus?.display_height})
-              </div>
+              {displays.length > 1 ? (
+                <div style={{ marginTop: "4px" }}>
+                  <select
+                    value={displays.find((d) => d.name === hostStatus?.display_name)?.id ?? ""}
+                    onChange={async (e) => {
+                      const newId = Number(e.target.value);
+                      if (newId) {
+                        try {
+                          await invoke("switch_host_display", { displayId: newId });
+                          void refreshStatus();
+                        } catch (err: unknown) {
+                          console.warn("Failed to switch host display:", err);
+                        }
+                      }
+                    }}
+                    style={{
+                      backgroundColor: "#374151",
+                      color: "#f3f4f6",
+                      border: "1px solid #4b5563",
+                      borderRadius: "6px",
+                      padding: "4px 8px",
+                      fontSize: "0.875rem",
+                      fontWeight: "600",
+                      width: "100%",
+                      outline: "none",
+                    }}
+                  >
+                    {displays.map((disp) => (
+                      <option key={disp.id} value={disp.id}>
+                        {disp.name} ({disp.width}x{disp.height}){disp.is_primary ? " [Primary]" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div style={{ fontWeight: "600", color: "#f3f4f6", marginTop: "4px" }}>
+                  {hostStatus?.display_name} ({hostStatus?.display_width}x{hostStatus?.display_height})
+                </div>
+              )}
             </div>
             <div>
               <span style={{ fontSize: "0.75rem", color: "#9ca3af", textTransform: "uppercase" }}>Port / Protocol</span>

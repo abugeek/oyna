@@ -145,12 +145,14 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
         </div>
 
         <div>
-          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>Password / Access PIN</label>
+          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
+            Password / Access PIN (Optional for Open Hosts)
+          </label>
           <input
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            required
+            placeholder="Enter password/PIN, or leave blank for No Auth (Open)"
           />
         </div>
 

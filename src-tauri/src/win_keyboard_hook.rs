@@ -3,11 +3,28 @@
 
 #![allow(unsafe_code)]
 
+use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
+use tauri::AppHandle;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub(crate) enum HookKeyEvent {
+    #[serde(rename = "gesture")]
+    Gesture { gesture: String },
+    #[serde(rename = "key")]
+    Key { dom_code: String, down: bool },
+}
+
+static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+
 #[cfg(target_os = "windows")]
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(target_os = "windows")]
 pub(crate) static VIEWPORT_CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "windows")]
+static WIN_HELD: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn set_viewport_capture_active(active: bool) {
     #[cfg(target_os = "windows")]
@@ -16,15 +33,23 @@ pub(crate) fn set_viewport_capture_active(active: bool) {
     let _ = active;
 }
 
-pub(crate) fn init_keyboard_hook() {
+pub(crate) fn init_keyboard_hook(app: AppHandle) {
+    let _ = APP_HANDLE.set(app);
+
     #[cfg(target_os = "windows")]
     {
         std::thread::spawn(|| {
+            use tauri::Emitter;
             use windows_sys::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
             use windows_sys::Win32::UI::WindowsAndMessaging::{
                 CallNextHookEx, GetMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK,
                 KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL,
             };
+
+            const WM_KEYDOWN: u32 = 0x0100;
+            const WM_KEYUP: u32 = 0x0101;
+            const WM_SYSKEYDOWN: u32 = 0x0104;
+            const WM_SYSKEYUP: u32 = 0x0105;
 
             unsafe extern "system" fn low_level_keyboard_proc(
                 code: i32,
@@ -35,6 +60,9 @@ pub(crate) fn init_keyboard_hook() {
                     // SAFETY: lparam is a valid non-null pointer to KBDLLHOOKSTRUCT passed by the OS hook subsystem.
                     let kbd = unsafe { *(lparam as *const KBDLLHOOKSTRUCT) };
                     let vk = kbd.vkCode;
+                    let msg = wparam as u32;
+                    let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+                    let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
 
                     // Pass through local emergency escape chords: ESC (0x1B) or F11 (0x7A)
                     if vk == 0x1B || vk == 0x7A {
@@ -44,14 +72,64 @@ pub(crate) fn init_keyboard_hook() {
                         };
                     }
 
-                    // Intercept Alt+Tab (vk == VK_TAB with Alt held)
+                    // Intercept Alt+Tab (vk == VK_TAB [0x09] with Alt held [flags & 0x20 != 0])
                     let alt_down = (kbd.flags & 0x20) != 0;
                     if vk == 0x09 && alt_down {
+                        if is_down {
+                            if let Some(app) = APP_HANDLE.get() {
+                                let _ = app.emit(
+                                    "hook-key-event",
+                                    HookKeyEvent::Gesture {
+                                        gesture: "AppSwitcherNext".into(),
+                                    },
+                                );
+                            }
+                        }
+                        return 1;
+                    }
+
+                    // Intercept Win + Space (Spotlight / WinSearch)
+                    if vk == 0x20 && WIN_HELD.load(Ordering::Relaxed) {
+                        if is_down {
+                            if let Some(app) = APP_HANDLE.get() {
+                                let _ = app.emit(
+                                    "hook-key-event",
+                                    HookKeyEvent::Gesture {
+                                        gesture: "Spotlight".into(),
+                                    },
+                                );
+                            }
+                        }
                         return 1;
                     }
 
                     // Intercept standalone Win key to prevent local Start Menu theft
+                    // VK_LWIN (0x5B) or VK_RWIN (0x5C)
                     if vk == 0x5B || vk == 0x5C {
+                        let dom_code = if vk == 0x5C { "MetaRight" } else { "MetaLeft" };
+                        if is_down {
+                            WIN_HELD.store(true, Ordering::Relaxed);
+                            if let Some(app) = APP_HANDLE.get() {
+                                let _ = app.emit(
+                                    "hook-key-event",
+                                    HookKeyEvent::Key {
+                                        dom_code: dom_code.into(),
+                                        down: true,
+                                    },
+                                );
+                            }
+                        } else if is_up {
+                            WIN_HELD.store(false, Ordering::Relaxed);
+                            if let Some(app) = APP_HANDLE.get() {
+                                let _ = app.emit(
+                                    "hook-key-event",
+                                    HookKeyEvent::Key {
+                                        dom_code: dom_code.into(),
+                                        down: false,
+                                    },
+                                );
+                            }
+                        }
                         return 1;
                     }
                 }

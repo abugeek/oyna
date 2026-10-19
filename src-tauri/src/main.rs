@@ -6,6 +6,7 @@ mod storage;
 mod win_keyboard_hook;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use host::{HostManager, HostStatus, StartHostRequest};
@@ -21,9 +22,10 @@ use session::{MacSessionHandle, SessionCommand};
 #[derive(Debug)]
 struct AppState {
     sessions: Mutex<HashMap<String, MacSessionHandle>>,
-    input_bridge: Mutex<MacInputBridge>,
+    input_bridge: Arc<Mutex<MacInputBridge>>,
     host: HostManager,
-    stream_engine: Mutex<StreamEngine>,
+    stream_engine: Arc<Mutex<StreamEngine>>,
+    inertia_running: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[tauri::command]
@@ -54,7 +56,12 @@ async fn connect_mac(
 
     tracing::info!(%mac_id, %host, port, "Connecting to peer");
     let creds = Credentials { username, password };
-    let handle = MacSessionHandle::spawn(app, mac_id.clone(), &host, port, &creds)
+    let engine = Arc::new(Mutex::new(StreamEngine::new(
+        1920,
+        1080,
+        StreamingQualityMode::BalancedAdaptive,
+    )));
+    let handle = MacSessionHandle::spawn(app, mac_id.clone(), &host, port, &creds, engine)
         .await
         .map_err(|e| {
             tracing::error!(%mac_id, %host, port, error = %e, "Failed to connect to peer");
@@ -160,7 +167,15 @@ async fn stream_frames(
     let sessions = state.sessions.lock().await;
     if let Some(handle) = sessions.get(&mac_id) {
         *handle.frame_channel.lock().await = Some(on_frame);
-        tracing::info!(%mac_id, "Attached binary frame stream channel to peer session");
+        // The first full frame may have arrived while the viewport was still
+        // mounting (and was therefore dropped). Request one more full update so
+        // the freshly attached texture is always fully populated.
+        handle
+            .cmd_tx
+            .send(SessionCommand::RefreshFull)
+            .await
+            .map_err(|e| format!("Session command channel closed: {e}"))?;
+        tracing::info!(%mac_id, "Attached binary frame stream channel; requested full refresh");
     }
     Ok(())
 }
@@ -201,29 +216,168 @@ async fn send_wheel_event(
     delta_x: f32,
     delta_y: f32,
 ) -> Result<(), String> {
-    let (steps_x, steps_y) = {
+    let cmd_tx = {
+        let sessions = state.sessions.lock().await;
+        sessions.get(&mac_id).map(|h| h.cmd_tx.clone())
+    };
+
+    let Some(cmd_tx) = cmd_tx else {
+        return Ok(());
+    };
+
+    let (initial_x, initial_y) = {
         let mut bridge = state.input_bridge.lock().await;
         bridge.push_wheel_impulse(delta_x, delta_y);
         bridge.step_inertia()
     };
-    if steps_x != 0 || steps_y != 0 {
-        let sessions = state.sessions.lock().await;
-        if let Some(handle) = sessions.get(&mac_id) {
-            if let Err(e) = handle
-                .cmd_tx
-                .send(SessionCommand::WheelSteps {
-                    x,
-                    y,
-                    steps_x,
-                    steps_y,
-                })
-                .await
-            {
-                tracing::warn!(%mac_id, error = %e, "Failed to send wheel steps");
+
+    if initial_x != 0 || initial_y != 0 {
+        let _ = cmd_tx
+            .send(SessionCommand::WheelSteps {
+                x,
+                y,
+                steps_x: initial_x,
+                steps_y: initial_y,
+            })
+            .await;
+    }
+
+    if state
+        .inertia_running
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_ok()
+    {
+        let bridge = Arc::clone(&state.input_bridge);
+        let inertia_running = Arc::clone(&state.inertia_running);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(tokio::time::Duration::from_millis(8)).await;
+                let (sx, sy) = {
+                    let mut b = bridge.lock().await;
+                    b.step_inertia()
+                };
+                if sx == 0 && sy == 0 {
+                    inertia_running.store(false, std::sync::atomic::Ordering::SeqCst);
+                    break;
+                }
+                if cmd_tx
+                    .send(SessionCommand::WheelSteps {
+                        x,
+                        y,
+                        steps_x: sx,
+                        steps_y: sy,
+                    })
+                    .await
+                    .is_err()
+                {
+                    inertia_running.store(false, std::sync::atomic::Ordering::SeqCst);
+                    break;
+                }
             }
+        });
+    }
+
+    Ok(())
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct WireFileChunk {
+    transfer_id: u32,
+    file_name: String,
+    offset: u64,
+    total_bytes: u64,
+    data: Vec<u8>,
+    is_last: bool,
+}
+
+static TRANSFER_COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+#[tauri::command]
+#[allow(clippy::cast_sign_loss, clippy::cast_precision_loss)]
+async fn transfer_file_to_peer(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    mac_id: String,
+    file_name: String,
+    data: Vec<u8>,
+) -> Result<String, String> {
+    use tauri::Emitter;
+
+    let cmd_tx = {
+        let sessions = state.sessions.lock().await;
+        let handle = sessions
+            .get(&mac_id)
+            .ok_or_else(|| format!("Peer {mac_id} is not connected"))?;
+        if !handle.server_init.desktop_name.contains("OrchardPane") {
+            return Err(format!(
+                "Peer {mac_id} is running Apple Screen Sharing, which does not support the OrchardPane file-transfer extension"
+            ));
+        }
+        handle.cmd_tx.clone()
+    };
+
+    let transfer_id = TRANSFER_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let total_bytes = data.len() as u64;
+    let chunk_size = 64 * 1024usize; // 64KB chunks
+    let mut offset = 0usize;
+
+    while offset < data.len() || data.is_empty() {
+        let end = (offset + chunk_size).min(data.len());
+        let chunk_data = if data.is_empty() {
+            Vec::new()
+        } else {
+            data[offset..end].to_vec()
+        };
+        let is_last = end >= data.len();
+
+        let wire = WireFileChunk {
+            transfer_id,
+            file_name: file_name.clone(),
+            offset: offset as u64,
+            total_bytes,
+            data: chunk_data,
+            is_last,
+        };
+
+        let payload = serde_json::to_vec(&wire)
+            .map_err(|e| format!("Failed to serialize file chunk: {e}"))?;
+
+        cmd_tx
+            .send(SessionCommand::FileChunk(payload))
+            .await
+            .map_err(|e| format!("Session command channel closed: {e}"))?;
+
+        offset = end;
+
+        let pct = if total_bytes > 0 {
+            ((offset as f64 / total_bytes as f64) * 100.0) as u32
+        } else {
+            100
+        };
+
+        let _ = app.emit(
+            "file-transfer-progress",
+            serde_json::json!({
+                "mac_id": mac_id,
+                "file_name": file_name,
+                "pct": pct,
+                "completed": is_last,
+            }),
+        );
+
+        tokio::task::yield_now().await;
+
+        if is_last {
+            break;
         }
     }
-    Ok(())
+
+    Ok(format!("File {file_name} transferred successfully"))
 }
 
 #[tauri::command]
@@ -293,12 +447,18 @@ async fn upsert_saved_peer(
 }
 
 #[tauri::command]
-async fn remove_saved_peer(peer_id: String) -> Result<(), String> {
+async fn remove_saved_peer(
+    state: tauri::State<'_, AppState>,
+    peer_id: String,
+) -> Result<(), String> {
+    if let Some(handle) = state.sessions.lock().await.remove(&peer_id) {
+        let _ = handle.cmd_tx.send(SessionCommand::Disconnect).await;
+    }
     let mut peers = storage::load_saved_peers();
     peers.retain(|p| p.id != peer_id);
     storage::save_saved_peers(&peers)?;
     let _ = storage::delete_keyring_password(&peer_id);
-    tracing::info!(%peer_id, "Removed saved peer profile");
+    tracing::info!(%peer_id, "Removed saved peer profile and closed any active session");
     Ok(())
 }
 
@@ -354,18 +514,61 @@ async fn set_guest_permission(
 #[tauri::command]
 async fn set_streaming_quality_mode(
     state: tauri::State<'_, AppState>,
+    mac_id: Option<String>,
     mode: StreamingQualityMode,
 ) -> Result<(), String> {
-    let mut engine = state.stream_engine.lock().await;
-    engine.set_quality_mode(mode);
-    tracing::info!(?mode, "Streaming quality mode updated");
+    let mode_str = format!("{mode:?}");
+    if let Some(ref id) = mac_id {
+        let sessions = state.sessions.lock().await;
+        if let Some(handle) = sessions.get(id) {
+            {
+                let mut engine = handle.stream_engine.lock().await;
+                engine.set_quality_mode(mode);
+            }
+            if let Err(e) = handle
+                .cmd_tx
+                .send(SessionCommand::SetQualityMode(mode_str.clone()))
+                .await
+            {
+                tracing::warn!(mac_id = %id, error = %e, "Failed to send SetQualityMode to session");
+            }
+        }
+    } else {
+        {
+            let mut engine = state.stream_engine.lock().await;
+            engine.set_quality_mode(mode);
+        }
+        let sessions = state.sessions.lock().await;
+        for (id, handle) in sessions.iter() {
+            {
+                let mut engine = handle.stream_engine.lock().await;
+                engine.set_quality_mode(mode);
+            }
+            if let Err(e) = handle
+                .cmd_tx
+                .send(SessionCommand::SetQualityMode(mode_str.clone()))
+                .await
+            {
+                tracing::warn!(mac_id = %id, error = %e, "Failed to send SetQualityMode to session");
+            }
+        }
+    }
+    tracing::info!(?mode, ?mac_id, "Streaming quality mode updated");
     Ok(())
 }
 
 #[tauri::command]
 async fn get_streaming_metrics(
     state: tauri::State<'_, AppState>,
+    mac_id: Option<String>,
 ) -> Result<StreamingMetrics, String> {
+    if let Some(ref id) = mac_id {
+        let sessions = state.sessions.lock().await;
+        if let Some(handle) = sessions.get(id) {
+            let engine = handle.stream_engine.lock().await;
+            return Ok(engine.get_metrics());
+        }
+    }
     let engine = state.stream_engine.lock().await;
     Ok(engine.get_metrics())
 }
@@ -373,11 +576,54 @@ async fn get_streaming_metrics(
 #[tauri::command]
 async fn report_qos_feedback(
     state: tauri::State<'_, AppState>,
+    mac_id: Option<String>,
     feedback: ControlMessage,
 ) -> Result<(), String> {
+    if let Some(ref id) = mac_id {
+        let sessions = state.sessions.lock().await;
+        if let Some(handle) = sessions.get(id) {
+            let mut engine = handle.stream_engine.lock().await;
+            engine.handle_qos_feedback(&feedback);
+            return Ok(());
+        }
+    }
     let mut engine = state.stream_engine.lock().await;
     engine.handle_qos_feedback(&feedback);
     Ok(())
+}
+#[tauri::command]
+async fn switch_remote_display(
+    state: tauri::State<'_, AppState>,
+    mac_id: String,
+    display_id: u32,
+) -> Result<(), String> {
+    let sessions = state.sessions.lock().await;
+    if let Some(handle) = sessions.get(&mac_id) {
+        handle
+            .cmd_tx
+            .send(SessionCommand::SwitchDisplay(display_id))
+            .await
+            .map_err(|e| format!("Failed to send SwitchDisplay command: {e}"))?;
+        Ok(())
+    } else {
+        Err(format!("Peer {mac_id} is not connected"))
+    }
+}
+
+#[tauri::command]
+async fn switch_host_display(
+    state: tauri::State<'_, AppState>,
+    display_id: u32,
+) -> Result<(), String> {
+    state.host.switch_display(display_id).await
+}
+
+#[tauri::command]
+async fn send_host_clipboard(
+    state: tauri::State<'_, AppState>,
+    text: String,
+) -> Result<(), String> {
+    state.host.send_host_clipboard(text).await
 }
 
 fn main() {
@@ -391,18 +637,21 @@ fn main() {
 
     tracing::info!("Initializing OrchardPane runtime");
 
-    win_keyboard_hook::init_keyboard_hook();
-
     if let Err(e) = tauri::Builder::default()
+        .setup(|app| {
+            win_keyboard_hook::init_keyboard_hook(app.handle().clone());
+            Ok(())
+        })
         .manage(AppState {
             sessions: Mutex::new(HashMap::new()),
-            input_bridge: Mutex::new(MacInputBridge::new(MacInputConfig::default())),
+            input_bridge: Arc::new(Mutex::new(MacInputBridge::new(MacInputConfig::default()))),
             host: HostManager::new(),
-            stream_engine: Mutex::new(StreamEngine::new(
+            stream_engine: Arc::new(Mutex::new(StreamEngine::new(
                 1920,
                 1080,
                 StreamingQualityMode::BalancedAdaptive,
-            )),
+            ))),
+            inertia_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
         .invoke_handler(tauri::generate_handler![
             discover_macs,
@@ -430,6 +679,10 @@ fn main() {
             set_streaming_quality_mode,
             get_streaming_metrics,
             report_qos_feedback,
+            transfer_file_to_peer,
+            switch_remote_display,
+            switch_host_display,
+            send_host_clipboard,
         ])
         .run(tauri::generate_context!())
     {

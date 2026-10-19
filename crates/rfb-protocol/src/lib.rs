@@ -6,8 +6,9 @@ pub mod encodings;
 pub mod server;
 
 pub use server::{
-    encode_raw_rect, encode_zrle_rect, start_rfb_server, GuestEvent, GuestInfo, HostAuthMode,
-    HostConfig, HostServerHandle, ServerFrame, ServerRect,
+    build_server_cut_text, encode_orchard_xor_rect, encode_raw_rect, encode_zrle_rect,
+    start_rfb_server, GuestEvent, GuestInfo, HostAuthMode, HostConfig, HostServerHandle,
+    ServerFrame, ServerRect,
 };
 
 use bytes::{BufMut, BytesMut};
@@ -18,7 +19,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
 
 use crate::auth::{authenticate_apple_ard, authenticate_vnc_des};
-use crate::decoder::{DecodedUpdate, FrameDecoder};
+use crate::decoder::{validate_framebuffer_size, DecodedUpdate, FrameDecoder};
 use crate::encodings::{Encoding, PixelFormat};
 
 #[derive(Debug, Error)]
@@ -33,6 +34,8 @@ pub enum RfbError {
     AuthFailed(String),
     #[error("Decoder error: {0}")]
     Decode(String),
+    #[error("Protocol error: {0}")]
+    Protocol(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,12 +94,55 @@ pub fn pack_binary_frame_batch(frame_w: u16, frame_h: u16, rects: &[DirtyRect]) 
     out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireDisplayInfo {
+    pub id: u32,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub is_primary: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OrchardWireControl {
+    Ping {
+        timestamp_us: u64,
+    },
+    Pong {
+        timestamp_us: u64,
+    },
+    SetQualityMode {
+        mode: String,
+    },
+    DisplayList {
+        active_display_id: u32,
+        displays: Vec<WireDisplayInfo>,
+    },
+    SwitchDisplay {
+        display_id: u32,
+    },
+}
+
+/// Real-time desktop audio frame payload (msg_type 253).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioPacket {
+    pub sample_rate: u32,
+    pub channels: u8,
+    /// 16-bit signed PCM samples (little-endian)
+    pub pcm_i16_le: Vec<u8>,
+}
+
 #[derive(Debug, Clone)]
 pub enum ServerEvent {
     FrameUpdates(Vec<DecodedUpdate>),
     RemoteClipboard(String),
     ContinuousUpdatesEnded,
     Bell,
+    Pong { timestamp_us: u64 },
+    OrchardControl(OrchardWireControl),
+    Audio(AudioPacket),
+    /// A valid message that carries no client-visible payload.
+    Ignored,
 }
 
 #[derive(Debug)]
@@ -198,6 +244,8 @@ pub async fn connect_split(
     let mut name_buf = vec![0u8; name_len.min(1024)];
     stream.read_exact(&mut name_buf).await?;
     let desktop_name = String::from_utf8_lossy(&name_buf).to_string();
+    validate_framebuffer_size(width, height)?;
+    let is_orchard_host = desktop_name.contains("OrchardPane");
 
     let (reader_half, writer_half) = stream.into_split();
     let mut writer = RfbWriter {
@@ -209,23 +257,23 @@ pub async fn connect_split(
     writer
         .set_pixel_format(&PixelFormat::bgra32_little_endian())
         .await?;
-    writer
-        .set_encodings(&[
-            Encoding::Zrle,
-            Encoding::Zlib,
-            Encoding::CopyRect,
-            Encoding::Raw,
-            Encoding::CursorPos,
-            Encoding::RichCursor,
-            Encoding::DesktopSize,
-            Encoding::ExtendedDesktopSize,
-            Encoding::ContinuousUpdates,
-        ])
-        .await?;
+    let mut encodings = vec![
+        Encoding::Zrle,
+        Encoding::Zlib,
+        Encoding::CopyRect,
+        Encoding::Raw,
+        Encoding::CursorPos,
+        Encoding::RichCursor,
+        Encoding::DesktopSize,
+        Encoding::ExtendedDesktopSize,
+    ];
+    if is_orchard_host {
+        // Advertise the Orchard extension only to OrchardPane hosts. Apple's
+        // Screen Sharing server must never see an encoding it does not know.
+        encodings.insert(0, Encoding::OrchardXorZstd);
+    }
+    writer.set_encodings(&encodings).await?;
     writer.request_framebuffer_update(false).await?;
-    writer
-        .enable_continuous_updates(true, 0, 0, width, height)
-        .await?;
 
     let reader = RfbReader {
         reader: reader_half,
@@ -336,6 +384,56 @@ impl RfbWriter {
         self.writer.flush().await?;
         Ok(())
     }
+
+    pub async fn send_file_chunk(&mut self, payload: &[u8]) -> Result<(), RfbError> {
+        let mut buf = BytesMut::with_capacity(5 + payload.len());
+        buf.put_u8(251); // RFB Extension 251 for OrchardPane file transfer
+        buf.put_u32(payload.len() as u32);
+        buf.put_slice(payload);
+        self.writer.write_all(&buf).await?;
+        self.writer.flush().await?;
+        Ok(())
+    }
+
+    pub async fn send_orchard_control(&mut self, ctrl: &OrchardWireControl) -> Result<(), RfbError> {
+        let json_bytes = serde_json::to_vec(ctrl)
+            .map_err(|e| RfbError::Protocol(format!("Failed to serialize OrchardWireControl: {e}")))?;
+        let mut buf = BytesMut::with_capacity(5 + json_bytes.len());
+        buf.put_u8(252);
+        buf.put_u32(json_bytes.len() as u32);
+        buf.put_slice(&json_bytes);
+        self.writer.write_all(&buf).await?;
+        self.writer.flush().await?;
+        Ok(())
+    }
+
+    pub async fn send_audio_packet(&mut self, pkt: &AudioPacket) -> Result<(), RfbError> {
+        let json_bytes = serde_json::to_vec(pkt)
+            .map_err(|e| RfbError::Protocol(format!("Failed to serialize AudioPacket: {e}")))?;
+        let mut buf = BytesMut::with_capacity(5 + json_bytes.len());
+        buf.put_u8(253);
+        buf.put_u32(json_bytes.len() as u32);
+        buf.put_slice(&json_bytes);
+        self.writer.write_all(&buf).await?;
+        self.writer.flush().await?;
+        Ok(())
+    }
+}
+
+async fn read_message_payload(
+    reader: &mut OwnedReadHalf,
+    len: usize,
+    max_len: usize,
+    label: &str,
+) -> Result<Vec<u8>, RfbError> {
+    if len > max_len {
+        return Err(RfbError::Protocol(format!(
+            "{label} payload length {len} exceeds the limit of {max_len} bytes"
+        )));
+    }
+    let mut buf = vec![0u8; len];
+    reader.read_exact(&mut buf).await?;
+    Ok(buf)
 }
 
 impl RfbReader {
@@ -363,32 +461,70 @@ impl RfbReader {
                 Ok(ServerEvent::FrameUpdates(updates))
             }
             1 => {
+                // SetColourMapEntries: consume the message so the stream stays
+                // aligned. True-colour servers never send this, but it is not a
+                // framebuffer update and must not drive the request pipeline.
                 let _pad = self.reader.read_u8().await?;
                 let _first = self.reader.read_u16().await?;
                 let num = self.reader.read_u16().await?;
-                let mut discard = vec![0u8; (num as usize) * 6];
+                let colors_len = (num as usize)
+                    .checked_mul(6)
+                    .ok_or_else(|| RfbError::Protocol("Colour map length overflow".to_string()))?;
+                let mut discard = vec![0u8; colors_len];
                 self.reader.read_exact(&mut discard).await?;
-                Ok(ServerEvent::FrameUpdates(vec![]))
+                Ok(ServerEvent::Ignored)
             }
             2 => Ok(ServerEvent::Bell),
             3 => {
                 let mut pad = [0u8; 3];
                 self.reader.read_exact(&mut pad).await?;
                 let len = self.reader.read_u32().await? as usize;
-                let mut text = vec![0u8; len.min(1_048_576)];
-                self.reader.read_exact(&mut text).await?;
+                let text =
+                    read_message_payload(&mut self.reader, len, 16 * 1024 * 1024, "Clipboard")
+                        .await?;
                 Ok(ServerEvent::RemoteClipboard(
                     String::from_utf8_lossy(&text).to_string(),
                 ))
             }
             150 => Ok(ServerEvent::ContinuousUpdatesEnded),
-            _ => Ok(ServerEvent::FrameUpdates(vec![])),
+            252 => {
+                let len = self.reader.read_u32().await? as usize;
+                let buf =
+                    read_message_payload(&mut self.reader, len, 1024 * 1024, "Orchard control")
+                        .await?;
+                if let Ok(ctrl) = serde_json::from_slice::<OrchardWireControl>(&buf) {
+                    match ctrl {
+                        OrchardWireControl::Pong { timestamp_us } => {
+                            Ok(ServerEvent::Pong { timestamp_us })
+                        }
+                        other => Ok(ServerEvent::OrchardControl(other)),
+                    }
+                } else {
+                    tracing::warn!("Ignoring malformed OrchardPane control payload");
+                    Ok(ServerEvent::Ignored)
+                }
+            }
+            253 => {
+                let len = self.reader.read_u32().await? as usize;
+                let buf =
+                    read_message_payload(&mut self.reader, len, 4 * 1024 * 1024, "Audio")
+                        .await?;
+                if let Ok(pkt) = serde_json::from_slice::<AudioPacket>(&buf) {
+                    Ok(ServerEvent::Audio(pkt))
+                } else {
+                    tracing::warn!("Ignoring malformed audio payload");
+                    Ok(ServerEvent::Ignored)
+                }
+            }
+            other => Err(RfbError::Protocol(format!(
+                "Unsupported RFB server message type {other}"
+            ))),
         }
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod lib_tests {
     use super::*;
 
@@ -431,5 +567,42 @@ mod lib_tests {
         assert_eq!(&packed[30..32], &1u16.to_le_bytes());
         assert_eq!(&packed[32..36], &[9, 10, 11, 12]);
         assert_eq!(packed.len(), 36);
+    }
+
+    #[tokio::test]
+    async fn test_audio_packet_binary_framing_roundtrip() {
+        let pkt = AudioPacket {
+            sample_rate: 48000,
+            channels: 2,
+            pcm_i16_le: vec![1, 2, 3, 4, 5, 6, 7, 8],
+        };
+        let json_bytes = serde_json::to_vec(&pkt).unwrap();
+        let mut wire = Vec::new();
+        wire.push(253u8);
+        wire.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
+        wire.extend_from_slice(&json_bytes);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (server_stream, _) = listener.accept().await.unwrap();
+        let (read_half, _write_half) = server_stream.into_split();
+        let mut rfb_reader = RfbReader {
+            reader: read_half,
+            decoder: FrameDecoder::new(100, 100),
+        };
+
+        client.write_all(&wire).await.unwrap();
+        client.flush().await.unwrap();
+
+        let event = rfb_reader.read_next_event().await.unwrap();
+        match event {
+            ServerEvent::Audio(received) => {
+                assert_eq!(received.sample_rate, 48000);
+                assert_eq!(received.channels, 2);
+                assert_eq!(received.pcm_i16_le, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+            }
+            other => panic!("Expected ServerEvent::Audio, got {other:?}"),
+        }
     }
 }

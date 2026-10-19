@@ -248,7 +248,7 @@ impl InputInjector {
         {
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
                 SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTUP,
-                MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_RIGHTUP,
+                MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTUP,
             };
 
             let mut inputs = Vec::new();
@@ -274,7 +274,7 @@ impl InputInjector {
                 inputs.push(make_mouse_input(0, 0, MOUSEEVENTF_LEFTUP, 0));
             }
             if (self.last_button_mask & 2) != 0 {
-                inputs.push(make_mouse_input(0, 0, MOUSEEVENTF_MIDDLEDOWN, 0));
+                inputs.push(make_mouse_input(0, 0, MOUSEEVENTF_MIDDLEUP, 0));
             }
             if (self.last_button_mask & 4) != 0 {
                 inputs.push(make_mouse_input(0, 0, MOUSEEVENTF_RIGHTUP, 0));

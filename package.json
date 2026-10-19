@@ -1,9 +1,12 @@
 {
   "name": "orchardpane",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "npm --prefix ui run dev",
     "build": "npm --prefix ui run build",
-    "tauri": "ui\\node_modules\\.bin\\tauri"
+    "tauri": "node scripts/tauri.js",
+    "tauri:dev": "node scripts/tauri.js dev",
+    "tauri:build": "node scripts/tauri.js build"
   }
 }

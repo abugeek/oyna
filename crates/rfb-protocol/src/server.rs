@@ -4,14 +4,10 @@
 //! multi-client frame broadcasting with continuous updates and ZRLE/Raw rectangle encoding.
 
 use std::collections::HashMap;
-use std::io::Write;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
 
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -20,7 +16,7 @@ use tokio::sync::{broadcast, mpsc, Mutex, Notify};
 
 use crate::auth::compute_vnc_response;
 use crate::encodings::PixelFormat;
-use crate::RfbError;
+use crate::{OrchardWireControl, RfbError};
 
 /// Authentication configuration for the RFB host server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +35,8 @@ pub struct HostConfig {
     pub name: String,
     pub width: u16,
     pub height: u16,
+    #[serde(default)]
+    pub default_view_only: bool,
 }
 
 /// A frame broadcast from the screen capturer to all active RFB clients.
@@ -48,6 +46,7 @@ pub struct ServerFrame {
     pub height: u16,
     pub rgba: Vec<u8>,
     pub dirty_rects: Vec<ServerRect>,
+    pub cursor_pos: Option<(u16, u16)>,
 }
 
 /// Damaged rectangle coordinates.
@@ -80,6 +79,27 @@ pub enum GuestEvent {
         down: bool,
         keysym: u32,
     },
+    Clipboard {
+        guest_id: String,
+        text: String,
+    },
+    QualityModeChanged {
+        guest_id: String,
+        mode: String,
+    },
+    FileChunk {
+        guest_id: String,
+        transfer_id: u32,
+        file_name: String,
+        offset: u64,
+        total_bytes: u64,
+        data: Vec<u8>,
+        is_last: bool,
+    },
+    SwitchDisplay {
+        guest_id: String,
+        display_id: u32,
+    },
 }
 
 /// Active guest session details.
@@ -91,6 +111,16 @@ pub struct GuestInfo {
     pub view_only: bool,
 }
 
+#[derive(Debug, Deserialize)]
+struct WireChunk {
+    transfer_id: u32,
+    file_name: String,
+    offset: u64,
+    total_bytes: u64,
+    data: Vec<u8>,
+    is_last: bool,
+}
+
 /// Encodes a rectangular region of 32-bit RGBA pixels as raw RFB pixels (RGBx / 32bpp).
 pub fn encode_raw_rect(
     frame_rgba: &[u8],
@@ -100,6 +130,20 @@ pub fn encode_raw_rect(
     rw: u16,
     rh: u16,
 ) -> Vec<u8> {
+    encode_raw_rect_with_format(frame_rgba, frame_width, rx, ry, rw, rh, false)
+}
+
+/// Encodes a rectangular region with optional Red/Blue swap when client requests BGRA.
+#[allow(clippy::chunks_exact_to_as_chunks)]
+pub fn encode_raw_rect_with_format(
+    frame_rgba: &[u8],
+    frame_width: u16,
+    rx: u16,
+    ry: u16,
+    rw: u16,
+    rh: u16,
+    swap_rb: bool,
+) -> Vec<u8> {
     let mut out = Vec::with_capacity((rw as usize) * (rh as usize) * 4);
     let fw = frame_width as usize;
 
@@ -108,18 +152,40 @@ pub fn encode_raw_rect(
         let start = (y * fw + (rx as usize)) * 4;
         let len = (rw as usize) * 4;
         if start + len <= frame_rgba.len() {
-            out.extend_from_slice(&frame_rgba[start..start + len]);
+            if swap_rb {
+                let slice = &frame_rgba[start..start + len];
+                for px in slice.chunks_exact(4) {
+                    out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                }
+            } else {
+                out.extend_from_slice(&frame_rgba[start..start + len]);
+            }
         }
     }
 
     out
 }
 
-/// Encodes a rectangular region using standard RFB ZRLE (Encoding 16).
-///
-/// Divides the rectangle into 64x64 tiles, applies tile encoding (solid, palette, or raw),
-/// and compresses the tile stream with zlib deflation prefixed with a 4-byte big-endian length.
+/// Encodes a rectangular region using standard RFB ZRLE (Encoding 16) with a one-off compressor.
 pub fn encode_zrle_rect(
+    frame_rgba: &[u8],
+    frame_width: u16,
+    rx: u16,
+    ry: u16,
+    rw: u16,
+    rh: u16,
+) -> Result<Vec<u8>, RfbError> {
+    let mut compressor = flate2::Compress::new(flate2::Compression::default(), true);
+    encode_zrle_rect_stream(&mut compressor, frame_rgba, frame_width, rx, ry, rw, rh)
+}
+
+/// Encodes a rectangular region using standard RFB ZRLE (Encoding 16) across a persistent
+/// per-client `flate2::Compress` stream, flushed using `FlushCompress::Sync`.
+///
+/// Converts RGBA pixels into 3-byte CPIXELs in `[B, G, R]` order matching the standard
+/// RFB ZRLE tile decoder specification.
+pub fn encode_zrle_rect_stream(
+    compressor: &mut flate2::Compress,
     frame_rgba: &[u8],
     frame_width: u16,
     rx: u16,
@@ -142,7 +208,7 @@ pub fn encode_zrle_rect(
             let tile_x = tx * tile_size;
             let tw = (tile_size).min(rw as usize - tile_x);
 
-            // Collect unique 24-bit CPIXELs in tile
+            // Collect unique 24-bit CPIXELs in tile (in [B, G, R] order per RFB ZRLE spec)
             let mut unique_colors: Vec<[u8; 3]> = Vec::new();
             let mut is_solid = true;
             let mut first_color = None;
@@ -155,7 +221,7 @@ pub fn encode_zrle_rect(
                 for c in 0..tw {
                     let off = row_start + c * 4;
                     if off + 3 <= frame_rgba.len() {
-                        let cpix = [frame_rgba[off], frame_rgba[off + 1], frame_rgba[off + 2]];
+                        let cpix = [frame_rgba[off + 2], frame_rgba[off + 1], frame_rgba[off]];
                         match first_color {
                             None => first_color = Some(cpix),
                             Some(first) => {
@@ -173,7 +239,7 @@ pub fn encode_zrle_rect(
 
             if is_solid {
                 if let Some(col) = first_color {
-                    // Subencoding 1 = Solid tile: 1 byte subencoding + 3 bytes CPIXEL
+                    // Subencoding 1 = Solid tile: 1 byte subencoding + 3 bytes CPIXEL [B, G, R]
                     uncompressed.push(1);
                     uncompressed.extend_from_slice(&col);
                 } else {
@@ -207,7 +273,7 @@ pub fn encode_zrle_rect(
                     for c in 0..tw {
                         let off = row_start + c * 4;
                         let cpix = if off + 3 <= frame_rgba.len() {
-                            [frame_rgba[off], frame_rgba[off + 1], frame_rgba[off + 2]]
+                            [frame_rgba[off + 2], frame_rgba[off + 1], frame_rgba[off]]
                         } else {
                             [0, 0, 0]
                         };
@@ -231,7 +297,7 @@ pub fn encode_zrle_rect(
                     }
                 }
             } else {
-                // Subencoding 0 = Raw tile: 1 byte subencoding + (tw * th * 3) bytes
+                // Subencoding 0 = Raw tile: 1 byte subencoding + (tw * th * 3) bytes [B, G, R]
                 uncompressed.push(0);
                 for r in 0..th {
                     let py = (ry as usize) + tile_y + r;
@@ -241,9 +307,9 @@ pub fn encode_zrle_rect(
                     for c in 0..tw {
                         let off = row_start + c * 4;
                         if off + 3 <= frame_rgba.len() {
-                            uncompressed.push(frame_rgba[off]);
-                            uncompressed.push(frame_rgba[off + 1]);
                             uncompressed.push(frame_rgba[off + 2]);
+                            uncompressed.push(frame_rgba[off + 1]);
+                            uncompressed.push(frame_rgba[off]);
                         } else {
                             uncompressed.extend_from_slice(&[0, 0, 0]);
                         }
@@ -253,14 +319,22 @@ pub fn encode_zrle_rect(
         }
     }
 
-    // Compress with zlib
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-    encoder
-        .write_all(&uncompressed)
-        .map_err(|e| RfbError::Decode(format!("ZRLE zlib deflate failed: {e}")))?;
-    let compressed = encoder
-        .finish()
-        .map_err(|e| RfbError::Decode(format!("ZRLE zlib finish failed: {e}")))?;
+    // Compress with persistent zlib stream flushed with FlushCompress::Sync
+    let mut compressed = Vec::with_capacity(uncompressed.len() + 1024);
+    let mut in_offset = 0usize;
+    while in_offset < uncompressed.len() {
+        compressed.reserve(16384);
+        let before_in = compressor.total_in();
+        compressor
+            .compress_vec(&uncompressed[in_offset..], &mut compressed, flate2::FlushCompress::None)
+            .map_err(|e| RfbError::Decode(format!("ZRLE zlib compress failed: {e}")))?;
+        let consumed = (compressor.total_in() - before_in) as usize;
+        in_offset += consumed;
+    }
+    compressed.reserve(16384);
+    let _ = compressor
+        .compress_vec(&[], &mut compressed, flate2::FlushCompress::Sync)
+        .map_err(|e| RfbError::Decode(format!("ZRLE zlib sync flush failed: {e}")))?;
 
     let mut output = Vec::with_capacity(4 + compressed.len());
     output.extend_from_slice(&(compressed.len() as u32).to_be_bytes());
@@ -269,11 +343,102 @@ pub fn encode_zrle_rect(
     Ok(output)
 }
 
+/// Encodes a dirty rectangle using OrchardStream SIMD 64-bit XOR delta + LZ4 or Zstd level 1 compression.
+/// When `is_keyframe` is true, sends raw frame pixels without XOR delta (flags & 0x01 == 0),
+/// allowing late joiners or resolution resizes to heal their canvas immediately.
+#[allow(clippy::too_many_arguments, clippy::chunks_exact_to_as_chunks)]
+pub fn encode_orchard_xor_rect(
+    curr_frame: &[u8],
+    prev_frame: &mut [u8],
+    frame_width: u16,
+    rx: u16,
+    ry: u16,
+    rw: u16,
+    rh: u16,
+    use_lz4: bool,
+    is_keyframe: bool,
+) -> Result<Vec<u8>, RfbError> {
+    let stride = (frame_width as usize) * 4;
+    let row_bytes = (rw as usize) * 4;
+    let total_bytes = (rw as usize) * (rh as usize) * 4;
+
+    let mut delta = vec![0u8; total_bytes];
+
+    for row in 0..(rh as usize) {
+        let curr_y = (ry as usize) + row;
+        let frame_offset = curr_y * stride + (rx as usize) * 4;
+        let delta_offset = row * row_bytes;
+
+        let curr_slice = &curr_frame[frame_offset..frame_offset + row_bytes];
+        let prev_slice = &mut prev_frame[frame_offset..frame_offset + row_bytes];
+        let delta_slice = &mut delta[delta_offset..delta_offset + row_bytes];
+
+        if is_keyframe {
+            delta_slice.copy_from_slice(curr_slice);
+            prev_slice.copy_from_slice(curr_slice);
+        } else {
+            let chunks_c = curr_slice.chunks_exact(8);
+            let rem_c = chunks_c.remainder();
+
+            let mut chunks_p = prev_slice.chunks_exact_mut(8);
+            let mut chunks_d = delta_slice.chunks_exact_mut(8);
+
+            for (d_chunk, (c_chunk, p_chunk)) in chunks_d.by_ref().zip(chunks_c.zip(chunks_p.by_ref())) {
+                let c_val = u64::from_ne_bytes(c_chunk.try_into().unwrap_or_default());
+                let p_val = u64::from_ne_bytes((*p_chunk).try_into().unwrap_or_default());
+                d_chunk.copy_from_slice(&(c_val ^ p_val).to_ne_bytes());
+                p_chunk.copy_from_slice(c_chunk);
+            }
+
+            let rem_p = chunks_p.into_remainder();
+            let rem_d = chunks_d.into_remainder();
+
+            for (d, (&c, p)) in rem_d.iter_mut().zip(rem_c.iter().zip(rem_p.iter_mut())) {
+                *d = c ^ *p;
+                *p = c;
+            }
+        }
+    }
+
+    let xor_flag = u8::from(!is_keyframe);
+    let flags: u8 = xor_flag | if use_lz4 { 0x02 } else { 0x00 };
+    let uncompressed_len = total_bytes as u32;
+
+    let compressed_bytes = if use_lz4 {
+        lz4_flex::compress(&delta)
+    } else {
+        zstd::bulk::compress(&delta, 1)
+            .map_err(|e| RfbError::Protocol(format!("Zstd compression failed: {e}")))?
+    };
+
+    let mut payload = Vec::with_capacity(5 + compressed_bytes.len());
+    payload.push(flags);
+    payload.extend_from_slice(&uncompressed_len.to_le_bytes());
+    payload.extend_from_slice(&compressed_bytes);
+    Ok(payload)
+}
+
+/// Builds a standard RFB 3.8 `ServerCutText` (msg_type 3) packet:
+/// `[3u8, 0, 0, 0, len: u32 BE, text_bytes...]`
+pub fn build_server_cut_text(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(8 + bytes.len());
+    out.extend_from_slice(&[3u8, 0, 0, 0]);
+    out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    out.extend_from_slice(bytes);
+    out
+}
+
 /// Handle to a running RFB Host Server.
 #[derive(Debug)]
 pub struct HostServerHandle {
     pub bound_port: u16,
     pub guests: Arc<Mutex<HashMap<String, GuestInfo>>>,
+    pub guest_kickers: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
+    pub clipboard_tx: broadcast::Sender<String>,
+    pub control_tx: broadcast::Sender<OrchardWireControl>,
+    pub audio_tx: broadcast::Sender<crate::AudioPacket>,
+    pub latest_display_list: Arc<std::sync::RwLock<Option<OrchardWireControl>>>,
     shutdown_notify: Arc<Notify>,
 }
 
@@ -281,6 +446,31 @@ impl HostServerHandle {
     /// Stop the server and close all guest sessions.
     pub fn stop(&self) {
         self.shutdown_notify.notify_waiters();
+    }
+
+    /// Kicks an active guest by ID and immediately triggers disconnection of their TCP socket.
+    pub async fn kick_guest(&self, guest_id: &str) {
+        self.guests.lock().await.remove(guest_id);
+        if let Some(kick_notify) = self.guest_kickers.lock().await.remove(guest_id) {
+            kick_notify.notify_waiters();
+        }
+    }
+
+    pub fn broadcast_clipboard(&self, text: String) {
+        let _ = self.clipboard_tx.send(text);
+    }
+
+    pub fn broadcast_control(&self, msg: OrchardWireControl) {
+        if matches!(msg, OrchardWireControl::DisplayList { .. }) {
+            if let Ok(mut guard) = self.latest_display_list.write() {
+                *guard = Some(msg.clone());
+            }
+        }
+        let _ = self.control_tx.send(msg);
+    }
+
+    pub fn broadcast_audio(&self, pkt: crate::AudioPacket) {
+        let _ = self.audio_tx.send(pkt);
     }
 }
 
@@ -299,9 +489,9 @@ pub async fn start_rfb_server(
     for p in config.port..=config.port + 10 {
         let addr = format!("{}:{}", config.bind_addr, p);
         if let Ok(listener) = TcpListener::bind(&addr).await {
-            tracing::info!(port = p, "RFB Host Server bound successfully");
+            final_port = listener.local_addr().map_or(p, |a| a.port());
+            tracing::info!(port = final_port, "RFB Host Server bound successfully");
             bound_listener = Some(listener);
-            final_port = p;
             break;
         }
     }
@@ -319,16 +509,28 @@ pub async fn start_rfb_server(
 
     let shutdown_notify = Arc::new(Notify::new());
     let guests = Arc::new(Mutex::new(HashMap::new()));
+    let guest_kickers = Arc::new(Mutex::new(HashMap::new()));
+    let (clipboard_tx, _) = broadcast::channel::<String>(32);
+    let (control_tx, _) = broadcast::channel::<OrchardWireControl>(32);
+    let (audio_tx, _) = broadcast::channel::<crate::AudioPacket>(64);
+    let latest_display_list = Arc::new(std::sync::RwLock::new(None));
 
     let handle = Arc::new(HostServerHandle {
         bound_port: final_port,
         guests: Arc::clone(&guests),
+        guest_kickers: Arc::clone(&guest_kickers),
+        clipboard_tx: clipboard_tx.clone(),
+        control_tx: control_tx.clone(),
+        audio_tx: audio_tx.clone(),
+        latest_display_list: Arc::clone(&latest_display_list),
         shutdown_notify: Arc::clone(&shutdown_notify),
     });
 
     let config_arc = Arc::new(config);
     let shutdown_rx = Arc::clone(&shutdown_notify);
     let guests_arc = Arc::clone(&guests);
+    let guest_kickers_arc = Arc::clone(&guest_kickers);
+    let latest_display_list_server = Arc::clone(&latest_display_list);
 
     tokio::spawn(async move {
         loop {
@@ -346,9 +548,17 @@ pub async fn start_rfb_server(
                             let cfg = Arc::clone(&config_arc);
                             let ev_tx = guest_event_tx.clone();
                             let f_rx = frame_tx.subscribe();
+                            let clip_rx = clipboard_tx.subscribe();
+                            let control_rx = control_tx.subscribe();
+                            let audio_rx = audio_tx.subscribe();
                             let session_guests_map = Arc::clone(&guests_arc);
+                            let session_kickers_map = Arc::clone(&guest_kickers_arc);
                             let session_guest_id = gid.clone();
                             let session_guest_addr = addr.to_string();
+                            let kick_notify = Arc::new(Notify::new());
+                            guest_kickers_arc.lock().await.insert(gid.clone(), Arc::clone(&kick_notify));
+                            let shutdown_for_session = Arc::clone(&shutdown_rx);
+                            let session_latest_display_list = Arc::clone(&latest_display_list_server);
 
                             tokio::spawn(async move {
                                 if let Err(err) = handle_client_session(
@@ -357,23 +567,35 @@ pub async fn start_rfb_server(
                                     &session_guest_id,
                                     cfg,
                                     f_rx,
+                                    clip_rx,
+                                    control_rx,
+                                    audio_rx,
                                     ev_tx.clone(),
                                     Arc::clone(&session_guests_map),
+                                    kick_notify,
+                                    shutdown_for_session,
+                                    session_latest_display_list,
                                 ).await {
                                     tracing::warn!(guest_id = %session_guest_id, "RFB guest session ended: {err}");
                                 }
 
+                                session_kickers_map.lock().await.remove(&session_guest_id);
                                 session_guests_map.lock().await.remove(&session_guest_id);
                                 let _ = ev_tx.send(GuestEvent::ClientDisconnected { guest_id: session_guest_id }).await;
                             });
+
+                            let now_secs = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs();
 
                             guests_arc.lock().await.insert(
                                 gid.clone(),
                                 GuestInfo {
                                     id: gid.clone(),
                                     addr: session_guest_addr.clone(),
-                                    connected_at_secs: Instant::now().elapsed().as_secs(),
-                                    view_only: false,
+                                    connected_at_secs: now_secs,
+                                    view_only: config_arc.default_view_only,
                                 },
                             );
 
@@ -395,14 +617,21 @@ pub async fn start_rfb_server(
     Ok(handle)
 }
 
+#[allow(clippy::too_many_arguments, clippy::chunks_exact_to_as_chunks)]
 async fn handle_client_session(
     mut stream: TcpStream,
     _addr: SocketAddr,
     guest_id: &str,
     config: Arc<HostConfig>,
     mut frame_rx: broadcast::Receiver<ServerFrame>,
+    mut clip_rx: broadcast::Receiver<String>,
+    mut control_rx: broadcast::Receiver<OrchardWireControl>,
+    mut audio_rx: broadcast::Receiver<crate::AudioPacket>,
     guest_event_tx: mpsc::Sender<GuestEvent>,
     guests: Arc<Mutex<HashMap<String, GuestInfo>>>,
+    kick_notify: Arc<Notify>,
+    shutdown_notify: Arc<Notify>,
+    latest_display_list: Arc<std::sync::RwLock<Option<OrchardWireControl>>>,
 ) -> Result<(), RfbError> {
     // 1. Handshake banner
     stream.write_all(b"RFB 003.008\n").await?;
@@ -497,17 +726,48 @@ async fn handle_client_session(
     let gid_str = guest_id.to_string();
     let gid_writer = gid_str.clone();
 
-    // Spawn reader task for client inputs (Pointer, Key, Encodings)
+    let client_wants_bgra = Arc::new(AtomicBool::new(false));
+    let supports_zrle = Arc::new(AtomicBool::new(false));
+    let supports_continuous = Arc::new(AtomicBool::new(false));
+    let force_full_frame = Arc::new(AtomicBool::new(true));
+    let supports_cursor_pos = Arc::new(AtomicBool::new(false));
+    let supports_orchard_stream = Arc::new(AtomicBool::new(false));
+    let use_lz4 = Arc::new(AtomicBool::new(false));
+    let supports_desktop_size = Arc::new(AtomicBool::new(false));
+
+    let wants_bgra_reader = Arc::clone(&client_wants_bgra);
+    let zrle_reader = Arc::clone(&supports_zrle);
+    let continuous_reader = Arc::clone(&supports_continuous);
+    let force_full_reader = Arc::clone(&force_full_frame);
+    let cursor_pos_reader = Arc::clone(&supports_cursor_pos);
+    let orchard_stream_reader = Arc::clone(&supports_orchard_stream);
+    let use_lz4_reader = Arc::clone(&use_lz4);
+    let desktop_size_reader = Arc::clone(&supports_desktop_size);
+
+    let orchard_caps_notify = Arc::new(Notify::new());
+    let orchard_caps_notify_reader = Arc::clone(&orchard_caps_notify);
+    let orchard_caps_notify_writer = Arc::clone(&orchard_caps_notify);
+    let latest_display_list_writer = Arc::clone(&latest_display_list);
+
+    let (pong_tx, mut pong_rx) = mpsc::channel::<u64>(16);
+
+    // Spawn reader task for client inputs (Pointer, Key, Encodings, FileChunk)
     let ev_tx = guest_event_tx.clone();
     let guests_perm = Arc::clone(&guests);
     let read_task = tokio::spawn(async move {
         while let Ok(msg_type) = reader.read_u8().await {
             match msg_type {
                 0 => {
-                    // SetPixelFormat (19 bytes)
+                    // SetPixelFormat (19 bytes after msg_type)
                     let mut buf = [0u8; 19];
                     if reader.read_exact(&mut buf).await.is_err() {
                         break;
+                    }
+                    // buf[13] is red_shift, buf[15] is blue_shift
+                    if buf[13] == 16 && buf[15] == 0 {
+                        wants_bgra_reader.store(true, Ordering::SeqCst);
+                    } else {
+                        wants_bgra_reader.store(false, Ordering::SeqCst);
                     }
                 }
                 2 => {
@@ -522,12 +782,31 @@ async fn handle_client_session(
                     if reader.read_exact(&mut enc_bytes).await.is_err() {
                         break;
                     }
+                    for chunk in enc_bytes.chunks_exact(4) {
+                        let enc = i32::from_be_bytes(chunk.try_into().unwrap_or_default());
+                        if enc == 16 {
+                            zrle_reader.store(true, Ordering::SeqCst);
+                        } else if enc == 150 {
+                            continuous_reader.store(true, Ordering::SeqCst);
+                        } else if enc == -232 {
+                            cursor_pos_reader.store(true, Ordering::SeqCst);
+                        } else if enc == -320 || enc == -319 {
+                            if !orchard_stream_reader.swap(true, Ordering::SeqCst) {
+                                orchard_caps_notify_reader.notify_one();
+                            }
+                        } else if enc == -223 {
+                            desktop_size_reader.store(true, Ordering::SeqCst);
+                        }
+                    }
                 }
                 3 => {
-                    // FramebufferUpdateRequest
+                    // FramebufferUpdateRequest (incremental: u8, x: u16, y: u16, w: u16, h: u16)
                     let mut req = [0u8; 9];
                     if reader.read_exact(&mut req).await.is_err() {
                         break;
+                    }
+                    if req[0] == 0 {
+                        force_full_reader.store(true, Ordering::SeqCst);
                     }
                 }
                 4 => {
@@ -602,56 +881,376 @@ async fn handle_client_session(
                     if reader.read_exact(&mut text_buf).await.is_err() {
                         break;
                     }
+
+                    let is_view_only = guests_perm
+                        .lock()
+                        .await
+                        .get(&gid_str)
+                        .is_some_and(|g| g.view_only);
+
+                    if !is_view_only {
+                        let text = String::from_utf8_lossy(&text_buf).to_string();
+                        let _ = ev_tx
+                            .send(GuestEvent::Clipboard {
+                                guest_id: gid_str.clone(),
+                                text,
+                            })
+                            .await;
+                    }
+                }
+                150 => {
+                    // EnableContinuousUpdates (9 bytes)
+                    let mut buf = [0u8; 9];
+                    if reader.read_exact(&mut buf).await.is_err() {
+                        break;
+                    }
+                }
+                251 => {
+                    // OrchardPane File Transfer Extension
+                    let Ok(len) = reader.read_u32().await else {
+                        break;
+                    };
+                    let mut payload = vec![0u8; len as usize];
+                    if reader.read_exact(&mut payload).await.is_err() {
+                        break;
+                    }
+                    if let Ok(chunk) = serde_json::from_slice::<WireChunk>(&payload) {
+                        let _ = ev_tx
+                            .send(GuestEvent::FileChunk {
+                                guest_id: gid_str.clone(),
+                                transfer_id: chunk.transfer_id,
+                                file_name: chunk.file_name,
+                                offset: chunk.offset,
+                                total_bytes: chunk.total_bytes,
+                                data: chunk.data,
+                                is_last: chunk.is_last,
+                            })
+                            .await;
+                    }
+                }
+                252 => {
+                    // OrchardWireControl Extension
+                    let Ok(len) = reader.read_u32().await else {
+                        break;
+                    };
+                    let mut payload = vec![0u8; (len as usize).min(65536)];
+                    if reader.read_exact(&mut payload).await.is_err() {
+                        break;
+                    }
+                    if let Ok(ctrl) = serde_json::from_slice::<OrchardWireControl>(&payload) {
+                        match ctrl {
+                            OrchardWireControl::Ping { timestamp_us } => {
+                                let _ = pong_tx.send(timestamp_us).await;
+                            }
+                            OrchardWireControl::SetQualityMode { mode } => {
+                                use_lz4_reader.store(mode == "HighFramerate", Ordering::SeqCst);
+                                let _ = ev_tx
+                                    .send(GuestEvent::QualityModeChanged {
+                                        guest_id: gid_str.clone(),
+                                        mode,
+                                    })
+                                    .await;
+                            }
+                            OrchardWireControl::SwitchDisplay { display_id } => {
+                                let is_view_only = guests_perm
+                                    .lock()
+                                    .await
+                                    .get(&gid_str)
+                                    .is_some_and(|g| g.view_only);
+                                if !is_view_only {
+                                    let _ = ev_tx
+                                        .send(GuestEvent::SwitchDisplay {
+                                            guest_id: gid_str.clone(),
+                                            display_id,
+                                        })
+                                        .await;
+                                }
+                            }
+                            OrchardWireControl::Pong { .. } | OrchardWireControl::DisplayList { .. } => {}
+                        }
+                    }
                 }
                 _ => {}
             }
         }
     });
 
+    let wants_bgra_writer = Arc::clone(&client_wants_bgra);
+    let zrle_writer = Arc::clone(&supports_zrle);
+    let force_full_writer = Arc::clone(&force_full_frame);
+    let cursor_pos_writer = Arc::clone(&supports_cursor_pos);
+    let orchard_stream_writer = Arc::clone(&supports_orchard_stream);
+    let use_lz4_writer = Arc::clone(&use_lz4);
+    let desktop_size_writer = Arc::clone(&supports_desktop_size);
+
+    let session_w = config.width;
+    let session_h = config.height;
+
     // Writer task streaming frames to client
     let write_task = tokio::spawn(async move {
-        while let Ok(frame) = frame_rx.recv().await {
-            if frame.dirty_rects.is_empty() {
-                continue;
-            }
+        let mut zrle_compressor = flate2::Compress::new(flate2::Compression::default(), true);
+        let mut last_cursor_pos: Option<(u16, u16)> = None;
+        let mut last_frame_dim = (session_w, session_h);
+        let mut prev_client_rgba = vec![0u8; (session_w as usize) * (session_h as usize) * 4];
+        let mut last_sent_display_list: Option<OrchardWireControl> = None;
 
-            // FramebufferUpdate message (type 0, pad 0, rect_count: u16)
-            let mut header = Vec::with_capacity(4);
-            header.push(0); // message-type = FramebufferUpdate
-            header.push(0); // padding
-            header.extend_from_slice(&(frame.dirty_rects.len() as u16).to_be_bytes());
-
-            if writer.write_all(&header).await.is_err() {
-                break;
-            }
-
-            for rect in &frame.dirty_rects {
-                let encoded_pixels = encode_raw_rect(
-                    &frame.rgba,
-                    frame.width,
-                    rect.x,
-                    rect.y,
-                    rect.width,
-                    rect.height,
-                );
-
-                let mut rect_hdr = [0u8; 12];
-                rect_hdr[0..2].copy_from_slice(&rect.x.to_be_bytes());
-                rect_hdr[2..4].copy_from_slice(&rect.y.to_be_bytes());
-                rect_hdr[4..6].copy_from_slice(&rect.width.to_be_bytes());
-                rect_hdr[6..8].copy_from_slice(&rect.height.to_be_bytes());
-                rect_hdr[8..12].copy_from_slice(&0i32.to_be_bytes()); // Encoding 0 = Raw
-
-                if writer.write_all(&rect_hdr).await.is_err() {
-                    break;
+        loop {
+            tokio::select! {
+                () = orchard_caps_notify_writer.notified() => {
+                    let cached = latest_display_list_writer.read().ok().and_then(|g| g.clone());
+                    if let Some(ctrl) = cached {
+                        if last_sent_display_list.as_ref() != Some(&ctrl) {
+                            last_sent_display_list = Some(ctrl.clone());
+                            if let Ok(json_bytes) = serde_json::to_vec(&ctrl) {
+                                let mut ctrl_msg = Vec::with_capacity(5 + json_bytes.len());
+                                ctrl_msg.push(252u8);
+                                ctrl_msg.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
+                                ctrl_msg.extend_from_slice(&json_bytes);
+                                if writer.write_all(&ctrl_msg).await.is_err() || writer.flush().await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
                 }
-                if writer.write_all(&encoded_pixels).await.is_err() {
-                    break;
+                Some(timestamp_us) = pong_rx.recv() => {
+                    if let Ok(pong_bytes) = serde_json::to_vec(&OrchardWireControl::Pong { timestamp_us }) {
+                        let mut pong_msg = Vec::with_capacity(5 + pong_bytes.len());
+                        pong_msg.push(252u8);
+                        pong_msg.extend_from_slice(&(pong_bytes.len() as u32).to_be_bytes());
+                        pong_msg.extend_from_slice(&pong_bytes);
+                        if writer.write_all(&pong_msg).await.is_err() || writer.flush().await.is_err() {
+                            break;
+                        }
+                    }
                 }
-            }
+                clip_res = clip_rx.recv() => {
+                    if let Ok(text) = clip_res {
+                        let pkt = build_server_cut_text(&text);
+                        if writer.write_all(&pkt).await.is_err() || writer.flush().await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                ctrl_res = control_rx.recv() => {
+                    if let Ok(ctrl) = ctrl_res {
+                        if orchard_stream_writer.load(Ordering::Relaxed) {
+                            if matches!(ctrl, OrchardWireControl::DisplayList { .. }) {
+                                if last_sent_display_list.as_ref() == Some(&ctrl) {
+                                    continue;
+                                }
+                                last_sent_display_list = Some(ctrl.clone());
+                            }
+                            if let Ok(json_bytes) = serde_json::to_vec(&ctrl) {
+                                let mut ctrl_msg = Vec::with_capacity(5 + json_bytes.len());
+                                ctrl_msg.push(252u8);
+                                ctrl_msg.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
+                                ctrl_msg.extend_from_slice(&json_bytes);
+                                if writer.write_all(&ctrl_msg).await.is_err() || writer.flush().await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                audio_res = audio_rx.recv() => {
+                    if let Ok(pkt) = audio_res {
+                        if orchard_stream_writer.load(Ordering::Relaxed) {
+                            if let Ok(json_bytes) = serde_json::to_vec(&pkt) {
+                                let mut audio_msg = Vec::with_capacity(5 + json_bytes.len());
+                                audio_msg.push(253u8);
+                                audio_msg.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
+                                audio_msg.extend_from_slice(&json_bytes);
+                                if writer.write_all(&audio_msg).await.is_err() || writer.flush().await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                res = frame_rx.recv() => {
+                    let Ok(frame) = res else { break; };
 
-            if writer.flush().await.is_err() {
-                break;
+                    if (frame.width, frame.height) != last_frame_dim {
+                        last_frame_dim = (frame.width, frame.height);
+                        prev_client_rgba = vec![0u8; (frame.width as usize) * (frame.height as usize) * 4];
+                        force_full_writer.store(true, Ordering::SeqCst);
+
+                        if desktop_size_writer.load(Ordering::Relaxed) {
+                            let mut ds_hdr = [0u8; 16];
+                            ds_hdr[0] = 0; // msg_type = FramebufferUpdate
+                            ds_hdr[1] = 0; // padding
+                            ds_hdr[2..4].copy_from_slice(&1u16.to_be_bytes()); // rect_count = 1
+                            ds_hdr[4..6].copy_from_slice(&0u16.to_be_bytes()); // x = 0
+                            ds_hdr[6..8].copy_from_slice(&0u16.to_be_bytes()); // y = 0
+                            ds_hdr[8..10].copy_from_slice(&frame.width.to_be_bytes()); // width
+                            ds_hdr[10..12].copy_from_slice(&frame.height.to_be_bytes()); // height
+                            ds_hdr[12..16].copy_from_slice(&(-223i32).to_be_bytes()); // DesktopSize pseudo-encoding
+                            if writer.write_all(&ds_hdr).await.is_err() || writer.flush().await.is_err() {
+                                break;
+                            }
+                        }
+                    } else if prev_client_rgba.len() != (frame.width as usize) * (frame.height as usize) * 4 {
+                        prev_client_rgba.resize((frame.width as usize) * (frame.height as usize) * 4, 0u8);
+                    }
+
+                    let send_full = force_full_writer.swap(false, Ordering::SeqCst);
+                    let full_rect = [ServerRect {
+                        x: 0,
+                        y: 0,
+                        width: frame.width,
+                        height: frame.height,
+                    }];
+                    let rects_to_send: &[ServerRect] = if send_full {
+                        &full_rect
+                    } else {
+                        &frame.dirty_rects
+                    };
+
+                    let has_cursor_support = cursor_pos_writer.load(Ordering::Relaxed);
+                    let cursor_changed = frame.cursor_pos.is_some() && frame.cursor_pos != last_cursor_pos;
+                    let send_cursor = has_cursor_support && cursor_changed;
+
+                    if rects_to_send.is_empty() && !send_cursor {
+                        if send_full {
+                            force_full_writer.store(true, Ordering::SeqCst);
+                        }
+                        continue;
+                    }
+
+                    if frame.rgba.is_empty() && !rects_to_send.is_empty() {
+                        if send_full {
+                            force_full_writer.store(true, Ordering::SeqCst);
+                        }
+                        continue;
+                    }
+
+                    // FramebufferUpdate message (type 0, pad 0, rect_count: u16)
+                    let total_rect_count = rects_to_send.len() + usize::from(send_cursor);
+                    let mut header = Vec::with_capacity(4);
+                    header.push(0); // message-type = FramebufferUpdate
+                    header.push(0); // padding
+                    header.extend_from_slice(&(total_rect_count as u16).to_be_bytes());
+
+                    if writer.write_all(&header).await.is_err() {
+                        break;
+                    }
+
+                    if send_cursor {
+                        if let Some((cx, cy)) = frame.cursor_pos {
+                            let mut cursor_hdr = [0u8; 12];
+                            cursor_hdr[0..2].copy_from_slice(&cx.to_be_bytes());
+                            cursor_hdr[2..4].copy_from_slice(&cy.to_be_bytes());
+                            cursor_hdr[4..6].copy_from_slice(&0u16.to_be_bytes()); // width = 0
+                            cursor_hdr[6..8].copy_from_slice(&0u16.to_be_bytes()); // height = 0
+                            cursor_hdr[8..12].copy_from_slice(&(-232i32).to_be_bytes()); // CursorPos pseudo-encoding
+                            if writer.write_all(&cursor_hdr).await.is_err() {
+                                break;
+                            }
+                            last_cursor_pos = Some((cx, cy));
+                        }
+                    }
+
+                    let use_orchard = orchard_stream_writer.load(Ordering::Relaxed);
+                    let use_lz4 = use_lz4_writer.load(Ordering::Relaxed);
+                    let use_zrle = zrle_writer.load(Ordering::Relaxed);
+                    let swap_rb = wants_bgra_writer.load(Ordering::Relaxed);
+                    let mut write_err = false;
+
+                    for rect in rects_to_send {
+                        let mut rect_hdr = [0u8; 12];
+                        rect_hdr[0..2].copy_from_slice(&rect.x.to_be_bytes());
+                        rect_hdr[2..4].copy_from_slice(&rect.y.to_be_bytes());
+                        rect_hdr[4..6].copy_from_slice(&rect.width.to_be_bytes());
+                        rect_hdr[6..8].copy_from_slice(&rect.height.to_be_bytes());
+
+                        if use_orchard {
+                            rect_hdr[8..12].copy_from_slice(&(-320i32).to_be_bytes());
+                            match encode_orchard_xor_rect(
+                                &frame.rgba,
+                                &mut prev_client_rgba,
+                                frame.width,
+                                rect.x,
+                                rect.y,
+                                rect.width,
+                                rect.height,
+                                use_lz4,
+                                send_full,
+                            ) {
+                                Ok(encoded_payload) => {
+                                    if writer.write_all(&rect_hdr).await.is_err() {
+                                        write_err = true;
+                                        break;
+                                    }
+                                    let plen = (encoded_payload.len() as u32).to_be_bytes();
+                                    if writer.write_all(&plen).await.is_err() {
+                                        write_err = true;
+                                        break;
+                                    }
+                                    if writer.write_all(&encoded_payload).await.is_err() {
+                                        write_err = true;
+                                        break;
+                                    }
+                                }
+                                Err(e) => {
+                                    tracing::warn!("Failed to encode Orchard XOR rect: {e}");
+                                    write_err = true;
+                                    break;
+                                }
+                            }
+                        } else if use_zrle {
+                            rect_hdr[8..12].copy_from_slice(&16i32.to_be_bytes()); // Encoding 16 = ZRLE
+                            match encode_zrle_rect_stream(
+                                &mut zrle_compressor,
+                                &frame.rgba,
+                                frame.width,
+                                rect.x,
+                                rect.y,
+                                rect.width,
+                                rect.height,
+                            ) {
+                                Ok(encoded_bytes) => {
+                                    if writer.write_all(&rect_hdr).await.is_err() {
+                                        write_err = true;
+                                        break;
+                                    }
+                                    if writer.write_all(&encoded_bytes).await.is_err() {
+                                        write_err = true;
+                                        break;
+                                    }
+                                }
+                                Err(e) => {
+                                    tracing::warn!("Failed to encode ZRLE rect: {e}");
+                                    write_err = true;
+                                    break;
+                                }
+                            }
+                        } else {
+                            rect_hdr[8..12].copy_from_slice(&0i32.to_be_bytes()); // Encoding 0 = Raw
+                            let encoded_pixels = encode_raw_rect_with_format(
+                                &frame.rgba,
+                                frame.width,
+                                rect.x,
+                                rect.y,
+                                rect.width,
+                                rect.height,
+                                swap_rb,
+                            );
+                            if writer.write_all(&rect_hdr).await.is_err() {
+                                write_err = true;
+                                break;
+                            }
+                            if writer.write_all(&encoded_pixels).await.is_err() {
+                                write_err = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if write_err || writer.flush().await.is_err() {
+                        break;
+                    }
+                }
             }
         }
     });
@@ -659,6 +1258,12 @@ async fn handle_client_session(
     tokio::select! {
         _ = read_task => {},
         _ = write_task => {},
+        () = kick_notify.notified() => {
+            tracing::info!(guest_id = %gid_writer, "Guest was kicked by host; terminating connection");
+        },
+        () = shutdown_notify.notified() => {
+            tracing::info!(guest_id = %gid_writer, "Server shutdown; terminating guest connection");
+        },
     }
 
     tracing::info!(guest_id = %gid_writer, "Guest connection completed or disconnected");
@@ -666,7 +1271,7 @@ async fn handle_client_session(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::manual_assert)]
 mod tests {
     use super::*;
 
@@ -696,5 +1301,396 @@ mod tests {
         let json = serde_json::to_string(&mode).unwrap();
         let parsed: HostAuthMode = serde_json::from_str(&json).unwrap();
         assert_eq!(mode, parsed);
+    }
+
+    #[tokio::test]
+    async fn test_zrle_encode_decode_multi_rect_roundtrip() {
+        use crate::decoder::FrameDecoder;
+
+        let width = 128u16;
+        let height = 128u16;
+        let mut decoder = FrameDecoder::new(width, height);
+
+        // Frame with varying colors to test multi-tile, palette, and raw
+        let mut frame_rgba = vec![0u8; (width as usize) * (height as usize) * 4];
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let idx = (y * (width as usize) + x) * 4;
+                frame_rgba[idx] = (x * 2) as u8; // R
+                frame_rgba[idx + 1] = (y * 2) as u8; // G
+                frame_rgba[idx + 2] = 128; // B
+                frame_rgba[idx + 3] = 255; // A
+            }
+        }
+
+        let rects = vec![
+            (0u16, 0u16, 64u16, 64u16),
+            (64u16, 0u16, 64u16, 64u16),
+            (0u16, 64u16, 128u16, 64u16),
+        ];
+
+        let mut compressor = flate2::Compress::new(flate2::Compression::default(), true);
+
+        for (rx, ry, rw, rh) in rects {
+            let encoded =
+                encode_zrle_rect_stream(&mut compressor, &frame_rgba, width, rx, ry, rw, rh)
+                    .expect("ZRLE stream encode failed");
+            println!("rect ({rx}, {ry}, {rw}, {rh}): encoded len = {}", encoded.len());
+
+            let mut cursor = std::io::Cursor::new(encoded);
+            let update = match decoder
+                .decode_rect(&mut cursor, rx, ry, rw, rh, 16)
+                .await
+                .expect("ZRLE stream decode failed")
+                .expect("Expected DecodedUpdate")
+            {
+                crate::decoder::DecodedUpdate::Rect(r) => r,
+                other => panic!("Expected DecodedUpdate::Rect, got {other:?}"),
+            };
+
+            assert_eq!(update.x, rx);
+            assert_eq!(update.y, ry);
+            assert_eq!(update.width, rw);
+            assert_eq!(update.height, rh);
+
+            // Verify decoded pixels match original frame_rgba
+            let mut expected = Vec::with_capacity((rw as usize) * (rh as usize) * 4);
+            for row in 0..rh as usize {
+                let y = ry as usize + row;
+                let start = (y * (width as usize) + rx as usize) * 4;
+                let len = (rw as usize) * 4;
+                expected.extend_from_slice(&frame_rgba[start..start + len]);
+            }
+
+            if update.rgba.len() != expected.len() {
+                panic!("Length mismatch: got {}, expected {}", update.rgba.len(), expected.len());
+            }
+            println!("rect ({rx}, {ry}, {rw}, {rh}) pixel 0: got {:?}, exp {:?}", &update.rgba[0..4], &expected[0..4]);
+            for (idx, (got, exp)) in update.rgba.iter().zip(&expected).enumerate() {
+                if got != exp {
+                    let pixel_idx = idx / 4;
+                    let channel = match idx % 4 { 0 => "R", 1 => "G", 2 => "B", 3 => "A", _ => "?" };
+                    panic!("Pixel mismatch at pixel {pixel_idx} channel {channel} (byte {idx}): got {got}, expected {exp}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_late_joiner_receives_initial_full_frame_when_stationary() {
+        let (frame_tx, _) = broadcast::channel(16);
+        let (guest_event_tx, _guest_event_rx) = mpsc::channel(16);
+
+        let config = HostConfig {
+            bind_addr: "127.0.0.1".to_string(),
+            port: 0,
+            auth_mode: HostAuthMode::None,
+            name: "LateJoinerTest".to_string(),
+            width: 800,
+            height: 600,
+            default_view_only: false,
+        };
+
+        let handle = start_rfb_server(config, frame_tx.clone(), guest_event_tx)
+            .await
+            .expect("server start failed");
+        let port = handle.bound_port;
+
+        let mut client_stream = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("client connect failed");
+
+        // 1. Handshake
+        let mut banner = [0u8; 12];
+        client_stream.read_exact(&mut banner).await.unwrap();
+        client_stream.write_all(b"RFB 003.008\n").await.unwrap();
+
+        // 2. Security (None = 1)
+        let _sec_count = client_stream.read_u8().await.unwrap();
+        let _sec_type = client_stream.read_u8().await.unwrap();
+        client_stream.write_u8(1).await.unwrap();
+        client_stream.flush().await.unwrap();
+
+        let mut sec_result = [0u8; 4];
+        client_stream.read_exact(&mut sec_result).await.unwrap();
+        assert_eq!(sec_result, [0, 0, 0, 0]);
+
+        // 3. ClientInit (shared = 1)
+        client_stream.write_u8(1).await.unwrap();
+
+        // 4. ServerInit (24 bytes + name)
+        let server_w = client_stream.read_u16().await.unwrap();
+        let server_h = client_stream.read_u16().await.unwrap();
+        assert_eq!((server_w, server_h), (800, 600));
+
+        let mut pf_bytes = [0u8; 16];
+        client_stream.read_exact(&mut pf_bytes).await.unwrap();
+        let name_len = client_stream.read_u32().await.unwrap() as usize;
+        let mut name_buf = vec![0u8; name_len];
+        client_stream.read_exact(&mut name_buf).await.unwrap();
+
+        // Broadcast a stationary frame with dirty_rects: vec![]
+        let stationary_frame = ServerFrame {
+            width: 800,
+            height: 600,
+            rgba: vec![100u8; 800 * 600 * 4],
+            dirty_rects: Vec::new(),
+            cursor_pos: None,
+        };
+        frame_tx.send(stationary_frame).unwrap();
+
+        // Verify that the client receives FramebufferUpdate with 1 rectangle covering full screen (0, 0, 800, 600)
+        let msg_type = client_stream.read_u8().await.unwrap();
+        assert_eq!(msg_type, 0); // FramebufferUpdate
+        let _pad = client_stream.read_u8().await.unwrap();
+        let rect_count = client_stream.read_u16().await.unwrap();
+        assert_eq!(rect_count, 1);
+
+        let rx = client_stream.read_u16().await.unwrap();
+        let ry = client_stream.read_u16().await.unwrap();
+        let rw = client_stream.read_u16().await.unwrap();
+        let rh = client_stream.read_u16().await.unwrap();
+        assert_eq!((rx, ry, rw, rh), (0, 0, 800, 600));
+
+        handle.stop();
+    }
+
+    #[tokio::test]
+    async fn test_orchard_xor_zstd_encoding_320_multi_frame_roundtrip() {
+        use crate::decoder::{DecodedUpdate, FrameDecoder};
+
+        let width = 64u16;
+        let height = 64u16;
+        let total_pixels = (width as usize) * (height as usize);
+        let total_bytes = total_pixels * 4;
+
+        // Frame 1: Full tile with gradient pixels
+        let mut frame1_rgba = vec![0u8; total_bytes];
+        for i in 0..total_pixels {
+            let off = i * 4;
+            frame1_rgba[off] = (i % 256) as u8;
+            frame1_rgba[off + 1] = ((i / 256) % 256) as u8;
+            frame1_rgba[off + 2] = 200;
+            frame1_rgba[off + 3] = 255;
+        }
+
+        let mut prev_client_rgba = vec![0u8; total_bytes];
+        let payload1 = encode_orchard_xor_rect(
+            &frame1_rgba,
+            &mut prev_client_rgba,
+            width,
+            0,
+            0,
+            width,
+            height,
+            false,
+            true,
+        )
+        .expect("Frame 1 Zstd encode failed");
+
+        let mut wire1 = Vec::new();
+        wire1.extend_from_slice(&(payload1.len() as u32).to_be_bytes());
+        wire1.extend_from_slice(&payload1);
+
+        let mut decoder = FrameDecoder::new(width, height);
+        let update1 = decoder
+            .decode_rect(&mut std::io::Cursor::new(&wire1), 0, 0, width, height, -320)
+            .await
+            .expect("decode rect failed")
+            .expect("expected DecodedUpdate");
+
+        match update1 {
+            DecodedUpdate::Rect(r) => {
+                assert_eq!(r.x, 0);
+                assert_eq!(r.y, 0);
+                assert_eq!(r.width, width);
+                assert_eq!(r.height, height);
+                assert_eq!(r.rgba, frame1_rgba);
+            }
+            other => panic!("Expected DecodedUpdate::Rect, got {other:?}"),
+        }
+
+        // Frame 2: Sparse 10-pixel change
+        let mut frame2_rgba = frame1_rgba.clone();
+        for i in 0..10 {
+            let off = i * 4;
+            frame2_rgba[off] = 255;
+            frame2_rgba[off + 1] = 0;
+            frame2_rgba[off + 2] = 128;
+            frame2_rgba[off + 3] = 255;
+        }
+
+        let payload2 = encode_orchard_xor_rect(
+            &frame2_rgba,
+            &mut prev_client_rgba,
+            width,
+            0,
+            0,
+            width,
+            height,
+            false,
+            false,
+        )
+        .expect("Frame 2 Zstd encode failed");
+
+        // Verify high compression ratio: payload2 should be < 150 bytes vs 16,384 raw bytes!
+        assert!(
+            payload2.len() < 150,
+            "Frame 2 sparse delta payload should be < 150 bytes, got {}",
+            payload2.len()
+        );
+
+        let mut wire2 = Vec::new();
+        wire2.extend_from_slice(&(payload2.len() as u32).to_be_bytes());
+        wire2.extend_from_slice(&payload2);
+
+        let update2 = decoder
+            .decode_rect(&mut std::io::Cursor::new(&wire2), 0, 0, width, height, -320)
+            .await
+            .expect("decode rect failed")
+            .expect("expected DecodedUpdate");
+
+        match update2 {
+            DecodedUpdate::Rect(r) => {
+                assert_eq!(r.rgba, frame2_rgba);
+            }
+            other => panic!("Expected DecodedUpdate::Rect, got {other:?}"),
+        }
+
+        // Frame 3: Test LZ4 mode (use_lz4: true)
+        let mut frame3_rgba = frame2_rgba.clone();
+        for i in 10..20 {
+            let off = i * 4;
+            frame3_rgba[off] = 12;
+            frame3_rgba[off + 1] = 34;
+            frame3_rgba[off + 2] = 56;
+            frame3_rgba[off + 3] = 255;
+        }
+
+        let payload3 = encode_orchard_xor_rect(
+            &frame3_rgba,
+            &mut prev_client_rgba,
+            width,
+            0,
+            0,
+            width,
+            height,
+            true,
+            false,
+        )
+        .expect("Frame 3 LZ4 encode failed");
+
+        let mut wire3 = Vec::new();
+        wire3.extend_from_slice(&(payload3.len() as u32).to_be_bytes());
+        wire3.extend_from_slice(&payload3);
+
+        let update3 = decoder
+            .decode_rect(&mut std::io::Cursor::new(&wire3), 0, 0, width, height, -320)
+            .await
+            .expect("decode rect failed")
+            .expect("expected DecodedUpdate");
+
+        match update3 {
+            DecodedUpdate::Rect(r) => {
+                assert_eq!(r.rgba, frame3_rgba);
+            }
+            other => panic!("Expected DecodedUpdate::Rect, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_orchard_xor_zstd_keyframe_recovery_after_corrupted_canvas() {
+        use crate::decoder::{DecodedUpdate, FrameDecoder};
+
+        let width = 64u16;
+        let height = 64u16;
+        let total_bytes = (width as usize) * (height as usize) * 4;
+
+        // Decoder starts with corrupted/glitched canvas data (e.g. 0xA5 noise)
+        let mut decoder = FrameDecoder::new(width, height);
+        decoder.canvas_rgba.fill(0xA5);
+
+        // Clean frame on server
+        let mut clean_frame = vec![0u8; total_bytes];
+        for (i, byte) in clean_frame.iter_mut().enumerate() {
+            *byte = ((i * 7 + 13) % 256) as u8;
+        }
+
+        let mut prev_client_rgba = vec![0u8; total_bytes];
+        // Request keyframe (is_keyframe = true, e.g. send_full)
+        let keyframe_payload = encode_orchard_xor_rect(
+            &clean_frame,
+            &mut prev_client_rgba,
+            width,
+            0,
+            0,
+            width,
+            height,
+            false,
+            true,
+        )
+        .expect("Keyframe encode failed");
+
+        // Verify keyframe flag (flags & 0x01 == 0)
+        assert_eq!(
+            keyframe_payload[0] & 0x01,
+            0x00,
+            "Keyframe must have is_xor_delta = false (flags & 0x01 == 0)"
+        );
+
+        let mut wire = Vec::new();
+        wire.extend_from_slice(&(keyframe_payload.len() as u32).to_be_bytes());
+        wire.extend_from_slice(&keyframe_payload);
+
+        let update = decoder
+            .decode_rect(&mut std::io::Cursor::new(&wire), 0, 0, width, height, -320)
+            .await
+            .expect("decode rect failed")
+            .expect("expected DecodedUpdate");
+
+        match update {
+            DecodedUpdate::Rect(r) => {
+                assert_eq!(r.rgba, clean_frame, "Decoded rect must match clean frame");
+            }
+            other => panic!("Expected DecodedUpdate::Rect, got {other:?}"),
+        }
+
+        // Entire decoder canvas must be healed from 0xA5 garbage to clean_frame
+        assert_eq!(
+            decoder.canvas_rgba, clean_frame,
+            "Canvas must be fully healed by keyframe"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_server_cut_text_roundtrip() {
+        use crate::{RfbReader, ServerEvent};
+        use crate::decoder::FrameDecoder;
+        use tokio::io::AsyncWriteExt;
+
+        let sample_text = "OrchardPane clipboard host-to-guest sync 🚀";
+        let cut_pkt = build_server_cut_text(sample_text);
+        assert_eq!(cut_pkt[0], 3, "Message type must be 3 (ServerCutText)");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (server_stream, _) = listener.accept().await.unwrap();
+        let (read_half, _write_half) = server_stream.into_split();
+        let mut rfb_reader = RfbReader {
+            reader: read_half,
+            decoder: FrameDecoder::new(64, 64),
+        };
+
+        client.write_all(&cut_pkt).await.unwrap();
+        client.flush().await.unwrap();
+
+        let event = rfb_reader.read_next_event().await.expect("read_next_event");
+        match event {
+            ServerEvent::RemoteClipboard(text) => {
+                assert_eq!(text, sample_text);
+            }
+            other => panic!("Expected ServerEvent::RemoteClipboard, got {other:?}"),
+        }
     }
 }

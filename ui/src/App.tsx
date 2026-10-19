@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { MacViewport } from "./components/MacViewport";
 import { ConnectModal, ConnectFormValues } from "./components/ConnectModal";
 import { HostControlPanel } from "./components/HostControlPanel";
@@ -46,7 +47,7 @@ function getOsBadge(osKind?: PeerOsKind) {
 export function App() {
   const [peers, setPeers] = useState<PeerDevice[]>([]);
   const [activePeerId, setActivePeerId] = useState<string | null>(null);
-  const [terminalPassthrough, setTerminalPassthrough] = useState<boolean>(false);
+  const [manualPassthroughMap, setManualPassthroughMap] = useState<Record<string, boolean>>({});
   const [edgePortal, setEdgePortal] = useState<boolean>(false);
   const [mainTab, setMainTab] = useState<"viewer" | "host">("viewer");
   const [connectTarget, setConnectTarget] = useState<PeerDevice | null>(null);
@@ -55,7 +56,69 @@ export function App() {
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [showCommandPalette, setShowCommandPalette] = useState<boolean>(false);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const lastCopiedTextRef = useRef<string>("");
+
+  const peersRef = useRef(peers);
+  const activePeerIdRef = useRef(activePeerId);
+
+  useEffect(() => {
+    peersRef.current = peers;
+  }, [peers]);
+
+  useEffect(() => {
+    activePeerIdRef.current = activePeerId;
+  }, [activePeerId]);
+
+  const toggleFullscreen = useCallback(async () => {
+    setIsFullscreen((prev) => {
+      const next = !prev;
+      getCurrentWindow()
+        .setFullscreen(next)
+        .catch((err: unknown) => {
+          console.warn("Failed to set native window fullscreen:", err);
+        });
+      return next;
+    });
+  }, []);
+
+  const triggerGesture = useCallback((gesture: string) => {
+    const currentActive = activePeerIdRef.current;
+    if (!currentActive) return;
+    invoke("trigger_mac_gesture", { macId: currentActive, gesture }).catch((err: unknown) => {
+      console.warn("Failed to trigger gesture:", err);
+    });
+  }, []);
+
+  // Load saved peers from local disk on startup
+  useEffect(() => {
+    invoke<SavedPeerProfile[]>("list_saved_peers")
+      .then((saved) => {
+        if (saved && saved.length > 0) {
+          const mapped: PeerDevice[] = saved.map((p) => ({
+            id: p.id,
+            name: p.name,
+            host: p.host,
+            port: p.port,
+            connected: false,
+            width: p.width || 1920,
+            height: p.height || 1080,
+            rttMs: p.rttMs ?? null,
+            hasSavedPassword: p.hasSavedPassword,
+            savedUsername: p.savedUsername,
+            osKind: (p.osKind as PeerOsKind) || "macos",
+          }));
+          setPeers(mapped);
+          const first = mapped[0];
+          if (first) {
+            setActivePeerId(first.id);
+          }
+        }
+      })
+      .catch((err: unknown) => {
+        console.warn("Failed to load saved peers on startup:", err);
+      });
+  }, []);
 
   // Listen to remote resize, disconnect, and clipboard updates
   useEffect(() => {
@@ -67,10 +130,13 @@ export function App() {
     });
 
     const unlistenDisconnected = listen<PeerDisconnectedPayload>("peer-disconnected", (event) => {
-      const { mac_id } = event.payload;
+      const { mac_id, reason } = event.payload;
       setPeers((prev) =>
         prev.map((p) => (p.id === mac_id ? { ...p, connected: false } : p))
       );
+      if (reason && !reason.includes("cleanly")) {
+        setConnectionError(`Peer ${mac_id} disconnected: ${reason}`);
+      }
     });
 
     const unlistenClipboard = listen<ClipboardPayload>("mac-clipboard-update", (event) => {
@@ -79,6 +145,49 @@ export function App() {
         navigator.clipboard.writeText(event.payload.text).catch((err: unknown) => {
           console.warn("Failed to write to local clipboard:", err);
         });
+      }
+    });
+
+    interface HostClipboardPayload {
+      guest_id: string;
+      text: string;
+    }
+
+    const unlistenHostClipboard = listen<HostClipboardPayload>("host-clipboard-update", (event) => {
+      if (event.payload.text) {
+        lastCopiedTextRef.current = event.payload.text;
+        navigator.clipboard.writeText(event.payload.text).catch((err: unknown) => {
+          console.warn("Failed to write to local clipboard from host update:", err);
+        });
+      }
+    });
+
+    interface HookKeyPayload {
+      type: "gesture" | "key";
+      gesture?: string;
+      dom_code?: string;
+      down?: boolean;
+    }
+
+    const unlistenHook = listen<HookKeyPayload>("hook-key-event", (event) => {
+      const payload = event.payload;
+      const currentActive = activePeerIdRef.current;
+      if (!currentActive) return;
+      if (payload.type === "gesture" && payload.gesture) {
+        const peerOs = peersRef.current.find((p) => p.id === currentActive)?.osKind;
+        let mappedGesture = payload.gesture;
+        if (peerOs === "windows" || peerOs === "linux") {
+          if (payload.gesture === "Spotlight") mappedGesture = "WinSearch";
+          if (payload.gesture === "AppSwitcherNext") mappedGesture = "WinTaskView";
+        }
+        triggerGesture(mappedGesture);
+      } else if (payload.type === "key" && payload.dom_code !== undefined && payload.down !== undefined) {
+        invoke("send_windows_key", {
+          macId: currentActive,
+          domCode: payload.dom_code,
+          keyChar: null,
+          down: payload.down,
+        }).catch(() => {});
       }
     });
 
@@ -92,10 +201,23 @@ export function App() {
       unlistenClipboard.then((fn) => fn()).catch((err: unknown) => {
         console.warn("Failed to unlisten from mac-clipboard-update:", err);
       });
+      unlistenHostClipboard.then((fn) => fn()).catch((err: unknown) => {
+        console.warn("Failed to unlisten from host-clipboard-update:", err);
+      });
+      unlistenHook.then((fn) => fn()).catch((err: unknown) => {
+        console.warn("Failed to unlisten from hook-key-event:", err);
+      });
     };
-  }, []);
+  }, [triggerGesture]);
 
   const activePeer = peers.find((p) => p.id === activePeerId) ?? peers[0] ?? null;
+  const isWindowsOrLinux = activePeer?.osKind === "windows" || activePeer?.osKind === "linux";
+  const terminalPassthrough = activePeer ? (manualPassthroughMap[activePeer.id] ?? isWindowsOrLinux) : false;
+
+  // Auto-sync terminal passthrough (Ctrl vs Cmd swap) to native backend
+  useEffect(() => {
+    invoke("set_terminal_passthrough", { enabled: terminalPassthrough }).catch(() => {});
+  }, [terminalPassthrough]);
 
   // Sync local clipboard to remote peer on window focus
   useEffect(() => {
@@ -118,15 +240,32 @@ export function App() {
     return () => window.removeEventListener("focus", syncLocalClipboard);
   }, [activePeer]);
 
-  // Global Studio shortcuts (Ctrl+K palette, Ctrl+B sidebar, F11 fullscreen, Alt+1/2/3 layout)
+  // Global Studio shortcuts (Ctrl+K palette, Ctrl+B sidebar, F11 fullscreen, Alt+1/2/3 layout, Ctrl+` cycle)
   useEffect(() => {
     const handleGlobalKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.ctrlKey && e.code === "Backquote") {
+        e.preventDefault();
+        const currentActive = activePeerIdRef.current;
+        if (currentActive) {
+          invoke("release_all_keys", { macId: currentActive }).catch(() => {});
+        }
+        const currentPeers = peersRef.current;
+        if (currentPeers.length > 0) {
+          const idx = currentPeers.findIndex((p) => p.id === currentActive);
+          const next = currentPeers[(idx + 1) % currentPeers.length];
+          if (next) {
+            setActivePeerId(next.id);
+          }
+        }
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setShowCommandPalette((prev) => !prev);
       } else if (e.key === "F11") {
         e.preventDefault();
-        setIsFullscreen((prev) => !prev);
+        void toggleFullscreen();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setSidebarCollapsed((prev) => !prev);
@@ -144,7 +283,7 @@ export function App() {
 
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, []);
+  }, [toggleFullscreen]);
 
   const handleScanLan = async () => {
     setScanning(true);
@@ -218,6 +357,7 @@ export function App() {
       });
 
       const detectedOs = detectOsKind(info.is_apple_server, info.desktop_name, values.osKind);
+      const passwordPersisted = values.rememberPassword && values.password.length > 0;
       const updatedPeer: PeerDevice = {
         id: targetId,
         name: values.name || info.desktop_name || values.host,
@@ -229,7 +369,7 @@ export function App() {
         connected: true,
         isAppleServer: info.is_apple_server,
         osKind: detectedOs,
-        hasSavedPassword: values.rememberPassword,
+        hasSavedPassword: passwordPersisted,
         savedUsername: values.username,
       };
 
@@ -251,25 +391,43 @@ export function App() {
         height: updatedPeer.height,
         rttMs: updatedPeer.rttMs,
         savedUsername: values.username || null,
-        hasSavedPassword: values.rememberPassword,
+        hasSavedPassword: passwordPersisted,
         isFavorite: false,
         lastConnectedAt: Date.now(),
       };
 
       invoke<SavedPeerProfile>("upsert_saved_peer", {
         profile,
-        password: values.rememberPassword ? values.password : null,
+        password: passwordPersisted ? values.password : null,
       }).catch((err: unknown) => {
         console.warn("Failed to persist peer profile:", err);
       });
     } catch (err: unknown) {
       console.error("Failed to connect to peer:", err);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      setConnectionError(`Connection to ${values.host} failed: ${errMsg}`);
       throw err;
     }
   };
 
+  const handleDisconnectPeer = async (peerId: string) => {
+    try {
+      await invoke("disconnect_mac", { macId: peerId });
+      setPeers((prev) =>
+        prev.map((p) => (p.id === peerId ? { ...p, connected: false } : p))
+      );
+    } catch (err: unknown) {
+      console.warn("Failed to disconnect peer:", err);
+    }
+  };
+
+  const triggerSnapshot = () => {
+    window.dispatchEvent(new CustomEvent("orchard-snapshot"));
+  };
+
   const handleRemovePeer = async (peerId: string) => {
     try {
+      await invoke("disconnect_mac", { macId: peerId }).catch(() => {});
       await invoke("remove_saved_peer", { peerId });
       setPeers((prev) => prev.filter((p) => p.id !== peerId));
       if (activePeerId === peerId) {
@@ -281,25 +439,18 @@ export function App() {
   };
 
   const toggleTerminalMode = async () => {
-    if (activePeerId) {
-      invoke("release_all_keys", { macId: activePeerId }).catch((err: unknown) => {
+    if (activePeer) {
+      invoke("release_all_keys", { macId: activePeer.id }).catch((err: unknown) => {
         console.warn("Failed to release keys on terminal mode toggle:", err);
       });
+      const next = !terminalPassthrough;
+      setManualPassthroughMap((prev) => ({ ...prev, [activePeer.id]: next }));
+      try {
+        await invoke("set_terminal_passthrough", { enabled: next });
+      } catch (err: unknown) {
+        console.warn("Failed to set terminal passthrough mode:", err);
+      }
     }
-    const next = !terminalPassthrough;
-    setTerminalPassthrough(next);
-    try {
-      await invoke("set_terminal_passthrough", { enabled: next });
-    } catch (err: unknown) {
-      console.warn("Failed to set terminal passthrough mode:", err);
-    }
-  };
-
-  const triggerGesture = (gesture: string) => {
-    if (!activePeer) return;
-    invoke("trigger_mac_gesture", { macId: activePeer.id, gesture }).catch((err: unknown) => {
-      console.warn("Failed to trigger gesture:", err);
-    });
   };
 
   return (
@@ -420,14 +571,65 @@ export function App() {
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8 }}>
                     <span style={{ fontSize: 11, color: "#60a5fa" }}>{peer.width}×{peer.height}</span>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setConnectTarget(peer);
-                      }}
-                    >
-                      {peer.connected ? "Reconnect" : "Connect"}
-                    </button>
+                    <div style={{ display: "flex", gap: 5 }}>
+                      {peer.connected ? (
+                        <>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDisconnectPeer(peer.id);
+                            }}
+                            style={{
+                              padding: "3px 7px",
+                              fontSize: 11,
+                              background: "rgba(239, 68, 68, 0.2)",
+                              color: "#fca5a5",
+                              border: "1px solid rgba(239, 68, 68, 0.4)",
+                              borderRadius: 4,
+                              cursor: "pointer",
+                            }}
+                            title="Disconnect Session"
+                          >
+                            Disconnect
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConnectTarget(peer);
+                            }}
+                            style={{
+                              padding: "3px 7px",
+                              fontSize: 11,
+                              background: "#374151",
+                              color: "#e5e7eb",
+                              border: "1px solid #4b5563",
+                              borderRadius: 4,
+                              cursor: "pointer",
+                            }}
+                          >
+                            Reconnect
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConnectTarget(peer);
+                          }}
+                          style={{
+                            padding: "3px 9px",
+                            fontSize: 11,
+                            background: "#2563eb",
+                            color: "#ffffff",
+                            border: "none",
+                            borderRadius: 4,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Connect
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -456,6 +658,40 @@ export function App() {
       </aside>
 
       <main style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", position: "relative" }}>
+        {connectionError && (
+          <div
+            style={{
+              background: "rgba(239, 68, 68, 0.2)",
+              borderBottom: "1px solid rgba(239, 68, 68, 0.4)",
+              color: "#fca5a5",
+              padding: "8px 16px",
+              fontSize: 12,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              zIndex: 100,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>⚠️</span>
+              <span>{connectionError}</span>
+            </div>
+            <button
+              onClick={() => setConnectionError(null)}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "#fca5a5",
+                cursor: "pointer",
+                fontSize: 16,
+                padding: "0 4px",
+              }}
+              title="Dismiss error"
+            >
+              ×
+            </button>
+          </div>
+        )}
         {mainTab === "host" ? (
           <HostControlPanel />
         ) : activePeer ? (
@@ -556,15 +792,16 @@ export function App() {
                   </>
                 ) : (
                   <>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("MissionControl")} title="Task View">Task View</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("ShowDesktop")} title="Show Desktop">Desktop</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("LockScreen")} title="Lock Screen">Lock</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("WinTaskView")} title="Task View (Win+Tab)">Task View</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("WinShowDesktop")} title="Show Desktop (Win+D)">Desktop</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("WinLock")} title="Lock Screen (Win+L)">Lock</button>
+                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("CtrlAltDel")} title="Security Screen (Ctrl+Alt+Del)">Ctrl+Alt+Del</button>
                   </>
                 )}
 
                 <button
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setIsFullscreen(!isFullscreen)}
+                  onClick={toggleFullscreen}
                   style={{
                     background: "#1e293b",
                     border: "1px solid #334155",
@@ -703,7 +940,8 @@ export function App() {
         onSelectPeer={(id) => setActivePeerId(id)}
         onSelectLayout={(l) => setLayoutMode(l)}
         onTriggerGesture={(g) => triggerGesture(g)}
-        onExitFullscreen={() => setIsFullscreen(false)}
+        onExitFullscreen={toggleFullscreen}
+        onTakeSnapshot={triggerSnapshot}
       />
 
       {/* Quick Command Palette (Ctrl+K) */}
@@ -715,8 +953,10 @@ export function App() {
         onSelectPeer={(id) => setActivePeerId(id)}
         onTriggerGesture={(g) => triggerGesture(g)}
         onToggleLayout={(l) => setLayoutMode(l)}
-        onToggleFullscreen={() => setIsFullscreen((prev) => !prev)}
+        onToggleFullscreen={toggleFullscreen}
         onToggleHostMode={() => setMainTab((prev) => (prev === "host" ? "viewer" : "host"))}
+        onDisconnectPeer={handleDisconnectPeer}
+        onTakeSnapshot={triggerSnapshot}
         onOpenConnectModal={() =>
           setConnectTarget({
             id: `peer-${Date.now()}`,

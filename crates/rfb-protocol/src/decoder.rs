@@ -1,6 +1,11 @@
 //! Complete Framebuffer Decoder supporting Raw (0), CopyRect (1), Zlib (6),
 //! ZRLE (16) (all subencodings 0..=255), RichCursor (-239), CursorPos (-232),
 //! DesktopSize (-223), and ExtendedDesktopSize (-308).
+//!
+//! The decoder is strict about wire framing: truncated or oversized payloads are
+//! rejected instead of being silently zero-filled. This is important for Apple
+//! Screen Sharing, where a short zlib/ZRLE read would otherwise leave permanent
+//! black or stale tiles on screen.
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use flate2::{Decompress, FlushDecompress};
@@ -8,6 +13,14 @@ use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 
 use crate::{DirtyRect, RfbError};
+
+/// Highest number of pixels we accept for a single framebuffer or rectangle.
+/// 16K x 8K is enough for any current multi-display Mac layout while keeping a
+/// single canvas allocation below 512 MiB.
+const MAX_FRAMEBUFFER_PIXELS: usize = 16_384 * 8_192;
+const MAX_FRAME_BYTES: usize = MAX_FRAMEBUFFER_PIXELS * 4;
+const MAX_COMPRESSED_RECT_BYTES: usize = MAX_FRAME_BYTES + (1024 * 1024);
+const DECOMPRESS_CHUNK: usize = 32 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CursorShape {
@@ -44,17 +57,51 @@ impl std::fmt::Debug for FrameDecoder {
     }
 }
 
+/// Validates framebuffer dimensions before allocating the backing canvas.
+pub fn validate_framebuffer_size(width: u16, height: u16) -> Result<(), RfbError> {
+    rgba_byte_len(width, height).map(|_| ())
+}
+
+fn rgba_byte_len(width: u16, height: u16) -> Result<usize, RfbError> {
+    let pixels = usize::from(width)
+        .checked_mul(usize::from(height))
+        .ok_or_else(|| RfbError::Decode(format!("Rectangle {width}x{height} overflows usize")))?;
+    if pixels > MAX_FRAMEBUFFER_PIXELS {
+        return Err(RfbError::Decode(format!(
+            "Rectangle {width}x{height} exceeds the maximum supported pixel count ({MAX_FRAMEBUFFER_PIXELS})"
+        )));
+    }
+    pixels
+        .checked_mul(4)
+        .ok_or_else(|| RfbError::Decode(format!("Rectangle {width}x{height} byte length overflows")))
+}
+
 impl FrameDecoder {
     pub fn new(width: u16, height: u16) -> Self {
+        // Real sessions validate dimensions in `connect_split`; keep this
+        // constructor defensive so a malformed peer cannot trigger a huge
+        // allocation before the session is rejected.
+        let (width, height, canvas_rgba) = match rgba_byte_len(width, height) {
+            Ok(len) => (width, height, vec![0u8; len]),
+            Err(err) => {
+                tracing::warn!(%width, %height, error = %err, "Rejecting oversized framebuffer");
+                (0, 0, Vec::new())
+            }
+        };
         Self {
             width,
             height,
-            canvas_rgba: vec![0u8; (width as usize) * (height as usize) * 4],
+            canvas_rgba,
             zlib_stream: Decompress::new(true),
             zrle_stream: Decompress::new(true),
         }
     }
 
+    /// Decodes one rectangle (or pseudo-rectangle) from the RFB stream.
+    ///
+    /// Rectangles that fall (partly) outside the framebuffer are clipped and
+    /// the emitted `DirtyRect` only contains visible pixels. The full wire
+    /// payload is still consumed so the connection remains synchronized.
     pub async fn decode_rect<R: AsyncReadExt + Unpin>(
         &mut self,
         stream: &mut R,
@@ -66,101 +113,91 @@ impl FrameDecoder {
     ) -> Result<Option<DecodedUpdate>, RfbError> {
         match encoding {
             0 => {
-                let byte_len = (w as usize) * (h as usize) * 4;
+                let byte_len = rgba_byte_len(w, h)?;
                 let mut raw = vec![0u8; byte_len];
                 stream.read_exact(&mut raw).await?;
                 bgra_to_rgba_in_place(&mut raw);
-                self.blit_rect(x, y, w, h, &raw);
-                Ok(Some(DecodedUpdate::Rect(DirtyRect {
-                    x,
-                    y,
-                    width: w,
-                    height: h,
-                    rgba: raw,
-                })))
+                Ok(self.emit_rect(x, y, w, h, raw))
             }
             1 => {
                 let src_x = stream.read_u16().await?;
                 let src_y = stream.read_u16().await?;
+                let _ = rgba_byte_len(w, h)?;
                 let copied = self.extract_rect(src_x, src_y, w, h);
-                self.blit_rect(x, y, w, h, &copied);
-                Ok(Some(DecodedUpdate::Rect(DirtyRect {
-                    x,
-                    y,
-                    width: w,
-                    height: h,
-                    rgba: copied,
-                })))
+                Ok(self.emit_rect(x, y, w, h, copied))
             }
             6 => {
-                let compressed_len = stream.read_u32().await? as usize;
-                let mut compressed = vec![0u8; compressed_len];
-                stream.read_exact(&mut compressed).await?;
-
-                let expected_len = (w as usize) * (h as usize) * 4;
+                let compressed = read_blob(stream, "Zlib", MAX_COMPRESSED_RECT_BYTES).await?;
+                let expected_len = rgba_byte_len(w, h)?;
                 let mut out =
                     decompress_stream_chunk(&mut self.zlib_stream, &compressed, expected_len)?;
+                if out.len() != expected_len {
+                    return Err(RfbError::Decode(format!(
+                        "Zlib rectangle {w}x{h} decoded to {} bytes, expected {expected_len}",
+                        out.len()
+                    )));
+                }
                 bgra_to_rgba_in_place(&mut out);
-                self.blit_rect(x, y, w, h, &out);
-                Ok(Some(DecodedUpdate::Rect(DirtyRect {
-                    x,
-                    y,
-                    width: w,
-                    height: h,
-                    rgba: out,
-                })))
+                Ok(self.emit_rect(x, y, w, h, out))
             }
             16 => {
-                let compressed_len = stream.read_u32().await? as usize;
-                let mut compressed = vec![0u8; compressed_len];
-                stream.read_exact(&mut compressed).await?;
-
-                let max_uncompressed = (w as usize) * (h as usize) * 5 + 8192;
-                let decompressed =
-                    decompress_stream_chunk(&mut self.zrle_stream, &compressed, max_uncompressed)?;
-
+                let compressed = read_blob(stream, "ZRLE", MAX_COMPRESSED_RECT_BYTES).await?;
+                let expected_len = rgba_byte_len(w, h)?;
+                let tiles = tile_count(w, h);
+                let max_uncompressed = expected_len
+                    .checked_add(tiles.saturating_mul(68))
+                    .ok_or_else(|| {
+                        RfbError::Decode(format!("ZRLE rectangle {w}x{h} is too large"))
+                    })?;
+                let decompressed = decompress_stream_chunk(
+                    &mut self.zrle_stream,
+                    &compressed,
+                    max_uncompressed,
+                )?;
                 let rgba = decode_zrle_tiles(&decompressed, w, h)?;
-                self.blit_rect(x, y, w, h, &rgba);
-                Ok(Some(DecodedUpdate::Rect(DirtyRect {
-                    x,
-                    y,
-                    width: w,
-                    height: h,
-                    rgba,
-                })))
+                Ok(self.emit_rect(x, y, w, h, rgba))
             }
             -223 => {
-                self.width = w;
-                self.height = h;
-                self.canvas_rgba
-                    .resize((w as usize) * (h as usize) * 4, 0u8);
-                Ok(Some(DecodedUpdate::Resized {
-                    width: w,
-                    height: h,
-                }))
+                if w == 0 || h == 0 {
+                    return Ok(None);
+                }
+                if self.resize_canvas(w, h)? {
+                    Ok(Some(DecodedUpdate::Resized {
+                        width: w,
+                        height: h,
+                    }))
+                } else {
+                    Ok(None)
+                }
             }
             -308 => {
                 let num_screens = stream.read_u8().await? as usize;
                 let mut pad = [0u8; 3];
                 stream.read_exact(&mut pad).await?;
-                let mut screens_buf = vec![0u8; num_screens * 16];
+                let screens_len = num_screens.checked_mul(16).ok_or_else(|| {
+                    RfbError::Decode("ExtendedDesktopSize screen count overflow".to_string())
+                })?;
+                let mut screens_buf = vec![0u8; screens_len];
                 stream.read_exact(&mut screens_buf).await?;
-                if w > 0 && h > 0 {
-                    self.width = w;
-                    self.height = h;
-                    self.canvas_rgba
-                        .resize((w as usize) * (h as usize) * 4, 0u8);
+                if w == 0 || h == 0 {
+                    return Ok(None);
                 }
-                Ok(Some(DecodedUpdate::Resized {
-                    width: self.width,
-                    height: self.height,
-                }))
+                if self.resize_canvas(w, h)? {
+                    Ok(Some(DecodedUpdate::Resized {
+                        width: w,
+                        height: h,
+                    }))
+                } else {
+                    Ok(None)
+                }
             }
             -232 => Ok(Some(DecodedUpdate::CursorMoved { x, y })),
             -239 => {
-                let pixel_len = (w as usize) * (h as usize) * 4;
+                let pixel_len = rgba_byte_len(w, h)?;
                 let mask_row_bytes = (w as usize).div_ceil(8);
-                let mask_len = mask_row_bytes * (h as usize);
+                let mask_len = mask_row_bytes.checked_mul(h as usize).ok_or_else(|| {
+                    RfbError::Decode("RichCursor mask length overflow".to_string())
+                })?;
                 let mut pixels = vec![0u8; pixel_len];
                 let mut mask = vec![0u8; mask_len];
                 stream.read_exact(&mut pixels).await?;
@@ -183,61 +220,256 @@ impl FrameDecoder {
                     rgba_base64: BASE64.encode(&pixels),
                 })))
             }
-            _ => Ok(None),
+            -320 => {
+                // OrchardStream SIMD XOR + Zstd/LZ4 Tile Encoding
+                let payload = read_blob(stream, "OrchardStream", MAX_COMPRESSED_RECT_BYTES).await?;
+
+                if payload.len() < 5 {
+                    return Err(RfbError::Protocol(
+                        "OrchardStream payload too short (< 5 bytes)".to_string(),
+                    ));
+                }
+
+                let flags = payload[0];
+                let is_xor_delta = (flags & 0x01) != 0;
+                let is_lz4 = (flags & 0x02) != 0;
+
+                let uncompressed_len = u32::from_le_bytes(
+                    payload[1..5].try_into().map_err(|_| {
+                        RfbError::Protocol("Invalid uncompressed length header".to_string())
+                    })?,
+                ) as usize;
+
+                let expected_len = rgba_byte_len(w, h)?;
+                if uncompressed_len != expected_len {
+                    return Err(RfbError::Protocol(format!(
+                        "OrchardStream uncompressed length mismatch: got {uncompressed_len}, expected {expected_len}"
+                    )));
+                }
+
+                let compressed_data = &payload[5..];
+                let decompressed = if is_lz4 {
+                    lz4_flex::decompress(compressed_data, uncompressed_len).map_err(|e| {
+                        RfbError::Protocol(format!("OrchardStream LZ4 decompress failed: {e}"))
+                    })?
+                } else {
+                    zstd::bulk::decompress(compressed_data, uncompressed_len).map_err(|e| {
+                        RfbError::Protocol(format!("OrchardStream Zstd decompress failed: {e}"))
+                    })?
+                };
+
+                let rgba = if is_xor_delta {
+                    let prev_rect = self.extract_rect(x, y, w, h);
+                    let mut result = vec![0u8; expected_len];
+                    let (d_chunks, d_rem) = decompressed.as_chunks::<8>();
+                    let (p_chunks, p_rem) = prev_rect.as_chunks::<8>();
+                    let (r_chunks, r_rem) = result.as_chunks_mut::<8>();
+
+                    for (r_chunk, (d_chunk, p_chunk)) in
+                        r_chunks.iter_mut().zip(d_chunks.iter().zip(p_chunks.iter()))
+                    {
+                        let d_val = u64::from_ne_bytes(*d_chunk);
+                        let p_val = u64::from_ne_bytes(*p_chunk);
+                        *r_chunk = (d_val ^ p_val).to_ne_bytes();
+                    }
+
+                    for (r, (&d, &p)) in r_rem.iter_mut().zip(d_rem.iter().zip(p_rem.iter())) {
+                        *r = d ^ p;
+                    }
+
+                    result
+                } else {
+                    decompressed
+                };
+
+                Ok(self.emit_rect(x, y, w, h, rgba))
+            }
+            other => Err(RfbError::Protocol(format!(
+                "Unsupported RFB rectangle encoding {other}"
+            ))),
         }
     }
 
-    pub fn blit_rect(&mut self, x: u16, y: u16, w: u16, h: u16, rgba: &[u8]) {
-        let stride = (self.width as usize) * 4;
-        let src_row_bytes = (w as usize) * 4;
-        for row in 0..(h as usize) {
-            let dst_y = (y as usize) + row;
-            if dst_y >= self.height as usize || (x as usize) >= self.width as usize {
-                break;
-            }
-            let copy_w = (w as usize).min((self.width as usize) - (x as usize));
-            let copy_bytes = copy_w * 4;
-            let dst_offset = dst_y * stride + (x as usize) * 4;
-            let src_offset = row * src_row_bytes;
-            if dst_offset + copy_bytes <= self.canvas_rgba.len()
-                && src_offset + copy_bytes <= rgba.len()
+    /// Copies a fully decoded rectangle into the canvas and returns a clipped
+    /// `DirtyRect` for the UI. Returns `None` when nothing is visible.
+    fn emit_rect(
+        &mut self,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+        full_rgba: Vec<u8>,
+    ) -> Option<DecodedUpdate> {
+        let (vx, vy, vw, vh) = self.visible_rect(x, y, w, h)?;
+
+        let rgba = if vx == x && vy == y && vw == w && vh == h {
+            full_rgba
+        } else {
+            crop_rgba(&full_rgba, w, (vx - x) as usize, (vy - y) as usize, vw, vh)
+        };
+
+        self.blit_rect(vx, vy, vw, vh, &rgba);
+        Some(DecodedUpdate::Rect(DirtyRect {
+            x: vx,
+            y: vy,
+            width: vw,
+            height: vh,
+            rgba,
+        }))
+    }
+
+    fn visible_rect(&self, x: u16, y: u16, w: u16, h: u16) -> Option<(u16, u16, u16, u16)> {
+        if w == 0 || h == 0 || self.width == 0 || self.height == 0 {
+            return None;
+        }
+        let fw = usize::from(self.width);
+        let fh = usize::from(self.height);
+        let x0 = usize::from(x);
+        let y0 = usize::from(y);
+        if x0 >= fw || y0 >= fh {
+            return None;
+        }
+        let x1 = (x0 + usize::from(w)).min(fw);
+        let y1 = (y0 + usize::from(h)).min(fh);
+        Some((x0 as u16, y0 as u16, (x1 - x0) as u16, (y1 - y0) as u16))
+    }
+
+    fn resize_canvas(&mut self, width: u16, height: u16) -> Result<bool, RfbError> {
+        if width == self.width && height == self.height {
+            return Ok(false);
+        }
+        let new_len = rgba_byte_len(width, height)?;
+        let mut next = vec![0u8; new_len];
+        let old_stride = usize::from(self.width) * 4;
+        let new_stride = usize::from(width) * 4;
+        let copy_rows = usize::from(self.height.min(height));
+        let copy_bytes = usize::from(self.width.min(width)) * 4;
+        for row in 0..copy_rows {
+            let old_start = row * old_stride;
+            let new_start = row * new_stride;
+            if old_start + copy_bytes <= self.canvas_rgba.len()
+                && new_start + copy_bytes <= next.len()
             {
-                self.canvas_rgba[dst_offset..dst_offset + copy_bytes]
-                    .copy_from_slice(&rgba[src_offset..src_offset + copy_bytes]);
+                next[new_start..new_start + copy_bytes]
+                    .copy_from_slice(&self.canvas_rgba[old_start..old_start + copy_bytes]);
+            }
+        }
+        self.width = width;
+        self.height = height;
+        self.canvas_rgba = next;
+        Ok(true)
+    }
+
+    pub fn blit_rect(&mut self, x: u16, y: u16, w: u16, h: u16, rgba: &[u8]) {
+        let Some((vx, vy, vw, vh)) = self.visible_rect(x, y, w, h) else {
+            return;
+        };
+        let stride = usize::from(self.width) * 4;
+        let src_stride = usize::from(w) * 4;
+        let row_bytes = usize::from(vw) * 4;
+        let src_x = usize::from(vx - x) * 4;
+        let src_y = usize::from(vy - y);
+        for row in 0..usize::from(vh) {
+            let dst_start = (usize::from(vy) + row) * stride + usize::from(vx) * 4;
+            let src_start = (src_y + row) * src_stride + src_x;
+            if dst_start + row_bytes <= self.canvas_rgba.len()
+                && src_start + row_bytes <= rgba.len()
+            {
+                self.canvas_rgba[dst_start..dst_start + row_bytes]
+                    .copy_from_slice(&rgba[src_start..src_start + row_bytes]);
             }
         }
     }
 
     pub fn extract_rect(&self, src_x: u16, src_y: u16, w: u16, h: u16) -> Vec<u8> {
-        let stride = (self.width as usize) * 4;
-        let row_bytes = (w as usize) * 4;
-        let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
-        for row in 0..(h as usize) {
-            let sy = (src_y as usize) + row;
-            if sy >= self.height as usize {
-                break;
-            }
-            let src_offset = sy * stride + (src_x as usize) * 4;
-            let dst_offset = row * row_bytes;
-            if src_offset + row_bytes <= self.canvas_rgba.len() {
-                out[dst_offset..dst_offset + row_bytes]
-                    .copy_from_slice(&self.canvas_rgba[src_offset..src_offset + row_bytes]);
-            }
+        let Ok(len) = rgba_byte_len(w, h) else {
+            return Vec::new();
+        };
+        let mut out = vec![0u8; len];
+        if self.width == 0 || self.height == 0 {
+            return out;
+        }
+        let fw = usize::from(self.width);
+        let fh = usize::from(self.height);
+        let sx = usize::from(src_x);
+        let sy = usize::from(src_y);
+        if sx >= fw || sy >= fh {
+            return out;
+        }
+        let copy_w = usize::from(w).min(fw - sx);
+        let copy_h = usize::from(h).min(fh - sy);
+        let src_stride = fw * 4;
+        let dst_stride = usize::from(w) * 4;
+        let row_bytes = copy_w * 4;
+        for row in 0..copy_h {
+            let src_start = (sy + row) * src_stride + sx * 4;
+            let dst_start = row * dst_stride;
+            out[dst_start..dst_start + row_bytes]
+                .copy_from_slice(&self.canvas_rgba[src_start..src_start + row_bytes]);
         }
         out
     }
 }
 
+fn tile_count(width: u16, height: u16) -> usize {
+    let tiles_x = usize::from(width).div_ceil(64);
+    let tiles_y = usize::from(height).div_ceil(64);
+    tiles_x.saturating_mul(tiles_y)
+}
+
+fn crop_rgba(
+    src: &[u8],
+    src_width: u16,
+    offset_x: usize,
+    offset_y: usize,
+    width: u16,
+    height: u16,
+) -> Vec<u8> {
+    let dst_stride = usize::from(width) * 4;
+    let src_stride = usize::from(src_width) * 4;
+    let row_bytes = dst_stride;
+    let mut out = vec![0u8; dst_stride * usize::from(height)];
+    for row in 0..usize::from(height) {
+        let src_start = (offset_y + row) * src_stride + offset_x * 4;
+        let dst_start = row * dst_stride;
+        if src_start + row_bytes <= src.len() {
+            out[dst_start..dst_start + row_bytes]
+                .copy_from_slice(&src[src_start..src_start + row_bytes]);
+        }
+    }
+    out
+}
+
+async fn read_blob<R: AsyncReadExt + Unpin>(
+    stream: &mut R,
+    label: &str,
+    max_len: usize,
+) -> Result<Vec<u8>, RfbError> {
+    let len = stream.read_u32().await? as usize;
+    if len > max_len {
+        return Err(RfbError::Decode(format!(
+            "{label} payload length {len} exceeds limit {max_len}"
+        )));
+    }
+    let mut buf = vec![0u8; len];
+    stream.read_exact(&mut buf).await?;
+    Ok(buf)
+}
+
+/// Decompresses one zlib-flushed rectangle chunk.
+///
+/// All input bytes must be consumed (the streams are flushed at rectangle
+/// boundaries by RFB servers), and at most `max_output` bytes may be produced.
 pub fn decompress_stream_chunk(
     decomp: &mut Decompress,
     compressed: &[u8],
-    initial_cap: usize,
+    max_output: usize,
 ) -> Result<Vec<u8>, RfbError> {
-    let mut out = Vec::with_capacity(initial_cap);
+    let mut out = Vec::with_capacity(max_output.min(1024 * 1024));
     let mut in_offset = 0usize;
-    let mut temp = [0u8; 16384];
+    let mut temp = vec![0u8; DECOMPRESS_CHUNK];
 
-    while in_offset < compressed.len() {
+    loop {
         let before_in = decomp.total_in();
         let before_out = decomp.total_out();
         let status = decomp
@@ -246,27 +478,39 @@ pub fn decompress_stream_chunk(
         let consumed = (decomp.total_in() - before_in) as usize;
         let produced = (decomp.total_out() - before_out) as usize;
         in_offset += consumed;
+
         if produced > 0 {
+            let Some(new_len) = out.len().checked_add(produced) else {
+                return Err(RfbError::Decode("zlib output length overflow".to_string()));
+            };
+            if new_len > max_output {
+                return Err(RfbError::Decode(format!(
+                    "zlib output exceeds the expected maximum of {max_output} bytes"
+                )));
+            }
             out.extend_from_slice(&temp[..produced]);
         }
-        if consumed == 0 && produced == 0 {
-            if matches!(status, flate2::Status::Ok | flate2::Status::BufError) {
+
+        match status {
+            flate2::Status::StreamEnd => {
+                if in_offset < compressed.len() {
+                    return Err(RfbError::Decode(format!(
+                        "zlib chunk has {} trailing bytes after stream end",
+                        compressed.len() - in_offset
+                    )));
+                }
                 break;
             }
-            return Err(RfbError::Decode("zlib decompress stream stalled".into()));
-        }
-    }
-
-    loop {
-        let before_out = decomp.total_out();
-        let _status = decomp
-            .decompress(&[], &mut temp, FlushDecompress::Sync)
-            .map_err(|e| RfbError::Decode(format!("zlib flush error: {e}")))?;
-        let produced = (decomp.total_out() - before_out) as usize;
-        if produced > 0 {
-            out.extend_from_slice(&temp[..produced]);
-        } else {
-            break;
+            flate2::Status::Ok | flate2::Status::BufError => {
+                if in_offset >= compressed.len() && produced == 0 {
+                    break;
+                }
+                if consumed == 0 && produced == 0 {
+                    return Err(RfbError::Decode(
+                        "zlib decompress stream stalled before consuming its chunk".to_string(),
+                    ));
+                }
+            }
         }
     }
 
@@ -282,148 +526,238 @@ pub fn bgra_to_rgba_in_place(buf: &mut [u8]) {
 }
 
 #[inline]
-fn read_cpixel(data: &[u8], cursor: &mut usize) -> [u8; 4] {
-    if *cursor + 3 <= data.len() {
-        let b = data[*cursor];
-        let g = data[*cursor + 1];
-        let r = data[*cursor + 2];
-        *cursor += 3;
-        [r, g, b, 255]
-    } else {
-        *cursor = data.len();
-        [0, 0, 0, 255]
+fn read_cpixel(data: &[u8], cursor: &mut usize) -> Result<[u8; 4], RfbError> {
+    let end = cursor.saturating_add(3);
+    let chunk = data
+        .get(*cursor..end)
+        .ok_or_else(|| RfbError::Decode("ZRLE CPIXEL data truncated".to_string()))?;
+    *cursor = end;
+    Ok([chunk[2], chunk[1], chunk[0], 255])
+}
+
+#[inline]
+fn read_data_byte(data: &[u8], cursor: &mut usize) -> Result<u8, RfbError> {
+    let byte = *data
+        .get(*cursor)
+        .ok_or_else(|| RfbError::Decode("ZRLE tile data truncated".to_string()))?;
+    *cursor += 1;
+    Ok(byte)
+}
+
+fn read_run_length(data: &[u8], cursor: &mut usize) -> Result<usize, RfbError> {
+    let mut run_len = 1usize;
+    loop {
+        let byte = read_data_byte(data, cursor)?;
+        run_len = run_len.saturating_add(usize::from(byte));
+        if byte != 255 {
+            return Ok(run_len);
+        }
     }
 }
 
+#[inline]
+fn fill_span(out: &mut [u8], offset: usize, pixels: usize, color: [u8; 4]) {
+    if pixels == 0 {
+        return;
+    }
+    let end = offset + pixels * 4;
+    let Some(span) = out.get_mut(offset..end) else {
+        return;
+    };
+    for px in span.as_chunks_mut::<4>().0 {
+        *px = color;
+    }
+}
+
+fn fill_tile(
+    out: &mut [u8],
+    stride: usize,
+    tile_x: usize,
+    tile_y: usize,
+    tile_w: usize,
+    tile_h: usize,
+    color: [u8; 4],
+) {
+    for row in 0..tile_h {
+        let offset = (tile_y + row) * stride + tile_x * 4;
+        fill_span(out, offset, tile_w, color);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_run(
+    out: &mut [u8],
+    stride: usize,
+    tile_x: usize,
+    tile_y: usize,
+    tile_w: usize,
+    tile_h: usize,
+    start: usize,
+    run_len: usize,
+    color: [u8; 4],
+) {
+    let total = tile_w * tile_h;
+    if start >= total {
+        return;
+    }
+    let mut index = start;
+    let end = start.saturating_add(run_len).min(total);
+    while index < end {
+        let row = index / tile_w;
+        let col = index % tile_w;
+        let count = (tile_w - col).min(end - index);
+        let offset = (tile_y + row) * stride + (tile_x + col) * 4;
+        fill_span(out, offset, count, color);
+        index += count;
+    }
+}
+
+/// Decodes RFC 6143 ZRLE tile data into tightly packed RGBA pixels.
+///
+/// Every tile must be complete and all decompressed bytes must be consumed;
+/// truncation is reported as an error rather than silently rendering black
+/// tiles.
 pub fn decode_zrle_tiles(data: &[u8], width: u16, height: u16) -> Result<Vec<u8>, RfbError> {
-    let mut out = vec![0u8; (width as usize) * (height as usize) * 4];
+    let out_len = rgba_byte_len(width, height)?;
+    let mut out = vec![0u8; out_len];
     let mut cursor = 0usize;
+    let frame_w = usize::from(width);
+    let frame_h = usize::from(height);
+    let stride = frame_w * 4;
 
-    for ty in (0..height).step_by(64) {
-        let th = (height - ty).min(64) as usize;
-        for tx in (0..width).step_by(64) {
-            let tw = (width - tx).min(64) as usize;
-            if cursor >= data.len() {
-                return Ok(out);
-            }
-            let subencoding = data[cursor];
-            cursor += 1;
-
-            let write_tile_pixel = |out: &mut [u8], idx_in_tile: usize, rgba: [u8; 4]| {
-                let row = idx_in_tile / tw;
-                let col = idx_in_tile % tw;
-                let dst = (((ty as usize) + row) * (width as usize) + ((tx as usize) + col)) * 4;
-                if dst + 4 <= out.len() {
-                    out[dst..dst + 4].copy_from_slice(&rgba);
-                }
-            };
+    for ty in (0..frame_h).step_by(64) {
+        let tile_px_y = ty;
+        let th = (frame_h - ty).min(64);
+        for tx in (0..frame_w).step_by(64) {
+            let tile_px_x = tx;
+            let tw = (frame_w - tx).min(64);
+            let subencoding = read_data_byte(data, &mut cursor)?;
 
             match subencoding {
                 0 => {
-                    for i in 0..(tw * th) {
-                        let px = read_cpixel(data, &mut cursor);
-                        write_tile_pixel(&mut out, i, px);
+                    // Raw tile: tw * th complete CPIXELs.
+                    let needed = tw
+                        .checked_mul(th)
+                        .and_then(|px| px.checked_mul(3))
+                        .ok_or_else(|| {
+                            RfbError::Decode("ZRLE raw tile size overflow".to_string())
+                        })?;
+                    if cursor.saturating_add(needed) > data.len() {
+                        return Err(RfbError::Decode(
+                            "ZRLE raw tile data truncated".to_string(),
+                        ));
+                    }
+                    for row in 0..th {
+                        let row_offset = (tile_px_y + row) * stride + tile_px_x * 4;
+                        for col in 0..tw {
+                            let px = read_cpixel(data, &mut cursor)?;
+                            let offset = row_offset + col * 4;
+                            out[offset..offset + 4].copy_from_slice(&px);
+                        }
                     }
                 }
                 1 => {
-                    let px = read_cpixel(data, &mut cursor);
-                    for i in 0..(tw * th) {
-                        write_tile_pixel(&mut out, i, px);
-                    }
+                    let color = read_cpixel(data, &mut cursor)?;
+                    fill_tile(&mut out, stride, tile_px_x, tile_px_y, tw, th, color);
                 }
                 2..=16 => {
-                    let palette_size = subencoding as usize;
+                    let palette_size = usize::from(subencoding);
                     let mut palette = [[0u8; 4]; 16];
-                    for p in palette.iter_mut().take(palette_size) {
-                        *p = read_cpixel(data, &mut cursor);
+                    for slot in palette.iter_mut().take(palette_size) {
+                        *slot = read_cpixel(data, &mut cursor)?;
                     }
                     let bpp = if palette_size == 2 {
-                        1
+                        1usize
                     } else if palette_size <= 4 {
                         2
                     } else {
                         4
                     };
                     let mask = (1u8 << bpp) - 1;
+                    let row_bytes = (tw * bpp).div_ceil(8);
                     for row in 0..th {
-                        let mut bits_left = 0u8;
-                        let mut current_byte = 0u8;
+                        let row_start = cursor;
+                        let row_end = row_start.saturating_add(row_bytes);
+                        if row_end > data.len() {
+                            return Err(RfbError::Decode(
+                                "ZRLE packed-palette tile data truncated".to_string(),
+                            ));
+                        }
+                        cursor = row_end;
+                        let row_offset = (tile_px_y + row) * stride + tile_px_x * 4;
                         for col in 0..tw {
-                            if bits_left == 0 {
-                                current_byte = if cursor < data.len() {
-                                    let b = data[cursor];
-                                    cursor += 1;
-                                    b
-                                } else {
-                                    0
-                                };
-                                bits_left = 8;
-                            }
-                            bits_left -= bpp;
-                            let pal_idx = ((current_byte >> bits_left) & mask) as usize;
-                            write_tile_pixel(
-                                &mut out,
-                                row * tw + col,
-                                palette[pal_idx.min(palette_size - 1)],
-                            );
+                            let bit = col * bpp;
+                            let byte = data[row_start + bit / 8];
+                            let shift = 8 - bpp - (bit % 8);
+                            let index = usize::from((byte >> shift) & mask)
+                                .min(palette_size.saturating_sub(1));
+                            let offset = row_offset + col * 4;
+                            out[offset..offset + 4].copy_from_slice(&palette[index]);
                         }
                     }
                 }
                 128 => {
-                    let total_pixels = tw * th;
-                    let mut p_idx = 0usize;
-                    while p_idx < total_pixels && cursor < data.len() {
-                        let px = read_cpixel(data, &mut cursor);
-                        let mut run_len = 1usize;
-                        while cursor < data.len() {
-                            let b = data[cursor];
-                            cursor += 1;
-                            run_len += b as usize;
-                            if b != 255 {
-                                break;
-                            }
-                        }
-                        for _ in 0..run_len {
-                            if p_idx >= total_pixels {
-                                break;
-                            }
-                            write_tile_pixel(&mut out, p_idx, px);
-                            p_idx += 1;
+                    // Plain RLE: CPIXEL followed by a run length.
+                    let total = tw * th;
+                    let mut pixel = 0usize;
+                    while pixel < total {
+                        let color = read_cpixel(data, &mut cursor)?;
+                        let run_len = read_run_length(data, &mut cursor)?;
+                        let covered = run_len.min(total - pixel);
+                        fill_run(
+                            &mut out,
+                            stride,
+                            tile_px_x,
+                            tile_px_y,
+                            tw,
+                            th,
+                            pixel,
+                            covered,
+                            color,
+                        );
+                        pixel += covered;
+                        if run_len > covered {
+                            // Malformed run that overshoots the tile: consume the
+                            // pixels we can represent and ignore the excess length.
+                            break;
                         }
                     }
                 }
                 130..=255 => {
-                    let palette_size = (subencoding - 128) as usize;
+                    let palette_size = usize::from(subencoding - 128);
                     let mut palette = vec![[0u8; 4]; palette_size];
-                    for p in &mut palette {
-                        *p = read_cpixel(data, &mut cursor);
+                    for slot in &mut palette {
+                        *slot = read_cpixel(data, &mut cursor)?;
                     }
-                    let total_pixels = tw * th;
-                    let mut p_idx = 0usize;
-                    while p_idx < total_pixels && cursor < data.len() {
-                        let index_byte = data[cursor];
-                        cursor += 1;
-                        let pal_idx = (index_byte & 0x7F) as usize;
-                        let color = palette[pal_idx.min(palette_size.saturating_sub(1))];
+                    let total = tw * th;
+                    let mut pixel = 0usize;
+                    while pixel < total {
+                        let index_byte = read_data_byte(data, &mut cursor)?;
+                        let palette_index =
+                            usize::from(index_byte & 0x7F).min(palette_size - 1);
+                        let color = palette[palette_index];
                         if (index_byte & 0x80) == 0 {
-                            write_tile_pixel(&mut out, p_idx, color);
-                            p_idx += 1;
+                            let offset =
+                                (tile_px_y + pixel / tw) * stride + (tile_px_x + pixel % tw) * 4;
+                            out[offset..offset + 4].copy_from_slice(&color);
+                            pixel += 1;
                         } else {
-                            let mut run_len = 1usize;
-                            while cursor < data.len() {
-                                let b = data[cursor];
-                                cursor += 1;
-                                run_len += b as usize;
-                                if b != 255 {
-                                    break;
-                                }
-                            }
-                            for _ in 0..run_len {
-                                if p_idx >= total_pixels {
-                                    break;
-                                }
-                                write_tile_pixel(&mut out, p_idx, color);
-                                p_idx += 1;
+                            let run_len = read_run_length(data, &mut cursor)?;
+                            let covered = run_len.min(total - pixel);
+                            fill_run(
+                                &mut out,
+                                stride,
+                                tile_px_x,
+                                tile_px_y,
+                                tw,
+                                th,
+                                pixel,
+                                covered,
+                                color,
+                            );
+                            pixel += covered;
+                            if run_len > covered {
+                                break;
                             }
                         }
                     }
@@ -436,11 +770,19 @@ pub fn decode_zrle_tiles(data: &[u8], width: u16, height: u16) -> Result<Vec<u8>
             }
         }
     }
+
+    if cursor != data.len() {
+        return Err(RfbError::Decode(format!(
+            "ZRLE rectangle has {} trailing decompressed bytes",
+            data.len().saturating_sub(cursor)
+        )));
+    }
+
     Ok(out)
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use flate2::{Compress, Compression, FlushCompress};
@@ -501,6 +843,25 @@ mod tests {
     }
 
     #[test]
+    fn test_zrle_packed_palette_pads_each_row() {
+        // 3x2 tile, palette size 2 (1 bit per pixel). Each row occupies one
+        // byte even though only 3 bits are used, so the padding bit must not
+        // bleed into the next row.
+        // Row 0: 0b1010_0000 -> idx 1, 0, 1
+        // Row 1: 0b0100_0000 -> idx 0, 1, 0
+        let data = vec![
+            2, 1, 2, 3, 7, 8, 9, 0b1010_0000, 0b0100_0000,
+        ];
+        let decoded = decode_zrle_tiles(&data, 3, 2).expect("decode failed");
+        assert_eq!(&decoded[0..4], &[9, 8, 7, 255]);
+        assert_eq!(&decoded[4..8], &[3, 2, 1, 255]);
+        assert_eq!(&decoded[8..12], &[9, 8, 7, 255]);
+        assert_eq!(&decoded[12..16], &[3, 2, 1, 255]);
+        assert_eq!(&decoded[16..20], &[9, 8, 7, 255]);
+        assert_eq!(&decoded[20..24], &[3, 2, 1, 255]);
+    }
+
+    #[test]
     fn test_zrle_subencoding_128_plain_rle_multi_byte_run() {
         // 20x20 = 400 pixels. Subencoding 128 (plain RLE).
         // 1 cpixel followed by run length: 255 + 44 = 299 (+ 1 implicit) = 300 pixels
@@ -537,6 +898,24 @@ mod tests {
     }
 
     #[test]
+    fn test_zrle_truncated_tiles_are_rejected() {
+        // Raw tile missing most of its pixel data.
+        assert!(decode_zrle_tiles(&[0, 1, 2, 3], 2, 2).is_err());
+        // Solid tile missing its CPIXEL.
+        assert!(decode_zrle_tiles(&[1, 1, 2], 2, 2).is_err());
+        // Packed palette row missing bytes.
+        assert!(decode_zrle_tiles(&[2, 1, 2, 3, 4, 5, 6], 2, 2).is_err());
+        // Plain RLE run length cut off.
+        assert!(decode_zrle_tiles(&[128, 1, 2, 3, 255], 2, 2).is_err());
+    }
+
+    #[test]
+    fn test_zrle_rejects_trailing_bytes() {
+        let data = vec![1, 15, 25, 35, 0xAA];
+        assert!(decode_zrle_tiles(&data, 2, 2).is_err());
+    }
+
+    #[test]
     fn test_multi_chunk_zlib_decompression_over_64kb() {
         let original_data: Vec<u8> = (0..120_000u32).map(|i| (i % 251) as u8).collect();
         let mut compressor = Compress::new(Compression::default(), true);
@@ -556,6 +935,51 @@ mod tests {
             .expect("decompress failed");
         assert_eq!(reconstructed.len(), original_data.len());
         assert_eq!(reconstructed, original_data);
+    }
+
+    #[test]
+    fn test_apple_style_shared_zlib_stream_rect_boundaries() {
+        // Apple keeps one zlib stream per connection and flushes after every
+        // rectangle. Each chunk must decompress independently to exactly one
+        // rectangle's pixels.
+        let first: Vec<u8> = (0..4096u32).map(|i| (i % 253) as u8).collect();
+        let second: Vec<u8> = (0..2048u32).map(|i| (i % 241) as u8).collect();
+        let mut compressor = Compress::new(Compression::default(), true);
+
+        let mut chunks = Vec::new();
+        for chunk in [&first[..], &second[..]] {
+            let mut buffer = Vec::with_capacity(chunk.len() + 1024);
+            compressor
+                .compress_vec(chunk, &mut buffer, FlushCompress::Sync)
+                .expect("compress failed");
+            buffer.reserve(1024);
+            compressor
+                .compress_vec(&[], &mut buffer, FlushCompress::Sync)
+                .expect("flush failed");
+            chunks.push(buffer);
+        }
+
+        let mut decompressor = Decompress::new(true);
+        let first_out =
+            decompress_stream_chunk(&mut decompressor, &chunks[0], first.len()).expect("first");
+        let second_out =
+            decompress_stream_chunk(&mut decompressor, &chunks[1], second.len()).expect("second");
+        assert_eq!(first_out, first);
+        assert_eq!(second_out, second);
+    }
+
+    #[test]
+    fn test_zlib_rejects_output_above_limit() {
+        let original = vec![7u8; 4096];
+        let mut compressor = Compress::new(Compression::default(), true);
+        let mut compressed = vec![0u8; 8192];
+        compressor
+            .compress(&original, &mut compressed, FlushCompress::Sync)
+            .expect("compress failed");
+        compressed.truncate(compressor.total_out() as usize);
+
+        let mut decompressor = Decompress::new(true);
+        assert!(decompress_stream_chunk(&mut decompressor, &compressed, 1024).is_err());
     }
 
     #[test]
@@ -580,5 +1004,79 @@ mod tests {
         let data = vec![17, 10, 20, 30];
         let res = decode_zrle_tiles(&data, 2, 2);
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_resize_canvas_preserves_top_left_and_clears_new_area() {
+        let mut decoder = FrameDecoder::new(4, 2);
+        let red = [255u8, 0, 0, 255];
+        decoder.blit_rect(1, 1, 1, 1, &red);
+        let old_pixel = (4 + 1) * 4;
+        assert_eq!(&decoder.canvas_rgba[old_pixel..old_pixel + 4], &red);
+
+        // Shrinking the width changes the row stride; the top-left pixel must
+        // still be at the same logical coordinate.
+        assert!(decoder.resize_canvas(2, 3).expect("resize failed"));
+        let resized_pixel = (2 + 1) * 4;
+        assert_eq!(&decoder.canvas_rgba[resized_pixel..resized_pixel + 4], &red);
+        assert_eq!(decoder.canvas_rgba.len(), 2 * 3 * 4);
+
+        // Growing clears the newly exposed area.
+        assert!(decoder.resize_canvas(6, 5).expect("resize failed"));
+        let grown_pixel = (6 + 1) * 4;
+        assert_eq!(&decoder.canvas_rgba[grown_pixel..grown_pixel + 4], &red);
+        let new_area = (4 * 6 + 5) * 4;
+        assert_eq!(&decoder.canvas_rgba[new_area..new_area + 4], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn test_desktop_size_zero_is_ignored() {
+        let mut decoder = FrameDecoder::new(10, 10);
+        assert!(!decoder.resize_canvas(10, 10).expect("resize failed"));
+    }
+
+    #[tokio::test]
+    async fn test_raw_rect_out_of_bounds_is_clipped() {
+        let mut decoder = FrameDecoder::new(4, 4);
+        // 2x2 BGRA rectangle at (3, 3): only the top-left pixel is visible.
+        let wire = vec![10, 20, 30, 0, 40, 50, 60, 0, 70, 80, 90, 0, 100, 110, 120, 0];
+        let mut cursor = std::io::Cursor::new(wire);
+        let update = decoder
+            .decode_rect(&mut cursor, 3, 3, 2, 2, 0)
+            .await
+            .expect("decode failed")
+            .expect("expected rect");
+        match update {
+            DecodedUpdate::Rect(rect) => {
+                assert_eq!((rect.x, rect.y, rect.width, rect.height), (3, 3, 1, 1));
+                assert_eq!(rect.rgba, vec![30, 20, 10, 255]);
+            }
+            other => panic!("expected rect, got {other:?}"),
+        }
+        let offset = (3 * 4 + 3) * 4;
+        assert_eq!(
+            &decoder.canvas_rgba[offset..offset + 4],
+            &[30, 20, 10, 255]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_zlib_rect_wrong_length_is_rejected() {
+        let original = vec![0u8; 10];
+        let mut compressor = Compress::new(Compression::default(), true);
+        let mut compressed = vec![0u8; 128];
+        compressor
+            .compress(&original, &mut compressed, FlushCompress::Sync)
+            .expect("compress failed");
+        let compressed = &compressed[..compressor.total_out() as usize];
+
+        let mut wire = Vec::new();
+        wire.extend_from_slice(&(compressed.len() as u32).to_be_bytes());
+        wire.extend_from_slice(compressed);
+
+        let mut decoder = FrameDecoder::new(4, 4);
+        let mut cursor = std::io::Cursor::new(wire);
+        let result = decoder.decode_rect(&mut cursor, 0, 0, 2, 2, 6).await;
+        assert!(result.is_err());
     }
 }

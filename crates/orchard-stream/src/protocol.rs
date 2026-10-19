@@ -140,6 +140,14 @@ pub enum ControlMessage {
     Pong {
         timestamp_us: u64,
     },
+    FileChunk {
+        transfer_id: u32,
+        file_name: String,
+        offset: u64,
+        total_bytes: u64,
+        data: Vec<u8>,
+        is_last: bool,
+    },
 }
 
 /// A lossless text/UI refinement tile packet.

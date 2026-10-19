@@ -333,6 +333,41 @@ impl StreamEngine {
     pub fn get_metrics(&self) -> StreamingMetrics {
         self.metrics.clone()
     }
+
+    /// Ingests incoming network frame telemetry from client reader loop,
+    /// updating real-time bandwidth kbps, FPS, decode duration, and tile counts.
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    pub fn record_incoming_frame(
+        &mut self,
+        bytes_received: usize,
+        decode_time_ms: f64,
+        tile_count: usize,
+    ) {
+        let now = Instant::now();
+        self.bytes_since_last_update += bytes_received;
+        self.frames_since_last_update += 1;
+        self.metrics.total_lossless_tiles += tile_count as u64;
+        self.metrics.total_video_frames += 1;
+        self.metrics.decode_time_ms = decode_time_ms;
+
+        if now.duration_since(self.last_stats_update) >= Duration::from_millis(500) {
+            let elapsed_sec = now.duration_since(self.last_stats_update).as_secs_f64();
+            if elapsed_sec > 0.0 {
+                self.metrics.fps =
+                    (f64::from(self.frames_since_last_update) / elapsed_sec).round() as u32;
+                self.metrics.bandwidth_kbps = ((self.bytes_since_last_update as f64 * 8.0)
+                    / (elapsed_sec * 1000.0))
+                    .round() as u64;
+            }
+            self.last_stats_update = now;
+            self.bytes_since_last_update = 0;
+            self.frames_since_last_update = 0;
+        }
+    }
 }
 
 /// Helper function to extract a rectangular subregion of BGRA pixels from a full framebuffer.

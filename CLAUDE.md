@@ -13,6 +13,10 @@
 - **Lint**: `npm --prefix ui run lint`
 - **Build**: `npm --prefix ui run build`
 
+### Desktop App (Tauri v2)
+- **Run dev desktop window**: `npm run tauri:dev` (works from root or `ui/`)
+- **Package installer/binary**: `npm run tauri:build`
+
 ## Architecture & Code Standards
 - Crates under `crates/*` do not depend on `tauri`.
 - All Tauri IPC commands and events must have strict types in `ui/src/types/ipc.ts`.

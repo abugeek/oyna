@@ -16,14 +16,13 @@ To compile the native `.exe` / `.msi` desktop application with [Rust](https://ru
 ```bash
 cd orchardpane
 
-# 1. Run all Rust unit tests across rfb-protocol, mac-input-bridge, and bonjour-discovery
+# 1. Run all Rust unit tests
 cargo test --workspace --exclude orchardpane-tauri
 
-# 2. Launch the native Tauri v2 desktop window
-cd ui
-npm install
-npm run tauri dev
+# 2. Launch the native Tauri v2 desktop window (from root or ui/)
+npm run tauri:dev
+# (or: npm run tauri -- dev)
 
 # 3. Build an optimized standalone Windows .exe / .msi installer
-npm run tauri build
+npm run tauri:build
 ```

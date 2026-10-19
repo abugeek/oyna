@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FC, type MouseEvent, type WheelEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FC, type MouseEvent, type WheelEvent, type KeyboardEvent } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { CursorUpdatePayload, StreamingQualityMode, StreamingMetrics } from "../types/ipc";
@@ -26,6 +26,43 @@ interface WebGpuResources {
   currentHeight: number;
 }
 
+const MAX_TEXTURE_DIMENSION = 16384;
+
+/**
+ * Resizes the remote framebuffer texture in place. This must run
+ * synchronously before any `writeTexture` for a frame whose header carries
+ * new dimensions, otherwise WebGPU rejects the writes and the viewport keeps
+ * stale/black tiles.
+ */
+function resizeGpuTexture(gpu: WebGpuResources, width: number, height: number): boolean {
+  const targetWidth = Math.max(1, Math.floor(width));
+  const targetHeight = Math.max(1, Math.floor(height));
+  const maxDimension = Math.min(MAX_TEXTURE_DIMENSION, gpu.device.limits.maxTextureDimension2D);
+  if (targetWidth > maxDimension || targetHeight > maxDimension) {
+    return false;
+  }
+  if (gpu.currentWidth === targetWidth && gpu.currentHeight === targetHeight) {
+    return true;
+  }
+  gpu.texture.destroy();
+  gpu.texture = gpu.device.createTexture({
+    size: [targetWidth, targetHeight],
+    format: "rgba8unorm",
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  gpu.bindGroup = gpu.device.createBindGroup({
+    layout: gpu.pipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: gpu.texture.createView() },
+      { binding: 1, resource: gpu.sampler },
+      { binding: 2, resource: { buffer: gpu.uniformBuffer } },
+    ],
+  });
+  gpu.currentWidth = targetWidth;
+  gpu.currentHeight = targetHeight;
+  return true;
+}
+
 export const MacViewport: FC<Props> = ({
   macId,
   width,
@@ -37,6 +74,7 @@ export const MacViewport: FC<Props> = ({
   const [fps, setFps] = useState<number>(0);
   const [cursorStyle, setCursorStyle] = useState<string>("default");
   const [isWebGpu, setIsWebGpu] = useState<boolean>(false);
+  const [rendererReady, setRendererReady] = useState<boolean>(false);
   const [filterMode, setFilterMode] = useState<number>(2); // 2 = Lanczos3 + CAS, 1 = Bicubic, 0 = Bilinear
   const [qualityMode, setQualityMode] = useState<StreamingQualityMode>("BalancedAdaptive");
   const [metrics, setMetrics] = useState<StreamingMetrics | null>(null);
@@ -46,17 +84,48 @@ export const MacViewport: FC<Props> = ({
   const [transferFileName, setTransferFileName] = useState<string | null>(null);
   const [edgeGlow, setEdgeGlow] = useState<"left" | "right" | null>(null);
   const [edgeGlowProgress, setEdgeGlowProgress] = useState<number>(0);
+  const [audioMuted, setAudioMuted] = useState<boolean>(false);
+  const [remoteDisplays, setRemoteDisplays] = useState<Array<{ id: number; name: string; width: number; height: number; is_primary: boolean }>>([]);
+  const [activeDisplayId, setActiveDisplayId] = useState<number | null>(null);
+  const [remoteCursor, setRemoteCursor] = useState<{ x: number; y: number } | null>(null);
+  const [isLocalMouseActive, setIsLocalMouseActive] = useState<boolean>(false);
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [recordDurationSec, setRecordDurationSec] = useState<number>(0);
 
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const nextAudioTimeRef = useRef<number>(0);
+  const localMouseTimerRef = useRef<number | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const recordIntervalRef = useRef<number | null>(null);
   const edgeDwellTimerRef = useRef<number | null>(null);
   const edgeDwellStartRef = useRef<number | null>(null);
   const edgeAnimRef = useRef<number | null>(null);
   const buttonMaskRef = useRef<number>(0);
   const frameCountRef = useRef<number>(0);
   const gpuResourcesRef = useRef<WebGpuResources | null>(null);
+  const renderPendingRef = useRef<boolean>(false);
+  const renderFrameRef = useRef<number | null>(null);
+  const pointerFrameRef = useRef<number | null>(null);
+  const pendingPointerRef = useRef<{ x: number; y: number; mask: number } | null>(null);
+  const cursorFrameRef = useRef<number | null>(null);
+  const pendingCursorRef = useRef<{ x: number; y: number } | null>(null);
   const filterModeRef = useRef<number>(filterMode);
   useEffect(() => {
     filterModeRef.current = filterMode;
   }, [filterMode]);
+
+  // Canvas bitmap size is driven imperatively. React must not re-apply the
+  // same width/height attribute after a frame handler resized it, because
+  // assigning `canvas.width` clears the bitmap.
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const targetWidth = Math.max(1, width);
+    const targetHeight = Math.max(1, height);
+    if (canvas.width !== targetWidth) canvas.width = targetWidth;
+    if (canvas.height !== targetHeight) canvas.height = targetHeight;
+  }, [width, height]);
 
   // Auto-focus canvas when connected or active device changes
   useEffect(() => {
@@ -81,17 +150,135 @@ export const MacViewport: FC<Props> = ({
   useEffect(() => {
     if (!connected) return;
     const intervalId = setInterval(() => {
-      invoke<StreamingMetrics>("get_streaming_metrics")
+      invoke<StreamingMetrics>("get_streaming_metrics", { macId })
         .then((m) => setMetrics(m))
         .catch(() => {});
     }, 2000);
     return () => clearInterval(intervalId);
-  }, [connected]);
+  }, [connected, macId]);
+
+  // Clean up AudioContext on unmount
+  useEffect(() => {
+    return () => {
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+    };
+  }, []);
+
+  // WebAudio API real-time audio playback listener
+  useEffect(() => {
+    if (!connected) return;
+    interface AudioPayload {
+      mac_id: string;
+      sample_rate: number;
+      channels: number;
+      pcm_i16_le: number[];
+    }
+    const unlistenAudio = listen<AudioPayload>("peer-audio-frame", (event) => {
+      if (event.payload.mac_id !== macId || audioMuted) return;
+      try {
+        if (!audioCtxRef.current) {
+          const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          audioCtxRef.current = new AudioContextClass();
+        }
+        const ctx = audioCtxRef.current;
+        if (ctx.state === "suspended") {
+          void ctx.resume();
+        }
+        const rawBytes = new Uint8Array(event.payload.pcm_i16_le);
+        const sampleCount = Math.floor(rawBytes.length / 2);
+        if (sampleCount === 0) return;
+        const int16 = new Int16Array(rawBytes.buffer, rawBytes.byteOffset, sampleCount);
+        const channels = event.payload.channels || 1;
+        const sampleRate = event.payload.sample_rate || 44100;
+        const frames = Math.floor(sampleCount / channels);
+        if (frames === 0) return;
+        const audioBuffer = ctx.createBuffer(channels, frames, sampleRate);
+        const channelData = audioBuffer.getChannelData(0);
+        for (let i = 0; i < frames; i++) {
+          const sample = int16[i * channels] ?? 0;
+          channelData[i] = sample / 32768.0;
+        }
+        const source = ctx.createBufferSource();
+        source.buffer = audioBuffer;
+        source.connect(ctx.destination);
+        const now = ctx.currentTime;
+        if (nextAudioTimeRef.current < now || nextAudioTimeRef.current > now + 0.35) {
+          nextAudioTimeRef.current = now + 0.015;
+        }
+        const startTime = nextAudioTimeRef.current;
+        source.start(startTime);
+        nextAudioTimeRef.current = startTime + audioBuffer.duration;
+      } catch (err: unknown) {
+        console.warn("Audio playback error:", err);
+      }
+    });
+
+    return () => {
+      unlistenAudio.then((u) => u()).catch(() => {});
+      nextAudioTimeRef.current = 0;
+    };
+  }, [connected, macId, audioMuted]);
+
+  // Listen for remote multi-display list updates
+  useEffect(() => {
+    if (!connected) return;
+    interface DisplayUpdatePayload {
+      mac_id: string;
+      active_display_id?: number;
+      displays: Array<{ id: number; name: string; width: number; height: number; is_primary: boolean }>;
+    }
+    const unlistenDisplays = listen<DisplayUpdatePayload>("peer-displays-updated", (event) => {
+      if (event.payload.mac_id !== macId) return;
+      setRemoteDisplays(event.payload.displays);
+      if (event.payload.active_display_id !== undefined) {
+        setActiveDisplayId(event.payload.active_display_id);
+      }
+    });
+
+    return () => {
+      unlistenDisplays.then((u) => u()).catch(() => {});
+    };
+  }, [connected, macId]);
+
+  // Listen for remote cursor position updates (CursorPos -232). Coalesce to
+  // one React update per animation frame to avoid re-render storms.
+  useEffect(() => {
+    if (!connected) return;
+    interface CursorMovedPayload {
+      peerId: string;
+      x: number;
+      y: number;
+    }
+    const unlistenCursorMoved = listen<CursorMovedPayload>("peer-cursor-moved", (event) => {
+      if (event.payload.peerId !== macId) return;
+      pendingCursorRef.current = { x: event.payload.x, y: event.payload.y };
+      if (cursorFrameRef.current !== null) return;
+      cursorFrameRef.current = window.requestAnimationFrame(() => {
+        cursorFrameRef.current = null;
+        const pending = pendingCursorRef.current;
+        pendingCursorRef.current = null;
+        if (pending) {
+          setRemoteCursor(pending);
+        }
+      });
+    });
+
+    return () => {
+      unlistenCursorMoved.then((u) => u()).catch(() => {});
+      if (cursorFrameRef.current !== null) {
+        window.cancelAnimationFrame(cursorFrameRef.current);
+        cursorFrameRef.current = null;
+      }
+    };
+  }, [connected, macId]);
 
   const handleQualityModeChange = async (mode: StreamingQualityMode) => {
     setQualityMode(mode);
     try {
-      await invoke("set_streaming_quality_mode", { mode });
+      await invoke("set_streaming_quality_mode", { macId, mode });
     } catch (err: unknown) {
       console.warn("Failed to update streaming quality mode:", err);
     }
@@ -138,28 +325,61 @@ export const MacViewport: FC<Props> = ({
     [cancelEdgeDwell, edgeGlow, onEdgePortalTrigger]
   );
 
-  const handleDropFiles = (files: FileList) => {
-    if (files.length === 0) return;
-    const file = files[0];
-    if (!file) return;
-    setTransferFileName(file.name);
-    setTransferProgress(0);
+  useEffect(() => {
+    interface TransferProgressPayload {
+      mac_id: string;
+      file_name: string;
+      pct: number;
+      completed: boolean;
+    }
 
-    let current = 0;
-    const interval = setInterval(() => {
-      current += 20;
-      if (current >= 100) {
-        clearInterval(interval);
-        setTransferProgress(100);
-        setTimeout(() => {
-          setTransferProgress(null);
-          setTransferFileName(null);
-          setIsDragging(false);
-        }, 800);
-      } else {
-        setTransferProgress(current);
+    const unlisten = listen<TransferProgressPayload>("file-transfer-progress", (event) => {
+      if (event.payload.mac_id === macId) {
+        setTransferProgress(event.payload.pct);
+        if (event.payload.completed) {
+          setTimeout(() => {
+            setTransferProgress(null);
+            setTransferFileName(null);
+            setIsDragging(false);
+          }, 800);
+        }
       }
-    }, 120);
+    });
+
+    return () => {
+      unlisten.then((fn) => fn()).catch(() => {});
+    };
+  }, [macId]);
+
+  const handleDropFiles = async (files: FileList) => {
+    if (files.length === 0) return;
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        if (!file) continue;
+        setTransferFileName(file.name);
+        setTransferProgress(0);
+
+        const buffer = await file.arrayBuffer();
+        const bytes = Array.from(new Uint8Array(buffer));
+        await invoke("transfer_file_to_peer", {
+          macId,
+          fileName: file.name,
+          data: bytes,
+        });
+      }
+      setTransferProgress(100);
+      setTimeout(() => {
+        setTransferProgress(null);
+        setTransferFileName(null);
+        setIsDragging(false);
+      }, 1000);
+    } catch (err) {
+      console.error("Failed to transfer file to peer:", err);
+      setTransferProgress(null);
+      setTransferFileName(null);
+      setIsDragging(false);
+    }
   };
 
   // Clean up dwell timer on unmount
@@ -169,24 +389,41 @@ export const MacViewport: FC<Props> = ({
     };
   }, [cancelEdgeDwell]);
 
-  // WebGPU Initialization with fallback to Canvas2D
+  // WebGPU Initialization with fallback to Canvas2D. This effect intentionally
+  // runs once: re-creating the device on every resolution change used to drop
+  // frames (and leave black tiles) while the new adapter was being requested.
+  // Resolution changes are handled synchronously by `resizeGpuTexture`.
   useEffect(() => {
     let cancelled = false;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
+    const initialWidth = Math.max(1, Math.min(MAX_TEXTURE_DIMENSION, canvas.width || 1));
+    const initialHeight = Math.max(1, Math.min(MAX_TEXTURE_DIMENSION, canvas.height || 1));
+
     const setupGpu = async () => {
       if (!navigator.gpu) {
         setIsWebGpu(false);
+        setRendererReady(true);
         return;
       }
       try {
         const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
-        if (!adapter || cancelled) return;
+        if (cancelled) return;
+        if (!adapter) {
+          setIsWebGpu(false);
+          setRendererReady(true);
+          return;
+        }
         const device = await adapter.requestDevice();
         if (cancelled) return;
         const context = canvas.getContext("webgpu");
-        if (!context || cancelled) return;
+        if (cancelled) return;
+        if (!context) {
+          setIsWebGpu(false);
+          setRendererReady(true);
+          return;
+        }
 
         const format = navigator.gpu.getPreferredCanvasFormat();
         context.configure({
@@ -226,7 +463,7 @@ export const MacViewport: FC<Props> = ({
         });
 
         const texture = device.createTexture({
-          size: [width, height],
+          size: [initialWidth, initialHeight],
           format: "rgba8unorm",
           usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
         });
@@ -249,20 +486,27 @@ export const MacViewport: FC<Props> = ({
             sampler,
             texture,
             bindGroup,
-            currentWidth: width,
-            currentHeight: height,
+            currentWidth: initialWidth,
+            currentHeight: initialHeight,
           };
           setIsWebGpu(true);
+          setRendererReady(true);
         }
       } catch (err) {
-        console.warn("WebGPU setup skipped or failed, using Canvas2D:", err);
-        setIsWebGpu(false);
+        if (!cancelled) {
+          console.warn("WebGPU setup skipped or failed, using Canvas2D:", err);
+          setIsWebGpu(false);
+          setRendererReady(true);
+        }
       }
     };
 
     setupGpu().catch((err: unknown) => {
-      console.warn("Failed to setup GPU:", err);
-      setIsWebGpu(false);
+      if (!cancelled) {
+        console.warn("Failed to setup GPU:", err);
+        setIsWebGpu(false);
+        setRendererReady(true);
+      }
     });
 
     return () => {
@@ -273,28 +517,14 @@ export const MacViewport: FC<Props> = ({
         gpuResourcesRef.current = null;
       }
     };
-  }, [width, height]);
+  }, []);
 
-  // Recreate texture when resolution changes
+  // Recreate texture when the peer resolution changes. Frame headers can
+  // arrive before React props update, so `handleBinaryFrame` also calls this.
   useEffect(() => {
     const gpu = gpuResourcesRef.current;
-    if (gpu && (gpu.currentWidth !== width || gpu.currentHeight !== height)) {
-      gpu.texture.destroy();
-      gpu.texture = gpu.device.createTexture({
-        size: [width, height],
-        format: "rgba8unorm",
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-      });
-      gpu.bindGroup = gpu.device.createBindGroup({
-        layout: gpu.pipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: gpu.texture.createView() },
-          { binding: 1, resource: gpu.sampler },
-          { binding: 2, resource: { buffer: gpu.uniformBuffer } },
-        ],
-      });
-      gpu.currentWidth = width;
-      gpu.currentHeight = height;
+    if (gpu) {
+      resizeGpuTexture(gpu, width, height);
     }
   }, [width, height]);
 
@@ -344,16 +574,43 @@ export const MacViewport: FC<Props> = ({
     gpu.device.queue.submit([commandEncoder.finish()]);
   }, []);
 
-  // Zero-copy binary frame handling
+  // Coalesce render passes: at most one WebGPU submit per animation frame no
+  // matter how many dirty-rect batches arrived since the last one.
+  const scheduleRender = useCallback(() => {
+    if (renderPendingRef.current) return;
+    renderPendingRef.current = true;
+    renderFrameRef.current = window.requestAnimationFrame(() => {
+      renderFrameRef.current = null;
+      renderPendingRef.current = false;
+      const gpu = gpuResourcesRef.current;
+      if (gpu) {
+        renderWebGpu(gpu, filterModeRef.current);
+      }
+    });
+  }, [renderWebGpu]);
+
+  // Zero-copy binary frame handling. Frame dimensions come from the batch
+  // header, not React props: a resize can reach the UI before `peer-resized`
+  // is re-rendered, and writing into a stale texture silently drops rects.
   const handleBinaryFrame = useCallback((buffer: ArrayBuffer) => {
-    frameCountRef.current += 1;
     const view = new DataView(buffer);
     if (view.byteLength < 8) return;
+    const frameWidth = view.getUint16(0, true);
+    const frameHeight = view.getUint16(2, true);
     const rectCount = view.getUint16(4, true);
+    if (frameWidth === 0 || frameHeight === 0) return;
+    frameCountRef.current += 1;
     let offset = 8;
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
 
     const gpu = gpuResourcesRef.current;
     if (gpu) {
+      if (!resizeGpuTexture(gpu, frameWidth, frameHeight)) return;
+      if (canvas.width !== gpu.currentWidth) canvas.width = gpu.currentWidth;
+      if (canvas.height !== gpu.currentHeight) canvas.height = gpu.currentHeight;
+
       for (let i = 0; i < rectCount; i++) {
         if (offset + 8 > view.byteLength) break;
         const rx = view.getUint16(offset, true);
@@ -366,39 +623,53 @@ export const MacViewport: FC<Props> = ({
         const rgba = new Uint8Array(buffer, offset, byteLen);
         offset += byteLen;
 
+        const visibleWidth = Math.min(rw, Math.max(0, frameWidth - rx));
+        const visibleHeight = Math.min(rh, Math.max(0, frameHeight - ry));
+        if (visibleWidth === 0 || visibleHeight === 0) continue;
+
         gpu.device.queue.writeTexture(
           { texture: gpu.texture, origin: { x: rx, y: ry, z: 0 } },
           rgba,
           { bytesPerRow: rw * 4, rowsPerImage: rh },
-          { width: rw, height: rh, depthOrArrayLayers: 1 }
+          { width: visibleWidth, height: visibleHeight, depthOrArrayLayers: 1 }
         );
       }
-      requestAnimationFrame(() => renderWebGpu(gpu, filterModeRef.current));
-    } else {
-      // Canvas2D Fallback
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      for (let i = 0; i < rectCount; i++) {
-        if (offset + 8 > view.byteLength) break;
-        const rx = view.getUint16(offset, true);
-        const ry = view.getUint16(offset + 2, true);
-        const rw = view.getUint16(offset + 4, true);
-        const rh = view.getUint16(offset + 6, true);
-        offset += 8;
-        const byteLen = rw * rh * 4;
-        if (offset + byteLen > view.byteLength) break;
-        const bytes = new Uint8ClampedArray(buffer, offset, byteLen);
-        offset += byteLen;
-        const imgData = new ImageData(bytes, rw, rh);
-        ctx.putImageData(imgData, rx, ry);
-      }
+      scheduleRender();
+      return;
     }
-  }, [renderWebGpu]);
 
-  // Subscribe to Tauri binary Channel
+    if (!rendererReady) return;
+
+    // Canvas2D Fallback
+    if (canvas.width !== frameWidth) canvas.width = frameWidth;
+    if (canvas.height !== frameHeight) canvas.height = frameHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    for (let i = 0; i < rectCount; i++) {
+      if (offset + 8 > view.byteLength) break;
+      const rx = view.getUint16(offset, true);
+      const ry = view.getUint16(offset + 2, true);
+      const rw = view.getUint16(offset + 4, true);
+      const rh = view.getUint16(offset + 6, true);
+      offset += 8;
+      const byteLen = rw * rh * 4;
+      if (offset + byteLen > view.byteLength) break;
+      const bytes = new Uint8ClampedArray(buffer, offset, byteLen);
+      offset += byteLen;
+      if (rx >= frameWidth || ry >= frameHeight || rw === 0 || rh === 0) continue;
+      const imgData = new ImageData(bytes, rw, rh);
+      ctx.putImageData(imgData, rx, ry);
+    }
+  }, [rendererReady, scheduleRender]);
+
+  // Subscribe to the Tauri binary Channel only once a renderer is ready and
+  // the session is actually connected. `connected` must be in the deps: the
+  // viewport mounts (and becomes renderer-ready) before the first connection,
+  // and without it the channel would never attach on the first connect.
+  // Attaching later is safe: the session replies with a full refresh on
+  // attach, so the first frame can never be lost to a GPU setup race.
   useEffect(() => {
+    if (!connected || !rendererReady) return;
     const frameChannel = new Channel<ArrayBuffer>();
     frameChannel.onmessage = (buffer: ArrayBuffer) => {
       handleBinaryFrame(buffer);
@@ -407,7 +678,7 @@ export const MacViewport: FC<Props> = ({
     invoke("stream_frames", { macId, onFrame: frameChannel }).catch((err: unknown) => {
       console.warn("Failed to subscribe to binary frame channel:", err);
     });
-  }, [macId, handleBinaryFrame]);
+  }, [connected, macId, handleBinaryFrame, rendererReady]);
 
   // Hardware cursor synchronization
   useEffect(() => {
@@ -448,14 +719,66 @@ export const MacViewport: FC<Props> = ({
   const toRemoteCoords = (e: MouseEvent<HTMLCanvasElement>): [number, number] => {
     const canvas = canvasRef.current;
     if (!canvas) return [0, 0];
+    // Prefer the live canvas size: frame headers resize it synchronously and
+    // React props can lag a few milliseconds behind a peer resolution change.
+    const remoteWidth = canvas.width > 1 ? canvas.width : width;
+    const remoteHeight = canvas.height > 1 ? canvas.height : height;
+    if (remoteWidth <= 0 || remoteHeight <= 0) return [0, 0];
     const rect = canvas.getBoundingClientRect();
-    const rx = Math.max(0, Math.min(width - 1, Math.round(((e.clientX - rect.left) / rect.width) * width)));
-    const ry = Math.max(0, Math.min(height - 1, Math.round(((e.clientY - rect.top) / rect.height) * height)));
+    const rx = Math.max(0, Math.min(remoteWidth - 1, Math.round(((e.clientX - rect.left) / rect.width) * remoteWidth)));
+    const ry = Math.max(0, Math.min(remoteHeight - 1, Math.round(((e.clientY - rect.top) / rect.height) * remoteHeight)));
     return [rx, ry];
   };
 
+  const flushPendingPointer = useCallback(() => {
+    const pending = pendingPointerRef.current;
+    pendingPointerRef.current = null;
+    if (!pending) return;
+    invoke("send_pointer_event", {
+      macId,
+      buttonMask: pending.mask,
+      x: pending.x,
+      y: pending.y,
+    }).catch((err: unknown) => {
+      console.warn("Failed to send coalesced pointer event:", err);
+    });
+  }, [macId]);
+
+  const queuePointerMove = useCallback((x: number, y: number) => {
+    pendingPointerRef.current = { x, y, mask: buttonMaskRef.current };
+    if (pointerFrameRef.current !== null) return;
+    pointerFrameRef.current = window.requestAnimationFrame(() => {
+      pointerFrameRef.current = null;
+      flushPendingPointer();
+    });
+  }, [flushPendingPointer]);
+
+  const sendPointerNow = useCallback((x: number, y: number) => {
+    if (pointerFrameRef.current !== null) {
+      window.cancelAnimationFrame(pointerFrameRef.current);
+      pointerFrameRef.current = null;
+    }
+    pendingPointerRef.current = null;
+    invoke("send_pointer_event", {
+      macId,
+      buttonMask: buttonMaskRef.current,
+      x,
+      y,
+    }).catch((err: unknown) => {
+      console.warn("Failed to send pointer event:", err);
+    });
+  }, [macId]);
+
   const handleMouseMove = (e: MouseEvent<HTMLCanvasElement>) => {
     if (!connected) return;
+    setIsLocalMouseActive(true);
+    if (localMouseTimerRef.current) {
+      window.clearTimeout(localMouseTimerRef.current);
+    }
+    localMouseTimerRef.current = window.setTimeout(() => {
+      setIsLocalMouseActive(false);
+    }, 1500);
+
     const [x, y] = toRemoteCoords(e);
     if (onEdgePortalTrigger) {
       const inSafeZone = y > 32 && y < height - 64;
@@ -467,14 +790,7 @@ export const MacViewport: FC<Props> = ({
         cancelEdgeDwell();
       }
     }
-    invoke("send_pointer_event", {
-      macId,
-      buttonMask: buttonMaskRef.current,
-      x,
-      y,
-    }).catch((err: unknown) => {
-      console.warn("Failed to send pointer move event:", err);
-    });
+    queuePointerMove(x, y);
   };
 
   const handleMouseDown = (e: MouseEvent<HTMLCanvasElement>) => {
@@ -484,14 +800,7 @@ export const MacViewport: FC<Props> = ({
     if (e.button === 0) buttonMaskRef.current |= 1;
     if (e.button === 1) buttonMaskRef.current |= 2;
     if (e.button === 2) buttonMaskRef.current |= 4;
-    invoke("send_pointer_event", {
-      macId,
-      buttonMask: buttonMaskRef.current,
-      x,
-      y,
-    }).catch((err: unknown) => {
-      console.warn("Failed to send pointer down event:", err);
-    });
+    sendPointerNow(x, y);
   };
 
   const handleMouseUp = (e: MouseEvent<HTMLCanvasElement>) => {
@@ -500,14 +809,7 @@ export const MacViewport: FC<Props> = ({
     if (e.button === 0) buttonMaskRef.current &= ~1;
     if (e.button === 1) buttonMaskRef.current &= ~2;
     if (e.button === 2) buttonMaskRef.current &= ~4;
-    invoke("send_pointer_event", {
-      macId,
-      buttonMask: buttonMaskRef.current,
-      x,
-      y,
-    }).catch((err: unknown) => {
-      console.warn("Failed to send pointer up event:", err);
-    });
+    sendPointerNow(x, y);
   };
 
   const handleWheel = (e: WheelEvent<HTMLCanvasElement>) => {
@@ -559,6 +861,137 @@ export const MacViewport: FC<Props> = ({
     });
   };
 
+  const handleTakeSnapshot = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    try {
+      if (gpuResourcesRef.current) {
+        renderWebGpu(gpuResourcesRef.current, filterModeRef.current);
+      }
+      const dataUrl = canvas.toDataURL("image/png");
+      const a = document.createElement("a");
+      a.href = dataUrl;
+      const ts = new Date().toISOString().replace(/[:.]/g, "-");
+      a.download = `orchardpane-snapshot-${macId}-${ts}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch (err: unknown) {
+      console.warn("Failed to capture snapshot:", err);
+    }
+  }, [macId, renderWebGpu]);
+
+  useEffect(() => {
+    const onSnapshotEvent = (e: Event) => {
+      const custom = e as CustomEvent<{ macId?: string }>;
+      if (!custom.detail?.macId || custom.detail.macId === macId) {
+        handleTakeSnapshot();
+      }
+    };
+    window.addEventListener("orchard-snapshot", onSnapshotEvent);
+    return () => window.removeEventListener("orchard-snapshot", onSnapshotEvent);
+  }, [handleTakeSnapshot, macId]);
+
+  const startRecording = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    try {
+      if (gpuResourcesRef.current) {
+        renderWebGpu(gpuResourcesRef.current, filterModeRef.current);
+      }
+      const stream = canvas.captureStream(60);
+      let mimeType = "video/webm;codecs=vp9";
+      if (!MediaRecorder.isTypeSupported(mimeType)) {
+        mimeType = "video/webm";
+      }
+      const recorder = new MediaRecorder(stream, { mimeType });
+      recordedChunksRef.current = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) {
+          recordedChunksRef.current.push(e.data);
+        }
+      };
+      recorder.onstop = () => {
+        if (recordedChunksRef.current.length > 0) {
+          const blob = new Blob(recordedChunksRef.current, { type: mimeType });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          const ts = new Date().toISOString().replace(/[:.]/g, "-");
+          a.download = `orchardpane-recording-${macId}-${ts}.webm`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        }
+        recordedChunksRef.current = [];
+      };
+
+      recorder.start(1000);
+      mediaRecorderRef.current = recorder;
+      setIsRecording(true);
+      setRecordDurationSec(0);
+      recordIntervalRef.current = window.setInterval(() => {
+        setRecordDurationSec((s) => s + 1);
+      }, 1000);
+    } catch (err: unknown) {
+      console.warn("Failed to start session recording:", err);
+    }
+  }, [macId, renderWebGpu]);
+
+  const stopRecording = useCallback(() => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+      mediaRecorderRef.current = null;
+    }
+    if (recordIntervalRef.current) {
+      clearInterval(recordIntervalRef.current);
+      recordIntervalRef.current = null;
+    }
+    setIsRecording(false);
+  }, []);
+
+  const toggleRecording = useCallback(() => {
+    if (isRecording) {
+      stopRecording();
+    } else {
+      startRecording();
+    }
+  }, [isRecording, startRecording, stopRecording]);
+
+  useEffect(() => {
+    return () => {
+      if (recordIntervalRef.current) clearInterval(recordIntervalRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        mediaRecorderRef.current.stop();
+      }
+      if (localMouseTimerRef.current) {
+        window.clearTimeout(localMouseTimerRef.current);
+      }
+      if (renderFrameRef.current !== null) {
+        window.cancelAnimationFrame(renderFrameRef.current);
+        renderFrameRef.current = null;
+      }
+      if (pointerFrameRef.current !== null) {
+        window.cancelAnimationFrame(pointerFrameRef.current);
+        pointerFrameRef.current = null;
+      }
+    };
+  }, []);
+
+  const formatRecordTime = (secs: number) => {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+  };
+
+  const handleSwitchDisplay = (displayId: number) => {
+    setActiveDisplayId(displayId);
+    invoke("switch_remote_display", { macId, displayId }).catch((err: unknown) => {
+      console.warn("Failed to switch remote display:", err);
+    });
+  };
+
   const handleFocus = () => {
     if (!connected) return;
     invoke("set_viewport_capture_active", { active: true }).catch((err: unknown) => {
@@ -595,6 +1028,7 @@ export const MacViewport: FC<Props> = ({
       }}
       onMouseLeave={() => {
         cancelEdgeDwell();
+        setIsLocalMouseActive(false);
       }}
       style={{
         flex: 1,
@@ -605,31 +1039,82 @@ export const MacViewport: FC<Props> = ({
         overflow: "hidden",
       }}
     >
-      <canvas
-        ref={canvasRef}
-        tabIndex={0}
-        width={width}
-        height={height}
-        onContextMenu={(e) => e.preventDefault()}
-        onMouseMove={handleMouseMove}
-        onMouseDown={handleMouseDown}
-        onMouseUp={handleMouseUp}
-        onWheel={handleWheel}
-        onKeyDown={handleKeyDown}
-        onKeyUp={handleKeyUp}
-        onFocus={handleFocus}
-        onBlur={handleBlur}
+      <div
         style={{
+          position: "relative",
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
           maxWidth: "100%",
           maxHeight: "100%",
-          objectFit: "contain",
-          outline: "none",
-          boxShadow: "0 20px 50px rgba(0,0,0,0.65)",
-          borderRadius: 6,
-          background: "#0f1420",
-          cursor: cursorStyle,
         }}
-      />
+      >
+        <canvas
+          ref={canvasRef}
+          tabIndex={0}
+          onContextMenu={(e) => e.preventDefault()}
+          onMouseMove={handleMouseMove}
+          onMouseDown={handleMouseDown}
+          onMouseUp={handleMouseUp}
+          onWheel={handleWheel}
+          onKeyDown={handleKeyDown}
+          onKeyUp={handleKeyUp}
+          onFocus={handleFocus}
+          onBlur={handleBlur}
+          style={{
+            maxWidth: "100%",
+            maxHeight: "100%",
+            objectFit: "contain",
+            outline: "none",
+            boxShadow: "0 20px 50px rgba(0,0,0,0.65)",
+            borderRadius: 6,
+            background: "#0f1420",
+            cursor: cursorStyle,
+          }}
+        />
+
+        {/* Remote Presenter Cursor Overlay (Zero dirty tiles, no double cursors) */}
+        {remoteCursor && !isLocalMouseActive && (
+          <div
+            style={{
+              position: "absolute",
+              left: `${(remoteCursor.x / width) * 100}%`,
+              top: `${(remoteCursor.y / height) * 100}%`,
+              pointerEvents: "none",
+              transform: "translate(-2px, -2px)",
+              zIndex: 40,
+              transition: "left 0.04s linear, top 0.04s linear",
+            }}
+          >
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M3 3l7 18 3-7 7-3L3 3z"
+                fill="#3b82f6"
+                stroke="#ffffff"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span
+              style={{
+                marginLeft: 14,
+                marginTop: -6,
+                display: "inline-block",
+                fontSize: 10,
+                background: "rgba(59, 130, 246, 0.9)",
+                color: "#ffffff",
+                padding: "1px 5px",
+                borderRadius: 3,
+                fontWeight: 600,
+                whiteSpace: "nowrap",
+                boxShadow: "0 2px 4px rgba(0,0,0,0.4)",
+              }}
+            >
+              Remote Presenter
+            </span>
+          </div>
+        )}
+      </div>
 
       {/* Edge Portal Animated Dwell Glow Indicator */}
       {edgeGlow && (
@@ -688,6 +1173,95 @@ export const MacViewport: FC<Props> = ({
           title="Toggle Telemetry Overlay (Ctrl+Shift+I)"
         >
           📊 Stats
+        </button>
+
+        {/* Multi-Monitor Selector */}
+        {remoteDisplays.length > 1 && (
+          <select
+            value={activeDisplayId ?? remoteDisplays[0]?.id}
+            onChange={(e) => handleSwitchDisplay(Number(e.target.value))}
+            onMouseDown={(e) => e.stopPropagation()}
+            style={{
+              background: "rgba(15,20,32,0.85)",
+              border: "1px solid #3b82f6",
+              padding: "4px 8px",
+              borderRadius: 6,
+              fontSize: 11,
+              color: "#93c5fd",
+              cursor: "pointer",
+              outline: "none",
+            }}
+            title="Switch Remote Monitor"
+          >
+            {remoteDisplays.map((d) => (
+              <option key={d.id} value={d.id}>
+                🖥 {d.name || `Display ${d.id}`} ({d.width}×{d.height}){d.is_primary ? " ★" : ""}
+              </option>
+            ))}
+          </select>
+        )}
+
+        <button
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={handleTakeSnapshot}
+          style={{
+            background: "rgba(15,20,32,0.85)",
+            border: "1px solid #263047",
+            padding: "4px 8px",
+            borderRadius: 6,
+            fontSize: 11,
+            color: "#93c5fd",
+            cursor: "pointer",
+          }}
+          title="Capture Lossless PNG Snapshot"
+        >
+          📷 Snapshot
+        </button>
+
+        <button
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={toggleRecording}
+          style={{
+            background: isRecording ? "rgba(239, 68, 68, 0.25)" : "rgba(15,20,32,0.85)",
+            border: isRecording ? "1px solid #ef4444" : "1px solid #263047",
+            padding: "4px 8px",
+            borderRadius: 6,
+            fontSize: 11,
+            color: isRecording ? "#fca5a5" : "#94a3b8",
+            cursor: "pointer",
+            display: "flex",
+            alignItems: "center",
+            gap: 5,
+          }}
+          title={isRecording ? "Stop Recording Session" : "Start 60 FPS WebM Session Recording"}
+        >
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: isRecording ? 2 : 4,
+              background: isRecording ? "#ef4444" : "#9ca3af",
+              display: "inline-block",
+            }}
+          />
+          {isRecording ? `REC ${formatRecordTime(recordDurationSec)}` : "Record"}
+        </button>
+
+        <button
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setAudioMuted((prev) => !prev)}
+          style={{
+            background: audioMuted ? "rgba(239, 68, 68, 0.2)" : "rgba(34, 197, 94, 0.2)",
+            border: audioMuted ? "1px solid #ef4444" : "1px solid #22c55e",
+            padding: "4px 8px",
+            borderRadius: 6,
+            fontSize: 11,
+            color: audioMuted ? "#fca5a5" : "#86efac",
+            cursor: "pointer",
+          }}
+          title={audioMuted ? "Unmute Peer Audio" : "Mute Peer Audio"}
+        >
+          {audioMuted ? "🔇 Muted" : "🔊 Audio"}
         </button>
 
         <select

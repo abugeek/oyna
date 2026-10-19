@@ -10,6 +10,7 @@ interface Props {
   onSelectLayout: (layout: "1x1" | "1x2" | "2x2") => void;
   onTriggerGesture: (gesture: string) => void;
   onExitFullscreen: () => void;
+  onTakeSnapshot?: () => void;
 }
 
 export const FloatingHud: FC<Props> = ({
@@ -21,6 +22,7 @@ export const FloatingHud: FC<Props> = ({
   onSelectLayout,
   onTriggerGesture,
   onExitFullscreen,
+  onTakeSnapshot,
 }) => {
   const [hovered, setHovered] = useState(false);
   const [showPill, setShowPill] = useState(true);
@@ -170,22 +172,56 @@ export const FloatingHud: FC<Props> = ({
         ) : (
           <>
             <button
-              onClick={() => onTriggerGesture("MissionControl")}
+              onClick={() => onTriggerGesture("WinTaskView")}
               style={actionBtnStyle}
-              title="Task View"
+              title="Task View (Win+Tab)"
             >
               Task View
             </button>
             <button
-              onClick={() => onTriggerGesture("ShowDesktop")}
+              onClick={() => onTriggerGesture("WinShowDesktop")}
               style={actionBtnStyle}
-              title="Show Desktop"
+              title="Show Desktop (Win+D)"
             >
               Desktop
+            </button>
+            <button
+              onClick={() => onTriggerGesture("WinLock")}
+              style={actionBtnStyle}
+              title="Lock Screen (Win+L)"
+            >
+              Lock
+            </button>
+            <button
+              onClick={() => onTriggerGesture("CtrlAltDel")}
+              style={actionBtnStyle}
+              title="Security Screen (Ctrl+Alt+Del)"
+            >
+              Ctrl+Alt+Del
             </button>
           </>
         )}
       </div>
+
+      {/* Lossless Snapshot button */}
+      {onTakeSnapshot && (
+        <button
+          onClick={onTakeSnapshot}
+          style={{
+            background: "rgba(59, 130, 246, 0.2)",
+            border: "1px solid rgba(59, 130, 246, 0.4)",
+            borderRadius: 14,
+            padding: "3px 10px",
+            color: "#93c5fd",
+            fontSize: 11,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+          title="Take Lossless PNG Snapshot"
+        >
+          📷 Snapshot
+        </button>
+      )}
 
       {/* Exit fullscreen button */}
       <button

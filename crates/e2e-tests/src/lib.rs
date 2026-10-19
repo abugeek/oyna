@@ -36,7 +36,7 @@ mod tests {
     use orchardpane_rfb_protocol::decoder::{DecodedUpdate, FrameDecoder};
     use orchardpane_rfb_protocol::{
         connect_split, start_rfb_server, Credentials, GuestEvent, HostAuthMode, HostConfig,
-        RfbError, ServerFrame, ServerRect,
+        OrchardWireControl, RfbError, ServerFrame, ServerRect, WireDisplayInfo,
     };
     use orchardpane_screen_capture::differ::{compute_dirty_rects_64x64, Rect};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -59,6 +59,7 @@ mod tests {
             name: "E2E-Host-Loopback".to_string(),
             width: 1280,
             height: 720,
+            default_view_only: false,
         };
 
         let handle = start_rfb_server(config, frame_tx, guest_event_tx).await?;
@@ -103,6 +104,7 @@ mod tests {
             name: "OrchardPane-E2E-Studio".to_string(),
             width: 1920,
             height: 1080,
+            default_view_only: false,
         };
 
         let handle = start_rfb_server(config, frame_tx.clone(), guest_event_tx).await?;
@@ -212,6 +214,7 @@ mod tests {
                 width: diff_rects[0].width,
                 height: diff_rects[0].height,
             }],
+            cursor_pos: None,
         };
 
         frame_tx.send(broadcast_frame)?;
@@ -228,7 +231,7 @@ mod tests {
         let rw = client_stream.read_u16().await?;
         let rh = client_stream.read_u16().await?;
         let encoding = client_stream.read_i32().await?;
-        assert_eq!((rx, ry, rw, rh), (0, 0, 64, 64));
+        assert_eq!((rx, ry, rw, rh), (0, 0, 1920, 1080));
 
         let mut decoder = FrameDecoder::new(1920, 1080);
         let decoded_opt = decoder
@@ -238,7 +241,7 @@ mod tests {
 
         match decoded_opt.unwrap() {
             DecodedUpdate::Rect(dr) => {
-                assert_eq!((dr.x, dr.y, dr.width, dr.height), (0, 0, 64, 64));
+                assert_eq!((dr.x, dr.y, dr.width, dr.height), (0, 0, 1920, 1080));
                 assert_eq!(dr.rgba[0..4], [50, 100, 200, 255]);
             }
             other => panic!("Expected DecodedUpdate::Rect, got: {other:?}"),
@@ -454,6 +457,461 @@ mod tests {
         assert!(perm.allow_keyboard);
         assert!(perm.allow_clipboard);
 
+        Ok(())
+    }
+
+    /// E2E TEST 8: OrchardStream SIMD XOR-Zstd Wire Negotiation, Live Ping/Pong Latency, and Quality Mode Switching.
+    #[tokio::test]
+    async fn test_e2e_orchard_stream_wire_negotiation_and_ping_pong() -> Result<(), Box<dyn std::error::Error>> {
+        let (frame_tx, _) = broadcast::channel(16);
+        let (guest_event_tx, mut guest_event_rx) = mpsc::channel(16);
+
+        let config = HostConfig {
+            bind_addr: "127.0.0.1".to_string(),
+            port: 0,
+            auth_mode: HostAuthMode::None,
+            name: "OrchardPane-Stream-Test".to_string(),
+            width: 128,
+            height: 128,
+            default_view_only: false,
+        };
+
+        let handle = start_rfb_server(config, frame_tx.clone(), guest_event_tx).await?;
+        let port = handle.bound_port;
+
+        let mut client_stream = TcpStream::connect(("127.0.0.1", port)).await?;
+
+        // 1. Handshake banner
+        let mut banner = [0u8; 12];
+        client_stream.read_exact(&mut banner).await?;
+        client_stream.write_all(b"RFB 003.008\n").await?;
+        client_stream.flush().await?;
+
+        // 2. Security handshake (None = 1)
+        let _sec_count = client_stream.read_u8().await?;
+        let _sec_type = client_stream.read_u8().await?;
+        client_stream.write_u8(1).await?;
+        client_stream.flush().await?;
+
+        let sec_result = client_stream.read_u32().await?;
+        assert_eq!(sec_result, 0);
+
+        // 3. ClientInit & ServerInit
+        client_stream.write_u8(1).await?;
+        client_stream.flush().await?;
+
+        let _w = client_stream.read_u16().await?;
+        let _h = client_stream.read_u16().await?;
+        let mut pf_bytes = [0u8; 16];
+        client_stream.read_exact(&mut pf_bytes).await?;
+        let name_len = client_stream.read_u32().await? as usize;
+        let mut name_buf = vec![0u8; name_len];
+        client_stream.read_exact(&mut name_buf).await?;
+
+        // 4. Client advertises Encodings including OrchardXorZstd (-320)
+        let mut enc_msg = Vec::new();
+        enc_msg.push(2u8); // SetEncodings
+        enc_msg.push(0u8);
+        enc_msg.extend_from_slice(&2u16.to_be_bytes()); // 2 encodings
+        enc_msg.extend_from_slice(&(-320i32).to_be_bytes()); // OrchardXorZstd (-320)
+        enc_msg.extend_from_slice(&0i32.to_be_bytes()); // Raw (0)
+        client_stream.write_all(&enc_msg).await?;
+        client_stream.flush().await?;
+
+        // 5. Test Ping/Pong live RTT control (msg_type 252)
+        let ping_time: u64 = 1_700_000_123;
+        let out_ping = OrchardWireControl::Ping { timestamp_us: ping_time };
+        let ping_json = serde_json::to_vec(&out_ping)?;
+        let mut ping_msg = Vec::new();
+        ping_msg.push(252u8);
+        ping_msg.extend_from_slice(&(ping_json.len() as u32).to_be_bytes());
+        ping_msg.extend_from_slice(&ping_json);
+        client_stream.write_all(&ping_msg).await?;
+        client_stream.flush().await?;
+
+        // Read Pong reply from server
+        let msg_type = client_stream.read_u8().await?;
+        assert_eq!(msg_type, 252, "Expected Orchard Wire Control message (252)");
+        let pong_len = client_stream.read_u32().await? as usize;
+        let mut pong_buf = vec![0u8; pong_len];
+        client_stream.read_exact(&mut pong_buf).await?;
+        let recv_pong: OrchardWireControl = serde_json::from_slice(&pong_buf)?;
+        match recv_pong {
+            OrchardWireControl::Pong { timestamp_us } => {
+                assert_eq!(timestamp_us, ping_time, "Pong timestamp must match Ping");
+            }
+            other => panic!("Expected Pong, got {other:?}"),
+        }
+
+        // 6. Test Quality Mode Change message (msg_type 252)
+        let qual_ctrl = OrchardWireControl::SetQualityMode { mode: "LanBroadcast".to_string() };
+        let qual_json = serde_json::to_vec(&qual_ctrl)?;
+        let mut qual_msg = Vec::new();
+        qual_msg.push(252u8);
+        qual_msg.extend_from_slice(&(qual_json.len() as u32).to_be_bytes());
+        qual_msg.extend_from_slice(&qual_json);
+        client_stream.write_all(&qual_msg).await?;
+        client_stream.flush().await?;
+
+        // Verify server emits GuestEvent::QualityModeChanged
+        let mut found_quality_event = false;
+        while let Ok(event) = tokio::time::timeout(Duration::from_millis(500), guest_event_rx.recv()).await {
+            if let Some(GuestEvent::QualityModeChanged { mode, .. }) = event {
+                assert_eq!(mode, "LanBroadcast");
+                found_quality_event = true;
+                break;
+            }
+        }
+        assert!(found_quality_event, "Server must emit QualityModeChanged event");
+
+        // 7. Test OrchardXorZstd frame update (-320)
+        let frame_data = vec![123u8; 128 * 128 * 4];
+        let test_frame = ServerFrame {
+            width: 128,
+            height: 128,
+            rgba: frame_data.clone(),
+            dirty_rects: vec![ServerRect { x: 0, y: 0, width: 128, height: 128 }],
+            cursor_pos: None,
+        };
+        frame_tx.send(test_frame)?;
+
+        // Client receives FramebufferUpdate with encoding -320
+        let fbu_type = client_stream.read_u8().await?;
+        assert_eq!(fbu_type, 0, "Expected FramebufferUpdate (0)");
+        let _pad = client_stream.read_u8().await?;
+        let rect_count = client_stream.read_u16().await?;
+        assert_eq!(rect_count, 1);
+
+        let rx = client_stream.read_u16().await?;
+        let ry = client_stream.read_u16().await?;
+        let rw = client_stream.read_u16().await?;
+        let rh = client_stream.read_u16().await?;
+        let encoding = client_stream.read_i32().await?;
+        assert_eq!((rx, ry, rw, rh), (0, 0, 128, 128));
+        assert_eq!(encoding, -320, "Server must encode frame using OrchardXorZstd (-320)");
+
+        let mut decoder = FrameDecoder::new(128, 128);
+        let decoded_update = decoder
+            .decode_rect(&mut client_stream, rx, ry, rw, rh, encoding)
+            .await?
+            .ok_or("DecodedUpdate must be present")?;
+
+        match decoded_update {
+            DecodedUpdate::Rect(r) => {
+                assert_eq!(r.rgba, frame_data, "Decoded pixels must match sent frame exactly");
+            }
+            other => panic!("Expected DecodedUpdate::Rect, got {other:?}"),
+        }
+
+        handle.stop();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_e2e_display_switching_and_host_clipboard_broadcast() -> Result<(), Box<dyn std::error::Error>> {
+        let (frame_tx, _) = broadcast::channel(32);
+        let (guest_event_tx, mut guest_event_rx) = mpsc::channel(32);
+
+        let config = HostConfig {
+            bind_addr: "127.0.0.1".to_string(),
+            port: 0,
+            auth_mode: HostAuthMode::None,
+            name: "Multi-Display Host".to_string(),
+            width: 1920,
+            height: 1080,
+            default_view_only: false,
+        };
+
+        let handle = start_rfb_server(config, frame_tx.clone(), guest_event_tx).await?;
+        let port = handle.bound_port;
+
+        let mut client_stream = TcpStream::connect(("127.0.0.1", port)).await?;
+
+        // 1. Handshake RFB 003.008
+        let mut proto_buf = [0u8; 12];
+        client_stream.read_exact(&mut proto_buf).await?;
+        client_stream.write_all(b"RFB 003.008\n").await?;
+        client_stream.flush().await?;
+
+        // 2. Auth: none
+        let _sec_count = client_stream.read_u8().await?;
+        let _sec_type = client_stream.read_u8().await?;
+        client_stream.write_u8(1).await?;
+        client_stream.flush().await?;
+
+        // Auth result
+        let result = client_stream.read_u32().await?;
+        assert_eq!(result, 0);
+
+        // 3. ClientInit (shared=1)
+        client_stream.write_u8(1).await?;
+        client_stream.flush().await?;
+
+        // 4. ServerInit
+        let init_w = client_stream.read_u16().await?;
+        let init_h = client_stream.read_u16().await?;
+        assert_eq!((init_w, init_h), (1920, 1080));
+        let mut pixel_format = [0u8; 16];
+        client_stream.read_exact(&mut pixel_format).await?;
+        let name_len = client_stream.read_u32().await? as usize;
+        let mut name_buf = vec![0u8; name_len];
+        client_stream.read_exact(&mut name_buf).await?;
+
+        // 5. Send encodings including DesktopSize (-223), OrchardStreamCaps (-319), OrchardXorZstd (-320)
+        let mut enc_msg = Vec::new();
+        enc_msg.push(2u8); // SetEncodings
+        enc_msg.push(0u8);
+        enc_msg.extend_from_slice(&3u16.to_be_bytes());
+        enc_msg.extend_from_slice(&(-223i32).to_be_bytes()); // DesktopSize
+        enc_msg.extend_from_slice(&(-319i32).to_be_bytes()); // OrchardStreamCaps
+        enc_msg.extend_from_slice(&(-320i32).to_be_bytes()); // OrchardXorZstd
+        client_stream.write_all(&enc_msg).await?;
+        client_stream.flush().await?;
+
+        // 6. Test Host-to-Guest Clipboard Broadcast (ServerCutText, msg_type 3)
+        handle.broadcast_clipboard("Test Host Clipboard Content".into());
+        let clip_msg_type = client_stream.read_u8().await?;
+        assert_eq!(clip_msg_type, 3, "Expected ServerCutText (3)");
+        let mut pad = [0u8; 3];
+        client_stream.read_exact(&mut pad).await?;
+        let clip_len = client_stream.read_u32().await? as usize;
+        let mut clip_buf = vec![0u8; clip_len];
+        client_stream.read_exact(&mut clip_buf).await?;
+        assert_eq!(String::from_utf8_lossy(&clip_buf), "Test Host Clipboard Content");
+
+        // 7. Test OrchardWireControl DisplayList broadcast
+        let displays = vec![
+            WireDisplayInfo {
+                id: 1,
+                name: "Display 1".into(),
+                width: 1920,
+                height: 1080,
+                is_primary: true,
+            },
+            WireDisplayInfo {
+                id: 2,
+                name: "Display 2".into(),
+                width: 2560,
+                height: 1440,
+                is_primary: false,
+            },
+        ];
+        handle.broadcast_control(OrchardWireControl::DisplayList {
+            active_display_id: 1,
+            displays: displays.clone(),
+        });
+
+        // Client receives msg_type 252 (OrchardWireControl)
+        let ctrl_msg_type = client_stream.read_u8().await?;
+        assert_eq!(ctrl_msg_type, 252, "Expected OrchardWireControl (252)");
+        let ctrl_len = client_stream.read_u32().await? as usize;
+        let mut ctrl_buf = vec![0u8; ctrl_len];
+        client_stream.read_exact(&mut ctrl_buf).await?;
+        let parsed_ctrl: OrchardWireControl = serde_json::from_slice(&ctrl_buf)?;
+        match parsed_ctrl {
+            OrchardWireControl::DisplayList { active_display_id, displays: list } => {
+                assert_eq!(active_display_id, 1);
+                assert_eq!(list.len(), 2);
+                assert_eq!(list[1].width, 2560);
+            }
+            other => panic!("Expected DisplayList, got {other:?}"),
+        }
+
+        // 8. Client sends SwitchDisplay (display_id: 2)
+        let switch_cmd = OrchardWireControl::SwitchDisplay { display_id: 2 };
+        let switch_json = serde_json::to_vec(&switch_cmd)?;
+        let mut switch_msg = Vec::new();
+        switch_msg.push(252u8);
+        switch_msg.extend_from_slice(&(switch_json.len() as u32).to_be_bytes());
+        switch_msg.extend_from_slice(&switch_json);
+        client_stream.write_all(&switch_msg).await?;
+        client_stream.flush().await?;
+
+        // Server receives GuestEvent::SwitchDisplay
+        let mut found_switch = false;
+        while let Ok(event) = tokio::time::timeout(Duration::from_millis(500), guest_event_rx.recv()).await {
+            if let Some(GuestEvent::SwitchDisplay { display_id, .. }) = event {
+                assert_eq!(display_id, 2);
+                found_switch = true;
+                break;
+            }
+        }
+        assert!(found_switch, "Server must emit GuestEvent::SwitchDisplay");
+
+        // 9. Host emits frame with new display resolution (2560x1440)
+        let frame2 = ServerFrame {
+            width: 2560,
+            height: 1440,
+            rgba: vec![42u8; 2560 * 1440 * 4],
+            dirty_rects: vec![ServerRect { x: 0, y: 0, width: 2560, height: 1440 }],
+            cursor_pos: None,
+        };
+        frame_tx.send(frame2)?;
+
+        // Client receives FramebufferUpdate containing DesktopSize pseudo-rectangle (-223)
+        let fbu_type = client_stream.read_u8().await?;
+        assert_eq!(fbu_type, 0, "Expected FramebufferUpdate (0)");
+        let _pad = client_stream.read_u8().await?;
+        let rect_count = client_stream.read_u16().await?;
+        assert!(rect_count >= 1, "Must contain at least 1 rect");
+
+        let mut found_desktop_size = false;
+        let mut decoder = FrameDecoder::new(1920, 1080);
+        for _ in 0..rect_count {
+            let rx = client_stream.read_u16().await?;
+            let ry = client_stream.read_u16().await?;
+            let rw = client_stream.read_u16().await?;
+            let rh = client_stream.read_u16().await?;
+            let encoding = client_stream.read_i32().await?;
+            if encoding == -223 {
+                assert_eq!(rw, 2560);
+                assert_eq!(rh, 1440);
+                found_desktop_size = true;
+            } else {
+                let _ = decoder.decode_rect(&mut client_stream, rx, ry, rw, rh, encoding).await?;
+            }
+        }
+        assert!(found_desktop_size, "Server must emit DesktopSize (-223) on display switch");
+
+        handle.stop();
+        Ok(())
+    }
+
+    /// E2E TEST 10: DisplayList Caching on Late Connect / Handshake Race & View-Only Guard.
+    /// Verifies:
+    /// 1. broadcast_control(DisplayList) called BEFORE client connects is cached and delivered
+    ///    immediately upon SetEncodings (-320).
+    /// 2. View-only guest sending SwitchDisplay is blocked and does NOT emit GuestEvent::SwitchDisplay.
+    /// 3. Non-view-only guest sending SwitchDisplay is permitted and forwarded.
+    #[tokio::test]
+    async fn test_e2e_display_list_cached_on_handshake_and_view_only_guard(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (frame_tx, _) = broadcast::channel(16);
+        let (guest_event_tx, mut guest_event_rx) = mpsc::channel(16);
+
+        let config = HostConfig {
+            bind_addr: "127.0.0.1".to_string(),
+            port: 5970,
+            auth_mode: HostAuthMode::None,
+            name: "OrchardPane-E2E-Cache".to_string(),
+            width: 1920,
+            height: 1080,
+            default_view_only: true, // guest starts as view-only
+        };
+
+        let handle = start_rfb_server(config, frame_tx, guest_event_tx).await?;
+        let port = handle.bound_port;
+
+        // 1. Broadcast DisplayList BEFORE any client connects
+        let initial_displays = vec![WireDisplayInfo {
+            id: 42,
+            name: "UltraWide-42".into(),
+            width: 3440,
+            height: 1440,
+            is_primary: true,
+        }];
+        handle.broadcast_control(OrchardWireControl::DisplayList {
+            active_display_id: 42,
+            displays: initial_displays.clone(),
+        });
+
+        // 2. Client connects
+        let mut client_stream = TcpStream::connect(("127.0.0.1", port)).await?;
+
+        // RFB 3.8 Handshake
+        let mut banner = [0u8; 12];
+        client_stream.read_exact(&mut banner).await?;
+        assert_eq!(&banner, b"RFB 003.008\n");
+        client_stream.write_all(b"RFB 003.008\n").await?;
+        client_stream.flush().await?;
+
+        // Security None
+        let sec_count = client_stream.read_u8().await?;
+        assert_eq!(sec_count, 1);
+        let sec_type = client_stream.read_u8().await?;
+        assert_eq!(sec_type, 1);
+        client_stream.write_u8(1).await?;
+        client_stream.flush().await?;
+        let sec_res = client_stream.read_u32().await?;
+        assert_eq!(sec_res, 0);
+
+        // ClientInit & ServerInit
+        client_stream.write_u8(1).await?;
+        client_stream.flush().await?;
+        let _w = client_stream.read_u16().await?;
+        let _h = client_stream.read_u16().await?;
+        let mut pf = [0u8; 16];
+        client_stream.read_exact(&mut pf).await?;
+        let name_len = client_stream.read_u32().await? as usize;
+        let mut name_buf = vec![0u8; name_len];
+        client_stream.read_exact(&mut name_buf).await?;
+
+        // 3. Client sends SetEncodings with OrchardStream (-320)
+        let mut enc_msg = Vec::new();
+        enc_msg.push(2u8); // SetEncodings
+        enc_msg.push(0u8); // padding
+        enc_msg.extend_from_slice(&1u16.to_be_bytes()); // 1 encoding
+        enc_msg.extend_from_slice(&(-320i32).to_be_bytes()); // OrchardStream
+        client_stream.write_all(&enc_msg).await?;
+        client_stream.flush().await?;
+
+        // 4. Client must immediately receive cached DisplayList
+        let ctrl_type = tokio::time::timeout(Duration::from_millis(500), client_stream.read_u8())
+            .await??;
+        assert_eq!(ctrl_type, 252, "Expected OrchardWireControl (252)");
+        let ctrl_len = client_stream.read_u32().await? as usize;
+        let mut ctrl_buf = vec![0u8; ctrl_len];
+        client_stream.read_exact(&mut ctrl_buf).await?;
+        let received_ctrl: OrchardWireControl = serde_json::from_slice(&ctrl_buf)?;
+        match received_ctrl {
+            OrchardWireControl::DisplayList { active_display_id, displays } => {
+                assert_eq!(active_display_id, 42);
+                assert_eq!(displays.len(), 1);
+                assert_eq!(displays[0].name, "UltraWide-42");
+            }
+            other => panic!("Expected cached DisplayList, got: {other:?}"),
+        }
+
+        // 5. Drain guest_event_rx of ClientConnected event
+        let connected_ev = guest_event_rx.recv().await;
+        let guest_id = match connected_ev {
+            Some(GuestEvent::ClientConnected { guest_id, .. }) => guest_id,
+            other => panic!("Expected ClientConnected event, got {other:?}"),
+        };
+
+        // 6. As view-only guest, attempt SwitchDisplay -> must be blocked
+        let switch_cmd = OrchardWireControl::SwitchDisplay { display_id: 99 };
+        let switch_json = serde_json::to_vec(&switch_cmd)?;
+        let mut switch_msg = Vec::new();
+        switch_msg.push(252u8);
+        switch_msg.extend_from_slice(&(switch_json.len() as u32).to_be_bytes());
+        switch_msg.extend_from_slice(&switch_json);
+        client_stream.write_all(&switch_msg).await?;
+        client_stream.flush().await?;
+
+        let blocked_switch = tokio::time::timeout(Duration::from_millis(200), guest_event_rx.recv()).await;
+        assert!(blocked_switch.is_err(), "View-only guest must NOT be able to switch display");
+
+        // 7. Grant control (view_only = false) and retry SwitchDisplay -> must succeed
+        {
+            let mut guests = handle.guests.lock().await;
+            if let Some(g) = guests.get_mut(&guest_id) {
+                g.view_only = false;
+            }
+        }
+
+        client_stream.write_all(&switch_msg).await?;
+        client_stream.flush().await?;
+
+        let allowed_switch = tokio::time::timeout(Duration::from_millis(500), guest_event_rx.recv()).await?;
+        match allowed_switch {
+            Some(GuestEvent::SwitchDisplay { display_id, .. }) => {
+                assert_eq!(display_id, 99);
+            }
+            other => panic!("Expected GuestEvent::SwitchDisplay, got {other:?}"),
+        }
+
+        handle.stop();
         Ok(())
     }
 }

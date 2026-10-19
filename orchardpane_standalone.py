@@ -254,6 +254,25 @@ def vnc_des_encrypt_challenge(challenge16: bytes, password: str) -> bytes:
     return encrypt_block8(challenge16[:8]) + encrypt_block8(challenge16[8:16])
 
 
+def get_local_ips() -> set[str]:
+    ips = {"127.0.0.1", "::1", "localhost"}
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ips.add(s.getsockname()[0])
+        s.close()
+    except Exception:
+        pass
+    try:
+        hostname = socket.gethostname()
+        ips.add(hostname)
+        for addr in socket.gethostbyname_ex(hostname)[2]:
+            ips.add(addr)
+    except Exception:
+        pass
+    return ips
+
+
 # ===========================================================================
 # 3. Live RFB 3.8 + Apple Screen Sharing (`RFB 003.889`) Session Manager
 # ===========================================================================
@@ -289,6 +308,14 @@ class MacRfbSession:
     def connect(self) -> dict:
         sock = socket.create_connection((self.host, self.port), timeout=6.0)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        local_ip = sock.getsockname()[0]
+        peer_ip = sock.getpeername()[0]
+        local_ips = get_local_ips()
+        if local_ip == peer_ip or peer_ip in local_ips or self.host in local_ips:
+            sock.close()
+            raise PermissionError(
+                f"Self-connection blocked ({peer_ip}) to prevent an infinite screen-mirroring loop."
+            )
         self.sock = sock
 
         banner = self._recv_exact(12).decode("latin1", errors="ignore")
@@ -410,6 +437,13 @@ class MacRfbSession:
                                 "x": x, "y": y, "w": w, "h": h,
                                 "rgba": base64.b64encode(bytes(raw)).decode("ascii"),
                             })
+                        elif enc == 1:
+                            src_x, src_y = struct.unpack(">HH", self._recv_exact(4))
+                            batch.append({
+                                "copyRect": True,
+                                "x": x, "y": y, "w": w, "h": h,
+                                "srcX": src_x, "srcY": src_y,
+                            })
                         elif enc == 6:
                             clen = struct.unpack(">I", self._recv_exact(4))[0]
                             raw = bytearray(self.zlib_decomp.decompress(self._recv_exact(clen)))
@@ -471,6 +505,34 @@ def _decode_zrle_py(data: bytes, width: int, height: int) -> bytes:
                     for r in range(th):
                         row_start = ((ty + r) * width + tx) * 4
                         out[row_start : row_start + tw * 4] = px * tw
+            elif 2 <= sub <= 16:
+                palette_size = sub
+                palette = []
+                for _ in range(palette_size):
+                    if pos + 3 <= n:
+                        b, g, red = data[pos], data[pos + 1], data[pos + 2]
+                        pos += 3
+                        palette.append(bytes((red, g, b, 255)))
+                    else:
+                        palette.append(b"\x00\x00\x00\xff")
+                        pos = n
+                bpp = 1 if palette_size == 2 else (2 if palette_size <= 4 else 4)
+                mask = (1 << bpp) - 1
+                for r in range(th):
+                    bits_left = 0
+                    current_byte = 0
+                    for c in range(tw):
+                        if bits_left == 0:
+                            if pos < n:
+                                current_byte = data[pos]
+                                pos += 1
+                            else:
+                                current_byte = 0
+                            bits_left = 8
+                        bits_left -= bpp
+                        pal_idx = (current_byte >> bits_left) & mask
+                        idx = ((ty + r) * width + (tx + c)) * 4
+                        out[idx : idx + 4] = palette[min(pal_idx, palette_size - 1)]
             elif sub == 128:
                 total = tw * th
                 i = 0
@@ -492,6 +554,44 @@ def _decode_zrle_py(data: bytes, width: int, height: int) -> bytes:
                         idx = ((ty + r) * width + (tx + c)) * 4
                         out[idx : idx + 4] = px
                         i += 1
+            elif 130 <= sub <= 255:
+                palette_size = sub - 128
+                palette = []
+                for _ in range(palette_size):
+                    if pos + 3 <= n:
+                        b, g, red = data[pos], data[pos + 1], data[pos + 2]
+                        pos += 3
+                        palette.append(bytes((red, g, b, 255)))
+                    else:
+                        palette.append(b"\x00\x00\x00\xff")
+                        pos = n
+                total = tw * th
+                i = 0
+                while i < total and pos < n:
+                    index_byte = data[pos]
+                    pos += 1
+                    pal_idx = index_byte & 0x7F
+                    px = palette[min(pal_idx, palette_size - 1)]
+                    if (index_byte & 0x80) == 0:
+                        r, c = divmod(i, tw)
+                        idx = ((ty + r) * width + (tx + c)) * 4
+                        out[idx : idx + 4] = px
+                        i += 1
+                    else:
+                        run = 1
+                        while pos < n:
+                            rb = data[pos]
+                            pos += 1
+                            run += rb
+                            if rb != 255:
+                                break
+                        for _ in range(run):
+                            if i >= total:
+                                break
+                            r, c = divmod(i, tw)
+                            idx = ((ty + r) * width + (tx + c)) * 4
+                            out[idx : idx + 4] = px
+                            i += 1
     return bytes(out)
 
 
@@ -505,11 +605,12 @@ def scan_lan_for_macs() -> list[dict]:
     except Exception:
         return found
 
+    local_ips = get_local_ips()
     prefix = ".".join(local_ip.split(".")[:3])
 
     def probe(host_id: int):
         ip = f"{prefix}.{host_id}"
-        if ip == local_ip:
+        if ip in local_ips:
             return None
         t0 = time.perf_counter()
         try:
@@ -580,12 +681,18 @@ STANDALONE_HTML = """<!doctype html>
   <main>
     <header>
       <div id="active-title" style="font-size:13px;font-weight:600;">No Peer Connected</div>
-      <div style="display:flex;gap:6px;">
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+        <button id="ctrl-swap-btn" onmousedown="event.preventDefault()" onclick="toggleCtrlSwap()">Ctrl ⇄ ⌘ (Swap: ON)</button>
         <button onmousedown="event.preventDefault()" onclick="sendGesture('MissionControl')">Mission Control (⌃↑)</button>
         <button onmousedown="event.preventDefault()" onclick="sendGesture('AppExpose')">App Exposé (⌃↓)</button>
         <button onmousedown="event.preventDefault()" onclick="sendGesture('Spotlight')">Spotlight (⌘Space)</button>
         <button onmousedown="event.preventDefault()" onclick="sendGesture('SpaceLeft')">Space ◀</button>
         <button onmousedown="event.preventDefault()" onclick="sendGesture('SpaceRight')">Space ▶</button>
+        <button onmousedown="event.preventDefault()" onclick="sendGesture('WinTaskView')">Task View (⊞Tab)</button>
+        <button onmousedown="event.preventDefault()" onclick="sendGesture('WinShowDesktop')">Desktop (⊞D)</button>
+        <button onmousedown="event.preventDefault()" onclick="sendGesture('WinLock')">Lock (⊞L)</button>
+        <button onmousedown="event.preventDefault()" onclick="sendGesture('CtrlAltDel')">Ctrl+Alt+Del</button>
+        <button style="background:#7f1d1d;border-color:#ef4444;" onmousedown="event.preventDefault()" onclick="disconnectMac()">Disconnect</button>
       </div>
     </header>
     <div id="viewport-wrap">
@@ -596,8 +703,14 @@ STANDALONE_HTML = """<!doctype html>
 let macs = [];
 let activeId = null;
 let btnMask = 0;
+let ctrlSwap = true;
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d');
+
+function toggleCtrlSwap() {
+  ctrlSwap = !ctrlSwap;
+  document.getElementById('ctrl-swap-btn').textContent = 'Ctrl ⇄ ⌘ (Swap: ' + (ctrlSwap ? 'ON' : 'OFF') + ')';
+}
 
 async function scanLan() {
   document.getElementById('status').textContent = 'Scanning /24 subnet on port 5900...';
@@ -653,16 +766,43 @@ async function connectMac() {
   }
 }
 
+async function disconnectMac() {
+  if (!activeId) return;
+  const targetId = activeId;
+  await fetch('/api/disconnect', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ macId: targetId })
+  });
+  const idx = macs.findIndex(m => m.id === targetId);
+  if (idx !== -1) macs.splice(idx, 1);
+  activeId = macs.length ? macs[0].id : null;
+  renderList();
+  if (activeId) {
+    const nextMac = macs.find(m => m.id === activeId);
+    document.getElementById('active-title').textContent = nextMac ? nextMac.name : activeId;
+  } else {
+    document.getElementById('active-title').textContent = 'No Peer Connected';
+    ctx.fillStyle = '#0f1420';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  document.getElementById('status').textContent = 'Disconnected';
+}
+
 setInterval(async () => {
   if (!activeId) return;
   try {
     const res = await fetch('/api/frames?macId=' + encodeURIComponent(activeId));
     const data = await res.json();
     for (const r of (data.rects || [])) {
-      const bin = atob(r.rgba);
-      const arr = new Uint8ClampedArray(bin.length);
-      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-      ctx.putImageData(new ImageData(arr, r.w, r.h), r.x, r.y);
+      if (r.copyRect) {
+        ctx.drawImage(canvas, r.srcX, r.srcY, r.w, r.h, r.x, r.y, r.w, r.h);
+      } else if (r.rgba) {
+        const bin = atob(r.rgba);
+        const arr = new Uint8ClampedArray(bin.length);
+        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        ctx.putImageData(new ImageData(arr, r.w, r.h), r.x, r.y);
+      }
     }
   } catch (e) {}
 }, 30);
@@ -700,13 +840,22 @@ canvas.onmouseup = e => {
 canvas.oncontextmenu = e => e.preventDefault();
 
 const KEYMAP = {
-  ControlLeft: 0xFFE7,
   ControlRight: 0xFFE4,
   AltLeft: 0xFFE9,
   ShiftLeft: 0xFFE1, ShiftRight: 0xFFE2,
   Backspace: 0xFF08, Tab: 0xFF09, Enter: 0xFF0D, Escape: 0xFF1B, Delete: 0xFFFF,
   ArrowLeft: 0xFF51, ArrowUp: 0xFF52, ArrowRight: 0xFF53, ArrowDown: 0xFF54, Space: 0x0020
 };
+
+function resolveKeysym(e) {
+  if (e.code === 'ControlLeft') {
+    return ctrlSwap ? 0xFFE7 : 0xFFE3; // 0xFFE7 = Meta_L (Command), 0xFFE3 = Control_L
+  }
+  if (e.code === 'MetaLeft' || e.code === 'OSLeft') {
+    return ctrlSwap ? 0xFFE3 : 0xFFEB; // 0xFFE3 = Control_L, 0xFFEB = Super_L
+  }
+  return KEYMAP[e.code] || (e.key.length === 1 ? e.key.charCodeAt(0) : 0);
+}
 
 canvas.onkeydown = e => {
   if (e.ctrlKey && e.code === 'Backquote') {
@@ -720,13 +869,13 @@ canvas.onkeydown = e => {
   }
   if (!activeId) return;
   e.preventDefault();
-  const sym = KEYMAP[e.code] || (e.key.length === 1 ? e.key.charCodeAt(0) : 0);
+  const sym = resolveKeysym(e);
   if (sym) fetch('/api/key', { method: 'POST', body: JSON.stringify({ macId: activeId, down: true, keysym: sym }) });
 };
 canvas.onkeyup = e => {
   if (!activeId) return;
   e.preventDefault();
-  const sym = KEYMAP[e.code] || (e.key.length === 1 ? e.key.charCodeAt(0) : 0);
+  const sym = resolveKeysym(e);
   if (sym) fetch('/api/key', { method: 'POST', body: JSON.stringify({ macId: activeId, down: false, keysym: sym }) });
 };
 
@@ -745,6 +894,10 @@ GESTURE_CHORDS = {
     "Spotlight": ([0xFFE7], 0x0020),
     "SpaceLeft": ([0xFFE3], 0xFF51),
     "SpaceRight": ([0xFFE3], 0xFF53),
+    "WinTaskView": ([0xFFEB], 0xFF09),
+    "WinShowDesktop": ([0xFFEB], 0x0064),
+    "WinLock": ([0xFFEB], 0x006C),
+    "CtrlAltDel": ([0xFFE3, 0xFFE9], 0xFFFF),
 }
 
 
@@ -829,6 +982,12 @@ class OrchardPaneHttpHandler(http.server.BaseHTTPRequestHandler):
                 time.sleep(0.012)
                 for m in reversed(mods):
                     sess.send_key(False, m)
+            self._send_json({"ok": True})
+        elif self.path == "/api/disconnect":
+            mac_id = body.get("macId", "")
+            sess = SESSIONS.pop(mac_id, None)
+            if sess:
+                sess.disconnect()
             self._send_json({"ok": True})
         else:
             self._send_json({"error": "Not found"}, 404)

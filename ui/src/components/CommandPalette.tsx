@@ -12,6 +12,8 @@ interface Props {
   onToggleFullscreen: () => void;
   onToggleHostMode: () => void;
   onOpenConnectModal: () => void;
+  onDisconnectPeer?: (peerId: string) => void;
+  onTakeSnapshot?: () => void;
 }
 
 interface CommandItem {
@@ -33,6 +35,8 @@ export const CommandPalette: FC<Props> = ({
   onToggleFullscreen,
   onToggleHostMode,
   onOpenConnectModal,
+  onDisconnectPeer,
+  onTakeSnapshot,
 }) => {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -98,18 +102,32 @@ export const CommandPalette: FC<Props> = ({
       run: () => onTriggerGesture("ScreenshotArea"),
     },
     {
+      id: "gesture-win-task-view",
+      title: "Windows/Linux: Task View",
+      category: "Gestures",
+      shortcut: "Win+Tab",
+      run: () => onTriggerGesture("WinTaskView"),
+    },
+    {
       id: "gesture-show-desktop",
       title: "Windows/Linux: Show Desktop",
       category: "Gestures",
       shortcut: "Win+D",
-      run: () => onTriggerGesture("ShowDesktop"),
+      run: () => onTriggerGesture("WinShowDesktop"),
     },
     {
       id: "gesture-lock-screen",
       title: "Windows/Linux: Lock Workstation",
       category: "Gestures",
       shortcut: "Win+L",
-      run: () => onTriggerGesture("LockScreen"),
+      run: () => onTriggerGesture("WinLock"),
+    },
+    {
+      id: "gesture-ctrl-alt-del",
+      title: "Windows/Linux: Security Screen",
+      category: "Gestures",
+      shortcut: "Ctrl+Alt+Del",
+      run: () => onTriggerGesture("CtrlAltDel"),
     },
     // Global Actions
     {
@@ -131,6 +149,27 @@ export const CommandPalette: FC<Props> = ({
       category: "Actions",
       run: onOpenConnectModal,
     },
+    ...(onTakeSnapshot
+      ? [
+          {
+            id: "action-snapshot",
+            title: "Capture Lossless PNG Snapshot (📷)",
+            category: "Actions" as const,
+            shortcut: "📷",
+            run: onTakeSnapshot,
+          },
+        ]
+      : []),
+    ...(onDisconnectPeer && activePeerId && peers.find((p) => p.id === activePeerId)?.connected
+      ? [
+          {
+            id: "action-disconnect-peer",
+            title: `Disconnect Active Device (${peers.find((p) => p.id === activePeerId)?.name || "Remote"})`,
+            category: "Actions" as const,
+            run: () => onDisconnectPeer(activePeerId),
+          },
+        ]
+      : []),
   ];
 
   const filtered = commands.filter((cmd) =>

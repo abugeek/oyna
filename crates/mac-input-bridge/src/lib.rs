@@ -166,8 +166,12 @@ impl MacInputBridge {
     }
 
     pub fn push_wheel_impulse(&mut self, delta_x: f32, delta_y: f32) {
-        self.scroll_velocity_x += delta_x * 0.35;
-        self.scroll_velocity_y += delta_y * 0.35;
+        // Normalize incoming browser delta (typically ~100.0 or 120.0 per wheel notch)
+        // so a single physical notch queues a smooth decaying impulse across ~8-12 ticks at 120Hz.
+        let norm_x = (delta_x / 100.0).clamp(-10.0, 10.0) * 3.5;
+        let norm_y = (delta_y / 100.0).clamp(-10.0, 10.0) * 3.5;
+        self.scroll_velocity_x += norm_x;
+        self.scroll_velocity_y += norm_y;
     }
 
     pub fn step_inertia(&mut self) -> (i32, i32) {

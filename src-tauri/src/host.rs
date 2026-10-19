@@ -3,22 +3,24 @@
 //! Manages screen capture loops, input injection, RFB 3.8 server listener,
 //! mDNS Bonjour advertisement, anti-mirror window exclusion, and guest permissions.
 
-use std::collections::HashMap;
+use std::io::{Seek, SeekFrom, Write};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_input_injector::{GuestPermission, InputInjector};
+use orchardpane_orchard_stream::{MulticastBroadcaster, MULTICAST_PORT};
 use orchardpane_rfb_protocol::{
-    start_rfb_server, GuestEvent, GuestInfo, HostAuthMode, HostConfig, HostServerHandle,
-    ServerFrame, ServerRect,
+    pack_binary_frame_batch, start_rfb_server, DirtyRect, GuestEvent, GuestInfo, HostAuthMode,
+    HostConfig, HostServerHandle, OrchardWireControl, ServerFrame, ServerRect, WireDisplayInfo,
 };
-#[cfg(target_os = "windows")]
-use orchardpane_screen_capture::windows_capture::WindowsGdiCapturer;
-use orchardpane_screen_capture::{enumerate_displays, exclude_window_from_capture, DisplayInfo};
+use orchardpane_screen_capture::{
+    create_capturer, enumerate_displays, exclude_window_from_capture, DisplayInfo,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::{broadcast, mpsc, Mutex, Notify};
+use tokio::sync::{broadcast, mpsc, Mutex};
 use tokio::task::JoinHandle;
 
 /// Configuration payload requested by frontend to start hosting.
@@ -47,12 +49,16 @@ struct ActiveHostSession {
     server_handle: Arc<HostServerHandle>,
     _advertiser: HostAdvertiser,
     injector: Arc<Mutex<InputInjector>>,
-    display: DisplayInfo,
+    display: Arc<std::sync::RwLock<DisplayInfo>>,
+    active_display_id: Arc<AtomicU32>,
     auth_mode: HostAuthMode,
-    stop_notify: Arc<Notify>,
+    stop_flag: Arc<AtomicBool>,
     capture_task: JoinHandle<()>,
     event_task: JoinHandle<()>,
+    mcast_task: JoinHandle<()>,
+    clipboard_task: JoinHandle<()>,
     window_hwnd: isize,
+    app_handle: AppHandle,
 }
 
 /// Thread-safe manager for host mode operations.
@@ -80,12 +86,20 @@ impl HostManager {
             let guest_map = session.server_handle.guests.lock().await;
             let guests: Vec<GuestInfo> = guest_map.values().cloned().collect();
 
+            let (disp_name, disp_width, disp_height) = session
+                .display
+                .read()
+                .map_or_else(
+                    |_| (String::new(), 0, 0),
+                    |d| (d.name.clone(), d.width, d.height),
+                );
+
             HostStatus {
                 is_hosting: true,
                 bound_port: session.server_handle.bound_port,
-                display_name: session.display.name.clone(),
-                display_width: session.display.width,
-                display_height: session.display.height,
+                display_name: disp_name,
+                display_width: disp_width,
+                display_height: disp_height,
                 auth_mode: session.auth_mode.clone(),
                 guests,
             }
@@ -140,6 +154,7 @@ impl HostManager {
             name: format!("OrchardPane ({})", display.name),
             width,
             height,
+            default_view_only: req.default_view_only,
         };
 
         let server_handle = start_rfb_server(server_cfg, frame_tx.clone(), guest_event_tx)
@@ -163,76 +178,127 @@ impl HostManager {
             display.height,
         )));
 
-        let stop_notify = Arc::new(Notify::new());
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let stop_flag_cap = Arc::clone(&stop_flag);
+        let active_display_id = Arc::new(AtomicU32::new(req.display_id));
+        let active_display_id_cap = Arc::clone(&active_display_id);
+        let active_display_id_event = Arc::clone(&active_display_id);
+
+        let session_display = Arc::new(std::sync::RwLock::new(display.clone()));
+        let session_display_for_event = Arc::clone(&session_display);
+
+        // Broadcast initial DisplayList
+        let all_displays = enumerate_displays();
+        let wire_displays: Vec<WireDisplayInfo> = all_displays
+            .iter()
+            .map(|d| WireDisplayInfo {
+                id: d.id,
+                name: d.name.clone(),
+                width: d.width,
+                height: d.height,
+                is_primary: d.is_primary,
+            })
+            .collect();
+        server_handle.broadcast_control(OrchardWireControl::DisplayList {
+            active_display_id: req.display_id,
+            displays: wire_displays,
+        });
 
         // 6. Spawn screen capture loop (targeting ~30-60 FPS)
         let display_for_cap = display.clone();
         let frame_broadcast = frame_tx.clone();
 
         let capture_task = tokio::task::spawn_blocking(move || {
-            #[cfg(target_os = "windows")]
-            {
-                let mut capturer = match WindowsGdiCapturer::new(&display_for_cap) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        tracing::error!("Failed to initialize GDI capturer: {e}");
-                        return;
-                    }
-                };
+            let mut current_id = active_display_id_cap.load(Ordering::Relaxed);
+            let mut capturer = match create_capturer(&display_for_cap) {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::error!("Failed to initialize screen capturer: {e}");
+                    return;
+                }
+            };
 
-                let interval = Duration::from_millis(33); // ~30 fps
-                loop {
-                    let start = std::time::Instant::now();
-                    match capturer.capture_frame() {
-                        Ok(frame) => {
-                            let dirty_rects = frame
-                                .dirty_rects
-                                .into_iter()
-                                .map(|r| ServerRect {
-                                    x: r.x,
-                                    y: r.y,
-                                    width: r.width,
-                                    height: r.height,
-                                })
-                                .collect();
-
-                            let server_frame = ServerFrame {
-                                width: frame.width,
-                                height: frame.height,
-                                rgba: frame.rgba,
-                                dirty_rects,
-                            };
-
-                            let _ = frame_broadcast.send(server_frame);
+            let interval = Duration::from_millis(16); // ~60 fps
+            while !stop_flag_cap.load(Ordering::Relaxed) {
+                let start = std::time::Instant::now();
+                let requested_id = active_display_id_cap.load(Ordering::Relaxed);
+                if requested_id != current_id {
+                    let all_displays = enumerate_displays();
+                    if let Some(target_disp) = all_displays.into_iter().find(|d| d.id == requested_id) {
+                        match create_capturer(&target_disp) {
+                            Ok(new_cap) => {
+                                capturer = new_cap;
+                                current_id = requested_id;
+                                tracing::info!(id = requested_id, "Switched screen capturer to new display");
+                            }
+                            Err(e) => {
+                                tracing::warn!("Failed to switch display capturer to id {requested_id}: {e}");
+                            }
                         }
-                        Err(e) => {
-                            tracing::warn!("Screen capture frame error: {e}");
-                        }
-                    }
-
-                    if let Some(rem) = interval.checked_sub(start.elapsed()) {
-                        std::thread::sleep(rem);
                     }
                 }
+
+                match capturer.capture_frame() {
+                    Ok(frame) => {
+                        let dirty_rects = frame
+                            .dirty_rects
+                            .into_iter()
+                            .map(|r| ServerRect {
+                                x: r.x,
+                                y: r.y,
+                                width: r.width,
+                                height: r.height,
+                            })
+                            .collect();
+
+                        let cursor_pos = frame.cursor.and_then(|c| {
+                            if c.visible && c.x >= 0 && c.y >= 0 {
+                                let x = u16::try_from(c.x).ok()?;
+                                let y = u16::try_from(c.y).ok()?;
+                                Some((x, y))
+                            } else {
+                                None
+                            }
+                        });
+
+                        let server_frame = ServerFrame {
+                            width: frame.width,
+                            height: frame.height,
+                            rgba: frame.rgba,
+                            dirty_rects,
+                            cursor_pos,
+                        };
+
+                        let _ = frame_broadcast.send(server_frame);
+                    }
+                    Err(e) => {
+                        tracing::warn!("Screen capture frame error: {e}");
+                    }
+                }
+
+                if let Some(rem) = interval.checked_sub(start.elapsed()) {
+                    std::thread::sleep(rem);
+                }
             }
+            tracing::info!("Screen capture loop stopped");
         });
 
         // 7. Spawn guest event processing loop
         let injector_events = Arc::clone(&injector);
         let app_handle = app.clone();
+        let guests_map = Arc::clone(&server_handle.guests);
+        let server_handle_events = Arc::clone(&server_handle);
+        let lan_broadcast_active = Arc::new(AtomicBool::new(false));
+        let lan_broadcast_active_event = Arc::clone(&lan_broadcast_active);
+
+        let last_clipboard = Arc::new(std::sync::Mutex::new(String::new()));
+        let last_clipboard_for_guest = Arc::clone(&last_clipboard);
+        let last_clipboard_for_poll = Arc::clone(&last_clipboard);
 
         let event_task = tokio::spawn(async move {
-            let mut permissions: HashMap<String, GuestPermission> = HashMap::new();
-
             while let Some(event) = guest_event_rx.recv().await {
                 match event {
                     GuestEvent::ClientConnected { guest_id, addr } => {
-                        let perm = GuestPermission {
-                            allow_mouse: !req.default_view_only,
-                            allow_keyboard: !req.default_view_only,
-                            allow_clipboard: true,
-                        };
-                        permissions.insert(guest_id.clone(), perm);
                         let _ = app_handle.emit(
                             "host-guest-connected",
                             serde_json::json!({
@@ -241,9 +307,24 @@ impl HostManager {
                                 "view_only": req.default_view_only,
                             }),
                         );
+                        let all_displays = enumerate_displays();
+                        let active_id = active_display_id_event.load(Ordering::Relaxed);
+                        let wire_displays: Vec<WireDisplayInfo> = all_displays
+                            .iter()
+                            .map(|d| WireDisplayInfo {
+                                id: d.id,
+                                name: d.name.clone(),
+                                width: d.width,
+                                height: d.height,
+                                is_primary: d.is_primary,
+                            })
+                            .collect();
+                        server_handle_events.broadcast_control(OrchardWireControl::DisplayList {
+                            active_display_id: active_id,
+                            displays: wire_displays,
+                        });
                     }
                     GuestEvent::ClientDisconnected { guest_id } => {
-                        permissions.remove(&guest_id);
                         injector_events.lock().await.release_all();
                         let _ = app_handle.emit(
                             "host-guest-disconnected",
@@ -258,21 +339,226 @@ impl HostManager {
                         x,
                         y,
                     } => {
-                        let perm = permissions.get(&guest_id).copied().unwrap_or_default();
-                        injector_events
+                        let view_only = guests_map
                             .lock()
                             .await
-                            .inject_pointer(button_mask, x, y, &perm);
+                            .get(&guest_id)
+                            .map_or(req.default_view_only, |g| g.view_only);
+                        if !view_only {
+                            let perm = GuestPermission {
+                                allow_mouse: true,
+                                allow_keyboard: true,
+                                allow_clipboard: true,
+                            };
+                            injector_events
+                                .lock()
+                                .await
+                                .inject_pointer(button_mask, x, y, &perm);
+                        }
                     }
                     GuestEvent::Key {
                         guest_id,
                         down,
                         keysym,
                     } => {
-                        let perm = permissions.get(&guest_id).copied().unwrap_or_default();
-                        injector_events.lock().await.inject_key(down, keysym, &perm);
+                        let view_only = guests_map
+                            .lock()
+                            .await
+                            .get(&guest_id)
+                            .map_or(req.default_view_only, |g| g.view_only);
+                        if !view_only {
+                            let perm = GuestPermission {
+                                allow_mouse: true,
+                                allow_keyboard: true,
+                                allow_clipboard: true,
+                            };
+                            injector_events.lock().await.inject_key(down, keysym, &perm);
+                        }
+                    }
+                    GuestEvent::Clipboard { guest_id, text } => {
+                        if let Ok(mut guard) = last_clipboard_for_guest.lock() {
+                            (*guard).clone_from(&text);
+                        }
+                        if let Ok(mut cb) = arboard::Clipboard::new() {
+                            let _ = cb.set_text(text.clone());
+                        }
+                        let _ = app_handle.emit(
+                            "host-clipboard-update",
+                            serde_json::json!({
+                                "guest_id": guest_id,
+                                "text": text,
+                            }),
+                        );
+                    }
+                    GuestEvent::SwitchDisplay { guest_id, display_id } => {
+                        let all_displays = enumerate_displays();
+                        if let Some(target) = all_displays.iter().find(|d| d.id == display_id) {
+                            if let Ok(mut disp_guard) = session_display_for_event.write() {
+                                *disp_guard = target.clone();
+                            }
+                            active_display_id_event.store(display_id, Ordering::SeqCst);
+                            injector_events.lock().await.update_bounds(target.x, target.y, target.width, target.height);
+                            let wire_displays: Vec<WireDisplayInfo> = all_displays
+                                .iter()
+                                .map(|d| WireDisplayInfo {
+                                    id: d.id,
+                                    name: d.name.clone(),
+                                    width: d.width,
+                                    height: d.height,
+                                    is_primary: d.is_primary,
+                                })
+                                .collect();
+                            server_handle_events.broadcast_control(OrchardWireControl::DisplayList {
+                                active_display_id: display_id,
+                                displays: wire_displays,
+                            });
+                            let _ = app_handle.emit(
+                                "host-display-switched",
+                                serde_json::json!({
+                                    "guest_id": guest_id,
+                                    "display_id": display_id,
+                                    "name": target.name,
+                                    "width": target.width,
+                                    "height": target.height,
+                                }),
+                            );
+                        }
+                    }
+                    GuestEvent::FileChunk {
+                        guest_id,
+                        transfer_id,
+                        file_name,
+                        offset,
+                        total_bytes,
+                        data,
+                        is_last,
+                    } => {
+                        let clean_name = std::path::Path::new(&file_name)
+                            .file_name()
+                            .and_then(|f| f.to_str())
+                            .unwrap_or("received_file")
+                            .to_string();
+
+                        let download_dir = dirs::download_dir()
+                            .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+                            .unwrap_or_else(|| std::path::PathBuf::from("."));
+                        let target_dir = download_dir.join("OrchardPane");
+                        let _ = std::fs::create_dir_all(&target_dir);
+                        let dest_path = target_dir.join(&clean_name);
+
+                        if let Ok(mut file) = std::fs::OpenOptions::new()
+                            .create(true)
+                            .write(true)
+                            .truncate(offset == 0)
+                            .open(&dest_path)
+                        {
+                            let _ = file.seek(SeekFrom::Start(offset));
+                            let _ = file.write_all(&data);
+                        }
+
+                        let _ = app_handle.emit(
+                            "host-file-transfer-progress",
+                            serde_json::json!({
+                                "guest_id": guest_id,
+                                "transfer_id": transfer_id,
+                                "file_name": clean_name,
+                                "offset": offset + data.len() as u64,
+                                "total_bytes": total_bytes,
+                                "is_last": is_last,
+                            }),
+                        );
+                    }
+                    GuestEvent::QualityModeChanged { guest_id, mode } => {
+                        tracing::info!(%guest_id, %mode, "Guest requested streaming quality mode change");
+                        lan_broadcast_active_event.store(mode == "LanBroadcast", Ordering::Relaxed);
                     }
                 }
+            }
+        });
+
+        // 8. Spawn LAN UDP multicast broadcast task
+        let mcast_broadcaster = Arc::new(Mutex::new(
+            MulticastBroadcaster::bind(MULTICAST_PORT).await.ok(),
+        ));
+        let mut mcast_frame_rx = frame_tx.subscribe();
+        let mcast_active = Arc::clone(&lan_broadcast_active);
+        let mcast_sender = Arc::clone(&mcast_broadcaster);
+        let stop_mcast = Arc::clone(&stop_flag);
+
+        let mcast_task = tokio::spawn(async move {
+            while !stop_mcast.load(Ordering::Relaxed) {
+                match mcast_frame_rx.recv().await {
+                    Ok(frame) => {
+                        if mcast_active.load(Ordering::Relaxed) && !frame.dirty_rects.is_empty() {
+                            let dirty_rects: Vec<DirtyRect> = frame
+                                .dirty_rects
+                                .iter()
+                                .map(|r| {
+                                    let mut rgba = Vec::with_capacity(r.width as usize * r.height as usize * 4);
+                                    for row in 0..r.height {
+                                        let src_idx = ((r.y + row) as usize * frame.width as usize + r.x as usize) * 4;
+                                        let end_idx = src_idx + r.width as usize * 4;
+                                        if end_idx <= frame.rgba.len() {
+                                            rgba.extend_from_slice(&frame.rgba[src_idx..end_idx]);
+                                        }
+                                    }
+                                    DirtyRect {
+                                        x: r.x,
+                                        y: r.y,
+                                        width: r.width,
+                                        height: r.height,
+                                        rgba,
+                                    }
+                                })
+                                .collect();
+                            let packed = pack_binary_frame_batch(
+                                frame.width,
+                                frame.height,
+                                &dirty_rects,
+                            );
+                            let mut guard = mcast_sender.lock().await;
+                            if let Some(broadcaster) = guard.as_mut() {
+                                if let Err(e) = broadcaster.broadcast_frame(&packed).await {
+                                    tracing::warn!("Multicast broadcast frame failed: {e}");
+                                }
+                            }
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+
+        // 9. Spawn Host Clipboard Change Poller (500ms)
+        let server_handle_for_clip = Arc::clone(&server_handle);
+        let stop_flag_clip = Arc::clone(&stop_flag);
+
+        let clipboard_task = tokio::task::spawn_blocking(move || {
+            let mut clipboard = match arboard::Clipboard::new() {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::warn!("Failed to initialize host clipboard listener: {e}");
+                    return;
+                }
+            };
+
+            while !stop_flag_clip.load(Ordering::Relaxed) {
+                if let Ok(current_text) = clipboard.get_text() {
+                    if !current_text.is_empty() {
+                        let mut should_broadcast = false;
+                        if let Ok(mut guard) = last_clipboard_for_poll.lock() {
+                            if *guard != current_text {
+                                (*guard).clone_from(&current_text);
+                                should_broadcast = true;
+                            }
+                        }
+                        if should_broadcast {
+                            server_handle_for_clip.broadcast_clipboard(current_text);
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(500));
             }
         });
 
@@ -290,12 +576,16 @@ impl HostManager {
             server_handle,
             _advertiser: advertiser,
             injector,
-            display,
+            display: session_display,
+            active_display_id,
             auth_mode: req.auth_mode,
-            stop_notify,
+            stop_flag,
             capture_task,
             event_task,
+            mcast_task,
+            clipboard_task,
             window_hwnd,
+            app_handle: app.clone(),
         });
 
         Ok(status)
@@ -305,10 +595,12 @@ impl HostManager {
     pub(crate) async fn stop_hosting(&self) -> Result<(), String> {
         let mut guard = self.active_session.lock().await;
         if let Some(session) = guard.take() {
+            session.stop_flag.store(true, Ordering::SeqCst);
             session.server_handle.stop();
-            session.stop_notify.notify_waiters();
             session.capture_task.abort();
             session.event_task.abort();
+            session.mcast_task.abort();
+            session.clipboard_task.abort();
 
             session.injector.lock().await.release_all();
 
@@ -325,7 +617,7 @@ impl HostManager {
     pub(crate) async fn kick_guest(&self, guest_id: &str) -> Result<(), String> {
         let guard = self.active_session.lock().await;
         if let Some(ref session) = *guard {
-            session.server_handle.guests.lock().await.remove(guest_id);
+            session.server_handle.kick_guest(guest_id).await;
             session.injector.lock().await.release_all();
             Ok(())
         } else {
@@ -349,6 +641,73 @@ impl HostManager {
                 Ok(())
             } else {
                 Err(format!("Guest {guest_id} not found"))
+            }
+        } else {
+            Err("Host server is not running".to_string())
+        }
+    }
+
+    /// Broadcasts text to all connected guests via ServerCutText (msg_type 3).
+    pub(crate) async fn send_host_clipboard(&self, text: String) -> Result<(), String> {
+        let guard = self.active_session.lock().await;
+        if let Some(ref session) = *guard {
+            session.server_handle.broadcast_clipboard(text);
+            Ok(())
+        } else {
+            Err("Host server is not running".to_string())
+        }
+    }
+
+    /// Broadcasts desktop audio packet to connected OrchardStream guests.
+    #[allow(dead_code)]
+    pub(crate) async fn broadcast_audio(&self, pkt: orchardpane_rfb_protocol::AudioPacket) -> Result<(), String> {
+        let guard = self.active_session.lock().await;
+        if let Some(ref session) = *guard {
+            session.server_handle.broadcast_audio(pkt);
+            Ok(())
+        } else {
+            Err("Host server is not running".to_string())
+        }
+    }
+
+    /// Switches the captured monitor live during hosting.
+    pub(crate) async fn switch_display(&self, display_id: u32) -> Result<(), String> {
+        let guard = self.active_session.lock().await;
+        if let Some(ref session) = *guard {
+            let displays = enumerate_displays();
+            if let Some(target) = displays.iter().find(|d| d.id == display_id) {
+                if let Ok(mut disp_guard) = session.display.write() {
+                    *disp_guard = target.clone();
+                }
+                session.active_display_id.store(display_id, Ordering::SeqCst);
+                session.injector.lock().await.update_bounds(target.x, target.y, target.width, target.height);
+                let wire_displays: Vec<WireDisplayInfo> = displays
+                    .iter()
+                    .map(|d| WireDisplayInfo {
+                        id: d.id,
+                        name: d.name.clone(),
+                        width: d.width,
+                        height: d.height,
+                        is_primary: d.is_primary,
+                    })
+                    .collect();
+                session.server_handle.broadcast_control(OrchardWireControl::DisplayList {
+                    active_display_id: display_id,
+                    displays: wire_displays,
+                });
+                let _ = session.app_handle.emit(
+                    "host-display-switched",
+                    serde_json::json!({
+                        "guest_id": "host",
+                        "display_id": display_id,
+                        "name": target.name,
+                        "width": target.width,
+                        "height": target.height,
+                    }),
+                );
+                Ok(())
+            } else {
+                Err(format!("Display {display_id} not found"))
             }
         } else {
             Err("Host server is not running".to_string())
