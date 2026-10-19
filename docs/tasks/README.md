@@ -90,6 +90,10 @@ Our Round 6 audit of the executed Tasks 19–20 codebase identified 3 final impr
 21. [**`21-fix-connect-modal-no-auth-and-per-peer-stream-telemetry`**](./21-fix-connect-modal-no-auth-and-per-peer-stream-telemetry/IMPLEMENTATION_PLAN.md) — Remove the blocking `required` attribute on the password field in `ConnectModal.tsx` so users can connect to `"No Auth (Open)"` (`HostAuthMode::None`) hosts with an empty password, and isolate `StreamEngine` per `MacSessionHandle` so `1x2` and `2x2` Multi-Peer Matrix Viewports report independent FPS, bandwidth, and RTT telemetry.
 22. [**`22-upgrade-standalone-python-zrle-loopback-and-cross-platform-ui`**](./22-upgrade-standalone-python-zrle-loopback-and-cross-platform-ui/IMPLEMENTATION_PLAN.md) — Upgrade `orchardpane_standalone.py` with a multi-NIC self-connection loopback guard (preventing the Mirror Effect bug), full RFC 6143 ZRLE palette subencodings (`2..=16`, `130..=255`) + `CopyRect (1)` handling, and a `"Disconnect"` button + `Ctrl <-> ⌘` toggle + Windows/Linux gesture support.
 
+### Phase 9: Frame Fan-Out, Real-Time Audio Delivery & Auto-Reconnect (Completed ✅)
+Following live end-to-end testing of the executed Tasks 10–22 codebase against a real macOS Screen Sharing host (Windows → Mac mini over LAN), Task 23 closed three viewer-side gaps (67/67 Rust tests passing, 0 Clippy/ESLint/TS warnings, live-verified over WebView2 CDP):
+23. [**`23-viewer-fanout-realtime-audio-and-auto-reconnect`**](./23-viewer-fanout-realtime-audio-and-auto-reconnect/IMPLEMENTATION_PLAN.md) — Replace the last-writer-wins `Option<Channel>` frame channel with a keyed `HashMap` fan-out (`stream_frames` takes a per-attach `channel_id`, new `detach_frame_stream` command, `broadcast_frame` helper shared by the reader and multicast receiver), carry audio PCM as base64 instead of a JSON byte array (~5x → ~1.33x IPC overhead) with correct multi-channel WebAudio playback, and add RustDesk-style auto-reconnect with exponential backoff (1s→10s, 6 attempts) using the stored keyring credential, cancelled by any manual disconnect/connect.
+
 
 
 

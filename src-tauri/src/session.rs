@@ -1,5 +1,6 @@
 //! Asynchronous background session tasks for each connected Mac Mini.
 
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
@@ -93,10 +94,55 @@ pub(crate) struct PeerDisconnectedPayload {
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+/// UI viewport channels attached to one session, keyed by a client-generated
+/// channel id. Several viewports (1x2/2x2 layouts) can watch the same peer,
+/// and re-attaching with a fresh id never clobbers another viewport's channel.
+pub(crate) type FrameChannels =
+    Arc<Mutex<std::collections::HashMap<String, Channel<InvokeResponseBody>>>>;
+
+/// Sends one packed frame to every attached viewport channel, dropping any
+/// channel whose webview has gone away. Returns how many viewports received it.
+async fn broadcast_frame(channels: &FrameChannels, payload: Vec<u8>) -> usize {
+    let mut guard = channels.lock().await;
+    if guard.is_empty() {
+        return 0;
+    }
+    let ids: Vec<String> = guard.keys().cloned().collect();
+    let Some((last, rest)) = ids.split_last() else {
+        return 0;
+    };
+    let mut sent = 0usize;
+    let mut dead: Vec<&str> = Vec::new();
+    for id in rest {
+        if let Some(channel) = guard.get(id) {
+            match channel.send(InvokeResponseBody::Raw(payload.clone())) {
+                Ok(()) => sent += 1,
+                Err(e) => {
+                    tracing::debug!(channel_id = %id, error = %e, "Dropping frame channel with closed webview");
+                    dead.push(id.as_str());
+                }
+            }
+        }
+    }
+    if let Some(channel) = guard.get(last) {
+        match channel.send(InvokeResponseBody::Raw(payload)) {
+            Ok(()) => sent += 1,
+            Err(e) => {
+                tracing::debug!(channel_id = %last, error = %e, "Dropping frame channel with closed webview");
+                dead.push(last.as_str());
+            }
+        }
+    }
+    for id in dead {
+        guard.remove(id);
+    }
+    sent
+}
+
 pub(crate) struct MacSessionHandle {
     pub server_init: ServerInit,
     pub cmd_tx: mpsc::Sender<SessionCommand>,
-    pub frame_channel: Arc<Mutex<Option<Channel<InvokeResponseBody>>>>,
+    pub frame_channels: FrameChannels,
     pub stream_engine: Arc<Mutex<StreamEngine>>,
 }
 
@@ -129,11 +175,10 @@ impl MacSessionHandle {
         let read_mac_id = mac_id;
         let cmd_tx_clone = cmd_tx.clone();
         let app_reader = app.clone();
-        let frame_channel: Arc<Mutex<Option<Channel<InvokeResponseBody>>>> =
-            Arc::new(Mutex::new(None));
-        let reader_channel = Arc::clone(&frame_channel);
+        let frame_channels: FrameChannels = Arc::new(Mutex::new(std::collections::HashMap::new()));
+        let reader_channels = Arc::clone(&frame_channels);
         let engine_reader = Arc::clone(&stream_engine);
-        let mcast_channel = Arc::clone(&frame_channel);
+        let mcast_channels = Arc::clone(&frame_channels);
         let mcast_engine = Arc::clone(&stream_engine);
         let mcast_running = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mcast_running_writer = Arc::clone(&mcast_running);
@@ -173,7 +218,7 @@ impl MacSessionHandle {
                                 }
                                 let is_mcast = mode == "LanBroadcast";
                                 if is_mcast && !mcast_running_writer.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                                    let channel_for_mcast = Arc::clone(&mcast_channel);
+                                    let channel_for_mcast = Arc::clone(&mcast_channels);
                                     let mcast_flag = Arc::clone(&mcast_running_writer);
                                     let engine_for_mcast = Arc::clone(&mcast_engine);
                                     tokio::spawn(async move {
@@ -201,9 +246,11 @@ impl MacSessionHandle {
                                                                 let mut eng = engine_for_mcast.lock().await;
                                                                 eng.record_incoming_frame(payload_len, 0.5, 1);
                                                             }
-                                                            if let Some(ch) = channel_for_mcast.lock().await.as_ref() {
-                                                                let _ = ch.send(InvokeResponseBody::Raw(frame_payload.clone()));
-                                                            }
+                                                            let _ = broadcast_frame(
+                                                                &channel_for_mcast,
+                                                                std::mem::take(&mut frame_payload),
+                                                            )
+                                                            .await;
                                                         }
                                                         frame_payload.clear();
                                                     }
@@ -450,15 +497,8 @@ impl MacSessionHandle {
                                 let mut engine = engine_reader.lock().await;
                                 engine.record_incoming_frame(packed_len, decode_ms, rect_count);
                             }
-                            let mut sent_via_channel = false;
-                            if let Some(ch) = reader_channel.lock().await.as_ref() {
-                                if let Err(e) = ch.send(InvokeResponseBody::Raw(packed)) {
-                                    tracing::warn!(mac_id = %read_mac_id, error = %e, "Failed to send binary frame over channel");
-                                } else {
-                                    sent_via_channel = true;
-                                }
-                            }
-                            if !sent_via_channel {
+                            let delivered = broadcast_frame(&reader_channels, packed).await;
+                            if delivered == 0 {
                                 if let Err(e) = app_reader.emit(
                                     "mac-frame-update",
                                     FrameBatchPayload {
@@ -544,13 +584,18 @@ impl MacSessionHandle {
                         }
                     }
                     ServerEvent::Audio(pkt) => {
+                        // PCM crosses the webview IPC as base64: a JSON number
+                        // array costs ~5x the bytes and heavy parse time, which
+                        // is far too slow for real-time audio.
+                        let pcm_base64 = base64::engine::general_purpose::STANDARD
+                            .encode(&pkt.pcm_i16_le);
                         if let Err(e) = app_reader.emit(
                             "peer-audio-frame",
                             serde_json::json!({
                                 "mac_id": read_mac_id.clone(),
                                 "sample_rate": pkt.sample_rate,
                                 "channels": pkt.channels,
-                                "pcm_i16_le": pkt.pcm_i16_le,
+                                "pcm_i16_le_base64": pcm_base64,
                             }),
                         ) {
                             tracing::warn!(mac_id = %read_mac_id, error = %e, "Failed to emit peer-audio-frame");
@@ -580,7 +625,7 @@ impl MacSessionHandle {
         Ok(Self {
             server_init,
             cmd_tx,
-            frame_channel,
+            frame_channels,
             stream_engine,
         })
     }

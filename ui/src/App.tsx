@@ -44,6 +44,11 @@ function getOsBadge(osKind?: PeerOsKind) {
   }
 }
 
+// Auto-reconnect policy: exponential backoff, capped at 10s between attempts.
+const MAX_AUTO_RECONNECT_ATTEMPTS = 6;
+const AUTO_RECONNECT_BASE_DELAY_MS = 1000;
+const AUTO_RECONNECT_MAX_DELAY_MS = 10_000;
+
 export function App() {
   const [peers, setPeers] = useState<PeerDevice[]>([]);
   const [activePeerId, setActivePeerId] = useState<string | null>(null);
@@ -89,6 +94,118 @@ export function App() {
       console.warn("Failed to trigger gesture:", err);
     });
   }, []);
+
+  // Auto-reconnect: Rust suppresses `peer-disconnected` for locally-initiated
+  // disconnects, so any event that reaches the UI is an unexpected drop.
+  // Retry with exponential backoff using the stored credential (RustDesk-style).
+  const autoReconnectRef = useRef<Map<string, { attempts: number; timer: number | null }>>(new Map());
+
+  const cancelAutoReconnect = useCallback((peerId: string) => {
+    const state = autoReconnectRef.current.get(peerId);
+    if (state?.timer != null) {
+      window.clearTimeout(state.timer);
+    }
+    autoReconnectRef.current.delete(peerId);
+  }, []);
+
+  const performAutoReconnect = useCallback(async function attempt(peerId: string): Promise<void> {
+    const peer = peersRef.current.find((p) => p.id === peerId);
+    const state = autoReconnectRef.current.get(peerId);
+    if (!peer) {
+      autoReconnectRef.current.delete(peerId);
+      return;
+    }
+    if (!state) return;
+
+    let password: string | null = null;
+    try {
+      password = await invoke<string | null>("get_saved_password", { peerId });
+    } catch (err: unknown) {
+      console.warn("Auto-reconnect: failed to read saved password:", err);
+    }
+    if (!password) {
+      autoReconnectRef.current.delete(peerId);
+      setConnectionError(`Connection to ${peer.name} lost. No saved password for auto-reconnect.`);
+      return;
+    }
+
+    try {
+      const info = await invoke<ServerInit>("connect_mac", {
+        macId: peerId,
+        host: peer.host,
+        port: peer.port,
+        username: peer.savedUsername?.trim() ? peer.savedUsername.trim() : null,
+        password,
+      });
+      const detectedOs = detectOsKind(info.is_apple_server, info.desktop_name, peer.osKind ?? "unknown");
+      setPeers((prev) =>
+        prev.map((p) =>
+          p.id === peerId
+            ? {
+                ...p,
+                connected: true,
+                width: info.width || p.width,
+                height: info.height || p.height,
+                isAppleServer: info.is_apple_server,
+                osKind: detectedOs,
+              }
+            : p
+        )
+      );
+      setConnectionError(null);
+      autoReconnectRef.current.delete(peerId);
+      console.info(`Auto-reconnected to ${peer.name}`);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const next = autoReconnectRef.current.get(peerId);
+      if (!next) return;
+      if (next.attempts >= MAX_AUTO_RECONNECT_ATTEMPTS) {
+        autoReconnectRef.current.delete(peerId);
+        setConnectionError(
+          `Auto-reconnect to ${peer.name} failed after ${next.attempts} attempts: ${errMsg}`
+        );
+        return;
+      }
+      const delay = Math.min(
+        AUTO_RECONNECT_BASE_DELAY_MS * 2 ** (next.attempts - 1),
+        AUTO_RECONNECT_MAX_DELAY_MS
+      );
+      next.timer = window.setTimeout(() => {
+        void attempt(peerId);
+      }, delay);
+      setConnectionError(
+        `Reconnecting to ${peer.name} (attempt ${next.attempts + 1}/${MAX_AUTO_RECONNECT_ATTEMPTS})…`
+      );
+    }
+  }, []);
+
+  const scheduleAutoReconnect = useCallback(
+    (peerId: string) => {
+      const peer = peersRef.current.find((p) => p.id === peerId);
+      if (!peer) return;
+      if (!peer.hasSavedPassword) {
+        // Without a stored credential a silent retry can never authenticate.
+        return;
+      }
+      const state = autoReconnectRef.current.get(peerId) ?? { attempts: 0, timer: null };
+      const delay = Math.min(
+        AUTO_RECONNECT_BASE_DELAY_MS * 2 ** state.attempts,
+        AUTO_RECONNECT_MAX_DELAY_MS
+      );
+      state.attempts += 1;
+      if (state.timer != null) {
+        window.clearTimeout(state.timer);
+      }
+      state.timer = window.setTimeout(() => {
+        void performAutoReconnect(peerId);
+      }, delay);
+      autoReconnectRef.current.set(peerId, state);
+      setConnectionError(
+        `Connection to ${peer.name} lost — reconnecting (attempt ${state.attempts}/${MAX_AUTO_RECONNECT_ATTEMPTS})…`
+      );
+    },
+    [performAutoReconnect]
+  );
 
   // Load saved peers from local disk on startup
   useEffect(() => {
@@ -137,6 +254,7 @@ export function App() {
       if (reason && !reason.includes("cleanly")) {
         setConnectionError(`Peer ${mac_id} disconnected: ${reason}`);
       }
+      scheduleAutoReconnect(mac_id);
     });
 
     const unlistenClipboard = listen<ClipboardPayload>("mac-clipboard-update", (event) => {
@@ -208,7 +326,7 @@ export function App() {
         console.warn("Failed to unlisten from hook-key-event:", err);
       });
     };
-  }, [triggerGesture]);
+  }, [triggerGesture, scheduleAutoReconnect]);
 
   const activePeer = peers.find((p) => p.id === activePeerId) ?? peers[0] ?? null;
   const isWindowsOrLinux = activePeer?.osKind === "windows" || activePeer?.osKind === "linux";
@@ -347,6 +465,7 @@ export function App() {
 
   const handleConnectSubmit = async (values: ConnectFormValues) => {
     const targetId = connectTarget?.id ?? `peer-${Date.now()}`;
+    cancelAutoReconnect(targetId);
     try {
       const info = await invoke<ServerInit>("connect_mac", {
         macId: targetId,
@@ -411,6 +530,7 @@ export function App() {
   };
 
   const handleDisconnectPeer = async (peerId: string) => {
+    cancelAutoReconnect(peerId);
     try {
       await invoke("disconnect_mac", { macId: peerId });
       setPeers((prev) =>
@@ -426,6 +546,7 @@ export function App() {
   };
 
   const handleRemovePeer = async (peerId: string) => {
+    cancelAutoReconnect(peerId);
     try {
       await invoke("disconnect_mac", { macId: peerId }).catch(() => {});
       await invoke("remove_saved_peer", { peerId });

@@ -110,6 +110,10 @@ export const MacViewport: FC<Props> = ({
   const pendingPointerRef = useRef<{ x: number; y: number; mask: number } | null>(null);
   const cursorFrameRef = useRef<number | null>(null);
   const pendingCursorRef = useRef<{ x: number; y: number } | null>(null);
+  // Stable per-component base for frame channel ids (initialized lazily in the
+  // attach effect), plus a monotonic sequence so every attach uses a fresh id.
+  const frameChannelBaseRef = useRef<string | null>(null);
+  const frameChannelSeqRef = useRef<number>(0);
   const filterModeRef = useRef<number>(filterMode);
   useEffect(() => {
     filterModeRef.current = filterMode;
@@ -174,8 +178,18 @@ export const MacViewport: FC<Props> = ({
       mac_id: string;
       sample_rate: number;
       channels: number;
-      pcm_i16_le: number[];
+      /** PCM S16LE samples, base64-encoded (raw byte arrays would cost ~5x
+       *  the IPC bytes as JSON number arrays). */
+      pcm_i16_le_base64: string;
     }
+    const decodeBase64 = (value: string): Uint8Array => {
+      const binary = atob(value);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes;
+    };
     const unlistenAudio = listen<AudioPayload>("peer-audio-frame", (event) => {
       if (event.payload.mac_id !== macId || audioMuted) return;
       try {
@@ -187,7 +201,7 @@ export const MacViewport: FC<Props> = ({
         if (ctx.state === "suspended") {
           void ctx.resume();
         }
-        const rawBytes = new Uint8Array(event.payload.pcm_i16_le);
+        const rawBytes = decodeBase64(event.payload.pcm_i16_le_base64);
         const sampleCount = Math.floor(rawBytes.length / 2);
         if (sampleCount === 0) return;
         const int16 = new Int16Array(rawBytes.buffer, rawBytes.byteOffset, sampleCount);
@@ -196,10 +210,12 @@ export const MacViewport: FC<Props> = ({
         const frames = Math.floor(sampleCount / channels);
         if (frames === 0) return;
         const audioBuffer = ctx.createBuffer(channels, frames, sampleRate);
-        const channelData = audioBuffer.getChannelData(0);
-        for (let i = 0; i < frames; i++) {
-          const sample = int16[i * channels] ?? 0;
-          channelData[i] = sample / 32768.0;
+        for (let ch = 0; ch < channels; ch++) {
+          const channelData = audioBuffer.getChannelData(ch);
+          for (let i = 0; i < frames; i++) {
+            const sample = int16[i * channels + ch] ?? 0;
+            channelData[i] = sample / 32768.0;
+          }
         }
         const source = ctx.createBufferSource();
         source.buffer = audioBuffer;
@@ -668,16 +684,27 @@ export const MacViewport: FC<Props> = ({
   // and without it the channel would never attach on the first connect.
   // Attaching later is safe: the session replies with a full refresh on
   // attach, so the first frame can never be lost to a GPU setup race.
+  //
+  // Each attach uses a fresh channel id and detaches its own id on cleanup:
+  // several viewports can watch the same peer (1x2/2x2 layouts), and a stale
+  // detach from a StrictMode remount can never remove a newer channel.
   useEffect(() => {
     if (!connected || !rendererReady) return;
+    if (frameChannelBaseRef.current === null) {
+      frameChannelBaseRef.current = `vp-${Math.random().toString(36).slice(2, 10)}`;
+    }
+    const channelId = `${frameChannelBaseRef.current}-${++frameChannelSeqRef.current}`;
     const frameChannel = new Channel<ArrayBuffer>();
     frameChannel.onmessage = (buffer: ArrayBuffer) => {
       handleBinaryFrame(buffer);
     };
 
-    invoke("stream_frames", { macId, onFrame: frameChannel }).catch((err: unknown) => {
+    invoke("stream_frames", { macId, channelId, onFrame: frameChannel }).catch((err: unknown) => {
       console.warn("Failed to subscribe to binary frame channel:", err);
     });
+    return () => {
+      invoke("detach_frame_stream", { macId, channelId }).catch(() => {});
+    };
   }, [connected, macId, handleBinaryFrame, rendererReady]);
 
   // Hardware cursor synchronization

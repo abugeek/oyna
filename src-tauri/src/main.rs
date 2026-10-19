@@ -162,11 +162,16 @@ async fn release_all_keys(state: tauri::State<'_, AppState>, mac_id: String) -> 
 async fn stream_frames(
     state: tauri::State<'_, AppState>,
     mac_id: String,
+    channel_id: String,
     on_frame: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
 ) -> Result<(), String> {
     let sessions = state.sessions.lock().await;
     if let Some(handle) = sessions.get(&mac_id) {
-        *handle.frame_channel.lock().await = Some(on_frame);
+        handle
+            .frame_channels
+            .lock()
+            .await
+            .insert(channel_id, on_frame);
         // The first full frame may have arrived while the viewport was still
         // mounting (and was therefore dropped). Request one more full update so
         // the freshly attached texture is always fully populated.
@@ -176,6 +181,30 @@ async fn stream_frames(
             .await
             .map_err(|e| format!("Session command channel closed: {e}"))?;
         tracing::info!(%mac_id, "Attached binary frame stream channel; requested full refresh");
+    }
+    Ok(())
+}
+
+/// Removes one viewport's frame channel. Called from the viewport's effect
+/// cleanup so a detached (or remounted) viewport never receives frames meant
+/// for the live one.
+#[tauri::command]
+async fn detach_frame_stream(
+    state: tauri::State<'_, AppState>,
+    mac_id: String,
+    channel_id: String,
+) -> Result<(), String> {
+    let sessions = state.sessions.lock().await;
+    if let Some(handle) = sessions.get(&mac_id) {
+        let removed = handle
+            .frame_channels
+            .lock()
+            .await
+            .remove(&channel_id)
+            .is_some();
+        if removed {
+            tracing::debug!(%mac_id, %channel_id, "Detached binary frame stream channel");
+        }
     }
     Ok(())
 }
@@ -662,6 +691,7 @@ fn main() {
             release_all_keys,
             set_viewport_capture_active,
             stream_frames,
+            detach_frame_stream,
             send_pointer_event,
             send_wheel_event,
             trigger_mac_gesture,

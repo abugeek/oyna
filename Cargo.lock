@@ -2832,6 +2832,7 @@ name = "orchardpane-tauri"
 version = "1.0.0"
 dependencies = [
  "arboard",
+ "base64 0.22.1",
  "dirs 5.0.1",
  "keyring",
  "orchardpane-bonjour-discovery",
