@@ -26,6 +26,7 @@ export const TelemetryOverlay: FC<Props> = ({
 
   const frameTimeMs = (1000 / Math.max(fps, 1)).toFixed(1);
   const bandwidthMbps = metrics ? (metrics.bandwidth_kbps / 1000).toFixed(2) : "0.00";
+  const networkMbps = metrics ? (metrics.network_kbps / 1000).toFixed(2) : "0.00";
   const rttMs = metrics ? metrics.rtt_ms.toFixed(1) : "1.2";
   const decodeMs = metrics ? metrics.decode_time_ms.toFixed(1) : "0.8";
   const lossPct = metrics ? metrics.packet_loss_pct.toFixed(1) : "0.0";
@@ -112,8 +113,12 @@ export const TelemetryOverlay: FC<Props> = ({
           <div style={{ fontWeight: 600 }}>{decodeMs} ms</div>
         </div>
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Bandwidth</span>
-          <div style={{ fontWeight: 600, color: "#38bdf8" }}>{bandwidthMbps} Mbps</div>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Network (Wire)</span>
+          <div style={{ fontWeight: 600, color: "#38bdf8" }}>{networkMbps} Mbps</div>
+        </div>
+        <div>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Pixel Throughput</span>
+          <div style={{ fontWeight: 600, color: "#a78bfa" }}>{bandwidthMbps} Mbps</div>
         </div>
 
         <div>

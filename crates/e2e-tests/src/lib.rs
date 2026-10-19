@@ -462,7 +462,8 @@ mod tests {
 
     /// E2E TEST 8: OrchardStream SIMD XOR-Zstd Wire Negotiation, Live Ping/Pong Latency, and Quality Mode Switching.
     #[tokio::test]
-    async fn test_e2e_orchard_stream_wire_negotiation_and_ping_pong() -> Result<(), Box<dyn std::error::Error>> {
+    async fn test_e2e_orchard_stream_wire_negotiation_and_ping_pong(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let (frame_tx, _) = broadcast::channel(16);
         let (guest_event_tx, mut guest_event_rx) = mpsc::channel(16);
 
@@ -520,7 +521,9 @@ mod tests {
 
         // 5. Test Ping/Pong live RTT control (msg_type 252)
         let ping_time: u64 = 1_700_000_123;
-        let out_ping = OrchardWireControl::Ping { timestamp_us: ping_time };
+        let out_ping = OrchardWireControl::Ping {
+            timestamp_us: ping_time,
+        };
         let ping_json = serde_json::to_vec(&out_ping)?;
         let mut ping_msg = Vec::new();
         ping_msg.push(252u8);
@@ -544,7 +547,9 @@ mod tests {
         }
 
         // 6. Test Quality Mode Change message (msg_type 252)
-        let qual_ctrl = OrchardWireControl::SetQualityMode { mode: "LanBroadcast".to_string() };
+        let qual_ctrl = OrchardWireControl::SetQualityMode {
+            mode: "LanBroadcast".to_string(),
+        };
         let qual_json = serde_json::to_vec(&qual_ctrl)?;
         let mut qual_msg = Vec::new();
         qual_msg.push(252u8);
@@ -555,14 +560,19 @@ mod tests {
 
         // Verify server emits GuestEvent::QualityModeChanged
         let mut found_quality_event = false;
-        while let Ok(event) = tokio::time::timeout(Duration::from_millis(500), guest_event_rx.recv()).await {
+        while let Ok(event) =
+            tokio::time::timeout(Duration::from_millis(500), guest_event_rx.recv()).await
+        {
             if let Some(GuestEvent::QualityModeChanged { mode, .. }) = event {
                 assert_eq!(mode, "LanBroadcast");
                 found_quality_event = true;
                 break;
             }
         }
-        assert!(found_quality_event, "Server must emit QualityModeChanged event");
+        assert!(
+            found_quality_event,
+            "Server must emit QualityModeChanged event"
+        );
 
         // 7. Test OrchardXorZstd frame update (-320)
         let frame_data = vec![123u8; 128 * 128 * 4];
@@ -570,7 +580,12 @@ mod tests {
             width: 128,
             height: 128,
             rgba: frame_data.clone(),
-            dirty_rects: vec![ServerRect { x: 0, y: 0, width: 128, height: 128 }],
+            dirty_rects: vec![ServerRect {
+                x: 0,
+                y: 0,
+                width: 128,
+                height: 128,
+            }],
             cursor_pos: None,
         };
         frame_tx.send(test_frame)?;
@@ -588,7 +603,10 @@ mod tests {
         let rh = client_stream.read_u16().await?;
         let encoding = client_stream.read_i32().await?;
         assert_eq!((rx, ry, rw, rh), (0, 0, 128, 128));
-        assert_eq!(encoding, -320, "Server must encode frame using OrchardXorZstd (-320)");
+        assert_eq!(
+            encoding, -320,
+            "Server must encode frame using OrchardXorZstd (-320)"
+        );
 
         let mut decoder = FrameDecoder::new(128, 128);
         let decoded_update = decoder
@@ -598,7 +616,10 @@ mod tests {
 
         match decoded_update {
             DecodedUpdate::Rect(r) => {
-                assert_eq!(r.rgba, frame_data, "Decoded pixels must match sent frame exactly");
+                assert_eq!(
+                    r.rgba, frame_data,
+                    "Decoded pixels must match sent frame exactly"
+                );
             }
             other => panic!("Expected DecodedUpdate::Rect, got {other:?}"),
         }
@@ -608,7 +629,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_e2e_display_switching_and_host_clipboard_broadcast() -> Result<(), Box<dyn std::error::Error>> {
+    async fn test_e2e_display_switching_and_host_clipboard_broadcast(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let (frame_tx, _) = broadcast::channel(32);
         let (guest_event_tx, mut guest_event_rx) = mpsc::channel(32);
 
@@ -677,7 +699,10 @@ mod tests {
         let clip_len = client_stream.read_u32().await? as usize;
         let mut clip_buf = vec![0u8; clip_len];
         client_stream.read_exact(&mut clip_buf).await?;
-        assert_eq!(String::from_utf8_lossy(&clip_buf), "Test Host Clipboard Content");
+        assert_eq!(
+            String::from_utf8_lossy(&clip_buf),
+            "Test Host Clipboard Content"
+        );
 
         // 7. Test OrchardWireControl DisplayList broadcast
         let displays = vec![
@@ -709,7 +734,10 @@ mod tests {
         client_stream.read_exact(&mut ctrl_buf).await?;
         let parsed_ctrl: OrchardWireControl = serde_json::from_slice(&ctrl_buf)?;
         match parsed_ctrl {
-            OrchardWireControl::DisplayList { active_display_id, displays: list } => {
+            OrchardWireControl::DisplayList {
+                active_display_id,
+                displays: list,
+            } => {
                 assert_eq!(active_display_id, 1);
                 assert_eq!(list.len(), 2);
                 assert_eq!(list[1].width, 2560);
@@ -729,7 +757,9 @@ mod tests {
 
         // Server receives GuestEvent::SwitchDisplay
         let mut found_switch = false;
-        while let Ok(event) = tokio::time::timeout(Duration::from_millis(500), guest_event_rx.recv()).await {
+        while let Ok(event) =
+            tokio::time::timeout(Duration::from_millis(500), guest_event_rx.recv()).await
+        {
             if let Some(GuestEvent::SwitchDisplay { display_id, .. }) = event {
                 assert_eq!(display_id, 2);
                 found_switch = true;
@@ -743,7 +773,12 @@ mod tests {
             width: 2560,
             height: 1440,
             rgba: vec![42u8; 2560 * 1440 * 4],
-            dirty_rects: vec![ServerRect { x: 0, y: 0, width: 2560, height: 1440 }],
+            dirty_rects: vec![ServerRect {
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1440,
+            }],
             cursor_pos: None,
         };
         frame_tx.send(frame2)?;
@@ -768,10 +803,15 @@ mod tests {
                 assert_eq!(rh, 1440);
                 found_desktop_size = true;
             } else {
-                let _ = decoder.decode_rect(&mut client_stream, rx, ry, rw, rh, encoding).await?;
+                let _ = decoder
+                    .decode_rect(&mut client_stream, rx, ry, rw, rh, encoding)
+                    .await?;
             }
         }
-        assert!(found_desktop_size, "Server must emit DesktopSize (-223) on display switch");
+        assert!(
+            found_desktop_size,
+            "Server must emit DesktopSize (-223) on display switch"
+        );
 
         handle.stop();
         Ok(())
@@ -856,15 +896,18 @@ mod tests {
         client_stream.flush().await?;
 
         // 4. Client must immediately receive cached DisplayList
-        let ctrl_type = tokio::time::timeout(Duration::from_millis(500), client_stream.read_u8())
-            .await??;
+        let ctrl_type =
+            tokio::time::timeout(Duration::from_millis(500), client_stream.read_u8()).await??;
         assert_eq!(ctrl_type, 252, "Expected OrchardWireControl (252)");
         let ctrl_len = client_stream.read_u32().await? as usize;
         let mut ctrl_buf = vec![0u8; ctrl_len];
         client_stream.read_exact(&mut ctrl_buf).await?;
         let received_ctrl: OrchardWireControl = serde_json::from_slice(&ctrl_buf)?;
         match received_ctrl {
-            OrchardWireControl::DisplayList { active_display_id, displays } => {
+            OrchardWireControl::DisplayList {
+                active_display_id,
+                displays,
+            } => {
                 assert_eq!(active_display_id, 42);
                 assert_eq!(displays.len(), 1);
                 assert_eq!(displays[0].name, "UltraWide-42");
@@ -889,8 +932,12 @@ mod tests {
         client_stream.write_all(&switch_msg).await?;
         client_stream.flush().await?;
 
-        let blocked_switch = tokio::time::timeout(Duration::from_millis(200), guest_event_rx.recv()).await;
-        assert!(blocked_switch.is_err(), "View-only guest must NOT be able to switch display");
+        let blocked_switch =
+            tokio::time::timeout(Duration::from_millis(200), guest_event_rx.recv()).await;
+        assert!(
+            blocked_switch.is_err(),
+            "View-only guest must NOT be able to switch display"
+        );
 
         // 7. Grant control (view_only = false) and retry SwitchDisplay -> must succeed
         {
@@ -903,7 +950,8 @@ mod tests {
         client_stream.write_all(&switch_msg).await?;
         client_stream.flush().await?;
 
-        let allowed_switch = tokio::time::timeout(Duration::from_millis(500), guest_event_rx.recv()).await?;
+        let allowed_switch =
+            tokio::time::timeout(Duration::from_millis(500), guest_event_rx.recv()).await?;
         match allowed_switch {
             Some(GuestEvent::SwitchDisplay { display_id, .. }) => {
                 assert_eq!(display_id, 99);

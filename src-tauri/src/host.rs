@@ -86,13 +86,10 @@ impl HostManager {
             let guest_map = session.server_handle.guests.lock().await;
             let guests: Vec<GuestInfo> = guest_map.values().cloned().collect();
 
-            let (disp_name, disp_width, disp_height) = session
-                .display
-                .read()
-                .map_or_else(
-                    |_| (String::new(), 0, 0),
-                    |d| (d.name.clone(), d.width, d.height),
-                );
+            let (disp_name, disp_width, disp_height) = session.display.read().map_or_else(
+                |_| (String::new(), 0, 0),
+                |d| (d.name.clone(), d.width, d.height),
+            );
 
             HostStatus {
                 is_hosting: true,
@@ -224,15 +221,22 @@ impl HostManager {
                 let requested_id = active_display_id_cap.load(Ordering::Relaxed);
                 if requested_id != current_id {
                     let all_displays = enumerate_displays();
-                    if let Some(target_disp) = all_displays.into_iter().find(|d| d.id == requested_id) {
+                    if let Some(target_disp) =
+                        all_displays.into_iter().find(|d| d.id == requested_id)
+                    {
                         match create_capturer(&target_disp) {
                             Ok(new_cap) => {
                                 capturer = new_cap;
                                 current_id = requested_id;
-                                tracing::info!(id = requested_id, "Switched screen capturer to new display");
+                                tracing::info!(
+                                    id = requested_id,
+                                    "Switched screen capturer to new display"
+                                );
                             }
                             Err(e) => {
-                                tracing::warn!("Failed to switch display capturer to id {requested_id}: {e}");
+                                tracing::warn!(
+                                    "Failed to switch display capturer to id {requested_id}: {e}"
+                                );
                             }
                         }
                     }
@@ -390,14 +394,22 @@ impl HostManager {
                             }),
                         );
                     }
-                    GuestEvent::SwitchDisplay { guest_id, display_id } => {
+                    GuestEvent::SwitchDisplay {
+                        guest_id,
+                        display_id,
+                    } => {
                         let all_displays = enumerate_displays();
                         if let Some(target) = all_displays.iter().find(|d| d.id == display_id) {
                             if let Ok(mut disp_guard) = session_display_for_event.write() {
                                 *disp_guard = target.clone();
                             }
                             active_display_id_event.store(display_id, Ordering::SeqCst);
-                            injector_events.lock().await.update_bounds(target.x, target.y, target.width, target.height);
+                            injector_events.lock().await.update_bounds(
+                                target.x,
+                                target.y,
+                                target.width,
+                                target.height,
+                            );
                             let wire_displays: Vec<WireDisplayInfo> = all_displays
                                 .iter()
                                 .map(|d| WireDisplayInfo {
@@ -408,10 +420,12 @@ impl HostManager {
                                     is_primary: d.is_primary,
                                 })
                                 .collect();
-                            server_handle_events.broadcast_control(OrchardWireControl::DisplayList {
-                                active_display_id: display_id,
-                                displays: wire_displays,
-                            });
+                            server_handle_events.broadcast_control(
+                                OrchardWireControl::DisplayList {
+                                    active_display_id: display_id,
+                                    displays: wire_displays,
+                                },
+                            );
                             let _ = app_handle.emit(
                                 "host-display-switched",
                                 serde_json::json!({
@@ -494,9 +508,13 @@ impl HostManager {
                                 .dirty_rects
                                 .iter()
                                 .map(|r| {
-                                    let mut rgba = Vec::with_capacity(r.width as usize * r.height as usize * 4);
+                                    let mut rgba = Vec::with_capacity(
+                                        r.width as usize * r.height as usize * 4,
+                                    );
                                     for row in 0..r.height {
-                                        let src_idx = ((r.y + row) as usize * frame.width as usize + r.x as usize) * 4;
+                                        let src_idx = ((r.y + row) as usize * frame.width as usize
+                                            + r.x as usize)
+                                            * 4;
                                         let end_idx = src_idx + r.width as usize * 4;
                                         if end_idx <= frame.rgba.len() {
                                             rgba.extend_from_slice(&frame.rgba[src_idx..end_idx]);
@@ -511,11 +529,8 @@ impl HostManager {
                                     }
                                 })
                                 .collect();
-                            let packed = pack_binary_frame_batch(
-                                frame.width,
-                                frame.height,
-                                &dirty_rects,
-                            );
+                            let packed =
+                                pack_binary_frame_batch(frame.width, frame.height, &dirty_rects);
                             let mut guard = mcast_sender.lock().await;
                             if let Some(broadcaster) = guard.as_mut() {
                                 if let Err(e) = broadcaster.broadcast_frame(&packed).await {
@@ -660,7 +675,10 @@ impl HostManager {
 
     /// Broadcasts desktop audio packet to connected OrchardStream guests.
     #[allow(dead_code)]
-    pub(crate) async fn broadcast_audio(&self, pkt: orchardpane_rfb_protocol::AudioPacket) -> Result<(), String> {
+    pub(crate) async fn broadcast_audio(
+        &self,
+        pkt: orchardpane_rfb_protocol::AudioPacket,
+    ) -> Result<(), String> {
         let guard = self.active_session.lock().await;
         if let Some(ref session) = *guard {
             session.server_handle.broadcast_audio(pkt);
@@ -679,8 +697,15 @@ impl HostManager {
                 if let Ok(mut disp_guard) = session.display.write() {
                     *disp_guard = target.clone();
                 }
-                session.active_display_id.store(display_id, Ordering::SeqCst);
-                session.injector.lock().await.update_bounds(target.x, target.y, target.width, target.height);
+                session
+                    .active_display_id
+                    .store(display_id, Ordering::SeqCst);
+                session.injector.lock().await.update_bounds(
+                    target.x,
+                    target.y,
+                    target.width,
+                    target.height,
+                );
                 let wire_displays: Vec<WireDisplayInfo> = displays
                     .iter()
                     .map(|d| WireDisplayInfo {
@@ -691,10 +716,12 @@ impl HostManager {
                         is_primary: d.is_primary,
                     })
                     .collect();
-                session.server_handle.broadcast_control(OrchardWireControl::DisplayList {
-                    active_display_id: display_id,
-                    displays: wire_displays,
-                });
+                session
+                    .server_handle
+                    .broadcast_control(OrchardWireControl::DisplayList {
+                        active_display_id: display_id,
+                        displays: wire_displays,
+                    });
                 let _ = session.app_handle.emit(
                     "host-display-switched",
                     serde_json::json!({

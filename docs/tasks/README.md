@@ -94,6 +94,16 @@ Our Round 6 audit of the executed Tasks 19–20 codebase identified 3 final impr
 Following live end-to-end testing of the executed Tasks 10–22 codebase against a real macOS Screen Sharing host (Windows → Mac mini over LAN), Task 23 closed three viewer-side gaps (67/67 Rust tests passing, 0 Clippy/ESLint/TS warnings, live-verified over WebView2 CDP):
 23. [**`23-viewer-fanout-realtime-audio-and-auto-reconnect`**](./23-viewer-fanout-realtime-audio-and-auto-reconnect/IMPLEMENTATION_PLAN.md) — Replace the last-writer-wins `Option<Channel>` frame channel with a keyed `HashMap` fan-out (`stream_frames` takes a per-attach `channel_id`, new `detach_frame_stream` command, `broadcast_frame` helper shared by the reader and multicast receiver), carry audio PCM as base64 instead of a JSON byte array (~5x → ~1.33x IPC overhead) with correct multi-channel WebAudio playback, and add RustDesk-style auto-reconnect with exponential backoff (1s→10s, 6 attempts) using the stored keyring credential, cancelled by any manual disconnect/connect.
 
+### Phase 10: Apple Codec Fast Path & Honest Wire Telemetry (Completed ✅)
+
+Live Windows → macOS testing of the Task 23 codebase showed a laggy stream that the UI
+reported as broadband-busting throughput. Task 24 fixed both the encoder negotiation and
+the metric that made the stream look expensive (72/72 Rust tests passing, 0
+Clippy/ESLint/TS warnings, live-verified over WebView2 CDP):
+
+24. [**`24-apple-fast-path-codec-and-wire-telemetry`**](./24-apple-fast-path-codec-and-wire-telemetry/IMPLEMENTATION_PLAN.md) — Negotiate Apple's `0x3ea` "High Quality" still-image codec (`Encoding::AppleRgb565`) instead of ZRLE for macOS hosts (ZRLE omitted so `screensharingd` cannot pick its slowest encoder), implement the decoder for its real on-wire layout (big-endian byte pair, three 5-bit channels in bits 14..0, bit 15 unused — fitted against lossless ZRLE frames to 3.6/255 mean error), add a `CountingReader` wire-byte counter so telemetry distinguishes true socket bandwidth (`network_kbps`, "Network (Wire)") from decoded pixel throughput, and decay idle telemetry to zero via `StreamEngine::tick()`. Result: 37–44 FPS at 6.2–7.5 Mbps versus ~33 Mbps on the old ZRLE path.
+
+
 
 
 

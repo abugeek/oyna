@@ -12,6 +12,10 @@ pub enum Encoding {
     Zlib,
     Tight,
     Zrle,
+    /// Apple still-image codec `0x3ea` ("High Quality", 16-bit RGB 5-6-5 over
+    /// the shared zlib pipeline). Apple's own Screen Sharing client prefers
+    /// this over ZRLE for its fast path.
+    AppleRgb565,
     DesktopSize,
     CursorPos,
     RichCursor,
@@ -31,6 +35,7 @@ impl Encoding {
             Self::Zlib => 6,
             Self::Tight => 7,
             Self::Zrle => 16,
+            Self::AppleRgb565 => 0x3ea,
             Self::DesktopSize => -223,
             Self::CursorPos => -232,
             Self::RichCursor => -239,

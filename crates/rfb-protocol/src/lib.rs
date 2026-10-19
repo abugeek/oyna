@@ -14,7 +14,7 @@ pub use server::{
 use bytes::{BufMut, BytesMut};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
 
@@ -138,7 +138,9 @@ pub enum ServerEvent {
     RemoteClipboard(String),
     ContinuousUpdatesEnded,
     Bell,
-    Pong { timestamp_us: u64 },
+    Pong {
+        timestamp_us: u64,
+    },
     OrchardControl(OrchardWireControl),
     Audio(AudioPacket),
     /// A valid message that carries no client-visible payload.
@@ -154,8 +156,44 @@ pub struct RfbWriter {
 
 #[derive(Debug)]
 pub struct RfbReader {
-    reader: OwnedReadHalf,
+    reader: CountingReader,
     pub decoder: FrameDecoder,
+}
+
+/// Wraps the read half of the socket and counts every byte received so the UI
+/// can report true wire bandwidth (the decoded-pixel throughput is a separate,
+/// much larger number and must not be presented as network usage).
+#[derive(Debug)]
+pub(crate) struct CountingReader {
+    inner: OwnedReadHalf,
+    bytes_read: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl CountingReader {
+    pub(crate) fn new(inner: OwnedReadHalf) -> Self {
+        Self {
+            inner,
+            bytes_read: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        }
+    }
+}
+
+impl AsyncRead for CountingReader {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        let poll = std::pin::Pin::new(&mut this.inner).poll_read(cx, buf);
+        if let std::task::Poll::Ready(Ok(())) = &poll {
+            let received = buf.filled().len().saturating_sub(before);
+            this.bytes_read
+                .fetch_add(received as u64, std::sync::atomic::Ordering::Relaxed);
+        }
+        poll
+    }
 }
 
 pub async fn connect_split(
@@ -257,26 +295,49 @@ pub async fn connect_split(
     writer
         .set_pixel_format(&PixelFormat::bgra32_little_endian())
         .await?;
-    let mut encodings = vec![
-        Encoding::Zrle,
-        Encoding::Zlib,
-        Encoding::CopyRect,
-        Encoding::Raw,
+    let pseudo_encodings = [
         Encoding::CursorPos,
         Encoding::RichCursor,
         Encoding::DesktopSize,
         Encoding::ExtendedDesktopSize,
     ];
-    if is_orchard_host {
-        // Advertise the Orchard extension only to OrchardPane hosts. Apple's
-        // Screen Sharing server must never see an encoding it does not know.
-        encodings.insert(0, Encoding::OrchardXorZstd);
-    }
+    let mut encodings = if is_orchard_host {
+        vec![
+            Encoding::OrchardXorZstd,
+            Encoding::Zrle,
+            Encoding::Zlib,
+            Encoding::CopyRect,
+            Encoding::Raw,
+        ]
+    } else if is_apple_server {
+        // Apple's fast path. Apple's own Screen Sharing client never uses
+        // ZRLE: its quality tiers advertise zlib plus the still-image codecs
+        // (0x3e8/0x3e9/0x3ea) or the DCT codec 0x3f3. With ZRLE in the list
+        // the server picks ZRLE, its slowest encoder, so it is deliberately
+        // omitted here. 0x3ea is the 16-bit-per-pixel "High Quality" codec
+        // over the shared zlib pipeline (roughly 2-6x less wire traffic than
+        // ZRLE at the same resolution); 0x06 is the lossless 32-bit zlib
+        // pass-through fallback. Both are decoded by this crate.
+        vec![
+            Encoding::AppleRgb565,
+            Encoding::Zlib,
+            Encoding::CopyRect,
+            Encoding::Raw,
+        ]
+    } else {
+        vec![
+            Encoding::Zrle,
+            Encoding::Zlib,
+            Encoding::CopyRect,
+            Encoding::Raw,
+        ]
+    };
+    encodings.extend_from_slice(&pseudo_encodings);
     writer.set_encodings(&encodings).await?;
     writer.request_framebuffer_update(false).await?;
 
     let reader = RfbReader {
-        reader: reader_half,
+        reader: CountingReader::new(reader_half),
         decoder: FrameDecoder::new(width, height),
     };
 
@@ -395,9 +456,13 @@ impl RfbWriter {
         Ok(())
     }
 
-    pub async fn send_orchard_control(&mut self, ctrl: &OrchardWireControl) -> Result<(), RfbError> {
-        let json_bytes = serde_json::to_vec(ctrl)
-            .map_err(|e| RfbError::Protocol(format!("Failed to serialize OrchardWireControl: {e}")))?;
+    pub async fn send_orchard_control(
+        &mut self,
+        ctrl: &OrchardWireControl,
+    ) -> Result<(), RfbError> {
+        let json_bytes = serde_json::to_vec(ctrl).map_err(|e| {
+            RfbError::Protocol(format!("Failed to serialize OrchardWireControl: {e}"))
+        })?;
         let mut buf = BytesMut::with_capacity(5 + json_bytes.len());
         buf.put_u8(252);
         buf.put_u32(json_bytes.len() as u32);
@@ -420,8 +485,8 @@ impl RfbWriter {
     }
 }
 
-async fn read_message_payload(
-    reader: &mut OwnedReadHalf,
+async fn read_message_payload<R: AsyncReadExt + Unpin>(
+    reader: &mut R,
     len: usize,
     max_len: usize,
     label: &str,
@@ -437,6 +502,13 @@ async fn read_message_payload(
 }
 
 impl RfbReader {
+    /// Total bytes received on the socket since the connection was established.
+    pub fn wire_bytes(&self) -> u64 {
+        self.reader
+            .bytes_read
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub async fn read_next_event(&mut self) -> Result<ServerEvent, RfbError> {
         let msg_type = self.reader.read_u8().await?;
         match msg_type {
@@ -507,8 +579,7 @@ impl RfbReader {
             253 => {
                 let len = self.reader.read_u32().await? as usize;
                 let buf =
-                    read_message_payload(&mut self.reader, len, 4 * 1024 * 1024, "Audio")
-                        .await?;
+                    read_message_payload(&mut self.reader, len, 4 * 1024 * 1024, "Audio").await?;
                 if let Ok(pkt) = serde_json::from_slice::<AudioPacket>(&buf) {
                     Ok(ServerEvent::Audio(pkt))
                 } else {
@@ -588,7 +659,7 @@ mod lib_tests {
         let (server_stream, _) = listener.accept().await.unwrap();
         let (read_half, _write_half) = server_stream.into_split();
         let mut rfb_reader = RfbReader {
-            reader: read_half,
+            reader: CountingReader::new(read_half),
             decoder: FrameDecoder::new(100, 100),
         };
 

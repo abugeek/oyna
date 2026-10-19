@@ -195,6 +195,8 @@ export interface StreamingMetrics {
   active_codec: VideoCodec;
   fps: number;
   bandwidth_kbps: number;
+  /** True socket bytes/sec (wire bandwidth); bandwidth_kbps is decoded pixel throughput. */
+  network_kbps: number;
   rtt_ms: number;
   decode_time_ms: number;
   packet_loss_pct: number;

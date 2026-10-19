@@ -1334,7 +1334,7 @@ export const MacViewport: FC<Props> = ({
         )}
         <div style={{ background: "rgba(15,20,32,0.85)", border: "1px solid #263047", padding: "4px 10px", borderRadius: 6, fontSize: 11, color: "#93c5fd" }}>
           {connected
-            ? `${isWebGpu ? "⚡ WebGPU" : "🎨 Canvas2D"} • ${width}×${height} • ${fps} FPS${metrics ? ` • ${metrics.rtt_ms.toFixed(1)}ms RTT • ${(metrics.bandwidth_kbps / 1000).toFixed(1)} Mbps` : ""}`
+            ? `${isWebGpu ? "⚡ WebGPU" : "🎨 Canvas2D"} • ${width}×${height} • ${fps} FPS${metrics ? ` • ${metrics.rtt_ms.toFixed(1)}ms RTT • ${(metrics.network_kbps / 1000).toFixed(1)} Mbps net` : ""}`
             : "Disconnected — Click Connect to start remote session"}
         </div>
       </div>

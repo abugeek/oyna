@@ -326,7 +326,11 @@ pub fn encode_zrle_rect_stream(
         compressed.reserve(16384);
         let before_in = compressor.total_in();
         compressor
-            .compress_vec(&uncompressed[in_offset..], &mut compressed, flate2::FlushCompress::None)
+            .compress_vec(
+                &uncompressed[in_offset..],
+                &mut compressed,
+                flate2::FlushCompress::None,
+            )
             .map_err(|e| RfbError::Decode(format!("ZRLE zlib compress failed: {e}")))?;
         let consumed = (compressor.total_in() - before_in) as usize;
         in_offset += consumed;
@@ -383,7 +387,9 @@ pub fn encode_orchard_xor_rect(
             let mut chunks_p = prev_slice.chunks_exact_mut(8);
             let mut chunks_d = delta_slice.chunks_exact_mut(8);
 
-            for (d_chunk, (c_chunk, p_chunk)) in chunks_d.by_ref().zip(chunks_c.zip(chunks_p.by_ref())) {
+            for (d_chunk, (c_chunk, p_chunk)) in
+                chunks_d.by_ref().zip(chunks_c.zip(chunks_p.by_ref()))
+            {
                 let c_val = u64::from_ne_bytes(c_chunk.try_into().unwrap_or_default());
                 let p_val = u64::from_ne_bytes((*p_chunk).try_into().unwrap_or_default());
                 d_chunk.copy_from_slice(&(c_val ^ p_val).to_ne_bytes());
@@ -966,7 +972,8 @@ async fn handle_client_session(
                                         .await;
                                 }
                             }
-                            OrchardWireControl::Pong { .. } | OrchardWireControl::DisplayList { .. } => {}
+                            OrchardWireControl::Pong { .. }
+                            | OrchardWireControl::DisplayList { .. } => {}
                         }
                     }
                 }
@@ -1271,7 +1278,12 @@ async fn handle_client_session(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::manual_assert)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::manual_assert
+)]
 mod tests {
     use super::*;
 
@@ -1335,7 +1347,10 @@ mod tests {
             let encoded =
                 encode_zrle_rect_stream(&mut compressor, &frame_rgba, width, rx, ry, rw, rh)
                     .expect("ZRLE stream encode failed");
-            println!("rect ({rx}, {ry}, {rw}, {rh}): encoded len = {}", encoded.len());
+            println!(
+                "rect ({rx}, {ry}, {rw}, {rh}): encoded len = {}",
+                encoded.len()
+            );
 
             let mut cursor = std::io::Cursor::new(encoded);
             let update = match decoder
@@ -1363,13 +1378,27 @@ mod tests {
             }
 
             if update.rgba.len() != expected.len() {
-                panic!("Length mismatch: got {}, expected {}", update.rgba.len(), expected.len());
+                panic!(
+                    "Length mismatch: got {}, expected {}",
+                    update.rgba.len(),
+                    expected.len()
+                );
             }
-            println!("rect ({rx}, {ry}, {rw}, {rh}) pixel 0: got {:?}, exp {:?}", &update.rgba[0..4], &expected[0..4]);
+            println!(
+                "rect ({rx}, {ry}, {rw}, {rh}) pixel 0: got {:?}, exp {:?}",
+                &update.rgba[0..4],
+                &expected[0..4]
+            );
             for (idx, (got, exp)) in update.rgba.iter().zip(&expected).enumerate() {
                 if got != exp {
                     let pixel_idx = idx / 4;
-                    let channel = match idx % 4 { 0 => "R", 1 => "G", 2 => "B", 3 => "A", _ => "?" };
+                    let channel = match idx % 4 {
+                        0 => "R",
+                        1 => "G",
+                        2 => "B",
+                        3 => "A",
+                        _ => "?",
+                    };
                     panic!("Pixel mismatch at pixel {pixel_idx} channel {channel} (byte {idx}): got {got}, expected {exp}");
                 }
             }
@@ -1664,8 +1693,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_server_cut_text_roundtrip() {
-        use crate::{RfbReader, ServerEvent};
         use crate::decoder::FrameDecoder;
+        use crate::{CountingReader, RfbReader, ServerEvent};
         use tokio::io::AsyncWriteExt;
 
         let sample_text = "OrchardPane clipboard host-to-guest sync 🚀";
@@ -1678,7 +1707,7 @@ mod tests {
         let (server_stream, _) = listener.accept().await.unwrap();
         let (read_half, _write_half) = server_stream.into_split();
         let mut rfb_reader = RfbReader {
-            reader: read_half,
+            reader: CountingReader::new(read_half),
             decoder: FrameDecoder::new(64, 64),
         };
 

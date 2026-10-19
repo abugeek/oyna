@@ -594,11 +594,15 @@ async fn get_streaming_metrics(
     if let Some(ref id) = mac_id {
         let sessions = state.sessions.lock().await;
         if let Some(handle) = sessions.get(id) {
-            let engine = handle.stream_engine.lock().await;
+            let mut engine = handle.stream_engine.lock().await;
+            // Refresh the telemetry window on read so FPS and throughput
+            // decay to zero instead of freezing at the last frame's values.
+            engine.tick();
             return Ok(engine.get_metrics());
         }
     }
-    let engine = state.stream_engine.lock().await;
+    let mut engine = state.stream_engine.lock().await;
+    engine.tick();
     Ok(engine.get_metrics())
 }
 

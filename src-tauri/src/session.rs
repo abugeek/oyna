@@ -420,6 +420,7 @@ impl MacSessionHandle {
             let mut current_w = server_init.width;
             let mut current_h = server_init.height;
             let mut pending_full_refresh = false;
+            let mut last_wire_bytes = 0u64;
             loop {
                 let event = match reader.read_next_event().await {
                     Ok(event) => event,
@@ -432,6 +433,15 @@ impl MacSessionHandle {
                         break;
                     }
                 };
+                let wire_bytes = reader.wire_bytes();
+                let wire_delta = wire_bytes.saturating_sub(last_wire_bytes);
+                last_wire_bytes = wire_bytes;
+                if wire_delta > 0 {
+                    // Wire accounting covers every server event (frames,
+                    // clipboard, bell, pong, ...) so throughput is not
+                    // under-reported on quiet or non-frame traffic.
+                    engine_reader.lock().await.record_network_bytes(wire_delta);
+                }
                 match event {
                     ServerEvent::FrameUpdates(updates) => {
                         let mut rects = Vec::new();
@@ -569,7 +579,11 @@ impl MacSessionHandle {
                         );
                     }
                     ServerEvent::OrchardControl(ctrl) => {
-                        if let OrchardWireControl::DisplayList { active_display_id, displays } = ctrl {
+                        if let OrchardWireControl::DisplayList {
+                            active_display_id,
+                            displays,
+                        } = ctrl
+                        {
                             tracing::info!(mac_id = %read_mac_id, active_display_id, count = displays.len(), "Received peer display list");
                             if let Err(e) = app_reader.emit(
                                 "peer-displays-updated",
@@ -587,8 +601,8 @@ impl MacSessionHandle {
                         // PCM crosses the webview IPC as base64: a JSON number
                         // array costs ~5x the bytes and heavy parse time, which
                         // is far too slow for real-time audio.
-                        let pcm_base64 = base64::engine::general_purpose::STANDARD
-                            .encode(&pkt.pcm_i16_le);
+                        let pcm_base64 =
+                            base64::engine::general_purpose::STANDARD.encode(&pkt.pcm_i16_le);
                         if let Err(e) = app_reader.emit(
                             "peer-audio-frame",
                             serde_json::json!({

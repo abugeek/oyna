@@ -27,6 +27,11 @@ pub struct StreamingMetrics {
     pub active_codec: VideoCodec,
     pub fps: u32,
     pub bandwidth_kbps: u64,
+    /// True bytes received from the socket per second (wire bandwidth). This
+    /// is the number that reflects network usage; `bandwidth_kbps` measures
+    /// decoded pixel throughput (RGBA forwarded to the renderer) and is much
+    /// larger for lossless codecs.
+    pub network_kbps: u64,
     pub rtt_ms: f64,
     pub decode_time_ms: f64,
     pub packet_loss_pct: f32,
@@ -42,6 +47,7 @@ impl Default for StreamingMetrics {
             active_codec: VideoCodec::H264,
             fps: 60,
             bandwidth_kbps: 0,
+            network_kbps: 0,
             rtt_ms: 1.5,
             decode_time_ms: 0.8,
             packet_loss_pct: 0.0,
@@ -86,6 +92,7 @@ pub struct StreamEngine {
     last_stats_update: Instant,
     bytes_since_last_update: usize,
     frames_since_last_update: u32,
+    network_bytes_since_last_update: u64,
 }
 
 impl StreamEngine {
@@ -123,6 +130,7 @@ impl StreamEngine {
             last_stats_update: Instant::now(),
             bytes_since_last_update: 0,
             frames_since_last_update: 0,
+            network_bytes_since_last_update: 0,
         }
     }
 
@@ -354,19 +362,51 @@ impl StreamEngine {
         self.metrics.total_video_frames += 1;
         self.metrics.decode_time_ms = decode_time_ms;
 
-        if now.duration_since(self.last_stats_update) >= Duration::from_millis(500) {
-            let elapsed_sec = now.duration_since(self.last_stats_update).as_secs_f64();
-            if elapsed_sec > 0.0 {
-                self.metrics.fps =
-                    (f64::from(self.frames_since_last_update) / elapsed_sec).round() as u32;
-                self.metrics.bandwidth_kbps = ((self.bytes_since_last_update as f64 * 8.0)
-                    / (elapsed_sec * 1000.0))
-                    .round() as u64;
-            }
-            self.last_stats_update = now;
-            self.bytes_since_last_update = 0;
-            self.frames_since_last_update = 0;
+        self.flush_metrics_if_due(now);
+    }
+
+    /// Recomputes the telemetry window once 500 ms have elapsed. Both frame
+    /// arrivals and raw socket reads drive this, so throughput is attributed
+    /// even when the server sends non-frame traffic, and the idle tick lets
+    /// FPS/bandwidth decay to zero once the remote screen goes quiet.
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    fn flush_metrics_if_due(&mut self, now: Instant) {
+        if now.duration_since(self.last_stats_update) < Duration::from_millis(500) {
+            return;
         }
+        let elapsed_sec = now.duration_since(self.last_stats_update).as_secs_f64();
+        if elapsed_sec > 0.0 {
+            self.metrics.fps =
+                (f64::from(self.frames_since_last_update) / elapsed_sec).round() as u32;
+            self.metrics.bandwidth_kbps = ((self.bytes_since_last_update as f64 * 8.0)
+                / (elapsed_sec * 1000.0))
+                .round() as u64;
+            self.metrics.network_kbps = ((self.network_bytes_since_last_update as f64 * 8.0)
+                / (elapsed_sec * 1000.0))
+                .round() as u64;
+        }
+        self.last_stats_update = now;
+        self.bytes_since_last_update = 0;
+        self.frames_since_last_update = 0;
+        self.network_bytes_since_last_update = 0;
+    }
+
+    /// Adds raw socket bytes received since the last call. Flushed to
+    /// `metrics.network_kbps` by the same 500 ms window that drives FPS.
+    pub fn record_network_bytes(&mut self, bytes: u64) {
+        self.network_bytes_since_last_update =
+            self.network_bytes_since_last_update.saturating_add(bytes);
+        self.flush_metrics_if_due(Instant::now());
+    }
+
+    /// Flushes the telemetry window if it is due, without new data. Called from
+    /// the UI metrics poll so throughput/FPS fall back to zero while idle.
+    pub fn tick(&mut self) {
+        self.flush_metrics_if_due(Instant::now());
     }
 }
 
@@ -407,6 +447,27 @@ mod tests {
 
         let metrics = engine.get_metrics();
         assert_eq!(metrics.current_mode, StreamingQualityMode::UltraText);
+    }
+
+    #[test]
+    fn test_metrics_window_decays_when_idle() {
+        let mut engine = StreamEngine::new(1920, 1080, StreamingQualityMode::BalancedAdaptive);
+
+        // One 500 ms window with a frame and wire traffic.
+        engine.record_network_bytes(125_000);
+        engine.record_incoming_frame(64_000, 0.1, 1);
+        std::thread::sleep(Duration::from_millis(600));
+        engine.tick();
+        let active = engine.get_metrics();
+        assert!(active.network_kbps > 0, "wire bandwidth should be reported");
+        assert!(active.fps > 0, "active window should report a frame rate");
+
+        // A second idle window with no traffic decays both to zero.
+        std::thread::sleep(Duration::from_millis(600));
+        engine.tick();
+        let idle = engine.get_metrics();
+        assert_eq!(idle.network_kbps, 0);
+        assert_eq!(idle.fps, 0);
     }
 
     #[test]

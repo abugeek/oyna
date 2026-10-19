@@ -131,7 +131,8 @@ impl ScreenCapturer for FallbackCapturer {
             chunk[3] = 255;
         }
         self.frame_count += 1;
-        let dirty_rects = compute_dirty_rects_64x64(&self.prev_rgba, &rgba, self.width, self.height);
+        let dirty_rects =
+            compute_dirty_rects_64x64(&self.prev_rgba, &rgba, self.width, self.height);
         self.prev_rgba = rgba.clone();
         let timestamp_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -143,7 +144,11 @@ impl ScreenCapturer for FallbackCapturer {
             height: self.height,
             rgba,
             dirty_rects,
-            cursor: Some(CursorInfo { x: 100, y: 100, visible: true }),
+            cursor: Some(CursorInfo {
+                x: 100,
+                y: 100,
+                visible: true,
+            }),
             timestamp_ms,
         })
     }
