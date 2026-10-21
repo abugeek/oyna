@@ -12,7 +12,10 @@ send raw/tiled pixels (about 240 Mbps for 1080p60). VideoToolbox turns the same
 motion into a normal video stream, and the default constant-quality mode spends
 bits only where the scene changes: on a 1440p60 desktop/text probe it averaged
 **0.7-5 Mbps** while a complex scene can still use the configured ceiling.
-HEVC uses roughly 40% fewer bits than H.264 at the same quality.
+HEVC uses roughly 40% fewer bits than H.264 at the same quality. The viewer
+also exposes 90/120/144 fps; with **Match Mac refresh** enabled, the host
+switches the panel to the selected rate before capture so those are real
+frames, not duplicated 60 Hz frames.
 
 ## Requirements
 
@@ -60,12 +63,13 @@ Then start the server:
 
 ```bash
 # caffeinate keeps a headless Mac's display awake while you stream.
-caffeinate -d -i -m .build/release/orchardpane-host --port 5901 --fps 60 --bitrate 40000
+caffeinate -d -i -m .build/release/orchardpane-host --port 5901 --fps 144 --bitrate 80000
 ```
 
 `--bitrate` is a ceiling. The OrchardStream viewer sends its own ceiling
-(default 20 Mbps, selectable in the overlay) and the host uses the lower of the
-two, so a remote viewer cannot flood a constrained Wi-Fi link. The default
+(default 20 Mbps, selectable up to 80 Mbps in the overlay) and the host uses
+the lower of the two, so a remote viewer cannot flood a constrained Wi-Fi link.
+Live bitrate changes are clamped to the same host ceiling. The default
 rate-control mode is constant quality (`--rc quality`, `--quality 0.72`): the
 encoder spends only what the scene needs, up to that ceiling. The CQ path adds a
 1.15x burst headroom to the cap, so a complex frame can briefly exceed the
@@ -80,7 +84,7 @@ The launcher used on the test Mac is:
 #!/bin/sh
 cd "$HOME/projects/rust/orchardpane/macos-host" || exit 1
 caffeinate -d -i -m ./.build/release/orchardpane-host \
-  --port 5901 --bitrate 40000 2>&1 | tee -a /tmp/orchardpane-host.log
+  --port 5901 --fps 144 --bitrate 80000 2>&1 | tee -a /tmp/orchardpane-host.log
 ```
 
 `--quality` only changes the default for clients that do not send a quality
@@ -123,22 +127,24 @@ the server listens. Allow it on the local network.
 ```
 orchardpane-host [options]
 
-  --port N            TCP port (default 5901)
-  --fps N             capture/encode ceiling (default 60)
-  --bitrate N         hard bitrate ceiling in kbps (default 20000)
-  --codec NAME        auto (default), h264, or hevc
-  --rc NAME           quality (default; macOS 27) or vbr
-  --quality N         constant-quality target 0.5...0.95 (default 0.72)
-  --max-width N       clamp streamed width (default: native display)
-  --max-height N      clamp streamed height (default: native display)
-  --show-cursor       draw the pointer into the captured frames
-  --hide-cursor       do not capture the pointer (default)
-  --list-displays     list displays and exit
-  --selftest          record --seconds to an Annex-B file, then exit
-  --encodetest        encode a synthetic pattern (no capture permission) and exit
-  --seconds N         selftest/encodetest duration (default 5)
-  --out PATH          output path (default orchardpane-selftest.{h264,h265} /
-                      orchardpane-encodetest.{h264,h265})
+  --port N              TCP port (default 5901)
+  --fps N               capture/encode ceiling (default 144)
+  --bitrate N           hard bitrate ceiling in kbps (default 20000)
+  --codec NAME          auto (default), h264, or hevc
+  --rc NAME             quality (default; macOS 27) or vbr
+  --quality N           constant-quality target 0.5...0.95 (default 0.72)
+  --max-width N         clamp streamed width (default: native display)
+  --max-height N        clamp streamed height (default: native display)
+  --match-refresh       let clients switch the display refresh rate (default)
+  --no-match-refresh    never change the display refresh rate
+  --show-cursor         draw the pointer into the captured frames
+  --hide-cursor         do not capture the pointer (default)
+  --list-displays       list displays and exit
+  --selftest            record --seconds to an Annex-B file, then exit
+  --encodetest          encode a synthetic pattern (no capture permission) and exit
+  --seconds N           selftest/encodetest duration (default 5)
+  --out PATH            output path (default orchardpane-selftest.{h264,h265} /
+                        orchardpane-encodetest.{h264,h265})
 ```
 
 `--codec auto` lets each client choose: the Windows viewer asks for HEVC when
@@ -170,6 +176,22 @@ resolution you want first:
   .permanently)`). The older `CGDisplaySetDisplayMode` call can appear to work
   and then silently revert on this macOS.
 
+### High refresh (90-144 fps)
+
+The viewer offers 30, 60, 90, 120 and 144 fps. **Match Mac refresh** is enabled
+by default and sends hello flag bit 0; the host then picks a mode with the same
+pixel size and the closest refresh rate at or above the request, and applies it
+with the persistent Core Graphics configuration API. If the panel tops out
+lower, the host clamps the negotiated fps and `helloAck` reports the real rate,
+so the viewer never claims 120 fps while capturing 60. The selected mode stays
+in place after disconnect; pass `--no-match-refresh` to keep the desktop mode
+fixed, or uncheck the option in the viewer for a single session.
+
+High refresh is hardware-dependent. On the base M4, 1080p120 and 1440p90 are
+the safer targets; 1440p120 is near the media-engine limit and 1440p144 is an
+experiment. The TCP transport is also the first bottleneck under a busy 5 GHz
+link at these rates; UDP/FEC/NACK is the next milestone.
+
 The test Mac is a 27" 2560×1440 panel; with that mode active the host captures
 and encodes true 2560×1440:
 
@@ -188,11 +210,16 @@ gradient tile and a ticker. The bitrate is content-dependent — ScreenCaptureKi
 is changed-frames-only, and CQ spends bits only on the regions that move. A
 busy game or video still climbs toward the ceiling, which is why the ceiling
 and quality preset are both exposed. The VBR rows are the earlier fixed-rate
-baseline and remain useful for comparison.
+baseline and remain useful for comparison. High-refresh sessions use the same
+encoder and transport; the host log and the overlay's decoded-fps readout are
+the quickest way to see what the panel and media engine actually sustain.
 
-The viewer picks the full codec string from the handshake: `avc1.64002a` (High
-4.2) for 1080p, `avc1.640032`/`avc1.640033` for 1440p/4K, and
-`hev1.1.6.L150/L153/L156.B0` for HEVC 1080p60/1440p60/4K.
+The viewer picks the full codec string from the handshake, including the
+level implied by the frame rate: `avc1.64002a` (High 4.2) for 1080p60,
+`avc1.640033` (High 5.1) for 1440p60, `avc1.640034` (High 5.2) for 1440p120
+and 4K60, and `avc1.64003c`/`avc1.64003d` (High 6.0/6.1) for 4K120 and above.
+HEVC uses `hev1.1.6.L150/L153/L156.B0` for 1080p60/1440p60/1440p120 and
+`L183` (6.1) for 4K120.
 
 The log reports the negotiated size and a once-per-second line with fps,
 Mbps, frame count and keyframe count.
@@ -221,9 +248,10 @@ Mbps, frame count and keyframe count.
   `kVTVideoEncoderSpecification_EnableLowLatencyRateControl`,
   `MaxFrameDelayCount = 0`, `RealTime`, and no frame reordering or temporal
   layers. The host retries without the spec if an older runtime rejects it.
-- `PrioritizeEncodingSpeedOverQuality` is **enabled**: 60 fps comes first, and
-  constant-quality mode still decides how many bits each frame gets. On the
-  1440p60 probe the encoder held 56-58 fps with no visible quality penalty.
+- `PrioritizeEncodingSpeedOverQuality` is **enabled**: the selected frame rate
+  comes first, and constant-quality mode still decides how many bits each frame
+  gets. On the 1440p60 probe the encoder held 56-58 fps with no visible quality
+  penalty.
 - ScreenCaptureKit delivers NV12 directly; there is no BGRA→NV12 conversion
   on the hot path.
 - Socket writes happen on the encoder's callback queue, so a slow client
@@ -249,9 +277,10 @@ the RFB path keeps using port 5900 and the existing session code.
 
 See [PROTOCOL.md](PROTOCOL.md). The wire format is deliberately small: a
 16-byte header, an H.264 (codec 1) or HEVC (codec 2) access unit per video
-packet, and fixed-layout input/control packets. The hello has an optional
-trailing quality byte (50-95); older 14-byte hellos are still accepted. All
-integers are big-endian.
+packet, and fixed-layout input/control packets. The hello's flags byte uses bit
+0 to request a display-refresh match, and it has an optional trailing quality
+byte (50-95); older 14-byte hellos are still accepted. All integers are
+big-endian.
 
 ## Troubleshooting
 
@@ -268,4 +297,6 @@ integers are big-endian.
 | CQ bitrate is under 1 Mbps | Expected on a static desktop: changed frames only, and CQ spends nothing on unchanged pixels |
 | Text looks soft at Balanced | Choose **Sharp** in the overlay (0.84) and reconnect; **Efficient** is 0.60 |
 | macOS older than 27 ignores `--quality` | ConstantQualityFactor is unavailable; the host falls back to VBR and the bitrate becomes an average target |
+| Viewer shows a lower fps than selected | The panel or encoder could not reach the request; try 1080p120 or 1440p90, and check the host log for the negotiated refresh |
+| Mac stays at 120/144 Hz after streaming | The display-mode switch is persistent; use `--no-match-refresh` or set the mode manually |
 | Choppy over Wi-Fi | Try a lower `--bitrate` or `--fps`, or a 5 GHz channel with less interference |

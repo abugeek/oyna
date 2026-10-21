@@ -12,8 +12,10 @@
 # mode (for example a headless 1440p configuration).
 cd "$(dirname "$0")" || exit 1
 
-# Defaults: native display size, 60 fps, constant quality 0.72, 40 Mbps hard
-# ceiling. The Windows viewer's selected ceiling (20 Mbps by default) wins when
-# it is lower; the quality selector overrides --quality per session.
+# Defaults: native display size, high-refresh ceiling (144 fps), constant
+# quality 0.72, 80 Mbps hard ceiling. The Windows viewer's selected fps and
+# ceiling win when they are lower; the quality selector overrides --quality per
+# session. "Match Mac refresh" in the viewer switches the panel to the selected
+# rate (90/120/144) before capture starts.
 caffeinate -d -i -m ./.build/release/orchardpane-host \
-  --port 5901 --bitrate 40000 2>&1 | tee -a /tmp/orchardpane-host.log
+  --port 5901 --fps 144 --bitrate 80000 2>&1 | tee -a /tmp/orchardpane-host.log

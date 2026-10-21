@@ -238,6 +238,22 @@ final class ClientSession {
         let pointBounds = CGDisplayBounds(display.displayID)
         let pixelWidth = max(2, Int(CGDisplayPixelsWide(display.displayID)))
         let pixelHeight = max(2, Int(CGDisplayPixelsHigh(display.displayID)))
+        let requestedFps = min(max(1, Int(hello.fps)), max(1, options.fps))
+        var fps = requestedFps
+
+        // A 120 fps capture is only meaningful when the Mac is actually
+        // scanning out at 120 Hz. The client opts in with hello flag bit 0;
+        // the host operator can still disable the switch with --no-match-refresh.
+        if options.matchRefresh && hello.matchDisplayRefresh {
+            let actualRefresh = matchDisplayRefresh(displayID: display.displayID,
+                                                    width: pixelWidth,
+                                                    height: pixelHeight,
+                                                    fps: requestedFps)
+            if actualRefresh > 0, Double(requestedFps) > actualRefresh + 0.5 {
+                fps = max(1, Int(actualRefresh.rounded()))
+                log("display refresh limits the stream to \(fps) fps (requested \(requestedFps))")
+            }
+        }
 
         // A zero --max-width/--max-height means "native display"; the client
         // can still ask for something smaller, but never for an upscale.
@@ -259,7 +275,6 @@ final class ClientSession {
         width = max(2, width & ~1)
         height = max(2, height & ~1)
 
-        let fps = min(max(1, Int(hello.fps)), max(1, options.fps))
         // The viewer negotiates its own rate, but the operator's --bitrate is a
         // hard ceiling so a remote user cannot saturate a constrained link.
         let bitrate = min(min(max(1000, Int(hello.bitrateKbps)), max(1000, options.bitrateKbps)), 100_000)
@@ -391,7 +406,13 @@ final class ClientSession {
         case .requestKeyframe:
             encoder?.requestKeyframe()
         case .setBitrate:
-            encoder?.setBitrate(kbps: Int(event.value))
+            let requested = max(1000, Int(event.value))
+            let cap = max(1000, options.bitrateKbps)
+            let kbps = min(requested, cap)
+            if kbps != requested {
+                log("client requested \(requested) kbps; host ceiling is \(cap) kbps")
+            }
+            encoder?.setBitrate(kbps: kbps)
         case .setFps:
             log("client requested \(event.value) fps (applies on next connection)")
         }

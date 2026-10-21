@@ -46,17 +46,21 @@ cd macos-host
 swift build -c release
 .build/release/orchardpane-host --encodetest --codec hevc --seconds 2  # no permission needed
 .build/release/orchardpane-host --selftest --seconds 5                # needs Screen Recording
-caffeinate -d -i -m .build/release/orchardpane-host --port 5901 --bitrate 40000
+caffeinate -d -i -m .build/release/orchardpane-host --port 5901 --fps 144 --bitrate 80000
 ```
 
 In the Windows app, click **OrchardStream β** (bottom right). The host
 advertises `_orchardpane._tcp` over Bonjour, so the Mac appears by name and the
 address/port fill in automatically. **Auto-connect** is on by default; the
 manual **Scan → Connect** flow and a typed IP still work. Choose
-**1080p / 1440p / 4K**, **30 / 60 fps**, a bitrate ceiling, a quality target
-(**Efficient / Balanced / Sharp**), and **Auto / HEVC / H.264**. Settings
-persist across launches. See `macos-host/README.md` for permissions and
-`macos-host/PROTOCOL.md` for the wire format.
+**1080p / 1440p / 4K**, **30 / 60 / 90 / 120 / 144 fps**, a bitrate ceiling, a
+quality target (**Efficient / Balanced / Sharp**), and **Auto / HEVC / H.264**.
+**Match Mac refresh** is enabled by default: the host switches the Mac panel to
+the selected rate before capture, so 120 fps is 120 real frames rather than
+duplicated 60 Hz frames. If the panel cannot reach the requested rate, the host
+keeps the closest supported mode, clamps the stream, and reports the actual fps
+in the handshake. Settings persist across launches. See `macos-host/README.md`
+for permissions and `macos-host/PROTOCOL.md` for the wire format.
 
 Requirements: macOS 13+, Screen Recording and Accessibility permissions.
 Constant-quality mode needs macOS 27; older systems automatically use VBR. The
@@ -64,7 +68,10 @@ host package is compiled against a real macOS 14 SDK in CI on every push. The
 Windows client has been verified end-to-end at **2560x1440 @ 60 fps HEVC
 (57-58 fps decoded, 0.7-5 Mbps with CQ)** and **2560x1440 @ 30 fps (31 fps
 decoded, 0.4-3.4 Mbps)**, with automatic H.264 fallback (verified by pinning
-the host with `--codec h264`). The existing RFB session path is unchanged.
+the host with `--codec h264`). High-refresh modes are available but remain
+hardware- and panel-dependent: 1080p120 and 1440p90 are the safer targets on
+the base M4, while 1440p144 is an experiment. The existing RFB session path is
+unchanged.
 
 ## How it compares
 
@@ -85,8 +92,9 @@ The current TCP transport is the reliable baseline for a trusted LAN.
   authentication on the beta stream; pairing/TLS and relay are on the roadmap.
 - **Where OrchardPane wins:** it is a native macOS host with no GPU-vendor
   lock-in, a very efficient HEVC desktop mode (0.7-5 Mbps for the 1440p60
-  probe versus 18-20 Mbps for VBR), local-cursor input latency, and a simple
-  Bonjour + auto-connect setup.
+  probe versus 18-20 Mbps for VBR), selectable 90/120/144 fps with automatic
+  panel-refresh matching, local-cursor input latency, and a simple Bonjour +
+  auto-connect setup.
 
 The roadmap is explicit about the remaining gaps: UDP/FEC/NACK/pacing,
 bounded sender queue and adaptive bitrate, loss resilience without RFI,

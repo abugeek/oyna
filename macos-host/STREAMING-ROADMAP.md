@@ -27,6 +27,9 @@ What is already in place:
   reordering, no temporal layers.
 - Content-adaptive constant quality (CQ) by default, with a hard bitrate
   ceiling and per-session Efficient/Balanced/Sharp targets.
+- Selectable 30/60/90/120/144 fps. With the viewer's **Match Mac refresh**
+  option, the host applies a persistent display mode at the requested refresh
+  before capture and reports the actual negotiated rate.
 - 10-second keyframes, in-band VPS/SPS/PPS, immediate keyframe request.
 - Bonjour discovery and auto-connect, persisted settings.
 - A single TCP connection carries video, mouse, keyboard, control and ping.
@@ -43,8 +46,10 @@ Known limits:
 - No audio, clipboard, file transfer, HDR, 10-bit or 4:4:4 in the stream yet.
 - VideoToolbox does not expose reference-frame invalidation (RFI) or
   intra-refresh, so loss recovery relies on keyframes.
-- 60 fps is content-dependent: a simple gradient sustains 58 fps, while a
-  pathological detailed scene can still cost encoder time.
+- Frame rate is content-, panel- and encoder-dependent: a simple gradient
+  sustains 58 fps at 1440p60, while a pathological detailed scene can still
+  cost encoder time. 1080p120 and 1440p90 are the safer high-refresh targets on
+  the base M4; 1440p120/144 are not yet benchmarked.
 
 ## What the leaders do
 
@@ -211,12 +216,15 @@ channel and not complicate the media path.
 
 1. **Quality:** 1440p60 and 1440p30 at CQ 0.60/0.72/0.84, H.264 fallback, with
    VMAF/SSIM and a 1:1 text crop.
-2. **Loss:** 0/1/3/5% packet loss and burst loss with `tc netem` or Windows
+2. **High refresh:** 1080p120, 1440p90, 1440p120 and 1440p144 with the panel at
+   the matching mode; report encoded fps, decoded fps, p95 frame latency and
+   bitrate, and verify that input latency does not regress.
+3. **Loss:** 0/1/3/5% packet loss and burst loss with `tc netem` or Windows
    `clumsy`; report p50/p95 frame latency, dropped frames and recovery time.
-3. **Congestion:** competing download on the same 5 GHz AP; confirm the
+4. **Congestion:** competing download on the same 5 GHz AP; confirm the
    controller lowers bitrate instead of growing latency.
-4. **Latency:** glass-to-glass with a high-speed camera or a timestamp HUD.
-5. **Power/CPU:** host CPU and energy per hour at 1440p60 CQ.
+5. **Latency:** glass-to-glass with a high-speed camera or a timestamp HUD.
+6. **Power/CPU:** host CPU and energy per hour at 1440p60 CQ and 1440p120.
 
 ## Decisions
 
@@ -228,6 +236,9 @@ channel and not complicate the media path.
   proven on lossy Wi-Fi.
 - **H.264 fallback is mandatory.** HEVC is preferred when the Windows decoder
   supports it, but H.264 must always work.
+- **High refresh is end-to-end.** Do not upsample 60 Hz capture to 120 fps and
+  call it 120 fps. The host matches the panel refresh, the encoder runs at the
+  negotiated rate, and `helloAck` reports the real rate.
 - **No authentication claims until pairing/TLS ships.** Treat the current beta
   as a trusted-LAN tool.
 

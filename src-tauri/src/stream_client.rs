@@ -72,11 +72,12 @@ fn hello_packet(
     bitrate_kbps: u32,
     codec: u8,
     quality_percent: u8,
+    flags: u8,
 ) -> Vec<u8> {
     let mut payload = Vec::with_capacity(15);
     payload.extend_from_slice(&1u16.to_be_bytes()); // protocol version
     payload.push(codec); // 1 = H.264 Annex-B, 2 = HEVC Annex-B
-    payload.push(0);
+    payload.push(flags); // bit 0 asks the host to match the display refresh
     payload.extend_from_slice(&width.to_be_bytes());
     payload.extend_from_slice(&height.to_be_bytes());
     payload.extend_from_slice(&fps.to_be_bytes());
@@ -187,6 +188,17 @@ struct OpenedSession {
     write_half: OwnedWriteHalf,
 }
 
+#[derive(Clone, Copy)]
+struct StreamRequest {
+    width: u16,
+    height: u16,
+    fps: u16,
+    bitrate_kbps: u32,
+    codec: u8,
+    quality_percent: u8,
+    flags: u8,
+}
+
 enum OpenFailure {
     /// The host answered `.unsupported`, so another codec may work.
     Unsupported,
@@ -195,12 +207,7 @@ enum OpenFailure {
 
 async fn open_session(
     address: &str,
-    width: u16,
-    height: u16,
-    fps: u16,
-    bitrate_kbps: u32,
-    codec: u8,
-    quality_percent: u8,
+    request: &StreamRequest,
 ) -> Result<OpenedSession, OpenFailure> {
     let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(address))
         .await
@@ -213,12 +220,13 @@ async fn open_session(
     let (mut read_half, mut write_half) = stream.into_split();
     write_half
         .write_all(&hello_packet(
-            width,
-            height,
-            fps,
-            bitrate_kbps,
-            codec,
-            quality_percent,
+            request.width,
+            request.height,
+            request.fps,
+            request.bitrate_kbps,
+            request.codec,
+            request.quality_percent,
+            request.flags,
         ))
         .await
         .map_err(|e| OpenFailure::Message(format!("send hello: {e}")))?;
@@ -251,41 +259,24 @@ async fn open_session(
 /// the host to H.264).
 async fn open_with_fallback(
     address: &str,
-    width: u16,
-    height: u16,
-    fps: u16,
-    bitrate_kbps: u32,
-    codec: u8,
-    quality_percent: u8,
+    request: &StreamRequest,
 ) -> Result<OpenedSession, String> {
-    match open_session(
-        address,
-        width,
-        height,
-        fps,
-        bitrate_kbps,
-        codec,
-        quality_percent,
-    )
-    .await
-    {
+    match open_session(address, request).await {
         Ok(session) => Ok(session),
-        Err(OpenFailure::Unsupported) if codec == 2 => {
+        Err(OpenFailure::Unsupported) if request.codec == 2 => {
             tracing::info!(%address, "host rejected HEVC; retrying with H.264");
-            open_session(
-                address,
-                width,
-                height,
-                fps,
-                bitrate_kbps,
-                1,
-                quality_percent,
-            )
-            .await
-            .map_err(|failure| match failure {
-                OpenFailure::Unsupported => "the host does not support H.264 either".to_string(),
-                OpenFailure::Message(message) => message,
-            })
+            let fallback = StreamRequest {
+                codec: 1,
+                ..*request
+            };
+            open_session(address, &fallback)
+                .await
+                .map_err(|failure| match failure {
+                    OpenFailure::Unsupported => {
+                        "the host does not support H.264 either".to_string()
+                    }
+                    OpenFailure::Message(message) => message,
+                })
         }
         Err(OpenFailure::Unsupported) => Err("the host rejected the stream request".to_string()),
         Err(OpenFailure::Message(message)) => Err(message),
@@ -305,23 +296,24 @@ pub(crate) async fn connect_orchard_stream(
     bitrate_kbps: Option<u32>,
     codec: Option<u8>,
     quality: Option<u8>,
+    match_refresh: Option<bool>,
     on_frame: Channel<InvokeResponseBody>,
 ) -> Result<StreamInfo, String> {
     let address = format!("{host}:{port}");
+    let request = StreamRequest {
+        width: width.unwrap_or(1920),
+        height: height.unwrap_or(1080),
+        fps: fps.unwrap_or(60),
+        bitrate_kbps: bitrate_kbps.unwrap_or(20_000),
+        codec: codec.unwrap_or(1),
+        quality_percent: quality.unwrap_or(72).min(95),
+        flags: u8::from(match_refresh.unwrap_or(false)),
+    };
     let OpenedSession {
         info,
         mut read_half,
         mut write_half,
-    } = open_with_fallback(
-        &address,
-        width.unwrap_or(1920),
-        height.unwrap_or(1080),
-        fps.unwrap_or(60),
-        bitrate_kbps.unwrap_or(20_000),
-        codec.unwrap_or(1),
-        quality.unwrap_or(72).min(95),
-    )
-    .await?;
+    } = open_with_fallback(&address, &request).await?;
 
     tracing::info!(
         %address,
@@ -448,7 +440,7 @@ mod tests {
 
     #[test]
     fn hello_matches_the_wire_format() {
-        let packet = hello_packet(1920, 1080, 60, 20_000, 2, 72);
+        let packet = hello_packet(1920, 1080, 60, 20_000, 2, 72, 1);
         assert_eq!(&packet[0..4], MAGIC);
         assert_eq!(packet[4], TYPE_HELLO);
         assert_eq!(
@@ -457,6 +449,7 @@ mod tests {
         );
         assert_eq!(u16::from_be_bytes([packet[16], packet[17]]), 1);
         assert_eq!(packet[18], 2);
+        assert_eq!(packet[19], 1);
         assert_eq!(u16::from_be_bytes([packet[20], packet[21]]), 1920);
         assert_eq!(u16::from_be_bytes([packet[22], packet[23]]), 1080);
         assert_eq!(u16::from_be_bytes([packet[24], packet[25]]), 60);

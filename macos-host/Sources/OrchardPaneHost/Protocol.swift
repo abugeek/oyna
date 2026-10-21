@@ -200,6 +200,9 @@ func encodePacket(type: PacketType, flags: UInt8, seq: UInt32, payload: Data) ->
 struct HelloRequest {
     let version: UInt16
     let codec: UInt8
+    /// Bit 0 asks the host to switch the main display to the requested fps.
+    /// All other bits are reserved and ignored.
+    let flags: UInt8
     let desiredWidth: UInt16
     let desiredHeight: UInt16
     let fps: UInt16
@@ -208,11 +211,15 @@ struct HelloRequest {
     /// single trailing byte). Older clients omit it and get the host default.
     let qualityPercent: UInt8?
 
+    var matchDisplayRefresh: Bool {
+        flags & 0x01 != 0
+    }
+
     static func parse(_ payload: Data) -> HelloRequest? {
         var reader = ByteReader(payload)
         guard let version = reader.u16(),
               let codec = reader.u8(),
-              let _ = reader.u8(), // flags
+              let flags = reader.u8(),
               let width = reader.u16(),
               let height = reader.u16(),
               let fps = reader.u16(),
@@ -225,6 +232,7 @@ struct HelloRequest {
         let quality = reader.u8()
         return HelloRequest(version: version,
                             codec: codec,
+                            flags: flags,
                             desiredWidth: width,
                             desiredHeight: height,
                             fps: fps,

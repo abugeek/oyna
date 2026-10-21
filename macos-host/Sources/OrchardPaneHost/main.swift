@@ -21,7 +21,9 @@ func log(_ message: String) {
 
 struct HostOptions {
     var port: UInt16 = 5901
-    var fps: Int = 60
+    /// Maximum negotiated rate. The client's request is capped by this; a
+    /// desktop session still asks for 60 by default.
+    var fps: Int = 144
     var bitrateKbps: Int = 20_000
     /// 0 means "native display size"; the client's request is clamped to it.
     var maxWidth: Int = 0
@@ -32,6 +34,10 @@ struct HostOptions {
     /// Constant-quality target used by `.quality`; 0.5 is efficient, 0.95 is
     /// visually lossless for most desktop content.
     var qualityFactor: Double = 0.72
+    /// Allow a client that sets hello flag bit 0 to switch the main display to
+    /// the requested refresh rate. The switch is persistent, like the display
+    /// resolution, and is skipped when the current rate already matches.
+    var matchRefresh: Bool = true
     var showCursor: Bool = false
     var selftest: Bool = false
     var encodeTest: Bool = false
@@ -48,13 +54,15 @@ struct HostOptions {
 
     Options:
       --port N            TCP port to listen on (default 5901)
-      --fps N             maximum capture/encode frame rate (default 60)
+      --fps N             maximum capture/encode frame rate (default 144)
       --bitrate N         bitrate ceiling in kbps (default 20000)
       --codec NAME        auto (default), h264, or hevc
       --rc NAME           quality (default) or vbr
       --quality N         constant-quality target 0.5...0.95 (default 0.72)
       --max-width N       clamp the streamed width (default: native display)
       --max-height N      clamp the streamed height (default: native display)
+      --match-refresh     let clients switch the display refresh rate (default)
+      --no-match-refresh  never change the display refresh rate
       --show-cursor       draw the pointer into the captured frames
       --hide-cursor       do not capture the pointer (default)
       --list-displays     print available displays and exit
@@ -143,6 +151,10 @@ struct HostOptions {
                     throw HostError.unsupported("invalid quality: \(value) (use 0.5...0.95)")
                 }
                 options.qualityFactor = quality
+            case "--match-refresh":
+                options.matchRefresh = true
+            case "--no-match-refresh":
+                options.matchRefresh = false
             case "--show-cursor":
                 options.showCursor = true
             case "--hide-cursor":

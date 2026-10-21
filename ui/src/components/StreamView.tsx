@@ -33,6 +33,7 @@ type SavedSettings = {
   codecMode?: CodecMode;
   quality?: number;
   autoConnect?: boolean;
+  matchRefresh?: boolean;
 };
 
 const VIDEO_MESSAGE_KIND = 1;
@@ -43,6 +44,13 @@ const RESOLUTIONS = [
   { label: "1440p", width: 2560, height: 1440 },
   { label: "4K", width: 3840, height: 2160 },
 ] as const;
+
+// 90/120/144 are real end-to-end rates: the host also switches the Mac's
+// display refresh when "Match Mac refresh" is enabled. Merely duplicating
+// 60 Hz frames would add latency without improving motion.
+const FPS_OPTIONS = [30, 60, 90, 120, 144] as const;
+
+const BITRATE_OPTIONS = [8_000, 12_000, 20_000, 30_000, 40_000, 60_000, 80_000] as const;
 
 // Constant-quality targets understood by the host (0-100). Higher values
 // spend more bits on detail; the bitrate selector remains the hard ceiling.
@@ -72,6 +80,10 @@ function savedResolutionIndex(): number {
   return index >= 0 ? index : 1;
 }
 
+function savedFps(): number {
+  return FPS_OPTIONS.find((option) => option === SAVED.fps) ?? 60;
+}
+
 const MODIFIER_CODES = new Set(["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"]);
 
 function modifierDomCode(flag: "ctrlKey" | "shiftKey" | "altKey" | "metaKey"): string {
@@ -95,22 +107,37 @@ function clampI16(value: number): number {
   return Math.max(-32_768, Math.min(32_767, Math.round(value)));
 }
 
-function avcCodec(width: number, height: number): string {
-  // The level must cover the negotiated frame size: High 4.2 tops out at
-  // 1080p, 5.0 covers 1440p, and 5.1 covers 4K.
-  const pixels = width * height;
-  if (pixels > 2_228_224) {
-    return "avc1.640033";
+function avcCodec(width: number, height: number, fps: number): string {
+  // H.264 levels are limited by macroblocks per second, not just frame size.
+  // Counting the rate matters at 90-144 fps: 1440p60 needs High 5.1, while
+  // 1440p120 needs High 5.2 and 4K120 needs High 6.0.
+  const macroblocksPerSecond =
+    Math.ceil(width / 16) * Math.ceil(height / 16) * fps;
+  if (macroblocksPerSecond > 4_177_920) {
+    return "avc1.64003d"; // High 6.1
   }
-  if (pixels > 1_048_576) {
-    return "avc1.640032";
+  if (macroblocksPerSecond > 2_073_600) {
+    return "avc1.64003c"; // High 6.0
   }
-  return "avc1.64002a";
+  if (macroblocksPerSecond > 983_040) {
+    return "avc1.640034"; // High 5.2
+  }
+  if (macroblocksPerSecond > 589_824) {
+    return "avc1.640033"; // High 5.1
+  }
+  if (macroblocksPerSecond > 522_240) {
+    return "avc1.640032"; // High 5.0
+  }
+  if (macroblocksPerSecond > 245_760) {
+    return "avc1.64002a"; // High 4.2
+  }
+  return "avc1.640028"; // High 4.0
 }
 
 function hevcCodec(width: number, height: number, fps: number): string {
   // HEVC levels are limited by luma samples per second, not just frame size:
-  // 1080p60 needs level 5.0, 1440p60 level 5.1, and 4K60 level 6.1.
+  // 1080p60 needs level 5.0, 1440p60 level 5.1, 1440p120 level 5.2, and
+  // 4K120 level 6.1.
   const lumaRate = width * height * fps;
   let level = 123; // 4.1
   if (lumaRate > 535_680_000) {
@@ -143,8 +170,9 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const [bitrateKbps, setBitrateKbps] = useState(SAVED.bitrateKbps ?? 20_000);
   const [quality, setQuality] = useState(SAVED.quality ?? 72);
   const [autoConnect, setAutoConnect] = useState(SAVED.autoConnect ?? true);
+  const [matchRefresh, setMatchRefresh] = useState(SAVED.matchRefresh ?? true);
   const [resolutionIndex, setResolutionIndex] = useState(savedResolutionIndex);
-  const [fps, setFps] = useState(SAVED.fps === 30 ? 30 : 60);
+  const [fps, setFps] = useState(savedFps);
   const [codecMode, setCodecMode] = useState<CodecMode>(SAVED.codecMode ?? "auto");
   const [hosts, setHosts] = useState<OrchardHost[]>([]);
   const [scanning, setScanning] = useState(false);
@@ -174,12 +202,13 @@ export function StreamView({ onClose }: { onClose: () => void }) {
           codecMode,
           quality,
           autoConnect,
+          matchRefresh,
         }),
       );
     } catch {
       // Storage can be unavailable in hardened webviews; settings are a nicety.
     }
-  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, quality, autoConnect]);
+  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, quality, autoConnect, matchRefresh]);
 
   const scan = useCallback(async () => {
     setScanning(true);
@@ -379,6 +408,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         bitrateKbps,
         codec: requestedCodec,
         quality,
+        matchRefresh,
         onFrame: channel,
       });
       // Configure after the handshake so the level matches the real frame size
@@ -387,7 +417,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       const decoderCodec =
         result.codec === "hevc"
           ? hevcCodec(result.width, result.height, result.fps)
-          : avcCodec(result.width, result.height);
+          : avcCodec(result.width, result.height, result.fps);
       try {
         decoder.configure({
           codec: decoderCodec,
@@ -427,6 +457,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     resolution.height,
     fps,
     codecMode,
+    matchRefresh,
     status,
     supported,
   ]);
@@ -705,6 +736,25 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               />
               Auto-connect
             </label>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                color: "#8b93a7",
+                fontSize: 12,
+                whiteSpace: "nowrap",
+              }}
+              title="Ask the Mac to switch its display to the selected refresh rate; disable to keep the desktop mode unchanged"
+            >
+              <input
+                type="checkbox"
+                checked={matchRefresh}
+                onChange={(event) => setMatchRefresh(event.target.checked)}
+                disabled={live || status === "connecting"}
+              />
+              Match Mac refresh
+            </label>
             {live ? (
               <button style={buttonStyle} onClick={() => void disconnect()}>
                 Disconnect
@@ -745,9 +795,13 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               value={fps}
               onChange={(event) => setFps(Number(event.target.value))}
               disabled={live || status === "connecting"}
+              title="90/120/144 fps need a matching high-refresh display mode on the Mac"
             >
-              <option value={30}>30</option>
-              <option value={60}>60</option>
+              {FPS_OPTIONS.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
             </select>
 
             <span style={labelStyle}>Bitrate</span>
@@ -764,11 +818,11 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               disabled={status === "connecting"}
               title="Hard bitrate ceiling; constant-quality mode normally spends far less"
             >
-              <option value={8_000}>8 Mbps</option>
-              <option value={12_000}>12 Mbps</option>
-              <option value={20_000}>20 Mbps</option>
-              <option value={30_000}>30 Mbps</option>
-              <option value={40_000}>40 Mbps</option>
+              {BITRATE_OPTIONS.map((value) => (
+                <option key={value} value={value}>
+                  {value / 1000} Mbps
+                </option>
+              ))}
             </select>
 
             <span style={labelStyle}>Quality</span>

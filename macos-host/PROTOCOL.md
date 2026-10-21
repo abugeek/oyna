@@ -44,7 +44,7 @@ A TCP frame is exactly `16 + payload length` bytes.
 | --- | --- | --- |
 | 0 | 2 | protocol version (`1`) |
 | 2 | 1 | desired codec: `1` = H.264 Annex-B, `2` = HEVC Annex-B |
-| 3 | 1 | flags (`0`) |
+| 3 | 1 | flags: bit 0 = match the display refresh rate; other bits reserved |
 | 4 | 2 | desired width in pixels (`0` = native display) |
 | 6 | 2 | desired height in pixels (`0` = native display) |
 | 8 | 2 | maximum fps |
@@ -56,6 +56,14 @@ macOS 27 uses it directly; older hosts fall back to VBR and treat the bitrate
 as an average target instead. The byte is backward-compatible: a 14-byte hello
 from an older client uses the host's `--quality` default, and an older host
 ignores the trailing byte.
+
+When flags bit 0 is set, the host selects a display mode with the current pixel
+size and the closest refresh rate at or above the requested fps, then applies
+it with the persistent Core Graphics configuration API before starting capture.
+If the panel cannot reach that rate, the host keeps the closest supported mode
+and clamps the negotiated fps in `helloAck`; the client should display the
+acknowledged rate, not just its request. The host operator can disable the
+switch with `--no-match-refresh`. The mode remains in effect after disconnect.
 
 The host preserves the display aspect ratio, clamps the request to the
 display's current pixel size (and to any `--max-width`/`--max-height` cap),
@@ -162,8 +170,10 @@ when no physical keycode mapping exists (IME, accents, emoji).
 
 The client sends command 1 after a decoder reset (for example after a
 resolution change or a WebCodecs `reset()`). Command 2 updates the hard bitrate
-ceiling live; in constant-quality mode the encoder normally spends less than
-that ceiling, so changing it changes the cap rather than the target.
+ceiling live; the host clamps it to its `--bitrate` ceiling, so a client cannot
+raise it above the operator's limit. In constant-quality mode the encoder
+normally spends less than that ceiling, so changing it changes the cap rather
+than the target.
 
 ## ping / pong (types 7 and 8)
 
