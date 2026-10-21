@@ -50,6 +50,11 @@ Known limits:
   sustains 58 fps at 1440p60, while a pathological detailed scene can still
   cost encoder time. 1080p120 and 1440p90 are the safer high-refresh targets on
   the base M4; 1440p120/144 are not yet benchmarked.
+- At 120 fps VideoToolbox's low-latency specification can select the software
+  HEVC encoder, which rejects constant quality. The host now detects that and
+  retries the AVE hardware encoder without low-latency rate control, trading
+  `MaxFrameDelayCount` for hardware throughput and CQ. High-refresh latency
+  needs a glass-to-glass measurement once the desktop is unlocked.
 
 ## What the leaders do
 
@@ -239,6 +244,10 @@ channel and not complicate the media path.
 - **High refresh is end-to-end.** Do not upsample 60 Hz capture to 120 fps and
   call it 120 fps. The host matches the panel refresh, the encoder runs at the
   negotiated rate, and `helloAck` reports the real rate.
+- **CQ wins over low-latency rate control at high refresh.** If the low-latency
+  spec silently selects software HEVC, the host retries the named AVE hardware
+  encoder. Average-bitrate software encoding is not an acceptable fallback for
+  a 120 fps game stream.
 - **No authentication claims until pairing/TLS ships.** Treat the current beta
   as a trusted-LAN tool.
 

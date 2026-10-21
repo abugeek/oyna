@@ -92,7 +92,9 @@ byte; the overlay's selection wins per session.
 
 A sleeping display is the most common cause of `capture: no displays found`,
 and on some panels waking it also resets a custom 1440p mode. `caffeinate -d`
-prevents both while the host is running.
+prevents sleep while the host is running, but it cannot wake a panel that was
+already asleep. The sample launcher therefore runs `caffeinate -u -t 2` before
+starting the host.
 
 The repository includes [`orchardpane-host.command`](orchardpane-host.command)
 as a ready-to-copy launcher. Make it executable and open it from Terminal so
@@ -248,6 +250,12 @@ Mbps, frame count and keyframe count.
   `kVTVideoEncoderSpecification_EnableLowLatencyRateControl`,
   `MaxFrameDelayCount = 0`, `RealTime`, and no frame reordering or temporal
   layers. The host retries without the spec if an older runtime rejects it.
+- At 120 fps, the low-latency spec can select the **software** HEVC encoder,
+  which rejects `ConstantQualityFactor`. The host detects that, discards the
+  session, and retries with the explicit AVE hardware encoder ID
+  (`com.apple.videotoolbox.videoencoder.ave.hevc`). That keeps hardware encode
+  and CQ, but the hardware-only session does not expose `MaxFrameDelayCount`;
+  `RealTime` plus no reordering still keep the pipeline at one frame in flight.
 - `PrioritizeEncodingSpeedOverQuality` is **enabled**: the selected frame rate
   comes first, and constant-quality mode still decides how many bits each frame
   gets. On the 1440p60 probe the encoder held 56-58 fps with no visible quality
@@ -287,7 +295,7 @@ big-endian.
 | Symptom | Cause |
 | --- | --- |
 | `selftest: captured=0` | Screen Recording permission not granted to the terminal |
-| `capture: no displays found` | The display is asleep; launch the host under `caffeinate -d -i -m` and wake the panel |
+| `capture: no displays found` | The display was already asleep; the launcher wakes it with `caffeinate -u -t 2`, then keeps it awake with `-d` |
 | 1440p reverts to 1080p after idle | Set the mode with the persistent Core Graphics configuration API and keep the display awake |
 | Stream connects but mouse/keyboard do nothing | Accessibility permission missing |
 | `bind(:5901) failed` | Another host instance is running, or the port is taken |

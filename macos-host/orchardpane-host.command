@@ -9,8 +9,11 @@
 #
 # caffeinate keeps the display awake while streaming. ScreenCaptureKit reports
 # no displays on a sleeping panel, and waking it can reset a custom display
-# mode (for example a headless 1440p configuration).
+# mode (for example a headless 1440p configuration). -d prevents future sleep;
+# -u -t 2 wakes a panel that was already asleep before the host starts.
 cd "$(dirname "$0")" || exit 1
+
+caffeinate -u -t 2
 
 # Defaults: native display size, high-refresh ceiling (144 fps), constant
 # quality 0.72, 80 Mbps hard ceiling. The Windows viewer's selected fps and

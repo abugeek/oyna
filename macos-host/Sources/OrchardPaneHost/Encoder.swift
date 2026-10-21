@@ -121,6 +121,13 @@ final class VideoEncoder {
         return encoder
     }
 
+    private var hardwareEncoderID: String {
+        switch codec {
+        case .h264: return "com.apple.videotoolbox.videoencoder.ave.avc"
+        case .hevc: return "com.apple.videotoolbox.videoencoder.ave.hevc"
+        }
+    }
+
     private func setupSession(bitrateKbps: Int) throws {
         func makeSession(_ specification: CFDictionary?) -> (OSStatus, VTCompressionSession?) {
             var out: VTCompressionSession?
@@ -140,17 +147,29 @@ final class VideoEncoder {
         }
 
         // Ask for the hardware encoder and VideoToolbox's low-latency rate
-        // control. The latter tells the encoder that every frame is needed
-        // immediately, so it does not build a lookahead or reorder queue.
-        // Older runtimes may reject the spec; fall back to the default
-        // encoder rather than failing the stream.
-        let specification: [String: Any] = [
+        // control. At high frame rates that combination can select the
+        // software HEVC encoder, which rejects constant quality. The named
+        // hardware encoder is the fallback: it supports CQ at 120 fps, but not
+        // low-latency rate control, so it is a deliberate trade.
+        let lowLatencySpec: [String: Any] = [
             kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: true,
             kVTVideoEncoderSpecification_EnableLowLatencyRateControl as String: true,
         ]
-        var (status, sessionOut) = makeSession(specification as CFDictionary)
+        let hardwareSpec: [String: Any] = [
+            kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: true,
+            kVTVideoEncoderSpecification_EncoderID as String: hardwareEncoderID,
+        ]
+
+        var usedLowLatency = true
+        var (status, sessionOut) = makeSession(lowLatencySpec as CFDictionary)
         if status != noErr {
-            log("low-latency encoder spec unavailable (\(status)); using the default encoder")
+            log("low-latency encoder spec unavailable (\(status)); requesting the hardware encoder")
+            usedLowLatency = false
+            (status, sessionOut) = makeSession(hardwareSpec as CFDictionary)
+        }
+        if status != noErr {
+            log("hardware encoder spec unavailable (\(status)); using the default encoder")
+            usedLowLatency = false
             (status, sessionOut) = makeSession(nil)
         }
         guard status == noErr, let session = sessionOut else {
@@ -158,13 +177,55 @@ final class VideoEncoder {
         }
         self.session = session
 
+        var qualityApplied = configureSession(bitrateKbps: bitrateKbps, lowLatency: usedLowLatency)
+        if rateControl == .quality, !qualityApplied, usedLowLatency {
+            // Low-latency rate control won video encoder selection but lost
+            // ConstantQualityFactor. Try the explicit AVE encoder ID without
+            // the low-latency spec. This is the important path for 1440p120:
+            // the software fallback otherwise spends the whole budget with
+            // average-bitrate control and cannot keep up.
+            log("low-latency encoder rejected constant quality; retrying with the hardware encoder")
+            let (fallbackStatus, fallbackOut) = makeSession(hardwareSpec as CFDictionary)
+            if fallbackStatus == noErr, let fallback = fallbackOut {
+                VTCompressionSessionInvalidate(session)
+                self.session = fallback
+                usedLowLatency = false
+                qualityApplied = configureSession(bitrateKbps: bitrateKbps, lowLatency: false)
+            } else {
+                log("hardware encoder fallback failed (\(fallbackStatus)); keeping the low-latency encoder")
+                self.session = session
+            }
+        }
+        if rateControl == .quality, !qualityApplied {
+            log("encoder does not support constant quality; using its fallback rate control")
+        }
+
+        guard let finalSession = self.session else {
+            throw HostError.encoder("encoder session disappeared during setup")
+        }
+        let prepare = VTCompressionSessionPrepareToEncodeFrames(finalSession)
+        if prepare != noErr {
+            throw HostError.encoder("PrepareToEncodeFrames failed (\(prepare))")
+        }
+        let qualityDetail = rateControl == .quality ? String(format: " %.2f", qualityFactor) : ""
+        log("encoder ready: \(width)x\(height) \(codec.label) @ \(bitrateKbps) kbps, \(fps) fps, \(rateControl.rawValue)\(qualityDetail), \(usedLowLatency ? "low-latency" : "hardware")")
+    }
+
+    /// Applies the common session properties and rate control. Returns whether
+    /// constant-quality mode was accepted. VBR returns true when one of its
+    /// rate-control paths was applied.
+    private func configureSession(bitrateKbps: Int, lowLatency: Bool) -> Bool {
         setProperty(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
         setProperty(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
         // No temporal layers: every frame is useful immediately, which keeps
         // latency down and lets WebCodecs decode each access unit on arrival.
         setProperty(kVTCompressionPropertyKey_AllowTemporalCompression, kCFBooleanFalse)
-        // Never hold a frame waiting for a future reference frame.
-        setProperty(kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: 0))
+        // Never hold a frame waiting for a future reference frame. Only the
+        // low-latency encoder advertises support for this; the hardware-only
+        // fallback rejects it and relies on RealTime + no reordering.
+        if lowLatency {
+            setProperty(kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: 0))
+        }
         // Encode at the negotiated frame rate first. Constant-quality mode still
         // decides how many bits each frame gets; this only stops the encoder
         // from sacrificing frame rate to squeeze out the last few percent of
@@ -189,14 +250,7 @@ final class VideoEncoder {
             setProperty(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel)
         }
 
-        applyRateControl(bitrateKbps: bitrateKbps)
-
-        let prepare = VTCompressionSessionPrepareToEncodeFrames(session)
-        if prepare != noErr {
-            throw HostError.encoder("PrepareToEncodeFrames failed (\(prepare))")
-        }
-        let qualityDetail = rateControl == .quality ? String(format: " %.2f", qualityFactor) : ""
-        log("encoder ready: \(width)x\(height) \(codec.label) @ \(bitrateKbps) kbps, \(fps) fps, \(rateControl.rawValue)\(qualityDetail)")
+        return applyRateControl(bitrateKbps: bitrateKbps)
     }
 
     @discardableResult
@@ -228,33 +282,34 @@ final class VideoEncoder {
     private static let vbvMaxBitRateKey = "VBVMaxBitRate" as CFString
     private static let constantQualityFactorKey = "ConstantQualityFactor" as CFString
 
-    private func applyRateControl(bitrateKbps: Int) {
+    @discardableResult
+    private func applyRateControl(bitrateKbps: Int) -> Bool {
         let bps = max(500, bitrateKbps) * 1000
 
-        switch rateControl {
-        case .quality:
+        if rateControl == .quality {
             // Constant quality with the negotiated rate as a hard ceiling.
             // Text and UI edges keep their detail; motion is allowed to
             // spend up to the cap for a moment.
             if setProperty(Self.constantQualityFactorKey, NSNumber(value: qualityFactor)),
                setProperty(kVTCompressionPropertyKey_DataRateLimits,
                            dataRateLimits(kbps: bitrateKbps, factor: 1.15)) {
-                return
+                return true
             }
-            fallthrough
-        case .vbr:
-            // Native variable-rate mode (macOS 26+): the encoder allocates
-            // bits to complex frames and clamps the peak to 1.5x the target.
-            let applied = setProperty(Self.variableBitRateKey, NSNumber(value: bps))
-                && setProperty(Self.vbvMaxBitRateKey, NSNumber(value: bps * 3 / 2))
-            if applied {
-                return
-            }
-            // Older macOS (or an encoder that rejected the modern keys): the
-            // long-standing average + hard data-rate-limit pair.
-            setProperty(kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: bps))
-            setProperty(kVTCompressionPropertyKey_DataRateLimits, dataRateLimits(kbps: bitrateKbps, factor: 1.5))
         }
+
+        // Native variable-rate mode (macOS 26+): the encoder allocates bits to
+        // complex frames and clamps the peak to 1.5x the target. This is also
+        // the fallback when constant quality is unavailable.
+        let applied = setProperty(Self.variableBitRateKey, NSNumber(value: bps))
+            && setProperty(Self.vbvMaxBitRateKey, NSNumber(value: bps * 3 / 2))
+        if applied {
+            return rateControl == .vbr
+        }
+        // Older macOS (or an encoder that rejected the modern keys): the
+        // long-standing average + hard data-rate-limit pair.
+        setProperty(kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: bps))
+        setProperty(kVTCompressionPropertyKey_DataRateLimits, dataRateLimits(kbps: bitrateKbps, factor: 1.5))
+        return rateControl == .vbr
     }
 
     func setBitrate(kbps: Int) {
