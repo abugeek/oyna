@@ -32,10 +32,19 @@ negotiated bitrate as an average target; no client change is required.
 
 ```bash
 cd macos-host
-swift build -c release
+./build.sh
 ```
 
-The binary lands at `.build/release/orchardpane-host`.
+`build.sh` first builds the shared Rust OPV2 transport static library
+(`cargo build -p orchardpane-transport --release`) and then links it into the
+Swift host through the `COPV2` SwiftPM target. A Rust toolchain is required:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+```
+
+The binary lands at `.build/release/orchardpane-host`. The host still works with
+the TCP/OPV1 path when a viewer does not request UDP.
 
 ## First run
 
@@ -191,8 +200,8 @@ fixed, or uncheck the option in the viewer for a single session.
 
 High refresh is hardware-dependent. On the base M4, 1080p120 and 1440p90 are
 the safer targets; 1440p120 is near the media-engine limit and 1440p144 is an
-experiment. The TCP transport is also the first bottleneck under a busy 5 GHz
-link at these rates; UDP/FEC/NACK is the next milestone.
+experiment. The viewer can now select OPV2 UDP with per-frame FEC, NACK
+recovery, microburst pacing, and ABR; TCP remains the compatibility fallback.
 
 A locked-desktop cursor probe (2026-10-21) capped near **110 fps** for a 120 fps
 request across HEVC/H.264 and 1080p/1440p, and delivered **~80 fps** for a 90 fps
@@ -272,11 +281,12 @@ Mbps, frame count and keyframe count.
   not validate the current hardware-CQ path.
 - ScreenCaptureKit delivers NV12 directly; there is no BGRA→NV12 conversion
   on the hot path.
-- Socket writes happen on the encoder's callback queue, so a slow client
-  back-pressures VideoToolbox instead of letting an unbounded queue build up.
-  This is deliberately simple: under real congestion it can raise latency
-  because TCP is reliable and ordered. The UDP/FEC/NACK transport is the next
-  milestone; see [STREAMING-ROADMAP.md](STREAMING-ROADMAP.md).
+- On the TCP path, socket writes happen on the encoder's callback queue, so a
+  slow client back-pressures VideoToolbox instead of letting an unbounded queue
+  build up. The OPV2 path instead hands frames to a bounded Rust queue and a
+  background pacer, so the encoder callback never blocks on the network. The
+  sender drops the newest frame when the queue is full and recovers on the next
+  keyframe. See [STREAMING-ROADMAP.md](STREAMING-ROADMAP.md).
 - CI builds this package against a real macOS 14 SDK on every push and runs the
   synthetic encoder test, so syntax/API drift is caught before it reaches a Mac.
 

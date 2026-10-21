@@ -74,9 +74,10 @@ What is already in place:
 
 Known limits:
 
-- TCP is reliable and ordered. A lost packet stalls every later frame until it
-  is retransmitted, and the encoder callback writes to the socket synchronously.
-  There is no FEC, NACK, pacing or congestion controller.
+- The default compatibility path is TCP: reliable and ordered, so a lost packet
+  stalls every later frame and the encoder callback writes synchronously. The
+  viewer can opt into OPV2 UDP, which adds FEC, NACK, pacing, a bounded sender
+  queue, and receiver-report ABR while keeping the TCP control channel.
 - The beta stream has no authentication or encryption. It is suitable for a
   trusted LAN only.
 - No audio, clipboard, file transfer, HDR, 10-bit or 4:4:4 in the stream yet.
@@ -153,7 +154,15 @@ LAN discovery; it needs the transport and trust layer.
 
 ## Gap analysis and plan
 
-### 1. UDP transport with FEC, NACK and pacing (highest impact)
+### 1. UDP transport with FEC, NACK and pacing (implemented, opt-in)
+
+**Status:** the OPV2 core and runtime are implemented in
+`crates/orchard-transport`, linked into the Swift host through the `COPV2`
+static-library target, and selectable in the viewer. The wire format is a
+40-byte OPV2 header rather than the 12-byte sketch below; NACKs and feedback
+stay on TCP. Measured on the 5 GHz test link at 1440p120 with the low-latency
+profile: 120 decoded / 120 shown, 0 drops, p95 receive-to-draw 19 ms, and
+0 pings over 20 ms. The remaining items below are future tuning.
 
 Replace the video path with a hybrid transport:
 
@@ -179,9 +188,9 @@ and lower p95 frame latency under congestion.
 
 ### 2. Bounded sender queue and latency budget
 
-The encoder callback currently writes synchronously. Before UDP lands:
+The TCP path still writes synchronously. The OPV2 path has landed with:
 
-- Enqueue encoded frames in a small bounded queue.
+- A small bounded queue in the Rust sender.
 - Drop non-key frames when the queue is full; request a keyframe instead of
   letting latency grow without bound.
 - Track capture, encode, send, receive, decode and present timestamps and show
@@ -277,9 +286,9 @@ channel and not complicate the media path.
   at 0.7-5 Mbps on the desktop probe, versus 18-20 Mbps for VBR at the same
   frame rate. Re-measure once the AVE hardware-CQ path is benchmarked. VBR
   remains available with `--rc vbr`.
-- **TCP remains the working fallback.** The UDP/FEC/NACK path is the next
-  transport milestone; do not remove the reliable path until the new one is
-  proven on lossy Wi-Fi.
+- **TCP remains the working fallback.** The OPV2 UDP/FEC/NACK path is opt-in and
+  automatically falls back to TCP when the host does not accept UDP; do not
+  remove the reliable path.
 - **H.264 fallback is mandatory.** HEVC is preferred when the Windows decoder
   supports it, but H.264 must always work.
 - **High refresh is end-to-end.** Do not upsample 60 Hz capture to 120 fps and

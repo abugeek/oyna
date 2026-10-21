@@ -5,9 +5,12 @@ client. The crate owns framing, per-frame Reed-Solomon FEC, fragmentation,
 reassembly, pacing, NACK policy, retransmission, and bitrate adaptation. It does
 not own capture, encode, decode, or rendering.
 
-**Runtime status:** this crate is not wired into OrchardStream yet. OPV1 over TCP
-remains the shipping path until the RF gate passes. The core is built and tested
-independently so the UDP migration does not disturb the current stream.
+**Runtime status:** OPV2 is now an opt-in runtime transport. The viewer exposes
+`Transport: TCP (compatible)` and `UDP OPV2 (beta)`; TCP remains the automatic
+fallback when the host does not accept UDP. The macOS host links this crate as a
+static library through the `COPV2` SwiftPM target and calls the narrow C ABI in
+`src/ffi.rs`. NACKs and receiver reports stay on the existing reliable TCP
+control connection; only media and parity datagrams use UDP.
 
 ## Wire format
 
@@ -66,6 +69,49 @@ the final truncation removes only the tail padding.
 | `retransmit` | Bounded cache and retransmit-flagged NACK responses |
 | `pacer` | 2.5x-3x microburst token bucket with burst cap |
 | `abr` | Receiver-report bitrate and parity controller |
+| `sender` | Bounded queue and background UDP sender, cache, pacer, and ABR |
+| `receiver` | Datagram receive state, NACK cadence, and frame-id reorderer |
+| `control` | NACK and receiver-report payloads carried over the TCP channel |
+| `ffi` | Narrow C ABI used by the macOS Swift host |
+
+## Runtime path
+
+The viewer advertises its UDP port and a random session id in an extended OPV1
+`hello` (flag bit 1). The host replies in `helloAck` with a trailing transport
+byte: `1` means OPV2 UDP was accepted, `0` means the client should keep reading
+TCP video. The client binds its UDP socket before sending `hello`, so the host
+can start sending as soon as the encoder produces a frame. If UDP setup fails,
+the same TCP connection remains usable and the viewer stays on OPV1.
+
+`ThreadedSender` owns a bounded frame queue, the UDP socket, the fragmenter,
+retransmit cache, and pacer. The VideoToolbox callback only copies a frame into
+the queue; when the queue is full the newest frame is dropped and counted. This
+is deliberate: dropping a frame and recovering on the next keyframe is better
+than letting encoder-to-network latency grow without bound.
+
+`Receiver` counts media datagrams, not completed frames, so receiver reports and
+ABR decisions use packet loss rather than frame loss. `FrameReorderer` restores
+frame-id order for WebCodecs. If a gap outlives its 12 ms grace, it jumps to the
+next complete keyframe, or waits for one and asks the client to request a fresh
+keyframe.
+
+## C ABI
+
+`include/opv2.h` is the source of truth for the Swift host. The handle-based ABI
+creates a sender, queues encoded access units, forwards NACKs and receiver
+reports, updates bitrate/parity, reads cumulative counters, and frees the
+worker. All pointers are borrowed for the duration of a call; the host keeps the
+handle alive until the client session ends. The static library is built with
+`cargo build -p orchardpane-transport --release` and linked by
+`macos-host/Package.swift`.
+
+## Control payloads
+
+NACK: `frame_id:u32`, `fec_group_id:u16`, `count:u8`, `indices:u8[count]`.
+Receiver report: six big-endian `u32` values (`received`, `lost`, `nacks`,
+`FEC recovered`, `RTT`, `arrival-gap p95`) followed by two `u16` queue depths.
+Both are carried inside the existing OPV1 TCP packet framing with types `9` and
+`10`.
 
 ## Test
 
@@ -74,6 +120,8 @@ cargo test -p orchardpane-transport
 cargo clippy -p orchardpane-transport --all-targets -- -D warnings
 ```
 
-The test suite covers intact and lossy frames, FEC-recovered tail loss,
+The 40-test suite covers intact and lossy frames, FEC-recovered tail loss,
 insufficient parity with a late retransmission, duplicate/foreign packets,
-NACK grace and deficit selection, retransmit cache eviction, and ABR thresholds.
+NACK grace and deficit selection, retransmit cache eviction, ABR thresholds,
+control-message round trips, out-of-order frame completion, and the threaded
+sender's actual UDP datagram output.

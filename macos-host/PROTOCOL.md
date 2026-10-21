@@ -35,21 +35,30 @@ Packet types:
 | 6 | control | client → host |
 | 7 | ping | either |
 | 8 | pong | either |
+| 9 | nack | client → host |
+| 10 | feedback | client → host |
 
 A TCP frame is exactly `16 + payload length` bytes.
 
-## hello (type 1, payload 14 or 15)
+## hello (type 1, payload 14, 15, or 21)
 
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 2 | protocol version (`1`) |
 | 2 | 1 | desired codec: `1` = H.264 Annex-B, `2` = HEVC Annex-B |
-| 3 | 1 | flags: bit 0 = match the display refresh rate; other bits reserved |
+| 3 | 1 | flags: bit 0 = match the display refresh rate; bit 1 = request OPV2 UDP media; other bits reserved |
 | 4 | 2 | desired width in pixels (`0` = native display) |
 | 6 | 2 | desired height in pixels (`0` = native display) |
 | 8 | 2 | maximum fps |
 | 10 | 4 | bitrate ceiling in kbps (host clamps it to its `--bitrate` ceiling; CQ applies a 1.15x burst headroom) |
 | 14 | 1 | *optional* constant-quality target, `0` or absent = host default, otherwise `50`-`95` |
+| 15 | 2 | *OPV2 only* client UDP port |
+| 17 | 4 | *OPV2 only* client media session id |
+
+When flag bit 1 is set the two OPV2 fields are mandatory; a malformed hello is
+rejected. An older host ignores the trailing fields and answers without the
+transport extension, so the client falls back to TCP video on the same
+connection.
 
 The quality byte controls the CQ target (`quality / 100`). A host running
 macOS 27 uses it directly; older hosts fall back to VBR and treat the bitrate
@@ -71,7 +80,7 @@ rounds both dimensions down to even numbers, and reports the result in
 `helloAck`. It never upscales: a 1080p desktop stays 1080p even if the client
 asks for 1440p.
 
-## helloAck (type 2, payload 20)
+## helloAck (type 2, payload 21)
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -83,6 +92,7 @@ asks for 1440p.
 | 8 | 4 | `CGDirectDisplayID` |
 | 12 | 4 | display width in points (float32) |
 | 16 | 4 | display height in points (float32) |
+| 20 | 1 | transport: 0 = OPV1 TCP video, 1 = OPV2 UDP video |
 
 The point size lets the client map framebuffer pixels to CGEvent coordinates
 for remote input. On a 2× Retina display the point size is half the pixel
@@ -123,6 +133,45 @@ negotiated in `helloAck`.
 
 Timestamps are monotonically increasing. A client that drops frames must not
 rewind the timestamp.
+
+## OPV2 UDP media
+
+When `helloAck` transport is `1`, video and parity leave the TCP connection and
+travel as OPV2 datagrams to the client UDP port advertised in `hello`. The
+wire format is documented in
+[`crates/orchard-transport/README.md`](../crates/orchard-transport/README.md):
+a 40-byte header, per-frame Reed-Solomon groups (default 10 data + 2 parity),
+and a 1200-byte datagram budget. The TCP connection remains the control plane
+for input, keyframe requests, NACKs, and receiver reports.
+
+The host binds an ephemeral UDP socket per session and sends to the source IP of
+the TCP connection plus the advertised port. The client filters by its random
+32-bit session id and reconstructs frames with FEC first, then NACK. Frames are
+re-ordered by frame id before WebCodecs sees them.
+
+## nack (type 9)
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 4 | frame id |
+| 4 | 2 | FEC group id |
+| 6 | 1 | index count |
+| 7 | n | data-shard indices |
+
+The host retransmits cached datagrams with the OPV2 `RETRANSMIT` flag. A NACK is
+only advisory: the receiver's retry budget and the sender's cache bounds decide
+whether a packet can be recovered.
+
+## feedback (type 10, payload 28)
+
+Six big-endian `u32` values followed by two `u16` values:
+
+`received_packets`, `lost_packets`, `nack_requests`, `fec_recovered_packets`,
+`rtt_ms`, `arrival_gap_p95_ms`, `decode_queue`, `playout_queue`.
+
+The host's conservative ABR controller uses this report to lower the encoder
+bitrate and raise FEC parity on sustained loss. It increases only after several
+clean reports and a minimum interval.
 
 ## mouse (type 4, payload 12)
 
@@ -184,10 +233,11 @@ measurement; the host does not initiate pings.
 
 1. Client connects.
 2. Client sends `hello` with its preferred codec, size, fps and bitrate.
-3. Host sends `helloAck` with the actual codec and negotiated parameters. On
-   status `2` the client may retry once with H.264.
-4. Host starts capture and streams `video` packets.
-5. Input/control packets flow in the other direction at any time.
+3. Host sends `helloAck` with the actual codec, negotiated parameters, and the
+   transport byte. On status `2` the client may retry once with H.264.
+4. Host starts capture. With transport `0` it streams `video` packets on TCP;
+   with transport `1` it streams OPV2 media on UDP and keeps TCP for control.
+5. Input, control, NACK, and feedback packets flow on TCP at any time.
 6. Either side closes the socket. The host stops capture and returns to the
    accept loop.
 
