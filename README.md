@@ -67,10 +67,12 @@ Constant-quality mode needs macOS 27; older systems automatically use VBR. The
 host package is compiled against a real macOS 14 SDK in CI on every push. The
 Windows client has been verified end-to-end at **2560x1440 @ 60 fps HEVC** and
 **2560x1440 @ 30 fps**, with automatic H.264 fallback (verified by pinning the
-host with `--codec h264`). The current hardware-CQ fallback and the high-refresh
-paths still need a full benchmark; 1080p120 and 1440p90 are the safer targets on
-the base M4, while 1440p144 is an experiment. The existing RFB session path is
-unchanged.
+host with `--codec h264`). The current hardware-CQ fallback is verified, but
+high-refresh performance still needs a real-content benchmark. A locked-screen
+cursor probe capped near **110 fps** at a 120 fps target and delivered **~80 fps**
+at 90 fps on a 120 Hz panel (which has no native 90 Hz mode). 1080p120 and
+1440p90 remain safer encoder-load targets on the base M4; 1440p144 is an
+experiment. The existing RFB session path is unchanged.
 
 ## How it compares
 

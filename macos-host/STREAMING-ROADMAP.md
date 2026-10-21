@@ -24,6 +24,37 @@ preserve CQ; re-run the probe on that path before comparing.
 | 1440p60 HEVC, VBR 20 Mbps | 56-61 fps | 58 fps decoded | 18-20 Mbps |
 | 1080p60 H.264, VBR | 57-59 fps | 54-58 fps decoded | 5-8 Mbps |
 
+### Preliminary locked-desktop high-refresh probe (2026-10-21)
+
+The Mac was at the lock screen, so this probe cannot measure game content. A
+Mac-side `CGWarpMouseCursorPosition` loop ran at **120.03 fps** and the host was
+started with `--show-cursor`; only the cursor changed. It measures
+capture/encode/transport cadence and is a useful upper-bound check, not a
+desktop/game benchmark.
+
+| Requested mode | Host encoded | Viewer decoded | Bitrate |
+| --- | --- | --- | --- |
+| 1440p120 HEVC, CQ 0.72 | 109-110 fps | ~110 fps | ~55 Mbps |
+| 1440p120 HEVC, CQ 0.60 | 109-110 fps | not sampled | ~55 Mbps |
+| 1080p120 HEVC, CQ 0.72 | 109-110 fps | 110-114 fps | ~14 Mbps |
+| 1080p120 H.264, CQ 0.72 | 107-111 fps | not sampled | ~54 Mbps |
+| 1440p90 HEVC, CQ 0.72 | ~80 fps | 80 fps | 33-40 Mbps |
+
+All rows used the AVE hardware encoder, an 80 Mbps ceiling and a 120 Hz display
+mode. Caveats:
+
+- The 120 fps target capped near **110 fps** across HEVC and H.264, 1080p and
+  1440p, and CQ 0.60 and 0.72. That points at capture/WindowServer cadence (or
+  the locked screen) rather than codec, resolution or bitrate. Repeat on an
+  unlocked desktop before optimizing the encoder or transport.
+- A 90 fps request on this 120 Hz panel delivered **80 fps**. The panel exposes
+  only 60/120/144 Hz modes, so 90 fps is a 3:4 cadence rather than a native
+  mode. Add a native 90 Hz mode path or document 90 fps as approximate on
+  120/144 Hz panels.
+- Bitrate here is cursor-only content and is not comparable to a game. H.264
+  needed far more bits than HEVC for this scene (54 vs 14 Mbps at 1080p120),
+  so HEVC remains the preferred codec.
+
 What is already in place:
 
 - ScreenCaptureKit capture in video-range NV12, changed frames only.
@@ -51,10 +82,11 @@ Known limits:
 - No audio, clipboard, file transfer, HDR, 10-bit or 4:4:4 in the stream yet.
 - VideoToolbox does not expose reference-frame invalidation (RFI) or
   intra-refresh, so loss recovery relies on keyframes.
-- Frame rate is content-, panel- and encoder-dependent: a simple gradient
-  sustains 58 fps at 1440p60, while a pathological detailed scene can still
-  cost encoder time. 1080p120 and 1440p90 are the safer high-refresh targets on
-  the base M4; 1440p120/144 are not yet benchmarked.
+- The locked-desktop cursor probe capped at ~110 fps for a 120 fps request and
+  delivered ~80 fps for a 90 fps request on a 120 Hz panel. Real desktop/game
+  content is still unmeasured; the 90 fps option needs a native 90 Hz mode to
+  be exact. 1080p120 and 1440p90 remain the safer encoder-load targets, but do
+  not assume the requested rate until the unlocked benchmark confirms it.
 - On macOS 27/M4, VideoToolbox's low-latency HEVC specification selects the
   software encoder at every tested frame rate, and that encoder rejects constant
   quality. The host detects the rejection and retries the AVE hardware encoder
@@ -227,9 +259,11 @@ channel and not complicate the media path.
 
 1. **Quality:** 1440p60 and 1440p30 at CQ 0.60/0.72/0.84, H.264 fallback, with
    VMAF/SSIM and a 1:1 text crop.
-2. **High refresh:** 1080p120, 1440p90, 1440p120 and 1440p144 with the panel at
-   the matching mode; report encoded fps, decoded fps, p95 frame latency and
-   bitrate, and verify that input latency does not regress.
+2. **High refresh:** a locked-desktop cursor probe is recorded in *Current
+   baseline*; repeat it with a real moving desktop/game scene and, for 90 fps,
+   a native 90 Hz display mode. Cover 1080p120, 1440p90, 1440p120 and 1440p144;
+   report encoded fps, decoded fps, p95 frame latency and bitrate, and verify
+   that input latency does not regress.
 3. **Loss:** 0/1/3/5% packet loss and burst loss with `tc netem` or Windows
    `clumsy`; report p50/p95 frame latency, dropped frames and recovery time.
 4. **Congestion:** competing download on the same 5 GHz AP; confirm the

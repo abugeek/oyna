@@ -194,6 +194,12 @@ the safer targets; 1440p120 is near the media-engine limit and 1440p144 is an
 experiment. The TCP transport is also the first bottleneck under a busy 5 GHz
 link at these rates; UDP/FEC/NACK is the next milestone.
 
+A locked-desktop cursor probe (2026-10-21) capped near **110 fps** for a 120 fps
+request across HEVC/H.264 and 1080p/1440p, and delivered **~80 fps** for a 90 fps
+request on this 120 Hz panel (the panel has no native 90 Hz mode). Those are
+capture/cadence observations, not a game benchmark; repeat on an unlocked
+desktop. Details are in `STREAMING-ROADMAP.md`.
+
 The test Mac is a 27" 2560×1440 panel; with that mode active the host captures
 and encodes true 2560×1440. **These rows predate the hardware-CQ fallback:**
 VideoToolbox's low-latency HEVC specification selected the software encoder,
