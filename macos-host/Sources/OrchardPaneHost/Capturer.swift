@@ -46,9 +46,17 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         // configured size instead of scaling it, which shows only the top-left
         // corner of the Mac's screen. Aspect ratio is preserved by default.
         configuration.scalesToFit = true
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
+        // Requesting exactly 1/fps lets ScreenCaptureKit quantize the display
+        // stream to its internal cadence; at 120 Hz that showed up as a
+        // stubborn ~108 fps ceiling even though the source app rendered at
+        // 120.0 fps. Asking for 90% of the frame interval (the same workaround
+        // OBS uses) keeps a fresh display-buffer notification queued for every
+        // vblank, and a deeper queue absorbs WindowServer jitter. The encoder
+        // and client still pace themselves to the negotiated fps.
+        let frameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
+        configuration.minimumFrameInterval = CMTimeMultiplyByFloat64(frameInterval, multiplier: 0.9)
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        configuration.queueDepth = 3
+        configuration.queueDepth = 8
         configuration.showsCursor = showCursor
         configuration.capturesAudio = false
 

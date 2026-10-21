@@ -12,6 +12,12 @@ type StreamInfo = {
   codec: string;
 };
 
+type PendingFrame = {
+  frame: VideoFrame;
+  ptsUs: number;
+  arrivalAt: number;
+};
+
 type Status = "idle" | "connecting" | "live" | "error";
 
 type CodecMode = "auto" | "hevc" | "h264";
@@ -38,6 +44,21 @@ type SavedSettings = {
 
 const VIDEO_MESSAGE_KIND = 1;
 const SETTINGS_KEY = "orchardstream.settings.v1";
+
+// Decoded frames are held in a short PTS-based jitter buffer instead of being
+// drawn the instant WebCodecs emits them. TCP and the hardware decoder both
+// deliver in bursts; drawing the newest frame immediately makes a burst
+// overwrite the previous frame and produces visible 1-frame hitches.
+//
+// The host stamps every access unit with its capture PTS. Mapping the first
+// frame's PTS to "now + buffer" and presenting subsequent frames at their PTS
+// keeps the cadence locked to the source even when the Mac captures at 119.8
+// or 120.3 fps, instead of assuming exactly 120.0 and slowly accumulating
+// latency.
+const PLAYOUT_BUFFER_MS = 25;
+const MAX_PENDING_FRAMES = 16;
+const TARGET_PENDING_FRAMES = 4;
+const PRESENT_LEAD_MS = 1.5;
 
 const RESOLUTIONS = [
   { label: "1080p", width: 1920, height: 1080 },
@@ -157,7 +178,12 @@ function hevcCodec(width: number, height: number, fps: number): string {
 export function StreamView({ onClose }: { onClose: () => void }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
-  const latestFrameRef = useRef<VideoFrame | null>(null);
+  const pendingFramesRef = useRef<PendingFrame[]>([]);
+  const playoutBasePtsRef = useRef(0);
+  const playoutBaseAtRef = useRef(0);
+  const frameIntervalMsRef = useRef(1000 / 120);
+  const arrivalByPtsRef = useRef(new Map<number, number>());
+  const lastChunkAtRef = useRef(0);
   const buttonsRef = useRef(0);
   const sizeRef = useRef({ width: 1920, height: 1080 });
   const pressedKeysRef = useRef(new Map<string, string | null>());
@@ -181,10 +207,47 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const [message, setMessage] = useState("");
   const [info, setInfo] = useState<StreamInfo | null>(null);
   const [frameRate, setFrameRate] = useState(0);
+  const [presentRate, setPresentRate] = useState(0);
+  const [displayRate, setDisplayRate] = useState(0);
+  const [frameJitter, setFrameJitter] = useState(0);
+  const [arrivalJitter, setArrivalJitter] = useState(0);
+  const [clientLag, setClientLag] = useState(0);
+  const [clientLag50, setClientLag50] = useState(0);
+  const [queueDepth, setQueueDepth] = useState(0);
+  const [skippedFrames, setSkippedFrames] = useState(0);
+  const [outputDrops, setOutputDrops] = useState(0);
+  const [drawDrops, setDrawDrops] = useState(0);
+  const [drawError, setDrawError] = useState("");
+  const drawErrorRef = useRef("");
   const frameCountRef = useRef(0);
+  const presentedCountRef = useRef(0);
+  const rafCountRef = useRef(0);
+  const skippedFramesRef = useRef(0);
+  const outputDropsRef = useRef(0);
+  const drawDropsRef = useRef(0);
+  const queueDepthRef = useRef(0);
+  const lastPresentedAtRef = useRef(0);
+  const presentationIntervalsRef = useRef<number[]>([]);
+  const arrivalIntervalsRef = useRef<number[]>([]);
+  const clientLagRef = useRef<number[]>([]);
 
   const supported = typeof VideoDecoder !== "undefined";
   const resolution = RESOLUTIONS[resolutionIndex] ?? RESOLUTIONS[1];
+
+  const clearPendingFrames = useCallback(() => {
+    for (const pending of pendingFramesRef.current) {
+      pending.frame.close();
+    }
+    pendingFramesRef.current = [];
+    playoutBasePtsRef.current = 0;
+    playoutBaseAtRef.current = 0;
+    frameIntervalMsRef.current = 1000 / 120;
+    arrivalByPtsRef.current.clear();
+    lastChunkAtRef.current = 0;
+    queueDepthRef.current = 0;
+    arrivalIntervalsRef.current = [];
+    clientLagRef.current = [];
+  }, []);
 
   // Remember the last successful setup so reopening the overlay (or
   // restarting the app) is a single click.
@@ -236,26 +299,120 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     return () => window.clearTimeout(timer);
   }, [scan]);
 
-  // Draw the newest decoded frame on the next animation frame. WebCodecs
-  // hands us frames on its own thread-ish cadence; keeping only the latest
-  // avoids building a queue when the display is briefly slower than the host.
+  // Present decoded frames at their host capture timestamps. The first frame
+  // anchors the PTS timeline to `now + PLAYOUT_BUFFER_MS`; after that, frames
+  // become eligible one source-frame interval apart. This preserves the real
+  // 119.8/120.3 fps cadence instead of drifting against an assumed 120.0, and
+  // it lets the buffer stay small enough to matter for input latency.
   useEffect(() => {
     let raf = 0;
     const draw = () => {
-      const canvas = canvasRef.current;
-      const frame = latestFrameRef.current;
-      if (canvas && frame) {
-        latestFrameRef.current = null;
-        if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-          canvas.width = frame.displayWidth;
-          canvas.height = frame.displayHeight;
+      try {
+        rafCountRef.current += 1;
+        const canvas = canvasRef.current;
+        const queue = pendingFramesRef.current;
+        const now = performance.now();
+
+        if (canvas && queue.length > 0) {
+          const anchorLatest = () => {
+            const latest = queue[queue.length - 1];
+            if (!latest) return;
+            while (queue.length > 1) {
+              queue.shift()?.frame.close();
+            }
+            playoutBasePtsRef.current = latest.ptsUs;
+            playoutBaseAtRef.current = now + PLAYOUT_BUFFER_MS;
+          };
+
+          // The host resets PTS when a session starts. Re-anchor if this is a
+          // new timeline, or if we have fallen so far behind that replaying
+          // the old frames would only add latency.
+          const head = queue[0];
+          const timelineReset =
+            playoutBaseAtRef.current === 0 ||
+            (head !== undefined && head.ptsUs + 500_000 < playoutBasePtsRef.current);
+
+          if (timelineReset) {
+            anchorLatest();
+          }
+
+          if (playoutBaseAtRef.current !== 0) {
+            // Snap source timestamps to the negotiated frame grid. The Mac can
+            // report 119.8-120.3 fps, and raw PTS deadlines then alternate
+            // between two and three 240 Hz vblanks. Quantizing to the stream's
+            // nominal interval keeps 120 fps exactly 2:1 on a 240 Hz display
+            // while still letting PTS anchor the timeline and expose drift.
+            const frameInterval = Math.max(1, frameIntervalMsRef.current);
+            const deadlineOf = (pending: PendingFrame) => {
+              const steps = Math.round(
+                (pending.ptsUs - playoutBasePtsRef.current) /
+                  (frameInterval * 1000),
+              );
+              return playoutBaseAtRef.current + steps * frameInterval;
+            };
+
+            // A malformed or very late burst must not grow the buffer forever.
+            while (queue.length > MAX_PENDING_FRAMES) {
+              queue.shift()?.frame.close();
+              skippedFramesRef.current += 1;
+              outputDropsRef.current += 1;
+            }
+
+            // If the head is more than 200 ms late, the timeline is no longer
+            // useful (long Wi-Fi stall or a dropped GOP). Re-anchor to the
+            // newest frame and resume at the target delay.
+            const lateHead = queue[0];
+            if (lateHead && now - deadlineOf(lateHead) > 200) {
+              anchorLatest();
+            } else {
+              const head = queue[0];
+              if (head) {
+                // Present at the PTS deadline when the queue is at its target
+                // depth. If the network/decoder delivered a group of frames,
+                // drain the excess one frame per display refresh instead of
+                // holding it (latency) or throwing it away (visible skips).
+                const due = now + PRESENT_LEAD_MS >= deadlineOf(head);
+                const backlog = queue.length > TARGET_PENDING_FRAMES;
+                if (due || backlog) {
+                  queue.shift();
+                  if (lastPresentedAtRef.current > 0) {
+                    const intervals = presentationIntervalsRef.current;
+                    intervals.push(now - lastPresentedAtRef.current);
+                    if (intervals.length > 300) intervals.shift();
+                  }
+                  lastPresentedAtRef.current = now;
+                  presentedCountRef.current += 1;
+
+                  const lag = now - head.arrivalAt;
+                  clientLagRef.current.push(lag);
+                  if (clientLagRef.current.length > 300) clientLagRef.current.shift();
+
+                  if (
+                    canvas.width !== head.frame.displayWidth ||
+                    canvas.height !== head.frame.displayHeight
+                  ) {
+                    canvas.width = head.frame.displayWidth;
+                    canvas.height = head.frame.displayHeight;
+                  }
+                  const ctx = canvas.getContext("2d");
+                  if (ctx) {
+                    ctx.drawImage(head.frame, 0, 0);
+                  }
+                  head.frame.close();
+                }
+              }
+            }
+          }
         }
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.drawImage(frame, 0, 0);
+      } catch (error) {
+        // Keep the render loop alive and surface the first failure in the
+        // status line; a thrown callback would otherwise stop rAF forever and
+        // make the stream look frozen while frames keep arriving.
+        if (!drawErrorRef.current) {
+          drawErrorRef.current = error instanceof Error ? error.message : String(error);
         }
-        frame.close();
       }
+      queueDepthRef.current = pendingFramesRef.current.length;
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
@@ -265,7 +422,38 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const interval = window.setInterval(() => {
       setFrameRate(frameCountRef.current);
+      setPresentRate(presentedCountRef.current);
+      setDisplayRate(rafCountRef.current);
+      setSkippedFrames(skippedFramesRef.current);
+      setQueueDepth(queueDepthRef.current);
+      setOutputDrops(outputDropsRef.current);
+      setDrawDrops(drawDropsRef.current);
+      setDrawError(drawErrorRef.current);
       frameCountRef.current = 0;
+      presentedCountRef.current = 0;
+      rafCountRef.current = 0;
+      skippedFramesRef.current = 0;
+      outputDropsRef.current = 0;
+      drawDropsRef.current = 0;
+
+      const jitterOf = (intervals: number[]) => {
+        if (intervals.length <= 8) return 0;
+        const sorted = [...intervals].sort((a, b) => a - b);
+        const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
+        const deviations = intervals
+          .map((value) => Math.abs(value - median))
+          .sort((a, b) => a - b);
+        return deviations[Math.floor(deviations.length * 0.95)] ?? 0;
+      };
+      const percentileOf = (values: number[], fraction: number) => {
+        if (values.length === 0) return 0;
+        const sorted = [...values].sort((a, b) => a - b);
+        return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * fraction))] ?? 0;
+      };
+      setFrameJitter(jitterOf(presentationIntervalsRef.current));
+      setArrivalJitter(jitterOf(arrivalIntervalsRef.current));
+      setClientLag(percentileOf(clientLagRef.current, 0.95));
+      setClientLag50(percentileOf(clientLagRef.current, 0.5));
     }, 1000);
     return () => window.clearInterval(interval);
   }, []);
@@ -275,17 +463,19 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     await invoke("disconnect_orchard_stream").catch(() => {});
     decoderRef.current?.close();
     decoderRef.current = null;
-    latestFrameRef.current?.close();
-    latestFrameRef.current = null;
+    clearPendingFrames();
     buttonsRef.current = 0;
+    lastPresentedAtRef.current = 0;
+    presentationIntervalsRef.current = [];
     setStatus("idle");
-  }, []);
+  }, [clearPendingFrames]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     listen("orchard-stream-closed", () => {
       decoderRef.current?.close();
       decoderRef.current = null;
+      clearPendingFrames();
       setStatus("idle");
       setMessage("the host closed the stream");
     })
@@ -296,7 +486,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     return () => {
       unlisten?.();
     };
-  }, []);
+  }, [clearPendingFrames]);
 
   useEffect(() => {
     return () => {
@@ -304,8 +494,9 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       void invoke("disconnect_orchard_stream").catch(() => {});
       decoderRef.current?.close();
       decoderRef.current = null;
+      clearPendingFrames();
     };
-  }, []);
+  }, [clearPendingFrames]);
 
   const connect = useCallback(async () => {
     if (!supported) {
@@ -325,7 +516,30 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     setStatus("connecting");
     setMessage("");
     setInfo(null);
+    clearPendingFrames();
     frameCountRef.current = 0;
+    presentedCountRef.current = 0;
+    rafCountRef.current = 0;
+    skippedFramesRef.current = 0;
+    outputDropsRef.current = 0;
+    drawDropsRef.current = 0;
+    lastPresentedAtRef.current = 0;
+    presentationIntervalsRef.current = [];
+    arrivalIntervalsRef.current = [];
+    clientLagRef.current = [];
+    setFrameRate(0);
+    setPresentRate(0);
+    setDisplayRate(0);
+    setFrameJitter(0);
+    setArrivalJitter(0);
+    setClientLag(0);
+    setClientLag50(0);
+    setQueueDepth(0);
+    setSkippedFrames(0);
+    setOutputDrops(0);
+    setDrawDrops(0);
+    setDrawError("");
+    drawErrorRef.current = "";
 
     // Probe before opening the socket: HEVC is the better codec, but it needs
     // the Windows HEVC extension and hardware decode. Falling back here keeps
@@ -359,9 +573,32 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     const decoder = new VideoDecoder({
       output: (frame) => {
         frameCountRef.current += 1;
-        const previous = latestFrameRef.current;
-        latestFrameRef.current = frame;
-        previous?.close();
+        const now = performance.now();
+        const ptsUs = Number(frame.timestamp);
+        const arrivalAt = arrivalByPtsRef.current.get(ptsUs) ?? now;
+        arrivalByPtsRef.current.delete(ptsUs);
+
+        const queue = pendingFramesRef.current;
+        // The decoder is allowed to recycle an output VideoFrame once its
+        // callback returns. Keep an owned clone in the playout queue and hand
+        // the decoder's frame back immediately; otherwise a hardware decoder
+        // can invalidate a queued frame while the compositor is still holding
+        // it (`drawImage: The VideoFrame has been closed`).
+        let owned = frame;
+        try {
+          owned = frame.clone();
+          frame.close();
+        } catch {
+          // If cloning is unavailable, keep the original and close it after
+          // presentation. This path is only a fallback.
+        }
+
+        while (queue.length >= MAX_PENDING_FRAMES) {
+          queue.shift()?.frame.close();
+          skippedFramesRef.current += 1;
+          outputDropsRef.current += 1;
+        }
+        queue.push({ frame: owned, ptsUs, arrivalAt });
       },
       error: (error) => {
         setStatus("error");
@@ -382,6 +619,20 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       }
       const view = new DataView(buffer);
       const timestamp = Number(view.getBigUint64(4, false));
+      const now = performance.now();
+      if (lastChunkAtRef.current > 0) {
+        const gap = now - lastChunkAtRef.current;
+        const intervals = arrivalIntervalsRef.current;
+        intervals.push(gap);
+        if (intervals.length > 300) intervals.shift();
+      }
+      lastChunkAtRef.current = now;
+      arrivalByPtsRef.current.set(timestamp, now);
+      while (arrivalByPtsRef.current.size > 240) {
+        const oldest = arrivalByPtsRef.current.keys().next().value;
+        if (oldest === undefined) break;
+        arrivalByPtsRef.current.delete(oldest);
+      }
       const keyframe = ((bytes[1] ?? 0) & 1) !== 0;
       const data = bytes.subarray(12);
       try {
@@ -435,6 +686,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         return;
       }
       sizeRef.current = { width: result.width, height: result.height };
+      frameIntervalMsRef.current = 1000 / Math.max(1, result.fps);
       setInfo(result);
       setStatus("live");
       setMessage("");
@@ -460,6 +712,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     matchRefresh,
     status,
     supported,
+    clearPendingFrames,
   ]);
 
   // Auto-connect once per overlay open when a host is known (from saved
@@ -853,11 +1106,16 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               <option value="h264">H.264</option>
             </select>
 
-            <span style={statusStyle}>
+            <span
+              style={statusStyle}
+              title="decoded = WebCodecs output; shown = frames presented on the Windows display; Hz = display refresh rate; ± = p95 cadence jitter; lag = p50/p95 receive-to-draw; net ± = p95 packet-arrival jitter; q = playout queue depth; drop = encoder/decoder drops"
+            >
               {live && info
-                ? `${info.width}×${info.height} @ ${info.fps} fps · ${
+                ? `${info.width}×${info.height} @ ${info.fps} · ${
                     info.codec === "hevc" ? "HEVC" : "H.264"
-                  } · ${frameRate} fps decoded`
+                  } · ${frameRate} dec · ${presentRate} shown · ${displayRate} Hz · ±${frameJitter.toFixed(1)} ms · lag ${clientLag50.toFixed(0)}/${clientLag.toFixed(0)} ms · net ±${arrivalJitter.toFixed(1)} ms · q${queueDepth} · drop ${outputDrops}/${drawDrops}${
+                    skippedFrames > 0 ? ` · ${skippedFrames} skip` : ""
+                  }${drawError ? ` · ERR ${drawError}` : ""}`
                 : status === "connecting"
                   ? "connecting…"
                   : message || (supported ? "idle" : "WebCodecs unavailable")}
