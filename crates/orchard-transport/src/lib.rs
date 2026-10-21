@@ -9,6 +9,7 @@
 //! `M`, so a receiver can recover a partial final group without waiting for a
 //! missing tail packet.
 
+pub mod abr;
 pub mod fec;
 pub mod fragment;
 pub mod nack;
@@ -17,6 +18,7 @@ pub mod packet;
 pub mod reassembler;
 pub mod retransmit;
 
+pub use abr::{AbrConfig, AbrController, AbrDecision, AbrError, AbrReason, ReceiverReport};
 pub use fec::{FecConfig, FecDecoder, FecEncoder, FecError};
 pub use fragment::{FragmentError, Fragmenter, FrameRef};
 pub use nack::{NackPolicy, NackPolicyError, NackRequest};
