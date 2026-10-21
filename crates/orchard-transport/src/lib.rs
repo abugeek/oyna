@@ -11,12 +11,14 @@
 
 pub mod fec;
 pub mod fragment;
+pub mod nack;
 pub mod pacer;
 pub mod packet;
 pub mod reassembler;
 
 pub use fec::{FecConfig, FecDecoder, FecEncoder, FecError};
 pub use fragment::{FragmentError, Fragmenter, FrameRef};
+pub use nack::{NackPolicy, NackPolicyError, NackRequest};
 pub use pacer::{Pacer, PacerConfig, PacerError};
 pub use packet::{PacketError, PacketFlags, PacketHeader, PacketType, HEADER_SIZE, MAGIC};
 pub use reassembler::{CompletedFrame, FrameAssembler, Ingest, ReassemblyError};

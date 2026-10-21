@@ -11,6 +11,7 @@ use std::time::Instant;
 use thiserror::Error;
 
 use crate::fec::{FecConfig, FecDecoder, FecError};
+use crate::nack::{NackPolicy, NackRequest};
 use crate::packet::{PacketError, PacketHeader, PacketType, HEADER_SIZE, MAX_FRAME_SIZE};
 
 /// A fully assembled access unit.
@@ -47,6 +48,9 @@ struct GroupState {
     data: BTreeMap<u8, Vec<u8>>,
     parity: BTreeMap<u8, Vec<u8>>,
     complete: bool,
+    last_packet_at: Instant,
+    last_nack_at: Option<Instant>,
+    nack_requests: u8,
 }
 
 #[derive(Debug)]
@@ -190,6 +194,9 @@ impl FrameAssembler {
                 data: BTreeMap::new(),
                 parity: BTreeMap::new(),
                 complete: false,
+                last_packet_at: Instant::now(),
+                last_nack_at: None,
+                nack_requests: 0,
             });
 
         if group.base_fragment_index != base_fragment_index
@@ -203,6 +210,7 @@ impl FrameAssembler {
         if group.complete {
             return Ok(Ingest::Duplicate);
         }
+        group.last_packet_at = Instant::now();
 
         if header.packet_type == PacketType::Parity {
             if group
@@ -265,6 +273,76 @@ impl FrameAssembler {
                 self.completed.remove(&oldest);
             }
         }
+    }
+
+    /// Returns NACKs for groups whose recovery timer has expired.
+    ///
+    /// FEC runs first: any group that can already be reconstructed never
+    /// appears here. A group with more missing shards than parity waits out the
+    /// reorder grace; a short tail group waits out the tail grace. Each request
+    /// asks only for enough data shards to reach `K`, and retries are bounded
+    /// per group.
+    ///
+    /// Callers should still suppress a request when `now + RTT` is past the
+    /// frame's playout deadline.
+    pub fn nack_candidates(&mut self, now: Instant, policy: NackPolicy) -> Vec<NackRequest> {
+        let mut requests = Vec::new();
+        for frame in self.frames.values_mut() {
+            let frame_id = frame.frame_id;
+            let pts_us = frame.pts_us;
+            for (group_id, group) in &mut frame.groups {
+                if group.complete {
+                    continue;
+                }
+                let data_count = usize::from(group.data_count);
+                let present = group.data.len() + group.parity.len();
+                if present >= data_count {
+                    continue;
+                }
+
+                let missing: Vec<u8> = (0..data_count)
+                    .filter_map(|index| {
+                        let index = u8::try_from(index).ok()?;
+                        (!group.data.contains_key(&index)).then_some(index)
+                    })
+                    .collect();
+                if missing.is_empty() {
+                    continue;
+                }
+
+                let grace = if missing.len() > usize::from(group.parity_count) {
+                    policy.reorder_grace
+                } else {
+                    policy.tail_grace
+                };
+                if now.saturating_duration_since(group.last_packet_at) < grace {
+                    continue;
+                }
+                if let Some(last) = group.last_nack_at {
+                    if now.saturating_duration_since(last) < policy.min_interval {
+                        continue;
+                    }
+                }
+                if group.nack_requests >= policy.max_requests {
+                    continue;
+                }
+
+                let needed = data_count.saturating_sub(present).min(missing.len());
+                if needed == 0 {
+                    continue;
+                }
+                let indices: Vec<u8> = missing.into_iter().take(needed).collect();
+                group.nack_requests = group.nack_requests.saturating_add(1);
+                group.last_nack_at = Some(now);
+                requests.push(NackRequest {
+                    frame_id,
+                    pts_us,
+                    fec_group_id: *group_id,
+                    indices,
+                });
+            }
+        }
+        requests
     }
 }
 
@@ -379,7 +457,9 @@ mod tests {
     use super::*;
     use crate::fec::FecConfig;
     use crate::fragment::{Fragmenter, FrameRef};
+    use crate::nack::NackPolicy;
     use crate::packet::{PacketFlags, PacketHeader, HEADER_SIZE};
+    use std::time::Duration;
 
     const SESSION: u32 = 42;
 
@@ -529,5 +609,76 @@ mod tests {
             .unwrap();
         assert_ne!(parity.flags & PacketFlags::FEC_PARITY, 0);
         assert_eq!(parity.packet_type, PacketType::Parity);
+    }
+
+    #[test]
+    fn fec_first_means_no_nack_when_parity_can_heal() {
+        let data: Vec<u8> = (0..37).collect();
+        let packets = make_packets(&data);
+        let kept: Vec<Vec<u8>> = packets
+            .into_iter()
+            .filter(|packet| {
+                let header = header(packet);
+                !(header.fec_group_id == 0
+                    && !header.is_parity()
+                    && matches!(header.fec_index, 1 | 3))
+            })
+            .collect();
+
+        let mut assembler = FrameAssembler::new(SESSION);
+        assert!(matches!(feed_all(&mut assembler, &kept), Ingest::Frame(_)));
+        let policy = NackPolicy::default();
+        assert_eq!(
+            assembler.nack_candidates(Instant::now() + Duration::from_secs(1), policy),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn nack_waits_out_grace_and_requests_only_the_deficit() {
+        let data: Vec<u8> = (0..37).collect();
+        let packets = make_packets(&data);
+        let kept: Vec<Vec<u8>> = packets
+            .into_iter()
+            .filter(|packet| {
+                let header = header(packet);
+                !(header.fec_group_id == 0
+                    && !header.is_parity()
+                    && matches!(header.fec_index, 0 | 1 | 3))
+            })
+            .collect();
+
+        let mut assembler = FrameAssembler::new(SESSION);
+        assert!(!matches!(feed_all(&mut assembler, &kept), Ingest::Frame(_)));
+        let policy = NackPolicy::new(
+            Duration::from_millis(100),
+            Duration::from_millis(100),
+            Duration::from_millis(200),
+            2,
+        )
+        .unwrap();
+
+        assert_eq!(
+            assembler.nack_candidates(Instant::now(), policy),
+            Vec::new()
+        );
+        let requests =
+            assembler.nack_candidates(Instant::now() + Duration::from_millis(150), policy);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].frame_id, 5);
+        assert_eq!(requests[0].fec_group_id, 0);
+        // Present: data 2 + parity 0/1 = 3 of K=4. The deficit is one shard.
+        assert_eq!(requests[0].indices, vec![0]);
+
+        assert_eq!(
+            assembler.nack_candidates(Instant::now() + Duration::from_millis(200), policy),
+            Vec::new()
+        );
+        let second = assembler.nack_candidates(Instant::now() + Duration::from_millis(400), policy);
+        assert_eq!(second.len(), 1);
+        assert_eq!(
+            assembler.nack_candidates(Instant::now() + Duration::from_millis(700), policy),
+            Vec::new()
+        );
     }
 }
