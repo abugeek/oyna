@@ -1,0 +1,451 @@
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+type StreamInfo = {
+  width: number;
+  height: number;
+  fps: number;
+  displayId: number;
+  pointWidth: number;
+  pointHeight: number;
+  codec: string;
+};
+
+type Status = "idle" | "connecting" | "live" | "error";
+
+const VIDEO_MESSAGE_KIND = 1;
+
+function clampU16(value: number): number {
+  return Math.max(0, Math.min(65_535, Math.round(value)));
+}
+
+function clampI16(value: number): number {
+  return Math.max(-32_768, Math.min(32_767, Math.round(value)));
+}
+
+export function StreamView({ onClose }: { onClose: () => void }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const decoderRef = useRef<VideoDecoder | null>(null);
+  const latestFrameRef = useRef<VideoFrame | null>(null);
+  const buttonsRef = useRef(0);
+  const sizeRef = useRef({ width: 1920, height: 1080 });
+
+  const [host, setHost] = useState("192.168.1.3");
+  const [port, setPort] = useState("5901");
+  const [status, setStatus] = useState<Status>("idle");
+  const [message, setMessage] = useState("");
+  const [info, setInfo] = useState<StreamInfo | null>(null);
+  const [frameRate, setFrameRate] = useState(0);
+  const frameCountRef = useRef(0);
+
+  const supported = typeof VideoDecoder !== "undefined";
+
+  // Draw the newest decoded frame on the next animation frame. WebCodecs
+  // hands us frames on its own thread-ish cadence; keeping only the latest
+  // avoids building a queue when the display is briefly slower than the host.
+  useEffect(() => {
+    let raf = 0;
+    const draw = () => {
+      const canvas = canvasRef.current;
+      const frame = latestFrameRef.current;
+      if (canvas && frame) {
+        latestFrameRef.current = null;
+        if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+          canvas.width = frame.displayWidth;
+          canvas.height = frame.displayHeight;
+        }
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(frame, 0, 0);
+        }
+        frame.close();
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setFrameRate(frameCountRef.current);
+      frameCountRef.current = 0;
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  const disconnect = useCallback(async () => {
+    await invoke("disconnect_orchard_stream").catch(() => {});
+    decoderRef.current?.close();
+    decoderRef.current = null;
+    latestFrameRef.current?.close();
+    latestFrameRef.current = null;
+    buttonsRef.current = 0;
+    setStatus("idle");
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listen("orchard-stream-closed", () => {
+      decoderRef.current?.close();
+      decoderRef.current = null;
+      setStatus("idle");
+      setMessage("the host closed the stream");
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      void invoke("disconnect_orchard_stream").catch(() => {});
+      decoderRef.current?.close();
+      decoderRef.current = null;
+    };
+  }, []);
+
+  const connect = useCallback(async () => {
+    if (!supported) {
+      setStatus("error");
+      setMessage("This WebView2 build does not expose WebCodecs.");
+      return;
+    }
+    if (status === "connecting" || status === "live") {
+      return;
+    }
+
+    setStatus("connecting");
+    setMessage("");
+    setInfo(null);
+    frameCountRef.current = 0;
+
+    const decoder = new VideoDecoder({
+      output: (frame) => {
+        frameCountRef.current += 1;
+        const previous = latestFrameRef.current;
+        latestFrameRef.current = frame;
+        previous?.close();
+      },
+      error: (error) => {
+        setStatus("error");
+        setMessage(`decoder: ${error.message}`);
+      },
+    });
+    try {
+      decoder.configure({
+        codec: "avc1.64002a",
+        optimizeForLatency: true,
+        hardwareAcceleration: "prefer-hardware",
+      });
+    } catch (error) {
+      decoder.close();
+      setStatus("error");
+      setMessage(`This WebView2 cannot decode H.264: ${String(error)}`);
+      return;
+    }
+    decoderRef.current = decoder;
+
+    const channel = new Channel<ArrayBuffer>();
+    channel.onmessage = (buffer: ArrayBuffer) => {
+      const current = decoderRef.current;
+      if (!current || current.state !== "configured") {
+        return;
+      }
+      const bytes = new Uint8Array(buffer);
+      if (bytes.length < 13 || bytes[0] !== VIDEO_MESSAGE_KIND) {
+        return;
+      }
+      const view = new DataView(buffer);
+      const timestamp = Number(view.getBigUint64(4, false));
+      const keyframe = ((bytes[1] ?? 0) & 1) !== 0;
+      const data = bytes.subarray(12);
+      try {
+        current.decode(
+          new EncodedVideoChunk({
+            type: keyframe ? "key" : "delta",
+            timestamp,
+            data,
+          }),
+        );
+      } catch {
+        // A frame that arrives just as the decoder resets is safe to drop;
+        // the host sends in-band SPS/PPS with every keyframe.
+      }
+    };
+
+    try {
+      const result = await invoke<StreamInfo>("connect_orchard_stream", {
+        host: host.trim(),
+        port: Number(port),
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        bitrateKbps: 20_000,
+        onFrame: channel,
+      });
+      sizeRef.current = { width: result.width, height: result.height };
+      setInfo(result);
+      setStatus("live");
+      setMessage("");
+      window.setTimeout(() => canvasRef.current?.focus(), 0);
+    } catch (error) {
+      decoder.close();
+      decoderRef.current = null;
+      setStatus("error");
+      setMessage(String(error));
+    }
+  }, [host, port, status, supported]);
+
+  // Pointer and wheel input. Coordinates are mapped from the rendered canvas
+  // to framebuffer pixels; the host scales those to CGEvent points.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || status !== "live") {
+      return;
+    }
+
+    const toFramebuffer = (event: { clientX: number; clientY: number }) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = ((event.clientX - rect.left) / Math.max(1, rect.width)) * sizeRef.current.width;
+      const y = ((event.clientY - rect.top) / Math.max(1, rect.height)) * sizeRef.current.height;
+      return { x: clampU16(x), y: clampU16(y) };
+    };
+
+    const send = (x: number, y: number, buttons: number, action: number, sx = 0, sy = 0) => {
+      void invoke("send_orchard_pointer", {
+        x,
+        y,
+        buttons,
+        action,
+        scrollX: sx,
+        scrollY: sy,
+      }).catch(() => {});
+    };
+
+    const onMove = (event: PointerEvent) => {
+      const { x, y } = toFramebuffer(event);
+      send(x, y, buttonsRef.current, 0);
+    };
+
+    const onDown = (event: PointerEvent) => {
+      event.preventDefault();
+      canvas.focus();
+      const bit = event.button === 0 ? 1 : event.button === 2 ? 2 : event.button === 1 ? 4 : 0;
+      if (!bit) {
+        return;
+      }
+      buttonsRef.current |= bit;
+      const { x, y } = toFramebuffer(event);
+      send(x, y, buttonsRef.current, 1);
+      canvas.setPointerCapture(event.pointerId);
+    };
+
+    const onUp = (event: PointerEvent) => {
+      const bit = event.button === 0 ? 1 : event.button === 2 ? 2 : event.button === 1 ? 4 : 0;
+      if (!bit) {
+        return;
+      }
+      buttonsRef.current &= ~bit;
+      const { x, y } = toFramebuffer(event);
+      send(x, y, buttonsRef.current, 2);
+      if (canvas.hasPointerCapture(event.pointerId)) {
+        canvas.releasePointerCapture(event.pointerId);
+      }
+    };
+
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const scale = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1;
+      const { x, y } = toFramebuffer(event);
+      send(x, y, buttonsRef.current, 3, clampI16(-event.deltaX * scale), clampI16(-event.deltaY * scale));
+    };
+
+    const onContextMenu = (event: MouseEvent) => event.preventDefault();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "F5" || event.key === "F12") {
+        return;
+      }
+      event.preventDefault();
+      void invoke("send_orchard_key", {
+        domCode: event.code,
+        keyChar: event.key.length === 1 ? event.key : null,
+        down: true,
+      }).catch(() => {});
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "F5" || event.key === "F12") {
+        return;
+      }
+      event.preventDefault();
+      void invoke("send_orchard_key", {
+        domCode: event.code,
+        keyChar: event.key.length === 1 ? event.key : null,
+        down: false,
+      }).catch(() => {});
+    };
+
+    canvas.addEventListener("pointermove", onMove);
+    canvas.addEventListener("pointerdown", onDown);
+    canvas.addEventListener("pointerup", onUp);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    canvas.addEventListener("contextmenu", onContextMenu);
+    canvas.addEventListener("keydown", onKeyDown);
+    canvas.addEventListener("keyup", onKeyUp);
+
+    return () => {
+      canvas.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerdown", onDown);
+      canvas.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("wheel", onWheel);
+      canvas.removeEventListener("contextmenu", onContextMenu);
+      canvas.removeEventListener("keydown", onKeyDown);
+      canvas.removeEventListener("keyup", onKeyUp);
+      buttonsRef.current = 0;
+    };
+  }, [status]);
+
+  const live = status === "live";
+
+  return (
+    <div style={overlayStyle}>
+      <div style={panelStyle}>
+        <div style={toolbarStyle}>
+          <strong style={{ marginRight: 12 }}>OrchardStream</strong>
+          <input
+            style={inputStyle}
+            value={host}
+            onChange={(event) => setHost(event.target.value)}
+            placeholder="host"
+            disabled={live || status === "connecting"}
+          />
+          <input
+            style={{ ...inputStyle, width: 72 }}
+            value={port}
+            onChange={(event) => setPort(event.target.value)}
+            placeholder="port"
+            disabled={live || status === "connecting"}
+          />
+          {live ? (
+            <button style={buttonStyle} onClick={() => void disconnect()}>
+              Disconnect
+            </button>
+          ) : (
+            <button style={buttonStyle} onClick={() => void connect()} disabled={status === "connecting"}>
+              {status === "connecting" ? "Connecting…" : "Connect"}
+            </button>
+          )}
+          <span style={statusStyle}>
+            {live && info
+              ? `${info.width}×${info.height} @ ${info.fps} fps · ${frameRate} fps decoded`
+              : status === "connecting"
+                ? "connecting…"
+                : message || (supported ? "idle" : "WebCodecs unavailable")}
+          </span>
+          <button style={{ ...buttonStyle, marginLeft: "auto" }} onClick={onClose}>
+            Close
+          </button>
+        </div>
+
+        <div style={stageStyle}>
+          <canvas
+            ref={canvasRef}
+            tabIndex={0}
+            style={{
+              maxWidth: "100%",
+              maxHeight: "100%",
+              outline: "none",
+              background: "#000",
+              cursor: "default",
+              display: live ? "block" : "none",
+            }}
+          />
+          {!live && (
+            <div style={{ color: "#8b93a7", fontSize: 13, textAlign: "center", padding: 24 }}>
+              {status === "error" ? message : "Connect to a Mac running orchardpane-host."}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const overlayStyle: CSSProperties = {
+  position: "fixed",
+  inset: 0,
+  background: "rgba(4, 6, 12, 0.82)",
+  backdropFilter: "blur(6px)",
+  zIndex: 2000,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+};
+
+const panelStyle: CSSProperties = {
+  width: "min(1400px, 94vw)",
+  height: "min(880px, 92vh)",
+  background: "#0b0e16",
+  border: "1px solid #232a3a",
+  borderRadius: 12,
+  display: "flex",
+  flexDirection: "column",
+  overflow: "hidden",
+  boxShadow: "0 24px 64px rgba(0,0,0,0.55)",
+};
+
+const toolbarStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  padding: "10px 12px",
+  borderBottom: "1px solid #1c2230",
+  color: "#dbe2f0",
+  fontSize: 13,
+};
+
+const inputStyle: CSSProperties = {
+  background: "#111726",
+  border: "1px solid #2a3348",
+  color: "#e6ebf7",
+  borderRadius: 6,
+  padding: "5px 8px",
+  fontSize: 13,
+  width: 150,
+};
+
+const buttonStyle: CSSProperties = {
+  background: "#24304a",
+  border: "1px solid #33425f",
+  color: "#e6ebf7",
+  borderRadius: 6,
+  padding: "5px 12px",
+  fontSize: 13,
+  cursor: "pointer",
+};
+
+const statusStyle: CSSProperties = {
+  color: "#8b93a7",
+  fontSize: 12,
+  marginLeft: 8,
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+};
+
+const stageStyle: CSSProperties = {
+  flex: 1,
+  minHeight: 0,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  background: "#000",
+  padding: 8,
+};

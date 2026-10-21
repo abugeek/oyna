@@ -3,6 +3,7 @@
 mod host;
 mod session;
 mod storage;
+mod stream_client;
 mod win_keyboard_hook;
 
 use std::collections::HashMap;
@@ -686,6 +687,7 @@ fn main() {
             ))),
             inertia_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
+        .manage(stream_client::StreamManager::default())
         .invoke_handler(tauri::generate_handler![
             discover_macs,
             connect_mac,
@@ -717,6 +719,12 @@ fn main() {
             switch_remote_display,
             switch_host_display,
             send_host_clipboard,
+            stream_client::connect_orchard_stream,
+            stream_client::disconnect_orchard_stream,
+            stream_client::send_orchard_pointer,
+            stream_client::send_orchard_key,
+            stream_client::request_orchard_keyframe,
+            stream_client::set_orchard_bitrate,
         ])
         .run(tauri::generate_context!())
     {

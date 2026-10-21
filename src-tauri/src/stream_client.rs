@@ -1,0 +1,316 @@
+//! Client for the OrchardStream Video v1 protocol spoken by the macOS host
+//! (`macos-host/`). Frames are H.264 Annex-B access units and are forwarded to
+//! the webview as a packed binary message that `StreamView.tsx` feeds straight
+//! into WebCodecs.
+//!
+//! Wire format: see `macos-host/PROTOCOL.md`.
+
+use std::time::Duration;
+
+use orchardpane_mac_input_bridge::{MacInputBridge, MacInputConfig};
+use serde::Serialize;
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Emitter};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::sync::{mpsc, Mutex};
+use tokio::task::JoinHandle;
+
+const MAGIC: &[u8; 4] = b"OPV1";
+const HEADER_SIZE: usize = 16;
+
+const TYPE_HELLO: u8 = 1;
+const TYPE_ACK: u8 = 2;
+const TYPE_VIDEO: u8 = 3;
+const TYPE_MOUSE: u8 = 4;
+const TYPE_KEY: u8 = 5;
+const TYPE_CONTROL: u8 = 6;
+
+/// Video message handed to the webview:
+/// `[kind u8 = 1][flags u8][reserved u16][pts_us u64][annex-b bytes]`.
+const VIDEO_MESSAGE_KIND: u8 = 1;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StreamInfo {
+    pub width: u16,
+    pub height: u16,
+    pub fps: u16,
+    pub display_id: u32,
+    pub point_width: f32,
+    pub point_height: f32,
+    pub codec: String,
+}
+
+struct Connection {
+    tx: mpsc::Sender<Vec<u8>>,
+    reader: JoinHandle<()>,
+}
+
+#[derive(Default)]
+pub(crate) struct StreamManager {
+    inner: Mutex<Option<Connection>>,
+}
+
+fn packet(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(HEADER_SIZE + payload.len());
+    out.extend_from_slice(MAGIC);
+    out.push(kind);
+    out.push(flags);
+    out.extend_from_slice(&0u16.to_be_bytes());
+    out.extend_from_slice(&0u32.to_be_bytes()); // seq, unused by the host
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+fn hello_packet(width: u16, height: u16, fps: u16, bitrate_kbps: u32) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(14);
+    payload.extend_from_slice(&1u16.to_be_bytes()); // protocol version
+    payload.push(1); // codec: H.264 Annex-B
+    payload.push(0);
+    payload.extend_from_slice(&width.to_be_bytes());
+    payload.extend_from_slice(&height.to_be_bytes());
+    payload.extend_from_slice(&fps.to_be_bytes());
+    payload.extend_from_slice(&bitrate_kbps.to_be_bytes());
+    packet(TYPE_HELLO, 0, &payload)
+}
+
+fn parse_ack(payload: &[u8]) -> Result<StreamInfo, String> {
+    if payload.len() < 20 {
+        return Err(format!("short hello ack ({} bytes)", payload.len()));
+    }
+    let status = payload[0];
+    if status != 0 {
+        let reason = match status {
+            1 => "the host is already streaming to another client",
+            2 => "the host does not support H.264",
+            _ => "the host rejected the request",
+        };
+        return Err(reason.to_string());
+    }
+    let width = u16::from_be_bytes([payload[2], payload[3]]);
+    let height = u16::from_be_bytes([payload[4], payload[5]]);
+    let fps = u16::from_be_bytes([payload[6], payload[7]]);
+    let display_id = u32::from_be_bytes([payload[8], payload[9], payload[10], payload[11]]);
+    let point_width = f32::from_be_bytes([payload[12], payload[13], payload[14], payload[15]]);
+    let point_height = f32::from_be_bytes([payload[16], payload[17], payload[18], payload[19]]);
+
+    Ok(StreamInfo {
+        width,
+        height,
+        fps,
+        display_id,
+        point_width,
+        point_height,
+        codec: "avc1.64002a".to_string(),
+    })
+}
+
+async fn read_packet<R: AsyncRead + Unpin>(reader: &mut R) -> Result<(u8, Vec<u8>), String> {
+    let mut header = [0u8; HEADER_SIZE];
+    reader
+        .read_exact(&mut header)
+        .await
+        .map_err(|e| format!("read header: {e}"))?;
+    if &header[0..4] != MAGIC {
+        return Err("host sent an invalid magic value".to_string());
+    }
+    let length = u32::from_be_bytes([header[12], header[13], header[14], header[15]]) as usize;
+    if length > 16 * 1024 * 1024 {
+        return Err(format!("host packet too large ({length} bytes)"));
+    }
+    let mut payload = vec![0u8; length];
+    reader
+        .read_exact(&mut payload)
+        .await
+        .map_err(|e| format!("read payload: {e}"))?;
+    Ok((header[4], payload))
+}
+
+fn mouse_packet(x: u16, y: u16, buttons: u8, action: u8, scroll_x: i16, scroll_y: i16) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(12);
+    payload.extend_from_slice(&x.to_be_bytes());
+    payload.extend_from_slice(&y.to_be_bytes());
+    payload.push(buttons);
+    payload.push(action);
+    payload.extend_from_slice(&0u16.to_be_bytes());
+    payload.extend_from_slice(&scroll_x.to_be_bytes());
+    payload.extend_from_slice(&scroll_y.to_be_bytes());
+    packet(TYPE_MOUSE, 0, &payload)
+}
+
+fn key_packet(down: bool, keysym: u32) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(6);
+    payload.push(u8::from(down));
+    payload.push(0);
+    payload.extend_from_slice(&keysym.to_be_bytes());
+    packet(TYPE_KEY, 0, &payload)
+}
+
+fn control_packet(command: u8, value: u32) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(5);
+    payload.push(command);
+    payload.extend_from_slice(&value.to_be_bytes());
+    packet(TYPE_CONTROL, 0, &payload)
+}
+
+async fn enqueue(manager: &StreamManager, packet: Vec<u8>) {
+    let guard = manager.inner.lock().await;
+    if let Some(connection) = guard.as_ref() {
+        // Input must never block the UI thread; a short bound keeps a wedged
+        // socket from freezing pointer movement.
+        let _ = tokio::time::timeout(Duration::from_millis(500), connection.tx.send(packet)).await;
+    }
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn connect_orchard_stream(
+    app: AppHandle,
+    state: tauri::State<'_, StreamManager>,
+    host: String,
+    port: u16,
+    width: Option<u16>,
+    height: Option<u16>,
+    fps: Option<u16>,
+    bitrate_kbps: Option<u32>,
+    on_frame: Channel<InvokeResponseBody>,
+) -> Result<StreamInfo, String> {
+    let address = format!("{host}:{port}");
+    let stream = TcpStream::connect(&address)
+        .await
+        .map_err(|e| format!("connect to {address}: {e}"))?;
+    stream
+        .set_nodelay(true)
+        .map_err(|e| format!("set TCP_NODELAY: {e}"))?;
+
+    let (mut read_half, mut write_half) = stream.into_split();
+    write_half
+        .write_all(&hello_packet(
+            width.unwrap_or(1920),
+            height.unwrap_or(1080),
+            fps.unwrap_or(60),
+            bitrate_kbps.unwrap_or(20_000),
+        ))
+        .await
+        .map_err(|e| format!("send hello: {e}"))?;
+
+    let (kind, payload) = read_packet(&mut read_half).await?;
+    if kind != TYPE_ACK {
+        return Err(format!("expected hello ack, got packet type {kind}"));
+    }
+    let info = parse_ack(&payload)?;
+
+    tracing::info!(
+        %address,
+        width = info.width,
+        height = info.height,
+        fps = info.fps,
+        "OrchardStream host connected"
+    );
+
+    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64);
+    tokio::spawn(async move {
+        while let Some(packet) = rx.recv().await {
+            if write_half.write_all(&packet).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let reader = tokio::spawn(async move {
+        loop {
+            let packet = read_packet(&mut read_half).await;
+            let Ok((kind, payload)) = packet else {
+                break;
+            };
+            if kind != TYPE_VIDEO || payload.len() < 12 {
+                continue;
+            }
+            let pts = u64::from_be_bytes([
+                payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6],
+                payload[7],
+            ]);
+            let flags = payload[8];
+
+            let mut message = Vec::with_capacity(12 + payload.len() - 12);
+            message.push(VIDEO_MESSAGE_KIND);
+            message.push(flags);
+            message.extend_from_slice(&[0, 0]);
+            message.extend_from_slice(&pts.to_be_bytes());
+            message.extend_from_slice(&payload[12..]);
+
+            let _ = on_frame.send(InvokeResponseBody::Raw(message));
+        }
+        let _ = app.emit("orchard-stream-closed", ());
+    });
+
+    if let Some(previous) = state.inner.lock().await.replace(Connection { tx, reader }) {
+        previous.reader.abort();
+    }
+
+    Ok(info)
+}
+
+#[tauri::command]
+pub(crate) async fn disconnect_orchard_stream(
+    state: tauri::State<'_, StreamManager>,
+) -> Result<(), String> {
+    if let Some(connection) = state.inner.lock().await.take() {
+        connection.reader.abort();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn send_orchard_pointer(
+    state: tauri::State<'_, StreamManager>,
+    x: u16,
+    y: u16,
+    buttons: u8,
+    action: u8,
+    scroll_x: i16,
+    scroll_y: i16,
+) -> Result<(), String> {
+    enqueue(
+        &state,
+        mouse_packet(x, y, buttons, action, scroll_x, scroll_y),
+    )
+    .await;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn send_orchard_key(
+    state: tauri::State<'_, StreamManager>,
+    dom_code: String,
+    key_char: Option<String>,
+    down: bool,
+) -> Result<(), String> {
+    let bridge = MacInputBridge::new(MacInputConfig::default());
+    let keysym =
+        bridge.translate_windows_key(&dom_code, key_char.and_then(|value| value.chars().next()));
+    if let Some(keysym) = keysym {
+        enqueue(&state, key_packet(down, keysym)).await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn request_orchard_keyframe(
+    state: tauri::State<'_, StreamManager>,
+) -> Result<(), String> {
+    enqueue(&state, control_packet(1, 0)).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn set_orchard_bitrate(
+    state: tauri::State<'_, StreamManager>,
+    bitrate_kbps: u32,
+) -> Result<(), String> {
+    enqueue(&state, control_packet(2, bitrate_kbps)).await;
+    Ok(())
+}

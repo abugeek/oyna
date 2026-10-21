@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { MacViewport } from "./components/MacViewport";
+import { StreamView } from "./components/StreamView";
 import { ConnectModal, ConnectFormValues } from "./components/ConnectModal";
 import { HostControlPanel } from "./components/HostControlPanel";
 import { CommandPalette } from "./components/CommandPalette";
@@ -56,6 +57,7 @@ export function App() {
   const [edgePortal, setEdgePortal] = useState<boolean>(false);
   const [mainTab, setMainTab] = useState<"viewer" | "host">("viewer");
   const [connectTarget, setConnectTarget] = useState<PeerDevice | null>(null);
+  const [streamOpen, setStreamOpen] = useState(false);
   const [scanning, setScanning] = useState<boolean>(false);
   const [layoutMode, setLayoutMode] = useState<"1x1" | "1x2" | "2x2">("1x1");
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -1108,6 +1110,30 @@ export function App() {
           onSubmit={handleConnectSubmit}
         />
       )}
+
+      <button
+        onClick={() => setStreamOpen(true)}
+        title="Direct H.264 stream from the OrchardPane macOS host"
+        style={{
+          position: "fixed",
+          right: 18,
+          bottom: 18,
+          zIndex: 1500,
+          padding: "8px 14px",
+          borderRadius: 999,
+          border: "1px solid #33425f",
+          background: "#1b2335",
+          color: "#dbe2f0",
+          fontSize: 12,
+          letterSpacing: 0.3,
+          cursor: "pointer",
+          boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
+        }}
+      >
+        OrchardStream β
+      </button>
+
+      {streamOpen && <StreamView onClose={() => setStreamOpen(false)} />}
     </div>
   );
 }
