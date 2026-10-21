@@ -32,8 +32,12 @@ npm run tauri:build
 Apple's built-in Screen Sharing is a pixel protocol: one full 1080p frame is
 8.29 MB, so video tops out at 4-5 fps over Wi-Fi. The `macos-host/` directory
 contains a native Swift host that captures with **ScreenCaptureKit**, encodes
-with **VideoToolbox HEVC or H.264**, and streams 1440p at 60 fps for roughly
-18-20 Mbps (HEVC uses about 2.5× fewer bits than H.264 at the same quality).
+with **VideoToolbox HEVC or H.264**, and uses content-adaptive constant quality
+by default. On a 1440p60 desktop/text probe the Windows client decoded
+**57-58 fps at 0.7-5 Mbps**; the bitrate selector is a ceiling, not a target
+(CQ allows a short 1.15x burst headroom), and the average stays far below it.
+HEVC uses roughly 2.5x fewer bits than H.264 at the same quality, and H.264 is
+the automatic fallback.
 
 On the Mac:
 
@@ -45,16 +49,46 @@ swift build -c release
 caffeinate -d -i -m .build/release/orchardpane-host --port 5901 --bitrate 40000
 ```
 
-In the Windows app, click **OrchardStream β** (bottom right). Press **Scan**:
-the host advertises `_orchardpane._tcp` over Bonjour, so the Mac appears by name
-and the address/port fill in automatically. Choose **1080p / 1440p / 4K**,
-**30 / 60 fps**, a bitrate and a codec, then **Connect**. Typing the IP address
-by hand still works. See `macos-host/README.md` for permissions and
+In the Windows app, click **OrchardStream β** (bottom right). The host
+advertises `_orchardpane._tcp` over Bonjour, so the Mac appears by name and the
+address/port fill in automatically. **Auto-connect** is on by default; the
+manual **Scan → Connect** flow and a typed IP still work. Choose
+**1080p / 1440p / 4K**, **30 / 60 fps**, a bitrate ceiling, a quality target
+(**Efficient / Balanced / Sharp**), and **Auto / HEVC / H.264**. Settings
+persist across launches. See `macos-host/README.md` for permissions and
 `macos-host/PROTOCOL.md` for the wire format.
 
-Requirements: macOS 13+, Screen Recording and Accessibility permissions. The
+Requirements: macOS 13+, Screen Recording and Accessibility permissions.
+Constant-quality mode needs macOS 27; older systems automatically use VBR. The
 host package is compiled against a real macOS 14 SDK in CI on every push. The
-Windows client has been verified end-to-end at **2560×1440 @ 60 fps HEVC
-(58 fps decoded)** and **2560×1440 @ 30 fps (31 fps decoded)**, with automatic
-H.264 fallback (verified by pinning the host with `--codec h264`), and the
-existing RFB session path is unchanged.
+Windows client has been verified end-to-end at **2560x1440 @ 60 fps HEVC
+(57-58 fps decoded, 0.7-5 Mbps with CQ)** and **2560x1440 @ 30 fps (31 fps
+decoded, 0.4-3.4 Mbps)**, with automatic H.264 fallback (verified by pinning
+the host with `--codec h264`). The existing RFB session path is unchanged.
+
+## How it compares
+
+OrchardPane already has the pieces that are hard to retrofit: native
+ScreenCaptureKit capture, hardware VideoToolbox encoding, HEVC, an efficient
+constant-quality desktop mode, and one-click LAN discovery with auto-connect.
+The current TCP transport is the reliable baseline for a trusted LAN.
+
+- **Versus Moonlight/Sunshine:** Moonlight is the stronger game-streaming
+  stack today. It uses UDP with Reed-Solomon FEC, NACK/retransmission,
+  pacing, reference-frame invalidation and a small jitter buffer, plus audio
+  and HDR/10-bit. OrchardPane's next milestone is the same UDP + FEC/NACK +
+  pacing path; the detailed plan is in
+  [`macos-host/STREAMING-ROADMAP.md`](macos-host/STREAMING-ROADMAP.md).
+- **Versus RustDesk:** RustDesk is stronger on reach and trust: pairing,
+  encryption, NAT traversal/relay, file transfer, clipboard and cross-platform
+  installers. OrchardPane currently targets a trusted LAN and has no
+  authentication on the beta stream; pairing/TLS and relay are on the roadmap.
+- **Where OrchardPane wins:** it is a native macOS host with no GPU-vendor
+  lock-in, a very efficient HEVC desktop mode (0.7-5 Mbps for the 1440p60
+  probe versus 18-20 Mbps for VBR), local-cursor input latency, and a simple
+  Bonjour + auto-connect setup.
+
+The roadmap is explicit about the remaining gaps: UDP/FEC/NACK/pacing,
+bounded sender queue and adaptive bitrate, loss resilience without RFI,
+audio, HDR/10-bit/4:4:4, pairing/TLS, NAT traversal, and a signed Mac `.app`.
+None of those are claimed as finished today.

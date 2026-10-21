@@ -204,6 +204,9 @@ struct HelloRequest {
     let desiredHeight: UInt16
     let fps: UInt16
     let bitrateKbps: UInt32
+    /// Optional per-session constant-quality target (0...100, encoded as a
+    /// single trailing byte). Older clients omit it and get the host default.
+    let qualityPercent: UInt8?
 
     static func parse(_ payload: Data) -> HelloRequest? {
         var reader = ByteReader(payload)
@@ -217,12 +220,16 @@ struct HelloRequest {
         else {
             return nil
         }
+        // Backward compatible: v1 clients end at byte 14. A trailing zero
+        // means "use the host's --quality default".
+        let quality = reader.u8()
         return HelloRequest(version: version,
                             codec: codec,
                             desiredWidth: width,
                             desiredHeight: height,
                             fps: fps,
-                            bitrateKbps: bitrate)
+                            bitrateKbps: bitrate,
+                            qualityPercent: (quality ?? 0) > 0 ? quality : nil)
     }
 }
 

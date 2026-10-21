@@ -65,8 +65,15 @@ fn packet(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-fn hello_packet(width: u16, height: u16, fps: u16, bitrate_kbps: u32, codec: u8) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(14);
+fn hello_packet(
+    width: u16,
+    height: u16,
+    fps: u16,
+    bitrate_kbps: u32,
+    codec: u8,
+    quality_percent: u8,
+) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(15);
     payload.extend_from_slice(&1u16.to_be_bytes()); // protocol version
     payload.push(codec); // 1 = H.264 Annex-B, 2 = HEVC Annex-B
     payload.push(0);
@@ -74,6 +81,8 @@ fn hello_packet(width: u16, height: u16, fps: u16, bitrate_kbps: u32, codec: u8)
     payload.extend_from_slice(&height.to_be_bytes());
     payload.extend_from_slice(&fps.to_be_bytes());
     payload.extend_from_slice(&bitrate_kbps.to_be_bytes());
+    // Optional v1 trailing byte: 0 = host default, otherwise 50...95.
+    payload.push(quality_percent.min(95));
     packet(TYPE_HELLO, 0, &payload)
 }
 
@@ -191,6 +200,7 @@ async fn open_session(
     fps: u16,
     bitrate_kbps: u32,
     codec: u8,
+    quality_percent: u8,
 ) -> Result<OpenedSession, OpenFailure> {
     let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(address))
         .await
@@ -202,7 +212,14 @@ async fn open_session(
 
     let (mut read_half, mut write_half) = stream.into_split();
     write_half
-        .write_all(&hello_packet(width, height, fps, bitrate_kbps, codec))
+        .write_all(&hello_packet(
+            width,
+            height,
+            fps,
+            bitrate_kbps,
+            codec,
+            quality_percent,
+        ))
         .await
         .map_err(|e| OpenFailure::Message(format!("send hello: {e}")))?;
 
@@ -239,19 +256,36 @@ async fn open_with_fallback(
     fps: u16,
     bitrate_kbps: u32,
     codec: u8,
+    quality_percent: u8,
 ) -> Result<OpenedSession, String> {
-    match open_session(address, width, height, fps, bitrate_kbps, codec).await {
+    match open_session(
+        address,
+        width,
+        height,
+        fps,
+        bitrate_kbps,
+        codec,
+        quality_percent,
+    )
+    .await
+    {
         Ok(session) => Ok(session),
         Err(OpenFailure::Unsupported) if codec == 2 => {
             tracing::info!(%address, "host rejected HEVC; retrying with H.264");
-            open_session(address, width, height, fps, bitrate_kbps, 1)
-                .await
-                .map_err(|failure| match failure {
-                    OpenFailure::Unsupported => {
-                        "the host does not support H.264 either".to_string()
-                    }
-                    OpenFailure::Message(message) => message,
-                })
+            open_session(
+                address,
+                width,
+                height,
+                fps,
+                bitrate_kbps,
+                1,
+                quality_percent,
+            )
+            .await
+            .map_err(|failure| match failure {
+                OpenFailure::Unsupported => "the host does not support H.264 either".to_string(),
+                OpenFailure::Message(message) => message,
+            })
         }
         Err(OpenFailure::Unsupported) => Err("the host rejected the stream request".to_string()),
         Err(OpenFailure::Message(message)) => Err(message),
@@ -270,6 +304,7 @@ pub(crate) async fn connect_orchard_stream(
     fps: Option<u16>,
     bitrate_kbps: Option<u32>,
     codec: Option<u8>,
+    quality: Option<u8>,
     on_frame: Channel<InvokeResponseBody>,
 ) -> Result<StreamInfo, String> {
     let address = format!("{host}:{port}");
@@ -284,6 +319,7 @@ pub(crate) async fn connect_orchard_stream(
         fps.unwrap_or(60),
         bitrate_kbps.unwrap_or(20_000),
         codec.unwrap_or(1),
+        quality.unwrap_or(72).min(95),
     )
     .await?;
 
@@ -412,12 +448,12 @@ mod tests {
 
     #[test]
     fn hello_matches_the_wire_format() {
-        let packet = hello_packet(1920, 1080, 60, 20_000, 2);
+        let packet = hello_packet(1920, 1080, 60, 20_000, 2, 72);
         assert_eq!(&packet[0..4], MAGIC);
         assert_eq!(packet[4], TYPE_HELLO);
         assert_eq!(
             u32::from_be_bytes([packet[12], packet[13], packet[14], packet[15]]),
-            14
+            15
         );
         assert_eq!(u16::from_be_bytes([packet[16], packet[17]]), 1);
         assert_eq!(packet[18], 2);
@@ -428,6 +464,8 @@ mod tests {
             u32::from_be_bytes([packet[26], packet[27], packet[28], packet[29]]),
             20_000
         );
+        assert_eq!(packet.len(), 31);
+        assert_eq!(packet[30], 72);
     }
 
     #[test]

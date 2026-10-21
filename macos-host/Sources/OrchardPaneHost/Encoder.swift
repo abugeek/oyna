@@ -48,14 +48,15 @@ enum VideoCodec: UInt8, CaseIterable {
 
 /// How the encoder spends the negotiated bitrate.
 ///
-/// `vbr` is the default: a rate target plus a hard VBV ceiling, which lets
-/// ScreenCaptureKit's changed-frames-only cadence produce very small packets
-/// while a busy desktop can use the full budget.
+/// `quality` is the default: it keeps a constant visual quality and uses the
+/// negotiated bitrate only as a hard ceiling. ScreenCaptureKit is
+/// changed-frames-only, so a static text-heavy desktop costs almost nothing
+/// while a busy scene can still spend the full budget. It needs macOS 27's
+/// ConstantQualityFactor; older runtimes fall back to VBR automatically.
 ///
-/// `quality` keeps a constant visual quality and uses the negotiated bitrate
-/// only as a hard ceiling. It needs macOS 27's ConstantQualityFactor and is
-/// intended for text-heavy desktops where sharpness matters more than a
-/// predictable average.
+/// `vbr` is the predictable-average mode: a rate target plus a VBV ceiling.
+/// It is useful for testing or for links where a steady bitrate matters more
+/// than spending bits only where the eye notices them.
 enum RateControl: String {
     case vbr
     case quality
@@ -80,6 +81,7 @@ final class VideoEncoder {
     let height: Int
     let codec: VideoCodec
     let rateControl: RateControl
+    let qualityFactor: Double
     var onFrame: ((VideoFrame) -> Void)?
 
     private let fps: Int
@@ -88,12 +90,18 @@ final class VideoEncoder {
     private var forceKeyframeFlag = false
     private var basePtsMicros: UInt64?
 
-    private init(codec: VideoCodec, width: Int, height: Int, fps: Int, rateControl: RateControl) {
+    private init(codec: VideoCodec,
+                 width: Int,
+                 height: Int,
+                 fps: Int,
+                 rateControl: RateControl,
+                 qualityFactor: Double) {
         self.codec = codec
         self.width = width
         self.height = height
         self.fps = fps
         self.rateControl = rateControl
+        self.qualityFactor = qualityFactor
     }
 
     static func create(codec: VideoCodec,
@@ -101,26 +109,50 @@ final class VideoEncoder {
                        height: Int,
                        fps: Int,
                        bitrateKbps: Int,
-                       rateControl: RateControl = .vbr) throws -> VideoEncoder {
-        let encoder = VideoEncoder(codec: codec, width: width, height: height, fps: fps, rateControl: rateControl)
+                       rateControl: RateControl = .quality,
+                       qualityFactor: Double = 0.72) throws -> VideoEncoder {
+        let encoder = VideoEncoder(codec: codec,
+                                   width: width,
+                                   height: height,
+                                   fps: fps,
+                                   rateControl: rateControl,
+                                   qualityFactor: min(0.95, max(0.5, qualityFactor)))
         try encoder.setupSession(bitrateKbps: bitrateKbps)
         return encoder
     }
 
     private func setupSession(bitrateKbps: Int) throws {
-        var sessionOut: VTCompressionSession?
-        let status = VTCompressionSessionCreate(
-            allocator: kCFAllocatorDefault,
-            width: Int32(width),
-            height: Int32(height),
-            codecType: codec.cmType,
-            encoderSpecification: nil,
-            imageBufferAttributes: nil,
-            compressedDataAllocator: nil,
-            outputCallback: orchardEncoderOutputCallback,
-            refcon: Unmanaged.passUnretained(self).toOpaque(),
-            compressionSessionOut: &sessionOut
-        )
+        func makeSession(_ specification: CFDictionary?) -> (OSStatus, VTCompressionSession?) {
+            var out: VTCompressionSession?
+            let status = VTCompressionSessionCreate(
+                allocator: kCFAllocatorDefault,
+                width: Int32(width),
+                height: Int32(height),
+                codecType: codec.cmType,
+                encoderSpecification: specification,
+                imageBufferAttributes: nil,
+                compressedDataAllocator: nil,
+                outputCallback: orchardEncoderOutputCallback,
+                refcon: Unmanaged.passUnretained(self).toOpaque(),
+                compressionSessionOut: &out
+            )
+            return (status, out)
+        }
+
+        // Ask for the hardware encoder and VideoToolbox's low-latency rate
+        // control. The latter tells the encoder that every frame is needed
+        // immediately, so it does not build a lookahead or reorder queue.
+        // Older runtimes may reject the spec; fall back to the default
+        // encoder rather than failing the stream.
+        let specification: [String: Any] = [
+            kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: true,
+            kVTVideoEncoderSpecification_EnableLowLatencyRateControl as String: true,
+        ]
+        var (status, sessionOut) = makeSession(specification as CFDictionary)
+        if status != noErr {
+            log("low-latency encoder spec unavailable (\(status)); using the default encoder")
+            (status, sessionOut) = makeSession(nil)
+        }
         guard status == noErr, let session = sessionOut else {
             throw HostError.encoder("VTCompressionSessionCreate(\(codec.label)) failed (\(status))")
         }
@@ -131,9 +163,12 @@ final class VideoEncoder {
         // No temporal layers: every frame is useful immediately, which keeps
         // latency down and lets WebCodecs decode each access unit on arrival.
         setProperty(kVTCompressionPropertyKey_AllowTemporalCompression, kCFBooleanFalse)
-        // Spend the encoder's spare cycles on compression efficiency instead of
-        // raw speed. The M-series media engine has headroom at 1440p60.
-        setProperty(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanFalse)
+        // Never hold a frame waiting for a future reference frame.
+        setProperty(kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: 0))
+        // Encode at 60 fps first. Constant-quality mode still decides how many
+        // bits each frame gets; this only stops the encoder from sacrificing
+        // frame rate to squeeze out the last few percent of compression.
+        setProperty(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue)
         setProperty(kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: fps))
         // A keyframe is by far the largest packet. TCP already guarantees
         // delivery, so periodic IDRs only create bitrate spikes and visible
@@ -159,7 +194,8 @@ final class VideoEncoder {
         if prepare != noErr {
             throw HostError.encoder("PrepareToEncodeFrames failed (\(prepare))")
         }
-        log("encoder ready: \(width)x\(height) \(codec.label) @ \(bitrateKbps) kbps, \(fps) fps, \(rateControl.rawValue)")
+        let qualityDetail = rateControl == .quality ? String(format: " %.2f", qualityFactor) : ""
+        log("encoder ready: \(width)x\(height) \(codec.label) @ \(bitrateKbps) kbps, \(fps) fps, \(rateControl.rawValue)\(qualityDetail)")
     }
 
     @discardableResult
@@ -199,7 +235,7 @@ final class VideoEncoder {
             // Constant quality with the negotiated rate as a hard ceiling.
             // Text and UI edges keep their detail; motion is allowed to
             // spend up to the cap for a moment.
-            if setProperty(Self.constantQualityFactorKey, NSNumber(value: 0.72)),
+            if setProperty(Self.constantQualityFactorKey, NSNumber(value: qualityFactor)),
                setProperty(kVTCompressionPropertyKey_DataRateLimits,
                            dataRateLimits(kbps: bitrateKbps, factor: 1.15)) {
                 return

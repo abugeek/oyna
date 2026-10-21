@@ -31,6 +31,8 @@ type SavedSettings = {
   height?: number;
   fps?: number;
   codecMode?: CodecMode;
+  quality?: number;
+  autoConnect?: boolean;
 };
 
 const VIDEO_MESSAGE_KIND = 1;
@@ -40,6 +42,14 @@ const RESOLUTIONS = [
   { label: "1080p", width: 1920, height: 1080 },
   { label: "1440p", width: 2560, height: 1440 },
   { label: "4K", width: 3840, height: 2160 },
+] as const;
+
+// Constant-quality targets understood by the host (0-100). Higher values
+// spend more bits on detail; the bitrate selector remains the hard ceiling.
+const QUALITY_PRESETS = [
+  { label: "Efficient", value: 60 },
+  { label: "Balanced", value: 72 },
+  { label: "Sharp", value: 84 },
 ] as const;
 
 function loadSettings(): SavedSettings {
@@ -128,14 +138,17 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const syntheticModifiersRef = useRef(new Set<string>());
   const releaseInputRef = useRef<() => void>(() => {});
 
-  const [host, setHost] = useState(SAVED.host ?? "192.168.1.3");
+  const [host, setHost] = useState(SAVED.host ?? "");
   const [port, setPort] = useState(String(SAVED.port ?? 5901));
   const [bitrateKbps, setBitrateKbps] = useState(SAVED.bitrateKbps ?? 20_000);
+  const [quality, setQuality] = useState(SAVED.quality ?? 72);
+  const [autoConnect, setAutoConnect] = useState(SAVED.autoConnect ?? true);
   const [resolutionIndex, setResolutionIndex] = useState(savedResolutionIndex);
   const [fps, setFps] = useState(SAVED.fps === 30 ? 30 : 60);
   const [codecMode, setCodecMode] = useState<CodecMode>(SAVED.codecMode ?? "auto");
   const [hosts, setHosts] = useState<OrchardHost[]>([]);
   const [scanning, setScanning] = useState(false);
+  const autoConnectTriedRef = useRef(false);
   const [status, setStatus] = useState<Status>("idle");
   const [message, setMessage] = useState("");
   const [info, setInfo] = useState<StreamInfo | null>(null);
@@ -159,12 +172,14 @@ export function StreamView({ onClose }: { onClose: () => void }) {
           height: resolution.height,
           fps,
           codecMode,
+          quality,
+          autoConnect,
         }),
       );
     } catch {
       // Storage can be unavailable in hardened webviews; settings are a nicety.
     }
-  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode]);
+  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, quality, autoConnect]);
 
   const scan = useCallback(async () => {
     setScanning(true);
@@ -363,6 +378,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         fps,
         bitrateKbps,
         codec: requestedCodec,
+        quality,
         onFrame: channel,
       });
       // Configure after the handshake so the level matches the real frame size
@@ -406,6 +422,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     host,
     port,
     bitrateKbps,
+    quality,
     resolution.width,
     resolution.height,
     fps,
@@ -413,6 +430,23 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     status,
     supported,
   ]);
+
+  // Auto-connect once per overlay open when a host is known (from saved
+  // settings or the LAN scan). A failed attempt leaves the normal Connect
+  // button in charge, so this can never trap the user in a reconnect loop.
+  useEffect(() => {
+    if (!autoConnect || autoConnectTriedRef.current) {
+      return;
+    }
+    if (status !== "idle" || !host.trim()) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      autoConnectTriedRef.current = true;
+      void connect();
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [autoConnect, connect, host, status]);
 
   // Pointer and wheel input. Coordinates are mapped from the rendered canvas
   // to framebuffer pixels; the host scales those to CGEvent points.
@@ -652,6 +686,25 @@ export function StreamView({ onClose }: { onClose: () => void }) {
                 ))}
               </select>
             )}
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                color: "#8b93a7",
+                fontSize: 12,
+                whiteSpace: "nowrap",
+              }}
+              title="Connect automatically when this panel opens and a Mac is known"
+            >
+              <input
+                type="checkbox"
+                checked={autoConnect}
+                onChange={(event) => setAutoConnect(event.target.checked)}
+                disabled={live || status === "connecting"}
+              />
+              Auto-connect
+            </label>
             {live ? (
               <button style={buttonStyle} onClick={() => void disconnect()}>
                 Disconnect
@@ -709,13 +762,28 @@ export function StreamView({ onClose }: { onClose: () => void }) {
                 }
               }}
               disabled={status === "connecting"}
-              title="Stream bitrate ceiling"
+              title="Hard bitrate ceiling; constant-quality mode normally spends far less"
             >
               <option value={8_000}>8 Mbps</option>
               <option value={12_000}>12 Mbps</option>
               <option value={20_000}>20 Mbps</option>
               <option value={30_000}>30 Mbps</option>
               <option value={40_000}>40 Mbps</option>
+            </select>
+
+            <span style={labelStyle}>Quality</span>
+            <select
+              style={{ ...inputStyle, width: 96 }}
+              value={quality}
+              onChange={(event) => setQuality(Number(event.target.value))}
+              disabled={live || status === "connecting"}
+              title="Constant-quality target: higher spends more bits on fine detail"
+            >
+              {QUALITY_PRESETS.map((preset) => (
+                <option key={preset.value} value={preset.value}>
+                  {preset.label}
+                </option>
+              ))}
             </select>
 
             <span style={labelStyle}>Codec</span>

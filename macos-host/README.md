@@ -8,9 +8,11 @@ It advertises itself over Bonjour, so the Windows app can find it with one
 click instead of a typed IP address.
 
 This replaces Apple's built-in RFB server for video workloads: RFB can only
-send raw/tiled pixels (about 240 Mbps for 1080p60), while H.264 delivers the
-same motion at 10-25 Mbps and HEVC at roughly 40% less than that, with a
-fraction of the host CPU and no 50 ms per-frame zlib cost.
+send raw/tiled pixels (about 240 Mbps for 1080p60). VideoToolbox turns the same
+motion into a normal video stream, and the default constant-quality mode spends
+bits only where the scene changes: on a 1440p60 desktop/text probe it averaged
+**0.7-5 Mbps** while a complex scene can still use the configured ceiling.
+HEVC uses roughly 40% fewer bits than H.264 at the same quality.
 
 ## Requirements
 
@@ -18,6 +20,10 @@ fraction of the host CPU and no 50 ms per-frame zlib cost.
 - Xcode Command Line Tools (`xcode-select --install`) with Swift 5.7+
 - Screen Recording permission (capture)
 - Accessibility permission (remote mouse/keyboard)
+
+Constant-quality mode (`--rc quality`, the default) additionally needs macOS 27
+or newer. On older macOS the host automatically uses VBR and treats the
+negotiated bitrate as an average target; no client change is required.
 
 ## Build
 
@@ -57,10 +63,18 @@ Then start the server:
 caffeinate -d -i -m .build/release/orchardpane-host --port 5901 --fps 60 --bitrate 40000
 ```
 
-`--bitrate` is a ceiling. The OrchardStream viewer negotiates its own rate
-(default 20 Mbps, selectable in the overlay) and the host clamps it to this
-value, so a remote viewer can never flood a constrained Wi-Fi link. The
-launcher used on the test Mac is:
+`--bitrate` is a ceiling. The OrchardStream viewer sends its own ceiling
+(default 20 Mbps, selectable in the overlay) and the host uses the lower of the
+two, so a remote viewer cannot flood a constrained Wi-Fi link. The default
+rate-control mode is constant quality (`--rc quality`, `--quality 0.72`): the
+encoder spends only what the scene needs, up to that ceiling. The CQ path adds a
+1.15x burst headroom to the cap, so a complex frame can briefly exceed the
+selected value by 15%; the average remains far below it. The Windows overlay
+exposes **Efficient (0.60)**, **Balanced (0.72)** and **Sharp (0.84)** targets;
+`--rc vbr` is available when a predictable average matters more than spending
+bits only on detail.
+
+The launcher used on the test Mac is:
 
 ```sh
 #!/bin/sh
@@ -68,6 +82,9 @@ cd "$HOME/projects/rust/orchardpane/macos-host" || exit 1
 caffeinate -d -i -m ./.build/release/orchardpane-host \
   --port 5901 --bitrate 40000 2>&1 | tee -a /tmp/orchardpane-host.log
 ```
+
+`--quality` only changes the default for clients that do not send a quality
+byte; the overlay's selection wins per session.
 
 A sleeping display is the most common cause of `capture: no displays found`,
 and on some panels waking it also resets a custom 1440p mode. `caffeinate -d`
@@ -108,9 +125,10 @@ orchardpane-host [options]
 
   --port N            TCP port (default 5901)
   --fps N             capture/encode ceiling (default 60)
-  --bitrate N         bitrate ceiling in kbps (default 20000)
+  --bitrate N         hard bitrate ceiling in kbps (default 20000)
   --codec NAME        auto (default), h264, or hevc
-  --rc NAME           vbr (default) or quality (macOS 27 constant quality)
+  --rc NAME           quality (default; macOS 27) or vbr
+  --quality N         constant-quality target 0.5...0.95 (default 0.72)
   --max-width N       clamp streamed width (default: native display)
   --max-height N      clamp streamed height (default: native display)
   --show-cursor       draw the pointer into the captured frames
@@ -157,9 +175,20 @@ and encodes true 2560×1440:
 
 | Mode | Host | Windows viewer | Bitrate |
 | --- | --- | --- | --- |
-| 1440p60 HEVC | 56–61 fps | 58 fps decoded | 18–20 Mbps |
-| 1440p30 HEVC | 29–30 fps | 31 fps decoded | 18–19 Mbps |
-| 1080p60 H.264 | 57–59 fps | 54–58 fps decoded | 5–8 Mbps |
+| 1440p60 HEVC, CQ 0.72 (default) | 56–58 fps | 57–58 fps decoded | 0.7–5 Mbps |
+| 1440p60 HEVC, CQ 0.84 (Sharp) | 55–58 fps | 56–58 fps decoded | 1–2 Mbps |
+| 1440p30 HEVC, CQ 0.72 | 29–30 fps | 31 fps decoded | 0.4–3.4 Mbps |
+| 1440p60 HEVC, VBR 20 Mbps | 56–61 fps | 58 fps decoded | 18–20 Mbps |
+| 1440p30 HEVC, VBR 20 Mbps | 29–30 fps | 31 fps decoded | 18–19 Mbps |
+| 1080p60 H.264, VBR | 57–59 fps | 54–58 fps decoded | 5–8 Mbps |
+
+The CQ rows were measured with the low-latency encoder specification on a
+1440p60 desktop/text probe: a detailed photo, 13 px monospace text, a moving
+gradient tile and a ticker. The bitrate is content-dependent — ScreenCaptureKit
+is changed-frames-only, and CQ spends bits only on the regions that move. A
+busy game or video still climbs toward the ceiling, which is why the ceiling
+and quality preset are both exposed. The VBR rows are the earlier fixed-rate
+baseline and remain useful for comparison.
 
 The viewer picks the full codec string from the handshake: `avc1.64002a` (High
 4.2) for 1080p, `avc1.640032`/`avc1.640033` for 1440p/4K, and
@@ -182,17 +211,26 @@ Mbps, frame count and keyframe count.
 - In-band parameter sets on every keyframe: SPS/PPS for H.264, VPS/SPS/PPS for
   HEVC. Browsers can feed Annex-B straight into WebCodecs without an
   `avcC`/`hvcC` description (`avc1.*` / `hev1.*`).
-- Modern rate control: on macOS 26+ the host uses
+- Constant quality by default: macOS 27's
+  `kVTCompressionPropertyKey_ConstantQualityFactor` with the negotiated bitrate
+  as a 1.15x hard `DataRateLimits` cap. `--rc vbr` uses
   `kVTCompressionPropertyKey_VariableBitRate` plus `VBVMaxBitRate` at 1.5x the
-  negotiated target; older systems fall back to `AverageBitRate` plus a hard
-  `DataRateLimits` cap. `--rc quality` opts into macOS 27's
-  `ConstantQualityFactor` (0.72) with the negotiated rate as a 1.15x hard cap.
-- `PrioritizeEncodingSpeedOverQuality` is disabled: the M4 encoder still
-  sustains 1440p60 with headroom and spends the spare cycles on compression.
+  target on macOS 26+, and `AverageBitRate` plus `DataRateLimits` on older
+  systems.
+- Low-latency encoder specification:
+  `kVTVideoEncoderSpecification_EnableLowLatencyRateControl`,
+  `MaxFrameDelayCount = 0`, `RealTime`, and no frame reordering or temporal
+  layers. The host retries without the spec if an older runtime rejects it.
+- `PrioritizeEncodingSpeedOverQuality` is **enabled**: 60 fps comes first, and
+  constant-quality mode still decides how many bits each frame gets. On the
+  1440p60 probe the encoder held 56-58 fps with no visible quality penalty.
 - ScreenCaptureKit delivers NV12 directly; there is no BGRA→NV12 conversion
   on the hot path.
 - Socket writes happen on the encoder's callback queue, so a slow client
   back-pressures VideoToolbox instead of letting an unbounded queue build up.
+  This is deliberately simple: under real congestion it can raise latency
+  because TCP is reliable and ordered. The UDP/FEC/NACK transport is the next
+  milestone; see [STREAMING-ROADMAP.md](STREAMING-ROADMAP.md).
 - CI builds this package against a real macOS 14 SDK on every push and runs the
   synthetic encoder test, so syntax/API drift is caught before it reaches a Mac.
 
@@ -200,9 +238,10 @@ Mbps, frame count and keyframe count.
 
 The host publishes `_orchardpane._tcp` with Bonjour (`NetService`) and these
 TXT keys: `name`, `codec=h264,hevc`, `ver=1`, `path=orchardstream`. The Windows
-viewer's **Scan** button browses that service and fills in the address and
-port, so after installing the app on both machines the usual flow is
-**Scan → Connect**. A manually typed IP still works if multicast DNS is
+viewer's **Scan** browses that service and fills in the address and port.
+**Auto-connect** is on by default, so opening the OrchardStream panel connects
+as soon as a Mac is known; the checkbox disables it, and the manual
+**Scan → Connect** flow still works. A typed IP works if multicast DNS is
 blocked. This service is separate from macOS Screen Sharing's `_rfb._tcp`;
 the RFB path keeps using port 5900 and the existing session code.
 
@@ -210,7 +249,9 @@ the RFB path keeps using port 5900 and the existing session code.
 
 See [PROTOCOL.md](PROTOCOL.md). The wire format is deliberately small: a
 16-byte header, an H.264 (codec 1) or HEVC (codec 2) access unit per video
-packet, and fixed-layout input/control packets. All integers are big-endian.
+packet, and fixed-layout input/control packets. The hello has an optional
+trailing quality byte (50-95); older 14-byte hellos are still accepted. All
+integers are big-endian.
 
 ## Troubleshooting
 
@@ -224,4 +265,7 @@ packet, and fixed-layout input/control packets. All integers are big-endian.
 | `rejected client: a stream is already active` | Only one client per host process |
 | Viewer says H.264 after choosing HEVC | The host is pinned with `--codec h264`, or this WebView2 has no HEVC decoder (it falls back automatically) |
 | Low fps but low CPU | The display is idle; ScreenCaptureKit only emits changed frames |
+| CQ bitrate is under 1 Mbps | Expected on a static desktop: changed frames only, and CQ spends nothing on unchanged pixels |
+| Text looks soft at Balanced | Choose **Sharp** in the overlay (0.84) and reconnect; **Efficient** is 0.60 |
+| macOS older than 27 ignores `--quality` | ConstantQualityFactor is unavailable; the host falls back to VBR and the bitrate becomes an average target |
 | Choppy over Wi-Fi | Try a lower `--bitrate` or `--fps`, or a 5 GHz channel with less interference |

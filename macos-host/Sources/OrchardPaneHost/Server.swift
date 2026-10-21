@@ -265,6 +265,7 @@ final class ClientSession {
         let bitrate = min(min(max(1000, Int(hello.bitrateKbps)), max(1000, options.bitrateKbps)), 100_000)
 
         let codec = VideoCodec(rawValue: hello.codec) ?? .h264
+        let qualityFactor = hello.qualityPercent.map { Double($0) / 100.0 } ?? options.qualityFactor
         let encoder: VideoEncoder
         do {
             encoder = try VideoEncoder.create(codec: codec,
@@ -272,7 +273,8 @@ final class ClientSession {
                                               height: height,
                                               fps: fps,
                                               bitrateKbps: bitrate,
-                                              rateControl: options.rateControl)
+                                              rateControl: options.rateControl,
+                                              qualityFactor: qualityFactor)
         } catch {
             // Let the client fall back to H.264 instead of staring at a dead
             // socket when an encoder is unavailable on this machine.

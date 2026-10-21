@@ -28,7 +28,10 @@ struct HostOptions {
     var maxHeight: Int = 0
     /// nil lets each client negotiate (HEVC when it can decode it, H.264 otherwise).
     var codec: VideoCodec?
-    var rateControl: RateControl = .vbr
+    var rateControl: RateControl = .quality
+    /// Constant-quality target used by `.quality`; 0.5 is efficient, 0.95 is
+    /// visually lossless for most desktop content.
+    var qualityFactor: Double = 0.72
     var showCursor: Bool = false
     var selftest: Bool = false
     var encodeTest: Bool = false
@@ -48,7 +51,8 @@ struct HostOptions {
       --fps N             maximum capture/encode frame rate (default 60)
       --bitrate N         bitrate ceiling in kbps (default 20000)
       --codec NAME        auto (default), h264, or hevc
-      --rc NAME           vbr (default) or quality (macOS 27 constant quality)
+      --rc NAME           quality (default) or vbr
+      --quality N         constant-quality target 0.5...0.95 (default 0.72)
       --max-width N       clamp the streamed width (default: native display)
       --max-height N      clamp the streamed height (default: native display)
       --show-cursor       draw the pointer into the captured frames
@@ -133,6 +137,12 @@ struct HostOptions {
                     throw HostError.unsupported("invalid rate control: \(value) (use vbr or quality)")
                 }
                 options.rateControl = mode
+            case "--quality":
+                let value = try nextValue(argument)
+                guard let quality = Double(value), quality >= 0.5, quality <= 0.95 else {
+                    throw HostError.unsupported("invalid quality: \(value) (use 0.5...0.95)")
+                }
+                options.qualityFactor = quality
             case "--show-cursor":
                 options.showCursor = true
             case "--hide-cursor":
@@ -270,7 +280,8 @@ func runSelfTest(_ options: HostOptions) throws {
                                          height: height,
                                          fps: options.fps,
                                          bitrateKbps: options.bitrateKbps,
-                                         rateControl: options.rateControl)
+                                         rateControl: options.rateControl,
+                                         qualityFactor: options.qualityFactor)
     let capturer = ScreenCapturer()
     capturer.configure(display: display)
 
@@ -330,7 +341,8 @@ func runEncodeTest(_ options: HostOptions) throws {
                                          height: height,
                                          fps: options.fps,
                                          bitrateKbps: options.bitrateKbps,
-                                         rateControl: options.rateControl)
+                                         rateControl: options.rateControl,
+                                         qualityFactor: options.qualityFactor)
     _ = FileManager.default.createFile(atPath: path, contents: nil)
     guard let handle = FileHandle(forWritingAtPath: path) else {
         throw HostError.capture("cannot write \(path)")

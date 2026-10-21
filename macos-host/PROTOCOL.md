@@ -38,7 +38,7 @@ Packet types:
 
 A TCP frame is exactly `16 + payload length` bytes.
 
-## hello (type 1, payload 14)
+## hello (type 1, payload 14 or 15)
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -48,7 +48,14 @@ A TCP frame is exactly `16 + payload length` bytes.
 | 4 | 2 | desired width in pixels (`0` = native display) |
 | 6 | 2 | desired height in pixels (`0` = native display) |
 | 8 | 2 | maximum fps |
-| 10 | 4 | requested bitrate in kbps (host clamps it to its `--bitrate` ceiling) |
+| 10 | 4 | bitrate ceiling in kbps (host clamps it to its `--bitrate` ceiling; CQ applies a 1.15x burst headroom) |
+| 14 | 1 | *optional* constant-quality target, `0` or absent = host default, otherwise `50`-`95` |
+
+The quality byte controls the CQ target (`quality / 100`). A host running
+macOS 27 uses it directly; older hosts fall back to VBR and treat the bitrate
+as an average target instead. The byte is backward-compatible: a 14-byte hello
+from an older client uses the host's `--quality` default, and an older host
+ignores the trailing byte.
 
 The host preserves the display aspect ratio, clamps the request to the
 display's current pixel size (and to any `--max-width`/`--max-height` cap),
@@ -154,7 +161,9 @@ when no physical keycode mapping exists (IME, accents, emoji).
 | 1 | 4 | value (bitrate in kbps / fps); omitted for command 1 |
 
 The client sends command 1 after a decoder reset (for example after a
-resolution change or a WebCodecs `reset()`).
+resolution change or a WebCodecs `reset()`). Command 2 updates the hard bitrate
+ceiling live; in constant-quality mode the encoder normally spends less than
+that ceiling, so changing it changes the cap rather than the target.
 
 ## ping / pong (types 7 and 8)
 
