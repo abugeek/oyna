@@ -314,3 +314,88 @@ pub(crate) async fn set_orchard_bitrate(
     enqueue(&state, control_packet(2, bitrate_kbps)).await;
     Ok(())
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hello_matches_the_wire_format() {
+        let packet = hello_packet(1920, 1080, 60, 20_000);
+        assert_eq!(&packet[0..4], MAGIC);
+        assert_eq!(packet[4], TYPE_HELLO);
+        assert_eq!(
+            u32::from_be_bytes([packet[12], packet[13], packet[14], packet[15]]),
+            14
+        );
+        assert_eq!(u16::from_be_bytes([packet[16], packet[17]]), 1);
+        assert_eq!(packet[18], 1);
+        assert_eq!(u16::from_be_bytes([packet[20], packet[21]]), 1920);
+        assert_eq!(u16::from_be_bytes([packet[22], packet[23]]), 1080);
+        assert_eq!(u16::from_be_bytes([packet[24], packet[25]]), 60);
+        assert_eq!(
+            u32::from_be_bytes([packet[26], packet[27], packet[28], packet[29]]),
+            20_000
+        );
+    }
+
+    #[test]
+    fn ack_parses_the_host_reply() {
+        let mut payload = Vec::new();
+        payload.push(0); // ok
+        payload.push(1); // h264
+        payload.extend_from_slice(&1920u16.to_be_bytes());
+        payload.extend_from_slice(&1080u16.to_be_bytes());
+        payload.extend_from_slice(&60u16.to_be_bytes());
+        payload.extend_from_slice(&7u32.to_be_bytes());
+        payload.extend_from_slice(&1920.0f32.to_be_bytes());
+        payload.extend_from_slice(&1080.0f32.to_be_bytes());
+
+        let info = parse_ack(&payload).expect("ack should parse");
+        assert_eq!(info.width, 1920);
+        assert_eq!(info.height, 1080);
+        assert_eq!(info.fps, 60);
+        assert_eq!(info.display_id, 7);
+        assert_eq!(info.point_width, 1920.0);
+        assert_eq!(info.point_height, 1080.0);
+        assert_eq!(info.codec, "avc1.64002a");
+    }
+
+    #[test]
+    fn ack_reports_busy_and_short_payloads() {
+        let mut busy = vec![1u8; 20];
+        busy[0] = 1;
+        assert!(parse_ack(&busy).is_err());
+        assert!(parse_ack(&[0u8; 19]).is_err());
+    }
+
+    #[test]
+    fn mouse_packet_is_twelve_bytes() {
+        let packet = mouse_packet(640, 480, 1, 1, 0, 0);
+        assert_eq!(packet[4], TYPE_MOUSE);
+        assert_eq!(
+            u32::from_be_bytes([packet[12], packet[13], packet[14], packet[15]]),
+            12
+        );
+        assert_eq!(u16::from_be_bytes([packet[16], packet[17]]), 640);
+        assert_eq!(u16::from_be_bytes([packet[18], packet[19]]), 480);
+        assert_eq!(packet[20], 1);
+        assert_eq!(packet[21], 1);
+    }
+
+    #[test]
+    fn key_packet_is_six_bytes() {
+        let packet = key_packet(true, 0xFFE1);
+        assert_eq!(packet[4], TYPE_KEY);
+        assert_eq!(
+            u32::from_be_bytes([packet[12], packet[13], packet[14], packet[15]]),
+            6
+        );
+        assert_eq!(packet[16], 1);
+        assert_eq!(
+            u32::from_be_bytes([packet[18], packet[19], packet[20], packet[21]]),
+            0xFFE1
+        );
+    }
+}
