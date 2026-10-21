@@ -89,6 +89,8 @@ final class VideoEncoder {
     private let keyframeLock = NSLock()
     private var forceKeyframeFlag = false
     private var basePtsMicros: UInt64?
+    private let captureHostLock = NSLock()
+    private var captureHostByPts: [UInt64: UInt64] = [:]
 
     private init(codec: VideoCodec,
                  width: Int,
@@ -323,8 +325,15 @@ final class VideoEncoder {
         keyframeLock.unlock()
     }
 
-    func encode(pixelBuffer: CVPixelBuffer, ptsMicros: UInt64) {
+    func encode(pixelBuffer: CVPixelBuffer, ptsMicros: UInt64, captureHostUs: UInt64) {
         guard let session else { return }
+
+        captureHostLock.lock()
+        captureHostByPts[ptsMicros] = captureHostUs
+        if captureHostByPts.count > 32 {
+            captureHostByPts.removeAll(keepingCapacity: true)
+        }
+        captureHostLock.unlock()
 
         keyframeLock.lock()
         let force = forceKeyframeFlag
@@ -350,6 +359,12 @@ final class VideoEncoder {
         if status != noErr {
             log("encode failed (\(status))")
         }
+    }
+
+    private func takeCaptureHost(ptsMicros: UInt64) -> UInt64? {
+        captureHostLock.lock()
+        defer { captureHostLock.unlock() }
+        return captureHostByPts.removeValue(forKey: ptsMicros)
     }
 
     func handleEncodedFrame(_ sampleBuffer: CMSampleBuffer) {
@@ -424,9 +439,11 @@ final class VideoEncoder {
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         let seconds = CMTimeGetSeconds(pts)
-        var ptsMicros: UInt64 = seconds.isFinite && seconds >= 0
+        let rawPtsMicros: UInt64 = seconds.isFinite && seconds >= 0
             ? UInt64(seconds * 1_000_000)
             : 0
+        let captureHostUs = takeCaptureHost(ptsMicros: rawPtsMicros) ?? hostMonotonicMicros()
+        var ptsMicros = rawPtsMicros
         if basePtsMicros == nil {
             basePtsMicros = ptsMicros
         }
@@ -434,7 +451,10 @@ final class VideoEncoder {
             ptsMicros -= base
         }
 
-        onFrame?(VideoFrame(ptsMicros: ptsMicros, keyframe: isKeyframe, data: annexB))
+        onFrame?(VideoFrame(ptsMicros: ptsMicros,
+                            captureHostUs: captureHostUs,
+                            keyframe: isKeyframe,
+                            data: annexB))
     }
 
     private func appendParameterSets(format: CMFormatDescription, to data: inout Data) -> Bool {

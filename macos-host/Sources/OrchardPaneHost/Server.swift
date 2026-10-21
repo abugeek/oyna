@@ -82,6 +82,10 @@ private func acceptClient(_ listener: Int32) -> Int32 {
     }
 }
 
+func hostMonotonicMicros() -> UInt64 {
+    DispatchTime.now().uptimeNanoseconds / 1_000
+}
+
 private func peerIPv4(_ fd: Int32) -> String? {
     var address = sockaddr_in()
     var length = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -192,6 +196,9 @@ final class ClientSession {
     private var encoder: VideoEncoder?
     private var injector: InputInjector?
     private var udpSender: UnsafeMutableRawPointer?
+    private let timingLock = NSLock()
+    private var lastTimingSentUs: UInt64 = 0
+    private let timingQueue = DispatchQueue(label: "orchardpane.opv2.timing", qos: .utility)
 
     init(fd: Int32, options: HostOptions) {
         self.fd = fd
@@ -351,8 +358,10 @@ final class ClientSession {
             let seconds = CMTimeGetSeconds(time)
             let micros: UInt64 = seconds.isFinite && seconds >= 0
                 ? UInt64(seconds * 1_000_000)
-                : DispatchTime.now().uptimeNanoseconds / 1000
-            encoder.encode(pixelBuffer: pixelBuffer, ptsMicros: micros)
+                : hostMonotonicMicros()
+            encoder.encode(pixelBuffer: pixelBuffer,
+                           ptsMicros: micros,
+                           captureHostUs: hostMonotonicMicros())
         }
 
         encoder.onFrame = { [weak self] frame in
@@ -435,7 +444,13 @@ final class ClientSession {
                     handleControl(event)
                 }
             case .ping:
-                sendPacket(type: .pong, flags: 0, payload: payload)
+                var reader = ByteReader(payload)
+                let clientSend = reader.u64() ?? 0
+                var writer = ByteWriter()
+                writer.u64(clientSend)
+                writer.u64(hostMonotonicMicros())
+                writer.u64(hostMonotonicMicros())
+                sendPacket(type: .pong, flags: 0, payload: writer.data)
             case .nack:
                 if let event = NackEvent.parse(payload), let sender = udpSender {
                     event.indices.withUnsafeBufferPointer { buffer in
@@ -501,6 +516,7 @@ final class ClientSession {
             return sendVideo(frame)
         }
         let pts = UInt32(truncatingIfNeeded: frame.ptsMicros)
+        let sendHostUs = hostMonotonicMicros()
         let result = frame.data.withUnsafeBytes { raw -> Int32 in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else {
                 return -1
@@ -521,7 +537,31 @@ final class ClientSession {
             log("OPV2 UDP send failed (code \(result))")
             return false
         }
+        maybeSendTiming(frame: frame, sendHostUs: sendHostUs)
         return true
+    }
+
+    private func maybeSendTiming(frame: VideoFrame, sendHostUs: UInt64) {
+        timingLock.lock()
+        let due = lastTimingSentUs == 0 || sendHostUs &- lastTimingSentUs >= 500_000
+        if due {
+            lastTimingSentUs = sendHostUs
+        }
+        timingLock.unlock()
+        guard due else { return }
+
+        let encodeUs = sendHostUs >= frame.captureHostUs
+            ? sendHostUs - frame.captureHostUs
+            : 0
+        var writer = ByteWriter()
+        writer.u32(UInt32(truncatingIfNeeded: frame.ptsMicros))
+        writer.u64(frame.captureHostUs)
+        writer.u64(sendHostUs)
+        writer.u32(UInt32(clamping: encodeUs))
+        let payload = writer.data
+        timingQueue.async { [weak self] in
+            self?.sendPacket(type: .timing, flags: 0, payload: payload)
+        }
     }
 
     @discardableResult

@@ -5,6 +5,8 @@
 //!
 //! Wire format: see `macos-host/PROTOCOL.md`.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use orchardpane_mac_input_bridge::MacInputBridge;
@@ -30,8 +32,11 @@ const TYPE_VIDEO: u8 = 3;
 const TYPE_MOUSE: u8 = 4;
 const TYPE_KEY: u8 = 5;
 const TYPE_CONTROL: u8 = 6;
+const TYPE_PING: u8 = 7;
+const TYPE_PONG: u8 = 8;
 const TYPE_NACK: u8 = 9;
 const TYPE_FEEDBACK: u8 = 10;
+const TYPE_TIMING: u8 = 11;
 
 const HELLO_FLAG_MATCH_REFRESH: u8 = 0x01;
 const HELLO_FLAG_UDP: u8 = 0x02;
@@ -58,10 +63,120 @@ pub(crate) struct StreamInfo {
     pub transport: String,
 }
 
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_field_names)]
+pub(crate) struct StreamMetricsSnapshot {
+    pub rtt_ms: f64,
+    pub encode_ms: f64,
+    pub transit_ms: f64,
+    pub capture_age_ms: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+#[allow(clippy::struct_field_names)]
+struct TimingSample {
+    pts_us: u32,
+    capture_host_us: u64,
+    send_host_us: u64,
+}
+
+#[derive(Debug, Default)]
+struct StreamMetricsState {
+    offset_us: i64,
+    rtt_us: u64,
+    best_rtt_us: u64,
+    encode_us: u32,
+    transit_us: u32,
+    capture_age_us: u32,
+    pending: HashMap<u32, TimingSample>,
+    recent_receipts: HashMap<u32, u64>,
+}
+
+impl StreamMetricsState {
+    fn record_pong(
+        &mut self,
+        client_send_us: u64,
+        host_recv_us: u64,
+        host_send_us: u64,
+        client_recv_us: u64,
+    ) {
+        let rtt_us = client_recv_us.saturating_sub(client_send_us);
+        self.rtt_us = rtt_us;
+        if self.best_rtt_us == 0 || rtt_us <= self.best_rtt_us {
+            self.best_rtt_us = rtt_us;
+            let host_span = i128::from(host_recv_us) - i128::from(client_send_us);
+            let client_span = i128::from(host_send_us) - i128::from(client_recv_us);
+            let offset = i128::midpoint(host_span, client_span);
+            self.offset_us = i64::try_from(offset).unwrap_or(0);
+        }
+    }
+
+    fn record_timing(&mut self, sample: TimingSample) {
+        if let Some(receipt_us) = self.recent_receipts.get(&sample.pts_us).copied() {
+            self.compute(sample, receipt_us);
+        } else {
+            self.pending.insert(sample.pts_us, sample);
+            while self.pending.len() > 16 {
+                if let Some(key) = self.pending.keys().next().copied() {
+                    self.pending.remove(&key);
+                }
+            }
+        }
+    }
+
+    fn record_receipt(&mut self, pts_us: u32, receipt_us: u64) {
+        self.recent_receipts.insert(pts_us, receipt_us);
+        while self.recent_receipts.len() > 256 {
+            if let Some(key) = self.recent_receipts.keys().next().copied() {
+                self.recent_receipts.remove(&key);
+            }
+        }
+        if let Some(sample) = self.pending.remove(&pts_us) {
+            self.compute(sample, receipt_us);
+        }
+    }
+
+    fn compute(&mut self, sample: TimingSample, receipt_us: u64) {
+        if self.best_rtt_us == 0 {
+            return;
+        }
+        let send_client_us = i128::from(sample.send_host_us) - i128::from(self.offset_us);
+        let capture_client_us = i128::from(sample.capture_host_us) - i128::from(self.offset_us);
+        let receipt = i128::from(receipt_us);
+        if receipt < send_client_us {
+            return;
+        }
+        self.transit_us = u32::try_from(receipt - send_client_us).unwrap_or(u32::MAX);
+        self.capture_age_us = u32::try_from((receipt - capture_client_us).max(0))
+            .unwrap_or(u32::MAX);
+        self.encode_us = u32::try_from(
+            sample
+                .send_host_us
+                .saturating_sub(sample.capture_host_us),
+        )
+        .unwrap_or(u32::MAX);
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn snapshot(&self) -> StreamMetricsSnapshot {
+        StreamMetricsSnapshot {
+            rtt_ms: self.rtt_us as f64 / 1_000.0,
+            encode_ms: f64::from(self.encode_us) / 1_000.0,
+            transit_ms: f64::from(self.transit_us) / 1_000.0,
+            capture_age_ms: f64::from(self.capture_age_us) / 1_000.0,
+        }
+    }
+}
+
+type MetricsHandle = Arc<StdMutex<StreamMetricsState>>;
+
 struct Connection {
     tx: mpsc::Sender<Vec<u8>>,
     reader: JoinHandle<()>,
     udp_reader: Option<JoinHandle<()>>,
+    clock_reader: JoinHandle<()>,
+    metrics: MetricsHandle,
 }
 
 #[derive(Default)]
@@ -118,6 +233,72 @@ fn codec_name(id: u8) -> &'static str {
     match id {
         2 => "hevc",
         _ => "h264",
+    }
+}
+
+static CLIENT_CLOCK_ORIGIN: OnceLock<Instant> = OnceLock::new();
+
+fn client_monotonic_us() -> u64 {
+    let origin = CLIENT_CLOCK_ORIGIN.get_or_init(Instant::now);
+    u64::try_from(origin.elapsed().as_micros()).unwrap_or(u64::MAX)
+}
+
+fn ping_packet(client_send_us: u64) -> Vec<u8> {
+    packet(TYPE_PING, 0, &client_send_us.to_be_bytes())
+}
+
+fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
+    let slice = bytes.get(offset..offset + 8)?;
+    let value: [u8; 8] = slice.try_into().ok()?;
+    Some(u64::from_be_bytes(value))
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice = bytes.get(offset..offset + 4)?;
+    let value: [u8; 4] = slice.try_into().ok()?;
+    Some(u32::from_be_bytes(value))
+}
+
+fn handle_metrics_packet(
+    metrics: &MetricsHandle,
+    kind: u8,
+    payload: &[u8],
+) -> bool {
+    match kind {
+        TYPE_PONG if payload.len() >= 24 => {
+            let (Some(client_send), Some(host_recv), Some(host_send)) = (
+                read_u64(payload, 0),
+                read_u64(payload, 8),
+                read_u64(payload, 16),
+            ) else {
+                return true;
+            };
+            let client_recv = client_monotonic_us();
+            metrics
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .record_pong(client_send, host_recv, host_send, client_recv);
+            true
+        }
+        TYPE_TIMING if payload.len() >= 24 => {
+            let (Some(pts_us), Some(capture_host_us), Some(send_host_us)) = (
+                read_u32(payload, 0),
+                read_u64(payload, 4),
+                read_u64(payload, 12),
+            ) else {
+                return true;
+            };
+            metrics
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .record_timing(TimingSample {
+                    pts_us,
+                    capture_host_us,
+                    send_host_us,
+                });
+            true
+        }
+        _ => false,
     }
 }
 
@@ -416,12 +597,16 @@ fn spawn_tcp_reader(
     app: AppHandle,
     mut read_half: OwnedReadHalf,
     on_frame: Option<Channel<InvokeResponseBody>>,
+    metrics: MetricsHandle,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             let Ok((kind, payload)) = read_packet(&mut read_half).await else {
                 break;
             };
+            if handle_metrics_packet(&metrics, kind, &payload) {
+                continue;
+            }
             let Some(on_frame) = on_frame.as_ref() else {
                 continue;
             };
@@ -452,6 +637,7 @@ fn spawn_udp_reader(
     udp: UdpSession,
     tx: mpsc::Sender<Vec<u8>>,
     on_frame: Channel<InvokeResponseBody>,
+    metrics: MetricsHandle,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut receiver = Receiver::new(udp.session_id);
@@ -472,6 +658,10 @@ fn spawn_udp_reader(
                     };
                     let now = Instant::now();
                     if let Ok(Some(frame)) = receiver.ingest_datagram(&buffer[..length], now) {
+                        metrics
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .record_receipt(frame.pts_us, client_monotonic_us());
                         let output = reorderer.push(frame, now);
                         emit_frames(&on_frame, &mut unwrapper, output.frames);
                         if output.needs_keyframe {
@@ -500,6 +690,17 @@ fn spawn_udp_reader(
             }
         }
         let _ = app.emit("orchard-stream-closed", ());
+    })
+}
+
+fn spawn_clock(tx: mpsc::Sender<Vec<u8>>) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            let _ = tx.try_send(ping_packet(client_monotonic_us()));
+        }
     })
 }
 
@@ -561,13 +762,19 @@ pub(crate) async fn connect_orchard_stream(
         }
     });
 
+    let metrics: MetricsHandle = Arc::new(StdMutex::new(StreamMetricsState::default()));
     let (reader, udp_reader) = if let Some(udp) = udp {
-        let tcp_reader = spawn_tcp_reader(app.clone(), read_half, None);
-        let udp_reader = spawn_udp_reader(app, udp, tx.clone(), on_frame);
+        let tcp_reader =
+            spawn_tcp_reader(app.clone(), read_half, None, Arc::clone(&metrics));
+        let udp_reader = spawn_udp_reader(app, udp, tx.clone(), on_frame, Arc::clone(&metrics));
         (tcp_reader, Some(udp_reader))
     } else {
-        (spawn_tcp_reader(app, read_half, Some(on_frame)), None)
+        (
+            spawn_tcp_reader(app, read_half, Some(on_frame), Arc::clone(&metrics)),
+            None,
+        )
     };
+    let clock_reader = spawn_clock(tx.clone());
 
     if let Some(previous) = state
         .inner
@@ -577,9 +784,12 @@ pub(crate) async fn connect_orchard_stream(
             tx,
             reader,
             udp_reader,
+            clock_reader,
+            metrics,
         })
     {
         previous.reader.abort();
+        previous.clock_reader.abort();
         if let Some(udp_reader) = previous.udp_reader {
             udp_reader.abort();
         }
@@ -594,11 +804,28 @@ pub(crate) async fn disconnect_orchard_stream(
 ) -> Result<(), String> {
     if let Some(connection) = state.inner.lock().await.take() {
         connection.reader.abort();
+        connection.clock_reader.abort();
         if let Some(udp_reader) = connection.udp_reader {
             udp_reader.abort();
         }
     }
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn get_orchard_stream_metrics(
+    state: tauri::State<'_, StreamManager>,
+) -> Result<StreamMetricsSnapshot, String> {
+    let guard = state.inner.lock().await;
+    let Some(connection) = guard.as_ref() else {
+        return Ok(StreamMetricsSnapshot::default());
+    };
+    let snapshot = connection
+        .metrics
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .snapshot();
+    Ok(snapshot)
 }
 
 #[tauri::command]

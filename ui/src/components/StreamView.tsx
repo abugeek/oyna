@@ -25,6 +25,13 @@ type CodecMode = "auto" | "hevc" | "h264";
 type TransportMode = "tcp" | "udp";
 type LatencyMode = "smooth" | "low";
 
+type StreamMetrics = {
+  rttMs: number;
+  encodeMs: number;
+  transitMs: number;
+  captureAgeMs: number;
+};
+
 type OrchardHost = {
   name: string;
   ip: string;
@@ -221,6 +228,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const [arrivalJitter, setArrivalJitter] = useState(0);
   const [clientLag, setClientLag] = useState(0);
   const [clientLag50, setClientLag50] = useState(0);
+  const [streamMetrics, setStreamMetrics] = useState<StreamMetrics | null>(null);
   const [queueDepth, setQueueDepth] = useState(0);
   const [skippedFrames, setSkippedFrames] = useState(0);
   const [outputDrops, setOutputDrops] = useState(0);
@@ -503,6 +511,28 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       unlisten?.();
     };
   }, [clearPendingFrames]);
+
+  useEffect(() => {
+    if (status !== "live") {
+      setStreamMetrics(null);
+      return;
+    }
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const metrics = await invoke<StreamMetrics>("get_orchard_stream_metrics");
+        if (!cancelled) setStreamMetrics(metrics);
+      } catch {
+        // The command is best-effort; the video path must keep running.
+      }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 1_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [status]);
 
   useEffect(() => {
     return () => {
@@ -1154,7 +1184,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               {live && info
                 ? `${info.width}×${info.height} @ ${info.fps} · ${
                     info.codec === "hevc" ? "HEVC" : "H.264"
-                  } · ${frameRate} dec · ${presentRate} shown · ${displayRate} Hz · ±${frameJitter.toFixed(1)} ms · lag ${clientLag50.toFixed(0)}/${clientLag.toFixed(0)} ms · net ±${arrivalJitter.toFixed(1)} ms · q${queueDepth} · drop ${outputDrops}/${drawDrops}${
+                  } · ${frameRate} dec · ${presentRate} shown · ${displayRate} Hz · ±${frameJitter.toFixed(1)} ms · lag ${clientLag50.toFixed(0)}/${clientLag.toFixed(0)} ms · net ±${arrivalJitter.toFixed(1)} ms · q${queueDepth} · drop ${outputDrops}/${drawDrops}${streamMetrics ? ` | rtt ${streamMetrics.rttMs.toFixed(0)} ms | pipe ${(streamMetrics.captureAgeMs + clientLag50).toFixed(0)} ms` : ""}${
                     skippedFrames > 0 ? ` · ${skippedFrames} skip` : ""
                   }${drawError ? ` · ERR ${drawError}` : ""}`
                 : status === "connecting"

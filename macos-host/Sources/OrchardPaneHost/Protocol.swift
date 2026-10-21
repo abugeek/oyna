@@ -30,6 +30,7 @@ enum PacketType: UInt8 {
     case pong = 8
     case nack = 9
     case feedback = 10
+    case timing = 11
 }
 
 enum VideoFlags: UInt8 {
@@ -286,6 +287,8 @@ func encodeHelloAck(status: AckStatus,
 
 struct VideoFrame {
     let ptsMicros: UInt64
+    /// Host monotonic capture time in microseconds (DispatchTime base).
+    let captureHostUs: UInt64
     let keyframe: Bool
     let data: Data
 

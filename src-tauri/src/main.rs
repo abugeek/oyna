@@ -740,6 +740,7 @@ fn main() {
             discover_orchard_hosts,
             stream_client::connect_orchard_stream,
             stream_client::disconnect_orchard_stream,
+            stream_client::get_orchard_stream_metrics,
             stream_client::send_orchard_pointer,
             stream_client::send_orchard_key,
             stream_client::request_orchard_keyframe,
