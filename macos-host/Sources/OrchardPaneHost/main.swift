@@ -3,6 +3,7 @@ import Dispatch
 import Darwin
 import CoreMedia
 import CoreGraphics
+import CoreVideo
 import ScreenCaptureKit
 
 let hostVersion = "0.1.0"
@@ -26,6 +27,7 @@ struct HostOptions {
     var maxHeight: Int = 1080
     var showCursor: Bool = false
     var selftest: Bool = false
+    var encodeTest: Bool = false
     var seconds: Double = 5
     var outPath: String = "orchardpane-selftest.h264"
     var listDisplays: Bool = false
@@ -47,6 +49,7 @@ struct HostOptions {
       --hide-cursor       do not capture the pointer (default)
       --list-displays     print available displays and exit
       --selftest          capture and encode for --seconds, write an .h264 file
+      --encodetest        encode a synthetic pattern (no capture permission), write a .bin
       --seconds N         selftest duration in seconds (default 5)
       --out PATH          selftest output file (default orchardpane-selftest.h264)
       --help              show this help
@@ -110,6 +113,8 @@ struct HostOptions {
                 options.showCursor = false
             case "--selftest":
                 options.selftest = true
+            case "--encodetest":
+                options.encodeTest = true
             case "--seconds":
                 let value = try nextValue(argument)
                 guard let seconds = Double(value), seconds > 0, seconds <= 300 else {
@@ -268,6 +273,105 @@ func runSelfTest(_ options: HostOptions) throws {
     print("selftest: wrote \(options.outPath) — open it with VLC or QuickTime")
 }
 
+/// Encodes a synthetic moving pattern through the real VideoToolbox path. This
+/// needs no Screen Recording permission, so it isolates "is the encoder working
+/// on this Mac?" from "is capture permitted?".
+func runEncodeTest(_ options: HostOptions) throws {
+    let width = max(2, options.maxWidth & ~1)
+    let height = max(2, options.maxHeight & ~1)
+    let path = options.outPath == "orchardpane-selftest.h264"
+        ? "orchardpane-encodetest.bin"
+        : options.outPath
+    log("encodetest: \(width)x\(height) @ \(options.fps) fps for \(options.seconds)s")
+
+    let encoder = try H264Encoder.create(width: width, height: height, fps: options.fps, bitrateKbps: options.bitrateKbps)
+    _ = FileManager.default.createFile(atPath: path, contents: nil)
+    guard let handle = FileHandle(forWritingAtPath: path) else {
+        throw HostError.capture("cannot write \(path)")
+    }
+
+    let stats = SelfTestStats()
+    let writeLock = NSLock()
+    encoder.onFrame = { frame in
+        // [u32 length][u8 keyframe][annex-b] — enough for a mock host to replay
+        // the stream as real access units.
+        var record = Data()
+        var length = UInt32(frame.data.count + 1).bigEndian
+        let lengthBytes = withUnsafeBytes(of: &length) { Array($0) }
+        record.append(contentsOf: lengthBytes)
+        record.append(frame.keyframe ? 1 : 0)
+        record.append(frame.data)
+        writeLock.lock()
+        handle.write(record)
+        writeLock.unlock()
+        stats.record(bytes: frame.data.count, keyframe: frame.keyframe)
+    }
+
+    let total = max(1, Int(options.seconds * Double(options.fps)))
+    let frameDuration = 1_000_000 / UInt64(max(1, options.fps))
+    for index in 0..<total {
+        guard let buffer = makeTestFrame(width: width, height: height, index: index) else {
+            throw HostError.capture("cannot allocate a test pixel buffer")
+        }
+        encoder.encode(pixelBuffer: buffer, ptsMicros: UInt64(index) * frameDuration)
+    }
+
+    encoder.invalidate()
+    Thread.sleep(forTimeInterval: 0.3)
+    try? handle.close()
+
+    let snapshot = stats.snapshot()
+    print(String(format: "encodetest: encoded=%ld keyframes=%ld bytes=%ld",
+                 snapshot.frames, snapshot.keyframes, snapshot.bytes))
+    print("encodetest: wrote \(path)")
+}
+
+func makeTestFrame(width: Int, height: Int, index: Int) -> CVPixelBuffer? {
+    var buffer: CVPixelBuffer?
+    let format = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+    let attributes: [CFString: Any] = [
+        kCVPixelBufferIOSurfacePropertiesKey: [String: Any]() as CFDictionary,
+    ]
+    var status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, format,
+                                     attributes as CFDictionary, &buffer)
+    if status != kCVReturnSuccess {
+        status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, format, nil, &buffer)
+    }
+    guard status == kCVReturnSuccess, let pixelBuffer = buffer else { return nil }
+
+    CVPixelBufferLockBaseAddress(pixelBuffer, [])
+    defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+
+    guard let yBase = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return nil }
+    let yStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+    let y = yBase.assumingMemoryBound(to: UInt8.self)
+    let shift = (index * 12) % max(1, width)
+
+    for row in 0..<height {
+        let rowPointer = y.advanced(by: row * yStride)
+        let vertical = UInt8((row * 255) / max(1, height))
+        for column in 0..<width {
+            let band = ((column + shift) / 64) % 2 == 0 ? 32 : 224
+            rowPointer[column] = UInt8((band + Int(vertical)) / 2)
+        }
+    }
+
+    if let uvBase = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1) {
+        let uvStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1)
+        let uv = uvBase.assumingMemoryBound(to: UInt8.self)
+        let colour = (index * 3) % 256
+        for row in 0..<(height / 2) {
+            let rowPointer = uv.advanced(by: row * uvStride)
+            for column in stride(from: 0, to: width - 1, by: 2) {
+                rowPointer[column] = UInt8(128 + (colour - 128) / 8)
+                rowPointer[column + 1] = UInt8(128 - (colour - 128) / 8)
+            }
+        }
+    }
+
+    return pixelBuffer
+}
+
 let arguments = CommandLine.arguments
 func parseOptionsOrExit() -> HostOptions {
     do {
@@ -296,6 +400,16 @@ if options.selftest {
         exit(0)
     } catch {
         fputs("orchardpane-host: selftest failed: \(error)\n", stderr)
+        exit(1)
+    }
+}
+
+if options.encodeTest {
+    do {
+        try runEncodeTest(options)
+        exit(0)
+    } catch {
+        fputs("orchardpane-host: encodetest failed: \(error)\n", stderr)
         exit(1)
     }
 }

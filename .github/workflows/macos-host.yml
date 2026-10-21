@@ -24,3 +24,13 @@ jobs:
 
       - name: Smoke test the CLI
         run: .build/release/orchardpane-host --help
+
+      - name: Encode a synthetic test pattern
+        run: .build/release/orchardpane-host --encodetest --seconds 2 --max-width 1280 --max-height 720 --out encodetest.bin
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: encodetest
+          path: macos-host/encodetest.bin
+          if-no-files-found: warn
