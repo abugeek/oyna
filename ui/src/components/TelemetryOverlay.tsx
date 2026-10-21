@@ -34,6 +34,9 @@ export const TelemetryOverlay: FC<Props> = ({
   const mode = metrics ? metrics.current_mode : "BalancedAdaptive";
   const negotiatedEncoding = metrics?.active_encoding?.trim() ?? "";
   const transport = metrics?.transport?.trim() || "RFB";
+  const streamFps = metrics ? metrics.stream_fps : 0;
+  const streamFrameTimeMs = metrics && metrics.frame_time_ms > 0 ? metrics.frame_time_ms.toFixed(1) : "0.0";
+  const streamFpsColor = streamFps >= 55 ? "#4ade80" : streamFps >= 30 ? "#facc15" : "#f87171";
 
   return (
     <div
@@ -100,8 +103,14 @@ export const TelemetryOverlay: FC<Props> = ({
         </div>
 
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Frame Rate</span>
-          <div style={{ fontWeight: 600, color: fps >= 55 ? "#4ade80" : "#f87171" }}>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Stream Rate</span>
+          <div style={{ fontWeight: 600, color: streamFpsColor }}>
+            {streamFps} FPS ({streamFrameTimeMs} ms/frame)
+          </div>
+        </div>
+        <div>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Present Rate</span>
+          <div style={{ fontWeight: 600, color: "#94a3b8" }}>
             {fps} FPS ({frameTimeMs} ms)
           </div>
         </div>

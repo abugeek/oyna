@@ -14,6 +14,61 @@ use orchardpane_rfb_protocol::{
     connect_split, Credentials, DirtyRect, OrchardWireControl, RfbError, ServerEvent, ServerInit,
 };
 
+/// Maximum number of `FramebufferUpdateRequest`s kept in flight against an
+/// Apple Screen Sharing host.
+///
+/// Historically this was hard-coded to one: Apple's `screensharingd` coalesces
+/// queued requests into a single update, and keeping a second request in flight
+/// would leak the outstanding count and stall the stream. That was
+/// over-conservative, however: a depth of one serializes every frame as
+/// `server encode + network RTT + client decode`, which caps an Apple session
+/// at roughly 20 FPS regardless of available bandwidth.
+///
+/// The barrier accounting below tolerates a bounded window by only treating a
+/// reply as consuming one slot, and the 3 s stall watchdog re-seeds the window
+/// if the server ever collapses replies. Depth is configurable via
+/// `ORCHARDPANE_PIPELINE_DEPTH` (clamped to 1..=4) so throughput can be A/B
+/// tested against a live host without a rebuild of the UI.
+fn pipeline_depth() -> u32 {
+    parse_pipeline_depth(std::env::var("ORCHARDPANE_PIPELINE_DEPTH").ok().as_deref())
+}
+
+/// Pure parser for the pipeline-depth override (clamped to 1..=4, defaulting
+/// to 2 when unset or unparseable).
+fn parse_pipeline_depth(raw: Option<&str>) -> u32 {
+    const MAX_DEPTH: u32 = 4;
+    raw.and_then(|value| value.trim().parse::<u32>().ok())
+        .map_or(2, |depth| depth.clamp(1, MAX_DEPTH))
+}
+
+/// How long the remote screen must be motionless before `BalancedAdaptive`
+/// requests a lossless `0x06` refinement pass over the dirty region.
+///
+/// Apple's lossless rectangles cost roughly 5x the decode time of the motion
+/// `0x3ea` codec (measured ~80-100 ms vs ~17 ms). The historical 220 ms
+/// threshold triggered these expensive passes between closely-spaced scroll or
+/// drag events, reading as periodic stutter. Raising the settle window keeps
+/// interactive motion on the cheap codec and only pays for lossless clarity
+/// once the screen has actually come to rest. Configurable via
+/// `ORCHARDPANE_LOSSLESS_SETTLE_MS`.
+fn lossless_settle_delay() -> Duration {
+    parse_lossless_settle_delay(
+        std::env::var("ORCHARDPANE_LOSSLESS_SETTLE_MS")
+            .ok()
+            .as_deref(),
+    )
+}
+
+/// Pure parser for the lossless settle delay (clamped to 60..=5000 ms,
+/// defaulting to 400 ms when unset or unparseable).
+fn parse_lossless_settle_delay(raw: Option<&str>) -> Duration {
+    let default_ms = 400;
+    let ms = raw
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map_or(default_ms, |ms| ms.clamp(60, 5_000));
+    Duration::from_millis(ms)
+}
+
 #[derive(Debug)]
 pub(crate) enum SessionCommand {
     KeyEvent {
@@ -42,14 +97,17 @@ pub(crate) enum SessionCommand {
     Disconnect,
 }
 
-/// Sent by the reader after it has fully consumed one `FramebufferUpdate`.
-/// The writer only requests the next update after receiving this barrier,
-/// which keeps exactly one update request in flight on a healthy connection.
+/// Sent by the reader to drive the writer's request pipeline and adaptive
+/// lossless refinement state machine.
 #[derive(Debug, Clone, Copy)]
 struct FrameBarrier {
     width: u16,
     height: u16,
+    counts_as_reply: bool,
     full_refresh: bool,
+    resized: bool,
+    frame_encoding: Option<i32>,
+    dirty_bounds: Option<(u16, u16, u16, u16)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -199,6 +257,20 @@ impl MacSessionHandle {
         let local_disconnect = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let local_disconnect_writer = Arc::clone(&local_disconnect);
         let local_disconnect_reader = Arc::clone(&local_disconnect);
+        let last_request_us = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let last_request_us_writer = Arc::clone(&last_request_us);
+        let last_request_us_reader = Arc::clone(&last_request_us);
+
+        let now_epoch_us = || -> u64 {
+            u64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_micros(),
+            )
+            .unwrap_or(0)
+        };
+        last_request_us_writer.store(now_epoch_us(), std::sync::atomic::Ordering::Relaxed);
 
         tokio::spawn(async move {
             let mut ping_ticker = interval(Duration::from_secs(2));
@@ -207,28 +279,51 @@ impl MacSessionHandle {
             // coalesces queued requests, and a lost reply would otherwise
             // freeze the stream forever).
             let mut stall_ticker = interval(Duration::from_secs(3));
+            // Settling ticker for BalancedAdaptive 0x3ea -> 0x06 lossless refinement on Apple hosts.
+            let mut settle_ticker = interval(Duration::from_millis(60));
             let mut last_progress = tokio::time::Instant::now();
+            let mut last_motion_at = tokio::time::Instant::now();
             // `connect_split` already sent the initial non-incremental request.
             let mut outstanding_requests: u32 = 1;
+            let max_in_flight = pipeline_depth();
+            let lossless_settle_delay = lossless_settle_delay();
+            tracing::info!(
+                mac_id = %write_mac_id,
+                pipeline_depth = max_in_flight,
+                lossless_settle_ms = lossless_settle_delay.as_millis(),
+                "Configured RFB request pipeline"
+            );
             let mut pending_full_refresh = false;
+            let mut current_quality_mode = String::from("BalancedAdaptive");
+            let mut pending_lossless_settle = false;
+            let mut awaiting_lossless_settle_frame = false;
+            let mut settle_dirty_bounds: Option<(u16, u16, u16, u16)> = None;
+            let mut settle_target_bottom: u16 = 0;
             loop {
                 tokio::select! {
                     Some(cmd) = cmd_rx.recv() => {
                         match cmd {
                             SessionCommand::SetQualityMode(mode) => {
+                                current_quality_mode.clone_from(&mode);
+                                pending_lossless_settle = false;
+                                awaiting_lossless_settle_frame = false;
+                                settle_dirty_bounds = None;
                                 if is_apple_server {
                                     // Apple hosts re-negotiate their codec
                                     // tier with a fresh SetEncodings call:
                                     // UltraText asks for bit-exact 32-bit zlib,
-                                    // every other preset keeps the 0x3ea fast
-                                    // path. Ask for a full repaint so the new
-                                    // codec covers the screen immediately.
+                                    // BalancedAdaptive uses 0x3ea for motion +
+                                    // automatic 0x06 lossless settle refinement,
+                                    // HighFramerate keeps 0x3ea continuously.
                                     let lossless = mode == "UltraText";
                                     let encodings = orchardpane_rfb_protocol::apple_encodings(lossless);
                                     if let Err(e) = writer.set_encodings(&encodings).await {
                                         tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to renegotiate Apple encodings");
                                         continue;
                                     }
+                                    let _ = writer
+                                        .send_auto_framebuffer_update(0, 0, writer.width, writer.height)
+                                        .await;
                                     tracing::info!(
                                         mac_id = %write_mac_id,
                                         %mode,
@@ -236,6 +331,7 @@ impl MacSessionHandle {
                                         "Renegotiated Apple screen sharing encodings"
                                     );
                                     if outstanding_requests == 0 {
+                                        last_request_us_writer.store(now_epoch_us(), std::sync::atomic::Ordering::Relaxed);
                                         if let Err(e) = writer.request_framebuffer_update(false).await {
                                             tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to request full repaint after encoding change");
                                             break;
@@ -374,12 +470,11 @@ impl MacSessionHandle {
                             }
                             SessionCommand::RefreshFull => {
                                 if outstanding_requests >= 1 {
-                                    // Never allow more than one request in
-                                    // flight: Apple's Screen Sharing coalesces
-                                    // queued FramebufferUpdateRequests into a
-                                    // single update, which would otherwise leak
-                                    // the outstanding count and freeze the
-                                    // stream. Fold this into the next barrier.
+                                    // A full (non-incremental) repaint must be
+                                    // exclusive: it resets the framebuffer, and
+                                    // reordering it against in-flight incremental
+                                    // replies corrupts the visible image. Fold it
+                                    // into the next frame barrier instead.
                                     pending_full_refresh = true;
                                     tracing::debug!(mac_id = %write_mac_id, "Deferring full refresh until the next frame barrier");
                                     continue;
@@ -412,37 +507,147 @@ impl MacSessionHandle {
                         }
                     }
                     Some(barrier) = frame_barrier_rx.recv() => {
-                        // One server update has been fully consumed. Only now
-                        // is it safe to ask for the next one; any earlier request
-                        // would build a growing queue on Apple's server.
                         last_progress = tokio::time::Instant::now();
                         writer.width = barrier.width;
                         writer.height = barrier.height;
                         pending_full_refresh |= barrier.full_refresh;
-                        outstanding_requests = outstanding_requests.saturating_sub(1);
-                        if outstanding_requests == 0 {
-                            let incremental = !pending_full_refresh;
-                            pending_full_refresh = false;
-                            if let Err(e) = writer.request_framebuffer_update(incremental).await {
-                                tracing::warn!(mac_id = %write_mac_id, error = %e, "Framebuffer update request failed, terminating session");
-                                break;
+
+                        if is_apple_server && barrier.resized {
+                            let _ = writer
+                                .send_auto_framebuffer_update(0, 0, writer.width, writer.height)
+                                .await;
+                        }
+
+                        let mut lossless_settle_completed = false;
+                        if is_apple_server && current_quality_mode == "BalancedAdaptive" {
+                            if barrier.frame_encoding == Some(0x3ea) {
+                                last_motion_at = tokio::time::Instant::now();
+                                pending_lossless_settle = true;
+                                if let Some((bx0, by0, bx1, by1)) = barrier.dirty_bounds {
+                                    settle_dirty_bounds = Some(match settle_dirty_bounds {
+                                        Some((x0, y0, x1, y1)) => (
+                                            x0.min(bx0),
+                                            y0.min(by0),
+                                            x1.max(bx1),
+                                            y1.max(by1),
+                                        ),
+                                        None => (bx0, by0, bx1, by1),
+                                    });
+                                }
+                            } else if barrier.frame_encoding == Some(6)
+                                && awaiting_lossless_settle_frame
+                                && barrier
+                                    .dirty_bounds
+                                    .is_none_or(|(_, _, _, by1)| by1 >= settle_target_bottom)
+                            {
+                                awaiting_lossless_settle_frame = false;
+                                lossless_settle_completed = true;
+                                // Stationary dirty region is now refined to bit-exact 32-bit 4:4:4 RGBA;
+                                // restore 0x3ea as the primary encoding for the next motion burst.
+                                let fast_encodings = orchardpane_rfb_protocol::apple_encodings(false);
+                                let _ = writer.set_encodings(&fast_encodings).await;
+                                let _ = writer
+                                    .send_auto_framebuffer_update(0, 0, writer.width, writer.height)
+                                    .await;
                             }
-                            outstanding_requests = 1;
+                        }
+
+                        if barrier.counts_as_reply {
+                            outstanding_requests = outstanding_requests.saturating_sub(1);
+                        }
+                        // Top the request window back up. With the default
+                        // depth of one this is the historical lockstep; with a
+                        // larger window the client keeps several incremental
+                        // requests in flight so the server can overlap encode
+                        // with the network RTT instead of idling between
+                        // frames.
+                        let slot_freed = barrier.counts_as_reply || lossless_settle_completed;
+                        if !awaiting_lossless_settle_frame {
+                            if pending_full_refresh {
+                                // Full repaint must be exclusive: wait until
+                                // every outstanding reply has drained.
+                                if outstanding_requests == 0 {
+                                    pending_full_refresh = false;
+                                    last_request_us_writer.store(now_epoch_us(), std::sync::atomic::Ordering::Relaxed);
+                                    if let Err(e) = writer.request_framebuffer_update(false).await {
+                                        tracing::warn!(mac_id = %write_mac_id, error = %e, "Framebuffer update request failed, terminating session");
+                                        break;
+                                    }
+                                    outstanding_requests = 1;
+                                }
+                            } else if slot_freed {
+                                let mut issued = false;
+                                while outstanding_requests < max_in_flight {
+                                    last_request_us_writer.store(now_epoch_us(), std::sync::atomic::Ordering::Relaxed);
+                                    if let Err(e) = writer.request_framebuffer_update(true).await {
+                                        tracing::warn!(mac_id = %write_mac_id, error = %e, "Framebuffer update request failed, terminating session");
+                                        break;
+                                    }
+                                    outstanding_requests += 1;
+                                    issued = true;
+                                }
+                                if !issued && outstanding_requests == 0 {
+                                    // Window fully drained without a freed
+                                    // slot (e.g. barrier carried no reply
+                                    // accounting); keep at least one request
+                                    // alive so the stream never goes idle.
+                                    last_request_us_writer.store(now_epoch_us(), std::sync::atomic::Ordering::Relaxed);
+                                    if let Err(e) = writer.request_framebuffer_update(true).await {
+                                        tracing::warn!(mac_id = %write_mac_id, error = %e, "Framebuffer update request failed, terminating session");
+                                        break;
+                                    }
+                                    outstanding_requests = 1;
+                                }
+                            }
+                        }
+                    }
+                    _ = settle_ticker.tick(), if is_apple_server => {
+                        if current_quality_mode == "BalancedAdaptive"
+                            && pending_lossless_settle
+                            && !awaiting_lossless_settle_frame
+                            && last_motion_at.elapsed() >= lossless_settle_delay
+                        {
+                            pending_lossless_settle = false;
+                            let (x0, y0, x1, y1) = settle_dirty_bounds
+                                .take()
+                                .unwrap_or((0, 0, writer.width, writer.height));
+                            let rx = x0.min(writer.width.saturating_sub(1));
+                            let ry = y0.min(writer.height.saturating_sub(1));
+                            let rw = x1.min(writer.width).saturating_sub(rx).max(1);
+                            let rh = y1.min(writer.height).saturating_sub(ry).max(1);
+                            settle_target_bottom = ry.saturating_add(rh);
+                            awaiting_lossless_settle_frame = true;
+                            let lossless_encodings = orchardpane_rfb_protocol::apple_encodings(true);
+                            if writer.set_encodings(&lossless_encodings).await.is_ok() {
+                                last_request_us_writer.store(now_epoch_us(), std::sync::atomic::Ordering::Relaxed);
+                                if writer
+                                    .request_framebuffer_update_rect(false, rx, ry, rw, rh)
+                                    .await
+                                    .is_ok()
+                                {
+                                    outstanding_requests = 1;
+                                    last_progress = tokio::time::Instant::now();
+                                }
+                            }
                         }
                     }
                     _ = stall_ticker.tick() => {
-                        // Strictly one request is kept in flight; if its reply
-                        // never comes (server coalesced queued requests, or the
-                        // update was lost), re-issue it instead of freezing.
+                        // Recovery path: if no update has arrived for 3s the
+                        // server may have coalesced queued requests or dropped a
+                        // reply. Re-seed the whole window from scratch instead of
+                        // trusting the outstanding count, so a drifted counter
+                        // can never freeze the stream.
                         if outstanding_requests >= 1
                             && last_progress.elapsed() > Duration::from_secs(3)
                         {
                             tracing::debug!(
                                 mac_id = %write_mac_id,
-                                "No framebuffer update for 3s; re-issuing request to unstick the stream"
+                                outstanding_requests,
+                                "No framebuffer update for 3s; re-seeding request window to unstick the stream"
                             );
                             let incremental = !pending_full_refresh;
                             pending_full_refresh = false;
+                            last_request_us_writer.store(now_epoch_us(), std::sync::atomic::Ordering::Relaxed);
                             if let Err(e) = writer.request_framebuffer_update(incremental).await {
                                 tracing::warn!(mac_id = %write_mac_id, error = %e, "Framebuffer update request failed, terminating session");
                                 break;
@@ -455,13 +660,88 @@ impl MacSessionHandle {
             }
         });
 
+        let (dispatch_tx, mut dispatch_rx) =
+            mpsc::unbounded_channel::<(u16, u16, Vec<DirtyRect>)>();
+        let dispatch_channels = Arc::clone(&reader_channels);
+        let dispatch_app = app_reader.clone();
+        let dispatch_mac_id = read_mac_id.clone();
+        tokio::spawn(async move {
+            while let Some((mut frame_w, mut frame_h, mut rects)) = dispatch_rx.recv().await {
+                // Coalesce any additional dirty-rect batches that queued up while
+                // WebView2 IPC was delivering the previous batch, preserving exact
+                // causal ordering of rectangles without blocking the TCP socket reader.
+                while let Ok((next_w, next_h, next_rects)) = dispatch_rx.try_recv() {
+                    if next_w == frame_w
+                        && next_h == frame_h
+                        && rects.len() + next_rects.len() <= 128
+                    {
+                        rects.extend(next_rects);
+                    } else {
+                        let packed = orchardpane_rfb_protocol::pack_binary_frame_batch(
+                            frame_w, frame_h, &rects,
+                        );
+                        let delivered = broadcast_frame(&dispatch_channels, packed).await;
+                        if delivered == 0 {
+                            let _ = dispatch_app.emit(
+                                "mac-frame-update",
+                                FrameBatchPayload {
+                                    mac_id: dispatch_mac_id.clone(),
+                                    rects,
+                                },
+                            );
+                        }
+                        frame_w = next_w;
+                        frame_h = next_h;
+                        rects = next_rects;
+                    }
+                }
+                let packed =
+                    orchardpane_rfb_protocol::pack_binary_frame_batch(frame_w, frame_h, &rects);
+                let delivered = broadcast_frame(&dispatch_channels, packed).await;
+                if delivered == 0 {
+                    if let Err(e) = dispatch_app.emit(
+                        "mac-frame-update",
+                        FrameBatchPayload {
+                            mac_id: dispatch_mac_id.clone(),
+                            rects,
+                        },
+                    ) {
+                        tracing::warn!(mac_id = %dispatch_mac_id, error = %e, "Failed to emit mac-frame-update");
+                    }
+                }
+            }
+        });
+
         tokio::spawn(async move {
             let mut current_w = server_init.width;
             let mut current_h = server_init.height;
-            let mut pending_full_refresh = false;
             let mut last_wire_bytes = 0u64;
             loop {
-                let event = match reader.read_next_event().await {
+                let mut frame_decode_start: Option<std::time::Instant> = None;
+                let mut header_barrier_sent = false;
+                let barrier_tx_header = frame_barrier_tx.clone();
+                let header_w = current_w;
+                let header_h = current_h;
+                let event = match reader
+                    .read_next_event_pipelined(|| {
+                        frame_decode_start = Some(std::time::Instant::now());
+                        // Pipeline the next incremental FramebufferUpdateRequest
+                        // immediately upon receiving the frame header so network
+                        // RTT overlaps with rectangle decompression.
+                        header_barrier_sent = barrier_tx_header
+                            .send(FrameBarrier {
+                                width: header_w,
+                                height: header_h,
+                                counts_as_reply: true,
+                                full_refresh: false,
+                                resized: false,
+                                frame_encoding: None,
+                                dirty_bounds: None,
+                            })
+                            .is_ok();
+                    })
+                    .await
+                {
                     Ok(event) => event,
                     Err(e) => {
                         if local_disconnect_reader.load(std::sync::atomic::Ordering::SeqCst) {
@@ -483,7 +763,10 @@ impl MacSessionHandle {
                 }
                 match event {
                     ServerEvent::FrameUpdates(updates) => {
+                        let decode_ms = frame_decode_start
+                            .map_or(0.2, |t0| t0.elapsed().as_secs_f64() * 1000.0);
                         let mut rects = Vec::new();
+                        let mut resized_in_frame = false;
                         for u in updates {
                             match u {
                                 DecodedUpdate::Rect(r) => rects.push(r),
@@ -515,7 +798,7 @@ impl MacSessionHandle {
                                     tracing::info!(mac_id = %read_mac_id, width, height, "Remote screen resized");
                                     current_w = width;
                                     current_h = height;
-                                    pending_full_refresh = true;
+                                    resized_in_frame = true;
                                     {
                                         let mut eng = engine_reader.lock().await;
                                         eng.width = u32::from(width);
@@ -534,49 +817,70 @@ impl MacSessionHandle {
                                 }
                             }
                         }
+                        let raw_encoding = reader.decoder.last_frame_encoding();
+                        let dirty_bounds = if rects.is_empty() {
+                            None
+                        } else {
+                            let mut x0 = u16::MAX;
+                            let mut y0 = u16::MAX;
+                            let mut x1 = 0u16;
+                            let mut y1 = 0u16;
+                            for r in &rects {
+                                x0 = x0.min(r.x);
+                                y0 = y0.min(r.y);
+                                x1 = x1.max(r.x.saturating_add(r.width));
+                                y1 = y1.max(r.y.saturating_add(r.height));
+                            }
+                            Some((x0, y0, x1, y1))
+                        };
                         if !rects.is_empty() {
-                            let t0 = std::time::Instant::now();
                             let rect_count = rects.len();
-                            let packed = orchardpane_rfb_protocol::pack_binary_frame_batch(
-                                current_w, current_h, &rects,
-                            );
-                            let decode_ms = t0.elapsed().as_secs_f64() * 1000.0;
-                            let packed_len = packed.len();
-                            let encoding = reader
-                                .decoder
-                                .last_frame_encoding()
+                            let packed_len: usize =
+                                8 + rects.iter().map(|r| 8 + r.rgba.len()).sum::<usize>();
+                            let encoding = raw_encoding
                                 .and_then(orchardpane_rfb_protocol::encodings::encoding_label);
+                            let sent_us =
+                                last_request_us_reader.load(std::sync::atomic::Ordering::Relaxed);
+                            let now_us = u64::try_from(
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap_or_default()
+                                    .as_micros(),
+                            )
+                            .unwrap_or(0);
+                            #[allow(clippy::cast_precision_loss)]
+                            let turnaround_ms = (now_us.saturating_sub(sent_us)) as f64 / 1000.0;
                             {
                                 let mut engine = engine_reader.lock().await;
                                 engine.record_incoming_frame(packed_len, decode_ms, rect_count);
                                 engine.note_encoding(encoding);
-                            }
-                            let delivered = broadcast_frame(&reader_channels, packed).await;
-                            if delivered == 0 {
-                                if let Err(e) = app_reader.emit(
-                                    "mac-frame-update",
-                                    FrameBatchPayload {
-                                        mac_id: read_mac_id.clone(),
-                                        rects,
-                                    },
-                                ) {
-                                    tracing::warn!(mac_id = %read_mac_id, error = %e, "Failed to emit mac-frame-update");
+                                // Report the full request->frame turnaround as the
+                                // round-trip latency. Earlier versions discarded
+                                // samples above 35 ms and subtracted client decode
+                                // time; that hid exactly the slow frames a user
+                                // perceives as lag. Keep every finite sample so the
+                                // HUD reflects what is actually felt.
+                                if !is_orchard_host && turnaround_ms > 0.0 {
+                                    engine.record_rtt(turnaround_ms);
                                 }
                             }
+                            let _ = dispatch_tx.send((current_w, current_h, rects));
                         }
 
-                        // The frame is fully decoded, forwarded, and no longer
-                        // references the socket. This is the only point where a
-                        // new incremental request may be issued.
-                        let barrier = FrameBarrier {
-                            width: current_w,
-                            height: current_h,
-                            full_refresh: pending_full_refresh,
-                        };
-                        pending_full_refresh = false;
-                        if frame_barrier_tx.send(barrier).is_err() {
-                            tracing::debug!(mac_id = %read_mac_id, "Writer task ended; stopping reader loop");
-                            break;
+                        if !header_barrier_sent || resized_in_frame || raw_encoding.is_some() {
+                            let barrier = FrameBarrier {
+                                width: current_w,
+                                height: current_h,
+                                counts_as_reply: !header_barrier_sent,
+                                full_refresh: resized_in_frame,
+                                resized: resized_in_frame,
+                                frame_encoding: raw_encoding,
+                                dirty_bounds,
+                            };
+                            if frame_barrier_tx.send(barrier).is_err() {
+                                tracing::debug!(mac_id = %read_mac_id, "Writer task ended; stopping reader loop");
+                                break;
+                            }
                         }
                     }
                     ServerEvent::RemoteClipboard(text) => {
@@ -611,7 +915,7 @@ impl MacSessionHandle {
                         #[allow(clippy::cast_precision_loss)]
                         let rtt_ms = (now_us.saturating_sub(timestamp_us)) as f64 / 1000.0;
                         let mut engine = engine_reader.lock().await;
-                        let fps = engine.metrics.fps;
+                        let fps = engine.metrics.stream_fps;
                         let decode_time_ms = engine.metrics.decode_time_ms;
                         engine.handle_qos_feedback(
                             &orchardpane_orchard_stream::ControlMessage::QoSFeedback {
@@ -686,5 +990,50 @@ impl MacSessionHandle {
             frame_channels,
             stream_engine,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_lossless_settle_delay, parse_pipeline_depth};
+    use tokio::time::Duration;
+
+    #[test]
+    fn pipeline_depth_defaults_and_clamps() {
+        // Unset / unparseable -> the tuned default of 2.
+        assert_eq!(parse_pipeline_depth(None), 2);
+        assert_eq!(parse_pipeline_depth(Some("  ")), 2);
+        assert_eq!(parse_pipeline_depth(Some("abc")), 2);
+        // Explicit values pass through within the safe window.
+        assert_eq!(parse_pipeline_depth(Some("1")), 1);
+        assert_eq!(parse_pipeline_depth(Some("3")), 3);
+        assert_eq!(parse_pipeline_depth(Some("4")), 4);
+        // Out-of-range values clamp rather than panic or starve the socket.
+        assert_eq!(parse_pipeline_depth(Some("0")), 1);
+        assert_eq!(parse_pipeline_depth(Some("99")), 4);
+    }
+
+    #[test]
+    fn lossless_settle_delay_defaults_and_clamps() {
+        assert_eq!(
+            parse_lossless_settle_delay(None),
+            Duration::from_millis(400)
+        );
+        assert_eq!(
+            parse_lossless_settle_delay(Some("bogus")),
+            Duration::from_millis(400)
+        );
+        assert_eq!(
+            parse_lossless_settle_delay(Some("250")),
+            Duration::from_millis(250)
+        );
+        assert_eq!(
+            parse_lossless_settle_delay(Some("10")),
+            Duration::from_millis(60)
+        );
+        assert_eq!(
+            parse_lossless_settle_delay(Some("90000")),
+            Duration::from_millis(5_000)
+        );
     }
 }

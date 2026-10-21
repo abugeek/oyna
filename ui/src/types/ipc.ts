@@ -193,7 +193,12 @@ export type VideoCodec = "H264" | "Hevc" | "Av1" | "ZstdLossless";
 export interface StreamingMetrics {
   current_mode: StreamingQualityMode;
   active_codec: VideoCodec;
+  /** Presentation rate: UI re-presents of the cached texture. Not stream rate. */
   fps: number;
+  /** True decoded frames per second received from the peer. */
+  stream_fps: number;
+  /** Smoothed time between decoded frames, in milliseconds (0 when idle). */
+  frame_time_ms: number;
   bandwidth_kbps: number;
   /** True socket bytes/sec (wire bandwidth); bandwidth_kbps is decoded pixel throughput. */
   network_kbps: number;

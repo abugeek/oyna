@@ -25,7 +25,17 @@ pub const DEFAULT_TILE_SIZE: usize = 64;
 pub struct StreamingMetrics {
     pub current_mode: StreamingQualityMode,
     pub active_codec: VideoCodec,
+    /// Presentation rate: how many times per second the UI re-presented the
+    /// last GPU texture. This is a renderer health number and is NOT the rate
+    /// at which new frames arrive from the peer.
     pub fps: u32,
+    /// True end-to-end decode rate: new framebuffer frames actually received
+    /// and decoded from the peer per second. This is the number a user should
+    /// trust for smoothness; on an idle screen it decays to zero.
+    pub stream_fps: u32,
+    /// Smoothed time between consecutive decoded frames, in milliseconds.
+    /// `0.0` while no frames are arriving.
+    pub frame_time_ms: f64,
     pub bandwidth_kbps: u64,
     /// True bytes received from the socket per second (wire bandwidth). This
     /// is the number that reflects network usage; `bandwidth_kbps` measures
@@ -54,6 +64,8 @@ impl Default for StreamingMetrics {
             current_mode: StreamingQualityMode::BalancedAdaptive,
             active_codec: VideoCodec::H264,
             fps: 60,
+            stream_fps: 0,
+            frame_time_ms: 0.0,
             bandwidth_kbps: 0,
             network_kbps: 0,
             rtt_ms: 1.5,
@@ -103,6 +115,11 @@ pub struct StreamEngine {
     bytes_since_last_update: usize,
     frames_since_last_update: u32,
     network_bytes_since_last_update: u64,
+    /// Decoded frames recorded in the current telemetry window (from
+    /// `record_incoming_frame`), used to derive the true `stream_fps`.
+    decoded_frames_since_last_update: u32,
+    /// Instant of the most recent decoded frame, for `frame_time_ms`.
+    last_decoded_frame_at: Option<Instant>,
 }
 
 impl StreamEngine {
@@ -141,6 +158,8 @@ impl StreamEngine {
             bytes_since_last_update: 0,
             frames_since_last_update: 0,
             network_bytes_since_last_update: 0,
+            decoded_frames_since_last_update: 0,
+            last_decoded_frame_at: None,
         }
     }
 
@@ -368,9 +387,23 @@ impl StreamEngine {
         let now = Instant::now();
         self.bytes_since_last_update += bytes_received;
         self.frames_since_last_update += 1;
+        self.decoded_frames_since_last_update += 1;
         self.metrics.total_lossless_tiles += tile_count as u64;
         self.metrics.total_video_frames += 1;
         self.metrics.decode_time_ms = decode_time_ms;
+
+        // True inter-frame timing: the interval between successive decoded
+        // frames is the honest smoothness signal, independent of how often the
+        // UI re-presents the cached texture.
+        if let Some(prev) = self.last_decoded_frame_at {
+            let delta_ms = now.duration_since(prev).as_secs_f64() * 1000.0;
+            self.metrics.frame_time_ms = if self.metrics.frame_time_ms <= 0.0 {
+                delta_ms
+            } else {
+                self.metrics.frame_time_ms * 0.75 + delta_ms * 0.25
+            };
+        }
+        self.last_decoded_frame_at = Some(now);
 
         self.flush_metrics_if_due(now);
     }
@@ -392,6 +425,17 @@ impl StreamEngine {
         if elapsed_sec > 0.0 {
             self.metrics.fps =
                 (f64::from(self.frames_since_last_update) / elapsed_sec).round() as u32;
+            self.metrics.stream_fps =
+                (f64::from(self.decoded_frames_since_last_update) / elapsed_sec).round() as u32;
+            // A stalled peer must read as a stalled stream: if no frame has been
+            // decoded recently, decay the frame-time estimate rather than
+            // leaving the last burst's value frozen on screen.
+            if self
+                .last_decoded_frame_at
+                .is_none_or(|t| now.duration_since(t) > Duration::from_millis(500))
+            {
+                self.metrics.frame_time_ms = 0.0;
+            }
             self.metrics.bandwidth_kbps = ((self.bytes_since_last_update as f64 * 8.0)
                 / (elapsed_sec * 1000.0))
                 .round() as u64;
@@ -402,6 +446,7 @@ impl StreamEngine {
         self.last_stats_update = now;
         self.bytes_since_last_update = 0;
         self.frames_since_last_update = 0;
+        self.decoded_frames_since_last_update = 0;
         self.network_bytes_since_last_update = 0;
     }
 
@@ -429,6 +474,21 @@ impl StreamEngine {
         if self.metrics.active_encoding != label {
             self.metrics.active_encoding.clear();
             self.metrics.active_encoding.push_str(label);
+        }
+    }
+
+    /// Updates the smoothed round-trip latency estimate (in milliseconds) from
+    /// the full request-to-frame turnaround on standard RFB / Apple Screen
+    /// Sharing links. Slow samples are preserved (not discarded) so the
+    /// displayed latency reflects the lag a user actually feels.
+    pub fn record_rtt(&mut self, rtt_ms: f64) {
+        if rtt_ms.is_finite() && rtt_ms >= 0.0 {
+            let clamped = rtt_ms.clamp(0.1, 500.0);
+            if self.metrics.rtt_ms <= 0.0 {
+                self.metrics.rtt_ms = clamped;
+            } else {
+                self.metrics.rtt_ms = self.metrics.rtt_ms * 0.75 + clamped * 0.25;
+            }
         }
     }
 }
@@ -484,6 +544,10 @@ mod tests {
         let active = engine.get_metrics();
         assert!(active.network_kbps > 0, "wire bandwidth should be reported");
         assert!(active.fps > 0, "active window should report a frame rate");
+        assert!(
+            active.stream_fps > 0,
+            "active window should report a decoded stream rate"
+        );
 
         // A second idle window with no traffic decays both to zero.
         std::thread::sleep(Duration::from_millis(600));
@@ -491,6 +555,42 @@ mod tests {
         let idle = engine.get_metrics();
         assert_eq!(idle.network_kbps, 0);
         assert_eq!(idle.fps, 0);
+        assert_eq!(
+            idle.stream_fps, 0,
+            "a stalled peer must read as 0 stream FPS"
+        );
+        assert_eq!(
+            idle.frame_time_ms, 0.0,
+            "frame time must decay once frames stop arriving"
+        );
+    }
+
+    #[test]
+    fn test_stream_fps_counts_decoded_frames_not_present_ticks() {
+        let mut engine = StreamEngine::new(1920, 1080, StreamingQualityMode::BalancedAdaptive);
+
+        // Record several decoded frames in quick succession inside one window.
+        for _ in 0..12 {
+            engine.record_incoming_frame(32_000, 0.1, 1);
+        }
+        // Inter-frame timing is populated as frames arrive, before any idle
+        // decay applies.
+        assert!(
+            engine.get_metrics().frame_time_ms > 0.0,
+            "inter-frame timing must be populated once frames arrive"
+        );
+        std::thread::sleep(Duration::from_millis(600));
+        engine.tick();
+        let metrics = engine.get_metrics();
+        assert!(
+            metrics.stream_fps > 0,
+            "decoded frames must drive stream_fps independently of presentation"
+        );
+        assert!(
+            metrics.total_video_frames >= 12,
+            "every recorded frame must be counted, got {}",
+            metrics.total_video_frames
+        );
     }
 
     #[test]

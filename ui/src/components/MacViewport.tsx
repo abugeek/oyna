@@ -29,6 +29,14 @@ interface WebGpuResources {
 const MAX_TEXTURE_DIMENSION = 16384;
 
 /**
+ * Cap for the idle presentation loop. New frames are presented immediately on
+ * arrival (`scheduleRender`); this only bounds how often an unchanged texture is
+ * re-presented while idle so the renderer no longer reports an inflated
+ * present-rate "FPS". 60 keeps smooth motion without burning GPU cycles.
+ */
+const PRESENT_HZ = 60;
+
+/**
  * Resizes the remote framebuffer texture in place. This must run
  * synchronously before any `writeTexture` for a frame whose header carries
  * new dimensions, otherwise WebGPU rejects the writes and the viewport keeps
@@ -103,6 +111,7 @@ export const MacViewport: FC<Props> = ({
   const edgeAnimRef = useRef<number | null>(null);
   const buttonMaskRef = useRef<number>(0);
   const frameCountRef = useRef<number>(0);
+  const hasFrameRef = useRef<boolean>(false);
   const gpuResourcesRef = useRef<WebGpuResources | null>(null);
   const renderPendingRef = useRef<boolean>(false);
   const renderFrameRef = useRef<number | null>(null);
@@ -152,12 +161,17 @@ export const MacViewport: FC<Props> = ({
 
   // Periodic OrchardStream QoS telemetry feedback polling
   useEffect(() => {
-    if (!connected) return;
-    const intervalId = setInterval(() => {
+    if (!connected) {
+      hasFrameRef.current = false;
+      return;
+    }
+    const fetchMetrics = () => {
       invoke<StreamingMetrics>("get_streaming_metrics", { macId })
         .then((m) => setMetrics(m))
         .catch(() => {});
-    }, 2000);
+    };
+    fetchMetrics();
+    const intervalId = setInterval(fetchMetrics, 1000);
     return () => clearInterval(intervalId);
   }, [connected, macId]);
 
@@ -590,8 +604,7 @@ export const MacViewport: FC<Props> = ({
     gpu.device.queue.submit([commandEncoder.finish()]);
   }, []);
 
-  // Coalesce render passes: at most one WebGPU submit per animation frame no
-  // matter how many dirty-rect batches arrived since the last one.
+  // Coalesce on-demand render passes when outside the active VSync loop.
   const scheduleRender = useCallback(() => {
     if (renderPendingRef.current) return;
     renderPendingRef.current = true;
@@ -605,6 +618,41 @@ export const MacViewport: FC<Props> = ({
     });
   }, [renderWebGpu]);
 
+  // Presentation loop while connected: keeps the WebGPU swapchain active and
+  // presents the latest GPU texture. Capped at PRESENT_HZ so the renderer stops
+  // pointlessly re-presenting an unchanged texture hundreds of times per second
+  // (which previously inflated the "FPS" readout to ~300 while the true stream
+  // rate was far lower). A frame is still presented immediately when a new one
+  // arrives, so the cap never adds latency.
+  useEffect(() => {
+    if (!connected || !rendererReady) return;
+    let rafId: number | null = null;
+    let active = true;
+    let lastPresent = 0;
+    const minIntervalMs = 1000 / PRESENT_HZ;
+
+    const tick = (timestamp: number) => {
+      if (!active) return;
+      if (hasFrameRef.current && timestamp - lastPresent >= minIntervalMs) {
+        const gpu = gpuResourcesRef.current;
+        if (gpu) {
+          renderWebGpu(gpu, filterModeRef.current);
+          lastPresent = timestamp;
+          frameCountRef.current += 1;
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      active = false;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [connected, rendererReady, renderWebGpu]);
+
   // Zero-copy binary frame handling. Frame dimensions come from the batch
   // header, not React props: a resize can reach the UI before `peer-resized`
   // is re-rendered, and writing into a stale texture silently drops rects.
@@ -615,7 +663,7 @@ export const MacViewport: FC<Props> = ({
     const frameHeight = view.getUint16(2, true);
     const rectCount = view.getUint16(4, true);
     if (frameWidth === 0 || frameHeight === 0) return;
-    frameCountRef.current += 1;
+    hasFrameRef.current = true;
     let offset = 8;
 
     const canvas = canvasRef.current;
@@ -1334,7 +1382,7 @@ export const MacViewport: FC<Props> = ({
         )}
         <div style={{ background: "rgba(15,20,32,0.85)", border: "1px solid #263047", padding: "4px 10px", borderRadius: 6, fontSize: 11, color: "#93c5fd" }}>
           {connected
-            ? `${isWebGpu ? "⚡ WebGPU" : "🎨 Canvas2D"} • ${width}×${height} • ${fps} FPS${metrics ? ` • ${metrics.rtt_ms.toFixed(1)}ms RTT • ${(metrics.network_kbps / 1000).toFixed(1)} Mbps net` : ""}`
+            ? `${isWebGpu ? "⚡ WebGPU" : "🎨 Canvas2D"} • ${width}×${height} • ${metrics ? metrics.stream_fps : 0} fps stream${metrics ? ` • ${metrics.rtt_ms.toFixed(1)}ms RTT • ${(metrics.network_kbps / 1000).toFixed(1)} Mbps net` : ""}`
             : "Disconnected — Click Connect to start remote session"}
         </div>
       </div>
