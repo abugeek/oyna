@@ -28,9 +28,21 @@ jobs:
       - name: Encode a synthetic test pattern
         run: .build/release/orchardpane-host --encodetest --seconds 2 --max-width 1280 --max-height 720 --out encodetest.bin
 
+      - name: Attempt capture + encode (CI may lack Screen Recording consent)
+        timeout-minutes: 2
+        continue-on-error: true
+        run: .build/release/orchardpane-host --selftest --seconds 2 --out selftest.h264
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: encodetest
           path: macos-host/encodetest.bin
           if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest
+          path: macos-host/selftest.h264
+          if-no-files-found: ignore
