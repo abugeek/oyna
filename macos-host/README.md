@@ -50,8 +50,12 @@ If the numbers look wrong, the host is the problem, not the network.
 Then start the server:
 
 ```bash
-.build/release/orchardpane-host --port 5901 --fps 60 --bitrate 20000
+.build/release/orchardpane-host --port 5901 --fps 60 --bitrate 12000
 ```
+
+`--bitrate` is a ceiling. The OrchardStream viewer negotiates its own rate
+(default 12 Mbps, selectable in the overlay) and the host clamps it to this
+value, so a remote viewer can never flood a constrained Wi-Fi link.
 
 ## Permissions
 
@@ -79,7 +83,7 @@ orchardpane-host [options]
 
   --port N            TCP port (default 5901)
   --fps N             capture/encode ceiling (default 60)
-  --bitrate N         average H.264 bitrate in kbps (default 20000)
+  --bitrate N         maximum H.264 bitrate in kbps (default 20000)
   --max-width N       clamp streamed width (default 1920)
   --max-height N      clamp streamed height (default 1080)
   --show-cursor       draw the pointer into the captured frames
@@ -94,9 +98,13 @@ orchardpane-host [options]
 Run it in the background with:
 
 ```bash
-nohup .build/release/orchardpane-host --bitrate 20000 > orchardpane-host.log 2>&1 &
+nohup .build/release/orchardpane-host --bitrate 12000 > orchardpane-host.log 2>&1 &
 tail -f orchardpane-host.log
 ```
+
+The macOS pointer is hidden by default; the viewer draws its own cursor so it
+never lags behind the physical mouse. Pass `--show-cursor` if you need the exact
+macOS pointer shape, at the cost of a slightly trailing second cursor.
 
 ### Resolution
 
@@ -124,6 +132,9 @@ Mbps, frame count and keyframe count.
   on the hot path.
 - Socket writes happen on the encoder's callback queue, so a slow client
   back-pressures VideoToolbox instead of letting an unbounded queue build up.
+- VBR bursts are capped at 1.5x the negotiated bitrate over a one-second window
+  (`kVTCompressionPropertyKey_DataRateLimits`), so high-motion scenes cannot
+  flood a Wi-Fi link.
 - CI builds this package against a real macOS 14 SDK on every push and runs the
   synthetic encoder test, so syntax/API drift is caught before it reaches a Mac.
 

@@ -238,7 +238,9 @@ final class ClientSession {
         height = max(2, height & ~1)
 
         let fps = min(max(1, Int(hello.fps)), max(1, options.fps))
-        let bitrate = min(max(1000, Int(hello.bitrateKbps)), 100_000)
+        // The viewer negotiates its own rate, but the operator's --bitrate is a
+        // hard ceiling so a remote user cannot saturate a constrained link.
+        let bitrate = min(min(max(1000, Int(hello.bitrateKbps)), max(1000, options.bitrateKbps)), 100_000)
 
         let encoder = try H264Encoder.create(width: width, height: height, fps: fps, bitrateKbps: bitrate)
         self.encoder = encoder
