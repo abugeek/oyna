@@ -44,9 +44,8 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         configuration.height = height
         // Without this ScreenCaptureKit CROPS a 4K/Retina display to the
         // configured size instead of scaling it, which shows only the top-left
-        // corner of the Mac's screen.
+        // corner of the Mac's screen. Aspect ratio is preserved by default.
         configuration.scalesToFit = true
-        configuration.preservesAspectRatio = true
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         configuration.queueDepth = 3
