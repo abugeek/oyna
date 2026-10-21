@@ -80,6 +80,9 @@ final class H264Encoder {
         setProperty(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
         setProperty(kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: fps))
         setProperty(kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: max(500, bitrateKbps) * 1000))
+        // VBR can burst well past AverageBitRate on high-motion frames; cap it at
+        // 1.5x over a one-second window so Wi-Fi links are not flooded.
+        setProperty(kVTCompressionPropertyKey_DataRateLimits, dataRateLimits(kbps: bitrateKbps))
         setProperty(kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: fps * 2))
         setProperty(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, NSNumber(value: 2.0))
 
@@ -98,8 +101,14 @@ final class H264Encoder {
         }
     }
 
+    private func dataRateLimits(kbps: Int) -> CFArray {
+        let bytesPerSecond = max(500, kbps) * 1000 / 8
+        return [bytesPerSecond * 3 / 2, 1.0] as CFArray
+    }
+
     func setBitrate(kbps: Int) {
         setProperty(kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: max(500, kbps) * 1000))
+        setProperty(kVTCompressionPropertyKey_DataRateLimits, dataRateLimits(kbps: kbps))
         log("encoder bitrate -> \(kbps) kbps")
     }
 

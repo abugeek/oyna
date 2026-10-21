@@ -65,6 +65,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
 
   const [host, setHost] = useState("192.168.1.3");
   const [port, setPort] = useState("5901");
+  const [bitrateKbps, setBitrateKbps] = useState(12_000);
   const [status, setStatus] = useState<Status>("idle");
   const [message, setMessage] = useState("");
   const [info, setInfo] = useState<StreamInfo | null>(null);
@@ -208,7 +209,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         width: 1920,
         height: 1080,
         fps: 60,
-        bitrateKbps: 20_000,
+        bitrateKbps,
         onFrame: channel,
       });
       // Configure after the handshake so the level matches the real frame size
@@ -241,7 +242,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       setStatus("error");
       setMessage(String(error));
     }
-  }, [host, port, status, supported]);
+  }, [host, port, bitrateKbps, status, supported]);
 
   // Pointer and wheel input. Coordinates are mapped from the rendered canvas
   // to framebuffer pixels; the host scales those to CGEvent points.
@@ -441,6 +442,25 @@ export function StreamView({ onClose }: { onClose: () => void }) {
             placeholder="port"
             disabled={live || status === "connecting"}
           />
+          <select
+            style={{ ...inputStyle, width: 104 }}
+            value={bitrateKbps}
+            onChange={(event) => {
+              const next = Number(event.target.value);
+              setBitrateKbps(next);
+              if (live) {
+                void invoke("set_orchard_bitrate", { bitrateKbps: next }).catch(() => {});
+              }
+            }}
+            disabled={status === "connecting"}
+            title="Stream bitrate"
+          >
+            <option value={8_000}>8 Mbps</option>
+            <option value={12_000}>12 Mbps</option>
+            <option value={15_000}>15 Mbps</option>
+            <option value={20_000}>20 Mbps</option>
+            <option value={30_000}>30 Mbps</option>
+          </select>
           {live ? (
             <button style={buttonStyle} onClick={() => void disconnect()}>
               Disconnect
