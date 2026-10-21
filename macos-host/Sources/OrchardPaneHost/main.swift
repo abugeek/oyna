@@ -51,7 +51,7 @@ struct HostOptions {
       --selftest          capture and encode for --seconds, write an .h264 file
       --encodetest        encode a synthetic pattern (no capture permission), write a .bin
       --seconds N         selftest duration in seconds (default 5)
-      --out PATH          selftest output file (default orchardpane-selftest.h264)
+      --out PATH          output file (default orchardpane-{selftest.h264,encodetest.bin})
       --help              show this help
 
     Permissions:
@@ -259,10 +259,14 @@ func runSelfTest(_ options: HostOptions) throws {
     log("selftest: recording \(options.seconds)s to \(options.outPath)")
     RunLoop.main.run(until: Date().addingTimeInterval(options.seconds))
 
-    capturer.onFrame = nil
-    encoder.onFrame = nil
     stopCaptureSync(capturer)
+    capturer.onFrame = nil
+    // Invalidate after stopping capture but before dropping the callback:
+    // VideoToolbox may still hold buffered frames, and flushing them is the
+    // whole point of the selftest.
     encoder.invalidate()
+    Thread.sleep(forTimeInterval: 0.2)
+    encoder.onFrame = nil
     try? handle.close()
 
     let snapshot = stats.snapshot()

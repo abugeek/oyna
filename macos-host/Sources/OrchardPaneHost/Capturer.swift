@@ -16,6 +16,8 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     private(set) var pointSize: CGSize = .zero
     private(set) var pixelSize: CGSize = .zero
 
+    private var loggedFormat = false
+
     func configure(display: SCDisplay) {
         self.display = display
         pointSize = CGDisplayBounds(display.displayID).size
@@ -78,6 +80,11 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         }
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        if !loggedFormat {
+            loggedFormat = true
+            let format = CVPixelBufferGetPixelFormatType(pixelBuffer)
+            log("capture buffer: \(CVPixelBufferGetWidth(pixelBuffer))x\(CVPixelBufferGetHeight(pixelBuffer)) format=0x\(String(format: "%08x", format))")
+        }
         onFrame?(pixelBuffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
     }
 
