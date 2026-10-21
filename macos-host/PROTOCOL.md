@@ -44,7 +44,7 @@ A TCP frame is exactly `16 + payload length` bytes.
 | 4 | 2 | desired width in pixels (`0` = host maximum) |
 | 6 | 2 | desired height in pixels (`0` = host maximum) |
 | 8 | 2 | maximum fps |
-| 10 | 4 | average bitrate in kbps |
+| 10 | 4 | requested bitrate in kbps (host clamps it to its `--bitrate` ceiling) |
 
 The host preserves the display aspect ratio, clamps to its own limits, rounds
 both dimensions down to even numbers, and reports the result in `helloAck`.
