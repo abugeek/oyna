@@ -1,0 +1,279 @@
+//! Bounded retransmit cache for NACK responses.
+//!
+//! The sender keeps recently sent media datagrams long enough to answer a NACK
+//! without retaining an unbounded history. A retransmission is a byte-for-byte
+//! copy with the `RETRANSMIT` flag set; the receiver already keys shards by
+//! frame, group, and index, so sequence reuse is harmless.
+
+use std::collections::HashMap;
+use std::time::Instant;
+
+use thiserror::Error;
+
+use crate::nack::NackRequest;
+use crate::packet::{PacketError, PacketFlags, PacketHeader, PacketType};
+
+#[derive(Debug)]
+struct CachedFrame {
+    packets: HashMap<(u16, u8), Vec<u8>>,
+    bytes: usize,
+    last_seen: Instant,
+}
+
+/// A bounded cache of recently sent OPV2 media datagrams.
+#[derive(Debug)]
+pub struct RetransmitCache {
+    max_bytes: usize,
+    max_frames: usize,
+    bytes: usize,
+    frames: HashMap<u32, CachedFrame>,
+}
+
+impl RetransmitCache {
+    /// Creates a cache with byte and frame-count limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when either limit is zero.
+    pub fn new(max_bytes: usize, max_frames: usize) -> Result<Self, RetransmitError> {
+        if max_bytes == 0 {
+            return Err(RetransmitError::InvalidConfig("byte limit is zero"));
+        }
+        if max_frames == 0 {
+            return Err(RetransmitError::InvalidConfig("frame limit is zero"));
+        }
+        Ok(Self {
+            max_bytes,
+            max_frames,
+            bytes: 0,
+            frames: HashMap::new(),
+        })
+    }
+
+    /// Inserts one already-framed media datagram.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a malformed packet or a non-media packet type.
+    pub fn insert_datagram(&mut self, datagram: &[u8]) -> Result<(), RetransmitError> {
+        let (header, _) = PacketHeader::parse(datagram)?;
+        if !header.packet_type.is_media() {
+            return Err(RetransmitError::NotMedia(header.packet_type));
+        }
+
+        let now = Instant::now();
+        let frame = self
+            .frames
+            .entry(header.frame_id)
+            .or_insert_with(|| CachedFrame {
+                packets: HashMap::new(),
+                bytes: 0,
+                last_seen: now,
+            });
+        frame.last_seen = now;
+
+        let key = (header.fec_group_id, header.fec_index);
+        if let Some(previous) = frame.packets.insert(key, datagram.to_vec()) {
+            frame.bytes = frame.bytes.saturating_sub(previous.len());
+            self.bytes = self.bytes.saturating_sub(previous.len());
+        }
+        frame.bytes = frame.bytes.saturating_add(datagram.len());
+        self.bytes = self.bytes.saturating_add(datagram.len());
+
+        self.evict();
+        Ok(())
+    }
+
+    /// Inserts a batch of media datagrams.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the first insertion error.
+    pub fn insert_batch(&mut self, datagrams: &[Vec<u8>]) -> Result<(), RetransmitError> {
+        for datagram in datagrams {
+            self.insert_datagram(datagram)?;
+        }
+        Ok(())
+    }
+
+    /// Returns cached datagrams for a NACK request, with `RETRANSMIT` set.
+    ///
+    /// Missing shards are omitted. The caller should re-run the normal pacer
+    /// before sending the returned datagrams.
+    #[must_use]
+    pub fn retransmit(&self, request: &NackRequest) -> Vec<Vec<u8>> {
+        let Some(frame) = self.frames.get(&request.frame_id) else {
+            return Vec::new();
+        };
+
+        request
+            .indices
+            .iter()
+            .filter_map(|index| frame.packets.get(&(request.fec_group_id, *index)))
+            .map(|datagram| {
+                let mut copy = datagram.clone();
+                if let Some(flags) = copy.get_mut(5) {
+                    *flags |= PacketFlags::RETRANSMIT;
+                }
+                copy
+            })
+            .collect()
+    }
+
+    /// Number of bytes currently retained.
+    #[must_use]
+    pub const fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Number of frames currently retained.
+    #[must_use]
+    pub fn frames(&self) -> usize {
+        self.frames.len()
+    }
+
+    fn evict(&mut self) {
+        while self.frames.len() > self.max_frames || self.bytes > self.max_bytes {
+            let Some(oldest) = self
+                .frames
+                .iter()
+                .min_by_key(|(_, frame)| frame.last_seen)
+                .map(|(frame_id, _)| *frame_id)
+            else {
+                break;
+            };
+            if self.frames.len() == 1 && self.bytes <= self.max_bytes {
+                break;
+            }
+            if let Some(frame) = self.frames.remove(&oldest) {
+                self.bytes = self.bytes.saturating_sub(frame.bytes);
+            }
+        }
+    }
+}
+
+/// Retransmit cache errors.
+#[derive(Debug, Error)]
+pub enum RetransmitError {
+    #[error("packet error: {0}")]
+    Packet(#[from] PacketError),
+    #[error("packet type {0:?} is not media")]
+    NotMedia(PacketType),
+    #[error("invalid retransmit cache configuration: {0}")]
+    InvalidConfig(&'static str),
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::fec::FecConfig;
+    use crate::fragment::{Fragmenter, FrameRef};
+    use crate::packet::HEADER_SIZE;
+
+    fn packets() -> Vec<Vec<u8>> {
+        let mut fragmenter =
+            Fragmenter::new(1, HEADER_SIZE + 8, FecConfig::new(4, 2).unwrap()).unwrap();
+        fragmenter
+            .fragment(FrameRef {
+                frame_id: 9,
+                pts_us: 77,
+                keyframe: true,
+                data: &(0..37).collect::<Vec<u8>>(),
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn returns_cached_shards_with_retransmit_flag() {
+        let packets = packets();
+        let mut cache = RetransmitCache::new(64 * 1024, 4).unwrap();
+        cache.insert_batch(&packets).unwrap();
+
+        let request = NackRequest {
+            frame_id: 9,
+            pts_us: 77,
+            fec_group_id: 0,
+            indices: vec![1, 3],
+        };
+        let response = cache.retransmit(&request);
+        assert_eq!(response.len(), 2);
+
+        let original = &packets[1];
+        let (original_header, original_payload) = PacketHeader::parse(original).unwrap();
+        let (retransmit_header, retransmit_payload) = PacketHeader::parse(&response[0]).unwrap();
+        assert!(retransmit_header.is_retransmit());
+        assert_eq!(retransmit_header.fec_index, original_header.fec_index);
+        assert_eq!(retransmit_payload, original_payload);
+    }
+
+    #[test]
+    fn evicts_old_frames_by_count() {
+        let mut cache = RetransmitCache::new(64 * 1024, 1).unwrap();
+        cache.insert_batch(&packets()).unwrap();
+        assert_eq!(cache.frames(), 1);
+
+        let mut fragmenter =
+            Fragmenter::new(1, HEADER_SIZE + 8, FecConfig::new(4, 2).unwrap()).unwrap();
+        let newer = fragmenter
+            .fragment(FrameRef {
+                frame_id: 10,
+                pts_us: 88,
+                keyframe: false,
+                data: &[1, 2, 3],
+            })
+            .unwrap();
+        cache.insert_batch(&newer).unwrap();
+
+        assert_eq!(cache.frames(), 1);
+        assert_eq!(
+            cache.retransmit(&NackRequest {
+                frame_id: 9,
+                pts_us: 77,
+                fec_group_id: 0,
+                indices: vec![0],
+            }),
+            Vec::<Vec<u8>>::new()
+        );
+        assert_eq!(
+            cache
+                .retransmit(&NackRequest {
+                    frame_id: 10,
+                    pts_us: 88,
+                    fec_group_id: 0,
+                    indices: vec![0],
+                })
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn rejects_non_media_and_bad_limits() {
+        assert!(RetransmitCache::new(0, 1).is_err());
+        assert!(RetransmitCache::new(1, 0).is_err());
+
+        let mut cache = RetransmitCache::new(1024, 1).unwrap();
+        let header = PacketHeader {
+            packet_type: PacketType::Ping,
+            flags: 0,
+            session_id: 1,
+            sequence: 1,
+            frame_id: 0,
+            pts_us: 0,
+            frame_size: 0,
+            fragment_index: 0,
+            fragment_count: 0,
+            fec_group_id: 0,
+            fec_index: 0,
+            fec_data_count: 0,
+            fec_parity_count: 0,
+            payload_len: 0,
+        };
+        let datagram = header.encode(&[]).unwrap();
+        assert!(matches!(
+            cache.insert_datagram(&datagram),
+            Err(RetransmitError::NotMedia(PacketType::Ping))
+        ));
+    }
+}
