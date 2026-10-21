@@ -1,0 +1,324 @@
+//! Narrow C ABI for the macOS Swift host.
+//!
+//! The Swift host owns ScreenCaptureKit and VideoToolbox. This module owns the
+//! bounded sender queue, OPV2 fragmentation/FEC, retransmission cache, pacing,
+//! and ABR. Swift only passes encoded access units and control messages across
+//! the boundary.
+//!
+//! The ABI is intentionally small and handle-based. Every pointer must come
+//! from a matching `opv2_sender_new`; the caller must stop using a handle before
+//! calling `opv2_sender_free`.
+
+#![allow(unsafe_code)]
+
+use std::ffi::{c_char, c_void, CStr};
+use std::net::IpAddr;
+use std::ptr;
+use std::slice;
+
+use crate::abr::{AbrDecision, AbrReason, ReceiverReport};
+use crate::nack::NackRequest;
+use crate::packet::MAX_DATAGRAM_SIZE;
+use crate::sender::{SenderConfig, SenderError, SenderStatsSnapshot, ThreadedSender};
+
+const RESULT_OK: i32 = 0;
+const RESULT_QUEUE_FULL: i32 = 1;
+const RESULT_CLOSED: i32 = 2;
+const RESULT_INVALID: i32 = -1;
+
+/// C-visible sender counters.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Opv2SenderStats {
+    /// Encoded frames fully handed to UDP.
+    pub frames_sent: u64,
+    /// Media and parity datagrams sent.
+    pub packets_sent: u64,
+    /// Header plus payload bytes sent.
+    pub bytes_sent: u64,
+    /// Frames dropped by the bounded queue or framing.
+    pub dropped_frames: u64,
+    /// Control datagrams dropped by a full queue.
+    pub dropped_packets: u64,
+    /// NACK response datagrams sent.
+    pub retransmits: u64,
+    /// UDP send errors.
+    pub send_errors: u64,
+}
+
+impl From<SenderStatsSnapshot> for Opv2SenderStats {
+    fn from(stats: SenderStatsSnapshot) -> Self {
+        Self {
+            frames_sent: stats.frames_sent,
+            packets_sent: stats.packets_sent,
+            bytes_sent: stats.bytes_sent,
+            dropped_frames: stats.dropped_frames,
+            dropped_packets: stats.dropped_packets,
+            retransmits: stats.retransmits,
+            send_errors: stats.send_errors,
+        }
+    }
+}
+
+/// C-visible ABR recommendation.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Opv2Decision {
+    /// Target encoder bitrate in bits per second.
+    pub target_bitrate_bps: u32,
+    /// Recommended parity shard count.
+    pub fec_parity_shards: u8,
+    /// Non-zero when the target or parity changed.
+    pub changed: u8,
+    /// 0 hold, 1 decrease, 2 increase.
+    pub reason: u8,
+    /// Reserved for alignment.
+    pub reserved: u8,
+}
+
+impl From<AbrDecision> for Opv2Decision {
+    fn from(decision: AbrDecision) -> Self {
+        Self {
+            target_bitrate_bps: decision.target_bitrate_bps,
+            fec_parity_shards: decision.fec_parity_shards,
+            changed: u8::from(decision.changed),
+            reason: match decision.reason {
+                AbrReason::Hold => 0,
+                AbrReason::Decrease => 1,
+                AbrReason::Increase => 2,
+            },
+            reserved: 0,
+        }
+    }
+}
+
+/// Creates a sender. Returns null on invalid arguments or startup failure.
+///
+/// # Safety
+///
+/// `peer_ip` must be a valid NUL-terminated UTF-8 string for the duration of
+/// the call. The returned handle must be released with [`opv2_sender_free`].
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_new(
+    session_id: u32,
+    peer_ip: *const c_char,
+    peer_port: u16,
+    bitrate_bps: u32,
+    data_shards: u8,
+    parity_shards: u8,
+    queue_frames: u32,
+) -> *mut c_void {
+    if peer_ip.is_null() || peer_port == 0 {
+        return ptr::null_mut();
+    }
+    let Ok(ip_text) = CStr::from_ptr(peer_ip).to_str() else {
+        return ptr::null_mut();
+    };
+    let Ok(ip) = ip_text.parse::<IpAddr>() else {
+        return ptr::null_mut();
+    };
+    let config = SenderConfig {
+        session_id,
+        peer: (ip, peer_port).into(),
+        target_bitrate_bps: bitrate_bps,
+        data_shards,
+        parity_shards,
+        queue_frames: usize::try_from(queue_frames).unwrap_or(8),
+        max_datagram_size: MAX_DATAGRAM_SIZE,
+    };
+    match ThreadedSender::new(config) {
+        Ok(sender) => Box::into_raw(Box::new(sender)).cast::<c_void>(),
+        Err(_) => ptr::null_mut(),
+    }
+}
+
+/// Queues one encoded access unit.
+///
+/// Returns 0 on success, 1 when the bounded queue is full, 2 when the sender is
+/// closed, and -1 for invalid arguments.
+///
+/// # Safety
+///
+/// `sender` must be a live handle from [`opv2_sender_new`]. `data` must point to
+/// at least `len` readable bytes, or be null when `len` is zero.
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_send_frame(
+    sender: *mut c_void,
+    data: *const u8,
+    len: usize,
+    pts_us: u32,
+    keyframe: u8,
+) -> i32 {
+    let Some(sender) = sender_ref(sender) else {
+        return RESULT_INVALID;
+    };
+    if data.is_null() && len != 0 {
+        return RESULT_INVALID;
+    }
+    let frame = if len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(data, len)
+    };
+    match sender.send_frame(frame, pts_us, keyframe != 0) {
+        Ok(_) => RESULT_OK,
+        Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+        Err(SenderError::Closed) => RESULT_CLOSED,
+        Err(_) => RESULT_INVALID,
+    }
+}
+
+/// Queues a NACK request.
+///
+/// # Safety
+///
+/// `sender` must be a live handle. `indices` must point to at least `count`
+/// readable bytes, or be null when `count` is zero. `count` must be at most 255.
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_nack(
+    sender: *mut c_void,
+    frame_id: u32,
+    fec_group_id: u16,
+    indices: *const u8,
+    count: usize,
+) -> i32 {
+    let Some(sender) = sender_ref(sender) else {
+        return RESULT_INVALID;
+    };
+    if count == 0 || count > 255 || indices.is_null() {
+        return RESULT_INVALID;
+    }
+    let indices = slice::from_raw_parts(indices, count).to_vec();
+    let request = NackRequest {
+        frame_id,
+        pts_us: 0,
+        fec_group_id,
+        indices,
+    };
+    match sender.nack(request) {
+        Ok(()) => RESULT_OK,
+        Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+        Err(SenderError::Closed) => RESULT_CLOSED,
+        Err(_) => RESULT_INVALID,
+    }
+}
+
+/// Applies one receiver report and writes the resulting ABR decision.
+///
+/// Returns 0 on success and -1 for invalid arguments.
+///
+/// # Safety
+///
+/// `sender` must be a live handle. `out_decision` must be null or point to
+/// writable storage for [`Opv2Decision`].
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn opv2_sender_feedback(
+    sender: *mut c_void,
+    received_packets: u32,
+    lost_packets: u32,
+    nack_requests: u32,
+    fec_recovered_packets: u32,
+    rtt_ms: u32,
+    arrival_gap_p95_ms: u32,
+    decode_queue: u16,
+    playout_queue: u16,
+    out_decision: *mut Opv2Decision,
+) -> i32 {
+    let Some(sender) = sender_ref(sender) else {
+        return RESULT_INVALID;
+    };
+    let report = ReceiverReport {
+        received_packets,
+        lost_packets,
+        nack_requests,
+        fec_recovered_packets,
+        rtt_ms,
+        arrival_gap_p95_ms,
+        decode_queue,
+        playout_queue,
+    };
+    let Ok(decision) = sender.feedback(report) else {
+        return RESULT_INVALID;
+    };
+    if !out_decision.is_null() {
+        *out_decision = decision.into();
+    }
+    RESULT_OK
+}
+
+/// Updates the pacer bitrate.
+///
+/// # Safety
+///
+/// `sender` must be a live handle from [`opv2_sender_new`].
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_set_bitrate(sender: *mut c_void, bitrate_bps: u32) -> i32 {
+    let Some(sender) = sender_ref(sender) else {
+        return RESULT_INVALID;
+    };
+    match sender.set_bitrate(bitrate_bps) {
+        Ok(()) => RESULT_OK,
+        Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+        Err(SenderError::Closed) => RESULT_CLOSED,
+        Err(_) => RESULT_INVALID,
+    }
+}
+
+/// Updates the FEC parity count for subsequent frames.
+///
+/// # Safety
+///
+/// `sender` must be a live handle from [`opv2_sender_new`].
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_set_parity(sender: *mut c_void, parity_shards: u8) -> i32 {
+    let Some(sender) = sender_ref(sender) else {
+        return RESULT_INVALID;
+    };
+    match sender.set_parity(parity_shards) {
+        Ok(()) => RESULT_OK,
+        Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+        Err(SenderError::Closed) => RESULT_CLOSED,
+        Err(_) => RESULT_INVALID,
+    }
+}
+
+/// Copies cumulative sender counters.
+///
+/// # Safety
+///
+/// `sender` must be a live handle. `out_stats` must be null or point to writable
+/// storage for [`Opv2SenderStats`].
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_get_stats(
+    sender: *mut c_void,
+    out_stats: *mut Opv2SenderStats,
+) {
+    let Some(sender) = sender_ref(sender) else {
+        return;
+    };
+    if !out_stats.is_null() {
+        *out_stats = sender.stats().into();
+    }
+}
+
+/// Releases a sender and joins its worker thread.
+///
+/// # Safety
+///
+/// `sender` must be a handle returned by [`opv2_sender_new`] that has not been
+/// freed already. The caller must not use the handle after this call.
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_free(sender: *mut c_void) {
+    if sender.is_null() {
+        return;
+    }
+    drop(Box::from_raw(sender.cast::<ThreadedSender>()));
+}
+
+unsafe fn sender_ref<'a>(sender: *mut c_void) -> Option<&'a ThreadedSender> {
+    if sender.is_null() {
+        return None;
+    }
+    Some(&*sender.cast::<ThreadedSender>())
+}

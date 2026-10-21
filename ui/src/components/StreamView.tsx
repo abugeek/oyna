@@ -10,6 +10,7 @@ type StreamInfo = {
   pointWidth: number;
   pointHeight: number;
   codec: string;
+  transport?: string;
 };
 
 type PendingFrame = {
@@ -21,6 +22,7 @@ type PendingFrame = {
 type Status = "idle" | "connecting" | "live" | "error";
 
 type CodecMode = "auto" | "hevc" | "h264";
+type TransportMode = "tcp" | "udp";
 
 type OrchardHost = {
   name: string;
@@ -37,6 +39,7 @@ type SavedSettings = {
   height?: number;
   fps?: number;
   codecMode?: CodecMode;
+  transportMode?: TransportMode;
   quality?: number;
   autoConnect?: boolean;
   matchRefresh?: boolean;
@@ -200,6 +203,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const [resolutionIndex, setResolutionIndex] = useState(savedResolutionIndex);
   const [fps, setFps] = useState(savedFps);
   const [codecMode, setCodecMode] = useState<CodecMode>(SAVED.codecMode ?? "auto");
+  const [transportMode, setTransportMode] = useState<TransportMode>(SAVED.transportMode ?? "tcp");
   const [hosts, setHosts] = useState<OrchardHost[]>([]);
   const [scanning, setScanning] = useState(false);
   const autoConnectTriedRef = useRef(false);
@@ -263,6 +267,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
           height: resolution.height,
           fps,
           codecMode,
+          transportMode,
           quality,
           autoConnect,
           matchRefresh,
@@ -271,7 +276,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     } catch {
       // Storage can be unavailable in hardened webviews; settings are a nicety.
     }
-  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, quality, autoConnect, matchRefresh]);
+  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, transportMode, quality, autoConnect, matchRefresh]);
 
   const scan = useCallback(async () => {
     setScanning(true);
@@ -660,6 +665,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         codec: requestedCodec,
         quality,
         matchRefresh,
+        transport: transportMode,
         onFrame: channel,
       });
       // Configure after the handshake so the level matches the real frame size
@@ -709,6 +715,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     resolution.height,
     fps,
     codecMode,
+    transportMode,
     matchRefresh,
     status,
     supported,
@@ -1104,6 +1111,18 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               <option value="auto">Auto (HEVC first)</option>
               <option value="hevc">HEVC</option>
               <option value="h264">H.264</option>
+            </select>
+
+            <span style={labelStyle}>Transport</span>
+            <select
+              style={{ ...inputStyle, width: 154 }}
+              value={transportMode}
+              onChange={(event) => setTransportMode(event.target.value as TransportMode)}
+              disabled={live || status === "connecting"}
+              title="OPV2 UDP adds FEC, NACK, pacing, and a bounded queue; the client falls back to TCP if the host does not accept it"
+            >
+              <option value="tcp">TCP (compatible)</option>
+              <option value="udp">UDP OPV2 (beta)</option>
             </select>
 
             <span

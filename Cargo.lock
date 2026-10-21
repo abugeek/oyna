@@ -2879,6 +2879,7 @@ dependencies = [
  "orchardpane-orchard-stream",
  "orchardpane-rfb-protocol",
  "orchardpane-screen-capture",
+ "orchardpane-transport",
  "serde",
  "serde_json",
  "tauri",

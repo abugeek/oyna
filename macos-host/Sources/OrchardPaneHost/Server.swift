@@ -4,6 +4,7 @@ import Darwin
 import CoreGraphics
 import CoreMedia
 import CoreVideo
+import COPV2
 
 final class StreamStats {
     private let lock = NSLock()
@@ -79,6 +80,25 @@ private func acceptClient(_ listener: Int32) -> Int32 {
             accept(listener, sockaddrPointer, &length)
         }
     }
+}
+
+private func peerIPv4(_ fd: Int32) -> String? {
+    var address = sockaddr_in()
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let result = withUnsafeMutablePointer(to: &address) { pointer in
+        pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPointer in
+            getpeername(fd, sockaddrPointer, &length)
+        }
+    }
+    guard result == 0, address.sin_family == sa_family_t(AF_INET) else {
+        return nil
+    }
+    var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+    var raw = address.sin_addr
+    guard inet_ntop(AF_INET, &raw, &buffer, socklen_t(buffer.count)) != nil else {
+        return nil
+    }
+    return String(cString: buffer)
 }
 
 private func readExact(_ fd: Int32, _ count: Int) -> Data? {
@@ -171,6 +191,7 @@ final class ClientSession {
     private var capturer: ScreenCapturer?
     private var encoder: VideoEncoder?
     private var injector: InputInjector?
+    private var udpSender: UnsafeMutableRawPointer?
 
     init(fd: Int32, options: HostOptions) {
         self.fd = fd
@@ -307,6 +328,25 @@ final class ClientSession {
         )
         self.injector = injector
 
+        var udpActive = false
+        if hello.useUdp,
+           let udpPort = hello.udpPort,
+           let udpSession = hello.udpSession,
+           udpPort != 0,
+           let peer = peerIPv4(fd) {
+            let bitrateBps = UInt32(bitrate) * 1000
+            let handle = peer.withCString { peerCString in
+                opv2_sender_new(udpSession, peerCString, udpPort, bitrateBps, 10, 2, 8)
+            }
+            if let handle {
+                self.udpSender = handle
+                udpActive = true
+                log("OPV2 UDP sender ready for \(peer):\(udpPort), session \(udpSession)")
+            } else {
+                log("OPV2 UDP sender could not start; falling back to TCP video")
+            }
+        }
+
         capturer.onFrame = { pixelBuffer, time in
             let seconds = CMTimeGetSeconds(time)
             let micros: UInt64 = seconds.isFinite && seconds >= 0
@@ -317,7 +357,7 @@ final class ClientSession {
 
         encoder.onFrame = { [weak self] frame in
             guard let self = self else { return }
-            if self.sendVideo(frame) {
+            if self.sendEncoded(frame) {
                 self.stats.record(bytes: frame.data.count, keyframe: frame.keyframe)
             }
         }
@@ -339,7 +379,8 @@ final class ClientSession {
             fps: UInt16(fps),
             displayID: display.displayID,
             pointWidth: Float(pointBounds.width),
-            pointHeight: Float(pointBounds.height)
+            pointHeight: Float(pointBounds.height),
+            transport: udpActive ? 1 : 0
         )
 
         do {
@@ -363,7 +404,7 @@ final class ClientSession {
         }
         writeLock.unlock()
 
-        log("streaming \(width)x\(height) \(codec.label) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID), \(options.rateControl.rawValue)")
+        log("streaming \(width)x\(height) \(codec.label) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID), \(options.rateControl.rawValue), \(udpActive ? "UDP/OPV2" : "TCP/OPV1")")
     }
 
     private func readLoop() {
@@ -395,6 +436,39 @@ final class ClientSession {
                 }
             case .ping:
                 sendPacket(type: .pong, flags: 0, payload: payload)
+            case .nack:
+                if let event = NackEvent.parse(payload), let sender = udpSender {
+                    event.indices.withUnsafeBufferPointer { buffer in
+                        _ = opv2_sender_nack(sender,
+                                             event.frameID,
+                                             event.fecGroupID,
+                                             buffer.baseAddress,
+                                             buffer.count)
+                    }
+                }
+            case .feedback:
+                if let event = FeedbackEvent.parse(payload), let sender = udpSender {
+                    var decision = Opv2Decision(target_bitrate_bps: 0,
+                                                fec_parity_shards: 0,
+                                                changed: 0,
+                                                reason: 0,
+                                                reserved: 0)
+                    let result = opv2_sender_feedback(sender,
+                                                      event.receivedPackets,
+                                                      event.lostPackets,
+                                                      event.nackRequests,
+                                                      event.fecRecoveredPackets,
+                                                      event.rttMs,
+                                                      event.arrivalGapP95Ms,
+                                                      event.decodeQueue,
+                                                      event.playoutQueue,
+                                                      &decision)
+                    if result == 0, decision.changed != 0 {
+                        let kbps = max(1000, Int(decision.target_bitrate_bps / 1000))
+                        encoder?.setBitrate(kbps: kbps)
+                        log("OPV2 ABR: \(kbps) kbps, parity \(decision.fec_parity_shards)")
+                    }
+                }
             default:
                 break
             }
@@ -413,9 +487,41 @@ final class ClientSession {
                 log("client requested \(requested) kbps; host ceiling is \(cap) kbps")
             }
             encoder?.setBitrate(kbps: kbps)
+            if let sender = udpSender {
+                _ = opv2_sender_set_bitrate(sender, UInt32(kbps) * 1000)
+            }
         case .setFps:
             log("client requested \(event.value) fps (applies on next connection)")
         }
+    }
+
+    @discardableResult
+    private func sendEncoded(_ frame: VideoFrame) -> Bool {
+        guard let sender = udpSender else {
+            return sendVideo(frame)
+        }
+        let pts = UInt32(truncatingIfNeeded: frame.ptsMicros)
+        let result = frame.data.withUnsafeBytes { raw -> Int32 in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else {
+                return -1
+            }
+            return opv2_sender_send_frame(sender,
+                                          base,
+                                          frame.data.count,
+                                          pts,
+                                          frame.keyframe ? 1 : 0)
+        }
+        if result == 1 {
+            // The bounded transport queue is full. Dropping the newest frame
+            // keeps latency bounded; the next keyframe resynchronizes the
+            // decoder instead of letting an ever-growing queue add delay.
+            return false
+        }
+        if result != 0 {
+            log("OPV2 UDP send failed (code \(result))")
+            return false
+        }
+        return true
     }
 
     @discardableResult
@@ -457,6 +563,11 @@ final class ClientSession {
         capturer?.onError = nil
         encoder?.onFrame = nil
         injector?.releaseAll()
+
+        if let sender = udpSender {
+            opv2_sender_free(sender)
+            udpSender = nil
+        }
 
         if let capturer {
             stopCaptureSync(capturer)

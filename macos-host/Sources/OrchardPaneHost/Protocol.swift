@@ -28,6 +28,8 @@ enum PacketType: UInt8 {
     case control = 6
     case ping = 7
     case pong = 8
+    case nack = 9
+    case feedback = 10
 }
 
 enum VideoFlags: UInt8 {
@@ -201,7 +203,7 @@ struct HelloRequest {
     let version: UInt16
     let codec: UInt8
     /// Bit 0 asks the host to switch the main display to the requested fps.
-    /// All other bits are reserved and ignored.
+    /// Bit 1 requests OPV2 UDP video and carries the two trailing fields.
     let flags: UInt8
     let desiredWidth: UInt16
     let desiredHeight: UInt16
@@ -210,9 +212,17 @@ struct HelloRequest {
     /// Optional per-session constant-quality target (0...100, encoded as a
     /// single trailing byte). Older clients omit it and get the host default.
     let qualityPercent: UInt8?
+    /// Optional client UDP port for OPV2 media, present when flag bit 1 is set.
+    let udpPort: UInt16?
+    /// Optional client session id for OPV2 media.
+    let udpSession: UInt32?
 
     var matchDisplayRefresh: Bool {
         flags & 0x01 != 0
+    }
+
+    var useUdp: Bool {
+        flags & 0x02 != 0
     }
 
     static func parse(_ payload: Data) -> HelloRequest? {
@@ -230,6 +240,15 @@ struct HelloRequest {
         // Backward compatible: v1 clients end at byte 14. A trailing zero
         // means "use the host's --quality default".
         let quality = reader.u8()
+        var udpPort: UInt16?
+        var udpSession: UInt32?
+        if flags & 0x02 != 0 {
+            guard let port = reader.u16(), let session = reader.u32() else {
+                return nil
+            }
+            udpPort = port
+            udpSession = session
+        }
         return HelloRequest(version: version,
                             codec: codec,
                             flags: flags,
@@ -237,7 +256,9 @@ struct HelloRequest {
                             desiredHeight: height,
                             fps: fps,
                             bitrateKbps: bitrate,
-                            qualityPercent: (quality ?? 0) > 0 ? quality : nil)
+                            qualityPercent: (quality ?? 0) > 0 ? quality : nil,
+                            udpPort: udpPort,
+                            udpSession: udpSession)
     }
 }
 
@@ -248,7 +269,8 @@ func encodeHelloAck(status: AckStatus,
                     fps: UInt16,
                     displayID: UInt32,
                     pointWidth: Float,
-                    pointHeight: Float) -> Data {
+                    pointHeight: Float,
+                    transport: UInt8 = 0) -> Data {
     var writer = ByteWriter()
     writer.u8(status.rawValue)
     writer.u8(codec)
@@ -258,6 +280,7 @@ func encodeHelloAck(status: AckStatus,
     writer.u32(displayID)
     writer.f32(pointWidth)
     writer.f32(pointHeight)
+    writer.u8(transport) // 0 = OPV1 TCP video, 1 = OPV2 UDP video
     return writer.data
 }
 
@@ -332,5 +355,65 @@ struct ControlEvent {
         }
         let value = reader.u32() ?? 0
         return ControlEvent(command: command, value: value)
+    }
+}
+
+struct NackEvent {
+    let frameID: UInt32
+    let fecGroupID: UInt16
+    let indices: [UInt8]
+
+    static func parse(_ payload: Data) -> NackEvent? {
+        var reader = ByteReader(payload)
+        guard let frameID = reader.u32(),
+              let group = reader.u16(),
+              let count = reader.u8(),
+              count > 0,
+              reader.remaining >= Int(count)
+        else {
+            return nil
+        }
+        var indices: [UInt8] = []
+        indices.reserveCapacity(Int(count))
+        for _ in 0..<count {
+            guard let index = reader.u8() else { return nil }
+            indices.append(index)
+        }
+        guard reader.remaining == 0 else { return nil }
+        return NackEvent(frameID: frameID, fecGroupID: group, indices: indices)
+    }
+}
+
+struct FeedbackEvent {
+    let receivedPackets: UInt32
+    let lostPackets: UInt32
+    let nackRequests: UInt32
+    let fecRecoveredPackets: UInt32
+    let rttMs: UInt32
+    let arrivalGapP95Ms: UInt32
+    let decodeQueue: UInt16
+    let playoutQueue: UInt16
+
+    static func parse(_ payload: Data) -> FeedbackEvent? {
+        var reader = ByteReader(payload)
+        guard let received = reader.u32(),
+              let lost = reader.u32(),
+              let nacks = reader.u32(),
+              let recovered = reader.u32(),
+              let rtt = reader.u32(),
+              let gap = reader.u32(),
+              let decodeQueue = reader.u16(),
+              let playoutQueue = reader.u16()
+        else {
+            return nil
+        }
+        return FeedbackEvent(receivedPackets: received,
+                             lostPackets: lost,
+                             nackRequests: nacks,
+                             fecRecoveredPackets: recovered,
+                             rttMs: rtt,
+                             arrivalGapP95Ms: gap,
+                             decodeQueue: decodeQueue,
+                             playoutQueue: playoutQueue)
     }
 }

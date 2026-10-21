@@ -1,0 +1,364 @@
+//! Runtime receive state for one OPV2 UDP video session.
+//!
+//! This module deliberately does not own the UDP socket or the Tauri channel.
+//! The platform client feeds it datagrams and asks it for NACKs and receiver
+//! reports at its own cadence. Keeping the state machine here makes the loss,
+//! arrival-gap, and feedback accounting testable without a network.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::time::{Duration, Instant};
+
+use crate::abr::ReceiverReport;
+use crate::nack::{NackPolicy, NackRequest};
+use crate::reassembler::{CompletedFrame, FrameAssembler, Ingest, ReassemblyError};
+
+/// Keep enough inter-arrival samples for a stable p95 without unbounded growth.
+const GAP_WINDOW: usize = 256;
+
+/// Runtime receive state for one OPV2 session.
+#[derive(Debug)]
+pub struct Receiver {
+    assembler: FrameAssembler,
+    last_arrival: Option<Instant>,
+    gaps_us: VecDeque<u32>,
+    received_packets: u32,
+    lost_packets: u32,
+    nack_requests: u32,
+}
+
+impl Receiver {
+    /// Creates a receiver for `session_id`.
+    #[must_use]
+    pub fn new(session_id: u32) -> Self {
+        Self {
+            assembler: FrameAssembler::new(session_id),
+            last_arrival: None,
+            gaps_us: VecDeque::with_capacity(GAP_WINDOW),
+            received_packets: 0,
+            lost_packets: 0,
+            nack_requests: 0,
+        }
+    }
+
+    /// Ingests one UDP datagram.
+    ///
+    /// Duplicate, foreign-session, and non-media datagrams are ignored by the
+    /// assembler and do not advance the arrival-gap histogram.
+    ///
+    /// # Errors
+    ///
+    /// Propagates framing and reassembly errors.
+    pub fn ingest_datagram(
+        &mut self,
+        datagram: &[u8],
+        now: Instant,
+    ) -> Result<Option<CompletedFrame>, ReassemblyError> {
+        let result = self.assembler.ingest_datagram(datagram)?;
+        match result {
+            Ingest::Frame(frame) => {
+                self.note_arrival(now);
+                self.received_packets = self.received_packets.saturating_add(1);
+                Ok(Some(frame))
+            }
+            Ingest::Incomplete => {
+                self.note_arrival(now);
+                self.received_packets = self.received_packets.saturating_add(1);
+                Ok(None)
+            }
+            Ingest::Duplicate | Ingest::Ignored => Ok(None),
+        }
+    }
+
+    /// Returns NACKs whose grace period has expired.
+    pub fn nack_candidates(&mut self, now: Instant, policy: NackPolicy) -> Vec<NackRequest> {
+        let requests = self.assembler.nack_candidates(now, policy);
+        for request in &requests {
+            self.nack_requests = self.nack_requests.saturating_add(1);
+            self.lost_packets = self
+                .lost_packets
+                .saturating_add(u32::try_from(request.indices.len()).unwrap_or(u32::MAX));
+        }
+        requests
+    }
+
+    /// Builds a receiver report for the interval since the previous report.
+    ///
+    /// `decode_queue` and `playout_queue` are left at zero because the Rust
+    /// transport does not own the WebCodecs queue. The UI can supply them in a
+    /// later feedback revision.
+    pub fn report(&mut self, _now: Instant) -> ReceiverReport {
+        let report = ReceiverReport {
+            received_packets: self.received_packets,
+            lost_packets: self.lost_packets,
+            nack_requests: self.nack_requests,
+            fec_recovered_packets: 0,
+            rtt_ms: 0,
+            arrival_gap_p95_ms: self.arrival_gap_p95_ms(),
+            decode_queue: 0,
+            playout_queue: 0,
+        };
+        self.received_packets = 0;
+        self.lost_packets = 0;
+        self.nack_requests = 0;
+        self.gaps_us.clear();
+        report
+    }
+
+    fn note_arrival(&mut self, now: Instant) {
+        if let Some(previous) = self.last_arrival {
+            let gap = now.saturating_duration_since(previous).as_micros();
+            let gap = u32::try_from(gap).unwrap_or(u32::MAX);
+            if self.gaps_us.len() == GAP_WINDOW {
+                self.gaps_us.pop_front();
+            }
+            self.gaps_us.push_back(gap);
+        }
+        self.last_arrival = Some(now);
+    }
+
+    fn arrival_gap_p95_ms(&self) -> u32 {
+        if self.gaps_us.is_empty() {
+            return 0;
+        }
+        let mut sorted: Vec<u32> = self.gaps_us.iter().copied().collect();
+        sorted.sort_unstable();
+        let index = (sorted.len() * 95 / 100).min(sorted.len() - 1);
+        let micros = sorted[index];
+        micros.saturating_add(500) / 1_000
+    }
+}
+
+/// Frames emitted by [`FrameReorderer`].
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ReorderOutput {
+    /// Frames ready for the decoder, in frame-id order.
+    pub frames: Vec<CompletedFrame>,
+    /// A gap forced the reorderer to wait for a fresh keyframe.
+    pub needs_keyframe: bool,
+}
+
+/// Restores frame-id order after UDP reordering.
+///
+/// WebCodecs expects decode order. The assembler completes a frame as soon as
+/// FEC/NACK makes it whole, so a later frame can finish first. This buffer holds
+/// completed frames until their predecessor arrives. If the gap outlives the
+/// grace period, it jumps to the next complete keyframe (or waits for one) and
+/// asks the caller to request a fresh keyframe rather than feeding the decoder
+/// an undecodable inter-frame.
+#[derive(Debug, Default)]
+pub struct FrameReorderer {
+    next_frame_id: Option<u32>,
+    pending: BTreeMap<u32, CompletedFrame>,
+    pending_since: Option<Instant>,
+    grace: Duration,
+}
+
+impl FrameReorderer {
+    /// Creates a reorderer with a 12 ms default grace.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            grace: Duration::from_millis(12),
+            ..Self::default()
+        }
+    }
+
+    /// Creates a reorderer with an explicit grace period.
+    #[must_use]
+    pub fn with_grace(grace: Duration) -> Self {
+        Self {
+            grace,
+            ..Self::default()
+        }
+    }
+
+    /// Inserts one completed frame and returns every frame now ready.
+    pub fn push(&mut self, frame: CompletedFrame, now: Instant) -> ReorderOutput {
+        let Some(next) = self.next_frame_id else {
+            self.next_frame_id = Some(frame.frame_id);
+            self.pending.insert(frame.frame_id, frame);
+            return self.drain(now);
+        };
+
+        if frame.frame_id < next {
+            return ReorderOutput::default();
+        }
+        if frame.keyframe && frame.frame_id > next {
+            // A fresh keyframe starts a new decodable GOP. Drop older pending
+            // frames that would keep the decoder stuck on a gap.
+            self.pending.retain(|frame_id, _| *frame_id >= frame.frame_id);
+            self.next_frame_id = Some(frame.frame_id);
+        }
+        self.pending.insert(frame.frame_id, frame);
+        if self.pending_since.is_none() {
+            self.pending_since = Some(now);
+        }
+        self.drain(now)
+    }
+
+    /// Releases frames whose reorder grace has expired.
+    ///
+    /// Call this on a short timer so a missing predecessor cannot stall the
+    /// stream when no further datagrams arrive.
+    pub fn flush(&mut self, now: Instant) -> ReorderOutput {
+        let expired = self
+            .pending_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= self.grace);
+        if !expired || self.pending.is_empty() {
+            return ReorderOutput::default();
+        }
+        let Some(next_keyframe) = self
+            .pending
+            .iter()
+            .find_map(|(frame_id, frame)| frame.keyframe.then_some(*frame_id))
+        else {
+            self.pending.clear();
+            self.next_frame_id = None;
+            self.pending_since = None;
+            return ReorderOutput {
+                frames: Vec::new(),
+                needs_keyframe: true,
+            };
+        };
+        self.pending.retain(|frame_id, _| *frame_id >= next_keyframe);
+        self.next_frame_id = Some(next_keyframe);
+        let mut output = self.drain(now);
+        output.needs_keyframe = true;
+        output
+    }
+
+    fn drain(&mut self, now: Instant) -> ReorderOutput {
+        let mut frames = Vec::new();
+        while let Some(next) = self.next_frame_id {
+            let Some(frame) = self.pending.remove(&next) else {
+                break;
+            };
+            frames.push(frame);
+            self.next_frame_id = Some(next.wrapping_add(1));
+        }
+        self.pending_since = if self.pending.is_empty() {
+            None
+        } else {
+            Some(now)
+        };
+        ReorderOutput {
+            frames,
+            needs_keyframe: false,
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::fec::FecConfig;
+    use crate::fragment::{Fragmenter, FrameRef};
+    use crate::packet::{PacketHeader, HEADER_SIZE};
+    use std::time::Duration;
+
+    fn packets(session: u32, frame_id: u32, data: &[u8]) -> Vec<Vec<u8>> {
+        let mut fragmenter =
+            Fragmenter::new(session, HEADER_SIZE + 8, FecConfig::new(4, 2).unwrap()).unwrap();
+        fragmenter
+            .fragment(FrameRef {
+                frame_id,
+                pts_us: 42,
+                keyframe: true,
+                data,
+            })
+            .unwrap()
+    }
+
+    fn frame(frame_id: u32, keyframe: bool) -> CompletedFrame {
+        CompletedFrame {
+            frame_id,
+            pts_us: frame_id * 1_000,
+            keyframe,
+            data: vec![frame_id as u8],
+        }
+    }
+
+    #[test]
+    fn reorders_completed_frames_and_waits_for_a_gap() {
+        let mut reorderer = FrameReorderer::new();
+        let now = Instant::now();
+        assert_eq!(reorderer.push(frame(1, true), now).frames.len(), 1);
+
+        let out = reorderer.push(frame(3, false), now);
+        assert_eq!(out.frames.len(), 0);
+
+        let out = reorderer.push(frame(2, false), now + Duration::from_millis(1));
+        assert_eq!(out.frames.iter().map(|item| item.frame_id).collect::<Vec<_>>(), vec![2, 3]);
+    }
+
+    #[test]
+    fn jumps_to_a_keyframe_when_a_gap_outlives_the_grace() {
+        let mut reorderer = FrameReorderer::with_grace(Duration::from_millis(5));
+        let now = Instant::now();
+        assert_eq!(reorderer.push(frame(1, true), now).frames.len(), 1);
+        assert_eq!(reorderer.push(frame(3, false), now).frames.len(), 0);
+        let out = reorderer.flush(now + Duration::from_millis(5));
+        assert_eq!(out.frames.len(), 0);
+        assert!(out.needs_keyframe);
+    }
+
+    #[test]
+    fn assembles_and_accounts_for_one_frame() {
+        let packets = packets(9, 7, &(0..37).collect::<Vec<u8>>());
+        let mut receiver = Receiver::new(9);
+        let start = Instant::now();
+        let mut completed = None;
+        for (index, packet) in packets.iter().enumerate() {
+            if let Some(frame) = receiver
+                .ingest_datagram(packet, start + Duration::from_millis(index as u64))
+                .unwrap()
+            {
+                completed = Some(frame);
+            }
+        }
+        let frame = completed.expect("frame should complete");
+        assert_eq!(frame.frame_id, 7);
+        assert_eq!(frame.data, (0..37).collect::<Vec<u8>>());
+
+        let report = receiver.report(start + Duration::from_millis(20));
+        assert!(report.received_packets > 0);
+        assert_eq!(report.lost_packets, 0);
+        assert_eq!(report.nack_requests, 0);
+    }
+
+    #[test]
+    fn accounts_for_nacks_and_resets_the_interval() {
+        let packets = packets(9, 7, &(0..37).collect::<Vec<u8>>());
+        let kept: Vec<Vec<u8>> = packets
+            .into_iter()
+            .filter(|packet| {
+                let (header, _) = PacketHeader::parse(packet).unwrap();
+                !(header.fec_group_id == 0
+                    && !header.is_parity()
+                    && u16::from(header.fec_index) < 3)
+            })
+            .collect();
+        let mut receiver = Receiver::new(9);
+        let start = Instant::now();
+        for (index, packet) in kept.iter().enumerate() {
+            receiver
+                .ingest_datagram(packet, start + Duration::from_millis(index as u64))
+                .unwrap();
+        }
+        let policy = NackPolicy::new(
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+            Duration::from_millis(2),
+            2,
+        )
+        .unwrap();
+        let requests = receiver.nack_candidates(start + Duration::from_millis(20), policy);
+        assert_eq!(requests.len(), 1);
+        let report = receiver.report(start + Duration::from_millis(100));
+        assert_eq!(report.nack_requests, 1);
+        assert_eq!(report.lost_packets, u32::try_from(requests[0].indices.len()).unwrap());
+        let next = receiver.report(start + Duration::from_millis(200));
+        assert_eq!(next.nack_requests, 0);
+    }
+}

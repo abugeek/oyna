@@ -71,6 +71,20 @@ impl Fragmenter {
         self.payload_size
     }
 
+    /// Changes the parity shard count for subsequent frames.
+    ///
+    /// The data-shard count and sequence/group counters are preserved. Live
+    /// adaptation uses this after a receiver report changes the FEC target.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid FEC shape.
+    pub fn set_parity_shards(&mut self, parity_shards: u8) -> Result<(), FragmentError> {
+        let config = FecConfig::new(self.config.data_shards, parity_shards)?;
+        self.config = config;
+        Ok(())
+    }
+
     /// Fragments one access unit into data and parity datagrams.
     ///
     /// # Errors

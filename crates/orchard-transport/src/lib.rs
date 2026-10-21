@@ -10,19 +10,32 @@
 //! missing tail packet.
 
 pub mod abr;
+pub mod control;
 pub mod fec;
+pub mod ffi;
 pub mod fragment;
 pub mod nack;
 pub mod pacer;
 pub mod packet;
 pub mod reassembler;
+pub mod receiver;
 pub mod retransmit;
+pub mod sender;
 
 pub use abr::{AbrConfig, AbrController, AbrDecision, AbrError, AbrReason, ReceiverReport};
+pub use control::{
+    decode_feedback, decode_nack, encode_feedback, encode_nack, ControlError, MAX_NACK_INDICES,
+};
 pub use fec::{FecConfig, FecDecoder, FecEncoder, FecError};
 pub use fragment::{FragmentError, Fragmenter, FrameRef};
 pub use nack::{NackPolicy, NackPolicyError, NackRequest};
 pub use pacer::{Pacer, PacerConfig, PacerError};
-pub use packet::{PacketError, PacketFlags, PacketHeader, PacketType, HEADER_SIZE, MAGIC};
+pub use packet::{
+    PacketError, PacketFlags, PacketHeader, PacketType, HEADER_SIZE, MAGIC, MAX_DATAGRAM_SIZE,
+};
 pub use reassembler::{CompletedFrame, FrameAssembler, Ingest, ReassemblyError};
+pub use receiver::{FrameReorderer, Receiver, ReorderOutput};
 pub use retransmit::{RetransmitCache, RetransmitError};
+pub use sender::{
+    SenderConfig, SenderError, SenderStatsSnapshot, ThreadedSender,
+};

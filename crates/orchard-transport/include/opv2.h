@@ -1,0 +1,73 @@
+#ifndef ORCHARDPANE_OPV2_H
+#define ORCHARDPANE_OPV2_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Opaque sender handle. Create with opv2_sender_new, release with
+ * opv2_sender_free. */
+typedef void *Opv2SenderHandle;
+
+typedef struct Opv2SenderStats {
+    uint64_t frames_sent;
+    uint64_t packets_sent;
+    uint64_t bytes_sent;
+    uint64_t dropped_frames;
+    uint64_t dropped_packets;
+    uint64_t retransmits;
+    uint64_t send_errors;
+} Opv2SenderStats;
+
+typedef struct Opv2Decision {
+    uint32_t target_bitrate_bps;
+    uint8_t fec_parity_shards;
+    uint8_t changed;
+    uint8_t reason; /* 0 hold, 1 decrease, 2 increase */
+    uint8_t reserved;
+} Opv2Decision;
+
+Opv2SenderHandle opv2_sender_new(uint32_t session_id,
+                                 const char *peer_ip,
+                                 uint16_t peer_port,
+                                 uint32_t bitrate_bps,
+                                 uint8_t data_shards,
+                                 uint8_t parity_shards,
+                                 uint32_t queue_frames);
+
+int32_t opv2_sender_send_frame(Opv2SenderHandle sender,
+                               const uint8_t *data,
+                               size_t len,
+                               uint32_t pts_us,
+                               uint8_t keyframe);
+
+int32_t opv2_sender_nack(Opv2SenderHandle sender,
+                         uint32_t frame_id,
+                         uint16_t fec_group_id,
+                         const uint8_t *indices,
+                         size_t count);
+
+int32_t opv2_sender_feedback(Opv2SenderHandle sender,
+                             uint32_t received_packets,
+                             uint32_t lost_packets,
+                             uint32_t nack_requests,
+                             uint32_t fec_recovered_packets,
+                             uint32_t rtt_ms,
+                             uint32_t arrival_gap_p95_ms,
+                             uint16_t decode_queue,
+                             uint16_t playout_queue,
+                             Opv2Decision *out_decision);
+
+int32_t opv2_sender_set_bitrate(Opv2SenderHandle sender, uint32_t bitrate_bps);
+int32_t opv2_sender_set_parity(Opv2SenderHandle sender, uint8_t parity_shards);
+void opv2_sender_get_stats(Opv2SenderHandle sender, Opv2SenderStats *out_stats);
+void opv2_sender_free(Opv2SenderHandle sender);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ORCHARDPANE_OPV2_H */

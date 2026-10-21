@@ -11,6 +11,7 @@ orchardpane-bonjour-discovery = { path = "../crates/bonjour-discovery" }
 orchardpane-screen-capture = { path = "../crates/screen-capture" }
 orchardpane-input-injector = { path = "../crates/input-injector" }
 orchardpane-orchard-stream = { path = "../crates/orchard-stream" }
+orchardpane-transport = { path = "../crates/orchard-transport" }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

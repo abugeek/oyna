@@ -5,17 +5,21 @@
 //!
 //! Wire format: see `macos-host/PROTOCOL.md`.
 
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use orchardpane_mac_input_bridge::MacInputBridge;
+use orchardpane_transport::{
+    encode_feedback, encode_nack, CompletedFrame, FrameReorderer, NackPolicy, Receiver,
+};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
 
 const MAGIC: &[u8; 4] = b"OPV1";
 const HEADER_SIZE: usize = 16;
@@ -26,6 +30,16 @@ const TYPE_VIDEO: u8 = 3;
 const TYPE_MOUSE: u8 = 4;
 const TYPE_KEY: u8 = 5;
 const TYPE_CONTROL: u8 = 6;
+const TYPE_NACK: u8 = 9;
+const TYPE_FEEDBACK: u8 = 10;
+
+const HELLO_FLAG_MATCH_REFRESH: u8 = 0x01;
+const HELLO_FLAG_UDP: u8 = 0x02;
+
+const UDP_RECEIVE_BUFFER: usize = 2_048;
+const NACK_TICK: Duration = Duration::from_millis(2);
+const FEEDBACK_TICK: Duration = Duration::from_millis(100);
+const UDP_REORDER_GRACE: Duration = Duration::from_millis(12);
 
 /// Video message handed to the webview:
 /// `[kind u8 = 1][flags u8][reserved u16][pts_us u64][annex-b bytes]`.
@@ -41,11 +55,13 @@ pub(crate) struct StreamInfo {
     pub point_width: f32,
     pub point_height: f32,
     pub codec: String,
+    pub transport: String,
 }
 
 struct Connection {
     tx: mpsc::Sender<Vec<u8>>,
     reader: JoinHandle<()>,
+    udp_reader: Option<JoinHandle<()>>,
 }
 
 #[derive(Default)]
@@ -65,6 +81,7 @@ fn packet(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn hello_packet(
     width: u16,
     height: u16,
@@ -73,17 +90,27 @@ fn hello_packet(
     codec: u8,
     quality_percent: u8,
     flags: u8,
+    udp_port: Option<u16>,
+    udp_session: u32,
 ) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(15);
+    let mut payload = Vec::with_capacity(if udp_port.is_some() { 21 } else { 15 });
     payload.extend_from_slice(&1u16.to_be_bytes()); // protocol version
     payload.push(codec); // 1 = H.264 Annex-B, 2 = HEVC Annex-B
-    payload.push(flags); // bit 0 asks the host to match the display refresh
+    payload.push(if udp_port.is_some() {
+        flags | HELLO_FLAG_UDP
+    } else {
+        flags
+    });
     payload.extend_from_slice(&width.to_be_bytes());
     payload.extend_from_slice(&height.to_be_bytes());
     payload.extend_from_slice(&fps.to_be_bytes());
     payload.extend_from_slice(&bitrate_kbps.to_be_bytes());
     // Optional v1 trailing byte: 0 = host default, otherwise 50...95.
     payload.push(quality_percent.min(95));
+    if let Some(port) = udp_port {
+        payload.extend_from_slice(&port.to_be_bytes());
+        payload.extend_from_slice(&udp_session.to_be_bytes());
+    }
     packet(TYPE_HELLO, 0, &payload)
 }
 
@@ -94,7 +121,12 @@ fn codec_name(id: u8) -> &'static str {
     }
 }
 
-fn parse_ack(payload: &[u8]) -> Result<StreamInfo, String> {
+struct ParsedAck {
+    info: StreamInfo,
+    udp: bool,
+}
+
+fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
     if payload.len() < 20 {
         return Err(format!("short hello ack ({} bytes)", payload.len()));
     }
@@ -113,15 +145,20 @@ fn parse_ack(payload: &[u8]) -> Result<StreamInfo, String> {
     let display_id = u32::from_be_bytes([payload[8], payload[9], payload[10], payload[11]]);
     let point_width = f32::from_be_bytes([payload[12], payload[13], payload[14], payload[15]]);
     let point_height = f32::from_be_bytes([payload[16], payload[17], payload[18], payload[19]]);
+    let udp = payload.get(20).copied() == Some(1);
 
-    Ok(StreamInfo {
-        width,
-        height,
-        fps,
-        display_id,
-        point_width,
-        point_height,
-        codec: codec_name(payload[1]).to_string(),
+    Ok(ParsedAck {
+        info: StreamInfo {
+            width,
+            height,
+            fps,
+            display_id,
+            point_width,
+            point_height,
+            codec: codec_name(payload[1]).to_string(),
+            transport: if udp { "udp" } else { "tcp" }.to_string(),
+        },
+        udp,
     })
 }
 
@@ -182,10 +219,16 @@ async fn enqueue(manager: &StreamManager, packet: Vec<u8>) {
     }
 }
 
+struct UdpSession {
+    socket: UdpSocket,
+    session_id: u32,
+}
+
 struct OpenedSession {
     info: StreamInfo,
     read_half: OwnedReadHalf,
     write_half: OwnedWriteHalf,
+    udp: Option<UdpSession>,
 }
 
 #[derive(Clone, Copy)]
@@ -197,12 +240,20 @@ struct StreamRequest {
     codec: u8,
     quality_percent: u8,
     flags: u8,
+    udp: bool,
 }
 
 enum OpenFailure {
     /// The host answered `.unsupported`, so another codec may work.
     Unsupported,
     Message(String),
+}
+
+fn new_session_id() -> u32 {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.subsec_nanos());
+    (nanos ^ std::process::id().rotate_left(16)) | 1
 }
 
 async fn open_session(
@@ -217,6 +268,22 @@ async fn open_session(
         .set_nodelay(true)
         .map_err(|e| OpenFailure::Message(format!("set TCP_NODELAY: {e}")))?;
 
+    let mut udp_socket = None;
+    let mut udp_session_id = 0;
+    let mut udp_port = None;
+    if request.udp {
+        let socket = UdpSocket::bind(("0.0.0.0", 0))
+            .await
+            .map_err(|e| OpenFailure::Message(format!("bind UDP: {e}")))?;
+        let port = socket
+            .local_addr()
+            .map_err(|e| OpenFailure::Message(format!("read UDP address: {e}")))?
+            .port();
+        udp_session_id = new_session_id();
+        udp_port = Some(port);
+        udp_socket = Some(socket);
+    }
+
     let (mut read_half, mut write_half) = stream.into_split();
     write_half
         .write_all(&hello_packet(
@@ -227,6 +294,8 @@ async fn open_session(
             request.codec,
             request.quality_percent,
             request.flags,
+            udp_port,
+            udp_session_id,
         ))
         .await
         .map_err(|e| OpenFailure::Message(format!("send hello: {e}")))?;
@@ -246,11 +315,24 @@ async fn open_session(
     if payload.first() == Some(&2) {
         return Err(OpenFailure::Unsupported);
     }
-    let info = parse_ack(&payload).map_err(OpenFailure::Message)?;
+    let parsed = parse_ack(&payload).map_err(OpenFailure::Message)?;
+    let udp = if parsed.udp {
+        udp_socket.map(|socket| UdpSession {
+            socket,
+            session_id: udp_session_id,
+        })
+    } else {
+        None
+    };
+    let mut info = parsed.info;
+    if udp.is_none() {
+        info.transport = "tcp".to_string();
+    }
     Ok(OpenedSession {
         info,
         read_half,
         write_half,
+        udp,
     })
 }
 
@@ -283,61 +365,65 @@ async fn open_with_fallback(
     }
 }
 
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn connect_orchard_stream(
-    app: AppHandle,
-    state: tauri::State<'_, StreamManager>,
-    host: String,
-    port: u16,
-    width: Option<u16>,
-    height: Option<u16>,
-    fps: Option<u16>,
-    bitrate_kbps: Option<u32>,
-    codec: Option<u8>,
-    quality: Option<u8>,
-    match_refresh: Option<bool>,
-    on_frame: Channel<InvokeResponseBody>,
-) -> Result<StreamInfo, String> {
-    let address = format!("{host}:{port}");
-    let request = StreamRequest {
-        width: width.unwrap_or(1920),
-        height: height.unwrap_or(1080),
-        fps: fps.unwrap_or(60),
-        bitrate_kbps: bitrate_kbps.unwrap_or(20_000),
-        codec: codec.unwrap_or(1),
-        quality_percent: quality.unwrap_or(72).min(95),
-        flags: u8::from(match_refresh.unwrap_or(false)),
-    };
-    let OpenedSession {
-        info,
-        mut read_half,
-        mut write_half,
-    } = open_with_fallback(&address, &request).await?;
+#[derive(Debug, Default)]
+struct PtsUnwrapper {
+    last: u32,
+    epoch: u64,
+    started: bool,
+}
 
-    tracing::info!(
-        %address,
-        width = info.width,
-        height = info.height,
-        fps = info.fps,
-        codec = %info.codec,
-        "OrchardStream host connected"
-    );
-
-    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64);
-    tokio::spawn(async move {
-        while let Some(packet) = rx.recv().await {
-            if write_half.write_all(&packet).await.is_err() {
-                break;
-            }
+impl PtsUnwrapper {
+    fn unwrap(&mut self, pts_us: u32) -> u64 {
+        if !self.started {
+            self.started = true;
+            self.last = pts_us;
+            return u64::from(pts_us);
         }
-    });
+        if pts_us < self.last && self.last - pts_us > u32::MAX / 2 {
+            self.epoch = self.epoch.saturating_add(1 << 32);
+        }
+        self.last = pts_us;
+        self.epoch + u64::from(pts_us)
+    }
+}
 
-    let reader = tokio::spawn(async move {
+fn frame_message(frame: &CompletedFrame, pts_us: u64) -> Vec<u8> {
+    let mut message = Vec::with_capacity(12 + frame.data.len());
+    message.push(VIDEO_MESSAGE_KIND);
+    message.push(u8::from(frame.keyframe));
+    message.extend_from_slice(&[0, 0]);
+    message.extend_from_slice(&pts_us.to_be_bytes());
+    message.extend_from_slice(&frame.data);
+    message
+}
+
+fn emit_frames(
+    on_frame: &Channel<InvokeResponseBody>,
+    unwrapper: &mut PtsUnwrapper,
+    frames: Vec<CompletedFrame>,
+) {
+    for frame in frames {
+        let pts = unwrapper.unwrap(frame.pts_us);
+        let _ = on_frame.send(InvokeResponseBody::Raw(frame_message(&frame, pts)));
+    }
+}
+
+fn request_keyframe(tx: &mpsc::Sender<Vec<u8>>) {
+    let _ = tx.try_send(control_packet(1, 0));
+}
+
+fn spawn_tcp_reader(
+    app: AppHandle,
+    mut read_half: OwnedReadHalf,
+    on_frame: Option<Channel<InvokeResponseBody>>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
         loop {
-            let packet = read_packet(&mut read_half).await;
-            let Ok((kind, payload)) = packet else {
+            let Ok((kind, payload)) = read_packet(&mut read_half).await else {
                 break;
+            };
+            let Some(on_frame) = on_frame.as_ref() else {
+                continue;
             };
             if kind != TYPE_VIDEO || payload.len() < 12 {
                 continue;
@@ -358,10 +444,145 @@ pub(crate) async fn connect_orchard_stream(
             let _ = on_frame.send(InvokeResponseBody::Raw(message));
         }
         let _ = app.emit("orchard-stream-closed", ());
+    })
+}
+
+fn spawn_udp_reader(
+    app: AppHandle,
+    udp: UdpSession,
+    tx: mpsc::Sender<Vec<u8>>,
+    on_frame: Channel<InvokeResponseBody>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut receiver = Receiver::new(udp.session_id);
+        let mut reorderer = FrameReorderer::with_grace(UDP_REORDER_GRACE);
+        let mut unwrapper = PtsUnwrapper::default();
+        let mut buffer = vec![0u8; UDP_RECEIVE_BUFFER];
+        let policy = NackPolicy::default();
+        let mut tick = tokio::time::interval(NACK_TICK);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let mut feedback_tick = tokio::time::interval(FEEDBACK_TICK);
+        feedback_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+
+        loop {
+            tokio::select! {
+                result = udp.socket.recv_from(&mut buffer) => {
+                    let Ok((length, _source)) = result else {
+                        break;
+                    };
+                    let now = Instant::now();
+                    if let Ok(Some(frame)) = receiver.ingest_datagram(&buffer[..length], now) {
+                        let output = reorderer.push(frame, now);
+                        emit_frames(&on_frame, &mut unwrapper, output.frames);
+                        if output.needs_keyframe {
+                            request_keyframe(&tx);
+                        }
+                    }
+                }
+                _ = tick.tick() => {
+                    let now = Instant::now();
+                    for request in receiver.nack_candidates(now, policy) {
+                        if let Ok(payload) = encode_nack(&request) {
+                            let _ = tx.try_send(packet(TYPE_NACK, 0, &payload));
+                        }
+                    }
+                    let output = reorderer.flush(now);
+                    emit_frames(&on_frame, &mut unwrapper, output.frames);
+                    if output.needs_keyframe {
+                        request_keyframe(&tx);
+                    }
+                }
+                _ = feedback_tick.tick() => {
+                    let report = receiver.report(Instant::now());
+                    let payload = encode_feedback(&report);
+                    let _ = tx.try_send(packet(TYPE_FEEDBACK, 0, &payload));
+                }
+            }
+        }
+        let _ = app.emit("orchard-stream-closed", ());
+    })
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn connect_orchard_stream(
+    app: AppHandle,
+    state: tauri::State<'_, StreamManager>,
+    host: String,
+    port: u16,
+    width: Option<u16>,
+    height: Option<u16>,
+    fps: Option<u16>,
+    bitrate_kbps: Option<u32>,
+    codec: Option<u8>,
+    quality: Option<u8>,
+    match_refresh: Option<bool>,
+    transport: Option<String>,
+    on_frame: Channel<InvokeResponseBody>,
+) -> Result<StreamInfo, String> {
+    let address = format!("{host}:{port}");
+    let request = StreamRequest {
+        width: width.unwrap_or(1920),
+        height: height.unwrap_or(1080),
+        fps: fps.unwrap_or(60),
+        bitrate_kbps: bitrate_kbps.unwrap_or(20_000),
+        codec: codec.unwrap_or(1),
+        quality_percent: quality.unwrap_or(72).min(95),
+        flags: if match_refresh.unwrap_or(false) {
+            HELLO_FLAG_MATCH_REFRESH
+        } else {
+            0
+        },
+        udp: matches!(transport.as_deref(), Some("udp" | "auto")),
+    };
+    let OpenedSession {
+        info,
+        read_half,
+        mut write_half,
+        udp,
+    } = open_with_fallback(&address, &request).await?;
+
+    tracing::info!(
+        %address,
+        width = info.width,
+        height = info.height,
+        fps = info.fps,
+        codec = %info.codec,
+        transport = %info.transport,
+        "OrchardStream host connected"
+    );
+
+    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64);
+    tokio::spawn(async move {
+        while let Some(packet) = rx.recv().await {
+            if write_half.write_all(&packet).await.is_err() {
+                break;
+            }
+        }
     });
 
-    if let Some(previous) = state.inner.lock().await.replace(Connection { tx, reader }) {
+    let (reader, udp_reader) = if let Some(udp) = udp {
+        let tcp_reader = spawn_tcp_reader(app.clone(), read_half, None);
+        let udp_reader = spawn_udp_reader(app, udp, tx.clone(), on_frame);
+        (tcp_reader, Some(udp_reader))
+    } else {
+        (spawn_tcp_reader(app, read_half, Some(on_frame)), None)
+    };
+
+    if let Some(previous) = state
+        .inner
+        .lock()
+        .await
+        .replace(Connection {
+            tx,
+            reader,
+            udp_reader,
+        })
+    {
         previous.reader.abort();
+        if let Some(udp_reader) = previous.udp_reader {
+            udp_reader.abort();
+        }
     }
 
     Ok(info)
@@ -373,6 +594,9 @@ pub(crate) async fn disconnect_orchard_stream(
 ) -> Result<(), String> {
     if let Some(connection) = state.inner.lock().await.take() {
         connection.reader.abort();
+        if let Some(udp_reader) = connection.udp_reader {
+            udp_reader.abort();
+        }
     }
     Ok(())
 }
@@ -440,7 +664,7 @@ mod tests {
 
     #[test]
     fn hello_matches_the_wire_format() {
-        let packet = hello_packet(1920, 1080, 60, 20_000, 2, 72, 1);
+        let packet = hello_packet(1920, 1080, 60, 20_000, 2, 72, 1, None, 0);
         assert_eq!(&packet[0..4], MAGIC);
         assert_eq!(packet[4], TYPE_HELLO);
         assert_eq!(
@@ -462,6 +686,18 @@ mod tests {
     }
 
     #[test]
+    fn hello_advertises_the_udp_endpoint() {
+        let packet = hello_packet(1920, 1080, 60, 20_000, 2, 72, 1, Some(42000), 0x1234_5678);
+        assert_eq!(packet.len(), 37);
+        assert_eq!(packet[19], HELLO_FLAG_MATCH_REFRESH | HELLO_FLAG_UDP);
+        assert_eq!(u16::from_be_bytes([packet[31], packet[32]]), 42000);
+        assert_eq!(
+            u32::from_be_bytes([packet[33], packet[34], packet[35], packet[36]]),
+            0x1234_5678
+        );
+    }
+
+    #[test]
     fn ack_parses_the_host_reply() {
         let mut payload = Vec::new();
         payload.push(0); // ok
@@ -472,8 +708,11 @@ mod tests {
         payload.extend_from_slice(&7u32.to_be_bytes());
         payload.extend_from_slice(&1920.0f32.to_be_bytes());
         payload.extend_from_slice(&1080.0f32.to_be_bytes());
+        payload.push(1); // UDP accepted
 
-        let info = parse_ack(&payload).expect("ack should parse");
+        let parsed = parse_ack(&payload).expect("ack should parse");
+        assert!(parsed.udp);
+        let info = parsed.info;
         assert_eq!(info.width, 1920);
         assert_eq!(info.height, 1080);
         assert_eq!(info.fps, 60);
@@ -481,6 +720,7 @@ mod tests {
         assert_eq!(info.point_width, 1920.0);
         assert_eq!(info.point_height, 1080.0);
         assert_eq!(info.codec, "hevc");
+        assert_eq!(info.transport, "udp");
     }
 
     #[test]
