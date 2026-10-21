@@ -378,17 +378,24 @@ impl StreamEngine {
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss
     )]
+    /// Records one decoded frame.
+    ///
+    /// `lossless_tiles` must be the number of bit-exact refinement tiles the
+    /// engine emitted in this frame. For non-OrchardStream peers (standard
+    /// RFB / Apple Screen Sharing) there is no tile pipeline, so callers pass
+    /// `0`; passing the rectangle count here would mislabel ordinary
+    /// rectangles as "4:4:4 refinement tiles" in the HUD.
     pub fn record_incoming_frame(
         &mut self,
         bytes_received: usize,
         decode_time_ms: f64,
-        tile_count: usize,
+        lossless_tiles: usize,
     ) {
         let now = Instant::now();
         self.bytes_since_last_update += bytes_received;
         self.frames_since_last_update += 1;
         self.decoded_frames_since_last_update += 1;
-        self.metrics.total_lossless_tiles += tile_count as u64;
+        self.metrics.total_lossless_tiles += lossless_tiles as u64;
         self.metrics.total_video_frames += 1;
         self.metrics.decode_time_ms = decode_time_ms;
 

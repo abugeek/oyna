@@ -297,7 +297,6 @@ impl MacSessionHandle {
             let mut current_quality_mode = String::from("BalancedAdaptive");
             let mut pending_lossless_settle = false;
             let mut awaiting_lossless_settle_frame = false;
-            let mut settle_dirty_bounds: Option<(u16, u16, u16, u16)> = None;
             let mut settle_target_bottom: u16 = 0;
             loop {
                 tokio::select! {
@@ -307,15 +306,18 @@ impl MacSessionHandle {
                                 current_quality_mode.clone_from(&mode);
                                 pending_lossless_settle = false;
                                 awaiting_lossless_settle_frame = false;
-                                settle_dirty_bounds = None;
                                 if is_apple_server {
                                     // Apple hosts re-negotiate their codec
-                                    // tier with a fresh SetEncodings call:
-                                    // UltraText asks for bit-exact 32-bit zlib,
-                                    // BalancedAdaptive uses 0x3ea for motion +
-                                    // automatic 0x06 lossless settle refinement,
-                                    // HighFramerate keeps 0x3ea continuously.
-                                    let lossless = mode == "UltraText";
+                                    // tier with a fresh SetEncodings call.
+                                    //
+                                    // Clarity is the product priority, so every
+                                    // tier except `HighFramerate` streams
+                                    // bit-exact 32-bit zlib. Only `HighFramerate`
+                                    // keeps Apple's 0x3ea tier: it is ~6x cheaper
+                                    // on the wire but quantizes colour to 5 bits
+                                    // per channel, which is what made motion look
+                                    // washed out and ghosted.
+                                    let lossless = mode != "HighFramerate";
                                     let encodings = orchardpane_rfb_protocol::apple_encodings(lossless);
                                     if let Err(e) = writer.set_encodings(&encodings).await {
                                         tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to renegotiate Apple encodings");
@@ -523,17 +525,6 @@ impl MacSessionHandle {
                             if barrier.frame_encoding == Some(0x3ea) {
                                 last_motion_at = tokio::time::Instant::now();
                                 pending_lossless_settle = true;
-                                if let Some((bx0, by0, bx1, by1)) = barrier.dirty_bounds {
-                                    settle_dirty_bounds = Some(match settle_dirty_bounds {
-                                        Some((x0, y0, x1, y1)) => (
-                                            x0.min(bx0),
-                                            y0.min(by0),
-                                            x1.max(bx1),
-                                            y1.max(by1),
-                                        ),
-                                        None => (bx0, by0, bx1, by1),
-                                    });
-                                }
                             } else if barrier.frame_encoding == Some(6)
                                 && awaiting_lossless_settle_frame
                                 && barrier
@@ -542,6 +533,10 @@ impl MacSessionHandle {
                             {
                                 awaiting_lossless_settle_frame = false;
                                 lossless_settle_completed = true;
+                                tracing::debug!(
+                                    mac_id = %write_mac_id,
+                                    "Apple lossless settle complete; restoring 0x3ea motion tier"
+                                );
                                 // Stationary dirty region is now refined to bit-exact 32-bit 4:4:4 RGBA;
                                 // restore 0x3ea as the primary encoding for the next motion burst.
                                 let fast_encodings = orchardpane_rfb_protocol::apple_encodings(false);
@@ -575,7 +570,12 @@ impl MacSessionHandle {
                                     }
                                     outstanding_requests = 1;
                                 }
-                            } else if slot_freed {
+                            } else if slot_freed || outstanding_requests == 0 {
+                                // Top the window back up. `outstanding_requests
+                                // == 0` is included so a barrier that carries no
+                                // reply accounting can never leave the stream
+                                // with zero in-flight requests (a stall the 3 s
+                                // watchdog would otherwise have to recover).
                                 let mut issued = false;
                                 while outstanding_requests < max_in_flight {
                                     last_request_us_writer.store(now_epoch_us(), std::sync::atomic::Ordering::Relaxed);
@@ -606,28 +606,39 @@ impl MacSessionHandle {
                             && pending_lossless_settle
                             && !awaiting_lossless_settle_frame
                             && last_motion_at.elapsed() >= lossless_settle_delay
+                            // Drain every in-flight reply before switching the
+                            // encoding list. If a queued `0x3ea` (lossy) frame
+                            // arrives after we ask for lossless, it paints
+                            // stale RGB565 pixels over the freshly refined
+                            // region, which is exactly the ghost/smear seen
+                            // while moving the cursor.
+                            && outstanding_requests == 0
                         {
                             pending_lossless_settle = false;
-                            let (x0, y0, x1, y1) = settle_dirty_bounds
-                                .take()
-                                .unwrap_or((0, 0, writer.width, writer.height));
-                            let rx = x0.min(writer.width.saturating_sub(1));
-                            let ry = y0.min(writer.height.saturating_sub(1));
-                            let rw = x1.min(writer.width).saturating_sub(rx).max(1);
-                            let rh = y1.min(writer.height).saturating_sub(ry).max(1);
-                            settle_target_bottom = ry.saturating_add(rh);
+                            // Refine the whole framebuffer, not just the union of
+                            // the last motion frame's dirty bounds. A swept
+                            // cursor path leaves lossy pixels outside that
+                            // union; only a full lossless repaint guarantees no
+                            // stale RGB565 survives on screen.
+                            settle_target_bottom = writer.height;
                             awaiting_lossless_settle_frame = true;
+                            tracing::debug!(
+                                mac_id = %write_mac_id,
+                                idle_ms = lossless_settle_delay.as_millis(),
+                                "Apple lossless settle: requesting full-screen lossless repaint"
+                            );
                             let lossless_encodings = orchardpane_rfb_protocol::apple_encodings(true);
                             if writer.set_encodings(&lossless_encodings).await.is_ok() {
                                 last_request_us_writer.store(now_epoch_us(), std::sync::atomic::Ordering::Relaxed);
-                                if writer
-                                    .request_framebuffer_update_rect(false, rx, ry, rw, rh)
-                                    .await
-                                    .is_ok()
-                                {
+                                if let Err(e) = writer.request_framebuffer_update(false).await {
+                                    tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to request full lossless settle repaint");
+                                    awaiting_lossless_settle_frame = false;
+                                } else {
                                     outstanding_requests = 1;
                                     last_progress = tokio::time::Instant::now();
                                 }
+                            } else {
+                                awaiting_lossless_settle_frame = false;
                             }
                         }
                     }
@@ -834,7 +845,6 @@ impl MacSessionHandle {
                             Some((x0, y0, x1, y1))
                         };
                         if !rects.is_empty() {
-                            let rect_count = rects.len();
                             let packed_len: usize =
                                 8 + rects.iter().map(|r| 8 + r.rgba.len()).sum::<usize>();
                             let encoding = raw_encoding
@@ -852,7 +862,12 @@ impl MacSessionHandle {
                             let turnaround_ms = (now_us.saturating_sub(sent_us)) as f64 / 1000.0;
                             {
                                 let mut engine = engine_reader.lock().await;
-                                engine.record_incoming_frame(packed_len, decode_ms, rect_count);
+                                // Standard RFB / Apple peers have no OrchardStream
+                                // tile pipeline, so there are no lossless
+                                // refinement tiles to report. Passing `rect_count`
+                                // here previously mislabelled ordinary rectangles
+                                // as 4:4:4 refinement work in the HUD.
+                                engine.record_incoming_frame(packed_len, decode_ms, 0);
                                 engine.note_encoding(encoding);
                                 // Report the full request->frame turnaround as the
                                 // round-trip latency. Earlier versions discarded

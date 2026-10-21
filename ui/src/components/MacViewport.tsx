@@ -175,6 +175,19 @@ export const MacViewport: FC<Props> = ({
     return () => clearInterval(intervalId);
   }, [connected, macId]);
 
+  // Push the selected quality preset to the backend whenever it changes or a
+  // session comes up. The writer task otherwise starts on Apple's lossy 0x3ea
+  // tier, so without this the negotiated codec would not match the preset the
+  // user actually picked (and would stay lossy after a reconnect).
+  useEffect(() => {
+    if (!connected) return;
+    invoke("set_streaming_quality_mode", { macId, mode: qualityMode }).catch(
+      (err: unknown) => {
+        console.warn("Failed to apply streaming quality mode:", err);
+      },
+    );
+  }, [connected, macId, qualityMode]);
+
   // Clean up AudioContext on unmount
   useEffect(() => {
     return () => {
@@ -305,13 +318,10 @@ export const MacViewport: FC<Props> = ({
     };
   }, [connected, macId]);
 
-  const handleQualityModeChange = async (mode: StreamingQualityMode) => {
+  // Preset changes are applied by the effect above, which keeps a single code
+  // path for "user picked a preset" and "session just connected".
+  const handleQualityModeChange = (mode: StreamingQualityMode) => {
     setQualityMode(mode);
-    try {
-      await invoke("set_streaming_quality_mode", { macId, mode });
-    } catch (err: unknown) {
-      console.warn("Failed to update streaming quality mode:", err);
-    }
   };
 
   const cancelEdgeDwell = useCallback(() => {
@@ -629,7 +639,12 @@ export const MacViewport: FC<Props> = ({
     let rafId: number | null = null;
     let active = true;
     let lastPresent = 0;
-    const minIntervalMs = 1000 / PRESENT_HZ;
+    // Tolerance so a 60 Hz rAF loop is not accidentally quantized down to
+    // ~54 fps: the browser's timestamps jitter a little below the nominal
+    // 16.67 ms interval, and a strict comparison then skips every ninth frame.
+    // Subtracting 1 ms still prevents double-presenting on 120 Hz displays
+    // (8.3 ms intervals stay below the threshold), so the cap remains exact.
+    const minIntervalMs = 1000 / PRESENT_HZ - 1;
 
     const tick = (timestamp: number) => {
       if (!active) return;
