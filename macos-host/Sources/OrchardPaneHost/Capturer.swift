@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 import ScreenCaptureKit
 import CoreMedia
 import CoreVideo

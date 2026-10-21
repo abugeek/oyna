@@ -134,10 +134,10 @@ struct ByteReader {
     mutating func u32() -> UInt32? {
         guard offset + 4 <= bytes.count else { return nil }
         defer { offset += 4 }
-        return (UInt32(bytes[offset]) << 24)
-            | (UInt32(bytes[offset + 1]) << 16)
-            | (UInt32(bytes[offset + 2]) << 8)
-            | UInt32(bytes[offset + 3])
+        return (UInt32(bytes[offset]) << 24) |
+            (UInt32(bytes[offset + 1]) << 16) |
+            (UInt32(bytes[offset + 2]) << 8) |
+            UInt32(bytes[offset + 3])
     }
 
     mutating func u64() -> UInt64? {
@@ -173,14 +173,14 @@ struct PacketHeader {
         let bytes = [UInt8](data)
         guard Array(bytes[0..<4]) == protocolMagic else { return nil }
         guard let type = PacketType(rawValue: bytes[4]) else { return nil }
-        let seq = (UInt32(bytes[8]) << 24)
-            | (UInt32(bytes[9]) << 16)
-            | (UInt32(bytes[10]) << 8)
-            | UInt32(bytes[11])
-        let length = (UInt32(bytes[12]) << 24)
-            | (UInt32(bytes[13]) << 16)
-            | (UInt32(bytes[14]) << 8)
-            | UInt32(bytes[15])
+        let seq = (UInt32(bytes[8]) << 24) |
+            (UInt32(bytes[9]) << 16) |
+            (UInt32(bytes[10]) << 8) |
+            UInt32(bytes[11])
+        let length = (UInt32(bytes[12]) << 24) |
+            (UInt32(bytes[13]) << 16) |
+            (UInt32(bytes[14]) << 8) |
+            UInt32(bytes[15])
         return PacketHeader(type: type, flags: bytes[5], seq: seq, length: length)
     }
 }

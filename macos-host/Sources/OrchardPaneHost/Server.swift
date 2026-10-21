@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 import Darwin
 import CoreGraphics
 import CoreMedia
@@ -26,7 +27,7 @@ final class StreamStats {
             let byteDelta = bytes - bytesAtReport
             let fps = Double(frameDelta) / elapsed
             let mbps = Double(byteDelta * 8) / elapsed / 1_000_000
-            log(String(format: "stream: %.1f fps, %.1f Mbps, %d frames, %d keyframes",
+            log(String(format: "stream: %.1f fps, %.1f Mbps, %ld frames, %ld keyframes",
                        fps, mbps, frames, keyframes))
             lastReport = now
             framesAtReport = frames
@@ -166,6 +167,7 @@ final class ClientSession {
 
     private var seq: UInt32 = 0
     private var closed = false
+    private var ready = false
     private var capturer: ScreenCapturer?
     private var encoder: H264Encoder?
     private var injector: InputInjector?
@@ -260,9 +262,10 @@ final class ClientSession {
         }
 
         encoder.onFrame = { [weak self] frame in
-            guard let self = self, !self.closed else { return }
-            self.sendVideo(frame)
-            self.stats.record(bytes: frame.data.count, keyframe: frame.keyframe)
+            guard let self = self else { return }
+            if self.sendVideo(frame) {
+                self.stats.record(bytes: frame.data.count, keyframe: frame.keyframe)
+            }
         }
 
         capturer.onError = { [weak self] message in
@@ -284,9 +287,31 @@ final class ClientSession {
             pointWidth: Float(pointBounds.width),
             pointHeight: Float(pointBounds.height)
         )
-        sendPacket(type: .helloAck, flags: 0, payload: ack)
 
-        try startCaptureSync(capturer, width: width, height: height, fps: fps, showCursor: options.showCursor)
+        do {
+            try startCaptureSync(capturer, width: width, height: height, fps: fps, showCursor: options.showCursor)
+        } catch {
+            // The handshake has not been answered yet, so tell the client why
+            // instead of leaving it waiting for video that will never arrive.
+            let failure = encodeHelloAck(status: .badRequest, codec: 1, width: 0, height: 0,
+                                         fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
+            sendPacket(type: .helloAck, flags: 0, payload: failure)
+            throw error
+        }
+
+        // Write the ack and open the video gate under the same lock, otherwise
+        // the first encoded frame could overtake the handshake on the wire.
+        writeLock.lock()
+        if !closed {
+            seq &+= 1
+            if writeAll(fd, encodePacket(type: .helloAck, flags: 0, seq: seq, payload: ack)) {
+                ready = true
+            } else {
+                closed = true
+            }
+        }
+        writeLock.unlock()
+
         log("streaming \(width)x\(height) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID)")
     }
 
@@ -336,15 +361,18 @@ final class ClientSession {
         }
     }
 
-    private func sendVideo(_ frame: VideoFrame) {
+    @discardableResult
+    private func sendVideo(_ frame: VideoFrame) -> Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
-        guard !closed else { return }
+        guard ready, !closed else { return false }
         seq &+= 1
         let packet = frame.encode(type: .video, seq: seq)
         if !writeAll(fd, packet) {
             closed = true
+            return false
         }
+        return true
     }
 
     private func sendPacket(type: PacketType, flags: UInt8, payload: Data) {
@@ -371,6 +399,7 @@ final class ClientSession {
         capturer?.onFrame = nil
         capturer?.onError = nil
         encoder?.onFrame = nil
+        injector?.releaseAll()
 
         if let capturer {
             stopCaptureSync(capturer)

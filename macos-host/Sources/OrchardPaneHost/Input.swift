@@ -14,6 +14,8 @@ final class InputInjector {
 
     private var pressedButtons: UInt8 = 0
     private var modifiers: Set<CGKeyCode> = []
+    private var pressedKeys: Set<CGKeyCode> = []
+    private var lastPoint: CGPoint = .zero
 
     init(pointSize: CGSize, frameSize: CGSize) {
         self.pointSize = pointSize
@@ -34,6 +36,7 @@ final class InputInjector {
             x: pointSize.width * CGFloat(event.x) / max(1, frameSize.width),
             y: pointSize.height * CGFloat(event.y) / max(1, frameSize.height)
         )
+        lastPoint = point
 
         switch event.action {
         case .move:
@@ -83,16 +86,51 @@ final class InputInjector {
             } else {
                 modifiers.remove(code)
             }
+        } else if event.down {
+            pressedKeys.insert(code)
+        } else {
+            pressedKeys.remove(code)
         }
 
         var flags = currentFlags()
         if mapping.shift {
             flags.insert(.maskShift)
         }
+        postKeyEvent(code: code, down: event.down, flags: flags)
+    }
 
+    /// Best-effort release of every key and button this session is holding.
+    /// Called when the stream ends so a closed viewer can never leave Command,
+    /// Shift, or a mouse button stuck down on the host.
+    func releaseAll() {
+        if pressedButtons != 0 {
+            for bit in [MouseButton.left.rawValue, MouseButton.right.rawValue, MouseButton.middle.rawValue]
+            where pressedButtons & bit != 0 {
+                postMouseEvent(type: Self.upType(bit), point: lastPoint, button: Self.cgButton(bit))
+            }
+            pressedButtons = 0
+        }
+
+        for code in pressedKeys {
+            postKeyEvent(code: code, down: false, flags: currentFlags())
+        }
+        pressedKeys.removeAll()
+
+        for code in modifiers {
+            var flags = currentFlags()
+            if code == 56 || code == 60 { flags.remove(.maskShift) }
+            if code == 59 || code == 62 { flags.remove(.maskControl) }
+            if code == 58 || code == 61 { flags.remove(.maskAlternate) }
+            if code == 55 || code == 54 { flags.remove(.maskCommand) }
+            postKeyEvent(code: code, down: false, flags: flags)
+        }
+        modifiers.removeAll()
+    }
+
+    private func postKeyEvent(code: CGKeyCode, down: Bool, flags: CGEventFlags) {
         guard let cgEvent = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
                                     virtualKey: code,
-                                    keyDown: event.down)
+                                    keyDown: down)
         else {
             return
         }

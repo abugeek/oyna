@@ -1,0 +1,26 @@
+name: macOS host
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "macos-host/**"
+      - ".github/workflows/macos-host.yml"
+
+jobs:
+  build:
+    runs-on: macos-14
+    defaults:
+      run:
+        working-directory: macos-host
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: swift --version
+
+      - name: Build (release)
+        run: swift build -c release
+
+      - name: Smoke test the CLI
+        run: .build/release/orchardpane-host --help

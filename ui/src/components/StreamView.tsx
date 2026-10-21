@@ -30,6 +30,8 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const latestFrameRef = useRef<VideoFrame | null>(null);
   const buttonsRef = useRef(0);
   const sizeRef = useRef({ width: 1920, height: 1080 });
+  const pressedKeysRef = useRef(new Map<string, string | null>());
+  const releaseInputRef = useRef<() => void>(() => {});
 
   const [host, setHost] = useState("192.168.1.3");
   const [port, setPort] = useState("5901");
@@ -76,6 +78,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   }, []);
 
   const disconnect = useCallback(async () => {
+    releaseInputRef.current();
     await invoke("disconnect_orchard_stream").catch(() => {});
     decoderRef.current?.close();
     decoderRef.current = null;
@@ -104,6 +107,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     return () => {
+      releaseInputRef.current();
       void invoke("disconnect_orchard_stream").catch(() => {});
       decoderRef.current?.close();
       decoderRef.current = null;
@@ -193,6 +197,9 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       setInfo(result);
       setStatus("live");
       setMessage("");
+      // Make sure playback starts from a keyframe even if the encoder's first
+      // output was produced before the decoder was configured.
+      void invoke("request_orchard_keyframe").catch(() => {});
       window.setTimeout(() => canvasRef.current?.focus(), 0);
     } catch (error) {
       decoder.close();
@@ -273,9 +280,11 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         return;
       }
       event.preventDefault();
+      const keyChar = event.key.length === 1 ? event.key : null;
+      pressedKeysRef.current.set(event.code, keyChar);
       void invoke("send_orchard_key", {
         domCode: event.code,
-        keyChar: event.key.length === 1 ? event.key : null,
+        keyChar,
         down: true,
       }).catch(() => {});
     };
@@ -285,12 +294,36 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         return;
       }
       event.preventDefault();
+      const keyChar = event.key.length === 1 ? event.key : null;
+      pressedKeysRef.current.delete(event.code);
       void invoke("send_orchard_key", {
         domCode: event.code,
-        keyChar: event.key.length === 1 ? event.key : null,
+        keyChar,
         down: false,
       }).catch(() => {});
     };
+
+    // A window or canvas blur can swallow the matching keyup/pointerup, so
+    // actively release what this viewer is holding before the host keeps it
+    // pressed. The host does the same when the socket closes.
+    const releaseAll = () => {
+      for (const [domCode, keyChar] of pressedKeysRef.current) {
+        void invoke("send_orchard_key", { domCode, keyChar, down: false }).catch(() => {});
+      }
+      pressedKeysRef.current.clear();
+      if (buttonsRef.current !== 0) {
+        buttonsRef.current = 0;
+        void invoke("send_orchard_pointer", {
+          x: 0,
+          y: 0,
+          buttons: 0,
+          action: 2,
+          scrollX: 0,
+          scrollY: 0,
+        }).catch(() => {});
+      }
+    };
+    releaseInputRef.current = releaseAll;
 
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerdown", onDown);
@@ -299,8 +332,11 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     canvas.addEventListener("contextmenu", onContextMenu);
     canvas.addEventListener("keydown", onKeyDown);
     canvas.addEventListener("keyup", onKeyUp);
+    canvas.addEventListener("blur", releaseAll);
+    window.addEventListener("blur", releaseAll);
 
     return () => {
+      releaseAll();
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointerup", onUp);
@@ -308,6 +344,8 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       canvas.removeEventListener("contextmenu", onContextMenu);
       canvas.removeEventListener("keydown", onKeyDown);
       canvas.removeEventListener("keyup", onKeyUp);
+      canvas.removeEventListener("blur", releaseAll);
+      window.removeEventListener("blur", releaseAll);
       buttonsRef.current = 0;
     };
   }, [status]);

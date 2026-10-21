@@ -1,4 +1,6 @@
 import Foundation
+import Dispatch
+import Darwin
 import CoreMedia
 import CoreGraphics
 import ScreenCaptureKit
@@ -212,7 +214,7 @@ func runSelfTest(_ options: HostOptions) throws {
     let capturer = ScreenCapturer()
     capturer.configure(display: display)
 
-    FileManager.default.createFile(atPath: options.outPath, contents: nil)
+    _ = FileManager.default.createFile(atPath: options.outPath, contents: nil)
     guard let handle = FileHandle(forWritingAtPath: options.outPath) else {
         throw HostError.capture("cannot write \(options.outPath)")
     }
@@ -242,7 +244,7 @@ func runSelfTest(_ options: HostOptions) throws {
     let snapshot = stats.snapshot()
     let fps = Double(snapshot.frames) / options.seconds
     let kbps = Double(snapshot.bytes * 8) / options.seconds / 1000
-    print(String(format: "selftest: captured=%d encoded=%d keyframes=%d bytes=%d fps=%.1f kbps=%.0f",
+    print(String(format: "selftest: captured=%ld encoded=%ld keyframes=%ld bytes=%ld fps=%.1f kbps=%.0f",
                  snapshot.captured, snapshot.frames, snapshot.keyframes, snapshot.bytes, fps, kbps))
     print("selftest: wrote \(options.outPath) — open it with VLC or QuickTime")
 }

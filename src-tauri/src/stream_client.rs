@@ -178,8 +178,9 @@ pub(crate) async fn connect_orchard_stream(
     on_frame: Channel<InvokeResponseBody>,
 ) -> Result<StreamInfo, String> {
     let address = format!("{host}:{port}");
-    let stream = TcpStream::connect(&address)
+    let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&address))
         .await
+        .map_err(|_| format!("connect to {address}: timed out"))?
         .map_err(|e| format!("connect to {address}: {e}"))?;
     stream
         .set_nodelay(true)
@@ -196,7 +197,12 @@ pub(crate) async fn connect_orchard_stream(
         .await
         .map_err(|e| format!("send hello: {e}"))?;
 
-    let (kind, payload) = read_packet(&mut read_half).await?;
+    // The host may still be starting ScreenCaptureKit (or waiting for the user
+    // to answer the Screen Recording prompt), so give the handshake room.
+    let (kind, payload) =
+        tokio::time::timeout(Duration::from_secs(30), read_packet(&mut read_half))
+            .await
+            .map_err(|_| format!("{address} did not answer the handshake"))??;
     if kind != TYPE_ACK {
         return Err(format!("expected hello ack, got packet type {kind}"));
     }
