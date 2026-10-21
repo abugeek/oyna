@@ -23,6 +23,7 @@ type Status = "idle" | "connecting" | "live" | "error";
 
 type CodecMode = "auto" | "hevc" | "h264";
 type TransportMode = "tcp" | "udp";
+type LatencyMode = "smooth" | "low";
 
 type OrchardHost = {
   name: string;
@@ -40,6 +41,7 @@ type SavedSettings = {
   fps?: number;
   codecMode?: CodecMode;
   transportMode?: TransportMode;
+  latencyMode?: LatencyMode;
   quality?: number;
   autoConnect?: boolean;
   matchRefresh?: boolean;
@@ -58,10 +60,10 @@ const SETTINGS_KEY = "orchardstream.settings.v1";
 // keeps the cadence locked to the source even when the Mac captures at 119.8
 // or 120.3 fps, instead of assuming exactly 120.0 and slowly accumulating
 // latency.
-const PLAYOUT_BUFFER_MS = 25;
-const MAX_PENDING_FRAMES = 16;
-const TARGET_PENDING_FRAMES = 4;
-const PRESENT_LEAD_MS = 1.5;
+const PLAYOUT_PROFILES = {
+  smooth: { bufferMs: 25, maxPending: 16, targetPending: 4, presentLeadMs: 1.5 },
+  low: { bufferMs: 8, maxPending: 8, targetPending: 2, presentLeadMs: 1.0 },
+} as const;
 
 const RESOLUTIONS = [
   { label: "1080p", width: 1920, height: 1080 },
@@ -204,6 +206,8 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const [fps, setFps] = useState(savedFps);
   const [codecMode, setCodecMode] = useState<CodecMode>(SAVED.codecMode ?? "auto");
   const [transportMode, setTransportMode] = useState<TransportMode>(SAVED.transportMode ?? "tcp");
+  const [latencyMode, setLatencyMode] = useState<LatencyMode>(SAVED.latencyMode ?? "smooth");
+  const playoutProfileRef = useRef(PLAYOUT_PROFILES[latencyMode]);
   const [hosts, setHosts] = useState<OrchardHost[]>([]);
   const [scanning, setScanning] = useState(false);
   const autoConnectTriedRef = useRef(false);
@@ -253,6 +257,12 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     clientLagRef.current = [];
   }, []);
 
+  useEffect(() => {
+    playoutProfileRef.current = PLAYOUT_PROFILES[latencyMode];
+    // Re-anchor on the next draw so a live switch does not keep the old delay.
+    playoutBaseAtRef.current = 0;
+  }, [latencyMode]);
+
   // Remember the last successful setup so reopening the overlay (or
   // restarting the app) is a single click.
   useEffect(() => {
@@ -268,6 +278,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
           fps,
           codecMode,
           transportMode,
+          latencyMode,
           quality,
           autoConnect,
           matchRefresh,
@@ -276,7 +287,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     } catch {
       // Storage can be unavailable in hardened webviews; settings are a nicety.
     }
-  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, transportMode, quality, autoConnect, matchRefresh]);
+  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, transportMode, latencyMode, quality, autoConnect, matchRefresh]);
 
   const scan = useCallback(async () => {
     setScanning(true);
@@ -305,7 +316,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   }, [scan]);
 
   // Present decoded frames at their host capture timestamps. The first frame
-  // anchors the PTS timeline to `now + PLAYOUT_BUFFER_MS`; after that, frames
+  // anchors the PTS timeline to `now + profile.bufferMs`; after that, frames
   // become eligible one source-frame interval apart. This preserves the real
   // 119.8/120.3 fps cadence instead of drifting against an assumed 120.0, and
   // it lets the buffer stay small enough to matter for input latency.
@@ -326,7 +337,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               queue.shift()?.frame.close();
             }
             playoutBasePtsRef.current = latest.ptsUs;
-            playoutBaseAtRef.current = now + PLAYOUT_BUFFER_MS;
+            playoutBaseAtRef.current = now + playoutProfileRef.current.bufferMs;
           };
 
           // The host resets PTS when a session starts. Re-anchor if this is a
@@ -357,7 +368,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
             };
 
             // A malformed or very late burst must not grow the buffer forever.
-            while (queue.length > MAX_PENDING_FRAMES) {
+            while (queue.length > playoutProfileRef.current.maxPending) {
               queue.shift()?.frame.close();
               skippedFramesRef.current += 1;
               outputDropsRef.current += 1;
@@ -376,8 +387,8 @@ export function StreamView({ onClose }: { onClose: () => void }) {
                 // depth. If the network/decoder delivered a group of frames,
                 // drain the excess one frame per display refresh instead of
                 // holding it (latency) or throwing it away (visible skips).
-                const due = now + PRESENT_LEAD_MS >= deadlineOf(head);
-                const backlog = queue.length > TARGET_PENDING_FRAMES;
+                const due = now + playoutProfileRef.current.presentLeadMs >= deadlineOf(head);
+                const backlog = queue.length > playoutProfileRef.current.targetPending;
                 if (due || backlog) {
                   queue.shift();
                   if (lastPresentedAtRef.current > 0) {
@@ -598,7 +609,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
           // presentation. This path is only a fallback.
         }
 
-        while (queue.length >= MAX_PENDING_FRAMES) {
+        while (queue.length >= playoutProfileRef.current.maxPending) {
           queue.shift()?.frame.close();
           skippedFramesRef.current += 1;
           outputDropsRef.current += 1;
@@ -1123,6 +1134,17 @@ export function StreamView({ onClose }: { onClose: () => void }) {
             >
               <option value="tcp">TCP (compatible)</option>
               <option value="udp">UDP OPV2 (beta)</option>
+            </select>
+
+            <span style={labelStyle}>Latency</span>
+            <select
+              style={{ ...inputStyle, width: 100 }}
+              value={latencyMode}
+              onChange={(event) => setLatencyMode(event.target.value as LatencyMode)}
+              title="Smooth uses a 25 ms jitter buffer; Low uses 8 ms and a two-frame target for gaming"
+            >
+              <option value="smooth">Smooth</option>
+              <option value="low">Low</option>
             </select>
 
             <span

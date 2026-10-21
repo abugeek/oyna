@@ -229,9 +229,12 @@ fn percentage(value: u32, percent: u64) -> u32 {
 }
 
 fn parity_for_loss(loss_per_mille: u32, max_parity: u8) -> u8 {
-    let desired = if loss_per_mille >= 50 {
+    // Two parity shards already cover 20% of a 10-shard group. Raising parity
+    // for single-digit per-mille loss made the feedback loop chatter between
+    // 2 and 3 shards without improving recovery, so only sustained loss does.
+    let desired = if loss_per_mille >= 100 {
         4
-    } else if loss_per_mille >= 10 {
+    } else if loss_per_mille >= 50 {
         3
     } else {
         2
@@ -279,9 +282,9 @@ mod tests {
     fn decreases_fast_and_raises_parity_on_loss() {
         let mut controller = AbrController::new(config()).unwrap();
         let report = ReceiverReport {
-            lost_packets: 60,
-            received_packets: 940,
-            nack_requests: 20,
+            lost_packets: 120,
+            received_packets: 880,
+            nack_requests: 40,
             rtt_ms: 30,
             arrival_gap_p95_ms: 30,
             ..clean_report()

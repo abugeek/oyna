@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::abr::ReceiverReport;
 use crate::nack::{NackPolicy, NackRequest};
+use crate::packet::PacketHeader;
 use crate::reassembler::{CompletedFrame, FrameAssembler, Ingest, ReassemblyError};
 
 /// Keep enough inter-arrival samples for a stable p95 without unbounded growth.
@@ -53,19 +54,15 @@ impl Receiver {
         datagram: &[u8],
         now: Instant,
     ) -> Result<Option<CompletedFrame>, ReassemblyError> {
-        let result = self.assembler.ingest_datagram(datagram)?;
-        match result {
-            Ingest::Frame(frame) => {
-                self.note_arrival(now);
-                self.received_packets = self.received_packets.saturating_add(1);
-                Ok(Some(frame))
-            }
-            Ingest::Incomplete => {
-                self.note_arrival(now);
-                self.received_packets = self.received_packets.saturating_add(1);
-                Ok(None)
-            }
-            Ingest::Duplicate | Ingest::Ignored => Ok(None),
+        let (header, payload) = PacketHeader::parse(datagram)?;
+        if !header.packet_type.is_media() {
+            return Ok(None);
+        }
+        self.note_arrival(now);
+        self.received_packets = self.received_packets.saturating_add(1);
+        match self.assembler.ingest(header, payload)? {
+            Ingest::Frame(frame) => Ok(Some(frame)),
+            Ingest::Incomplete | Ingest::Duplicate | Ingest::Ignored => Ok(None),
         }
     }
 
@@ -236,11 +233,11 @@ impl FrameReorderer {
             frames.push(frame);
             self.next_frame_id = Some(next.wrapping_add(1));
         }
-        self.pending_since = if self.pending.is_empty() {
-            None
-        } else {
-            Some(now)
-        };
+        if self.pending.is_empty() {
+            self.pending_since = None;
+        } else if self.pending_since.is_none() {
+            self.pending_since = Some(now);
+        }
         ReorderOutput {
             frames,
             needs_keyframe: false,
