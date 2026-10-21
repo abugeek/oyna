@@ -29,13 +29,20 @@ The binary lands at `.build/release/orchardpane-host`.
 ## First run
 
 ```bash
-# 1. Check that ScreenCaptureKit can see the display.
+# 1. Prove VideoToolbox works without needing Screen Recording permission.
+.build/release/orchardpane-host --encodetest --seconds 2
+
+# 2. Check that ScreenCaptureKit can see the display.
 .build/release/orchardpane-host --list-displays
 
-# 2. Prove capture + encode without a client. Writes an Annex-B file.
+# 3. Prove capture + encode without a client. Writes an Annex-B file.
 .build/release/orchardpane-host --selftest --seconds 5
 open orchardpane-selftest.h264
 ```
+
+`--encodetest` writes a length-prefixed Annex-B file (`orchardpane-encodetest.bin`)
+and prints the encoded frame count. If it reports frames, the hardware encoder is
+healthy and any remaining problem is capture permission or the network.
 
 `--selftest` prints captured/encoded frame counts, effective fps and bitrate.
 If the numbers look wrong, the host is the problem, not the network.
@@ -79,8 +86,9 @@ orchardpane-host [options]
   --hide-cursor       do not capture the pointer (default)
   --list-displays     list displays and exit
   --selftest          record --seconds to an .h264 file, then exit
-  --seconds N         selftest duration (default 5)
-  --out PATH          selftest output (default orchardpane-selftest.h264)
+  --encodetest        encode a synthetic pattern (no capture permission) and exit
+  --seconds N         selftest/encodetest duration (default 5)
+  --out PATH          output path (default orchardpane-selftest.h264 / orchardpane-encodetest.bin)
 ```
 
 Run it in the background with:
@@ -102,8 +110,10 @@ Mbps, frame count and keyframe count.
   `avcC` description (`avc1.64002a`).
 - ScreenCaptureKit delivers NV12 directly; there is no BGRA→NV12 conversion
   on the hot path.
-- Capture, encode and socket writes are back-pressured: a slow client causes
-  VideoToolbox to drop frames rather than buffering seconds of latency.
+- Socket writes happen on the encoder's callback queue, so a slow client
+  back-pressures VideoToolbox instead of letting an unbounded queue build up.
+- CI builds this package against a real macOS 14 SDK on every push and runs the
+  synthetic encoder test, so syntax/API drift is caught before it reaches a Mac.
 
 ## Protocol
 

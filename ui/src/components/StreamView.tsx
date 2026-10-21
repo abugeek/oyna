@@ -16,6 +16,21 @@ type Status = "idle" | "connecting" | "live" | "error";
 
 const VIDEO_MESSAGE_KIND = 1;
 
+const MODIFIER_CODES = new Set(["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"]);
+
+function modifierDomCode(flag: "ctrlKey" | "shiftKey" | "altKey" | "metaKey"): string {
+  switch (flag) {
+    case "ctrlKey":
+      return "ControlLeft";
+    case "shiftKey":
+      return "ShiftLeft";
+    case "altKey":
+      return "AltLeft";
+    default:
+      return "MetaLeft";
+  }
+}
+
 function clampU16(value: number): number {
   return Math.max(0, Math.min(65_535, Math.round(value)));
 }
@@ -31,6 +46,8 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const buttonsRef = useRef(0);
   const sizeRef = useRef({ width: 1920, height: 1080 });
   const pressedKeysRef = useRef(new Map<string, string | null>());
+  const hostModifiersRef = useRef(new Set<string>());
+  const syntheticModifiersRef = useRef(new Set<string>());
   const releaseInputRef = useRef<() => void>(() => {});
 
   const [host, setHost] = useState("192.168.1.3");
@@ -275,18 +292,42 @@ export function StreamView({ onClose }: { onClose: () => void }) {
 
     const onContextMenu = (event: MouseEvent) => event.preventDefault();
 
+    const sendKey = (domCode: string, keyChar: string | null, down: boolean) => {
+      void invoke("send_orchard_key", { domCode, keyChar, down }).catch(() => {});
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "F5" || event.key === "F12") {
         return;
       }
       event.preventDefault();
       const keyChar = event.key.length === 1 ? event.key : null;
-      pressedKeysRef.current.set(event.code, keyChar);
-      void invoke("send_orchard_key", {
-        domCode: event.code,
-        keyChar,
-        down: true,
-      }).catch(() => {});
+
+      // Windows does not always deliver keydown for a modifier that was already
+      // held when the viewer gained focus (and synthetic chords may omit it),
+      // so derive any missing modifier from the event flags. Without this a
+      // Cmd+C can arrive as a bare "c" on the Mac.
+      if (!MODIFIER_CODES.has(event.code)) {
+        for (const flag of ["ctrlKey", "shiftKey", "altKey", "metaKey"] as const) {
+          if (!event[flag]) {
+            continue;
+          }
+          const code = modifierDomCode(flag);
+          if (hostModifiersRef.current.has(code)) {
+            continue;
+          }
+          hostModifiersRef.current.add(code);
+          syntheticModifiersRef.current.add(code);
+          sendKey(code, null, true);
+        }
+      } else {
+        hostModifiersRef.current.add(event.code);
+      }
+
+      if (!MODIFIER_CODES.has(event.code)) {
+        pressedKeysRef.current.set(event.code, keyChar);
+      }
+      sendKey(event.code, keyChar, true);
     };
 
     const onKeyUp = (event: KeyboardEvent) => {
@@ -296,11 +337,18 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       event.preventDefault();
       const keyChar = event.key.length === 1 ? event.key : null;
       pressedKeysRef.current.delete(event.code);
-      void invoke("send_orchard_key", {
-        domCode: event.code,
-        keyChar,
-        down: false,
-      }).catch(() => {});
+      sendKey(event.code, keyChar, false);
+
+      if (MODIFIER_CODES.has(event.code)) {
+        hostModifiersRef.current.delete(event.code);
+      }
+      if (!MODIFIER_CODES.has(event.code)) {
+        for (const code of syntheticModifiersRef.current) {
+          sendKey(code, null, false);
+          hostModifiersRef.current.delete(code);
+        }
+        syntheticModifiersRef.current.clear();
+      }
     };
 
     // A window or canvas blur can swallow the matching keyup/pointerup, so
@@ -308,9 +356,14 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     // pressed. The host does the same when the socket closes.
     const releaseAll = () => {
       for (const [domCode, keyChar] of pressedKeysRef.current) {
-        void invoke("send_orchard_key", { domCode, keyChar, down: false }).catch(() => {});
+        sendKey(domCode, keyChar, false);
       }
       pressedKeysRef.current.clear();
+      for (const code of hostModifiersRef.current) {
+        sendKey(code, null, false);
+      }
+      hostModifiersRef.current.clear();
+      syntheticModifiersRef.current.clear();
       if (buttonsRef.current !== 0) {
         buttonsRef.current = 0;
         void invoke("send_orchard_pointer", {

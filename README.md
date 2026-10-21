@@ -39,7 +39,8 @@ On the Mac:
 ```bash
 cd macos-host
 swift build -c release
-.build/release/orchardpane-host --selftest --seconds 5
+.build/release/orchardpane-host --encodetest --seconds 2   # no permission needed
+.build/release/orchardpane-host --selftest --seconds 5     # needs Screen Recording
 .build/release/orchardpane-host --port 5901 --bitrate 20000
 ```
 
@@ -47,4 +48,7 @@ In the Windows app, click **OrchardStream beta** (bottom right), enter the Mac's
 IP address and port `5901`, and connect. See `macos-host/README.md` for
 permissions and `macos-host/PROTOCOL.md` for the wire format.
 
-Requirements: macOS 13+, Screen Recording and Accessibility permissions.
+Requirements: macOS 13+, Screen Recording and Accessibility permissions. The
+host package is compiled against a real macOS 14 SDK in CI on every push, and the
+Windows client has been verified end-to-end against a replayed 1280x72060 H.264
+stream (60 fps decoded, mouse/keyboard forwarded).

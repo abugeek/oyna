@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use orchardpane_mac_input_bridge::{MacInputBridge, MacInputConfig};
+use orchardpane_mac_input_bridge::MacInputBridge;
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
@@ -291,11 +291,15 @@ pub(crate) async fn send_orchard_pointer(
 #[tauri::command]
 pub(crate) async fn send_orchard_key(
     state: tauri::State<'_, StreamManager>,
+    app_state: tauri::State<'_, crate::AppState>,
     dom_code: String,
     key_char: Option<String>,
     down: bool,
 ) -> Result<(), String> {
-    let bridge = MacInputBridge::new(MacInputConfig::default());
+    // Honour the same Ctrl/Cmd swap setting the RFB viewport uses, so the
+    // toggle stays meaningful inside the OrchardStream overlay.
+    let config = app_state.input_bridge.lock().await.config.clone();
+    let bridge = MacInputBridge::new(config);
     let keysym =
         bridge.translate_windows_key(&dom_code, key_char.and_then(|value| value.chars().next()));
     if let Some(keysym) = keysym {
