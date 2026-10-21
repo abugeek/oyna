@@ -1,0 +1,303 @@
+//! Fragments one encoded access unit into OPV2 datagrams with per-frame FEC.
+//!
+//! FEC groups never cross a frame boundary. Every packet carries the frame
+//! size, fragment bounds, and its group's `K`/`M`, so a partial tail group is
+//! still self-describing.
+
+use thiserror::Error;
+
+use crate::fec::{FecConfig, FecEncoder, FecError};
+use crate::packet::{PacketFlags, PacketHeader, PacketType, HEADER_SIZE, MAX_FRAME_SIZE};
+
+/// One encoded access unit to fragment.
+#[derive(Debug, Clone, Copy)]
+pub struct FrameRef<'a> {
+    /// Monotonic frame identifier.
+    pub frame_id: u32,
+    /// Relative presentation timestamp in microseconds.
+    pub pts_us: u32,
+    /// Whether this access unit starts with in-band parameter sets.
+    pub keyframe: bool,
+    /// Encoded Annex-B access unit.
+    pub data: &'a [u8],
+}
+
+/// Produces OPV2 datagrams for one sender session.
+#[derive(Debug, Clone)]
+pub struct Fragmenter {
+    session_id: u32,
+    payload_size: usize,
+    config: FecConfig,
+    next_sequence: u32,
+    next_group_id: u16,
+}
+
+impl Fragmenter {
+    /// Creates a fragmenter.
+    ///
+    /// `max_datagram_size` includes the 40-byte OPV2 header. The default
+    /// production value is [`crate::packet::MAX_DATAGRAM_SIZE`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the datagram budget cannot hold a header plus a
+    /// payload, exceeds the 16-bit payload field, or uses an invalid FEC shape.
+    pub fn new(
+        session_id: u32,
+        max_datagram_size: usize,
+        config: FecConfig,
+    ) -> Result<Self, FragmentError> {
+        if max_datagram_size <= HEADER_SIZE {
+            return Err(FragmentError::DatagramTooSmall(max_datagram_size));
+        }
+        let payload_size = max_datagram_size - HEADER_SIZE;
+        if payload_size > usize::from(u16::MAX) {
+            return Err(FragmentError::PayloadTooLarge(payload_size));
+        }
+        config.validate()?;
+
+        Ok(Self {
+            session_id,
+            payload_size,
+            config,
+            next_sequence: 0,
+            next_group_id: 0,
+        })
+    }
+
+    /// Returns the number of encoded bytes carried by each full fragment.
+    #[must_use]
+    pub const fn payload_size(&self) -> usize {
+        self.payload_size
+    }
+
+    /// Fragments one access unit into data and parity datagrams.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an empty or oversized frame, too many fragments,
+    /// an unrepresentable payload length, or a FEC failure.
+    pub fn fragment(&mut self, frame: FrameRef<'_>) -> Result<Vec<Vec<u8>>, FragmentError> {
+        if frame.data.is_empty() {
+            return Err(FragmentError::EmptyFrame);
+        }
+        if frame.data.len() > MAX_FRAME_SIZE || frame.data.len() > u32::MAX as usize {
+            return Err(FragmentError::FrameTooLarge(frame.data.len()));
+        }
+
+        let fragment_count = frame.data.len().div_ceil(self.payload_size);
+        let fragment_count =
+            u16::try_from(fragment_count).map_err(|_| FragmentError::TooManyFragments)?;
+        let frame_size = u32::try_from(frame.data.len())
+            .map_err(|_| FragmentError::FrameTooLarge(frame.data.len()))?;
+
+        let mut packets = Vec::new();
+        let mut fragment_base: u16 = 0;
+        let group_data_size = self.payload_size * usize::from(self.config.data_shards);
+        if group_data_size == 0 {
+            return Err(FragmentError::DatagramTooSmall(self.payload_size));
+        }
+
+        for group in frame.data.chunks(group_data_size) {
+            let data_shards: Vec<Vec<u8>> = group
+                .chunks(self.payload_size)
+                .map(<[u8]>::to_vec)
+                .collect();
+            let data_count =
+                u8::try_from(data_shards.len()).map_err(|_| FragmentError::TooManyFragments)?;
+            let group_config = FecConfig::new(data_count, self.config.parity_shards)?;
+            let encoder = FecEncoder::new(group_config)?;
+            let parity = encoder.parity(&data_shards)?;
+            let group_id = self.next_group_id;
+            self.next_group_id = self.next_group_id.wrapping_add(1);
+
+            for (index, shard) in data_shards.iter().enumerate() {
+                let fragment_index = fragment_base
+                    .checked_add(u16::try_from(index).map_err(|_| FragmentError::TooManyFragments)?)
+                    .ok_or(FragmentError::TooManyFragments)?;
+                let mut flags = 0u8;
+                if frame.keyframe {
+                    flags |= PacketFlags::KEYFRAME;
+                }
+                if fragment_index + 1 == fragment_count {
+                    flags |= PacketFlags::LAST_FRAGMENT;
+                }
+
+                let payload_len = u16::try_from(shard.len())
+                    .map_err(|_| FragmentError::PayloadTooLarge(shard.len()))?;
+                let header = PacketHeader {
+                    packet_type: PacketType::Video,
+                    flags,
+                    session_id: self.session_id,
+                    sequence: self.next_sequence,
+                    frame_id: frame.frame_id,
+                    pts_us: frame.pts_us,
+                    frame_size,
+                    fragment_index,
+                    fragment_count,
+                    fec_group_id: group_id,
+                    fec_index: u8::try_from(index).map_err(|_| FragmentError::TooManyFragments)?,
+                    fec_data_count: data_count,
+                    fec_parity_count: self.config.parity_shards,
+                    payload_len,
+                };
+                packets.push(header.encode(shard)?);
+                self.next_sequence = self.next_sequence.wrapping_add(1);
+            }
+
+            for (index, shard) in parity.iter().enumerate() {
+                let parity_index = usize::from(data_count) + index;
+                let fec_index =
+                    u8::try_from(parity_index).map_err(|_| FragmentError::TooManyFragments)?;
+                let payload_len = u16::try_from(shard.len())
+                    .map_err(|_| FragmentError::PayloadTooLarge(shard.len()))?;
+                let header = PacketHeader {
+                    packet_type: PacketType::Parity,
+                    flags: if frame.keyframe {
+                        PacketFlags::KEYFRAME | PacketFlags::FEC_PARITY
+                    } else {
+                        PacketFlags::FEC_PARITY
+                    },
+                    session_id: self.session_id,
+                    sequence: self.next_sequence,
+                    frame_id: frame.frame_id,
+                    pts_us: frame.pts_us,
+                    frame_size,
+                    fragment_index: fragment_base,
+                    fragment_count,
+                    fec_group_id: group_id,
+                    fec_index,
+                    fec_data_count: data_count,
+                    fec_parity_count: self.config.parity_shards,
+                    payload_len,
+                };
+                packets.push(header.encode(shard)?);
+                self.next_sequence = self.next_sequence.wrapping_add(1);
+            }
+
+            fragment_base = fragment_base
+                .checked_add(u16::from(data_count))
+                .ok_or(FragmentError::TooManyFragments)?;
+        }
+
+        Ok(packets)
+    }
+}
+
+/// Fragmentation errors.
+#[derive(Debug, Error)]
+pub enum FragmentError {
+    #[error("datagram size {0} is too small for an OPV2 header")]
+    DatagramTooSmall(usize),
+    #[error("fragment payload {0} exceeds the 16-bit wire field")]
+    PayloadTooLarge(usize),
+    #[error("frame is empty")]
+    EmptyFrame,
+    #[error("frame is too large: {0} bytes")]
+    FrameTooLarge(usize),
+    #[error("frame needs more than 65535 fragments")]
+    TooManyFragments,
+    #[error("packet error: {0}")]
+    Packet(#[from] crate::packet::PacketError),
+    #[error("FEC error: {0}")]
+    Fec(#[from] FecError),
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::packet::PacketHeader;
+
+    fn fragmenter() -> Fragmenter {
+        Fragmenter::new(7, HEADER_SIZE + 8, FecConfig::new(4, 2).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn fragments_with_per_frame_groups_and_parity() {
+        let mut fragmenter = fragmenter();
+        let data = vec![0x5A; 37];
+        let packets = fragmenter
+            .fragment(FrameRef {
+                frame_id: 11,
+                pts_us: 900,
+                keyframe: true,
+                data: &data,
+            })
+            .unwrap();
+
+        assert_eq!(packets.len(), 9);
+        let mut data_packets = 0;
+        let mut parity_packets = 0;
+        let mut last_sequence = None;
+        for packet in &packets {
+            let (header, payload) = PacketHeader::parse(packet).unwrap();
+            assert_eq!(header.session_id, 7);
+            assert_eq!(header.frame_id, 11);
+            assert_eq!(header.frame_size, 37);
+            assert_eq!(header.fragment_count, 5);
+            assert!(header.is_keyframe());
+            if header.is_parity() {
+                parity_packets += 1;
+                assert_eq!(header.fec_parity_count, 2);
+                assert!((1..=4).contains(&header.fec_data_count));
+            } else {
+                data_packets += 1;
+                assert_eq!(payload.len(), usize::from(header.payload_len));
+            }
+            if let Some(previous) = last_sequence {
+                assert_eq!(header.sequence, previous + 1);
+            }
+            last_sequence = Some(header.sequence);
+        }
+        assert_eq!(data_packets, 5);
+        assert_eq!(parity_packets, 4);
+    }
+
+    #[test]
+    fn tail_group_carries_its_own_k_and_m() {
+        let mut fragmenter = fragmenter();
+        let data = vec![0x33; 37];
+        let packets = fragmenter
+            .fragment(FrameRef {
+                frame_id: 1,
+                pts_us: 0,
+                keyframe: false,
+                data: &data,
+            })
+            .unwrap();
+
+        let headers: Vec<PacketHeader> = packets
+            .iter()
+            .map(|packet| PacketHeader::parse(packet).unwrap().0)
+            .collect();
+        let tail_data = headers
+            .iter()
+            .find(|header| header.fragment_index == 4 && !header.is_parity())
+            .unwrap();
+        assert_eq!(tail_data.fec_data_count, 1);
+        assert_eq!(tail_data.fec_parity_count, 2);
+
+        let tail_parity = headers
+            .iter()
+            .find(|header| header.is_parity() && header.fec_data_count == 1)
+            .unwrap();
+        assert!(tail_parity.is_parity());
+        assert_eq!(tail_parity.fec_parity_count, 2);
+        assert_eq!(tail_parity.fec_index, 1);
+    }
+
+    #[test]
+    fn rejects_empty_frame() {
+        let mut fragmenter = fragmenter();
+        assert!(matches!(
+            fragmenter.fragment(FrameRef {
+                frame_id: 0,
+                pts_us: 0,
+                keyframe: false,
+                data: &[],
+            }),
+            Err(FragmentError::EmptyFrame)
+        ));
+    }
+}

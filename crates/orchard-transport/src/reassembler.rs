@@ -1,0 +1,533 @@
+//! Reassembles OPV2 datagrams into encoded access units.
+//!
+//! Recovery is FEC-first: as soon as a group has any `K` shards, this module
+//! reconstructs its missing data shards and only then considers a NACK. The
+//! state machine does not wait for a missing tail packet to learn the group
+//! shape.
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::time::Instant;
+
+use thiserror::Error;
+
+use crate::fec::{FecConfig, FecDecoder, FecError};
+use crate::packet::{PacketError, PacketHeader, PacketType, HEADER_SIZE, MAX_FRAME_SIZE};
+
+/// A fully assembled access unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletedFrame {
+    /// Monotonic frame identifier from the host.
+    pub frame_id: u32,
+    /// Relative presentation timestamp in microseconds.
+    pub pts_us: u32,
+    /// Whether the access unit starts with in-band parameter sets.
+    pub keyframe: bool,
+    /// Annex-B access unit, exactly `frame_size` bytes.
+    pub data: Vec<u8>,
+}
+
+/// Result of ingesting one datagram.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ingest {
+    /// The datagram was not media for this session.
+    Ignored,
+    /// The datagram duplicated a shard already held.
+    Duplicate,
+    /// More fragments or parity are needed.
+    Incomplete,
+    /// The frame is complete and ready for the decoder.
+    Frame(CompletedFrame),
+}
+
+#[derive(Debug)]
+struct GroupState {
+    base_fragment_index: u16,
+    data_count: u8,
+    parity_count: u8,
+    data: BTreeMap<u8, Vec<u8>>,
+    parity: BTreeMap<u8, Vec<u8>>,
+    complete: bool,
+}
+
+#[derive(Debug)]
+struct FrameState {
+    frame_id: u32,
+    frame_size: usize,
+    pts_us: u32,
+    keyframe: bool,
+    fragment_count: u16,
+    data: BTreeMap<u16, Vec<u8>>,
+    groups: HashMap<u16, GroupState>,
+    updated_at: Instant,
+}
+
+/// Reassembles one sender session.
+#[derive(Debug)]
+pub struct FrameAssembler {
+    session_id: u32,
+    max_frames: usize,
+    max_frame_size: usize,
+    frames: HashMap<u32, FrameState>,
+    completed: HashSet<u32>,
+    completed_order: VecDeque<u32>,
+}
+
+impl FrameAssembler {
+    /// Creates an assembler for `session_id` with bounded per-frame state.
+    #[must_use]
+    pub fn new(session_id: u32) -> Self {
+        Self::with_limits(session_id, 8, MAX_FRAME_SIZE)
+    }
+
+    /// Creates an assembler with explicit frame-count and frame-size limits.
+    ///
+    /// A zero `max_frames` is treated as one; a zero frame-size limit is
+    /// treated as [`MAX_FRAME_SIZE`].
+    #[must_use]
+    pub fn with_limits(session_id: u32, max_frames: usize, max_frame_size: usize) -> Self {
+        Self {
+            session_id,
+            max_frames: max_frames.max(1),
+            max_frame_size: max_frame_size.max(1),
+            frames: HashMap::new(),
+            completed: HashSet::new(),
+            completed_order: VecDeque::new(),
+        }
+    }
+
+    /// Parses and ingests one datagram.
+    ///
+    /// # Errors
+    ///
+    /// Propagates framing and FEC errors.
+    pub fn ingest_datagram(&mut self, datagram: &[u8]) -> Result<Ingest, ReassemblyError> {
+        if datagram.len() < HEADER_SIZE {
+            return Err(ReassemblyError::Packet(PacketError::TooShort(
+                datagram.len(),
+            )));
+        }
+        let (header, payload) = PacketHeader::parse(datagram)?;
+        self.ingest(header, payload)
+    }
+
+    /// Ingests an already-parsed media packet.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for mismatched frame metadata, invalid group geometry,
+    /// FEC failure, or a frame that cannot be assembled to its declared size.
+    pub fn ingest(
+        &mut self,
+        header: PacketHeader,
+        payload: &[u8],
+    ) -> Result<Ingest, ReassemblyError> {
+        if header.session_id != self.session_id || !header.packet_type.is_media() {
+            return Ok(Ingest::Ignored);
+        }
+        if self.completed.contains(&header.frame_id) {
+            return Ok(Ingest::Ignored);
+        }
+
+        let frame_size = usize::try_from(header.frame_size)
+            .map_err(|_| ReassemblyError::FrameTooLarge(header.frame_size))?;
+        if frame_size > self.max_frame_size {
+            return Err(ReassemblyError::FrameTooLarge(header.frame_size));
+        }
+
+        let base_fragment_index = if header.packet_type == PacketType::Parity {
+            header.fragment_index
+        } else {
+            header
+                .fragment_index
+                .checked_sub(u16::from(header.fec_index))
+                .ok_or(ReassemblyError::InvalidGroup(
+                    "data index exceeds fragment index",
+                ))?
+        };
+        let group_end = base_fragment_index
+            .checked_add(u16::from(header.fec_data_count))
+            .ok_or(ReassemblyError::InvalidGroup("group end overflow"))?;
+        if group_end > header.fragment_count {
+            return Err(ReassemblyError::InvalidGroup(
+                "group extends past fragment_count",
+            ));
+        }
+
+        if !self.frames.contains_key(&header.frame_id) {
+            self.prune_for_new_frame();
+        }
+
+        let frame = self
+            .frames
+            .entry(header.frame_id)
+            .or_insert_with(|| FrameState {
+                frame_id: header.frame_id,
+                frame_size,
+                pts_us: header.pts_us,
+                keyframe: header.is_keyframe(),
+                fragment_count: header.fragment_count,
+                data: BTreeMap::new(),
+                groups: HashMap::new(),
+                updated_at: Instant::now(),
+            });
+
+        if frame.frame_size != frame_size
+            || frame.pts_us != header.pts_us
+            || frame.keyframe != header.is_keyframe()
+            || frame.fragment_count != header.fragment_count
+        {
+            return Err(ReassemblyError::MetadataMismatch(header.frame_id));
+        }
+        frame.updated_at = Instant::now();
+
+        let group = frame
+            .groups
+            .entry(header.fec_group_id)
+            .or_insert_with(|| GroupState {
+                base_fragment_index,
+                data_count: header.fec_data_count,
+                parity_count: header.fec_parity_count,
+                data: BTreeMap::new(),
+                parity: BTreeMap::new(),
+                complete: false,
+            });
+
+        if group.base_fragment_index != base_fragment_index
+            || group.data_count != header.fec_data_count
+            || group.parity_count != header.fec_parity_count
+        {
+            return Err(ReassemblyError::InvalidGroup(
+                "group metadata changed within a frame",
+            ));
+        }
+        if group.complete {
+            return Ok(Ingest::Duplicate);
+        }
+
+        if header.packet_type == PacketType::Parity {
+            if group
+                .parity
+                .insert(header.fec_index, payload.to_vec())
+                .is_some()
+            {
+                return Ok(Ingest::Duplicate);
+            }
+        } else {
+            if group
+                .data
+                .insert(header.fec_index, payload.to_vec())
+                .is_some()
+            {
+                return Ok(Ingest::Duplicate);
+            }
+            let global_index = base_fragment_index + u16::from(header.fec_index);
+            frame.data.insert(global_index, payload.to_vec());
+        }
+
+        let (base, recovered) = complete_group(frame, header.fec_group_id)?;
+        for (index, shard) in recovered {
+            frame.data.insert(base + u16::from(index), shard);
+        }
+
+        if frame.data.len() == usize::from(frame.fragment_count) {
+            let frame = self
+                .frames
+                .remove(&header.frame_id)
+                .ok_or(ReassemblyError::MissingFrame(header.frame_id))?;
+            let completed = assemble(&frame)?;
+            self.remember_completed(header.frame_id);
+            return Ok(Ingest::Frame(completed));
+        }
+
+        Ok(Ingest::Incomplete)
+    }
+
+    fn prune_for_new_frame(&mut self) {
+        if self.frames.len() < self.max_frames {
+            return;
+        }
+        if let Some(oldest) = self
+            .frames
+            .iter()
+            .min_by_key(|(_, frame)| frame.updated_at)
+            .map(|(id, _)| *id)
+        {
+            self.frames.remove(&oldest);
+        }
+    }
+
+    fn remember_completed(&mut self, frame_id: u32) {
+        if self.completed.insert(frame_id) {
+            self.completed_order.push_back(frame_id);
+        }
+        while self.completed_order.len() > 512 {
+            if let Some(oldest) = self.completed_order.pop_front() {
+                self.completed.remove(&oldest);
+            }
+        }
+    }
+}
+
+type RecoveredShards = Vec<(u8, Vec<u8>)>;
+
+fn complete_group(
+    frame: &mut FrameState,
+    group_id: u16,
+) -> Result<(u16, RecoveredShards), ReassemblyError> {
+    let group = frame
+        .groups
+        .get_mut(&group_id)
+        .ok_or(ReassemblyError::MissingGroup(group_id))?;
+    let base = group.base_fragment_index;
+    let data_count = usize::from(group.data_count);
+
+    if group.data.len() == data_count {
+        group.complete = true;
+        group.parity.clear();
+        return Ok((base, Vec::new()));
+    }
+
+    if group.data.len() + group.parity.len() < data_count {
+        return Ok((base, Vec::new()));
+    }
+
+    let config = FecConfig::new(group.data_count, group.parity_count)?;
+    let decoder = FecDecoder::new(config)?;
+    let mut shards: Vec<Option<Vec<u8>>> = vec![None; config.total_shards()];
+    for (index, shard) in &group.data {
+        if let Some(slot) = shards.get_mut(usize::from(*index)) {
+            *slot = Some(shard.clone());
+        }
+    }
+    for (index, shard) in &group.parity {
+        if let Some(slot) = shards.get_mut(usize::from(*index)) {
+            *slot = Some(shard.clone());
+        }
+    }
+
+    decoder.reconstruct_data(&mut shards)?;
+
+    let mut recovered = Vec::new();
+    for index in 0..data_count {
+        let index_u8 = u8::try_from(index)
+            .map_err(|_| ReassemblyError::InvalidGroup("data index exceeds u8"))?;
+        if !group.data.contains_key(&index_u8) {
+            let shard = shards
+                .get_mut(index)
+                .and_then(Option::take)
+                .ok_or(ReassemblyError::MissingShard(u16::from(index_u8)))?;
+            recovered.push((index_u8, shard));
+        }
+    }
+
+    group.complete = true;
+    group.data.clear();
+    group.parity.clear();
+    Ok((base, recovered))
+}
+
+fn assemble(frame: &FrameState) -> Result<CompletedFrame, ReassemblyError> {
+    let mut data = Vec::with_capacity(frame.frame_size);
+    for index in 0..frame.fragment_count {
+        let shard = frame
+            .data
+            .get(&index)
+            .ok_or(ReassemblyError::MissingShard(index))?;
+        data.extend_from_slice(shard);
+    }
+    if data.len() < frame.frame_size {
+        return Err(ReassemblyError::ShortFrame {
+            expected: frame.frame_size,
+            actual: data.len(),
+        });
+    }
+    data.truncate(frame.frame_size);
+    Ok(CompletedFrame {
+        frame_id: frame.frame_id,
+        pts_us: frame.pts_us,
+        keyframe: frame.keyframe,
+        data,
+    })
+}
+
+/// Reassembly errors.
+#[derive(Debug, Error)]
+pub enum ReassemblyError {
+    #[error("packet error: {0}")]
+    Packet(#[from] PacketError),
+    #[error("FEC error: {0}")]
+    Fec(#[from] FecError),
+    #[error("frame {0} is larger than the limit")]
+    FrameTooLarge(u32),
+    #[error("frame {0} metadata changed between fragments")]
+    MetadataMismatch(u32),
+    #[error("invalid FEC group: {0}")]
+    InvalidGroup(&'static str),
+    #[error("missing frame {0}")]
+    MissingFrame(u32),
+    #[error("missing FEC group {0}")]
+    MissingGroup(u16),
+    #[error("missing fragment or shard {0}")]
+    MissingShard(u16),
+    #[error("assembled frame is short: expected {expected}, got {actual}")]
+    ShortFrame { expected: usize, actual: usize },
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::fec::FecConfig;
+    use crate::fragment::{Fragmenter, FrameRef};
+    use crate::packet::{PacketFlags, PacketHeader, HEADER_SIZE};
+
+    const SESSION: u32 = 42;
+
+    fn make_packets(data: &[u8]) -> Vec<Vec<u8>> {
+        let mut fragmenter =
+            Fragmenter::new(SESSION, HEADER_SIZE + 8, FecConfig::new(4, 2).unwrap()).unwrap();
+        fragmenter
+            .fragment(FrameRef {
+                frame_id: 5,
+                pts_us: 1234,
+                keyframe: true,
+                data,
+            })
+            .unwrap()
+    }
+
+    fn header(packet: &[u8]) -> PacketHeader {
+        PacketHeader::parse(packet).unwrap().0
+    }
+
+    fn feed_all(assembler: &mut FrameAssembler, packets: &[Vec<u8>]) -> Ingest {
+        let mut last = Ingest::Incomplete;
+        for packet in packets {
+            last = assembler.ingest_datagram(packet).unwrap();
+            if matches!(last, Ingest::Frame(_)) {
+                return last;
+            }
+        }
+        last
+    }
+
+    #[test]
+    fn assembles_intact_frame() {
+        let data: Vec<u8> = (0..37).collect();
+        let packets = make_packets(&data);
+        let mut assembler = FrameAssembler::new(SESSION);
+        let result = feed_all(&mut assembler, &packets);
+        match result {
+            Ingest::Frame(frame) => {
+                assert_eq!(frame.frame_id, 5);
+                assert_eq!(frame.pts_us, 1234);
+                assert!(frame.keyframe);
+                assert_eq!(frame.data, data);
+            }
+            other => panic!("expected frame, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn recovers_two_missing_data_shards() {
+        let data: Vec<u8> = (0..37).collect();
+        let packets = make_packets(&data);
+        let kept: Vec<Vec<u8>> = packets
+            .into_iter()
+            .filter(|packet| {
+                let header = header(packet);
+                !(header.fec_group_id == 0
+                    && !header.is_parity()
+                    && matches!(header.fec_index, 1 | 3))
+            })
+            .collect();
+
+        let mut assembler = FrameAssembler::new(SESSION);
+        match feed_all(&mut assembler, &kept) {
+            Ingest::Frame(frame) => assert_eq!(frame.data, data),
+            other => panic!("expected frame, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn recovers_lost_tail_data_from_self_describing_parity() {
+        let data: Vec<u8> = (0..37).collect();
+        let packets = make_packets(&data);
+        let kept: Vec<Vec<u8>> = packets
+            .into_iter()
+            .filter(|packet| {
+                let header = header(packet);
+                header.fragment_index != 4 || header.is_parity()
+            })
+            .collect();
+
+        let mut assembler = FrameAssembler::new(SESSION);
+        match feed_all(&mut assembler, &kept) {
+            Ingest::Frame(frame) => assert_eq!(frame.data, data),
+            other => panic!("expected frame, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn waits_when_parity_is_not_enough_and_recovers_on_late_packet() {
+        let data: Vec<u8> = (0..37).collect();
+        let packets = make_packets(&data);
+        let dropped: Vec<Vec<u8>> = packets
+            .iter()
+            .filter(|packet| {
+                let header = header(packet);
+                header.fec_group_id == 0
+                    && !header.is_parity()
+                    && matches!(header.fec_index, 0 | 1 | 3)
+            })
+            .cloned()
+            .collect();
+        let kept: Vec<Vec<u8>> = packets
+            .into_iter()
+            .filter(|packet| {
+                let header = header(packet);
+                !(header.fec_group_id == 0
+                    && !header.is_parity()
+                    && matches!(header.fec_index, 0 | 1 | 3))
+            })
+            .collect();
+
+        let mut assembler = FrameAssembler::new(SESSION);
+        assert!(!matches!(feed_all(&mut assembler, &kept), Ingest::Frame(_)));
+        match feed_all(&mut assembler, &dropped) {
+            Ingest::Frame(frame) => assert_eq!(frame.data, data),
+            other => panic!("expected frame, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ignores_late_duplicates_and_other_sessions() {
+        let data: Vec<u8> = (0..37).collect();
+        let packets = make_packets(&data);
+        let mut assembler = FrameAssembler::new(SESSION);
+        assert!(matches!(
+            feed_all(&mut assembler, &packets),
+            Ingest::Frame(_)
+        ));
+        assert_eq!(
+            assembler.ingest_datagram(&packets[0]).unwrap(),
+            Ingest::Ignored
+        );
+
+        let (mut header, payload) = PacketHeader::parse(&packets[0]).unwrap();
+        header.session_id = SESSION + 1;
+        assert_eq!(assembler.ingest(header, payload).unwrap(), Ingest::Ignored);
+    }
+
+    #[test]
+    fn parity_flag_marks_a_parity_packet() {
+        let packets = make_packets(&[1, 2, 3]);
+        let parity = packets
+            .iter()
+            .map(|packet| header(packet))
+            .find(|header| header.is_parity())
+            .unwrap();
+        assert_ne!(parity.flags & PacketFlags::FEC_PARITY, 0);
+        assert_eq!(parity.packet_type, PacketType::Parity);
+    }
+}
