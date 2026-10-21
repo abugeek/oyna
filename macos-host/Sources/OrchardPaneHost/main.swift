@@ -131,25 +131,44 @@ struct HostOptions {
     }
 }
 
+/// Result shuttle for bridging an async ScreenCaptureKit call back to a
+/// synchronous caller. The lock makes it safe to capture in a Task.
+final class ResultBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Result<Value, Error>?
+
+    func set(_ result: Result<Value, Error>) {
+        lock.lock()
+        value = result
+        lock.unlock()
+    }
+
+    func get() -> Result<Value, Error>? {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+}
+
 func syncMainDisplay() throws -> SCDisplay {
     let semaphore = DispatchSemaphore(value: 0)
-    var result: Result<SCDisplay, Error>?
+    let result = ResultBox<SCDisplay>()
     Task {
         do {
             guard let display = try await ScreenCapturer.mainDisplay() else {
                 throw HostError.capture("no displays found")
             }
-            result = .success(display)
-        } catch let error {
-            result = .failure(error)
+            result.set(.success(display))
+        } catch {
+            result.set(.failure(error))
         }
         semaphore.signal()
     }
     semaphore.wait()
-    guard let result else {
+    guard let finished = result.get() else {
         throw HostError.capture("display lookup did not complete")
     }
-    return try result.get()
+    return try finished.get()
 }
 
 func printDisplays() {
@@ -288,20 +307,15 @@ if !InputInjector.ensureAccessibility() {
     log("warning: Accessibility permission not granted — remote keyboard/mouse will be dropped until you enable it in System Settings > Privacy & Security > Accessibility")
 }
 
-do {
-    let server = StreamServer(options: options)
-    DispatchQueue.global(qos: .userInitiated).async {
-        do {
-            try server.run()
-        } catch {
-            fputs("orchardpane-host: \(error)\n", stderr)
-            exit(1)
-        }
+let server = StreamServer(options: options)
+DispatchQueue.global(qos: .userInitiated).async {
+    do {
+        try server.run()
+    } catch {
+        fputs("orchardpane-host: \(error)\n", stderr)
+        exit(1)
     }
-    // Keep the main run loop alive so AppKit/TCC callbacks and ScreenCaptureKit
-    // completions can be serviced while the accept loop runs on a worker queue.
-    RunLoop.main.run()
-} catch {
-    fputs("orchardpane-host: \(error)\n", stderr)
-    exit(1)
 }
+// Keep the main run loop alive so AppKit/TCC callbacks and ScreenCaptureKit
+// completions can be serviced while the accept loop runs on a worker queue.
+RunLoop.main.run()

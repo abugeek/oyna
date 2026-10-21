@@ -41,7 +41,7 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         configuration.width = width
         configuration.height = height
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
-        configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarLimitedRange
+        configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         configuration.queueDepth = 3
         configuration.showsCursor = showCursor
         configuration.capturesAudio = false
@@ -89,18 +89,21 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
 func startCaptureSync(_ capturer: ScreenCapturer, width: Int, height: Int, fps: Int, showCursor: Bool) throws {
     let semaphore = DispatchSemaphore(value: 0)
-    var startError: Error?
+    let result = ResultBox<Void>()
     Task {
         do {
             try await capturer.start(width: width, height: height, fps: fps, showCursor: showCursor)
-        } catch let error {
-            startError = error
+            result.set(.success(()))
+        } catch {
+            result.set(.failure(error))
         }
         semaphore.signal()
     }
     semaphore.wait()
-    if let startError {
-        throw startError
+    if let finished = result.get() {
+        try finished.get()
+    } else {
+        throw HostError.capture("capture start did not complete")
     }
 }
 
