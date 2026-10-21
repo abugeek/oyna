@@ -1184,7 +1184,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               {live && info
                 ? `${info.width}×${info.height} @ ${info.fps} · ${
                     info.codec === "hevc" ? "HEVC" : "H.264"
-                  } · ${frameRate} dec · ${presentRate} shown · ${displayRate} Hz · ±${frameJitter.toFixed(1)} ms · lag ${clientLag50.toFixed(0)}/${clientLag.toFixed(0)} ms · net ±${arrivalJitter.toFixed(1)} ms · q${queueDepth} · drop ${outputDrops}/${drawDrops}${streamMetrics ? ` | rtt ${streamMetrics.rttMs.toFixed(0)} ms | pipe ${(streamMetrics.captureAgeMs + clientLag50).toFixed(0)} ms` : ""}${
+                  } · ${frameRate} dec · ${presentRate} shown · ${displayRate} Hz · ±${frameJitter.toFixed(1)} ms · lag ${clientLag50.toFixed(0)}/${clientLag.toFixed(0)} ms · net ±${arrivalJitter.toFixed(1)} ms · q${queueDepth} · drop ${outputDrops}/${drawDrops}${streamMetrics ? ` | rtt ${streamMetrics.rttMs.toFixed(0)} ms | enc ${streamMetrics.encodeMs.toFixed(0)} ms | xfer ${streamMetrics.transitMs.toFixed(0)} ms | pipe ${(streamMetrics.captureAgeMs + clientLag50).toFixed(0)} ms` : ""}${
                     skippedFrames > 0 ? ` · ${skippedFrames} skip` : ""
                   }${drawError ? ` · ERR ${drawError}` : ""}`
                 : status === "connecting"

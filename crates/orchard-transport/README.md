@@ -113,6 +113,22 @@ Receiver report: six big-endian `u32` values (`received`, `lost`, `nacks`,
 Both are carried inside the existing OPV1 TCP packet framing with types `9` and
 `10`.
 
+## Instrumentation and loss testing
+
+The viewer polls `get_orchard_stream_metrics` once per second. The host sends a
+`timing` control packet roughly every 500 ms with the frame PTS, host monotonic
+capture/send times, and the encode estimate. The client correlates that sample
+with its native frame receipt and displays `enc`, `xfer`, `capture_age`, and
+`pipe`; `pipe` adds the client receipt-to-draw lag and is capture-to-canvas, not
+glass-to-glass.
+
+For development only, setting `ORCHARDSTREAM_UDP_LOSS_PERCENT` to `1`-`100`
+drops that percentage of incoming video datagrams in the client before
+reassembly. This exercises FEC, NACK, retransmission, and the frame reorderer
+without changing the host or the production default (unset/zero). A 5% run held
+120 decoded / 120 shown with zero output drops on the test link, while the ABR
+lowered the encoder target.
+
 ## Test
 
 ```powershell

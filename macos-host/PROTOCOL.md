@@ -37,6 +37,7 @@ Packet types:
 | 8 | pong | either |
 | 9 | nack | client → host |
 | 10 | feedback | client → host |
+| 11 | timing | host → client |
 
 A TCP frame is exactly `16 + payload length` bytes.
 
@@ -226,8 +227,33 @@ than the target.
 
 ## ping / pong (types 7 and 8)
 
-The payload is opaque and echoed back. The client may use this for RTT
-measurement; the host does not initiate pings.
+The client sends an 8-byte big-endian `client_send_us` monotonic timestamp.
+The host answers with 24 bytes:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 8 | `client_send_us` (echo) |
+| 8 | 8 | host receive monotonic microseconds |
+| 16 | 8 | host send monotonic microseconds |
+
+The client uses the lowest-RTT sample to estimate the host/client monotonic
+clock offset for the capture-age metric. The host does not initiate pings.
+
+## timing (type 11, payload 24)
+
+The host sends a timing sample about every 500 ms while streaming:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 4 | frame PTS (the same relative PTS used in video/OPV2) |
+| 4 | 8 | host monotonic capture time in microseconds |
+| 12 | 8 | host monotonic send time in microseconds |
+| 20 | 4 | host capture-to-send estimate in microseconds |
+
+The client matches the PTS to its recent frame receipts and reports
+`encode`, `transit`, and `capture_age` in the viewer. `pipe` adds the
+client receipt-to-draw lag; it is capture-to-canvas, not glass-to-glass, and
+excludes Windows compositor and panel scanout.
 
 ## Connection lifecycle
 

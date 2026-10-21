@@ -42,6 +42,7 @@ const HELLO_FLAG_MATCH_REFRESH: u8 = 0x01;
 const HELLO_FLAG_UDP: u8 = 0x02;
 
 const UDP_RECEIVE_BUFFER: usize = 2_048;
+const UDP_LOSS_ENV: &str = "ORCHARDSTREAM_UDP_LOSS_PERCENT";
 const NACK_TICK: Duration = Duration::from_millis(2);
 const FEEDBACK_TICK: Duration = Duration::from_millis(100);
 const UDP_REORDER_GRACE: Duration = Duration::from_millis(12);
@@ -632,6 +633,40 @@ fn spawn_tcp_reader(
     })
 }
 
+#[derive(Debug)]
+struct LossInjector {
+    percent: u32,
+    state: u32,
+}
+
+impl LossInjector {
+    fn from_env() -> Self {
+        let percent = std::env::var(UDP_LOSS_ENV)
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(0)
+            .min(100);
+        if percent > 0 {
+            tracing::warn!(percent, "UDP loss injection enabled for receiver testing");
+        }
+        Self {
+            percent,
+            state: 0x1234_5678,
+        }
+    }
+
+    fn should_drop(&mut self) -> bool {
+        if self.percent == 0 {
+            return false;
+        }
+        self.state = self
+            .state
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
+        (self.state >> 16) % 100 < self.percent
+    }
+}
+
 fn spawn_udp_reader(
     app: AppHandle,
     udp: UdpSession,
@@ -641,6 +676,7 @@ fn spawn_udp_reader(
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut receiver = Receiver::new(udp.session_id);
+        let mut loss = LossInjector::from_env();
         let mut reorderer = FrameReorderer::with_grace(UDP_REORDER_GRACE);
         let mut unwrapper = PtsUnwrapper::default();
         let mut buffer = vec![0u8; UDP_RECEIVE_BUFFER];
@@ -656,6 +692,9 @@ fn spawn_udp_reader(
                     let Ok((length, _source)) = result else {
                         break;
                     };
+                    if loss.should_drop() {
+                        continue;
+                    }
                     let now = Instant::now();
                     if let Ok(Some(frame)) = receiver.ingest_datagram(&buffer[..length], now) {
                         metrics
