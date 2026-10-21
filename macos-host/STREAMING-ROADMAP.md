@@ -11,6 +11,11 @@ Measured on an Apple silicon Mac mini over 5 GHz Wi-Fi, with a Windows
 2560x1440 client. The test scene is a 1440p60 desktop/text probe: a detailed
 photo, 13 px monospace text, a moving gradient tile and a ticker.
 
+**These are software-path baselines.** VideoToolbox's low-latency HEVC
+specification selected the software encoder and rejected CQ, so the CQ rows
+used average-bitrate control. The host now retries the AVE hardware encoder to
+preserve CQ; re-run the probe on that path before comparing.
+
 | Mode | Host | Viewer | Bitrate |
 | --- | --- | --- | --- |
 | 1440p60 HEVC, CQ 0.72 (default) | 56-58 fps | 57-58 fps decoded | 0.7-5 Mbps |
@@ -50,11 +55,12 @@ Known limits:
   sustains 58 fps at 1440p60, while a pathological detailed scene can still
   cost encoder time. 1080p120 and 1440p90 are the safer high-refresh targets on
   the base M4; 1440p120/144 are not yet benchmarked.
-- At 120 fps VideoToolbox's low-latency specification can select the software
-  HEVC encoder, which rejects constant quality. The host now detects that and
-  retries the AVE hardware encoder without low-latency rate control, trading
-  `MaxFrameDelayCount` for hardware throughput and CQ. High-refresh latency
-  needs a glass-to-glass measurement once the desktop is unlocked.
+- On macOS 27/M4, VideoToolbox's low-latency HEVC specification selects the
+  software encoder at every tested frame rate, and that encoder rejects constant
+  quality. The host detects the rejection and retries the AVE hardware encoder
+  without low-latency rate control, trading `MaxFrameDelayCount` for hardware
+  throughput and CQ. The current hardware-CQ path needs a fresh glass-to-glass
+  latency measurement once the desktop is unlocked.
 
 ## What the leaders do
 
@@ -233,9 +239,10 @@ channel and not complicate the media path.
 
 ## Decisions
 
-- **CQ 0.72 is the default.** It delivered 57-58 fps at 0.7-5 Mbps on the
-  desktop probe, versus 18-20 Mbps for VBR at the same frame rate. VBR remains
-  available with `--rc vbr`.
+- **CQ 0.72 is the default.** The earlier software-path baseline held 57-58 fps
+  at 0.7-5 Mbps on the desktop probe, versus 18-20 Mbps for VBR at the same
+  frame rate. Re-measure once the AVE hardware-CQ path is benchmarked. VBR
+  remains available with `--rc vbr`.
 - **TCP remains the working fallback.** The UDP/FEC/NACK path is the next
   transport milestone; do not remove the reliable path until the new one is
   proven on lossy Wi-Fi.
@@ -244,10 +251,10 @@ channel and not complicate the media path.
 - **High refresh is end-to-end.** Do not upsample 60 Hz capture to 120 fps and
   call it 120 fps. The host matches the panel refresh, the encoder runs at the
   negotiated rate, and `helloAck` reports the real rate.
-- **CQ wins over low-latency rate control at high refresh.** If the low-latency
-  spec silently selects software HEVC, the host retries the named AVE hardware
-  encoder. Average-bitrate software encoding is not an acceptable fallback for
-  a 120 fps game stream.
+- **CQ wins over low-latency rate control on this runtime.** If the low-latency
+  spec selects software HEVC, the host retries the named AVE hardware encoder.
+  Average-bitrate software encoding is not an acceptable fallback for a 120 fps
+  game stream, even though it happens to sustain 60 fps on the desktop probe.
 - **No authentication claims until pairing/TLS ships.** Treat the current beta
   as a trusted-LAN tool.
 

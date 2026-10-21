@@ -10,9 +10,9 @@ click instead of a typed IP address.
 This replaces Apple's built-in RFB server for video workloads: RFB can only
 send raw/tiled pixels (about 240 Mbps for 1080p60). VideoToolbox turns the same
 motion into a normal video stream, and the default constant-quality mode spends
-bits only where the scene changes: on a 1440p60 desktop/text probe it averaged
-**0.7-5 Mbps** while a complex scene can still use the configured ceiling.
-HEVC uses roughly 40% fewer bits than H.264 at the same quality. The viewer
+bits only where the scene changes instead of padding every frame to a fixed
+average. A complex scene can still use the configured ceiling. HEVC uses
+roughly 40% fewer bits than H.264 at the same quality. The viewer
 also exposes 90/120/144 fps; with **Match Mac refresh** enabled, the host
 switches the panel to the selected rate before capture so those are real
 frames, not duplicated 60 Hz frames.
@@ -195,7 +195,11 @@ experiment. The TCP transport is also the first bottleneck under a busy 5 GHz
 link at these rates; UDP/FEC/NACK is the next milestone.
 
 The test Mac is a 27" 2560×1440 panel; with that mode active the host captures
-and encodes true 2560×1440:
+and encodes true 2560×1440. **These rows predate the hardware-CQ fallback:**
+VideoToolbox's low-latency HEVC specification selected the software encoder,
+which rejected CQ, so the CQ rows actually used the average-bitrate fallback.
+They remain a useful software-path throughput baseline; the current AVE
+hardware-CQ path needs the same probe.
 
 | Mode | Host | Windows viewer | Bitrate |
 | --- | --- | --- | --- |
@@ -206,15 +210,13 @@ and encodes true 2560×1440:
 | 1440p30 HEVC, VBR 20 Mbps | 29–30 fps | 31 fps decoded | 18–19 Mbps |
 | 1080p60 H.264, VBR | 57–59 fps | 54–58 fps decoded | 5–8 Mbps |
 
-The CQ rows were measured with the low-latency encoder specification on a
-1440p60 desktop/text probe: a detailed photo, 13 px monospace text, a moving
-gradient tile and a ticker. The bitrate is content-dependent — ScreenCaptureKit
-is changed-frames-only, and CQ spends bits only on the regions that move. A
-busy game or video still climbs toward the ceiling, which is why the ceiling
-and quality preset are both exposed. The VBR rows are the earlier fixed-rate
-baseline and remain useful for comparison. High-refresh sessions use the same
-encoder and transport; the host log and the overlay's decoded-fps readout are
-the quickest way to see what the panel and media engine actually sustain.
+The probe is a 1440p60 desktop/text scene: a detailed photo, 13 px monospace
+text, a moving gradient tile and a ticker. The bitrate is content-dependent —
+ScreenCaptureKit is changed-frames-only, and CQ spends bits only on the regions
+that move. A busy game or video still climbs toward the ceiling, which is why
+the ceiling and quality preset are both exposed. High-refresh sessions use the
+same encoder and transport; the host log and the overlay's decoded-fps readout
+are the quickest way to see what the panel and media engine actually sustain.
 
 The viewer picks the full codec string from the handshake, including the
 level implied by the frame rate: `avc1.64002a` (High 4.2) for 1080p60,
@@ -247,19 +249,21 @@ Mbps, frame count and keyframe count.
   target on macOS 26+, and `AverageBitRate` plus `DataRateLimits` on older
   systems.
 - Low-latency encoder specification:
-  `kVTVideoEncoderSpecification_EnableLowLatencyRateControl`,
-  `MaxFrameDelayCount = 0`, `RealTime`, and no frame reordering or temporal
-  layers. The host retries without the spec if an older runtime rejects it.
-- At 120 fps, the low-latency spec can select the **software** HEVC encoder,
-  which rejects `ConstantQualityFactor`. The host detects that, discards the
-  session, and retries with the explicit AVE hardware encoder ID
-  (`com.apple.videotoolbox.videoencoder.ave.hevc`). That keeps hardware encode
-  and CQ, but the hardware-only session does not expose `MaxFrameDelayCount`;
-  `RealTime` plus no reordering still keep the pipeline at one frame in flight.
+  `kVTVideoEncoderSpecification_EnableLowLatencyRateControl` is probed first,
+  with `MaxFrameDelayCount = 0`, `RealTime`, and no frame reordering or temporal
+  layers. The host retries without it if an older runtime rejects it.
+- On the macOS 27/M4 test host, that specification selects the **software** HEVC
+  encoder (`com.apple.videotoolbox.videoencoder.hevc.vcp`) at every tested frame
+  rate. The software encoder rejects `ConstantQualityFactor`, so the host
+  detects the rejection and retries with the explicit AVE hardware encoder ID
+  (`com.apple.videotoolbox.videoencoder.ave.hevc`) without low-latency rate
+  control. That keeps hardware encode and CQ; the AVE session also rejects
+  `MaxFrameDelayCount`, so this path relies on `RealTime` plus no reordering.
+  The log shows the probe rejection and then `encoder ready: ... hardware`.
 - `PrioritizeEncodingSpeedOverQuality` is **enabled**: the selected frame rate
   comes first, and constant-quality mode still decides how many bits each frame
-  gets. On the 1440p60 probe the encoder held 56-58 fps with no visible quality
-  penalty.
+  gets. The 56-58 fps figure above is from the earlier software path, so it does
+  not validate the current hardware-CQ path.
 - ScreenCaptureKit delivers NV12 directly; there is no BGRA→NV12 conversion
   on the hot path.
 - Socket writes happen on the encoder's callback queue, so a slow client

@@ -33,11 +33,10 @@ Apple's built-in Screen Sharing is a pixel protocol: one full 1080p frame is
 8.29 MB, so video tops out at 4-5 fps over Wi-Fi. The `macos-host/` directory
 contains a native Swift host that captures with **ScreenCaptureKit**, encodes
 with **VideoToolbox HEVC or H.264**, and uses content-adaptive constant quality
-by default. On a 1440p60 desktop/text probe the Windows client decoded
-**57-58 fps at 0.7-5 Mbps**; the bitrate selector is a ceiling, not a target
-(CQ allows a short 1.15x burst headroom), and the average stays far below it.
-HEVC uses roughly 2.5x fewer bits than H.264 at the same quality, and H.264 is
-the automatic fallback.
+by default. The bitrate selector is a ceiling, not a target (CQ allows a short
+1.15x burst headroom), so desktop/text scenes stay far below it while a complex
+scene can still use the full budget. HEVC uses roughly 2.5x fewer bits than
+H.264 at the same quality, and H.264 is the automatic fallback.
 
 On the Mac:
 
@@ -46,6 +45,7 @@ cd macos-host
 swift build -c release
 .build/release/orchardpane-host --encodetest --codec hevc --seconds 2  # no permission needed
 .build/release/orchardpane-host --selftest --seconds 5                # needs Screen Recording
+caffeinate -u -t 2                                                    # wake a sleeping panel
 caffeinate -d -i -m .build/release/orchardpane-host --port 5901 --fps 144 --bitrate 80000
 ```
 
@@ -65,11 +65,10 @@ for permissions and `macos-host/PROTOCOL.md` for the wire format.
 Requirements: macOS 13+, Screen Recording and Accessibility permissions.
 Constant-quality mode needs macOS 27; older systems automatically use VBR. The
 host package is compiled against a real macOS 14 SDK in CI on every push. The
-Windows client has been verified end-to-end at **2560x1440 @ 60 fps HEVC
-(57-58 fps decoded, 0.7-5 Mbps with CQ)** and **2560x1440 @ 30 fps (31 fps
-decoded, 0.4-3.4 Mbps)**, with automatic H.264 fallback (verified by pinning
-the host with `--codec h264`). High-refresh modes are available but remain
-hardware- and panel-dependent: 1080p120 and 1440p90 are the safer targets on
+Windows client has been verified end-to-end at **2560x1440 @ 60 fps HEVC** and
+**2560x1440 @ 30 fps**, with automatic H.264 fallback (verified by pinning the
+host with `--codec h264`). The current hardware-CQ fallback and the high-refresh
+paths still need a full benchmark; 1080p120 and 1440p90 are the safer targets on
 the base M4, while 1440p144 is an experiment. The existing RFB session path is
 unchanged.
 
@@ -91,10 +90,9 @@ The current TCP transport is the reliable baseline for a trusted LAN.
   installers. OrchardPane currently targets a trusted LAN and has no
   authentication on the beta stream; pairing/TLS and relay are on the roadmap.
 - **Where OrchardPane wins:** it is a native macOS host with no GPU-vendor
-  lock-in, a very efficient HEVC desktop mode (0.7-5 Mbps for the 1440p60
-  probe versus 18-20 Mbps for VBR), selectable 90/120/144 fps with automatic
-  panel-refresh matching, local-cursor input latency, and a simple Bonjour +
-  auto-connect setup.
+  lock-in, an efficient constant-quality HEVC desktop mode, selectable
+  90/120/144 fps with automatic panel-refresh matching, local-cursor input
+  latency, and a simple Bonjour + auto-connect setup.
 
 The roadmap is explicit about the remaining gaps: UDP/FEC/NACK/pacing,
 bounded sender queue and adaptive bitrate, loss resilience without RFI,
