@@ -74,14 +74,26 @@ private func format(_ refreshRate: Double) -> String {
 
 private func setDisplayModePersistently(displayID: CGDirectDisplayID,
                                         mode: CGDisplayMode) -> Bool {
-    var configuration: CGDisplayConfigRef?
-    guard CGBeginDisplayConfiguration(&configuration) == .success,
-          let configuration = configuration else {
-        return false
+    // Core Graphics display configuration is not documented as thread-safe;
+    // the server handshake runs on a worker queue, so apply it on the main
+    // thread where the run loop already services AppKit/TCC callbacks.
+    var changed = false
+    let apply = {
+        var configuration: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&configuration) == .success,
+              let configuration = configuration else {
+            return
+        }
+        guard CGConfigureDisplayWithDisplayMode(configuration, displayID, mode, nil) == .success else {
+            _ = CGCancelDisplayConfiguration(configuration)
+            return
+        }
+        changed = CGCompleteDisplayConfiguration(configuration, .permanently) == .success
     }
-    guard CGConfigureDisplayWithDisplayMode(configuration, displayID, mode, nil) == .success else {
-        _ = CGCancelDisplayConfiguration(configuration)
-        return false
+    if Thread.isMainThread {
+        apply()
+    } else {
+        DispatchQueue.main.sync(execute: apply)
     }
-    return CGCompleteDisplayConfiguration(configuration, .permanently) == .success
+    return changed
 }

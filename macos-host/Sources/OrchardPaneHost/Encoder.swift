@@ -165,9 +165,10 @@ final class VideoEncoder {
         setProperty(kVTCompressionPropertyKey_AllowTemporalCompression, kCFBooleanFalse)
         // Never hold a frame waiting for a future reference frame.
         setProperty(kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: 0))
-        // Encode at 60 fps first. Constant-quality mode still decides how many
-        // bits each frame gets; this only stops the encoder from sacrificing
-        // frame rate to squeeze out the last few percent of compression.
+        // Encode at the negotiated frame rate first. Constant-quality mode still
+        // decides how many bits each frame gets; this only stops the encoder
+        // from sacrificing frame rate to squeeze out the last few percent of
+        // compression.
         setProperty(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue)
         setProperty(kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: fps))
         // A keyframe is by far the largest packet. TCP already guarantees
