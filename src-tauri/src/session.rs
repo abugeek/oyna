@@ -14,6 +14,15 @@ use orchardpane_rfb_protocol::{
     connect_split, Credentials, DirtyRect, OrchardWireControl, RfbError, ServerEvent, ServerInit,
 };
 
+/// How long to wait for in-flight replies to drain before sending the lossless
+/// settle repaint anyway. Apple's host holds incremental requests while idle, so
+/// waiting for a fully empty window can block refinement forever.
+const SETTLE_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// How long to wait for the settle repaint to complete before unblocking the
+/// request window again.
+const SETTLE_WAIT_TIMEOUT: Duration = Duration::from_millis(1500);
+
 /// Maximum number of `FramebufferUpdateRequest`s kept in flight against an
 /// Apple Screen Sharing host.
 ///
@@ -297,7 +306,16 @@ impl MacSessionHandle {
             let mut current_quality_mode = String::from("BalancedAdaptive");
             let mut pending_lossless_settle = false;
             let mut awaiting_lossless_settle_frame = false;
+            // BalancedAdaptive hybrid state: the session rests on the bit-exact
+            // zlib tier and only drops to Apple's cheap 0x3ea tier while a large
+            // region is in motion. A full-screen lossless frame costs ~160 ms on
+            // the host (measured: 8.29 MB at ~52 MB/s), so staying lossless
+            // during video or a full-screen drag crawls at 4-5 fps. 0x3ea costs
+            // ~50 ms per frame, ~4x faster, at the price of 5-bit colour - which
+            // is acceptable transiently but must never be the resting image.
+            let mut lossy_motion_mode = false;
             let mut settle_target_bottom: u16 = 0;
+            let mut settle_requested_at = tokio::time::Instant::now();
             loop {
                 tokio::select! {
                     Some(cmd) = cmd_rx.recv() => {
@@ -306,17 +324,16 @@ impl MacSessionHandle {
                                 current_quality_mode.clone_from(&mode);
                                 pending_lossless_settle = false;
                                 awaiting_lossless_settle_frame = false;
+                                lossy_motion_mode = false;
                                 if is_apple_server {
                                     // Apple hosts re-negotiate their codec
                                     // tier with a fresh SetEncodings call.
                                     //
-                                    // Clarity is the product priority, so every
-                                    // tier except `HighFramerate` streams
-                                    // bit-exact 32-bit zlib. Only `HighFramerate`
-                                    // keeps Apple's 0x3ea tier: it is ~6x cheaper
-                                    // on the wire but quantizes colour to 5 bits
-                                    // per channel, which is what made motion look
-                                    // washed out and ghosted.
+                                    // Every tier except `HighFramerate` starts on
+                                    // bit-exact 32-bit zlib. `BalancedAdaptive`
+                                    // additionally drops to 0x3ea on its own while
+                                    // a large region moves, then settles back to
+                                    // lossless once the screen goes quiet.
                                     let lossless = mode != "HighFramerate";
                                     let encodings = orchardpane_rfb_protocol::apple_encodings(lossless);
                                     if let Err(e) = writer.set_encodings(&encodings).await {
@@ -525,6 +542,7 @@ impl MacSessionHandle {
                             if barrier.frame_encoding == Some(0x3ea) {
                                 last_motion_at = tokio::time::Instant::now();
                                 pending_lossless_settle = true;
+                                lossy_motion_mode = true;
                             } else if barrier.frame_encoding == Some(6)
                                 && awaiting_lossless_settle_frame
                                 && barrier
@@ -533,17 +551,47 @@ impl MacSessionHandle {
                             {
                                 awaiting_lossless_settle_frame = false;
                                 lossless_settle_completed = true;
+                                lossy_motion_mode = false;
                                 tracing::debug!(
                                     mac_id = %write_mac_id,
-                                    "Apple lossless settle complete; restoring 0x3ea motion tier"
+                                    "Apple lossless settle complete; resting on lossless tier"
                                 );
-                                // Stationary dirty region is now refined to bit-exact 32-bit 4:4:4 RGBA;
-                                // restore 0x3ea as the primary encoding for the next motion burst.
-                                let fast_encodings = orchardpane_rfb_protocol::apple_encodings(false);
-                                let _ = writer.set_encodings(&fast_encodings).await;
-                                let _ = writer
-                                    .send_auto_framebuffer_update(0, 0, writer.width, writer.height)
-                                    .await;
+                                // Deliberately do NOT restore the 0x3ea tier
+                                // here. The refined frame is the resting image;
+                                // the next large movement re-enters the fast tier
+                                // on demand.
+                            }
+
+                            // Enter the fast tier when a large region changes at
+                            // once. Small updates (caret, clock, a text cursor)
+                            // stay lossless: they are cheap either way, and
+                            // switching there would only add colour banding to a
+                            // still image. The frame that completes a lossless
+                            // settle repaint is excluded so the settle cannot
+                            // immediately bounce back into the fast tier.
+                            if !lossy_motion_mode
+                                && !lossless_settle_completed
+                                && !awaiting_lossless_settle_frame
+                                && !pending_full_refresh
+                            {
+                                if let Some((x0, y0, x1, y1)) = barrier.dirty_bounds {
+                                    let area = u64::from(x1 - x0) * u64::from(y1 - y0);
+                                    let screen =
+                                        u64::from(barrier.width) * u64::from(barrier.height);
+                                    if screen > 0 && area.saturating_mul(16) >= screen {
+                                        let fast_encodings =
+                                            orchardpane_rfb_protocol::apple_encodings(false);
+                                        if writer.set_encodings(&fast_encodings).await.is_ok() {
+                                            lossy_motion_mode = true;
+                                            pending_lossless_settle = false;
+                                            tracing::debug!(
+                                                mac_id = %write_mac_id,
+                                                area_pct = area.saturating_mul(100) / screen,
+                                                "Large update; switching to fast 0x3ea tier for motion"
+                                            );
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -606,15 +654,23 @@ impl MacSessionHandle {
                             && pending_lossless_settle
                             && !awaiting_lossless_settle_frame
                             && last_motion_at.elapsed() >= lossless_settle_delay
-                            // Drain every in-flight reply before switching the
-                            // encoding list. If a queued `0x3ea` (lossy) frame
-                            // arrives after we ask for lossless, it paints
-                            // stale RGB565 pixels over the freshly refined
-                            // region, which is exactly the ghost/smear seen
-                            // while moving the cursor.
-                            && outstanding_requests == 0
+                            // Prefer a fully drained window before switching the
+                            // encoding list: a queued `0x3ea` (lossy) frame that
+                            // lands after the lossless repaint paints stale
+                            // RGB565 pixels back over the refined region.
+                            //
+                            // But Apple's host holds incremental requests while
+                            // the screen is idle, so the window can stay
+                            // non-empty forever. Once the drain grace period
+                            // expires, send the repaint anyway: TCP ordering puts
+                            // it after every queued reply, so the resting image
+                            // is still the lossless one.
+                            && (outstanding_requests == 0
+                                || last_motion_at.elapsed()
+                                    >= lossless_settle_delay + SETTLE_DRAIN_TIMEOUT)
                         {
                             pending_lossless_settle = false;
+                            lossy_motion_mode = false;
                             // Refine the whole framebuffer, not just the union of
                             // the last motion frame's dirty bounds. A swept
                             // cursor path leaves lossy pixels outside that
@@ -622,9 +678,11 @@ impl MacSessionHandle {
                             // stale RGB565 survives on screen.
                             settle_target_bottom = writer.height;
                             awaiting_lossless_settle_frame = true;
+                            settle_requested_at = tokio::time::Instant::now();
                             tracing::debug!(
                                 mac_id = %write_mac_id,
                                 idle_ms = lossless_settle_delay.as_millis(),
+                                outstanding_requests,
                                 "Apple lossless settle: requesting full-screen lossless repaint"
                             );
                             let lossless_encodings = orchardpane_rfb_protocol::apple_encodings(true);
@@ -640,6 +698,18 @@ impl MacSessionHandle {
                             } else {
                                 awaiting_lossless_settle_frame = false;
                             }
+                        } else if awaiting_lossless_settle_frame
+                            && settle_requested_at.elapsed() >= SETTLE_WAIT_TIMEOUT
+                        {
+                            // The repaint never completed (coalesced away or the
+                            // host dropped it). Stop blocking the request window
+                            // so the stream cannot stall; the next motion burst
+                            // re-arms the settle.
+                            awaiting_lossless_settle_frame = false;
+                            tracing::debug!(
+                                mac_id = %write_mac_id,
+                                "Apple lossless settle wait timed out; resuming normal updates"
+                            );
                         }
                     }
                     _ = stall_ticker.tick() => {
