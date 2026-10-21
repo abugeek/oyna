@@ -1,7 +1,7 @@
 //! Client for the OrchardStream Video v1 protocol spoken by the macOS host
-//! (`macos-host/`). Frames are H.264 Annex-B access units and are forwarded to
-//! the webview as a packed binary message that `StreamView.tsx` feeds straight
-//! into WebCodecs.
+//! (`macos-host/`). Frames are H.264 or HEVC Annex-B access units and are
+//! forwarded to the webview as a packed binary message that `StreamView.tsx`
+//! feeds straight into WebCodecs.
 //!
 //! Wire format: see `macos-host/PROTOCOL.md`.
 
@@ -12,6 +12,7 @@ use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
@@ -64,16 +65,23 @@ fn packet(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-fn hello_packet(width: u16, height: u16, fps: u16, bitrate_kbps: u32) -> Vec<u8> {
+fn hello_packet(width: u16, height: u16, fps: u16, bitrate_kbps: u32, codec: u8) -> Vec<u8> {
     let mut payload = Vec::with_capacity(14);
     payload.extend_from_slice(&1u16.to_be_bytes()); // protocol version
-    payload.push(1); // codec: H.264 Annex-B
+    payload.push(codec); // 1 = H.264 Annex-B, 2 = HEVC Annex-B
     payload.push(0);
     payload.extend_from_slice(&width.to_be_bytes());
     payload.extend_from_slice(&height.to_be_bytes());
     payload.extend_from_slice(&fps.to_be_bytes());
     payload.extend_from_slice(&bitrate_kbps.to_be_bytes());
     packet(TYPE_HELLO, 0, &payload)
+}
+
+fn codec_name(id: u8) -> &'static str {
+    match id {
+        2 => "hevc",
+        _ => "h264",
+    }
 }
 
 fn parse_ack(payload: &[u8]) -> Result<StreamInfo, String> {
@@ -84,7 +92,7 @@ fn parse_ack(payload: &[u8]) -> Result<StreamInfo, String> {
     if status != 0 {
         let reason = match status {
             1 => "the host is already streaming to another client",
-            2 => "the host does not support H.264",
+            2 => "the host could not start the requested codec",
             _ => "the host rejected the request",
         };
         return Err(reason.to_string());
@@ -103,7 +111,7 @@ fn parse_ack(payload: &[u8]) -> Result<StreamInfo, String> {
         display_id,
         point_width,
         point_height,
-        codec: "avc1.64002a".to_string(),
+        codec: codec_name(payload[1]).to_string(),
     })
 }
 
@@ -164,6 +172,92 @@ async fn enqueue(manager: &StreamManager, packet: Vec<u8>) {
     }
 }
 
+struct OpenedSession {
+    info: StreamInfo,
+    read_half: OwnedReadHalf,
+    write_half: OwnedWriteHalf,
+}
+
+enum OpenFailure {
+    /// The host answered `.unsupported`, so another codec may work.
+    Unsupported,
+    Message(String),
+}
+
+async fn open_session(
+    address: &str,
+    width: u16,
+    height: u16,
+    fps: u16,
+    bitrate_kbps: u32,
+    codec: u8,
+) -> Result<OpenedSession, OpenFailure> {
+    let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(address))
+        .await
+        .map_err(|_| OpenFailure::Message(format!("connect to {address}: timed out")))?
+        .map_err(|e| OpenFailure::Message(format!("connect to {address}: {e}")))?;
+    stream
+        .set_nodelay(true)
+        .map_err(|e| OpenFailure::Message(format!("set TCP_NODELAY: {e}")))?;
+
+    let (mut read_half, mut write_half) = stream.into_split();
+    write_half
+        .write_all(&hello_packet(width, height, fps, bitrate_kbps, codec))
+        .await
+        .map_err(|e| OpenFailure::Message(format!("send hello: {e}")))?;
+
+    // The host may still be starting ScreenCaptureKit (or waiting for the user
+    // to answer the Screen Recording prompt), so give the handshake room.
+    let (kind, payload) =
+        tokio::time::timeout(Duration::from_secs(30), read_packet(&mut read_half))
+            .await
+            .map_err(|_| OpenFailure::Message(format!("{address} did not answer the handshake")))?
+            .map_err(OpenFailure::Message)?;
+    if kind != TYPE_ACK {
+        return Err(OpenFailure::Message(format!(
+            "expected hello ack, got packet type {kind}"
+        )));
+    }
+    if payload.first() == Some(&2) {
+        return Err(OpenFailure::Unsupported);
+    }
+    let info = parse_ack(&payload).map_err(OpenFailure::Message)?;
+    Ok(OpenedSession {
+        info,
+        read_half,
+        write_half,
+    })
+}
+
+/// Opens a session, retrying once with H.264 when an HEVC-capable client asks
+/// for HEVC but the Mac's encoder cannot provide it (or the operator pinned
+/// the host to H.264).
+async fn open_with_fallback(
+    address: &str,
+    width: u16,
+    height: u16,
+    fps: u16,
+    bitrate_kbps: u32,
+    codec: u8,
+) -> Result<OpenedSession, String> {
+    match open_session(address, width, height, fps, bitrate_kbps, codec).await {
+        Ok(session) => Ok(session),
+        Err(OpenFailure::Unsupported) if codec == 2 => {
+            tracing::info!(%address, "host rejected HEVC; retrying with H.264");
+            open_session(address, width, height, fps, bitrate_kbps, 1)
+                .await
+                .map_err(|failure| match failure {
+                    OpenFailure::Unsupported => {
+                        "the host does not support H.264 either".to_string()
+                    }
+                    OpenFailure::Message(message) => message,
+                })
+        }
+        Err(OpenFailure::Unsupported) => Err("the host rejected the stream request".to_string()),
+        Err(OpenFailure::Message(message)) => Err(message),
+    }
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn connect_orchard_stream(
@@ -175,44 +269,30 @@ pub(crate) async fn connect_orchard_stream(
     height: Option<u16>,
     fps: Option<u16>,
     bitrate_kbps: Option<u32>,
+    codec: Option<u8>,
     on_frame: Channel<InvokeResponseBody>,
 ) -> Result<StreamInfo, String> {
     let address = format!("{host}:{port}");
-    let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(&address))
-        .await
-        .map_err(|_| format!("connect to {address}: timed out"))?
-        .map_err(|e| format!("connect to {address}: {e}"))?;
-    stream
-        .set_nodelay(true)
-        .map_err(|e| format!("set TCP_NODELAY: {e}"))?;
-
-    let (mut read_half, mut write_half) = stream.into_split();
-    write_half
-        .write_all(&hello_packet(
-            width.unwrap_or(1920),
-            height.unwrap_or(1080),
-            fps.unwrap_or(60),
-            bitrate_kbps.unwrap_or(20_000),
-        ))
-        .await
-        .map_err(|e| format!("send hello: {e}"))?;
-
-    // The host may still be starting ScreenCaptureKit (or waiting for the user
-    // to answer the Screen Recording prompt), so give the handshake room.
-    let (kind, payload) =
-        tokio::time::timeout(Duration::from_secs(30), read_packet(&mut read_half))
-            .await
-            .map_err(|_| format!("{address} did not answer the handshake"))??;
-    if kind != TYPE_ACK {
-        return Err(format!("expected hello ack, got packet type {kind}"));
-    }
-    let info = parse_ack(&payload)?;
+    let OpenedSession {
+        info,
+        mut read_half,
+        mut write_half,
+    } = open_with_fallback(
+        &address,
+        width.unwrap_or(1920),
+        height.unwrap_or(1080),
+        fps.unwrap_or(60),
+        bitrate_kbps.unwrap_or(20_000),
+        codec.unwrap_or(1),
+    )
+    .await?;
 
     tracing::info!(
         %address,
         width = info.width,
         height = info.height,
         fps = info.fps,
+        codec = %info.codec,
         "OrchardStream host connected"
     );
 
@@ -332,7 +412,7 @@ mod tests {
 
     #[test]
     fn hello_matches_the_wire_format() {
-        let packet = hello_packet(1920, 1080, 60, 20_000);
+        let packet = hello_packet(1920, 1080, 60, 20_000, 2);
         assert_eq!(&packet[0..4], MAGIC);
         assert_eq!(packet[4], TYPE_HELLO);
         assert_eq!(
@@ -340,7 +420,7 @@ mod tests {
             14
         );
         assert_eq!(u16::from_be_bytes([packet[16], packet[17]]), 1);
-        assert_eq!(packet[18], 1);
+        assert_eq!(packet[18], 2);
         assert_eq!(u16::from_be_bytes([packet[20], packet[21]]), 1920);
         assert_eq!(u16::from_be_bytes([packet[22], packet[23]]), 1080);
         assert_eq!(u16::from_be_bytes([packet[24], packet[25]]), 60);
@@ -354,7 +434,7 @@ mod tests {
     fn ack_parses_the_host_reply() {
         let mut payload = Vec::new();
         payload.push(0); // ok
-        payload.push(1); // h264
+        payload.push(2); // hevc
         payload.extend_from_slice(&1920u16.to_be_bytes());
         payload.extend_from_slice(&1080u16.to_be_bytes());
         payload.extend_from_slice(&60u16.to_be_bytes());
@@ -369,7 +449,7 @@ mod tests {
         assert_eq!(info.display_id, 7);
         assert_eq!(info.point_width, 1920.0);
         assert_eq!(info.point_height, 1080.0);
-        assert_eq!(info.codec, "avc1.64002a");
+        assert_eq!(info.codec, "hevc");
     }
 
     #[test]

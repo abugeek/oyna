@@ -130,10 +130,14 @@ func stopCaptureSync(_ capturer: ScreenCapturer) {
 func fitSize(display: SCDisplay, maxWidth: Int, maxHeight: Int) -> (Int, Int) {
     let pixelWidth = max(2, Int(CGDisplayPixelsWide(display.displayID)))
     let pixelHeight = max(2, Int(CGDisplayPixelsHigh(display.displayID)))
-    var width = min(max(2, maxWidth), pixelWidth)
+    // A zero cap means "native display size". Never upscale: 1440p content
+    // must come from a 1440p desktop, not from stretching 1080p pixels.
+    let capWidth = maxWidth > 0 ? min(maxWidth, pixelWidth) : pixelWidth
+    let capHeight = maxHeight > 0 ? min(maxHeight, pixelHeight) : pixelHeight
+    var width = max(2, capWidth)
     var height = Int((Double(width) * Double(pixelHeight) / Double(pixelWidth)).rounded())
-    if height > maxHeight {
-        height = min(max(2, maxHeight), pixelHeight)
+    if height > capHeight {
+        height = max(2, capHeight)
         width = Int((Double(height) * Double(pixelWidth) / Double(pixelHeight)).rounded())
     }
     width = max(2, width & ~1)

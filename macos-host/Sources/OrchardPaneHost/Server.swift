@@ -169,7 +169,7 @@ final class ClientSession {
     private var closed = false
     private var ready = false
     private var capturer: ScreenCapturer?
-    private var encoder: H264Encoder?
+    private var encoder: VideoEncoder?
     private var injector: InputInjector?
 
     init(fd: Int32, options: HostOptions) {
@@ -197,11 +197,18 @@ final class ClientSession {
             log("client: protocol version \(hello.version) is not supported")
             return
         }
-        guard hello.codec == 1 else {
-            let ack = encodeHelloAck(status: .unsupported, codec: 1, width: 0, height: 0,
+        guard let codec = VideoCodec(rawValue: hello.codec) else {
+            let ack = encodeHelloAck(status: .unsupported, codec: VideoCodec.h264.rawValue, width: 0, height: 0,
                                      fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
             sendPacket(type: .helloAck, flags: 0, payload: ack)
-            log("client: requested unsupported codec \(hello.codec)")
+            log("client: requested unknown codec \(hello.codec)")
+            return
+        }
+        if let forced = options.codec, forced != codec {
+            let ack = encodeHelloAck(status: .unsupported, codec: forced.rawValue, width: 0, height: 0,
+                                     fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
+            sendPacket(type: .helloAck, flags: 0, payload: ack)
+            log("client: requested \(codec.label) but this host is pinned to \(forced.label)")
             return
         }
 
@@ -209,6 +216,17 @@ final class ClientSession {
             try startStream(hello: hello)
         } catch {
             log("failed to start stream: \(error)")
+            // Never leave the client waiting for a hello ack that will not
+            // arrive: tell it which kind of failure this was and let it retry
+            // with H.264 when the requested codec is the problem.
+            var status = AckStatus.badRequest
+            if case HostError.unsupported = error {
+                status = .unsupported
+            }
+            let failure = encodeHelloAck(status: status, codec: hello.codec,
+                                         width: 0, height: 0, fps: 0, displayID: 0,
+                                         pointWidth: 0, pointHeight: 0)
+            sendPacket(type: .helloAck, flags: 0, payload: failure)
             return
         }
 
@@ -221,12 +239,16 @@ final class ClientSession {
         let pixelWidth = max(2, Int(CGDisplayPixelsWide(display.displayID)))
         let pixelHeight = max(2, Int(CGDisplayPixelsHigh(display.displayID)))
 
+        // A zero --max-width/--max-height means "native display"; the client
+        // can still ask for something smaller, but never for an upscale.
+        let capWidth = options.maxWidth > 0 ? min(options.maxWidth, pixelWidth) : pixelWidth
+        let capHeight = options.maxHeight > 0 ? min(options.maxHeight, pixelHeight) : pixelHeight
         let requestedWidth = hello.desiredWidth == 0
-            ? min(options.maxWidth, pixelWidth)
-            : min(Int(hello.desiredWidth), min(options.maxWidth, pixelWidth))
+            ? capWidth
+            : min(Int(hello.desiredWidth), capWidth)
         let requestedHeight = hello.desiredHeight == 0
-            ? min(options.maxHeight, pixelHeight)
-            : min(Int(hello.desiredHeight), min(options.maxHeight, pixelHeight))
+            ? capHeight
+            : min(Int(hello.desiredHeight), capHeight)
 
         var width = max(2, requestedWidth)
         var height = Int((Double(width) * Double(pixelHeight) / Double(pixelWidth)).rounded())
@@ -242,7 +264,20 @@ final class ClientSession {
         // hard ceiling so a remote user cannot saturate a constrained link.
         let bitrate = min(min(max(1000, Int(hello.bitrateKbps)), max(1000, options.bitrateKbps)), 100_000)
 
-        let encoder = try H264Encoder.create(width: width, height: height, fps: fps, bitrateKbps: bitrate)
+        let codec = VideoCodec(rawValue: hello.codec) ?? .h264
+        let encoder: VideoEncoder
+        do {
+            encoder = try VideoEncoder.create(codec: codec,
+                                              width: width,
+                                              height: height,
+                                              fps: fps,
+                                              bitrateKbps: bitrate,
+                                              rateControl: options.rateControl)
+        } catch {
+            // Let the client fall back to H.264 instead of staring at a dead
+            // socket when an encoder is unavailable on this machine.
+            throw HostError.unsupported("cannot start the \(codec.label) encoder: \(error)")
+        }
         self.encoder = encoder
 
         let capturer = ScreenCapturer()
@@ -281,7 +316,7 @@ final class ClientSession {
 
         let ack = encodeHelloAck(
             status: .ok,
-            codec: 1,
+            codec: codec.rawValue,
             width: UInt16(width),
             height: UInt16(height),
             fps: UInt16(fps),
@@ -293,11 +328,8 @@ final class ClientSession {
         do {
             try startCaptureSync(capturer, width: width, height: height, fps: fps, showCursor: options.showCursor)
         } catch {
-            // The handshake has not been answered yet, so tell the client why
-            // instead of leaving it waiting for video that will never arrive.
-            let failure = encodeHelloAck(status: .badRequest, codec: 1, width: 0, height: 0,
-                                         fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
-            sendPacket(type: .helloAck, flags: 0, payload: failure)
+            // The handshake has not been answered yet; `run` reports the
+            // failure to the client before closing the socket.
             throw error
         }
 
@@ -314,7 +346,7 @@ final class ClientSession {
         }
         writeLock.unlock()
 
-        log("streaming \(width)x\(height) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID)")
+        log("streaming \(width)x\(height) \(codec.label) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID), \(options.rateControl.rawValue)")
     }
 
     private func readLoop() {

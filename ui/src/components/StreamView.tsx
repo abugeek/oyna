@@ -14,7 +14,53 @@ type StreamInfo = {
 
 type Status = "idle" | "connecting" | "live" | "error";
 
+type CodecMode = "auto" | "hevc" | "h264";
+
+type OrchardHost = {
+  name: string;
+  ip: string;
+  port: number;
+  codecs?: string[];
+};
+
+type SavedSettings = {
+  host?: string;
+  port?: number;
+  bitrateKbps?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  codecMode?: CodecMode;
+};
+
 const VIDEO_MESSAGE_KIND = 1;
+const SETTINGS_KEY = "orchardstream.settings.v1";
+
+const RESOLUTIONS = [
+  { label: "1080p", width: 1920, height: 1080 },
+  { label: "1440p", width: 2560, height: 1440 },
+  { label: "4K", width: 3840, height: 2160 },
+] as const;
+
+function loadSettings(): SavedSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    return raw ? (JSON.parse(raw) as SavedSettings) : {};
+  } catch {
+    return {};
+  }
+}
+
+const SAVED = loadSettings();
+
+function savedResolutionIndex(): number {
+  const index = RESOLUTIONS.findIndex(
+    (preset) => preset.width === SAVED.width && preset.height === SAVED.height,
+  );
+  // Default to 1440p when the Mac's desktop is 1440p; the host clamps down if
+  // the display is smaller, and the decoder gets the real size from the ack.
+  return index >= 0 ? index : 1;
+}
 
 const MODIFIER_CODES = new Set(["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"]);
 
@@ -52,6 +98,25 @@ function avcCodec(width: number, height: number): string {
   return "avc1.64002a";
 }
 
+function hevcCodec(width: number, height: number, fps: number): string {
+  // HEVC levels are limited by luma samples per second, not just frame size:
+  // 1080p60 needs level 5.0, 1440p60 level 5.1, and 4K60 level 6.1.
+  const lumaRate = width * height * fps;
+  let level = 123; // 4.1
+  if (lumaRate > 535_680_000) {
+    level = 183; // 6.1
+  } else if (lumaRate > 267_840_000) {
+    level = 156; // 5.2
+  } else if (lumaRate > 133_920_000) {
+    level = 153; // 5.1
+  } else if (lumaRate > 66_960_000) {
+    level = 150; // 5.0
+  }
+  // hev1 (rather than hvc1) tells WebCodecs that VPS/SPS/PPS arrive in-band
+  // with each keyframe, which is exactly what the host sends.
+  return `hev1.1.6.L${level}.B0`;
+}
+
 export function StreamView({ onClose }: { onClose: () => void }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
@@ -63,9 +128,14 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const syntheticModifiersRef = useRef(new Set<string>());
   const releaseInputRef = useRef<() => void>(() => {});
 
-  const [host, setHost] = useState("192.168.1.3");
-  const [port, setPort] = useState("5901");
-  const [bitrateKbps, setBitrateKbps] = useState(12_000);
+  const [host, setHost] = useState(SAVED.host ?? "192.168.1.3");
+  const [port, setPort] = useState(String(SAVED.port ?? 5901));
+  const [bitrateKbps, setBitrateKbps] = useState(SAVED.bitrateKbps ?? 20_000);
+  const [resolutionIndex, setResolutionIndex] = useState(savedResolutionIndex);
+  const [fps, setFps] = useState(SAVED.fps === 30 ? 30 : 60);
+  const [codecMode, setCodecMode] = useState<CodecMode>(SAVED.codecMode ?? "auto");
+  const [hosts, setHosts] = useState<OrchardHost[]>([]);
+  const [scanning, setScanning] = useState(false);
   const [status, setStatus] = useState<Status>("idle");
   const [message, setMessage] = useState("");
   const [info, setInfo] = useState<StreamInfo | null>(null);
@@ -73,6 +143,54 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const frameCountRef = useRef(0);
 
   const supported = typeof VideoDecoder !== "undefined";
+  const resolution = RESOLUTIONS[resolutionIndex] ?? RESOLUTIONS[1];
+
+  // Remember the last successful setup so reopening the overlay (or
+  // restarting the app) is a single click.
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        SETTINGS_KEY,
+        JSON.stringify({
+          host: host.trim(),
+          port: Number(port) || 5901,
+          bitrateKbps,
+          width: resolution.width,
+          height: resolution.height,
+          fps,
+          codecMode,
+        }),
+      );
+    } catch {
+      // Storage can be unavailable in hardened webviews; settings are a nicety.
+    }
+  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode]);
+
+  const scan = useCallback(async () => {
+    setScanning(true);
+    try {
+      const found = await invoke<OrchardHost[]>("discover_orchard_hosts", { timeoutMs: 1800 });
+      setHosts(found);
+      // One Mac on the LAN? Use it immediately. Several? Let the user choose.
+      const [only] = found;
+      if (found.length === 1 && only) {
+        setHost(only.ip);
+        setPort(String(only.port));
+      }
+    } catch {
+      // Discovery is only a shortcut; typing the address still works.
+    } finally {
+      setScanning(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    // Defer so discovery does not start a state update during the effect body.
+    const timer = window.setTimeout(() => {
+      void scan();
+    }, 100);
+    return () => window.clearTimeout(timer);
+  }, [scan]);
 
   // Draw the newest decoded frame on the next animation frame. WebCodecs
   // hands us frames on its own thread-ish cadence; keeping only the latest
@@ -154,11 +272,45 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     if (status === "connecting" || status === "live") {
       return;
     }
+    if (!host.trim()) {
+      setStatus("error");
+      setMessage("Enter the Mac's address or press Scan.");
+      return;
+    }
 
     setStatus("connecting");
     setMessage("");
     setInfo(null);
     frameCountRef.current = 0;
+
+    // Probe before opening the socket: HEVC is the better codec, but it needs
+    // the Windows HEVC extension and hardware decode. Falling back here keeps
+    // the host from producing a stream this machine cannot display.
+    let requestedCodec = 1;
+    if (codecMode !== "h264" && typeof VideoDecoder.isConfigSupported === "function") {
+      const candidate = hevcCodec(resolution.width, resolution.height, fps);
+      let canDecodeHevc = false;
+      try {
+        const probe = await VideoDecoder.isConfigSupported({
+          codec: candidate,
+          codedWidth: resolution.width,
+          codedHeight: resolution.height,
+          hardwareAcceleration: "prefer-hardware",
+        });
+        canDecodeHevc = Boolean(probe.supported);
+      } catch {
+        // A malformed codec string or a missing decoder leaves it false.
+      }
+      if (canDecodeHevc) {
+        requestedCodec = 2;
+      } else if (codecMode === "hevc") {
+        setStatus("error");
+        setMessage(
+          "This WebView2 build cannot decode HEVC. Install the HEVC Video Extensions or choose H.264.",
+        );
+        return;
+      }
+    }
 
     const decoder = new VideoDecoder({
       output: (frame) => {
@@ -206,17 +358,23 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       const result = await invoke<StreamInfo>("connect_orchard_stream", {
         host: host.trim(),
         port: Number(port),
-        width: 1920,
-        height: 1080,
-        fps: 60,
+        width: resolution.width,
+        height: resolution.height,
+        fps,
         bitrateKbps,
+        codec: requestedCodec,
         onFrame: channel,
       });
       // Configure after the handshake so the level matches the real frame size
-      // (a 4K stream needs High 5.1, not the 1080p High 4.2).
+      // (a 4K stream needs a higher level than 1080p, and the host may have
+      // clamped the request to the Mac's actual display).
+      const decoderCodec =
+        result.codec === "hevc"
+          ? hevcCodec(result.width, result.height, result.fps)
+          : avcCodec(result.width, result.height);
       try {
         decoder.configure({
-          codec: avcCodec(result.width, result.height),
+          codec: decoderCodec,
           optimizeForLatency: true,
           hardwareAcceleration: "prefer-hardware",
         });
@@ -225,7 +383,9 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         decoder.close();
         decoderRef.current = null;
         setStatus("error");
-        setMessage(`This WebView2 cannot decode H.264: ${String(error)}`);
+        setMessage(
+          `This WebView2 cannot decode ${result.codec === "hevc" ? "HEVC" : "H.264"}: ${String(error)}`,
+        );
         return;
       }
       sizeRef.current = { width: result.width, height: result.height };
@@ -242,7 +402,17 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       setStatus("error");
       setMessage(String(error));
     }
-  }, [host, port, bitrateKbps, status, supported]);
+  }, [
+    host,
+    port,
+    bitrateKbps,
+    resolution.width,
+    resolution.height,
+    fps,
+    codecMode,
+    status,
+    supported,
+  ]);
 
   // Pointer and wheel input. Coordinates are mapped from the rendered canvas
   // to framebuffer pixels; the host scales those to CGEvent points.
@@ -422,64 +592,155 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   }, [status]);
 
   const live = status === "live";
+  const selectedHostValue = hosts.some(
+    (candidate) => candidate.ip === host.trim() && String(candidate.port) === port.trim(),
+  )
+    ? `${host.trim()}:${port.trim()}`
+    : "";
 
   return (
     <div style={overlayStyle}>
       <div style={panelStyle}>
         <div style={toolbarStyle}>
-          <strong style={{ marginRight: 12 }}>OrchardStream</strong>
-          <input
-            style={inputStyle}
-            value={host}
-            onChange={(event) => setHost(event.target.value)}
-            placeholder="host"
-            disabled={live || status === "connecting"}
-          />
-          <input
-            style={{ ...inputStyle, width: 72 }}
-            value={port}
-            onChange={(event) => setPort(event.target.value)}
-            placeholder="port"
-            disabled={live || status === "connecting"}
-          />
-          <select
-            style={{ ...inputStyle, width: 104 }}
-            value={bitrateKbps}
-            onChange={(event) => {
-              const next = Number(event.target.value);
-              setBitrateKbps(next);
-              if (live) {
-                void invoke("set_orchard_bitrate", { bitrateKbps: next }).catch(() => {});
-              }
-            }}
-            disabled={status === "connecting"}
-            title="Stream bitrate"
-          >
-            <option value={8_000}>8 Mbps</option>
-            <option value={12_000}>12 Mbps</option>
-            <option value={15_000}>15 Mbps</option>
-            <option value={20_000}>20 Mbps</option>
-            <option value={30_000}>30 Mbps</option>
-          </select>
-          {live ? (
-            <button style={buttonStyle} onClick={() => void disconnect()}>
-              Disconnect
+          <div style={toolbarRowStyle}>
+            <strong style={{ marginRight: 4 }}>OrchardStream</strong>
+            <input
+              style={inputStyle}
+              value={host}
+              onChange={(event) => setHost(event.target.value)}
+              placeholder="host / IP"
+              disabled={live || status === "connecting"}
+            />
+            <input
+              style={{ ...inputStyle, width: 72 }}
+              value={port}
+              onChange={(event) => setPort(event.target.value)}
+              placeholder="port"
+              disabled={live || status === "connecting"}
+            />
+            <button
+              style={buttonStyle}
+              onClick={() => void scan()}
+              disabled={scanning}
+              title="Find Macs advertising OrchardStream on the LAN"
+            >
+              {scanning ? "Scanning…" : "Scan"}
             </button>
-          ) : (
-            <button style={buttonStyle} onClick={() => void connect()} disabled={status === "connecting"}>
-              {status === "connecting" ? "Connecting…" : "Connect"}
+            {hosts.length > 0 && (
+              <select
+                style={{ ...inputStyle, width: 210 }}
+                value={selectedHostValue}
+                onChange={(event) => {
+                  const found = hosts.find(
+                    (candidate) => `${candidate.ip}:${candidate.port}` === event.target.value,
+                  );
+                  if (found) {
+                    setHost(found.ip);
+                    setPort(String(found.port));
+                  }
+                }}
+                disabled={live || status === "connecting"}
+                title="Macs found on the local network"
+              >
+                <option value="">
+                  {hosts.length} Mac{hosts.length === 1 ? "" : "s"} found
+                </option>
+                {hosts.map((found) => (
+                  <option key={`${found.ip}:${found.port}`} value={`${found.ip}:${found.port}`}>
+                    {found.name} — {found.ip}:{found.port}
+                  </option>
+                ))}
+              </select>
+            )}
+            {live ? (
+              <button style={buttonStyle} onClick={() => void disconnect()}>
+                Disconnect
+              </button>
+            ) : (
+              <button
+                style={buttonStyle}
+                onClick={() => void connect()}
+                disabled={status === "connecting"}
+              >
+                {status === "connecting" ? "Connecting…" : "Connect"}
+              </button>
+            )}
+            <button style={{ ...buttonStyle, marginLeft: "auto" }} onClick={onClose}>
+              Close
             </button>
-          )}
-          <span style={statusStyle}>
-            {live && info
-              ? `${info.width}×${info.height} @ ${info.fps} fps · ${frameRate} fps decoded`
-              : status === "connecting"
-                ? "connecting…"
-                : message || (supported ? "idle" : "WebCodecs unavailable")}
-          </span>
-          <button style={{ ...buttonStyle, marginLeft: "auto" }} onClick={onClose}>
-            Close
-          </button>
+          </div>
+
+          <div style={toolbarRowStyle}>
+            <span style={labelStyle}>Size</span>
+            <select
+              style={{ ...inputStyle, width: 148 }}
+              value={resolutionIndex}
+              onChange={(event) => setResolutionIndex(Number(event.target.value))}
+              disabled={live || status === "connecting"}
+              title="Stream resolution (the host never upscales past the Mac's display)"
+            >
+              {RESOLUTIONS.map((preset, index) => (
+                <option key={preset.label} value={index}>
+                  {preset.label} ({preset.width}×{preset.height})
+                </option>
+              ))}
+            </select>
+
+            <span style={labelStyle}>FPS</span>
+            <select
+              style={{ ...inputStyle, width: 68 }}
+              value={fps}
+              onChange={(event) => setFps(Number(event.target.value))}
+              disabled={live || status === "connecting"}
+            >
+              <option value={30}>30</option>
+              <option value={60}>60</option>
+            </select>
+
+            <span style={labelStyle}>Bitrate</span>
+            <select
+              style={{ ...inputStyle, width: 104 }}
+              value={bitrateKbps}
+              onChange={(event) => {
+                const next = Number(event.target.value);
+                setBitrateKbps(next);
+                if (live) {
+                  void invoke("set_orchard_bitrate", { bitrateKbps: next }).catch(() => {});
+                }
+              }}
+              disabled={status === "connecting"}
+              title="Stream bitrate ceiling"
+            >
+              <option value={8_000}>8 Mbps</option>
+              <option value={12_000}>12 Mbps</option>
+              <option value={20_000}>20 Mbps</option>
+              <option value={30_000}>30 Mbps</option>
+              <option value={40_000}>40 Mbps</option>
+            </select>
+
+            <span style={labelStyle}>Codec</span>
+            <select
+              style={{ ...inputStyle, width: 132 }}
+              value={codecMode}
+              onChange={(event) => setCodecMode(event.target.value as CodecMode)}
+              disabled={live || status === "connecting"}
+              title="HEVC gives roughly 40% better quality at the same bitrate"
+            >
+              <option value="auto">Auto (HEVC first)</option>
+              <option value="hevc">HEVC</option>
+              <option value="h264">H.264</option>
+            </select>
+
+            <span style={statusStyle}>
+              {live && info
+                ? `${info.width}×${info.height} @ ${info.fps} fps · ${
+                    info.codec === "hevc" ? "HEVC" : "H.264"
+                  } · ${frameRate} fps decoded`
+                : status === "connecting"
+                  ? "connecting…"
+                  : message || (supported ? "idle" : "WebCodecs unavailable")}
+            </span>
+          </div>
         </div>
 
         <div style={stageStyle}>
@@ -531,12 +792,24 @@ const panelStyle: CSSProperties = {
 
 const toolbarStyle: CSSProperties = {
   display: "flex",
-  alignItems: "center",
+  flexDirection: "column",
   gap: 8,
   padding: "10px 12px",
   borderBottom: "1px solid #1c2230",
   color: "#dbe2f0",
   fontSize: 13,
+};
+
+const toolbarRowStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  minWidth: 0,
+};
+
+const labelStyle: CSSProperties = {
+  color: "#8b93a7",
+  fontSize: 12,
 };
 
 const inputStyle: CSSProperties = {

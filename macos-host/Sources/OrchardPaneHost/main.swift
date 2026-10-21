@@ -23,8 +23,12 @@ struct HostOptions {
     var port: UInt16 = 5901
     var fps: Int = 60
     var bitrateKbps: Int = 20_000
-    var maxWidth: Int = 1920
-    var maxHeight: Int = 1080
+    /// 0 means "native display size"; the client's request is clamped to it.
+    var maxWidth: Int = 0
+    var maxHeight: Int = 0
+    /// nil lets each client negotiate (HEVC when it can decode it, H.264 otherwise).
+    var codec: VideoCodec?
+    var rateControl: RateControl = .vbr
     var showCursor: Bool = false
     var selftest: Bool = false
     var encodeTest: Bool = false
@@ -42,16 +46,18 @@ struct HostOptions {
     Options:
       --port N            TCP port to listen on (default 5901)
       --fps N             maximum capture/encode frame rate (default 60)
-      --bitrate N         average H.264 bitrate in kbps (default 20000)
-      --max-width N       clamp the streamed width (default 1920)
-      --max-height N      clamp the streamed height (default 1080)
+      --bitrate N         bitrate ceiling in kbps (default 20000)
+      --codec NAME        auto (default), h264, or hevc
+      --rc NAME           vbr (default) or quality (macOS 27 constant quality)
+      --max-width N       clamp the streamed width (default: native display)
+      --max-height N      clamp the streamed height (default: native display)
       --show-cursor       draw the pointer into the captured frames
       --hide-cursor       do not capture the pointer (default)
       --list-displays     print available displays and exit
-      --selftest          capture and encode for --seconds, write an .h264 file
-      --encodetest        encode a synthetic pattern (no capture permission), write a .bin
+      --selftest          capture and encode for --seconds, write an Annex-B file
+      --encodetest        encode a synthetic pattern (no capture permission)
       --seconds N         selftest duration in seconds (default 5)
-      --out PATH          output file (default orchardpane-{selftest.h264,encodetest.bin})
+      --out PATH          output file (default orchardpane-{selftest,encodetest}.{h264,h265})
       --help              show this help
 
     Permissions:
@@ -59,7 +65,9 @@ struct HostOptions {
       Grant both to the terminal you launch this from (or to the binary).
 
     The client connects with the OrchardStream Video v1 protocol and receives
-    H.264 Annex-B access units plus a 12-byte pts/keyframe prefix.
+    H.264 or HEVC Annex-B access units plus a 12-byte pts/keyframe prefix.
+    The host advertises _orchardpane._tcp on Bonjour so the Windows app can
+    find it without typing an IP address.
     """
 
     static func parse(_ arguments: [String]) throws -> HostOptions {
@@ -107,6 +115,24 @@ struct HostOptions {
                     throw HostError.unsupported("invalid height: \(value)")
                 }
                 options.maxHeight = height
+            case "--codec":
+                let value = try nextValue(argument).lowercased()
+                switch value {
+                case "auto":
+                    options.codec = nil
+                case "h264", "h.264", "avc":
+                    options.codec = .h264
+                case "hevc", "h265", "h.265":
+                    options.codec = .hevc
+                default:
+                    throw HostError.unsupported("invalid codec: \(value)")
+                }
+            case "--rc":
+                let value = try nextValue(argument).lowercased()
+                guard let mode = RateControl(rawValue: value) else {
+                    throw HostError.unsupported("invalid rate control: \(value) (use vbr or quality)")
+                }
+                options.rateControl = mode
             case "--show-cursor":
                 options.showCursor = true
             case "--hide-cursor":
@@ -232,15 +258,25 @@ final class SelfTestStats {
 func runSelfTest(_ options: HostOptions) throws {
     let display = try syncMainDisplay()
     let (width, height) = fitSize(display: display, maxWidth: options.maxWidth, maxHeight: options.maxHeight)
-    log("selftest: \(width)x\(height) @ \(options.fps) fps, \(options.bitrateKbps) kbps")
+    let codec = options.codec ?? .h264
+    let defaultPath = "orchardpane-selftest.h264"
+    let outputPath = options.outPath == defaultPath
+        ? "orchardpane-selftest.\(codec.fileExtension)"
+        : options.outPath
+    log("selftest: \(width)x\(height) \(codec.label) @ \(options.fps) fps, \(options.bitrateKbps) kbps, \(options.rateControl.rawValue)")
 
-    let encoder = try H264Encoder.create(width: width, height: height, fps: options.fps, bitrateKbps: options.bitrateKbps)
+    let encoder = try VideoEncoder.create(codec: codec,
+                                         width: width,
+                                         height: height,
+                                         fps: options.fps,
+                                         bitrateKbps: options.bitrateKbps,
+                                         rateControl: options.rateControl)
     let capturer = ScreenCapturer()
     capturer.configure(display: display)
 
-    _ = FileManager.default.createFile(atPath: options.outPath, contents: nil)
-    guard let handle = FileHandle(forWritingAtPath: options.outPath) else {
-        throw HostError.capture("cannot write \(options.outPath)")
+    _ = FileManager.default.createFile(atPath: outputPath, contents: nil)
+    guard let handle = FileHandle(forWritingAtPath: outputPath) else {
+        throw HostError.capture("cannot write \(outputPath)")
     }
 
     let stats = SelfTestStats()
@@ -256,7 +292,7 @@ func runSelfTest(_ options: HostOptions) throws {
     }
 
     try startCaptureSync(capturer, width: width, height: height, fps: options.fps, showCursor: options.showCursor)
-    log("selftest: recording \(options.seconds)s to \(options.outPath)")
+    log("selftest: recording \(options.seconds)s to \(outputPath)")
     RunLoop.main.run(until: Date().addingTimeInterval(options.seconds))
 
     stopCaptureSync(capturer)
@@ -274,21 +310,27 @@ func runSelfTest(_ options: HostOptions) throws {
     let kbps = Double(snapshot.bytes * 8) / options.seconds / 1000
     print(String(format: "selftest: captured=%ld encoded=%ld keyframes=%ld bytes=%ld fps=%.1f kbps=%.0f",
                  snapshot.captured, snapshot.frames, snapshot.keyframes, snapshot.bytes, fps, kbps))
-    print("selftest: wrote \(options.outPath) — open it with VLC or QuickTime")
+    print("selftest: wrote \(outputPath) — open it with VLC or QuickTime")
 }
 
 /// Encodes a synthetic moving pattern through the real VideoToolbox path. This
 /// needs no Screen Recording permission, so it isolates "is the encoder working
 /// on this Mac?" from "is capture permitted?".
 func runEncodeTest(_ options: HostOptions) throws {
-    let width = max(2, options.maxWidth & ~1)
-    let height = max(2, options.maxHeight & ~1)
+    let width = max(2, (options.maxWidth > 0 ? options.maxWidth : 1280) & ~1)
+    let height = max(2, (options.maxHeight > 0 ? options.maxHeight : 720) & ~1)
+    let codec = options.codec ?? .h264
     let path = options.outPath == "orchardpane-selftest.h264"
-        ? "orchardpane-encodetest.bin"
+        ? "orchardpane-encodetest.\(codec.fileExtension)"
         : options.outPath
-    log("encodetest: \(width)x\(height) @ \(options.fps) fps for \(options.seconds)s")
+    log("encodetest: \(width)x\(height) \(codec.label) @ \(options.fps) fps for \(options.seconds)s, \(options.bitrateKbps) kbps, \(options.rateControl.rawValue)")
 
-    let encoder = try H264Encoder.create(width: width, height: height, fps: options.fps, bitrateKbps: options.bitrateKbps)
+    let encoder = try VideoEncoder.create(codec: codec,
+                                         width: width,
+                                         height: height,
+                                         fps: options.fps,
+                                         bitrateKbps: options.bitrateKbps,
+                                         rateControl: options.rateControl)
     _ = FileManager.default.createFile(atPath: path, contents: nil)
     guard let handle = FileHandle(forWritingAtPath: path) else {
         throw HostError.capture("cannot write \(path)")
@@ -424,6 +466,9 @@ if !CGPreflightScreenCaptureAccess() {
 if !InputInjector.ensureAccessibility() {
     log("warning: Accessibility permission not granted — remote keyboard/mouse will be dropped until you enable it in System Settings > Privacy & Security > Accessibility")
 }
+
+let advertiser = HostAdvertiser(port: options.port)
+advertiser.start()
 
 let server = StreamServer(options: options)
 DispatchQueue.global(qos: .userInitiated).async {

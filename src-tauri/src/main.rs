@@ -11,7 +11,9 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use host::{HostManager, HostStatus, StartHostRequest};
-use orchardpane_bonjour_discovery::{scan_mac_minis, DiscoveredMac};
+use orchardpane_bonjour_discovery::{
+    scan_mac_minis, scan_orchard_hosts, DiscoveredMac, OrchardHost,
+};
 use orchardpane_mac_input_bridge::{MacInputBridge, MacInputConfig, MacSystemGesture};
 use orchardpane_orchard_stream::{
     ControlMessage, StreamEngine, StreamingMetrics, StreamingQualityMode,
@@ -34,6 +36,22 @@ async fn discover_macs() -> Result<Vec<DiscoveredMac>, String> {
     tracing::info!("Starting LAN discovery scan");
     let results = scan_mac_minis(700).await;
     tracing::info!(count = results.len(), "LAN discovery scan completed");
+    Ok(results)
+}
+
+/// Finds Macs advertising the OrchardStream host (`_orchardpane._tcp`), so the
+/// beta overlay can offer a one-click connection instead of an IP address.
+#[tauri::command]
+async fn discover_orchard_hosts(timeout_ms: Option<u64>) -> Result<Vec<OrchardHost>, String> {
+    let timeout = timeout_ms.unwrap_or(1500);
+    // mDNS browsing uses a blocking receive loop; keep it off the async worker.
+    let results = tauri::async_runtime::spawn_blocking(move || scan_orchard_hosts(timeout))
+        .await
+        .map_err(|error| format!("discovery scan failed: {error}"))?;
+    tracing::info!(
+        count = results.len(),
+        "OrchardStream discovery scan completed"
+    );
     Ok(results)
 }
 
@@ -719,6 +737,7 @@ fn main() {
             switch_remote_display,
             switch_host_display,
             send_host_clipboard,
+            discover_orchard_hosts,
             stream_client::connect_orchard_stream,
             stream_client::disconnect_orchard_stream,
             stream_client::send_orchard_pointer,

@@ -13,7 +13,7 @@ import Foundation
 //
 // Every stream starts with a `hello` packet from the client, answered by a
 // `helloAck`. Video packets carry a 12-byte payload prefix (pts + key flag)
-// followed by an H.264 Annex-B access unit.
+// followed by an H.264 (codec 1) or HEVC (codec 2) Annex-B access unit.
 
 let protocolMagic: [UInt8] = [0x4F, 0x50, 0x56, 0x31] // "OPV1"
 let protocolVersion: UInt16 = 1

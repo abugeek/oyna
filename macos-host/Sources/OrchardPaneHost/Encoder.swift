@@ -19,6 +19,48 @@ enum HostError: Error, CustomStringConvertible {
     }
 }
 
+/// Wire codec ids shared with the client (see Protocol.swift / PROTOCOL.md).
+enum VideoCodec: UInt8, CaseIterable {
+    case h264 = 1
+    case hevc = 2
+
+    var label: String {
+        switch self {
+        case .h264: return "H.264"
+        case .hevc: return "HEVC"
+        }
+    }
+
+    var fileExtension: String {
+        switch self {
+        case .h264: return "h264"
+        case .hevc: return "h265"
+        }
+    }
+
+    var cmType: CMVideoCodecType {
+        switch self {
+        case .h264: return kCMVideoCodecType_H264
+        case .hevc: return kCMVideoCodecType_HEVC
+        }
+    }
+}
+
+/// How the encoder spends the negotiated bitrate.
+///
+/// `vbr` is the default: a rate target plus a hard VBV ceiling, which lets
+/// ScreenCaptureKit's changed-frames-only cadence produce very small packets
+/// while a busy desktop can use the full budget.
+///
+/// `quality` keeps a constant visual quality and uses the negotiated bitrate
+/// only as a hard ceiling. It needs macOS 27's ConstantQualityFactor and is
+/// intended for text-heavy desktops where sharpness matters more than a
+/// predictable average.
+enum RateControl: String {
+    case vbr
+    case quality
+}
+
 private func orchardEncoderOutputCallback(
     refcon: UnsafeMutableRawPointer?,
     sourceFrameRefcon: UnsafeMutableRawPointer?,
@@ -27,15 +69,17 @@ private func orchardEncoderOutputCallback(
     sampleBuffer: CMSampleBuffer?
 ) {
     guard status == noErr, let sampleBuffer, let refcon else { return }
-    Unmanaged<H264Encoder>.fromOpaque(refcon).takeUnretainedValue().handleEncodedFrame(sampleBuffer)
+    Unmanaged<VideoEncoder>.fromOpaque(refcon).takeUnretainedValue().handleEncodedFrame(sampleBuffer)
 }
 
-/// Hardware H.264 encoder fed directly with the NV12 buffers ScreenCaptureKit
-/// produces. Output is Annex-B so it can be handed to WebCodecs without an
-/// avcC description.
-final class H264Encoder {
+/// Hardware H.264 / HEVC encoder fed directly with the NV12 buffers
+/// ScreenCaptureKit produces. Output is Annex-B so it can be handed to
+/// WebCodecs without an avcC/hvcC description.
+final class VideoEncoder {
     let width: Int
     let height: Int
+    let codec: VideoCodec
+    let rateControl: RateControl
     var onFrame: ((VideoFrame) -> Void)?
 
     private let fps: Int
@@ -44,14 +88,21 @@ final class H264Encoder {
     private var forceKeyframeFlag = false
     private var basePtsMicros: UInt64?
 
-    private init(width: Int, height: Int, fps: Int) {
+    private init(codec: VideoCodec, width: Int, height: Int, fps: Int, rateControl: RateControl) {
+        self.codec = codec
         self.width = width
         self.height = height
         self.fps = fps
+        self.rateControl = rateControl
     }
 
-    static func create(width: Int, height: Int, fps: Int, bitrateKbps: Int) throws -> H264Encoder {
-        let encoder = H264Encoder(width: width, height: height, fps: fps)
+    static func create(codec: VideoCodec,
+                       width: Int,
+                       height: Int,
+                       fps: Int,
+                       bitrateKbps: Int,
+                       rateControl: RateControl = .vbr) throws -> VideoEncoder {
+        let encoder = VideoEncoder(codec: codec, width: width, height: height, fps: fps, rateControl: rateControl)
         try encoder.setupSession(bitrateKbps: bitrateKbps)
         return encoder
     }
@@ -62,7 +113,7 @@ final class H264Encoder {
             allocator: kCFAllocatorDefault,
             width: Int32(width),
             height: Int32(height),
-            codecType: kCMVideoCodecType_H264,
+            codecType: codec.cmType,
             encoderSpecification: nil,
             imageBufferAttributes: nil,
             compressedDataAllocator: nil,
@@ -71,45 +122,107 @@ final class H264Encoder {
             compressionSessionOut: &sessionOut
         )
         guard status == noErr, let session = sessionOut else {
-            throw HostError.encoder("VTCompressionSessionCreate failed (\(status))")
+            throw HostError.encoder("VTCompressionSessionCreate(\(codec.label)) failed (\(status))")
         }
         self.session = session
 
         setProperty(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
         setProperty(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
-        setProperty(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
+        // No temporal layers: every frame is useful immediately, which keeps
+        // latency down and lets WebCodecs decode each access unit on arrival.
+        setProperty(kVTCompressionPropertyKey_AllowTemporalCompression, kCFBooleanFalse)
+        // Spend the encoder's spare cycles on compression efficiency instead of
+        // raw speed. The M-series media engine has headroom at 1440p60.
+        setProperty(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanFalse)
         setProperty(kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: fps))
-        setProperty(kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: max(500, bitrateKbps) * 1000))
-        // VBR can burst well past AverageBitRate on high-motion frames; cap it at
-        // 1.5x over a one-second window so Wi-Fi links are not flooded.
-        setProperty(kVTCompressionPropertyKey_DataRateLimits, dataRateLimits(kbps: bitrateKbps))
-        setProperty(kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: fps * 2))
-        setProperty(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, NSNumber(value: 2.0))
+        // A keyframe is by far the largest packet. TCP already guarantees
+        // delivery, so periodic IDRs only create bitrate spikes and visible
+        // quality dips. Start with one, then refresh every 10s (or on demand
+        // from the client after a reconnect).
+        setProperty(kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: fps * 10))
+        setProperty(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, NSNumber(value: 10.0))
+
+        switch codec {
+        case .h264:
+            setProperty(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
+            setProperty(kVTCompressionPropertyKey_H264EntropyMode, kVTH264EntropyMode_CABAC)
+        case .hevc:
+            // Main (8-bit 4:2:0) is what ScreenCaptureKit gives us and what
+            // Windows hardware decoders support everywhere. It already saves
+            // roughly 40% over H.264 High at the same visual quality.
+            setProperty(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel)
+        }
+
+        applyRateControl(bitrateKbps: bitrateKbps)
 
         let prepare = VTCompressionSessionPrepareToEncodeFrames(session)
         if prepare != noErr {
             throw HostError.encoder("PrepareToEncodeFrames failed (\(prepare))")
         }
-        log("encoder ready: \(width)x\(height) H.264 @ \(bitrateKbps) kbps, \(fps) fps")
+        log("encoder ready: \(width)x\(height) \(codec.label) @ \(bitrateKbps) kbps, \(fps) fps, \(rateControl.rawValue)")
     }
 
-    private func setProperty(_ key: CFString, _ value: CFTypeRef?) {
-        guard let session else { return }
+    @discardableResult
+    private func setProperty(_ key: CFString, _ value: CFTypeRef?) -> Bool {
+        guard let session else { return false }
         let status = VTSessionSetProperty(session, key: key, value: value)
         if status != noErr {
             log("encoder property \(key) failed (\(status))")
+            return false
+        }
+        return true
+    }
+
+    /// Bitrate ceilings in bytes/second over a one-second window. The encoder
+    /// may not overshoot this, which is what keeps a burst from starving the
+    /// rest of a 5 GHz Wi-Fi link.
+    private func dataRateLimits(kbps: Int, factor: Double) -> CFArray {
+        let bytesPerSecond = max(500, kbps) * 1000 / 8
+        return [Int(Double(bytesPerSecond) * factor), 1.0] as CFArray
+    }
+
+    // These three keys were introduced in newer VideoToolbox headers than the
+    // macOS 14 SDK CI builds against, and the Swift compiler needs the symbol
+    // to exist at compile time. VideoToolbox property keys are plain CFStrings,
+    // so constructing them by value keeps the build SDK-independent. On an OS
+    // that does not know a key, VTSessionSetProperty rejects it and we fall
+    // back to the long-standing AverageBitRate + DataRateLimits pair.
+    private static let variableBitRateKey = "VariableBitRate" as CFString
+    private static let vbvMaxBitRateKey = "VBVMaxBitRate" as CFString
+    private static let constantQualityFactorKey = "ConstantQualityFactor" as CFString
+
+    private func applyRateControl(bitrateKbps: Int) {
+        let bps = max(500, bitrateKbps) * 1000
+
+        switch rateControl {
+        case .quality:
+            // Constant quality with the negotiated rate as a hard ceiling.
+            // Text and UI edges keep their detail; motion is allowed to
+            // spend up to the cap for a moment.
+            if setProperty(Self.constantQualityFactorKey, NSNumber(value: 0.72)),
+               setProperty(kVTCompressionPropertyKey_DataRateLimits,
+                           dataRateLimits(kbps: bitrateKbps, factor: 1.15)) {
+                return
+            }
+            fallthrough
+        case .vbr:
+            // Native variable-rate mode (macOS 26+): the encoder allocates
+            // bits to complex frames and clamps the peak to 1.5x the target.
+            let applied = setProperty(Self.variableBitRateKey, NSNumber(value: bps))
+                && setProperty(Self.vbvMaxBitRateKey, NSNumber(value: bps * 3 / 2))
+            if applied {
+                return
+            }
+            // Older macOS (or an encoder that rejected the modern keys): the
+            // long-standing average + hard data-rate-limit pair.
+            setProperty(kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: bps))
+            setProperty(kVTCompressionPropertyKey_DataRateLimits, dataRateLimits(kbps: bitrateKbps, factor: 1.5))
         }
     }
 
-    private func dataRateLimits(kbps: Int) -> CFArray {
-        let bytesPerSecond = max(500, kbps) * 1000 / 8
-        return [bytesPerSecond * 3 / 2, 1.0] as CFArray
-    }
-
     func setBitrate(kbps: Int) {
-        setProperty(kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: max(500, kbps) * 1000))
-        setProperty(kVTCompressionPropertyKey_DataRateLimits, dataRateLimits(kbps: kbps))
-        log("encoder bitrate -> \(kbps) kbps")
+        applyRateControl(bitrateKbps: kbps)
+        log("encoder bitrate -> \(kbps) kbps (\(codec.label), \(rateControl.rawValue))")
     }
 
     func requestKeyframe() {
@@ -182,14 +295,25 @@ final class H264Encoder {
         var offset = 0
 
         var nalHeaderLength: Int32 = 4
-        CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-            format,
-            parameterSetIndex: 0,
-            parameterSetPointerOut: nil,
-            parameterSetSizeOut: nil,
-            parameterSetCountOut: nil,
-            nalUnitHeaderLengthOut: &nalHeaderLength
-        )
+        if codec == .hevc {
+            CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+                format,
+                parameterSetIndex: 0,
+                parameterSetPointerOut: nil,
+                parameterSetSizeOut: nil,
+                parameterSetCountOut: nil,
+                nalUnitHeaderLengthOut: &nalHeaderLength
+            )
+        } else {
+            CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                format,
+                parameterSetIndex: 0,
+                parameterSetPointerOut: nil,
+                parameterSetSizeOut: nil,
+                parameterSetCountOut: nil,
+                nalUnitHeaderLengthOut: &nalHeaderLength
+            )
+        }
         let lengthSize = max(1, min(4, Int(nalHeaderLength)))
 
         while offset + lengthSize <= totalLength {
@@ -224,27 +348,51 @@ final class H264Encoder {
     private func appendParameterSets(format: CMFormatDescription, to data: inout Data) -> Bool {
         var count = 0
         var nalHeaderLength: Int32 = 0
-        let first = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-            format,
-            parameterSetIndex: 0,
-            parameterSetPointerOut: nil,
-            parameterSetSizeOut: nil,
-            parameterSetCountOut: &count,
-            nalUnitHeaderLengthOut: &nalHeaderLength
-        )
+        let first: OSStatus
+        if codec == .hevc {
+            first = CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+                format,
+                parameterSetIndex: 0,
+                parameterSetPointerOut: nil,
+                parameterSetSizeOut: nil,
+                parameterSetCountOut: &count,
+                nalUnitHeaderLengthOut: &nalHeaderLength
+            )
+        } else {
+            first = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                format,
+                parameterSetIndex: 0,
+                parameterSetPointerOut: nil,
+                parameterSetSizeOut: nil,
+                parameterSetCountOut: &count,
+                nalUnitHeaderLengthOut: &nalHeaderLength
+            )
+        }
         guard first == noErr, count > 0 else { return false }
 
         for index in 0..<count {
             var pointer: UnsafePointer<UInt8>?
             var size = 0
-            let status = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-                format,
-                parameterSetIndex: index,
-                parameterSetPointerOut: &pointer,
-                parameterSetSizeOut: &size,
-                parameterSetCountOut: nil,
-                nalUnitHeaderLengthOut: nil
-            )
+            let status: OSStatus
+            if codec == .hevc {
+                status = CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+                    format,
+                    parameterSetIndex: index,
+                    parameterSetPointerOut: &pointer,
+                    parameterSetSizeOut: &size,
+                    parameterSetCountOut: nil,
+                    nalUnitHeaderLengthOut: nil
+                )
+            } else {
+                status = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                    format,
+                    parameterSetIndex: index,
+                    parameterSetPointerOut: &pointer,
+                    parameterSetSizeOut: &size,
+                    parameterSetCountOut: nil,
+                    nalUnitHeaderLengthOut: nil
+                )
+            }
             guard status == noErr, let parameterSet = pointer, size > 0 else { return false }
             data.append(contentsOf: [0, 0, 0, 1])
             data.append(parameterSet, count: size)

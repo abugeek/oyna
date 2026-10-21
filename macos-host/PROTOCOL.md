@@ -8,6 +8,10 @@ sends a `hello`. The host answers with `helloAck` and then pushes `video`
 packets. The same connection carries mouse and keyboard packets back to the
 host.
 
+The host also publishes `_orchardpane._tcp` over Bonjour. Its TXT record has
+`name`, `codec=h264,hevc`, `ver=1` and `path=orchardstream`. Clients may use
+that to discover the address and port; the protocol itself is unchanged.
+
 ## Header (16 bytes)
 
 | Offset | Size | Field | Notes |
@@ -39,15 +43,18 @@ A TCP frame is exactly `16 + payload length` bytes.
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 2 | protocol version (`1`) |
-| 2 | 1 | codec: `1` = H.264 Annex-B |
+| 2 | 1 | desired codec: `1` = H.264 Annex-B, `2` = HEVC Annex-B |
 | 3 | 1 | flags (`0`) |
-| 4 | 2 | desired width in pixels (`0` = host maximum) |
-| 6 | 2 | desired height in pixels (`0` = host maximum) |
+| 4 | 2 | desired width in pixels (`0` = native display) |
+| 6 | 2 | desired height in pixels (`0` = native display) |
 | 8 | 2 | maximum fps |
 | 10 | 4 | requested bitrate in kbps (host clamps it to its `--bitrate` ceiling) |
 
-The host preserves the display aspect ratio, clamps to its own limits, rounds
-both dimensions down to even numbers, and reports the result in `helloAck`.
+The host preserves the display aspect ratio, clamps the request to the
+display's current pixel size (and to any `--max-width`/`--max-height` cap),
+rounds both dimensions down to even numbers, and reports the result in
+`helloAck`. It never upscales: a 1080p desktop stays 1080p even if the client
+asks for 1440p.
 
 ## helloAck (type 2, payload 20)
 
@@ -66,6 +73,22 @@ The point size lets the client map framebuffer pixels to CGEvent coordinates
 for remote input. On a 2× Retina display the point size is half the pixel
 size.
 
+The codec byte is the codec the host actually started, which may differ from
+the request during fallback. A host pinned with `--codec h264` answers an HEVC
+request with status `2` and codec `1`; the client then reconnects with codec
+`1`. An encoder failure is also reported as status `2`, while display/capture
+failures use status `3`.
+
+## Codec negotiation
+
+1. The client probes its own decoder (WebCodecs reports HEVC support through
+   `VideoDecoder.isConfigSupported`) and sends its preferred codec.
+2. If the host cannot start that codec, it answers `helloAck` with status `2`
+   and closes the connection.
+3. The client reconnects once with codec `1` (H.264) and uses the codec echoed
+   in the successful ack to build the WebCodecs configuration string
+   (`avc1.*` or `hev1.*`).
+
 ## video (type 3)
 
 Header `flags` bit 0 is `1` for a keyframe. The payload starts with a
@@ -77,9 +100,11 @@ Header `flags` bit 0 is `1` for a keyframe. The payload starts with a
 | 8 | 1 | flags: bit 0 = keyframe |
 | 9 | 3 | reserved |
 
-The rest of the payload is one H.264 **Annex-B** access unit: NAL units
-separated by `00 00 00 01`. Every keyframe is preceded by in-band SPS and PPS,
-so a decoder can start at any keyframe.
+The rest of the payload is one **Annex-B** access unit: NAL units separated by
+`00 00 00 01`. For H.264 every keyframe is preceded by in-band SPS and PPS;
+for HEVC it is preceded by VPS, SPS and PPS. A decoder can therefore start at
+any keyframe without an `avcC`/`hvcC` description. The codec is the one
+negotiated in `helloAck`.
 
 Timestamps are monotonically increasing. A client that drops frames must not
 rewind the timestamp.
@@ -139,8 +164,9 @@ measurement; the host does not initiate pings.
 ## Connection lifecycle
 
 1. Client connects.
-2. Client sends `hello`.
-3. Host sends `helloAck`.
+2. Client sends `hello` with its preferred codec, size, fps and bitrate.
+3. Host sends `helloAck` with the actual codec and negotiated parameters. On
+   status `2` the client may retry once with H.264.
 4. Host starts capture and streams `video` packets.
 5. Input/control packets flow in the other direction at any time.
 6. Either side closes the socket. The host stops capture and returns to the
@@ -148,3 +174,19 @@ measurement; the host does not initiate pings.
 
 The host serves **one client at a time**. A second connection receives a
 `helloAck` with status `1` (busy) and is closed immediately.
+
+## Discovery
+
+| Field | Value |
+| --- | --- |
+| Service type | `_orchardpane._tcp` |
+| Instance name | the Mac's localized name (for example `Abdullah's Mac mini`) |
+| Port | the host's TCP port (default `5901`) |
+| TXT `name` | instance name, for clients that do not resolve the full name |
+| TXT `codec` | `h264,hevc` |
+| TXT `ver` | `1` |
+| TXT `path` | `orchardstream` |
+
+The service is advertised by the Swift host via `NetService` and browsed by
+the Windows app's `discover_orchard_hosts` command. It is independent of
+macOS Screen Sharing's `_rfb._tcp`; both can run at the same time.

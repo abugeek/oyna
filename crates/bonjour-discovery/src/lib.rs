@@ -251,6 +251,86 @@ pub async fn scan_mac_minis(timeout_ms: u64) -> Vec<DiscoveredMac> {
     list
 }
 
+/// A Mac running the OrchardStream host, as advertised over Bonjour.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrchardHost {
+    pub name: String,
+    pub ip: String,
+    pub port: u16,
+    #[serde(default)]
+    pub codecs: Vec<String>,
+}
+
+/// Browses `_orchardpane._tcp`, the service the Swift host advertises.
+///
+/// This is deliberately separate from [`scan_mac_minis`]: that one browses
+/// `_rfb._tcp` and also probes port 5900, which is the RFB path. OrchardStream
+/// listens on its own port and may not expose Screen Sharing at all.
+pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
+    let local_ips = get_local_ip_set();
+    let mut hosts: Vec<OrchardHost> = Vec::new();
+
+    let Ok(mdns) = ServiceDaemon::new() else {
+        return hosts;
+    };
+    let Ok(receiver) = mdns.browse(ORCHARD_MDNS_SERVICE) else {
+        let _ = mdns.shutdown();
+        return hosts;
+    };
+
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    while Instant::now() < deadline {
+        if let Ok(ServiceEvent::ServiceResolved(info)) =
+            receiver.recv_timeout(Duration::from_millis(80))
+        {
+            let remote_addrs: Vec<IpAddr> = info
+                .get_addresses()
+                .iter()
+                .copied()
+                .filter(|ip| !local_ips.contains(ip))
+                .collect();
+            let Some(ip) = pick_primary_ip(&remote_addrs) else {
+                continue;
+            };
+            let ip = ip.to_string();
+            let port = info.get_port();
+            if hosts.iter().any(|host| host.ip == ip && host.port == port) {
+                continue;
+            }
+
+            let name = info
+                .get_property_val_str("name")
+                .filter(|name| !name.is_empty())
+                .map_or_else(
+                    || clean_service_fullname(info.get_fullname()),
+                    str::to_string,
+                );
+            let codecs: Vec<String> = info
+                .get_property_val_str("codec")
+                .map(|value| {
+                    value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|codec| !codec.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            hosts.push(OrchardHost {
+                name,
+                ip,
+                port,
+                codecs,
+            });
+        }
+    }
+
+    let _ = mdns.shutdown();
+    hosts.sort_by(|a, b| a.ip.cmp(&b.ip));
+    hosts
+}
+
 pub async fn probe_rfb_banner(ip: &str, port: u16) -> (Option<f64>, bool) {
     let Ok(addr) = format!("{ip}:{port}").parse::<SocketAddr>() else {
         return (None, false);
