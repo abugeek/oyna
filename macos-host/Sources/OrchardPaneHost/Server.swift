@@ -1,0 +1,387 @@
+import Foundation
+import Darwin
+import CoreGraphics
+import CoreMedia
+import CoreVideo
+
+final class StreamStats {
+    private let lock = NSLock()
+    private var frames = 0
+    private var bytes = 0
+    private var keyframes = 0
+    private var lastReport = Date()
+    private var framesAtReport = 0
+    private var bytesAtReport = 0
+
+    func record(bytes count: Int, keyframe: Bool) {
+        lock.lock()
+        frames += 1
+        bytes += count
+        if keyframe { keyframes += 1 }
+
+        let now = Date()
+        let elapsed = now.timeIntervalSince(lastReport)
+        if elapsed >= 1.0 {
+            let frameDelta = frames - framesAtReport
+            let byteDelta = bytes - bytesAtReport
+            let fps = Double(frameDelta) / elapsed
+            let mbps = Double(byteDelta * 8) / elapsed / 1_000_000
+            log(String(format: "stream: %.1f fps, %.1f Mbps, %d frames, %d keyframes",
+                       fps, mbps, frames, keyframes))
+            lastReport = now
+            framesAtReport = frames
+            bytesAtReport = bytes
+        }
+        lock.unlock()
+    }
+}
+
+private func makeListener(port: UInt16) throws -> Int32 {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else {
+        throw HostError.network("socket() failed (errno \(errno))")
+    }
+
+    var one: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_port = port.bigEndian
+    address.sin_addr = in_addr(s_addr: INADDR_ANY)
+
+    let bindResult = withUnsafePointer(to: &address) { pointer in
+        pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPointer in
+            bind(fd, sockaddrPointer, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    guard bindResult == 0 else {
+        let code = errno
+        close(fd)
+        throw HostError.network("bind(:\(port)) failed (errno \(code))")
+    }
+
+    guard listen(fd, 4) == 0 else {
+        let code = errno
+        close(fd)
+        throw HostError.network("listen() failed (errno \(code))")
+    }
+    return fd
+}
+
+private func acceptClient(_ listener: Int32) -> Int32 {
+    var address = sockaddr_in()
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    return withUnsafeMutablePointer(to: &address) { pointer in
+        pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPointer in
+            accept(listener, sockaddrPointer, &length)
+        }
+    }
+}
+
+private func readExact(_ fd: Int32, _ count: Int) -> Data? {
+    guard count > 0 else { return Data() }
+    var buffer = [UInt8](repeating: 0, count: count)
+    var offset = 0
+    while offset < count {
+        let received = buffer.withUnsafeMutableBytes { raw -> Int in
+            Darwin.read(fd, raw.baseAddress!.advanced(by: offset), count - offset)
+        }
+        if received <= 0 {
+            return nil
+        }
+        offset += received
+    }
+    return Data(buffer)
+}
+
+private func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+    let total = data.count
+    guard total > 0 else { return true }
+    var sent = 0
+    return data.withUnsafeBytes { raw -> Bool in
+        guard let base = raw.baseAddress else { return false }
+        while sent < total {
+            let written = Darwin.send(fd, base.advanced(by: sent), total - sent, 0)
+            if written <= 0 {
+                return false
+            }
+            sent += written
+        }
+        return true
+    }
+}
+
+final class StreamServer {
+    private let options: HostOptions
+    private let busyLock = NSLock()
+    private var busy = false
+
+    init(options: HostOptions) {
+        self.options = options
+    }
+
+    func run() throws {
+        let listener = try makeListener(port: options.port)
+        log("OrchardPane host listening on 0.0.0.0:\(options.port)")
+        log("waiting for a client...")
+
+        while true {
+            let clientFD = acceptClient(listener)
+            if clientFD < 0 {
+                continue
+            }
+
+            busyLock.lock()
+            let alreadyBusy = busy
+            if !alreadyBusy { busy = true }
+            busyLock.unlock()
+
+            if alreadyBusy {
+                let ack = encodeHelloAck(status: .busy, codec: 1, width: 0, height: 0,
+                                         fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
+                _ = writeAll(clientFD, encodePacket(type: .helloAck, flags: 0, seq: 0, payload: ack))
+                close(clientFD)
+                log("rejected client: a stream is already active")
+                continue
+            }
+
+            let session = ClientSession(fd: clientFD, options: options)
+            DispatchQueue.global(qos: .userInitiated).async {
+                session.run()
+                self.busyLock.lock()
+                self.busy = false
+                self.busyLock.unlock()
+            }
+        }
+    }
+}
+
+final class ClientSession {
+    private let fd: Int32
+    private let options: HostOptions
+    private let writeLock = NSLock()
+    private let stats = StreamStats()
+
+    private var seq: UInt32 = 0
+    private var closed = false
+    private var capturer: ScreenCapturer?
+    private var encoder: H264Encoder?
+    private var injector: InputInjector?
+
+    init(fd: Int32, options: HostOptions) {
+        self.fd = fd
+        self.options = options
+    }
+
+    func run() {
+        configureSocket()
+        defer { cleanup() }
+
+        guard let headerData = readExact(fd, packetHeaderSize),
+              let header = PacketHeader.parse(headerData),
+              header.type == .hello else {
+            log("client: expected a hello packet")
+            return
+        }
+        guard header.length <= 4096,
+              let helloData = readExact(fd, Int(header.length)),
+              let hello = HelloRequest.parse(helloData) else {
+            log("client: malformed hello")
+            return
+        }
+        guard hello.version == protocolVersion else {
+            log("client: protocol version \(hello.version) is not supported")
+            return
+        }
+        guard hello.codec == 1 else {
+            let ack = encodeHelloAck(status: .unsupported, codec: 1, width: 0, height: 0,
+                                     fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
+            sendPacket(type: .helloAck, flags: 0, payload: ack)
+            log("client: requested unsupported codec \(hello.codec)")
+            return
+        }
+
+        do {
+            try startStream(hello: hello)
+        } catch {
+            log("failed to start stream: \(error)")
+            return
+        }
+
+        readLoop()
+    }
+
+    private func startStream(hello: HelloRequest) throws {
+        let display = try syncMainDisplay()
+        let pointBounds = CGDisplayBounds(display.displayID)
+        let pixelWidth = max(2, Int(CGDisplayPixelsWide(display.displayID)))
+        let pixelHeight = max(2, Int(CGDisplayPixelsHigh(display.displayID)))
+
+        let requestedWidth = hello.desiredWidth == 0
+            ? min(options.maxWidth, pixelWidth)
+            : min(Int(hello.desiredWidth), min(options.maxWidth, pixelWidth))
+        let requestedHeight = hello.desiredHeight == 0
+            ? min(options.maxHeight, pixelHeight)
+            : min(Int(hello.desiredHeight), min(options.maxHeight, pixelHeight))
+
+        var width = max(2, requestedWidth)
+        var height = Int((Double(width) * Double(pixelHeight) / Double(pixelWidth)).rounded())
+        if height > requestedHeight {
+            height = max(2, requestedHeight)
+            width = Int((Double(height) * Double(pixelWidth) / Double(pixelHeight)).rounded())
+        }
+        width = max(2, width & ~1)
+        height = max(2, height & ~1)
+
+        let fps = min(max(1, Int(hello.fps)), max(1, options.fps))
+        let bitrate = min(max(1000, Int(hello.bitrateKbps)), 100_000)
+
+        let encoder = try H264Encoder.create(width: width, height: height, fps: fps, bitrateKbps: bitrate)
+        self.encoder = encoder
+
+        let capturer = ScreenCapturer()
+        capturer.configure(display: display)
+        self.capturer = capturer
+
+        let injector = InputInjector(
+            pointSize: pointBounds.size,
+            frameSize: CGSize(width: width, height: height)
+        )
+        self.injector = injector
+
+        capturer.onFrame = { pixelBuffer, time in
+            let seconds = CMTimeGetSeconds(time)
+            let micros: UInt64 = seconds.isFinite && seconds >= 0
+                ? UInt64(seconds * 1_000_000)
+                : DispatchTime.now().uptimeNanoseconds / 1000
+            encoder.encode(pixelBuffer: pixelBuffer, ptsMicros: micros)
+        }
+
+        encoder.onFrame = { [weak self] frame in
+            guard let self = self, !self.closed else { return }
+            self.sendVideo(frame)
+            self.stats.record(bytes: frame.data.count, keyframe: frame.keyframe)
+        }
+
+        capturer.onError = { [weak self] message in
+            log("capture error: \(message)")
+            guard let self = self else { return }
+            self.writeLock.lock()
+            self.closed = true
+            self.writeLock.unlock()
+            shutdown(self.fd, SHUT_RDWR)
+        }
+
+        let ack = encodeHelloAck(
+            status: .ok,
+            codec: 1,
+            width: UInt16(width),
+            height: UInt16(height),
+            fps: UInt16(fps),
+            displayID: display.displayID,
+            pointWidth: Float(pointBounds.width),
+            pointHeight: Float(pointBounds.height)
+        )
+        sendPacket(type: .helloAck, flags: 0, payload: ack)
+
+        try startCaptureSync(capturer, width: width, height: height, fps: fps, showCursor: options.showCursor)
+        log("streaming \(width)x\(height) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID)")
+    }
+
+    private func readLoop() {
+        while true {
+            guard let headerData = readExact(fd, packetHeaderSize),
+                  let header = PacketHeader.parse(headerData) else {
+                return
+            }
+            if header.length > 8 * 1024 * 1024 {
+                log("client: packet too large (\(header.length) bytes)")
+                return
+            }
+            guard let payload = readExact(fd, Int(header.length)) else {
+                return
+            }
+
+            switch header.type {
+            case .mouse:
+                if let event = MouseEvent.parse(payload), let injector {
+                    injector.postMouse(event)
+                }
+            case .key:
+                if let event = KeyEvent.parse(payload), let injector {
+                    injector.postKey(event)
+                }
+            case .control:
+                if let event = ControlEvent.parse(payload) {
+                    handleControl(event)
+                }
+            case .ping:
+                sendPacket(type: .pong, flags: 0, payload: payload)
+            default:
+                break
+            }
+        }
+    }
+
+    private func handleControl(_ event: ControlEvent) {
+        switch event.command {
+        case .requestKeyframe:
+            encoder?.requestKeyframe()
+        case .setBitrate:
+            encoder?.setBitrate(kbps: Int(event.value))
+        case .setFps:
+            log("client requested \(event.value) fps (applies on next connection)")
+        }
+    }
+
+    private func sendVideo(_ frame: VideoFrame) {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard !closed else { return }
+        seq &+= 1
+        let packet = frame.encode(type: .video, seq: seq)
+        if !writeAll(fd, packet) {
+            closed = true
+        }
+    }
+
+    private func sendPacket(type: PacketType, flags: UInt8, payload: Data) {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard !closed else { return }
+        seq &+= 1
+        let packet = encodePacket(type: type, flags: flags, seq: seq, payload: payload)
+        if !writeAll(fd, packet) {
+            closed = true
+        }
+    }
+
+    private func configureSocket() {
+        var one: Int32 = 1
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+
+        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    private func cleanup() {
+        capturer?.onFrame = nil
+        capturer?.onError = nil
+        encoder?.onFrame = nil
+
+        if let capturer {
+            stopCaptureSync(capturer)
+        }
+        encoder?.invalidate()
+
+        writeLock.lock()
+        closed = true
+        writeLock.unlock()
+
+        close(fd)
+        log("client disconnected")
+    }
+}

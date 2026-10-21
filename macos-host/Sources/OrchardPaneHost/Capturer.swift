@@ -1,0 +1,127 @@
+import Foundation
+import ScreenCaptureKit
+import CoreMedia
+import CoreVideo
+import CoreGraphics
+
+final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
+    private var stream: SCStream?
+    private let sampleQueue = DispatchQueue(label: "orchardpane.capture", qos: .userInteractive)
+
+    var onFrame: ((CVPixelBuffer, CMTime) -> Void)?
+    var onError: ((String) -> Void)?
+
+    private(set) var display: SCDisplay?
+    private(set) var pointSize: CGSize = .zero
+    private(set) var pixelSize: CGSize = .zero
+
+    func configure(display: SCDisplay) {
+        self.display = display
+        pointSize = CGDisplayBounds(display.displayID).size
+        pixelSize = CGSize(width: CGDisplayPixelsWide(display.displayID),
+                           height: CGDisplayPixelsHigh(display.displayID))
+        log("display \(display.displayID): \(Int(pointSize.width))x\(Int(pointSize.height)) pt, \(Int(pixelSize.width))x\(Int(pixelSize.height)) px")
+    }
+
+    static func availableDisplays() async throws -> [SCDisplay] {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        return content.displays
+    }
+
+    static func mainDisplay() async throws -> SCDisplay? {
+        let displays = try await availableDisplays()
+        return displays.first(where: { CGDisplayIsMain($0.displayID) != 0 }) ?? displays.first
+    }
+
+    func start(width: Int, height: Int, fps: Int, showCursor: Bool) async throws {
+        guard let display else { throw HostError.capture("no display selected") }
+
+        let configuration = SCStreamConfiguration()
+        configuration.width = width
+        configuration.height = height
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
+        configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarLimitedRange
+        configuration.queueDepth = 3
+        configuration.showsCursor = showCursor
+        configuration.capturesAudio = false
+
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+        self.stream = stream
+        try await stream.startCapture()
+        log("capture started: \(width)x\(height) @ \(fps) fps")
+    }
+
+    func stop() async {
+        guard let stream else { return }
+        self.stream = nil
+        do {
+            try await stream.stopCapture()
+        } catch {
+            log("capture stop: \(error.localizedDescription)")
+        }
+        log("capture stopped")
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sampleBuffer.isValid else { return }
+
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let first = attachments.first,
+              let rawStatus = first[.status] as? Int,
+              let status = SCFrameStatus(rawValue: rawStatus),
+              status == .complete
+        else {
+            return
+        }
+
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        onFrame?(pixelBuffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        log("capture stopped with error: \(error.localizedDescription)")
+        onError?(error.localizedDescription)
+    }
+}
+
+func startCaptureSync(_ capturer: ScreenCapturer, width: Int, height: Int, fps: Int, showCursor: Bool) throws {
+    let semaphore = DispatchSemaphore(value: 0)
+    var startError: Error?
+    Task {
+        do {
+            try await capturer.start(width: width, height: height, fps: fps, showCursor: showCursor)
+        } catch let error {
+            startError = error
+        }
+        semaphore.signal()
+    }
+    semaphore.wait()
+    if let startError {
+        throw startError
+    }
+}
+
+func stopCaptureSync(_ capturer: ScreenCapturer) {
+    let semaphore = DispatchSemaphore(value: 0)
+    Task {
+        await capturer.stop()
+        semaphore.signal()
+    }
+    _ = semaphore.wait(timeout: .now() + 3)
+}
+
+func fitSize(display: SCDisplay, maxWidth: Int, maxHeight: Int) -> (Int, Int) {
+    let pixelWidth = max(2, Int(CGDisplayPixelsWide(display.displayID)))
+    let pixelHeight = max(2, Int(CGDisplayPixelsHigh(display.displayID)))
+    var width = min(max(2, maxWidth), pixelWidth)
+    var height = Int((Double(width) * Double(pixelHeight) / Double(pixelWidth)).rounded())
+    if height > maxHeight {
+        height = min(max(2, maxHeight), pixelHeight)
+        width = Int((Double(height) * Double(pixelWidth) / Double(pixelHeight)).rounded())
+    }
+    width = max(2, width & ~1)
+    height = max(2, height & ~1)
+    return (width, height)
+}

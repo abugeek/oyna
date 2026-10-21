@@ -1,0 +1,305 @@
+import Foundation
+import CoreMedia
+import CoreGraphics
+import ScreenCaptureKit
+
+let hostVersion = "0.1.0"
+
+private let logFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.dateFormat = "HH:mm:ss.SSS"
+    return formatter
+}()
+
+func log(_ message: String) {
+    print("[\(logFormatter.string(from: Date()))] \(message)")
+    fflush(stdout)
+}
+
+struct HostOptions {
+    var port: UInt16 = 5901
+    var fps: Int = 60
+    var bitrateKbps: Int = 20_000
+    var maxWidth: Int = 1920
+    var maxHeight: Int = 1080
+    var showCursor: Bool = false
+    var selftest: Bool = false
+    var seconds: Double = 5
+    var outPath: String = "orchardpane-selftest.h264"
+    var listDisplays: Bool = false
+    var help: Bool = false
+
+    static let usage = """
+    orchardpane-host \(hostVersion) — low-latency macOS screen streaming host
+
+    Usage:
+      orchardpane-host [options]
+
+    Options:
+      --port N            TCP port to listen on (default 5901)
+      --fps N             maximum capture/encode frame rate (default 60)
+      --bitrate N         average H.264 bitrate in kbps (default 20000)
+      --max-width N       clamp the streamed width (default 1920)
+      --max-height N      clamp the streamed height (default 1080)
+      --show-cursor       draw the pointer into the captured frames
+      --hide-cursor       do not capture the pointer (default)
+      --list-displays     print available displays and exit
+      --selftest          capture and encode for --seconds, write an .h264 file
+      --seconds N         selftest duration in seconds (default 5)
+      --out PATH          selftest output file (default orchardpane-selftest.h264)
+      --help              show this help
+
+    Permissions:
+      Screen Recording is required for capture, Accessibility for remote input.
+      Grant both to the terminal you launch this from (or to the binary).
+
+    The client connects with the OrchardStream Video v1 protocol and receives
+    H.264 Annex-B access units plus a 12-byte pts/keyframe prefix.
+    """
+
+    static func parse(_ arguments: [String]) throws -> HostOptions {
+        var options = HostOptions()
+        var index = 1
+
+        func nextValue(_ flag: String) throws -> String {
+            index += 1
+            guard index < arguments.count else {
+                throw HostError.unsupported("missing value for \(flag)")
+            }
+            return arguments[index]
+        }
+
+        while index < arguments.count {
+            let argument = arguments[index]
+            switch argument {
+            case "--port":
+                let value = try nextValue(argument)
+                guard let port = UInt16(value), port > 0 else {
+                    throw HostError.unsupported("invalid port: \(value)")
+                }
+                options.port = port
+            case "--fps":
+                let value = try nextValue(argument)
+                guard let fps = Int(value), fps > 0, fps <= 240 else {
+                    throw HostError.unsupported("invalid fps: \(value)")
+                }
+                options.fps = fps
+            case "--bitrate":
+                let value = try nextValue(argument)
+                guard let bitrate = Int(value), bitrate >= 500 else {
+                    throw HostError.unsupported("invalid bitrate: \(value)")
+                }
+                options.bitrateKbps = bitrate
+            case "--max-width":
+                let value = try nextValue(argument)
+                guard let width = Int(value), width >= 2 else {
+                    throw HostError.unsupported("invalid width: \(value)")
+                }
+                options.maxWidth = width
+            case "--max-height":
+                let value = try nextValue(argument)
+                guard let height = Int(value), height >= 2 else {
+                    throw HostError.unsupported("invalid height: \(value)")
+                }
+                options.maxHeight = height
+            case "--show-cursor":
+                options.showCursor = true
+            case "--hide-cursor":
+                options.showCursor = false
+            case "--selftest":
+                options.selftest = true
+            case "--seconds":
+                let value = try nextValue(argument)
+                guard let seconds = Double(value), seconds > 0, seconds <= 300 else {
+                    throw HostError.unsupported("invalid duration: \(value)")
+                }
+                options.seconds = seconds
+            case "--out":
+                options.outPath = try nextValue(argument)
+            case "--list-displays":
+                options.listDisplays = true
+            case "--help", "-h":
+                options.help = true
+            default:
+                throw HostError.unsupported("unknown argument: \(argument)")
+            }
+            index += 1
+        }
+        return options
+    }
+}
+
+func syncMainDisplay() throws -> SCDisplay {
+    let semaphore = DispatchSemaphore(value: 0)
+    var result: Result<SCDisplay, Error>?
+    Task {
+        do {
+            guard let display = try await ScreenCapturer.mainDisplay() else {
+                throw HostError.capture("no displays found")
+            }
+            result = .success(display)
+        } catch let error {
+            result = .failure(error)
+        }
+        semaphore.signal()
+    }
+    semaphore.wait()
+    guard let result else {
+        throw HostError.capture("display lookup did not complete")
+    }
+    return try result.get()
+}
+
+func printDisplays() {
+    let semaphore = DispatchSemaphore(value: 0)
+    Task {
+        do {
+            let displays = try await ScreenCapturer.availableDisplays()
+            if displays.isEmpty {
+                print("no displays found")
+            }
+            for (index, display) in displays.enumerated() {
+                let bounds = CGDisplayBounds(display.displayID)
+                let main = CGDisplayIsMain(display.displayID) != 0 ? " (main)" : ""
+                let pointWidth = Int(bounds.width)
+                let pointHeight = Int(bounds.height)
+                let pixelWidth = CGDisplayPixelsWide(display.displayID)
+                let pixelHeight = CGDisplayPixelsHigh(display.displayID)
+                print("display \(index): id=\(display.displayID)\(main) \(pointWidth)x\(pointHeight) pt, \(pixelWidth)x\(pixelHeight) px")
+            }
+        } catch {
+            print("error: \(error)")
+        }
+        semaphore.signal()
+    }
+    semaphore.wait()
+}
+
+final class SelfTestStats {
+    private let lock = NSLock()
+    private var captured = 0
+    private var frames = 0
+    private var keyframes = 0
+    private var bytes = 0
+
+    func recordCapture() {
+        lock.lock()
+        captured += 1
+        lock.unlock()
+    }
+
+    func record(bytes count: Int, keyframe: Bool) {
+        lock.lock()
+        frames += 1
+        bytes += count
+        if keyframe { keyframes += 1 }
+        lock.unlock()
+    }
+
+    func snapshot() -> (captured: Int, frames: Int, keyframes: Int, bytes: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (captured, frames, keyframes, bytes)
+    }
+}
+
+func runSelfTest(_ options: HostOptions) throws {
+    let display = try syncMainDisplay()
+    let (width, height) = fitSize(display: display, maxWidth: options.maxWidth, maxHeight: options.maxHeight)
+    log("selftest: \(width)x\(height) @ \(options.fps) fps, \(options.bitrateKbps) kbps")
+
+    let encoder = try H264Encoder.create(width: width, height: height, fps: options.fps, bitrateKbps: options.bitrateKbps)
+    let capturer = ScreenCapturer()
+    capturer.configure(display: display)
+
+    FileManager.default.createFile(atPath: options.outPath, contents: nil)
+    guard let handle = FileHandle(forWritingAtPath: options.outPath) else {
+        throw HostError.capture("cannot write \(options.outPath)")
+    }
+
+    let stats = SelfTestStats()
+    encoder.onFrame = { frame in
+        handle.write(frame.data)
+        stats.record(bytes: frame.data.count, keyframe: frame.keyframe)
+    }
+    capturer.onFrame = { buffer, time in
+        let seconds = CMTimeGetSeconds(time)
+        let micros: UInt64 = seconds.isFinite && seconds >= 0 ? UInt64(seconds * 1_000_000) : 0
+        encoder.encode(pixelBuffer: buffer, ptsMicros: micros)
+        stats.recordCapture()
+    }
+
+    try startCaptureSync(capturer, width: width, height: height, fps: options.fps, showCursor: options.showCursor)
+    log("selftest: recording \(options.seconds)s to \(options.outPath)")
+    RunLoop.main.run(until: Date().addingTimeInterval(options.seconds))
+
+    capturer.onFrame = nil
+    encoder.onFrame = nil
+    stopCaptureSync(capturer)
+    encoder.invalidate()
+    try? handle.close()
+
+    let snapshot = stats.snapshot()
+    let fps = Double(snapshot.frames) / options.seconds
+    let kbps = Double(snapshot.bytes * 8) / options.seconds / 1000
+    print(String(format: "selftest: captured=%d encoded=%d keyframes=%d bytes=%d fps=%.1f kbps=%.0f",
+                 snapshot.captured, snapshot.frames, snapshot.keyframes, snapshot.bytes, fps, kbps))
+    print("selftest: wrote \(options.outPath) — open it with VLC or QuickTime")
+}
+
+let arguments = CommandLine.arguments
+func parseOptionsOrExit() -> HostOptions {
+    do {
+        return try HostOptions.parse(arguments)
+    } catch {
+        fputs("orchardpane-host: \(error)\n\n\(HostOptions.usage)\n", stderr)
+        exit(2)
+    }
+}
+
+let options = parseOptionsOrExit()
+
+if options.help {
+    print(HostOptions.usage)
+    exit(0)
+}
+
+if options.listDisplays {
+    printDisplays()
+    exit(0)
+}
+
+if options.selftest {
+    do {
+        try runSelfTest(options)
+        exit(0)
+    } catch {
+        fputs("orchardpane-host: selftest failed: \(error)\n", stderr)
+        exit(1)
+    }
+}
+
+if !CGPreflightScreenCaptureAccess() {
+    log("warning: Screen Recording permission not granted yet — macOS will prompt on first capture")
+}
+if !InputInjector.ensureAccessibility() {
+    log("warning: Accessibility permission not granted — remote keyboard/mouse will be dropped until you enable it in System Settings > Privacy & Security > Accessibility")
+}
+
+do {
+    let server = StreamServer(options: options)
+    DispatchQueue.global(qos: .userInitiated).async {
+        do {
+            try server.run()
+        } catch {
+            fputs("orchardpane-host: \(error)\n", stderr)
+            exit(1)
+        }
+    }
+    // Keep the main run loop alive so AppKit/TCC callbacks and ScreenCaptureKit
+    // completions can be serviced while the accept loop runs on a worker queue.
+    RunLoop.main.run()
+} catch {
+    fputs("orchardpane-host: \(error)\n", stderr)
+    exit(1)
+}

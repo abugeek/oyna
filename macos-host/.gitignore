@@ -1,0 +1,5 @@
+.build/
+.swiftpm/
+orchardpane-selftest.h264
+*.log
+.DS_Store
