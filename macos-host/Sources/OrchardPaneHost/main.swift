@@ -310,7 +310,9 @@ func runSelfTest(_ options: HostOptions) throws {
     capturer.onFrame = { buffer, time in
         let seconds = CMTimeGetSeconds(time)
         let micros: UInt64 = seconds.isFinite && seconds >= 0 ? UInt64(seconds * 1_000_000) : 0
-        encoder.encode(pixelBuffer: buffer, ptsMicros: micros)
+        encoder.encode(pixelBuffer: buffer,
+                       ptsMicros: micros,
+                       captureHostUs: hostMonotonicMicros())
         stats.recordCapture()
     }
 
@@ -383,7 +385,9 @@ func runEncodeTest(_ options: HostOptions) throws {
         guard let buffer = makeTestFrame(width: width, height: height, index: index) else {
             throw HostError.capture("cannot allocate a test pixel buffer")
         }
-        encoder.encode(pixelBuffer: buffer, ptsMicros: UInt64(index) * frameDuration)
+        encoder.encode(pixelBuffer: buffer,
+                       ptsMicros: UInt64(index) * frameDuration,
+                       captureHostUs: hostMonotonicMicros())
     }
 
     encoder.invalidate()
