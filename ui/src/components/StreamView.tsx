@@ -39,6 +39,19 @@ function clampI16(value: number): number {
   return Math.max(-32_768, Math.min(32_767, Math.round(value)));
 }
 
+function avcCodec(width: number, height: number): string {
+  // The level must cover the negotiated frame size: High 4.2 tops out at
+  // 1080p, 5.0 covers 1440p, and 5.1 covers 4K.
+  const pixels = width * height;
+  if (pixels > 2_228_224) {
+    return "avc1.640033";
+  }
+  if (pixels > 1_048_576) {
+    return "avc1.640032";
+  }
+  return "avc1.64002a";
+}
+
 export function StreamView({ onClose }: { onClose: () => void }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
@@ -158,18 +171,6 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         setMessage(`decoder: ${error.message}`);
       },
     });
-    try {
-      decoder.configure({
-        codec: "avc1.64002a",
-        optimizeForLatency: true,
-        hardwareAcceleration: "prefer-hardware",
-      });
-    } catch (error) {
-      decoder.close();
-      setStatus("error");
-      setMessage(`This WebView2 cannot decode H.264: ${String(error)}`);
-      return;
-    }
     decoderRef.current = decoder;
 
     const channel = new Channel<ArrayBuffer>();
@@ -210,12 +211,28 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         bitrateKbps: 20_000,
         onFrame: channel,
       });
+      // Configure after the handshake so the level matches the real frame size
+      // (a 4K stream needs High 5.1, not the 1080p High 4.2).
+      try {
+        decoder.configure({
+          codec: avcCodec(result.width, result.height),
+          optimizeForLatency: true,
+          hardwareAcceleration: "prefer-hardware",
+        });
+      } catch (error) {
+        await invoke("disconnect_orchard_stream").catch(() => {});
+        decoder.close();
+        decoderRef.current = null;
+        setStatus("error");
+        setMessage(`This WebView2 cannot decode H.264: ${String(error)}`);
+        return;
+      }
       sizeRef.current = { width: result.width, height: result.height };
       setInfo(result);
       setStatus("live");
       setMessage("");
-      // Make sure playback starts from a keyframe even if the encoder's first
-      // output was produced before the decoder was configured.
+      // Chunks that arrived before configure were dropped, so ask for a fresh
+      // keyframe now that the decoder is ready.
       void invoke("request_orchard_keyframe").catch(() => {});
       window.setTimeout(() => canvasRef.current?.focus(), 0);
     } catch (error) {

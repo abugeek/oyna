@@ -50,5 +50,5 @@ permissions and `macos-host/PROTOCOL.md` for the wire format.
 
 Requirements: macOS 13+, Screen Recording and Accessibility permissions. The
 host package is compiled against a real macOS 14 SDK in CI on every push, and the
-Windows client has been verified end-to-end against a replayed 1280x72060 H.264
+Windows client has been verified end-to-end against a replayed 1280x720p60 H.264
 stream (60 fps decoded, mouse/keyboard forwarded).

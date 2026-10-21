@@ -98,6 +98,18 @@ nohup .build/release/orchardpane-host --bitrate 20000 > orchardpane-host.log 2>&
 tail -f orchardpane-host.log
 ```
 
+### Resolution
+
+The capture is scaled (never cropped) to the requested size, so a 4K or Retina
+display is downsampled to 1920x1080 by default. To stream the full panel:
+
+```bash
+.build/release/orchardpane-host --max-width 3840 --max-height 2160 --bitrate 40000
+```
+
+The Windows viewer picks the matching H.264 level (4.2 for 1080p, 5.0 for 1440p,
+5.1 for 4K) from the handshake.
+
 The log reports the negotiated size and a once-per-second line with fps,
 Mbps, frame count and keyframe count.
 
