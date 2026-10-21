@@ -26,7 +26,7 @@ func matchDisplayRefresh(displayID: CGDirectDisplayID,
     }
 
     let modes = allModes.filter { mode in
-        guard mode.refreshRate > 0, mode.isUsableForDesktopGUI else {
+        guard mode.refreshRate > 0, mode.isUsableForDesktopGUI() else {
             return false
         }
         let sameSize = (mode.width == width && mode.height == height) ||
@@ -42,9 +42,16 @@ func matchDisplayRefresh(displayID: CGDirectDisplayID,
     let target = Double(max(1, fps))
     // Prefer an exact rate ("120 Hz" is usually reported as 119.88 or 120.00),
     // otherwise the next rate above the target, otherwise the fastest mode.
-    let chosen = sorted.first { abs($0.refreshRate - target) < 1.0 }
-        ?? sorted.first { $0.refreshRate > target }
-        ?? sorted[sorted.count - 1]
+    let exact = sorted.first(where: { $0.refreshRate >= target - 1.0 && $0.refreshRate <= target + 1.0 })
+    let above = sorted.first(where: { $0.refreshRate > target })
+    let chosen: CGDisplayMode
+    if let exact = exact {
+        chosen = exact
+    } else if let above = above {
+        chosen = above
+    } else {
+        chosen = sorted[sorted.count - 1]
+    }
 
     if abs(chosen.refreshRate - current) < 1.0 {
         log("display \(displayID): refresh already \(format(current)) Hz")
@@ -67,7 +74,9 @@ private func format(_ refreshRate: Double) -> String {
 
 private func setDisplayModePersistently(displayID: CGDirectDisplayID,
                                         mode: CGDisplayMode) -> Bool {
-    guard let configuration = CGBeginDisplayConfiguration(nil) else {
+    var configuration: CGDisplayConfigRef?
+    guard CGBeginDisplayConfiguration(&configuration) == .success,
+          let configuration = configuration else {
         return false
     }
     guard CGConfigureDisplayWithDisplayMode(configuration, displayID, mode, nil) == .success else {
