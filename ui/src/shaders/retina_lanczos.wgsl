@@ -106,6 +106,29 @@ fn sample_bicubic(uv: vec2<f32>) -> vec4<f32> {
     return mix(row2, row1, wl1.y);
 }
 
+// Edge-preserving bilateral debanding for 15/16-bit intermediate motion frames
+// Smooths 5-bit quantization steps (<= 8/255) on gradients while preserving sharp text and UI edges
+fn apply_deband(uv: vec2<f32>, frag_pos: vec2<f32>, base_color: vec4<f32>) -> vec4<f32> {
+    let step = 1.5 / uniforms.src_size;
+    let n = textureSampleLevel(mac_texture, mac_sampler, uv + vec2<f32>(0.0, -step.y), 0.0).rgb;
+    let s = textureSampleLevel(mac_texture, mac_sampler, uv + vec2<f32>(0.0,  step.y), 0.0).rgb;
+    let w = textureSampleLevel(mac_texture, mac_sampler, uv + vec2<f32>(-step.x, 0.0), 0.0).rgb;
+    let e = textureSampleLevel(mac_texture, mac_sampler, uv + vec2<f32>( step.x, 0.0), 0.0).rgb;
+
+    let avg = (n + s + w + e) * 0.25;
+    let diff = abs(base_color.rgb - avg);
+    let max_diff = max(diff.r, max(diff.g, diff.b));
+
+    // Only blend within a single 5-bit quantization step (~0.032) so text/UI edges are never blurred
+    let smooth_weight = clamp(1.0 - (max_diff / 0.034), 0.0, 1.0);
+    let blended = mix(base_color.rgb, avg, smooth_weight * 0.45);
+
+    // Sub-LSB interleaved gradient noise to break residual Mach bands
+    let ign = fract(52.9829189 * fract(dot(frag_pos, vec2<f32>(0.06711056, 0.00583715)))) - 0.5;
+    let dithered = blended + vec3<f32>(ign * (smooth_weight / 512.0));
+    return vec4<f32>(clamp(dithered, vec3<f32>(0.0), vec3<f32>(1.0)), base_color.a);
+}
+
 // Contrast Adaptive Sharpening (CAS)
 fn apply_cas(uv: vec2<f32>, base_color: vec4<f32>) -> vec4<f32> {
     let step = 1.0 / uniforms.src_size;
@@ -132,14 +155,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // Bilinear
         return textureSampleLevel(mac_texture, mac_sampler, in.uv, 0.0);
     } else if (uniforms.filter_mode == 1u) {
-        // Bicubic Catmull-Rom
-        return sample_bicubic(in.uv);
+        // Bicubic Catmull-Rom + Deband
+        let bicubic = sample_bicubic(in.uv);
+        return apply_deband(in.uv, in.position.xy, bicubic);
     } else {
-        // Lanczos3 + CAS
+        // Lanczos3 + Perceptual Deband + CAS
         let lanczos = sample_lanczos3(in.uv);
+        let debanded = apply_deband(in.uv, in.position.xy, lanczos);
         if (uniforms.sharpness > 0.0) {
-            return apply_cas(in.uv, lanczos);
+            return apply_cas(in.uv, debanded);
         }
-        return lanczos;
+        return debanded;
     }
 }

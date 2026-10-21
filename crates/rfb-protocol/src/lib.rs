@@ -319,6 +319,11 @@ pub async fn connect_split(
     };
     writer.set_encodings(&encodings).await?;
     writer.request_framebuffer_update(false).await?;
+    if is_apple_server {
+        writer
+            .send_auto_framebuffer_update(0, 0, width, height)
+            .await?;
+    }
 
     let reader = RfbReader {
         reader: CountingReader::new(reader_half),
@@ -398,20 +403,17 @@ impl RfbWriter {
     }
 
     /// Arms Apple's server-driven framebuffer streaming (`AutoFrameBufferUpdate`,
-    /// private message `0x09`, 16 bytes). After arming, the server pushes
-    /// updates as the screen changes and the client must not keep polling with
-    /// `FramebufferUpdateRequest`; a non-incremental request is still valid for
-    /// one-off full repaints and re-arms after display transitions.
+    /// private message `0x09`, 16 bytes).
     ///
-    /// Not armed by default: on the unencrypted standard-RFB path the daemon
-    /// accepts the message but keeps the connection request-driven, so the
-    /// session would stall (verified live: only the stall-watchdog full-frame
-    /// requests produced updates). Native clients reach push streaming through
-    /// the encrypted record layer plus `SetDisplayConfiguration`; this is kept
-    /// as a documented primitive for that path and for the `0x451` re-arm.
-    ///
-    /// `selected_screen` `0xffff_ffff` means "all/main displays"; `version` 1
-    /// is the incremental streaming flag used by Apple's own client.
+    /// Reverse-engineering of `screensharingd` (`HandleAutoFrameBufferUpdateMessage`
+    /// at `0x100038dec..0x100038e44`) revealed that bytes `4..8` (`viewer + 0x30`)
+    /// represent the minimum push interval (`autoUpdateInterval`), NOT a screen ID:
+    /// - `0xffff_ffff` (`-1`) sets `viewer->autoUpdateEnabled` (`viewer + 0x2c`) = `0`
+    ///   (`cmn w8, #0x1; cset w8, ne`), which disables server-driven push!
+    /// - `0x0000_0000` (`0`) sets `viewer->autoUpdateEnabled = 1` with zero push
+    ///   delay (`cbz w20, 0x1000252dc` in `0x100025278`), causing `ScreenChangeCR`
+    ///   (`0x1000055d4`) to signal `gSendFrameBufferSemaphore` immediately on every
+    ///   macOS screen change.
     pub async fn send_auto_framebuffer_update(
         &mut self,
         x: u16,
@@ -423,7 +425,7 @@ impl RfbWriter {
         buf[0] = 0x09;
         buf[1] = 0;
         buf[2..4].copy_from_slice(&1u16.to_be_bytes());
-        buf[4..8].copy_from_slice(&0xffff_ffffu32.to_be_bytes());
+        buf[4..8].copy_from_slice(&0u32.to_be_bytes());
         buf[8..10].copy_from_slice(&x.to_be_bytes());
         buf[10..12].copy_from_slice(&y.to_be_bytes());
         buf[12..14].copy_from_slice(&w.to_be_bytes());
@@ -434,11 +436,25 @@ impl RfbWriter {
     }
 
     pub async fn request_framebuffer_update(&mut self, incremental: bool) -> Result<(), RfbError> {
+        self.request_framebuffer_update_rect(incremental, 0, 0, self.width, self.height)
+            .await
+    }
+
+    pub async fn request_framebuffer_update_rect(
+        &mut self,
+        incremental: bool,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+    ) -> Result<(), RfbError> {
         let mut buf = [0u8; 10];
         buf[0] = 3;
         buf[1] = u8::from(incremental);
-        buf[6..8].copy_from_slice(&self.width.to_be_bytes());
-        buf[8..10].copy_from_slice(&self.height.to_be_bytes());
+        buf[2..4].copy_from_slice(&x.to_be_bytes());
+        buf[4..6].copy_from_slice(&y.to_be_bytes());
+        buf[6..8].copy_from_slice(&w.to_be_bytes());
+        buf[8..10].copy_from_slice(&h.to_be_bytes());
         self.writer.write_all(&buf).await?;
         self.writer.flush().await?;
         Ok(())
@@ -566,11 +582,27 @@ impl RfbReader {
     }
 
     pub async fn read_next_event(&mut self) -> Result<ServerEvent, RfbError> {
+        self.read_next_event_pipelined(|| {}).await
+    }
+
+    /// Reads the next RFB server event, invoking `on_frame_header` as soon as
+    /// a `FramebufferUpdate` (`msg_type == 0`) header is read from the socket
+    /// (before decompressing the rectangle payloads).
+    ///
+    /// Since `screensharingd` clears `viewer->updateRequested` (`0x1000241d4`)
+    /// before writing the `FramebufferUpdate` header to TCP, firing the next
+    /// incremental request upon receiving the header overlaps network RTT with
+    /// client-side decompression and eliminates inter-frame server idle sleeps.
+    pub async fn read_next_event_pipelined<F: FnOnce()>(
+        &mut self,
+        on_frame_header: F,
+    ) -> Result<ServerEvent, RfbError> {
         let msg_type = self.reader.read_u8().await?;
         match msg_type {
             0 => {
                 let _pad = self.reader.read_u8().await?;
                 let rect_count = self.reader.read_u16().await?;
+                on_frame_header();
                 let mut updates = Vec::with_capacity(rect_count as usize);
                 for _ in 0..rect_count {
                     let x = self.reader.read_u16().await?;
@@ -733,7 +765,7 @@ mod lib_tests {
         assert_eq!(buf[0], 0x09);
         assert_eq!(buf[1], 0);
         assert_eq!(&buf[2..4], &1u16.to_be_bytes());
-        assert_eq!(&buf[4..8], &0xffff_ffffu32.to_be_bytes());
+        assert_eq!(&buf[4..8], &0u32.to_be_bytes());
         assert_eq!(&buf[8..12], &[0, 0, 0, 0]);
         assert_eq!(&buf[12..16], &[0x07, 0x80, 0x04, 0x38]);
     }

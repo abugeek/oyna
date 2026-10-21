@@ -21,7 +21,7 @@ use crate::{DirtyRect, RfbError};
 const MAX_FRAMEBUFFER_PIXELS: usize = 16_384 * 8_192;
 const MAX_FRAME_BYTES: usize = MAX_FRAMEBUFFER_PIXELS * 4;
 const MAX_COMPRESSED_RECT_BYTES: usize = MAX_FRAME_BYTES + (1024 * 1024);
-const DECOMPRESS_CHUNK: usize = 32 * 1024;
+const DECOMPRESS_CHUNK: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CursorShape {
@@ -45,6 +45,7 @@ pub struct FrameDecoder {
     pub height: u16,
     pub canvas_rgba: Vec<u8>,
     zlib_stream: Decompress,
+    apple_rgb565_stream: Decompress,
     zrle_stream: Decompress,
     /// Encodings already observed in this session (logged once each so live
     /// diagnostics can confirm which encoder the server actually chose).
@@ -75,9 +76,7 @@ pub fn validate_framebuffer_size(width: u16, height: u16) -> Result<(), RfbError
 fn is_zlib_stream_header(payload: &[u8]) -> bool {
     match payload {
         [cmf, flg, ..] => {
-            cmf & 0x0f == 8
-                && (cmf >> 4) <= 7
-                && (u16::from(*cmf) << 8 | u16::from(*flg)) % 31 == 0
+            cmf & 0x0f == 8 && (cmf >> 4) <= 7 && (u16::from(*cmf) << 8 | u16::from(*flg)) % 31 == 0
         }
         _ => false,
     }
@@ -114,6 +113,7 @@ impl FrameDecoder {
             height,
             canvas_rgba,
             zlib_stream: Decompress::new(true),
+            apple_rgb565_stream: Decompress::new(true),
             zrle_stream: Decompress::new(true),
             seen_encodings: std::collections::HashSet::new(),
             last_frame_encoding: None,
@@ -126,13 +126,41 @@ impl FrameDecoder {
         self.last_frame_encoding
     }
 
-    /// Resets the shared inflate stream when Apple restarted it at a codec
-    /// switch. Only called before the first rectangle of a new tier: a
-    /// restarted deflate stream starts with an RFC 1950 header, while a
-    /// continued one starts mid-block and must keep the existing state.
-    fn prepare_zlib_stream(&mut self, encoding_switch: bool, compressed: &[u8]) {
-        if encoding_switch && is_zlib_stream_header(compressed) {
-            self.zlib_stream.reset(true);
+    /// Selects and prepares the inflate stream for `Zlib` (`6`) or
+    /// `AppleRgb565` (`0x3ea`).
+    ///
+    /// Apple `screensharingd` (`EncodeZlib`) maintains separate `z_stream`
+    /// slots for `0x3ea` (slot 2) and `0x06` (slot 3). Keeping independent
+    /// client `Decompress` streams allows unlimited `0x3ea <-> 0x06` adaptive
+    /// switches without corrupting either slot's LZ77 window. If a stream is
+    /// restarted by the server (an RFC 1950 header arrives after `total_in > 0`),
+    /// that stream is reset; if a synthetic peer continues an existing deflate
+    /// stream across a codec switch without emitting a new RFC 1950 header on
+    /// an uninitialized slot, we fall back to the active stream.
+    fn select_zlib_stream(&mut self, encoding: i32, compressed: &[u8]) -> &mut Decompress {
+        let has_header = is_zlib_stream_header(compressed);
+        if encoding == 0x3ea {
+            if self.apple_rgb565_stream.total_in() == 0
+                && !has_header
+                && self.zlib_stream.total_in() > 0
+            {
+                return &mut self.zlib_stream;
+            }
+            if self.apple_rgb565_stream.total_in() > 0 && has_header {
+                self.apple_rgb565_stream.reset(true);
+            }
+            &mut self.apple_rgb565_stream
+        } else {
+            if self.zlib_stream.total_in() == 0
+                && !has_header
+                && self.apple_rgb565_stream.total_in() > 0
+            {
+                return &mut self.apple_rgb565_stream;
+            }
+            if self.zlib_stream.total_in() > 0 && has_header {
+                self.zlib_stream.reset(true);
+            }
+            &mut self.zlib_stream
         }
     }
 
@@ -150,16 +178,6 @@ impl FrameDecoder {
         h: u16,
         encoding: i32,
     ) -> Result<Option<DecodedUpdate>, RfbError> {
-        // Apple restarts its deflate context only sometimes when the encoding
-        // tier changes between the still-image codec (0x3ea) and standard zlib
-        // (6), which share the client-side inflate stream. A restarted stream
-        // begins with an RFC 1950 header; a continued one starts mid-block.
-        // Resetting on a continued stream corrupts the inflate state, so the
-        // header is the discriminator (see `prepare_zlib_stream`).
-        let encoding_switch = matches!(
-            (self.last_frame_encoding, encoding),
-            (Some(0x3ea), 6) | (Some(6), 0x3ea)
-        );
         if self.seen_encodings.insert(encoding) {
             tracing::info!(
                 encoding,
@@ -189,9 +207,8 @@ impl FrameDecoder {
             6 => {
                 let compressed = read_blob(stream, "Zlib", MAX_COMPRESSED_RECT_BYTES).await?;
                 let expected_len = rgba_byte_len(w, h)?;
-                self.prepare_zlib_stream(encoding_switch, &compressed);
-                let mut out =
-                    decompress_stream_chunk(&mut self.zlib_stream, &compressed, expected_len)?;
+                let decomp = self.select_zlib_stream(6, &compressed);
+                let mut out = decompress_stream_chunk(decomp, &compressed, expected_len)?;
                 if out.len() != expected_len {
                     return Err(RfbError::Decode(format!(
                         "Zlib rectangle {w}x{h} decoded to {} bytes, expected {expected_len}",
@@ -216,18 +233,14 @@ impl FrameDecoder {
                 Ok(self.emit_rect(x, y, w, h, rgba))
             }
             0x3ea => {
-                // Apple "High Quality" still-image codec: 16-bit RGB 5-6-5
-                // pixels over the shared zlib pipeline (u32 length prefix +
-                // deflate stream, exactly like Zlib encoding 6). This is the
-                // codec Apple's own Screen Sharing client prefers in its
-                // "High" quality tier; deflate level 1 makes the server-side
-                // encode far cheaper than ZRLE.
+                // Apple "High Quality" still-image codec: 16-bit RGB 5-5-5
+                // pixels over its dedicated zlib slot (u32 length prefix +
+                // deflate stream, matching Zlib encoding 6).
                 let compressed =
                     read_blob(stream, "AppleRGB565", MAX_COMPRESSED_RECT_BYTES).await?;
                 let expected_len = rgba_byte_len(w, h)? / 2;
-                self.prepare_zlib_stream(encoding_switch, &compressed);
-                let raw =
-                    decompress_stream_chunk(&mut self.zlib_stream, &compressed, expected_len)?;
+                let decomp = self.select_zlib_stream(0x3ea, &compressed);
+                let raw = decompress_stream_chunk(decomp, &compressed, expected_len)?;
                 if raw.len() != expected_len {
                     return Err(RfbError::Decode(format!(
                         "AppleRGB565 rectangle {w}x{h} decoded to {} bytes, expected {expected_len}",
@@ -565,7 +578,8 @@ async fn read_blob<R: AsyncReadExt + Unpin>(
     Ok(buf)
 }
 
-/// Decompresses one zlib-flushed rectangle chunk.
+/// Decompresses one zlib-flushed rectangle chunk directly into the output
+/// vector without intermediate chunk copies.
 ///
 /// All input bytes must be consumed (the streams are flushed at rectangle
 /// boundaries by RFB servers), and at most `max_output` bytes may be produced.
@@ -574,30 +588,30 @@ pub fn decompress_stream_chunk(
     compressed: &[u8],
     max_output: usize,
 ) -> Result<Vec<u8>, RfbError> {
-    let mut out = Vec::with_capacity(max_output.min(1024 * 1024));
+    let initial_cap = max_output.min(16 * 1024 * 1024).saturating_add(64);
+    let mut out = Vec::with_capacity(initial_cap);
     let mut in_offset = 0usize;
-    let mut temp = vec![0u8; DECOMPRESS_CHUNK];
 
     loop {
+        if out.capacity().saturating_sub(out.len()) < 64 {
+            let grow = max_output
+                .saturating_sub(out.len())
+                .clamp(64, DECOMPRESS_CHUNK);
+            out.reserve(grow);
+        }
         let before_in = decomp.total_in();
         let before_out = decomp.total_out();
         let status = decomp
-            .decompress(&compressed[in_offset..], &mut temp, FlushDecompress::Sync)
+            .decompress_vec(&compressed[in_offset..], &mut out, FlushDecompress::Sync)
             .map_err(|e| RfbError::Decode(format!("zlib stream error: {e}")))?;
         let consumed = (decomp.total_in() - before_in) as usize;
         let produced = (decomp.total_out() - before_out) as usize;
         in_offset += consumed;
 
-        if produced > 0 {
-            let Some(new_len) = out.len().checked_add(produced) else {
-                return Err(RfbError::Decode("zlib output length overflow".to_string()));
-            };
-            if new_len > max_output {
-                return Err(RfbError::Decode(format!(
-                    "zlib output exceeds the expected maximum of {max_output} bytes"
-                )));
-            }
-            out.extend_from_slice(&temp[..produced]);
+        if out.len() > max_output {
+            return Err(RfbError::Decode(format!(
+                "zlib output exceeds the expected maximum of {max_output} bytes"
+            )));
         }
 
         match status {
@@ -964,6 +978,62 @@ mod tests {
             .expect("restarted zlib rect failed")
             .expect("expected rect");
         assert_eq!(decoder.last_frame_encoding(), Some(6));
+    }
+
+    #[tokio::test]
+    async fn test_dual_zlib_streams_survive_repeated_apple_codec_switches() {
+        // Apple `screensharingd` maintains separate `z_stream` slots for 0x3ea
+        // (slot 2) and 0x06 (slot 3). Only the first rectangle of each slot
+        // carries an RFC 1950 header; subsequent switches back to an already-
+        // initialized slot send raw deflate continuation blocks referencing
+        // that slot's prior LZ77 window.
+        let apple_frame_1: Vec<u8> = (0..2048u32).map(|i| ((i * 7) % 251) as u8).collect();
+        let apple_frame_2: Vec<u8> = (0..2048u32).map(|i| ((i * 7 + 3) % 251) as u8).collect();
+        let zlib_frame_1: Vec<u8> = (0..4096u32).map(|i| ((i * 13) % 241) as u8).collect();
+        let zlib_frame_2: Vec<u8> = (0..4096u32).map(|i| ((i * 13 + 5) % 241) as u8).collect();
+
+        let mut slot2_apple = Compress::new(Compression::default(), true);
+        let mut slot3_zlib = Compress::new(Compression::default(), true);
+
+        let apple_chunk_1 = compress_chunk(&mut slot2_apple, &apple_frame_1);
+        let zlib_chunk_1 = compress_chunk(&mut slot3_zlib, &zlib_frame_1);
+        let apple_chunk_2 = compress_chunk(&mut slot2_apple, &apple_frame_2);
+        let zlib_chunk_2 = compress_chunk(&mut slot3_zlib, &zlib_frame_2);
+
+        assert!(is_zlib_stream_header(&apple_chunk_1));
+        assert!(is_zlib_stream_header(&zlib_chunk_1));
+        assert!(!is_zlib_stream_header(&apple_chunk_2));
+        assert!(!is_zlib_stream_header(&zlib_chunk_2));
+
+        let mut decoder = FrameDecoder::new(32, 32);
+
+        let mut c1 = std::io::Cursor::new(zlib_rect_wire(&apple_chunk_1));
+        decoder
+            .decode_rect(&mut c1, 0, 0, 32, 32, 0x3ea)
+            .await
+            .expect("first 0x3ea rect failed")
+            .expect("expected rect");
+
+        let mut c2 = std::io::Cursor::new(zlib_rect_wire(&zlib_chunk_1));
+        decoder
+            .decode_rect(&mut c2, 0, 0, 32, 32, 6)
+            .await
+            .expect("first 0x06 rect failed")
+            .expect("expected rect");
+
+        let mut c3 = std::io::Cursor::new(zlib_rect_wire(&apple_chunk_2));
+        decoder
+            .decode_rect(&mut c3, 0, 0, 32, 32, 0x3ea)
+            .await
+            .expect("continued 0x3ea rect after 0x06 switch failed")
+            .expect("expected rect");
+
+        let mut c4 = std::io::Cursor::new(zlib_rect_wire(&zlib_chunk_2));
+        decoder
+            .decode_rect(&mut c4, 0, 0, 32, 32, 6)
+            .await
+            .expect("continued 0x06 rect after 0x3ea switch failed")
+            .expect("expected rect");
     }
 
     #[test]
