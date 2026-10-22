@@ -882,16 +882,27 @@ pub(crate) async fn start_orchard_windows_host(
     {
         use std::os::windows::process::CommandExt;
         let exe = std::env::current_exe().map_err(|error| format!("current exe: {error}"))?;
-        let host = exe
-            .parent()
-            .ok_or_else(|| "current exe has no parent".to_string())?
-            .join("orchardpane-win-host.exe");
-        if !host.exists() {
-            return Err(format!(
-                "Windows host binary not found at {}. Build it with cargo build -p orchardpane-windows-host --release.",
-                host.display()
-            ));
+        let mut candidates = Vec::new();
+        if let Some(parent) = exe.parent() {
+            candidates.push(parent.join("orchardpane-win-host.exe"));
+            if let Some(target_dir) = parent.parent() {
+                candidates.push(
+                    target_dir
+                        .join("release")
+                        .join("orchardpane-win-host.exe"),
+                );
+            }
         }
+        let host = candidates.iter().find(|path| path.exists()).ok_or_else(|| {
+            format!(
+                "Windows host binary not found. Tried {}. Run `npm run prepare:win-host` or build with cargo build -p orchardpane-windows-host --release.",
+                candidates
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })?;
         let mut guard = state
             .windows_host
             .lock()
@@ -900,7 +911,7 @@ pub(crate) async fn start_orchard_windows_host(
             let _ = previous.kill();
             let _ = previous.wait();
         }
-        let child = std::process::Command::new(&host)
+        let child = std::process::Command::new(host)
             .arg("--port")
             .arg(port.unwrap_or(5901).to_string())
             .arg("--fps")

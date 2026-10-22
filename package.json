@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "npm --prefix ui run dev",
     "build": "npm --prefix ui run build",
+    "prepare:win-host": "node scripts/prepare-win-host.js",
     "tauri": "node scripts/tauri.js",
     "tauri:dev": "node scripts/tauri.js dev",
     "tauri:build": "node scripts/tauri.js build"
