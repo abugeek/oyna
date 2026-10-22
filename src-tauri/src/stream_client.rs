@@ -6,6 +6,7 @@
 //! Wire format: see `macos-host/PROTOCOL.md`.
 
 use std::collections::HashMap;
+use std::process::Child;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -183,6 +184,7 @@ struct Connection {
 #[derive(Default)]
 pub(crate) struct StreamManager {
     inner: Mutex<Option<Connection>>,
+    windows_host: std::sync::Mutex<Option<Child>>,
 }
 
 fn packet(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
@@ -847,6 +849,74 @@ pub(crate) async fn disconnect_orchard_stream(
         if let Some(udp_reader) = connection.udp_reader {
             udp_reader.abort();
         }
+    }
+    Ok(())
+}
+
+
+#[tauri::command]
+pub(crate) async fn start_orchard_windows_host(
+    state: tauri::State<'_, StreamManager>,
+    port: Option<u16>,
+    fps: Option<u32>,
+    bitrate_kbps: Option<u32>,
+) -> Result<(), String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (state, port, fps, bitrate_kbps);
+        return Err("the Windows NVENC host is only available on Windows".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let exe = std::env::current_exe().map_err(|error| format!("current exe: {error}"))?;
+        let host = exe
+            .parent()
+            .ok_or_else(|| "current exe has no parent".to_string())?
+            .join("orchardpane-win-host.exe");
+        if !host.exists() {
+            return Err(format!(
+                "Windows host binary not found at {}. Build it with cargo build -p orchardpane-windows-host --release.",
+                host.display()
+            ));
+        }
+        let mut guard = state
+            .windows_host
+            .lock()
+            .map_err(|_| "Windows host state poisoned".to_string())?;
+        if let Some(mut previous) = guard.take() {
+            let _ = previous.kill();
+            let _ = previous.wait();
+        }
+        let child = std::process::Command::new(&host)
+            .arg("--port")
+            .arg(port.unwrap_or(5901).to_string())
+            .arg("--fps")
+            .arg(fps.unwrap_or(120).to_string())
+            .arg("--bitrate")
+            .arg(bitrate_kbps.unwrap_or(80_000).to_string())
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|error| format!("spawn {}: {error}", host.display()))?;
+        *guard = Some(child);
+        tracing::info!(path = %host.display(), "Windows NVENC host started");
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn stop_orchard_windows_host(
+    state: tauri::State<'_, StreamManager>,
+) -> Result<(), String> {
+    let mut guard = state
+        .windows_host
+        .lock()
+        .map_err(|_| "Windows host state poisoned".to_string())?;
+    if let Some(mut child) = guard.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+        tracing::info!("Windows NVENC host stopped");
     }
     Ok(())
 }

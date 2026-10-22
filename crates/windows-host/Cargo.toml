@@ -1,0 +1,32 @@
+﻿[package]
+name = "orchardpane-windows-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "orchardpane-win-host"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+orchardpane-transport = { path = "../orchard-transport" }
+orchardpane-input-injector = { path = "../input-injector" }
+orchardpane-bonjour-discovery = { path = "../bonjour-discovery" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-capture = "2.0.1"
+nvenc = "0.1.0"
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
+] }
+
+[lints]
+workspace = true

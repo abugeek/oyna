@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+﻿import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -296,6 +296,23 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       // Storage can be unavailable in hardened webviews; settings are a nicety.
     }
   }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, transportMode, latencyMode, quality, autoConnect, matchRefresh]);
+
+  const startWindowsHost = useCallback(async () => {
+    try {
+      await invoke("start_orchard_windows_host", {
+        port: 5901,
+        fps: 120,
+        bitrateKbps: 80_000,
+      });
+      setHost("127.0.0.1");
+      setPort("5901");
+      setTransportMode("udp");
+      setMessage("Windows NVENC host starting on 127.0.0.1:5901 — click Connect.");
+    } catch (error) {
+      setStatus("error");
+      setMessage(String(error));
+    }
+  }, []);
 
   const scan = useCallback(async () => {
     setScanning(true);
@@ -990,7 +1007,15 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               disabled={scanning}
               title="Find Macs advertising OrchardStream on the LAN"
             >
-              {scanning ? "Scanning…" : "Scan"}
+              {scanning ? "Scanningâ€¦" : "Scan"}
+            </button>
+            <button
+              style={buttonStyle}
+              onClick={() => void startWindowsHost()}
+              disabled={live || status === "connecting"}
+              title="Start the Windows DXGI + NVENC host on this PC, then connect to 127.0.0.1:5901 with UDP OPV2"
+            >
+              Host this PC
             </button>
             {hosts.length > 0 && (
               <select
@@ -1013,7 +1038,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
                 </option>
                 {hosts.map((found) => (
                   <option key={`${found.ip}:${found.port}`} value={`${found.ip}:${found.port}`}>
-                    {found.name} — {found.ip}:{found.port}
+                    {found.name} â€” {found.ip}:{found.port}
                   </option>
                 ))}
               </select>
@@ -1066,7 +1091,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
                 onClick={() => void connect()}
                 disabled={status === "connecting"}
               >
-                {status === "connecting" ? "Connecting…" : "Connect"}
+                {status === "connecting" ? "Connectingâ€¦" : "Connect"}
               </button>
             )}
             <button style={{ ...buttonStyle, marginLeft: "auto" }} onClick={onClose}>
@@ -1085,7 +1110,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
             >
               {RESOLUTIONS.map((preset, index) => (
                 <option key={preset.label} value={index}>
-                  {preset.label} ({preset.width}×{preset.height})
+                  {preset.label} ({preset.width}Ã—{preset.height})
                 </option>
               ))}
             </select>
@@ -1179,16 +1204,16 @@ export function StreamView({ onClose }: { onClose: () => void }) {
 
             <span
               style={statusStyle}
-              title="decoded = WebCodecs output; shown = frames presented on the Windows display; Hz = display refresh rate; ± = p95 cadence jitter; lag = p50/p95 receive-to-draw; net ± = p95 packet-arrival jitter; q = playout queue depth; drop = encoder/decoder drops"
+              title="decoded = WebCodecs output; shown = frames presented on the Windows display; Hz = display refresh rate; Â± = p95 cadence jitter; lag = p50/p95 receive-to-draw; net Â± = p95 packet-arrival jitter; q = playout queue depth; drop = encoder/decoder drops"
             >
               {live && info
-                ? `${info.width}×${info.height} @ ${info.fps} · ${
+                ? `${info.width}Ã—${info.height} @ ${info.fps} Â· ${
                     info.codec === "hevc" ? "HEVC" : "H.264"
-                  } · ${frameRate} dec · ${presentRate} shown · ${displayRate} Hz · ±${frameJitter.toFixed(1)} ms · lag ${clientLag50.toFixed(0)}/${clientLag.toFixed(0)} ms · net ±${arrivalJitter.toFixed(1)} ms · q${queueDepth} · drop ${outputDrops}/${drawDrops}${streamMetrics ? ` | rtt ${streamMetrics.rttMs.toFixed(0)} ms | enc ${streamMetrics.encodeMs.toFixed(0)} ms | xfer ${streamMetrics.transitMs.toFixed(0)} ms | pipe ${(streamMetrics.captureAgeMs + clientLag50).toFixed(0)} ms` : ""}${
-                    skippedFrames > 0 ? ` · ${skippedFrames} skip` : ""
-                  }${drawError ? ` · ERR ${drawError}` : ""}`
+                  } Â· ${frameRate} dec Â· ${presentRate} shown Â· ${displayRate} Hz Â· Â±${frameJitter.toFixed(1)} ms Â· lag ${clientLag50.toFixed(0)}/${clientLag.toFixed(0)} ms Â· net Â±${arrivalJitter.toFixed(1)} ms Â· q${queueDepth} Â· drop ${outputDrops}/${drawDrops}${streamMetrics ? ` | rtt ${streamMetrics.rttMs.toFixed(0)} ms | enc ${streamMetrics.encodeMs.toFixed(0)} ms | xfer ${streamMetrics.transitMs.toFixed(0)} ms | pipe ${(streamMetrics.captureAgeMs + clientLag50).toFixed(0)} ms` : ""}${
+                    skippedFrames > 0 ? ` Â· ${skippedFrames} skip` : ""
+                  }${drawError ? ` Â· ERR ${drawError}` : ""}`
                 : status === "connecting"
-                  ? "connecting…"
+                  ? "connectingâ€¦"
                   : message || (supported ? "idle" : "WebCodecs unavailable")}
             </span>
           </div>

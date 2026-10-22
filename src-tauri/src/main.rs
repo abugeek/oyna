@@ -11,6 +11,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use host::{HostManager, HostStatus, StartHostRequest};
+use tauri::Manager;
 use orchardpane_bonjour_discovery::{
     scan_mac_minis, scan_orchard_hosts, DiscoveredMac, OrchardHost,
 };
@@ -19,7 +20,7 @@ use orchardpane_orchard_stream::{
     ControlMessage, StreamEngine, StreamingMetrics, StreamingQualityMode,
 };
 use orchardpane_rfb_protocol::{Credentials, ServerInit};
-use orchardpane_screen_capture::DisplayInfo;
+use orchardpane_screen_capture::{exclude_window_from_capture, DisplayInfo};
 use session::{MacSessionHandle, SessionCommand};
 
 #[derive(Debug)]
@@ -692,6 +693,12 @@ fn main() {
     if let Err(e) = tauri::Builder::default()
         .setup(|app| {
             win_keyboard_hook::init_keyboard_hook(app.handle().clone());
+            #[cfg(target_os = "windows")]
+            if let Some(window) = app.get_webview_window("main") {
+                if let Ok(hwnd) = window.hwnd() {
+                    let _ = exclude_window_from_capture(hwnd.0 as isize, true);
+                }
+            }
             Ok(())
         })
         .manage(AppState {
@@ -741,6 +748,8 @@ fn main() {
             stream_client::connect_orchard_stream,
             stream_client::disconnect_orchard_stream,
             stream_client::get_orchard_stream_metrics,
+            stream_client::start_orchard_windows_host,
+            stream_client::stop_orchard_windows_host,
             stream_client::send_orchard_pointer,
             stream_client::send_orchard_key,
             stream_client::request_orchard_keyframe,

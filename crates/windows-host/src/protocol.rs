@@ -1,0 +1,337 @@
+//! OPV1 control protocol used by the Windows OrchardStream host.
+//!
+//! Media can travel over OPV2 UDP (preferred) or OPV1 TCP (fallback). Input,
+//! keyframe requests, NACKs, feedback, and timing samples share the TCP
+//! connection. All integers are big-endian.
+
+use tokio::io::{AsyncRead, AsyncReadExt};
+
+pub const MAGIC: [u8; 4] = *b"OPV1";
+pub const HEADER_SIZE: usize = 16;
+
+pub const TYPE_HELLO: u8 = 1;
+pub const TYPE_ACK: u8 = 2;
+pub const TYPE_VIDEO: u8 = 3;
+pub const TYPE_MOUSE: u8 = 4;
+pub const TYPE_KEY: u8 = 5;
+pub const TYPE_CONTROL: u8 = 6;
+pub const TYPE_PING: u8 = 7;
+pub const TYPE_PONG: u8 = 8;
+pub const TYPE_NACK: u8 = 9;
+pub const TYPE_FEEDBACK: u8 = 10;
+pub const TYPE_TIMING: u8 = 11;
+
+pub const VIDEO_FLAG_KEYFRAME: u8 = 1;
+pub const HELLO_FLAG_UDP: u8 = 0x02;
+
+pub const CONTROL_REQUEST_KEYFRAME: u8 = 1;
+pub const CONTROL_SET_BITRATE: u8 = 2;
+pub const CONTROL_SET_FPS: u8 = 3;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Hello {
+    pub version: u16,
+    pub codec: u8,
+    pub flags: u8,
+    pub width: u16,
+    pub height: u16,
+    pub fps: u16,
+    pub bitrate_kbps: u32,
+    pub quality: u8,
+    pub udp_port: Option<u16>,
+    pub udp_session: Option<u32>,
+}
+
+impl Hello {
+    pub fn parse(payload: &[u8]) -> Option<Self> {
+        if payload.len() < 14 {
+            return None;
+        }
+        let version = read_u16(payload, 0)?;
+        let codec = payload[2];
+        let flags = payload[3];
+        let width = read_u16(payload, 4)?;
+        let height = read_u16(payload, 6)?;
+        let fps = read_u16(payload, 8)?;
+        let bitrate_kbps = read_u32(payload, 10)?;
+        let quality = payload.get(14).copied().unwrap_or(0);
+        let mut udp_port = None;
+        let mut udp_session = None;
+        if flags & HELLO_FLAG_UDP != 0 {
+            udp_port = read_u16(payload, 15);
+            udp_session = read_u32(payload, 17);
+            if udp_port.is_none() || udp_session.is_none() {
+                return None;
+            }
+        }
+        Some(Self {
+            version,
+            codec,
+            flags,
+            width,
+            height,
+            fps,
+            bitrate_kbps,
+            quality,
+            udp_port,
+            udp_session,
+        })
+    }
+
+    pub fn use_udp(self) -> bool {
+        self.udp_port.is_some_and(|port| port != 0)
+            && self.udp_session.is_some_and(|session| session != 0)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn hello_ack(
+    status: u8,
+    codec: u8,
+    width: u16,
+    height: u16,
+    fps: u16,
+    display_id: u32,
+    point_width: f32,
+    point_height: f32,
+    transport: u8,
+) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(21);
+    payload.push(status);
+    payload.push(codec);
+    payload.extend_from_slice(&width.to_be_bytes());
+    payload.extend_from_slice(&height.to_be_bytes());
+    payload.extend_from_slice(&fps.to_be_bytes());
+    payload.extend_from_slice(&display_id.to_be_bytes());
+    payload.extend_from_slice(&point_width.to_be_bytes());
+    payload.extend_from_slice(&point_height.to_be_bytes());
+    payload.push(transport);
+    packet(TYPE_ACK, 0, &payload)
+}
+
+pub fn packet(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(HEADER_SIZE + payload.len());
+    out.extend_from_slice(&MAGIC);
+    out.push(kind);
+    out.push(flags);
+    out.extend_from_slice(&0u16.to_be_bytes());
+    out.extend_from_slice(&0u32.to_be_bytes());
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+pub fn video_packet(pts_us: u64, keyframe: bool, data: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(12 + data.len());
+    payload.extend_from_slice(&pts_us.to_be_bytes());
+    payload.push(if keyframe { VIDEO_FLAG_KEYFRAME } else { 0 });
+    payload.extend_from_slice(&[0, 0, 0]);
+    payload.extend_from_slice(data);
+    packet(TYPE_VIDEO, if keyframe { VIDEO_FLAG_KEYFRAME } else { 0 }, &payload)
+}
+
+pub fn timing_packet(pts_us: u32, capture_host_us: u64, send_host_us: u64, encode_us: u32) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(24);
+    payload.extend_from_slice(&pts_us.to_be_bytes());
+    payload.extend_from_slice(&capture_host_us.to_be_bytes());
+    payload.extend_from_slice(&send_host_us.to_be_bytes());
+    payload.extend_from_slice(&encode_us.to_be_bytes());
+    packet(TYPE_TIMING, 0, &payload)
+}
+
+pub fn pong_packet(client_send_us: u64, host_recv_us: u64, host_send_us: u64) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(24);
+    payload.extend_from_slice(&client_send_us.to_be_bytes());
+    payload.extend_from_slice(&host_recv_us.to_be_bytes());
+    payload.extend_from_slice(&host_send_us.to_be_bytes());
+    packet(TYPE_PONG, 0, &payload)
+}
+
+pub async fn read_packet<R: AsyncRead + Unpin>(reader: &mut R) -> std::io::Result<(u8, Vec<u8>)> {
+    let mut header = [0u8; HEADER_SIZE];
+    reader.read_exact(&mut header).await?;
+    if header[0..4] != MAGIC {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid OPV1 magic",
+        ));
+    }
+    let length = u32::from_be_bytes([header[12], header[13], header[14], header[15]]) as usize;
+    if length > 16 * 1024 * 1024 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "OPV1 packet too large",
+        ));
+    }
+    let mut payload = vec![0u8; length];
+    reader.read_exact(&mut payload).await?;
+    Ok((header[4], payload))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MouseEvent {
+    pub x: u16,
+    pub y: u16,
+    pub buttons: u8,
+    pub action: u8,
+    pub scroll_x: i16,
+    pub scroll_y: i16,
+}
+
+impl MouseEvent {
+    pub fn parse(payload: &[u8]) -> Option<Self> {
+        if payload.len() < 12 {
+            return None;
+        }
+        Some(Self {
+            x: read_u16(payload, 0)?,
+            y: read_u16(payload, 2)?,
+            buttons: payload[4],
+            action: payload[5],
+            scroll_x: read_i16(payload, 8)?,
+            scroll_y: read_i16(payload, 10)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct KeyEvent {
+    pub down: bool,
+    pub keysym: u32,
+}
+
+impl KeyEvent {
+    pub fn parse(payload: &[u8]) -> Option<Self> {
+        if payload.len() < 6 {
+            return None;
+        }
+        Some(Self {
+            down: payload[0] != 0,
+            keysym: read_u32(payload, 2)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ControlEvent {
+    pub command: u8,
+    pub value: u32,
+}
+
+impl ControlEvent {
+    pub fn parse(payload: &[u8]) -> Option<Self> {
+        if payload.is_empty() {
+            return None;
+        }
+        Some(Self {
+            command: payload[0],
+            value: read_u32(payload, 1).unwrap_or(0),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NackEvent {
+    pub frame_id: u32,
+    pub group_id: u16,
+    pub indices: Vec<u8>,
+}
+
+impl NackEvent {
+    pub fn parse(payload: &[u8]) -> Option<Self> {
+        if payload.len() < 7 {
+            return None;
+        }
+        let frame_id = read_u32(payload, 0)?;
+        let group_id = read_u16(payload, 4)?;
+        let count = usize::from(payload[6]);
+        if count == 0 || payload.len() != 7 + count {
+            return None;
+        }
+        Some(Self {
+            frame_id,
+            group_id,
+            indices: payload[7..].to_vec(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct FeedbackEvent {
+    pub received_packets: u32,
+    pub lost_packets: u32,
+    pub nack_requests: u32,
+    pub fec_recovered_packets: u32,
+    pub rtt_ms: u32,
+    pub arrival_gap_p95_ms: u32,
+    pub decode_queue: u16,
+    pub playout_queue: u16,
+}
+
+impl FeedbackEvent {
+    pub fn parse(payload: &[u8]) -> Option<Self> {
+        if payload.len() < 28 {
+            return None;
+        }
+        Some(Self {
+            received_packets: read_u32(payload, 0)?,
+            lost_packets: read_u32(payload, 4)?,
+            nack_requests: read_u32(payload, 8)?,
+            fec_recovered_packets: read_u32(payload, 12)?,
+            rtt_ms: read_u32(payload, 16)?,
+            arrival_gap_p95_ms: read_u32(payload, 20)?,
+            decode_queue: read_u16(payload, 24)?,
+            playout_queue: read_u16(payload, 26)?,
+        })
+    }
+}
+
+fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    let slice = bytes.get(offset..offset + 2)?;
+    let value: [u8; 2] = slice.try_into().ok()?;
+    Some(u16::from_be_bytes(value))
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice = bytes.get(offset..offset + 4)?;
+    let value: [u8; 4] = slice.try_into().ok()?;
+    Some(u32::from_be_bytes(value))
+}
+
+fn read_i16(bytes: &[u8], offset: usize) -> Option<i16> {
+    read_u16(bytes, offset).map(|value| i16::from_be_bytes(value.to_be_bytes()))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hello_roundtrip_with_udp() {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&1u16.to_be_bytes());
+        payload.push(1);
+        payload.push(HELLO_FLAG_UDP);
+        payload.extend_from_slice(&1920u16.to_be_bytes());
+        payload.extend_from_slice(&1080u16.to_be_bytes());
+        payload.extend_from_slice(&120u16.to_be_bytes());
+        payload.extend_from_slice(&80_000u32.to_be_bytes());
+        payload.push(72);
+        payload.extend_from_slice(&42000u16.to_be_bytes());
+        payload.extend_from_slice(&0x1234_5678u32.to_be_bytes());
+        let hello = Hello::parse(&payload).unwrap();
+        assert_eq!(hello.width, 1920);
+        assert_eq!(hello.fps, 120);
+        assert_eq!(hello.udp_port, Some(42000));
+        assert!(hello.use_udp());
+    }
+
+    #[test]
+    fn nack_roundtrip() {
+        let event = NackEvent::parse(&[0, 0, 0, 7, 0, 2, 3, 0, 2, 5]).unwrap();
+        assert_eq!(event.frame_id, 7);
+        assert_eq!(event.group_id, 2);
+        assert_eq!(event.indices, vec![0, 2, 5]);
+    }
+}
