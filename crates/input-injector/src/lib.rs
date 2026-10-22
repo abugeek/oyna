@@ -193,6 +193,103 @@ impl InputInjector {
         self.last_button_mask = button_mask;
     }
 
+    /// Inject relative (raw) mouse motion for pointer-locked gaming sessions.
+    ///
+    /// The deltas are in native host pixels. Buttons are edge-detected against
+    /// the same state used by absolute injection, so switching modes mid-button
+    /// press does not leave a button stuck.
+    pub fn inject_relative_pointer(
+        &mut self,
+        button_mask: u8,
+        dx: i16,
+        dy: i16,
+        scroll_x: i16,
+        scroll_y: i16,
+        permission: &GuestPermission,
+    ) {
+        if !permission.allow_mouse {
+            return;
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+                SendInput, INPUT, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+                MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
+                MOUSEEVENTF_MOVE_NOCOALESCE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+                MOUSEEVENTF_WHEEL,
+            };
+
+            let mut inputs = Vec::new();
+
+            if dx != 0 || dy != 0 {
+                inputs.push(make_relative_mouse_input(
+                    i32::from(dx),
+                    i32::from(dy),
+                    MOUSEEVENTF_MOVE | MOUSEEVENTF_MOVE_NOCOALESCE,
+                    0,
+                ));
+            }
+
+            let prev_l = (self.last_button_mask & 1) != 0;
+            let curr_l = (button_mask & 1) != 0;
+            if !prev_l && curr_l {
+                inputs.push(make_relative_mouse_input(0, 0, MOUSEEVENTF_LEFTDOWN, 0));
+            } else if prev_l && !curr_l {
+                inputs.push(make_relative_mouse_input(0, 0, MOUSEEVENTF_LEFTUP, 0));
+            }
+
+            let prev_m = (self.last_button_mask & 2) != 0;
+            let curr_m = (button_mask & 2) != 0;
+            if !prev_m && curr_m {
+                inputs.push(make_relative_mouse_input(0, 0, MOUSEEVENTF_MIDDLEDOWN, 0));
+            } else if prev_m && !curr_m {
+                inputs.push(make_relative_mouse_input(0, 0, MOUSEEVENTF_MIDDLEUP, 0));
+            }
+
+            let prev_r = (self.last_button_mask & 4) != 0;
+            let curr_r = (button_mask & 4) != 0;
+            if !prev_r && curr_r {
+                inputs.push(make_relative_mouse_input(0, 0, MOUSEEVENTF_RIGHTDOWN, 0));
+            } else if prev_r && !curr_r {
+                inputs.push(make_relative_mouse_input(0, 0, MOUSEEVENTF_RIGHTUP, 0));
+            }
+
+            if scroll_y > 0 {
+                inputs.push(make_relative_mouse_input(0, 0, MOUSEEVENTF_WHEEL, 120));
+            } else if scroll_y < 0 {
+                inputs.push(make_relative_mouse_input(
+                    0,
+                    0,
+                    MOUSEEVENTF_WHEEL,
+                    (-120i32) as u32,
+                ));
+            }
+            if scroll_x > 0 {
+                inputs.push(make_relative_mouse_input(0, 0, MOUSEEVENTF_HWHEEL, 120));
+            } else if scroll_x < 0 {
+                inputs.push(make_relative_mouse_input(
+                    0,
+                    0,
+                    MOUSEEVENTF_HWHEEL,
+                    (-120i32) as u32,
+                ));
+            }
+
+            if !inputs.is_empty() {
+                unsafe {
+                    SendInput(
+                        inputs.len() as u32,
+                        inputs.as_mut_ptr(),
+                        std::mem::size_of::<INPUT>() as i32,
+                    );
+                }
+            }
+        }
+
+        self.last_button_mask = button_mask;
+    }
+
     /// Inject an RFB key event (down/up + X11 keysym).
     pub fn inject_key(&mut self, down: bool, keysym: u32, permission: &GuestPermission) {
         if !permission.allow_keyboard {
@@ -299,6 +396,30 @@ impl InputInjector {
 impl Drop for InputInjector {
     fn drop(&mut self) {
         self.release_all();
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn make_relative_mouse_input(
+    dx: i32,
+    dy: i32,
+    flags: u32,
+    data: u32,
+) -> windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, MOUSEINPUT};
+
+    unsafe {
+        let mut input: INPUT = std::mem::zeroed();
+        input.r#type = INPUT_MOUSE;
+        input.Anonymous.mi = MOUSEINPUT {
+            dx,
+            dy,
+            mouseData: data,
+            dwFlags: flags,
+            time: 0,
+            dwExtraInfo: 0,
+        };
+        input
     }
 }
 

@@ -281,20 +281,33 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
         match kind {
             TYPE_MOUSE => {
                 if let Some(event) = MouseEvent::parse(&payload) {
-                    let mut mask = event.buttons;
-                    if event.action == 3 {
-                        if event.scroll_y > 0 {
-                            mask |= 8;
-                        } else if event.scroll_y < 0 {
-                            mask |= 16;
+                    if event.action == 4 {
+                        // Pointer-locked gaming path: x/y carry signed pixel
+                        // deltas; buttons and wheel are applied atomically.
+                        injector.inject_relative_pointer(
+                            event.buttons,
+                            event.x.cast_signed(),
+                            event.y.cast_signed(),
+                            event.scroll_x,
+                            event.scroll_y,
+                            &permission,
+                        );
+                    } else {
+                        let mut mask = event.buttons;
+                        if event.action == 3 {
+                            if event.scroll_y > 0 {
+                                mask |= 8;
+                            } else if event.scroll_y < 0 {
+                                mask |= 16;
+                            }
+                            if event.scroll_x < 0 {
+                                mask |= 32;
+                            } else if event.scroll_x > 0 {
+                                mask |= 64;
+                            }
                         }
-                        if event.scroll_x < 0 {
-                            mask |= 32;
-                        } else if event.scroll_x > 0 {
-                            mask |= 64;
-                        }
+                        injector.inject_pointer(mask, event.x, event.y, &permission);
                     }
-                    injector.inject_pointer(mask, event.x, event.y, &permission);
                 }
             }
             TYPE_KEY => {

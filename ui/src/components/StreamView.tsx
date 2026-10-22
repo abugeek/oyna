@@ -52,6 +52,7 @@ type SavedSettings = {
   quality?: number;
   autoConnect?: boolean;
   matchRefresh?: boolean;
+  relativeMouse?: boolean;
 };
 
 const VIDEO_MESSAGE_KIND = 1;
@@ -209,6 +210,8 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const [quality, setQuality] = useState(SAVED.quality ?? 72);
   const [autoConnect, setAutoConnect] = useState(SAVED.autoConnect ?? true);
   const [matchRefresh, setMatchRefresh] = useState(SAVED.matchRefresh ?? true);
+  const [relativeMouse, setRelativeMouse] = useState(SAVED.relativeMouse ?? false);
+  const [relativeLocked, setRelativeLocked] = useState(false);
   const [resolutionIndex, setResolutionIndex] = useState(savedResolutionIndex);
   const [fps, setFps] = useState(savedFps);
   const [codecMode, setCodecMode] = useState<CodecMode>(SAVED.codecMode ?? "auto");
@@ -290,12 +293,13 @@ export function StreamView({ onClose }: { onClose: () => void }) {
           quality,
           autoConnect,
           matchRefresh,
+          relativeMouse,
         }),
       );
     } catch {
       // Storage can be unavailable in hardened webviews; settings are a nicety.
     }
-  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, transportMode, latencyMode, quality, autoConnect, matchRefresh]);
+  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, transportMode, latencyMode, quality, autoConnect, matchRefresh, relativeMouse]);
 
   const startWindowsHost = useCallback(async () => {
     try {
@@ -823,7 +827,34 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       }).catch(() => {});
     };
 
+    const pointerLocked = () => document.pointerLockElement === canvas;
+    const relativeActive = () => relativeMouse && pointerLocked();
+    const signedToU16 = (value: number) => {
+      const clamped = clampI16(value);
+      return clamped < 0 ? clamped + 65_536 : clamped;
+    };
+
+    const onPointerLockChange = () => {
+      const locked = pointerLocked();
+      setRelativeLocked(locked);
+      if (!locked && buttonsRef.current !== 0) {
+        buttonsRef.current = 0;
+        send(0, 0, 0, 4);
+      }
+    };
+    document.addEventListener("pointerlockchange", onPointerLockChange);
+    setRelativeLocked(pointerLocked());
+
     const onMove = (event: PointerEvent) => {
+      if (relativeActive()) {
+        const rect = canvas.getBoundingClientRect();
+        const dx = event.movementX * (sizeRef.current.width / Math.max(1, rect.width));
+        const dy = event.movementY * (sizeRef.current.height / Math.max(1, rect.height));
+        if (dx !== 0 || dy !== 0) {
+          send(signedToU16(dx), signedToU16(dy), buttonsRef.current, 4);
+        }
+        return;
+      }
       const { x, y } = toFramebuffer(event);
       send(x, y, buttonsRef.current, 0);
     };
@@ -831,11 +862,27 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     const onDown = (event: PointerEvent) => {
       event.preventDefault();
       canvas.focus();
+      if (relativeMouse && !pointerLocked()) {
+        void Promise.resolve(
+          canvas.requestPointerLock({ unadjustedMovement: true }),
+        ).catch(() => {
+          try {
+            canvas.requestPointerLock();
+          } catch {
+            // Pointer lock is unavailable; leave absolute input in control.
+          }
+        });
+        return;
+      }
       const bit = event.button === 0 ? 1 : event.button === 2 ? 2 : event.button === 1 ? 4 : 0;
       if (!bit) {
         return;
       }
       buttonsRef.current |= bit;
+      if (relativeActive()) {
+        send(0, 0, buttonsRef.current, 4);
+        return;
+      }
       const { x, y } = toFramebuffer(event);
       send(x, y, buttonsRef.current, 1);
       canvas.setPointerCapture(event.pointerId);
@@ -847,6 +894,10 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         return;
       }
       buttonsRef.current &= ~bit;
+      if (relativeActive()) {
+        send(0, 0, buttonsRef.current, 4);
+        return;
+      }
       const { x, y } = toFramebuffer(event);
       send(x, y, buttonsRef.current, 2);
       if (canvas.hasPointerCapture(event.pointerId)) {
@@ -857,6 +908,10 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       const scale = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1;
+      if (relativeActive()) {
+        send(0, 0, buttonsRef.current, 4, clampI16(-event.deltaX * scale), clampI16(-event.deltaY * scale));
+        return;
+      }
       const { x, y } = toFramebuffer(event);
       send(x, y, buttonsRef.current, 3, clampI16(-event.deltaX * scale), clampI16(-event.deltaY * scale));
     };
@@ -941,7 +996,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
           x: 0,
           y: 0,
           buttons: 0,
-          action: 2,
+          action: relativeActive() ? 4 : 2,
           scrollX: 0,
           scrollY: 0,
         }).catch(() => {});
@@ -970,9 +1025,14 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       canvas.removeEventListener("keyup", onKeyUp);
       canvas.removeEventListener("blur", releaseAll);
       window.removeEventListener("blur", releaseAll);
+      document.removeEventListener("pointerlockchange", onPointerLockChange);
+      if (pointerLocked()) {
+        document.exitPointerLock();
+      }
+      setRelativeLocked(false);
       buttonsRef.current = 0;
     };
-  }, [status]);
+  }, [status, relativeMouse]);
 
   const live = status === "live";
   const selectedHostValue = hosts.some(
@@ -1080,6 +1140,24 @@ export function StreamView({ onClose }: { onClose: () => void }) {
                 disabled={live || status === "connecting"}
               />
               Match Mac refresh
+            </label>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                color: "#8b93a7",
+                fontSize: 12,
+                whiteSpace: "nowrap",
+              }}
+              title="Locks the viewer pointer and sends relative deltas for FPS games (Windows NVENC host)"
+            >
+              <input
+                type="checkbox"
+                checked={relativeMouse}
+                onChange={(event) => setRelativeMouse(event.target.checked)}
+              />
+              Relative mouse (games)
             </label>
             {live ? (
               <button style={buttonStyle} onClick={() => void disconnect()}>
@@ -1228,10 +1306,30 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               maxHeight: "100%",
               outline: "none",
               background: "#000",
-              cursor: "default",
+              cursor: relativeLocked ? "none" : "default",
               display: live ? "block" : "none",
             }}
           />
+          {live && relativeMouse && (
+            <div
+              style={{
+                position: "absolute",
+                top: 14,
+                left: 14,
+                padding: "6px 10px",
+                borderRadius: 6,
+                background: "rgba(8, 12, 22, 0.82)",
+                border: "1px solid #273149",
+                color: "#aeb8cc",
+                fontSize: 12,
+                pointerEvents: "none",
+              }}
+            >
+              {relativeLocked
+                ? "Relative mouse active ? Esc releases the pointer"
+                : "Click the video to capture the mouse"}
+            </div>
+          )}
           {!live && (
             <div style={{ color: "#8b93a7", fontSize: 13, textAlign: "center", padding: 24 }}>
               {status === "error" ? message : "Connect to a Mac running orchardpane-host."}
@@ -1318,6 +1416,7 @@ const statusStyle: CSSProperties = {
 };
 
 const stageStyle: CSSProperties = {
+  position: "relative",
   flex: 1,
   minHeight: 0,
   display: "flex",

@@ -178,10 +178,10 @@ clean reports and a minimum interval.
 
 | Offset | Size | Field |
 | --- | --- | --- |
-| 0 | 2 | x in framebuffer pixels |
-| 2 | 2 | y in framebuffer pixels |
+| 0 | 2 | x in framebuffer pixels, or signed dx for action 4 |
+| 2 | 2 | y in framebuffer pixels, or signed dy for action 4 |
 | 4 | 1 | buttons bitmask: 1 left, 2 right, 4 middle |
-| 5 | 1 | action: 0 move, 1 down, 2 up, 3 scroll |
+| 5 | 1 | action: 0 move, 1 down, 2 up, 3 scroll, 4 relative move (Windows host) |
 | 6 | 2 | reserved |
 | 8 | 2 | scroll x, int16 |
 | 10 | 2 | scroll y, int16 |
@@ -190,6 +190,11 @@ clean reports and a minimum interval.
 the host derives the newly pressed button by diffing; for `up` it derives the
 released button the same way. This makes duplicate or dropped packets
 self-correcting.
+
+Action 4 is the pointer-locked game path implemented by the Windows host. `x`
+and `y` are signed int16 pixel deltas (encoded in the two big-endian u16 fields),
+`buttons` is the complete state, and the scroll fields carry signed wheel
+deltas. The Mac host ignores action 4 and keeps using absolute actions 0-3.
 
 Scroll values are in pixels. Positive `scroll y` means "wheel up" (content
 moves down), i.e. the opposite sign of `WheelEvent.deltaY` in the browser.

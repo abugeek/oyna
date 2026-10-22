@@ -43,7 +43,9 @@ In the OrchardPane viewer, set the host to the Windows machine's IP (or
 - OPV2 UDP media with per-frame Reed-Solomon FEC, NACK retransmission,
   microburst pacing, and a bounded sender queue.
 - TCP carries input, keyframe requests, NACKs, receiver reports, ping/pong, and
-  timing samples.
+  timing samples. Pointer-locked game input uses mouse action 4: signed pixel
+  deltas with the full button state and wheel data; the viewer enables it with
+  **Relative mouse (games)**.
 - The host advertises `_orchardpane._tcp` with its name, codecs, and fps. If the
   AP filters multicast, the viewer's scan also probes TCP port 5901 across the
   local /24, so a Windows host can still be found without typing an IP.

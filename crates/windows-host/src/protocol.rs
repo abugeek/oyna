@@ -328,6 +328,17 @@ mod tests {
     }
 
     #[test]
+    fn relative_mouse_deltas_are_signed() {
+        let payload = [
+            0xff, 0x88, 0xff, 0xf0, 0, 4, 0, 0, 0, 0, 0, 0,
+        ];
+        let event = MouseEvent::parse(&payload).unwrap();
+        assert_eq!(event.action, 4);
+        assert_eq!(event.x.cast_signed(), -120);
+        assert_eq!(event.y.cast_signed(), -16);
+    }
+
+    #[test]
     fn nack_roundtrip() {
         let event = NackEvent::parse(&[0, 0, 0, 7, 0, 2, 3, 0, 2, 5]).unwrap();
         assert_eq!(event.frame_id, 7);
