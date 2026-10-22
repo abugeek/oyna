@@ -157,6 +157,18 @@ The Windows viewer now has a native presentation path:
 - A successfully decoded IDR clears the keyframe request. Without that, one
   decoder failure made the client drop every delta and decode only periodic
   keyframes (observed as ~1 decoded fps); the fix restores full-rate decoding.
+- Presentation uses `Present(1, DXGI_PRESENT_DO_NOT_WAIT)`. Occluded or
+  still-drawing presents are counted as skipped instead of blocking the decode
+  thread. Verified with the viewer visible, minimized, and fully covered by a
+  topmost fullscreen window: decoded/presented stayed near 120 fps, the skipped
+  counter advanced, and there were zero `Present failed` entries. The skipped
+  count is included in the native stats log.
+- Lock/unlock was exercised with the host and native viewer running (Win+L,
+  then unlock). Capture stayed connected: capture_fps fell to ~2 fps while the
+  lock screen was static, encode_fps stayed ~120, and the native viewer
+  continued at ~120 decoded/presented with no reconnect. The DXGI AccessLost
+  retry path is present as a fallback but was not triggered by this run; the
+  WGC path used at <=60 fps does not yet have that retry.
 - Native video is now the default on Windows.
 - Native relative mouse is implemented: the overlay captures the cursor, hides
   and recenters it, and sends action-4 packets with signed pixel deltas,

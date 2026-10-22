@@ -84,6 +84,7 @@ struct Handle {
     std::atomic<uint64_t> frames{0};
     std::atomic<uint64_t> decoded{0};
     std::atomic<uint64_t> presented{0};
+    std::atomic<uint64_t> skipped{0};
     std::atomic<uint64_t> failures{0};
     std::atomic<int> status{0};
     std::atomic<int> needs_keyframe{0};
@@ -848,7 +849,18 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
         return false;
     }
     SaveBackbuffer(handle, backbuffer.Get());
-    hr = handle->swapchain->Present(1, 0);
+    // Present without waiting for vsync. A fullscreen/exclusive game or a
+    // minimized overlay can block Present(1, 0) indefinitely; in that case the
+    // decode thread would stop advancing. DO_NOT_WAIT returns immediately; an
+    // occluded swapchain is reported and the frame is skipped, but decoding
+    // continues so playback resumes as soon as the overlay is visible.
+    hr = handle->swapchain->Present(1, DXGI_PRESENT_DO_NOT_WAIT);
+    if (hr == DXGI_STATUS_OCCLUDED || hr == DXGI_ERROR_WAS_STILL_DRAWING) {
+        // No room in the present queue (or the window is occluded). Drop this
+        // presentation but keep the decoder moving.
+        handle->skipped.fetch_add(1);
+        return true;
+    }
     if (FAILED(hr)) {
         Log("Present failed: 0x%08lx", static_cast<unsigned long>(hr));
         return false;
@@ -1012,10 +1024,11 @@ void RenderLoop(Handle *handle) {
         if (now - last_log >= std::chrono::seconds(2)) {
             const uint64_t decoded = handle->decoded.load();
             const uint64_t presented = handle->presented.load();
-            Log("frames=%llu decoded=%llu presented=%llu failures=%llu status=%d queue=%zu",
+            Log("frames=%llu decoded=%llu presented=%llu skipped=%llu failures=%llu status=%d queue=%zu",
                 static_cast<unsigned long long>(handle->frames.load()),
                 static_cast<unsigned long long>(decoded),
                 static_cast<unsigned long long>(presented),
+                static_cast<unsigned long long>(handle->skipped.load()),
                 static_cast<unsigned long long>(handle->failures.load()),
                 handle->status.load(), handle->queue.size());
             logged_decoded = decoded;
