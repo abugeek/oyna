@@ -14,6 +14,11 @@
 
 pub mod keysym;
 
+/// Magic `SendInput` extra info. The native Windows overlay ignores messages
+/// carrying this tag so same-machine (loopback) injection cannot feed back into
+/// the viewer as new input. The value is ASCII "ORCH".
+pub const INJECTED_INPUT_EXTRA_INFO: usize = 0x4F52_4348;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -123,7 +128,7 @@ impl InputInjector {
                     mouseData: 0,
                     dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
                     time: 0,
-                    dwExtraInfo: 0,
+                    dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
                 };
                 inputs.push(move_input);
 
@@ -299,10 +304,47 @@ impl InputInjector {
         #[cfg(target_os = "windows")]
         {
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-                SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+                SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+                KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE,
             };
 
-            if let Some(vk) = keysym::keysym_to_win_vk(keysym) {
+            // Shift/Ctrl/Alt/Command must be injected as the generic modifier VK
+            // with its physical scan code. SendInput accepts VK_LSHIFT (0xA0)
+            // and the low-level hook sees it, but Windows' ToUnicode translation
+            // does not treat it as a held modifier, so Shift+A arrives as 'a'.
+            let modifier = match keysym {
+                0xFFE1 => Some((0x10u16, 0x2Au16, 0u32)), // Left Shift
+                0xFFE2 => Some((0x10, 0x36, 0)),          // Right Shift
+                0xFFE3 => Some((0x11, 0x1D, 0)),          // Left Control
+                0xFFE4 => Some((0x11, 0x1D, KEYEVENTF_EXTENDEDKEY)), // Right Control
+                0xFFE9 => Some((0x12, 0x38, 0)),          // Left Option / Alt
+                0xFFEA => Some((0x12, 0x38, KEYEVENTF_EXTENDEDKEY)), // Right Option
+                0xFFE7 => Some((0x5B, 0x5B, KEYEVENTF_EXTENDEDKEY)), // Left Command
+                0xFFE8 => Some((0x5C, 0x5C, KEYEVENTF_EXTENDEDKEY)), // Right Command
+                _ => None,
+            };
+
+            if let Some((vk, scan, extra)) = modifier {
+                if down {
+                    self.pressed_keys.insert(vk);
+                } else {
+                    self.pressed_keys.remove(&vk);
+                }
+                unsafe {
+                    let mut input: INPUT = std::mem::zeroed();
+                    input.r#type = INPUT_KEYBOARD;
+                    input.Anonymous.ki = KEYBDINPUT {
+                        wVk: 0,
+                        wScan: scan,
+                        dwFlags: KEYEVENTF_SCANCODE
+                            | extra
+                            | if down { 0 } else { KEYEVENTF_KEYUP },
+                        time: 0,
+                        dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
+                    };
+                    SendInput(1, &mut input, std::mem::size_of::<INPUT>() as i32);
+                }
+            } else if let Some(vk) = keysym::keysym_to_win_vk(keysym) {
                 if down {
                     self.pressed_keys.insert(vk);
                 } else {
@@ -317,7 +359,7 @@ impl InputInjector {
                         wScan: 0,
                         dwFlags: if down { 0 } else { KEYEVENTF_KEYUP },
                         time: 0,
-                        dwExtraInfo: 0,
+                        dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
                     };
                     SendInput(1, &mut input, std::mem::size_of::<INPUT>() as i32);
                 }
@@ -331,7 +373,7 @@ impl InputInjector {
                         wScan: keysym as u16,
                         dwFlags: KEYEVENTF_UNICODE,
                         time: 0,
-                        dwExtraInfo: 0,
+                        dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
                     };
                     SendInput(1, &mut input, std::mem::size_of::<INPUT>() as i32);
                 }
@@ -360,7 +402,7 @@ impl InputInjector {
                         wScan: 0,
                         dwFlags: KEYEVENTF_KEYUP,
                         time: 0,
-                        dwExtraInfo: 0,
+                        dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
                     };
                     inputs.push(input);
                 }
@@ -417,7 +459,7 @@ fn make_relative_mouse_input(
             mouseData: data,
             dwFlags: flags,
             time: 0,
-            dwExtraInfo: 0,
+            dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
         };
         input
     }
@@ -443,7 +485,7 @@ fn make_mouse_input(
             mouseData: data,
             dwFlags: flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
             time: 0,
-            dwExtraInfo: 0,
+            dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
         };
         input
     }

@@ -1,6 +1,13 @@
 ﻿import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import {
+  buildHevcDescription,
+  hasHevcParameterSets,
+  hevcCodecFromSps,
+  splitAnnexB,
+  toLengthPrefixed,
+} from "../lib/hevc";
 
 type StreamInfo = {
   width: number;
@@ -16,6 +23,13 @@ type StreamInfo = {
 type PendingFrame = {
   frame: VideoFrame;
   ptsUs: number;
+  arrivalAt: number;
+};
+
+type PendingEncodedChunk = {
+  timestamp: number;
+  keyframe: boolean;
+  data: Uint8Array;
   arrivalAt: number;
 };
 
@@ -53,7 +67,27 @@ type SavedSettings = {
   autoConnect?: boolean;
   matchRefresh?: boolean;
   relativeMouse?: boolean;
+  nativeVideo?: boolean;
 };
+
+type NativeVideoStats = {
+  available: boolean;
+  active: boolean;
+  frames: number;
+  keyframes: number;
+  decoded: number;
+  presented: number;
+  codec: number;
+  failures: number;
+  layerStatus: number;
+  ready: boolean;
+  needsKeyframe: boolean;
+  presentLatencyMs: number;
+};
+
+const IS_MACOS = /Macintosh|Mac OS X/.test(navigator.userAgent);
+const IS_WINDOWS = /Windows/.test(navigator.userAgent);
+const NATIVE_SUPPORTED = IS_MACOS || IS_WINDOWS;
 
 const VIDEO_MESSAGE_KIND = 1;
 const SETTINGS_KEY = "orchardstream.settings.v1";
@@ -197,6 +231,10 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const pendingFramesRef = useRef<PendingFrame[]>([]);
+  const pendingEncodedRef = useRef<PendingEncodedChunk[]>([]);
+  const decoderKindRef = useRef<"hevc" | "h264" | null>(null);
+  const decoderReadyRef = useRef(false);
+  const configureHevcRef = useRef<() => boolean>(() => false);
   const playoutBasePtsRef = useRef(0);
   const playoutBaseAtRef = useRef(0);
   const frameIntervalMsRef = useRef(1000 / 120);
@@ -216,7 +254,20 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const [autoConnect, setAutoConnect] = useState(SAVED.autoConnect ?? true);
   const [matchRefresh, setMatchRefresh] = useState(SAVED.matchRefresh ?? true);
   const [relativeMouse, setRelativeMouse] = useState(SAVED.relativeMouse ?? false);
+  const [nativeWanted, setNativeWanted] = useState(SAVED.nativeVideo ?? NATIVE_SUPPORTED);
+  const [nativeActive, setNativeActive] = useState(false);
+  const nativeActiveRef = useRef(false);
+  const nativeFailedRef = useRef(false);
+  const lastNativeFramesRef = useRef(0);
+  const nativeStallRef = useRef(0);
+  const nativeKeyframeAtRef = useRef(0);
+  const lastNativeEventIdRef = useRef(0);
+  const [nativeStalled, setNativeStalled] = useState(false);
+  const [nativeStats, setNativeStats] = useState<NativeVideoStats | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [testConfigLoaded, setTestConfigLoaded] = useState(false);
   const [relativeLocked, setRelativeLocked] = useState(false);
+  const [statsVisible, setStatsVisible] = useState(true);
   const hostRef = useRef(host);
   const [resolutionIndex, setResolutionIndex] = useState(savedResolutionIndex);
   const [fps, setFps] = useState(savedFps);
@@ -229,6 +280,8 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const autoConnectTriedRef = useRef(false);
   const [status, setStatus] = useState<Status>("idle");
   const [message, setMessage] = useState("");
+  const [fallbackPending, setFallbackPending] = useState(false);
+  const [fallbackNotice, setFallbackNotice] = useState("");
   const [info, setInfo] = useState<StreamInfo | null>(null);
   const [frameRate, setFrameRate] = useState(0);
   const [presentRate, setPresentRate] = useState(0);
@@ -260,15 +313,54 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     hostRef.current = host;
   }, [host]);
 
+  useEffect(() => {
+    void invoke("ui_trace", {
+      event: "stream-view-mounted",
+      detail: `savedHost=${SAVED.host ?? ""} autoConnect=${SAVED.autoConnect ?? true} native=${SAVED.nativeVideo ?? IS_MACOS}`,
+    }).catch(() => {});
+    // Test-only overrides: host, transport, codec, fps, and bitrate can be
+    // seeded from /tmp files or ORCHARD_STREAM_* variables without GUI clicks.
+    void invoke<{
+      host?: string | null;
+      transport?: string | null;
+      codec?: string | null;
+      fps?: number | null;
+      bitrateKbps?: number | null;
+      native?: boolean | null;
+    }>("stream_test_config")
+      .then((config) => {
+        if (config.host) setHost(config.host);
+        if (config.transport === "tcp" || config.transport === "udp") {
+          setTransportMode(config.transport);
+        }
+        if (config.codec === "hevc" || config.codec === "h264") {
+          setCodecMode(config.codec);
+        }
+        if (typeof config.native === "boolean") {
+          setNativeWanted(config.native);
+        }
+        if (config.fps) setFps(config.fps);
+        if (config.bitrateKbps) setBitrateKbps(config.bitrateKbps);
+      })
+      .catch(() => {})
+      .finally(() => setTestConfigLoaded(true));
+  }, []);
+
   const supported = typeof VideoDecoder !== "undefined";
   const resolution = RESOLUTIONS[resolutionIndex] ?? RESOLUTIONS[1];
   const relativeMouseAvailable = !isLoopbackHost(host);
+  const nativeRelativeActive =
+    IS_WINDOWS && nativeActive && relativeMouse && relativeMouseAvailable;
 
   const clearPendingFrames = useCallback(() => {
     for (const pending of pendingFramesRef.current) {
       pending.frame.close();
     }
     pendingFramesRef.current = [];
+    pendingEncodedRef.current = [];
+    decoderKindRef.current = null;
+    decoderReadyRef.current = false;
+    configureHevcRef.current = () => false;
     playoutBasePtsRef.current = 0;
     playoutBaseAtRef.current = 0;
     frameIntervalMsRef.current = 1000 / 120;
@@ -305,12 +397,44 @@ export function StreamView({ onClose }: { onClose: () => void }) {
           autoConnect,
           matchRefresh,
           relativeMouse,
+          nativeVideo: nativeWanted,
         }),
       );
     } catch {
       // Storage can be unavailable in hardened webviews; settings are a nicety.
     }
-  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, transportMode, latencyMode, quality, autoConnect, matchRefresh, relativeMouse]);
+  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, transportMode, latencyMode, quality, autoConnect, matchRefresh, relativeMouse, nativeWanted]);
+
+  const saveDebugFrame = useCallback(async () => {
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      return;
+    }
+    const width = Math.min(256, canvas.width);
+    const height = Math.min(256, canvas.height);
+    if (width === 0 || height === 0) {
+      setMessage("No decoded frame is available yet.");
+      return;
+    }
+    const context = canvas.getContext("2d");
+    if (!context) {
+      setMessage("Canvas 2D context is unavailable.");
+      return;
+    }
+    try {
+      const sourceX = Math.max(0, Math.floor((canvas.width - width) / 2));
+      const sourceY = Math.max(0, Math.floor((canvas.height - height) / 2));
+      const pixels = context.getImageData(sourceX, sourceY, width, height).data;
+      const path = await invoke<string>("save_debug_frame", {
+        width,
+        height,
+        rgba: Array.from(pixels),
+      });
+      setMessage(`Saved debug frame: ${path}`);
+    } catch (error) {
+      setMessage(`Debug frame failed: ${String(error)}`);
+    }
+  }, []);
 
   const startWindowsHost = useCallback(async () => {
     try {
@@ -366,6 +490,10 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     const draw = () => {
       try {
         rafCountRef.current += 1;
+        if (nativeActiveRef.current) {
+          raf = requestAnimationFrame(draw);
+          return;
+        }
         const canvas = canvasRef.current;
         const queue = pendingFramesRef.current;
         const now = performance.now();
@@ -517,6 +645,10 @@ export function StreamView({ onClose }: { onClose: () => void }) {
 
   const disconnect = useCallback(async () => {
     releaseInputRef.current();
+    await invoke("disable_native_video").catch(() => {});
+    nativeActiveRef.current = false;
+    setNativeActive(false);
+    setNativeStats(null);
     await invoke("disconnect_orchard_stream").catch(() => {});
     decoderRef.current?.close();
     decoderRef.current = null;
@@ -524,12 +656,17 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     buttonsRef.current = 0;
     lastPresentedAtRef.current = 0;
     presentationIntervalsRef.current = [];
+    setFallbackNotice("");
     setStatus("idle");
   }, [clearPendingFrames]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     listen("orchard-stream-closed", () => {
+      nativeActiveRef.current = false;
+      setNativeActive(false);
+      setNativeStats(null);
+      void invoke("disable_native_video").catch(() => {});
       decoderRef.current?.close();
       decoderRef.current = null;
       clearPendingFrames();
@@ -547,6 +684,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     if (status !== "live") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clearing metrics is the external-system teardown for this poller
       setStreamMetrics(null);
       return;
     }
@@ -555,6 +693,33 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       try {
         const metrics = await invoke<StreamMetrics>("get_orchard_stream_metrics");
         if (!cancelled) setStreamMetrics(metrics);
+        if (nativeActiveRef.current) {
+          const native = await invoke<NativeVideoStats>("native_video_stats");
+          if (!cancelled) {
+            setNativeStats(native);
+            const advanced = native.frames > lastNativeFramesRef.current;
+            lastNativeFramesRef.current = native.frames;
+            if (advanced) {
+              nativeStallRef.current = 0;
+            } else {
+              nativeStallRef.current += 1;
+            }
+            if (
+              native.layerStatus === 2 ||
+              (nativeStallRef.current >= 5 && native.failures > 0) ||
+              nativeStallRef.current >= 10
+            ) {
+              setNativeStalled(true);
+            }
+            if (
+              native.needsKeyframe &&
+              performance.now() - nativeKeyframeAtRef.current > 250
+            ) {
+              nativeKeyframeAtRef.current = performance.now();
+              void invoke("request_orchard_keyframe").catch(() => {});
+            }
+          }
+        }
       } catch {
         // The command is best-effort; the video path must keep running.
       }
@@ -570,6 +735,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     return () => {
       releaseInputRef.current();
+      void invoke("disable_native_video").catch(() => {});
       void invoke("disconnect_orchard_stream").catch(() => {});
       decoderRef.current?.close();
       decoderRef.current = null;
@@ -577,8 +743,12 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     };
   }, [clearPendingFrames]);
 
-  const connect = useCallback(async () => {
-    if (!supported) {
+  const connect = useCallback(async (transportOverride?: TransportMode) => {
+    void invoke("ui_trace", {
+      event: "connect",
+      detail: `host=${host} port=${port} codecMode=${codecMode} native=${nativeWanted}`,
+    }).catch(() => {});
+    if (!supported && !(NATIVE_SUPPORTED && nativeWanted)) {
       setStatus("error");
       setMessage("This WebView2 build does not expose WebCodecs.");
       return;
@@ -591,7 +761,19 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       setMessage("Enter the Mac's address or press Scan.");
       return;
     }
+    const activeTransport = transportOverride ?? transportMode;
+    if (transportOverride === undefined) {
+      setFallbackNotice("");
+    }
 
+    // Clear any stale Rust/TCP session left by a decoder failure before
+    // opening a new one. Without this the single-client host is still serving
+    // the old connection and the new connect appears to hang.
+    await invoke("disable_native_video").catch(() => {});
+    nativeActiveRef.current = false;
+    setNativeActive(false);
+    setNativeStats(null);
+    await invoke("disconnect_orchard_stream").catch(() => {});
     setStatus("connecting");
     setMessage("");
     setInfo(null);
@@ -623,8 +805,12 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     // Probe before opening the socket: HEVC is the better codec, but it needs
     // the Windows HEVC extension and hardware decode. Falling back here keeps
     // the host from producing a stream this machine cannot display.
+    const nativeRequested = NATIVE_SUPPORTED && nativeWanted && !nativeFailedRef.current;
     let requestedCodec = 1;
-    if (codecMode !== "h264" && typeof VideoDecoder.isConfigSupported === "function") {
+    if (nativeRequested && codecMode !== "h264") {
+      // The native AVSampleBufferDisplayLayer path does not depend on WebCodecs.
+      requestedCodec = 2;
+    } else if (codecMode !== "h264" && typeof VideoDecoder.isConfigSupported === "function") {
       const candidate = hevcCodec(resolution.width, resolution.height, fps);
       let canDecodeHevc = false;
       try {
@@ -649,9 +835,20 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       }
     }
 
-    const decoder = new VideoDecoder({
-      output: (frame) => {
-        frameCountRef.current += 1;
+    decoderKindRef.current = requestedCodec === 2 ? "hevc" : "h264";
+    decoderReadyRef.current = false;
+
+    let firstFrameLogged = false;
+    const decoder: VideoDecoder | null =
+      typeof VideoDecoder === "undefined"
+        ? null
+        : new VideoDecoder({
+        output: (frame) => {
+          if (!firstFrameLogged) {
+            firstFrameLogged = true;
+            void invoke("ui_trace", { event: "webcodecs-first-frame" }).catch(() => {});
+          }
+          frameCountRef.current += 1;
         const now = performance.now();
         const ptsUs = Number(frame.timestamp);
         const arrivalAt = arrivalByPtsRef.current.get(ptsUs) ?? now;
@@ -680,16 +877,113 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         queue.push({ frame: owned, ptsUs, arrivalAt });
       },
       error: (error) => {
-        setStatus("error");
-        setMessage(`decoder: ${error.message}`);
+        try {
+          decoderRef.current?.close();
+        } catch {
+          // The decoder is already failed; close is best-effort.
+        }
+        decoderRef.current = null;
+        clearPendingFrames();
+        void invoke("disconnect_orchard_stream").catch(() => {});
+        if (activeTransport === "udp") {
+          // HEVC's WebCodecs decoder treats one unrecoverable UDP frame as
+          // fatal. Keep the selected codec/quality and move the session to
+          // TCP rather than leaving the user on the error screen.
+          setTransportMode("tcp");
+          setStatus("idle");
+          setMessage("UDP video failed to decode; reconnecting over TCP…");
+          setFallbackNotice("UDP decode failed — switched to TCP; quality preserved.");
+          autoConnectTriedRef.current = true;
+          window.setTimeout(() => setFallbackPending(true), 250);
+        } else {
+          setStatus("error");
+          setMessage(`decoder: ${error.message}`);
+        }
       },
     });
     decoderRef.current = decoder;
 
-    const channel = new Channel<ArrayBuffer>();
-    channel.onmessage = (buffer: ArrayBuffer) => {
+    const decodeChunk = (chunk: PendingEncodedChunk) => {
       const current = decoderRef.current;
       if (!current || current.state !== "configured") {
+        return;
+      }
+      const data =
+        decoderKindRef.current === "hevc"
+          ? toLengthPrefixed(chunk.data, true)
+          : chunk.data;
+      try {
+        current.decode(
+          new EncodedVideoChunk({
+            type: chunk.keyframe ? "key" : "delta",
+            timestamp: chunk.timestamp,
+            data,
+          }),
+        );
+      } catch {
+        // A frame that arrives just as the decoder resets is safe to drop.
+      }
+    };
+
+    // WebKit's in-band Annex-B HEVC path is unreliable at high frame rates.
+    // Build an hvcC description from the first keyframe and feed WebCodecs
+    // length-prefixed NAL units instead. H.264 keeps using Annex B.
+    const configureHevc = (): boolean => {
+      if (!decoder || decoderKindRef.current !== "hevc" || decoderReadyRef.current) {
+        return decoderReadyRef.current;
+      }
+      const pending = pendingEncodedRef.current;
+      const keyIndex = pending.findIndex(
+        (chunk) => chunk.keyframe && hasHevcParameterSets(splitAnnexB(chunk.data)),
+      );
+      if (keyIndex < 0) {
+        return false;
+      }
+      const key = pending[keyIndex];
+      if (!key) {
+        return false;
+      }
+      const nals = splitAnnexB(key.data);
+      const description = buildHevcDescription(nals);
+      const sps = nals.find((nal) => nal.type === 33)?.data;
+      const codec = sps ? hevcCodecFromSps(sps) : null;
+      if (!description || !codec) {
+        setStatus("error");
+        setMessage("HEVC keyframe did not contain usable VPS/SPS/PPS");
+        void invoke("disconnect_orchard_stream").catch(() => {});
+        return false;
+      }
+      try {
+        decoder.configure({
+          codec,
+          description,
+          optimizeForLatency: true,
+          hardwareAcceleration: "prefer-hardware",
+        });
+      } catch (error) {
+        setStatus("error");
+        setMessage(`HEVC decoder setup failed: ${String(error)}`);
+        void invoke("disconnect_orchard_stream").catch(() => {});
+        return false;
+      }
+      decoderReadyRef.current = true;
+      const ready = pending.splice(keyIndex);
+      for (const chunk of ready) {
+        decodeChunk(chunk);
+      }
+      return true;
+    };
+    configureHevcRef.current = configureHevc;
+
+    const channel = new Channel<ArrayBuffer>();
+    channel.onmessage = (buffer: ArrayBuffer) => {
+      if (nativeActiveRef.current) {
+        // Rust routes frames directly to the AppKit layer while native video is
+        // active; anything still arriving here is a stale in-flight frame.
+        return;
+      }
+      const current = decoderRef.current;
+      if (!current) {
         return;
       }
       const bytes = new Uint8Array(buffer);
@@ -714,18 +1008,25 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       }
       const keyframe = ((bytes[1] ?? 0) & 1) !== 0;
       const data = bytes.subarray(12);
-      try {
-        current.decode(
-          new EncodedVideoChunk({
-            type: keyframe ? "key" : "delta",
-            timestamp,
-            data,
-          }),
-        );
-      } catch {
-        // A frame that arrives just as the decoder resets is safe to drop;
-        // the host sends in-band SPS/PPS with every keyframe.
+
+      if (decoderKindRef.current === "hevc" && !decoderReadyRef.current) {
+        const pending = pendingEncodedRef.current;
+        pending.push({
+          timestamp,
+          keyframe,
+          data: data.slice(),
+          arrivalAt: now,
+        });
+        if (pending.length > 240) {
+          pending.shift();
+        }
+        if (keyframe && hasHevcParameterSets(splitAnnexB(data))) {
+          configureHevcRef.current();
+        }
+        return;
       }
+
+      decodeChunk({ timestamp, keyframe, data, arrivalAt: now });
     };
 
     try {
@@ -739,43 +1040,59 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         codec: requestedCodec,
         quality,
         matchRefresh,
-        transport: transportMode,
+        transport: activeTransport,
         onFrame: channel,
       });
       // Configure after the handshake so the level matches the real frame size
       // (a 4K stream needs a higher level than 1080p, and the host may have
       // clamped the request to the Mac's actual display).
-      const decoderCodec =
-        result.codec === "hevc"
-          ? hevcCodec(result.width, result.height, result.fps)
-          : avcCodec(result.width, result.height, result.fps);
-      try {
-        decoder.configure({
-          codec: decoderCodec,
-          optimizeForLatency: true,
-          hardwareAcceleration: "prefer-hardware",
-        });
-      } catch (error) {
-        await invoke("disconnect_orchard_stream").catch(() => {});
-        decoder.close();
-        decoderRef.current = null;
-        setStatus("error");
-        setMessage(
-          `This WebView2 cannot decode ${result.codec === "hevc" ? "HEVC" : "H.264"}: ${String(error)}`,
-        );
-        return;
+      decoderKindRef.current = result.codec === "hevc" ? "hevc" : "h264";
+      const nativePath = NATIVE_SUPPORTED && nativeWanted;
+      let configured = false;
+      if (nativePath) {
+        // Frames are routed to AVSampleBufferDisplayLayer in Rust; there is
+        // nothing to configure in WebCodecs.
+        configured = true;
+      } else if (result.codec === "hevc") {
+        configured = configureHevcRef.current();
+        if (!configured) {
+          // The first keyframe may still be in flight; buffer it and ask the
+          // host for a fresh one instead of dropping the session.
+          void invoke("request_orchard_keyframe").catch(() => {});
+        }
+      } else {
+        try {
+          if (!decoder) {
+            throw new Error("WebCodecs VideoDecoder is unavailable");
+          }
+          decoder.configure({
+            codec: avcCodec(result.width, result.height, result.fps),
+            optimizeForLatency: true,
+            hardwareAcceleration: "prefer-hardware",
+          });
+          decoderReadyRef.current = true;
+          configured = true;
+          const pending = pendingEncodedRef.current.splice(0);
+          for (const chunk of pending) {
+            decodeChunk(chunk);
+          }
+        } catch (error) {
+          await invoke("disconnect_orchard_stream").catch(() => {});
+          decoder?.close();
+          decoderRef.current = null;
+          setStatus("error");
+          setMessage(`This WebView2 cannot decode H.264: ${String(error)}`);
+          return;
+        }
       }
       sizeRef.current = { width: result.width, height: result.height };
       frameIntervalMsRef.current = 1000 / Math.max(1, result.fps);
       setInfo(result);
       setStatus("live");
-      setMessage("");
-      // Chunks that arrived before configure were dropped, so ask for a fresh
-      // keyframe now that the decoder is ready.
-      void invoke("request_orchard_keyframe").catch(() => {});
+      setMessage(configured ? "" : "Waiting for an HEVC keyframe…");
       window.setTimeout(() => canvasRef.current?.focus(), 0);
     } catch (error) {
-      decoder.close();
+      decoder?.close();
       decoderRef.current = null;
       setStatus("error");
       setMessage(String(error));
@@ -793,8 +1110,166 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     matchRefresh,
     status,
     supported,
+    nativeWanted,
     clearPendingFrames,
   ]);
+
+  // Keep a reference to the newest connect callback. The fallback effect is
+  // triggered while status is still "live"; calling the captured callback
+  // would hit its live-session guard and silently do nothing.
+  const connectRef = useRef<((transportOverride?: TransportMode) => Promise<void>) | null>(null);
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
+
+  // If the native layer stalls or reports repeated failures, stop using it and
+  // reconnect through WebCodecs. The native view is hidden and its Rust routing
+  // is disabled before the new session opens.
+  useEffect(() => {
+    if (!nativeStalled) {
+      return;
+    }
+    /* eslint-disable react-hooks/set-state-in-effect -- one-shot transition to the WebCodecs fallback */
+    setNativeStalled(false);
+    nativeFailedRef.current = true;
+    nativeActiveRef.current = false;
+    setNativeActive(false);
+    setNativeStats(null);
+    setFallbackNotice("Native video stalled; reconnected with WebCodecs.");
+    /* eslint-enable react-hooks/set-state-in-effect */
+    void invoke("ui_trace", { event: "native-fallback" }).catch(() => {});
+    void (async () => {
+      await invoke("disable_native_video").catch(() => {});
+      await invoke("disconnect_orchard_stream").catch(() => {});
+      decoderRef.current?.close();
+      decoderRef.current = null;
+      clearPendingFrames();
+      setStatus("idle");
+      setMessage("Native video stalled; reconnecting with WebCodecs…");
+      window.setTimeout(() => void connectRef.current?.(transportMode), 300);
+    })();
+  }, [nativeStalled, transportMode, clearPendingFrames]);
+
+  const nativeRect = useCallback(() => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect || rect.width < 2 || rect.height < 2) {
+      return null;
+    }
+    return {
+      x: rect.left,
+      // AppKit uses a bottom-left origin; Win32 child windows use top-left.
+      y: IS_MACOS ? window.innerHeight - rect.bottom : rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+  }, []);
+
+  const disableNative = useCallback(async () => {
+    if (!nativeActiveRef.current) {
+      return;
+    }
+    nativeActiveRef.current = false;
+    setNativeActive(false);
+    setNativeStats(null);
+    setRelativeLocked(false);
+    await invoke("set_native_relative", { enabled: false }).catch(() => {});
+    await invoke("disable_native_video").catch(() => {});
+  }, []);
+
+  // Enable the AppKit video surface once the handshake has fixed the stream
+  // size/codec. The native view sits above the WKWebView but returns nil from
+  // hitTest, so the canvas below keeps receiving input and pointer lock.
+  useEffect(() => {
+    if (!NATIVE_SUPPORTED) {
+      return;
+    }
+    if (status !== "live" || !info || !nativeWanted || nativeFailedRef.current) {
+      void disableNative();
+      return;
+    }
+    const rect = nativeRect();
+    if (!rect) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const nativeStatsResult = await invoke<NativeVideoStats>("enable_native_video", {
+          ...rect,
+          streamWidth: info.width,
+          streamHeight: info.height,
+          fps: info.fps,
+          codec: info.codec === "hevc" ? 2 : 1,
+        });
+        if (cancelled) {
+          await invoke("disable_native_video").catch(() => {});
+          return;
+        }
+        nativeActiveRef.current = true;
+        setNativeActive(true);
+        setNativeStats(nativeStatsResult);
+        lastNativeFramesRef.current = 0;
+        nativeStallRef.current = 0;
+        clearPendingFrames();
+        // The renderer reset its format description; ask for a fresh IDR so
+        // AVSampleBufferDisplayLayer starts on a decodable frame.
+        await invoke("request_orchard_keyframe").catch(() => {});
+        window.setTimeout(() => canvasRef.current?.focus(), 0);
+      } catch (error) {
+        nativeActiveRef.current = false;
+        setNativeActive(false);
+        setFallbackNotice(`Native video unavailable (${String(error)}); using WebCodecs.`);
+        const decoder = decoderRef.current;
+        if (info.codec === "h264" && decoder) {
+          try {
+            decoder.configure({
+              codec: avcCodec(info.width, info.height, info.fps),
+              optimizeForLatency: true,
+              hardwareAcceleration: "prefer-hardware",
+            });
+            decoderReadyRef.current = true;
+            decoderKindRef.current = "h264";
+          } catch {
+            // Leave the error visible; the next manual connect can retry.
+          }
+        }
+        // WebCodecs was not configured for a native session. Ask for a fresh
+        // IDR so the buffered HEVC path configures immediately instead of
+        // waiting for the next two-second GOP.
+        void invoke("request_orchard_keyframe").catch(() => {});
+      }
+    })();
+
+    const sync = () => {
+      const next = nativeRect();
+      if (next) {
+        void invoke("set_native_video_frame", next).catch(() => {});
+      }
+    };
+    const observer = new ResizeObserver(sync);
+    if (stageRef.current) {
+      observer.observe(stageRef.current);
+    }
+    window.addEventListener("resize", sync);
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+      window.removeEventListener("resize", sync);
+    };
+  }, [status, info, nativeWanted, nativeRect, clearPendingFrames, disableNative]);
+
+  useEffect(() => {
+    if (!fallbackPending) {
+      return;
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot flag consumed by the reconnect effect
+    setFallbackPending(false);
+    if (status !== "idle" || !host.trim()) {
+      return;
+    }
+    autoConnectTriedRef.current = true;
+    void connect("tcp");
+  }, [fallbackPending, status, host, connect]);
 
   // Auto-connect once per overlay open when a host is known (from saved
   // settings or the LAN scan). A failed attempt leaves the normal Connect
@@ -803,7 +1278,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     if (!autoConnect || autoConnectTriedRef.current) {
       return;
     }
-    if (status !== "idle" || !host.trim()) {
+    if (!testConfigLoaded || status !== "idle" || !host.trim()) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -811,7 +1286,138 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       void connect();
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [autoConnect, connect, host, status]);
+  }, [autoConnect, connect, host, status, testConfigLoaded]);
+
+  // The Windows native overlay captures mouse input because WebView2 has no
+  // window-scoped render host for synthetic messages. Rust emits these events;
+  // dispatching them on the canvas feeds the same React input path as a real
+  // pointer event.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    let logged = false;
+    listen<{
+      x: number;
+      y: number;
+      buttons: number;
+      action: number;
+      wheel: number;
+      id: number;
+    }>("native-pointer", (event) => {
+      if (disposed) {
+        return;
+      }
+      const payload = event.payload;
+      if (payload.id === lastNativeEventIdRef.current) {
+        return;
+      }
+      lastNativeEventIdRef.current = payload.id;
+      if (!logged) {
+        logged = true;
+        void invoke("ui_trace", {
+          event: "native-pointer-received",
+          detail: `${payload.x},${payload.y} action=${payload.action}`,
+        }).catch(() => {});
+      }
+      if (payload.action === 1) {
+        canvasRef.current?.focus();
+      }
+      const scrollY =
+        payload.action === 4 && payload.wheel !== 0
+          ? payload.wheel > 0
+            ? 120
+            : -120
+          : payload.action === 3
+            ? payload.wheel >= 0
+              ? 120
+              : -120
+            : 0;
+      const toU16 = (value: number) => (value < 0 ? value + 0x10000 : value) & 0xffff;
+      void invoke("send_orchard_pointer", {
+        x: toU16(payload.x),
+        y: toU16(payload.y),
+        buttons: payload.buttons,
+        action: payload.action,
+        scrollX: 0,
+        scrollY,
+      }).catch(() => {});
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    listen<{ down: boolean; keysym: number }>("native-key", (event) => {
+      if (disposed) {
+        return;
+      }
+      void invoke("send_orchard_keysym", {
+        down: event.payload.down,
+        keysym: event.payload.keysym,
+      }).catch(() => {});
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // Native relative mouse: the overlay captures and recenters the cursor, then
+  // sends action-4 deltas. Esc (or focus loss) releases it and unchecks the UI.
+  useEffect(() => {
+    if (!IS_WINDOWS || !nativeActive) {
+      return;
+    }
+    const enabled = relativeMouse && relativeMouseAvailable;
+    void invoke("set_native_relative", { enabled }).catch(() => {});
+    return () => {
+      void invoke("set_native_relative", { enabled: false }).catch(() => {});
+    };
+  }, [nativeActive, relativeMouse, relativeMouseAvailable]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    listen("native-relative-released", () => {
+      if (disposed) {
+        return;
+      }
+      setRelativeMouse(false);
+      setRelativeLocked(false);
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   // Pointer and wheel input. Coordinates are mapped from the rendered canvas
   // to framebuffer pixels; the host scales those to CGEvent points.
@@ -872,9 +1478,13 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     };
 
     const onDown = (event: PointerEvent) => {
+      void invoke("ui_trace", {
+        event: "pointer-down",
+        detail: `x=${event.clientX} y=${event.clientY} relative=${relativeMouse}`,
+      }).catch(() => {});
       event.preventDefault();
       canvas.focus();
-      if (relativeMouse && relativeMouseAvailable && !pointerLocked()) {
+      if (relativeMouse && relativeMouseAvailable && !pointerLocked() && event.isTrusted) {
         void Promise.resolve(
           canvas.requestPointerLock({ unadjustedMovement: true }),
         ).catch(() => {
@@ -1053,6 +1663,10 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     ? `${host.trim()}:${port.trim()}`
     : "";
 
+  const pipelineStatus = nativeActive
+    ? `native ${nativeStats?.frames ?? 0} frames · ${nativeStats?.failures ?? 0} err · layer ${nativeStats?.layerStatus ?? 0}${nativeStats?.ready ? "" : " · waiting"}`
+    : `${frameRate} dec · ${presentRate} shown · ${displayRate} rAF · ±${frameJitter.toFixed(1)} ms · lag ${clientLag50.toFixed(0)}/${clientLag.toFixed(0)} ms · net ±${arrivalJitter.toFixed(1)} ms · q${queueDepth} · drop ${outputDrops}/${drawDrops}`;
+
   return (
     <div style={overlayStyle}>
       <div style={panelStyle}>
@@ -1088,6 +1702,21 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               title="Start the Windows DXGI + NVENC host on this PC, then connect to 127.0.0.1:5901 with UDP OPV2"
             >
               Host this PC
+            </button>
+            <button
+              style={buttonStyle}
+              onClick={() => setStatsVisible((visible) => !visible)}
+              title="Show detailed stream timing and queue statistics"
+            >
+              {statsVisible ? "Hide stats" : "Stats"}
+            </button>
+            <button
+              style={buttonStyle}
+              onClick={() => void saveDebugFrame()}
+              disabled={!live || nativeActive}
+              title="Capture a 256x256 sample of the rendered canvas to /tmp/orchard-mac-frame.bmp (unavailable while native video is active)"
+            >
+              Save frame
             </button>
             {hosts.length > 0 && (
               <select
@@ -1162,7 +1791,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
                 fontSize: 12,
                 whiteSpace: "nowrap",
               }}
-              title={relativeMouseAvailable ? "Locks the viewer pointer and sends relative deltas for FPS games (Windows NVENC host)" : "Relative mouse is disabled for a local loopback connection; injected movement would feed back into the viewer. Connect from another device to test game input."}
+              title={relativeMouseAvailable ? "Captures the pointer and sends relative deltas for FPS games. With Native video the overlay hides and recenters the cursor; press Esc to release. Disabled for loopback connections to avoid feedback." : "Relative mouse is disabled for a local loopback connection; injected movement would feed back into the viewer. Connect from another device to test game input."}
             >
               <input
                 type="checkbox"
@@ -1172,6 +1801,27 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               />
               Relative mouse (games)
             </label>
+            {NATIVE_SUPPORTED && (
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  color: "#8b93a7",
+                  fontSize: 12,
+                  whiteSpace: "nowrap",
+                }}
+                title="Present decoded video on a native GPU surface instead of WebCodecs. Applies on the next connection; input is bridged from the native overlay."
+              >
+                <input
+                  type="checkbox"
+                  checked={nativeWanted}
+                  onChange={(event) => setNativeWanted(event.target.checked)}
+                  disabled={live || status === "connecting"}
+                />
+                Native video
+              </label>
+            )}
             {live ? (
               <button style={buttonStyle} onClick={() => void disconnect()}>
                 Disconnect
@@ -1295,22 +1945,50 @@ export function StreamView({ onClose }: { onClose: () => void }) {
 
             <span
               style={statusStyle}
-              title="decoded = WebCodecs output; shown = frames presented on the Windows display; Hz = display refresh rate; Â± = p95 cadence jitter; lag = p50/p95 receive-to-draw; net Â± = p95 packet-arrival jitter; q = playout queue depth; drop = encoder/decoder drops"
+              title="decoded = WebCodecs output; shown = frames actually drawn; rAF = WebView animation-callback rate (not necessarily the panel refresh rate); Â± = p95 cadence jitter; lag = p50/p95 receive-to-draw; net Â± = p95 packet-arrival jitter; q = playout queue depth; drop = encoder/decoder drops"
             >
               {live && info
-                ? `${info.width}Ã—${info.height} @ ${info.fps} Â· ${
+                ? `${info.width}×${info.height} @ ${info.fps} · ${
                     info.codec === "hevc" ? "HEVC" : "H.264"
-                  } Â· ${frameRate} dec Â· ${presentRate} shown Â· ${displayRate} Hz Â· Â±${frameJitter.toFixed(1)} ms Â· lag ${clientLag50.toFixed(0)}/${clientLag.toFixed(0)} ms Â· net Â±${arrivalJitter.toFixed(1)} ms Â· q${queueDepth} Â· drop ${outputDrops}/${drawDrops}${streamMetrics ? ` | rtt ${streamMetrics.rttMs.toFixed(0)} ms | enc ${streamMetrics.encodeMs.toFixed(0)} ms | xfer ${streamMetrics.transitMs.toFixed(0)} ms | pipe ${(streamMetrics.captureAgeMs + clientLag50).toFixed(0)} ms` : ""}${
-                    skippedFrames > 0 ? ` Â· ${skippedFrames} skip` : ""
-                  }${drawError ? ` Â· ERR ${drawError}` : ""}`
+                  } · ${pipelineStatus}${streamMetrics ? ` | rtt ${streamMetrics.rttMs.toFixed(0)} ms | enc ${streamMetrics.encodeMs.toFixed(0)} ms | xfer ${streamMetrics.transitMs.toFixed(0)} ms${nativeActive ? "" : ` | pipe ${(streamMetrics.captureAgeMs + clientLag50).toFixed(0)} ms`}` : ""}${
+                    skippedFrames > 0 ? ` · ${skippedFrames} skip` : ""
+                  }${drawError ? ` · ERR ${drawError}` : ""}`
                 : status === "connecting"
-                  ? "connectingâ€¦"
-                  : message || (supported ? "idle" : "WebCodecs unavailable")}
+                  ? "connecting…"
+                  : message || (supported || nativeWanted ? "idle" : "WebCodecs unavailable")}
             </span>
           </div>
+
+          {nativeActive && nativeStats && (
+            <div style={toolbarRowStyle}>
+              <span style={labelStyle}>Native video</span>
+              <span style={{ ...labelStyle, fontFamily: "ui-monospace, Menlo, monospace" }}>
+                {info?.codec === "hevc" ? "HEVC" : "H.264"} · frames {nativeStats.frames} · keyframes{" "}
+                {nativeStats.keyframes} · failures {nativeStats.failures} · layer{" "}
+                {nativeStats.layerStatus} · {nativeStats.ready ? "ready" : "backpressure"}
+                {nativeStats.decoded > 0 || nativeStats.presented > 0
+                  ? ` · dec ${nativeStats.decoded} · shown ${nativeStats.presented}`
+                  : ""}
+                {streamMetrics
+                  ? ` | rtt ${streamMetrics.rttMs.toFixed(0)} ms | enc ${streamMetrics.encodeMs.toFixed(0)} ms | xfer ${streamMetrics.transitMs.toFixed(0)} ms | cap→present ${(streamMetrics.captureAgeMs + nativeStats.presentLatencyMs).toFixed(1)} ms`
+                  : ""}
+                {relativeMouse && relativeMouseAvailable
+                  ? nativeActive && IS_WINDOWS
+                    ? nativeRelativeActive
+                      ? " | relative mouse active (Esc releases)"
+                      : " | enabling relative mouse…"
+                    : relativeLocked
+                      ? " | pointer locked (Esc releases)"
+                      : " | click the video to lock the pointer"
+                  : nativeActive
+                    ? " | native input: absolute"
+                    : ""}
+              </span>
+            </div>
+          )}
         </div>
 
-        <div style={stageStyle}>
+        <div style={stageStyle} ref={stageRef}>
           <canvas
             ref={canvasRef}
             tabIndex={0}
@@ -1318,12 +1996,12 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               maxWidth: "100%",
               maxHeight: "100%",
               outline: "none",
-              background: "#000",
-              cursor: relativeLocked ? "none" : "default",
+              background: nativeActive ? "transparent" : "#000",
+              cursor: relativeLocked || nativeRelativeActive ? "none" : "default",
               display: live ? "block" : "none",
             }}
           />
-          {live && relativeMouse && relativeMouseAvailable && (
+          {live && !nativeActive && relativeMouse && relativeMouseAvailable && (
             <div
               style={{
                 position: "absolute",
@@ -1343,7 +2021,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
                 : "Click the video to capture the mouse"}
             </div>
           )}
-          {live && relativeMouse && !relativeMouseAvailable && (
+          {live && !nativeActive && relativeMouse && !relativeMouseAvailable && (
             <div
               style={{
                 position: "absolute",
@@ -1360,6 +2038,53 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               }}
             >
               Relative mouse is off for local loopback. Connect from another device to test game input.
+            </div>
+          )}
+          {live && !nativeActive && statsVisible && info && (
+            <div
+              style={{
+                position: "absolute",
+                top: 14,
+                right: 14,
+                minWidth: 300,
+                padding: "8px 10px",
+                borderRadius: 7,
+                background: "rgba(8, 12, 22, 0.88)",
+                border: "1px solid #2b3550",
+                color: "#dbe4f5",
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                fontSize: 11,
+                lineHeight: 1.55,
+                pointerEvents: "none",
+                zIndex: 5,
+              }}
+            >
+              <div style={{ color: "#93a0ba", marginBottom: 3 }}>
+                {info.width}?{info.height} @ {info.fps} ? {info.codec === "hevc" ? "HEVC" : "H.264"} ? {transportMode.toUpperCase()}
+              </div>
+              <div>
+                dec {frameRate} ? shown {presentRate} ? rAF {displayRate} Hz
+              </div>
+              <div>
+                cadence ?{frameJitter.toFixed(1)} ms ? lag {clientLag50.toFixed(0)}/{clientLag.toFixed(0)} ms
+              </div>
+              <div>
+                net ?{arrivalJitter.toFixed(1)} ms ? queue {queueDepth} ? drop {outputDrops}/{drawDrops}
+              </div>
+              {streamMetrics ? (
+                <div>
+                  rtt {streamMetrics.rttMs.toFixed(0)} ms ? enc {streamMetrics.encodeMs.toFixed(0)} ms ? xfer {streamMetrics.transitMs.toFixed(0)} ms ? pipe {(streamMetrics.captureAgeMs + clientLag50).toFixed(0)} ms
+                </div>
+              ) : (
+                <div style={{ color: "#8b93a7" }}>host timing: waiting</div>
+              )}
+              <div style={{ color: "#8b93a7", marginTop: 3 }}>
+                {latencyMode} ? {relativeLocked ? "pointer locked" : "pointer free"} ? skip {skippedFrames}
+                {drawError ? ` ? ${drawError}` : ""}
+              </div>
+              {fallbackNotice ? (
+                <div style={{ color: "#e8c98b", marginTop: 3 }}>{fallbackNotice}</div>
+              ) : null}
             </div>
           )}
           {!live && (

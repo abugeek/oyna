@@ -20,9 +20,9 @@ use crate::capture::{
     host_monotonic_us, CaptureFlags, FrameSink, WindowsCapture, WindowsCaptureControl,
 };
 use crate::protocol::{
-    self, ControlEvent, FeedbackEvent, Hello, KeyEvent, MouseEvent, NackEvent, CONTROL_REQUEST_KEYFRAME,
-    CONTROL_SET_BITRATE, CONTROL_SET_FPS, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_HELLO, TYPE_KEY,
-    TYPE_MOUSE, TYPE_NACK, TYPE_PING,
+    self, ControlEvent, FeedbackEvent, Hello, KeyEvent, MouseEvent, NackEvent,
+    CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE, CONTROL_SET_FPS, TYPE_CONTROL, TYPE_FEEDBACK,
+    TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING,
 };
 
 #[derive(Debug, Clone)]
@@ -32,6 +32,7 @@ pub struct HostArgs {
     pub fps: u32,
     pub bitrate_kbps: u32,
     pub monitor: usize,
+    pub log_input: bool,
 }
 
 impl Default for HostArgs {
@@ -42,11 +43,19 @@ impl Default for HostArgs {
             fps: 120,
             bitrate_kbps: 80_000,
             monitor: 1,
+            log_input: false,
         }
     }
 }
 
 pub async fn run(args: HostArgs) -> Result<(), String> {
+    tracing::info!(
+        fps = args.fps,
+        bitrate_kbps = args.bitrate_kbps,
+        monitor = args.monitor,
+        log_input = args.log_input,
+        "host arguments"
+    );
     let listener = TcpListener::bind((args.bind.as_str(), args.port))
         .await
         .map_err(|error| format!("bind {}:{}: {error}", args.bind, args.port))?;
@@ -119,8 +128,8 @@ impl FrameSink for MediaSink {
                 .compare_exchange(last, send_host_us, Ordering::Relaxed, Ordering::Relaxed)
                 .is_ok()
         {
-            let encode_us = u32::try_from(send_host_us.saturating_sub(capture_host_us))
-                .unwrap_or(u32::MAX);
+            let encode_us =
+                u32::try_from(send_host_us.saturating_sub(capture_host_us)).unwrap_or(u32::MAX);
             let _ = self.write_tx.try_send(protocol::timing_packet(
                 pts_u32,
                 capture_host_us,
@@ -176,19 +185,7 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
         "client hello"
     );
     if hello.version != 1 {
-        send_ack(
-            &packet_tx,
-            3,
-            1,
-            0,
-            0,
-            0,
-            0,
-            0.0,
-            0.0,
-            0,
-        )
-        .await;
+        send_ack(&packet_tx, 3, 1, 0, 0, 0, 0, 0.0, 0.0, 0).await;
         return Err(format!("unsupported protocol version {}", hello.version));
     }
     let codec = match hello.codec {
@@ -205,14 +202,21 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
         windows_capture::monitor::Monitor::from_index(args.monitor)
     }
     .map_err(|error| format!("monitor {}: {error:?}", args.monitor))?;
-    let width = monitor.width().map_err(|error| format!("monitor width: {error:?}"))?;
-    let height = monitor.height().map_err(|error| format!("monitor height: {error:?}"))?;
+    let width = monitor
+        .width()
+        .map_err(|error| format!("monitor width: {error:?}"))?;
+    let height = monitor
+        .height()
+        .map_err(|error| format!("monitor height: {error:?}"))?;
     let width = width & !1;
     let height = height & !1;
     let fps = u32::from(hello.fps.max(1))
         .min(args.fps.max(1))
         .clamp(1, 240);
-    let bitrate_kbps = hello.bitrate_kbps.max(1_000).min(args.bitrate_kbps.max(1_000));
+    let bitrate_kbps = hello
+        .bitrate_kbps
+        .max(1_000)
+        .min(args.bitrate_kbps.max(1_000));
     let target_bitrate_bps = bitrate_kbps.saturating_mul(1_000);
 
     let sender = if hello.use_udp() {
@@ -224,7 +228,11 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
             peer: peer_addr,
             target_bitrate_bps,
             data_shards: 10,
-            parity_shards: 2,
+            // HEVC is far less tolerant of a missing reference than H.264.
+            // Spend the extra Wi-Fi airtime on two additional parity shards;
+            // the receiver still drops a bad frame and requests an IDR if even
+            // this cannot reconstruct it.
+            parity_shards: if codec == 2 { 4 } else { 2 },
             queue_frames: 8,
             max_datagram_size: MAX_DATAGRAM_SIZE,
         }) {
@@ -265,14 +273,23 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
         bitrate_bps: target_bitrate_bps,
         codec,
     });
-    let mut capture: Option<WindowsCaptureControl> = match WindowsCapture::start(monitor, flags.clone()) {
-        Ok(control) => Some(control),
-        Err(error) => {
-            tracing::error!(%error, "capture failed to start");
-            None
-        }
-    };
-    tracing::info!(width, height, fps, bitrate_kbps, transport, codec, "streaming");
+    let mut capture: Option<WindowsCaptureControl> =
+        match WindowsCapture::start(monitor, flags.clone()) {
+            Ok(control) => Some(control),
+            Err(error) => {
+                tracing::error!(%error, "capture failed to start");
+                None
+            }
+        };
+    tracing::info!(
+        width,
+        height,
+        fps,
+        bitrate_kbps,
+        transport,
+        codec,
+        "streaming"
+    );
 
     let mut injector = InputInjector::new(0, 0, width, height);
     let permission = GuestPermission {
@@ -280,15 +297,44 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
         allow_keyboard: true,
         allow_clipboard: false,
     };
+    // Opt-in input diagnostics for end-to-end tests. Mouse movement is
+    // high-rate, so only every 60th move is logged; clicks, wheel, and keys
+    // are always logged.
+    let log_input =
+        args.log_input || std::env::var("ORCHARD_LOG_INPUT").is_ok_and(|value| value == "1");
+    if log_input {
+        tracing::info!(%peer, "input diagnostics enabled for this session");
+    }
+    let mut mouse_events = 0u64;
 
     let result = loop {
         let (kind, payload) = match protocol::read_packet(&mut read_half).await {
             Ok(packet) => packet,
             Err(error) => break Err(format!("read packet: {error}")),
         };
+        if log_input {
+            tracing::debug!(%peer, kind, length = payload.len(), "input packet");
+        }
         match kind {
             TYPE_MOUSE => {
                 if let Some(event) = MouseEvent::parse(&payload) {
+                    mouse_events = mouse_events.wrapping_add(1);
+                    if log_input
+                        && (event.action != 0
+                            || event.buttons != 0
+                            || mouse_events.is_multiple_of(60))
+                    {
+                        tracing::info!(
+                            %peer,
+                            x = event.x,
+                            y = event.y,
+                            buttons = event.buttons,
+                            action = event.action,
+                            scroll_x = event.scroll_x,
+                            scroll_y = event.scroll_y,
+                            "input: mouse"
+                        );
+                    }
                     if event.action == 4 {
                         // Pointer-locked gaming path: x/y carry signed pixel
                         // deltas; buttons and wheel are applied atomically.
@@ -325,6 +371,14 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
             }
             TYPE_KEY => {
                 if let Some(event) = KeyEvent::parse(&payload) {
+                    if log_input {
+                        tracing::info!(
+                            %peer,
+                            down = event.down,
+                            keysym = %format!("0x{:04x}", event.keysym),
+                            "input: key"
+                        );
+                    }
                     injector.inject_key(event.down, event.keysym, &permission);
                 }
             }

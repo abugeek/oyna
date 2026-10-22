@@ -393,10 +393,7 @@ fn probe_orchard_ports(local_ips: &HashSet<IpAddr>, existing: &[OrchardHost]) ->
         }
     });
 
-    let mut hosts = found
-        .lock()
-        .map(|guard| guard.clone())
-        .unwrap_or_default();
+    let mut hosts = found.lock().map(|guard| guard.clone()).unwrap_or_default();
     hosts.sort_by(|a, b| a.ip.cmp(&b.ip));
     hosts
 }

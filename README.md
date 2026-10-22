@@ -27,6 +27,18 @@ npm run tauri:dev
 npm run tauri:build
 ```
 
+### 3. Android Presenter (`android-client/`)
+A minimal Android client for the OrchardStream host is in `android-client/`. It
+uses OPV1/TCP, H.264, `MediaCodec`, and a `TextureView`, with touch as absolute
+mouse input and hardware-keyboard keysyms.
+
+```bash
+cd android-client
+./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n dev.orchardpane.mobile/.MainActivity -e host 192.168.1.5
+```
+
 ## Low-latency video: OrchardStream (macOS host)
 
 Apple's built-in Screen Sharing is a pixel protocol: one full 1080p frame is

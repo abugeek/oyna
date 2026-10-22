@@ -49,7 +49,7 @@ pub struct SenderConfig {
     pub parity_shards: u8,
     /// Maximum queued encoded frames before new frames are dropped.
     pub queue_frames: usize,
-    /// Maximum UDP datagram size, including the 40-byte OPV2 header.
+    /// Maximum UDP datagram size, including the 44-byte OPV2 header.
     pub max_datagram_size: usize,
 }
 
@@ -198,12 +198,7 @@ impl ThreadedSender {
     /// Returns [`SenderError::QueueFull`] when the encoder is ahead of the
     /// network, [`SenderError::Closed`] after shutdown, or
     /// [`SenderError::EmptyFrame`] for an empty access unit.
-    pub fn send_frame(
-        &self,
-        data: &[u8],
-        pts_us: u32,
-        keyframe: bool,
-    ) -> Result<u32, SenderError> {
+    pub fn send_frame(&self, data: &[u8], pts_us: u32, keyframe: bool) -> Result<u32, SenderError> {
         if data.is_empty() {
             return Err(SenderError::EmptyFrame);
         }
@@ -364,7 +359,8 @@ fn sender_loop(
                 }
             }
             Command::SetBitrate(bitrate) => {
-                if let Ok(config) = PacerConfig::new(bitrate, PACING_MULTIPLIER, DEFAULT_BURST_BYTES)
+                if let Ok(config) =
+                    PacerConfig::new(bitrate, PACING_MULTIPLIER, DEFAULT_BURST_BYTES)
                 {
                     if let Ok(next) = Pacer::new(config) {
                         *pacer = next;

@@ -1,4 +1,4 @@
-﻿//! OrchardPane Windows NVENC game host.
+//! OrchardPane Windows NVENC game host.
 //!
 //! Run `orchardpane-win-host --port 5901 --fps 120 --bitrate 80000`, then
 //! connect from the OrchardPane viewer with `Transport: UDP OPV2`.
@@ -32,9 +32,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .with_max_level(tracing::Level::INFO)
             .init();
         let args = parse_args();
-        host::run(args)
-            .await
-            .map_err(std::io::Error::other)?;
+        host::run(args).await.map_err(std::io::Error::other)?;
         Ok(())
     }
 }
@@ -65,6 +63,9 @@ fn parse_args() -> HostArgs {
                     args.monitor = value;
                 }
             }
+            "--log-input" => {
+                args.log_input = true;
+            }
             "--bind" => {
                 if let Some(value) = iter.next() {
                     args.bind = value;
@@ -72,7 +73,7 @@ fn parse_args() -> HostArgs {
             }
             "--help" | "-h" => {
                 println!(
-                    "orchardpane-win-host\n  --port <port>       default 5901\n  --fps <fps>         default 120\n  --bitrate <kbps>    default 80000\n  --monitor <index>   default 1 (primary)\n  --bind <addr>       default 0.0.0.0"
+                    "orchardpane-win-host\n  --port <port>       default 5901\n  --fps <fps>         default 120\n  --bitrate <kbps>    default 80000\n  --monitor <index>   default 1 (primary)\n  --bind <addr>       default 0.0.0.0\n  --log-input         log injected input for diagnostics"
                 );
                 std::process::exit(0);
             }

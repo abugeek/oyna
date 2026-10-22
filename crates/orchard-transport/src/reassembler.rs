@@ -12,7 +12,9 @@ use thiserror::Error;
 
 use crate::fec::{FecConfig, FecDecoder, FecError};
 use crate::nack::{NackPolicy, NackRequest};
-use crate::packet::{PacketError, PacketHeader, PacketType, HEADER_SIZE, MAX_FRAME_SIZE};
+use crate::packet::{
+    frame_checksum, PacketError, PacketHeader, PacketType, HEADER_SIZE, MAX_FRAME_SIZE,
+};
 
 /// A fully assembled access unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +61,7 @@ struct FrameState {
     frame_size: usize,
     pts_us: u32,
     keyframe: bool,
+    checksum: u32,
     fragment_count: u16,
     data: BTreeMap<u16, Vec<u8>>,
     groups: HashMap<u16, GroupState>,
@@ -169,6 +172,7 @@ impl FrameAssembler {
                 frame_size,
                 pts_us: header.pts_us,
                 keyframe: header.is_keyframe(),
+                checksum: header.frame_checksum,
                 fragment_count: header.fragment_count,
                 data: BTreeMap::new(),
                 groups: HashMap::new(),
@@ -178,6 +182,7 @@ impl FrameAssembler {
         if frame.frame_size != frame_size
             || frame.pts_us != header.pts_us
             || frame.keyframe != header.is_keyframe()
+            || frame.checksum != header.frame_checksum
             || frame.fragment_count != header.fragment_count
         {
             return Err(ReassemblyError::MetadataMismatch(header.frame_id));
@@ -420,6 +425,14 @@ fn assemble(frame: &FrameState) -> Result<CompletedFrame, ReassemblyError> {
         });
     }
     data.truncate(frame.frame_size);
+    let actual_checksum = frame_checksum(&data);
+    if actual_checksum != frame.checksum {
+        return Err(ReassemblyError::ChecksumMismatch {
+            frame_id: frame.frame_id,
+            expected: frame.checksum,
+            actual: actual_checksum,
+        });
+    }
     Ok(CompletedFrame {
         frame_id: frame.frame_id,
         pts_us: frame.pts_us,
@@ -449,6 +462,12 @@ pub enum ReassemblyError {
     MissingShard(u16),
     #[error("assembled frame is short: expected {expected}, got {actual}")]
     ShortFrame { expected: usize, actual: usize },
+    #[error("frame {frame_id} checksum mismatch: expected {expected:#x}, got {actual:#x}")]
+    ChecksumMismatch {
+        frame_id: u32,
+        expected: u32,
+        actual: u32,
+    },
 }
 
 #[cfg(test)]
@@ -506,6 +525,28 @@ mod tests {
             }
             other => panic!("expected frame, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn rejects_a_corrupt_assembled_frame() {
+        let data: Vec<u8> = (0..37).collect();
+        let mut packets = make_packets(&data);
+        let first = packets.first_mut().expect("at least one packet");
+        let last = first.len() - 1;
+        first[last] ^= 0x5a;
+
+        let mut assembler = FrameAssembler::new(SESSION);
+        let mut result = Ok(Ingest::Incomplete);
+        for packet in &packets {
+            result = assembler.ingest_datagram(packet);
+            if result.is_err() {
+                break;
+            }
+        }
+        assert!(matches!(
+            result,
+            Err(ReassemblyError::ChecksumMismatch { .. })
+        ));
     }
 
     #[test]

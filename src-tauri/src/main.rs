@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_log;
 mod host;
+mod native_video;
 mod session;
 mod storage;
 mod stream_client;
@@ -11,7 +13,6 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use host::{HostManager, HostStatus, StartHostRequest};
-use tauri::Manager;
 use orchardpane_bonjour_discovery::{
     scan_mac_minis, scan_orchard_hosts, DiscoveredMac, OrchardHost,
 };
@@ -22,6 +23,7 @@ use orchardpane_orchard_stream::{
 use orchardpane_rfb_protocol::{Credentials, ServerInit};
 use orchardpane_screen_capture::{exclude_window_from_capture, DisplayInfo};
 use session::{MacSessionHandle, SessionCommand};
+use tauri::Manager;
 
 #[derive(Debug)]
 struct AppState {
@@ -689,10 +691,72 @@ fn main() {
         .init();
 
     tracing::info!("Initializing OrchardPane runtime");
+    app_log::append(&format!("app started pid={}", std::process::id()));
 
     if let Err(e) = tauri::Builder::default()
+        .plugin(tauri_plugin_macos_fps::init())
         .setup(|app| {
             win_keyboard_hook::init_keyboard_hook(app.handle().clone());
+            #[cfg(target_os = "windows")]
+            if let Some(window) = app.get_webview_window("main") {
+                window.on_window_event(|event| {
+                    if matches!(event, tauri::WindowEvent::Moved(_)) {
+                        crate::native_video::refresh_frame();
+                    }
+                });
+            }
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            {
+                let marker = std::env::temp_dir().join("orchard-auto-stream");
+                let auto_stream = std::env::var("ORCHARD_AUTO_STREAM")
+                    .is_ok_and(|value| value == "1")
+                    || marker.exists()
+                    || std::path::Path::new("/tmp/orchard-auto-stream").exists();
+                app_log::append(&format!("setup auto_stream={auto_stream}"));
+                if auto_stream {
+                    if let Some(window) = app.get_webview_window("main") {
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_secs(3));
+                            crate::app_log::append("auto-stream: dispatching DOM event");
+                            for _ in 0..3 {
+                                let _ = window.eval(
+                                    "window.dispatchEvent(new CustomEvent('orchard-open-stream'))",
+                                );
+                                std::thread::sleep(std::time::Duration::from_secs(3));
+                            }
+                            std::thread::sleep(std::time::Duration::from_secs(2));
+                            #[cfg(target_os = "macos")]
+                            {
+                                crate::app_log::append("auto-stream: posting AppKit input probe");
+                                crate::native_video::post_test_input(&window);
+                            }
+                            std::thread::sleep(std::time::Duration::from_secs(1));
+                            crate::app_log::append("auto-stream: dispatching DOM pointer probe");
+                            let script = r"
+(() => {
+  const canvas = document.querySelector('canvas');
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  const x = rect.left + rect.width * 0.5;
+  const y = rect.top + rect.height * 0.5;
+  const make = (type, buttons) => new PointerEvent(type, {
+    bubbles: true, cancelable: true, composed: true,
+    clientX: x, clientY: y, screenX: x, screenY: y,
+    button: 0, buttons, pointerId: 7, pointerType: 'mouse',
+    isPrimary: true, width: 1, height: 1, pressure: buttons ? 0.5 : 0
+  });
+  canvas.dispatchEvent(make('pointermove', 0));
+  canvas.dispatchEvent(make('pointerdown', 1));
+  canvas.dispatchEvent(make('pointerup', 0));
+})();
+";
+                            let _ = window.eval(script);
+                        });
+                    } else {
+                        app_log::append("auto-stream: main webview not found");
+                    }
+                }
+            }
             #[cfg(target_os = "windows")]
             if let Some(window) = app.get_webview_window("main") {
                 if let Ok(hwnd) = window.hwnd() {
@@ -748,12 +812,22 @@ fn main() {
             stream_client::connect_orchard_stream,
             stream_client::disconnect_orchard_stream,
             stream_client::get_orchard_stream_metrics,
+            stream_client::save_debug_frame,
             stream_client::start_orchard_windows_host,
             stream_client::stop_orchard_windows_host,
             stream_client::send_orchard_pointer,
             stream_client::send_orchard_key,
+            stream_client::send_orchard_keysym,
             stream_client::request_orchard_keyframe,
             stream_client::set_orchard_bitrate,
+            native_video::enable_native_video,
+            native_video::set_native_video_frame,
+            native_video::disable_native_video,
+            native_video::set_native_relative,
+            native_video::native_video_stats,
+            app_log::ui_trace,
+            app_log::stream_test_config,
+            app_log::stream_default_host,
         ])
         .run(tauri::generate_context!())
     {

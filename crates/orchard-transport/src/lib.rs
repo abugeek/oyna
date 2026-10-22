@@ -36,6 +36,4 @@ pub use packet::{
 pub use reassembler::{CompletedFrame, FrameAssembler, Ingest, ReassemblyError};
 pub use receiver::{FrameReorderer, Receiver, ReorderOutput};
 pub use retransmit::{RetransmitCache, RetransmitError};
-pub use sender::{
-    SenderConfig, SenderError, SenderStatsSnapshot, ThreadedSender,
-};
+pub use sender::{SenderConfig, SenderError, SenderStatsSnapshot, ThreadedSender};

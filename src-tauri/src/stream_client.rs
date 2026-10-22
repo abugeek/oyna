@@ -150,14 +150,10 @@ impl StreamMetricsState {
             return;
         }
         self.transit_us = u32::try_from(receipt - send_client_us).unwrap_or(u32::MAX);
-        self.capture_age_us = u32::try_from((receipt - capture_client_us).max(0))
+        self.capture_age_us =
+            u32::try_from((receipt - capture_client_us).max(0)).unwrap_or(u32::MAX);
+        self.encode_us = u32::try_from(sample.send_host_us.saturating_sub(sample.capture_host_us))
             .unwrap_or(u32::MAX);
-        self.encode_us = u32::try_from(
-            sample
-                .send_host_us
-                .saturating_sub(sample.capture_host_us),
-        )
-        .unwrap_or(u32::MAX);
     }
 
     #[allow(clippy::cast_precision_loss)]
@@ -273,11 +269,7 @@ fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_be_bytes(value))
 }
 
-fn handle_metrics_packet(
-    metrics: &MetricsHandle,
-    kind: u8,
-    payload: &[u8],
-) -> bool {
+fn handle_metrics_packet(metrics: &MetricsHandle, kind: u8, payload: &[u8]) -> bool {
     match kind {
         TYPE_PONG if payload.len() >= 24 => {
             let (Some(client_send), Some(host_recv), Some(host_send)) = (
@@ -599,6 +591,11 @@ fn emit_frames(
 ) {
     for frame in frames {
         let pts = unwrapper.unwrap(frame.pts_us);
+        // Native presentation bypasses WebCodecs entirely. The frame is copied
+        // into the AVSampleBufferDisplayLayer queue before this call returns.
+        if crate::native_video::push_frame(&frame.data, pts, frame.keyframe) {
+            continue;
+        }
         let _ = on_frame.send(InvokeResponseBody::Raw(frame_message(&frame, pts)));
     }
 }
@@ -632,6 +629,12 @@ fn spawn_tcp_reader(
                 payload[7],
             ]);
             let flags = payload[8];
+
+            // In native mode the compressed access unit goes straight to
+            // AVSampleBufferDisplayLayer; the webview channel stays idle.
+            if crate::native_video::push_frame(&payload[12..], pts, flags & 1 != 0) {
+                continue;
+            }
 
             let mut message = Vec::with_capacity(12 + payload.len() - 12);
             message.push(VIDEO_MESSAGE_KIND);
@@ -691,6 +694,7 @@ fn spawn_udp_reader(
         let mut receiver = Receiver::new(udp.session_id);
         let mut loss = LossInjector::from_env();
         let mut reorderer = FrameReorderer::with_grace(UDP_REORDER_GRACE);
+        let mut last_keyframe_request: Option<Instant> = None;
         let mut unwrapper = PtsUnwrapper::default();
         let mut buffer = vec![0u8; UDP_RECEIVE_BUFFER];
         let policy = NackPolicy::default();
@@ -709,15 +713,30 @@ fn spawn_udp_reader(
                         continue;
                     }
                     let now = Instant::now();
-                    if let Ok(Some(frame)) = receiver.ingest_datagram(&buffer[..length], now) {
-                        metrics
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .record_receipt(frame.pts_us, client_monotonic_us());
-                        let output = reorderer.push(frame, now);
-                        emit_frames(&on_frame, &mut unwrapper, output.frames);
-                        if output.needs_keyframe {
-                            request_keyframe(&tx);
+                    match receiver.ingest_datagram(&buffer[..length], now) {
+                        Ok(Some(frame)) => {
+                            metrics
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .record_receipt(frame.pts_us, client_monotonic_us());
+                            let output = reorderer.push(frame, now);
+                            emit_frames(&on_frame, &mut unwrapper, output.frames);
+                            if output.needs_keyframe {
+                                request_keyframe(&tx);
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            // A corrupt or unrecoverable access unit must not
+                            // reach WebCodecs. Its HEVC decoder treats that as
+                            // fatal, unlike H.264, so resynchronize on an IDR.
+                            let retry_now = last_keyframe_request
+                                .is_none_or(|last| last.elapsed() >= Duration::from_millis(100));
+                            if retry_now {
+                                tracing::debug!(?error, "OPV2 access unit rejected; requesting IDR");
+                                request_keyframe(&tx);
+                                last_keyframe_request = Some(Instant::now());
+                            }
                         }
                     }
                 }
@@ -774,6 +793,9 @@ pub(crate) async fn connect_orchard_stream(
     on_frame: Channel<InvokeResponseBody>,
 ) -> Result<StreamInfo, String> {
     let address = format!("{host}:{port}");
+    crate::app_log::append(&format!(
+        "connect request address={address} codec={codec:?} transport={transport:?} fps={fps:?} bitrate={bitrate_kbps:?}"
+    ));
     let request = StreamRequest {
         width: width.unwrap_or(1920),
         height: height.unwrap_or(1080),
@@ -793,7 +815,12 @@ pub(crate) async fn connect_orchard_stream(
         read_half,
         mut write_half,
         udp,
-    } = open_with_fallback(&address, &request).await?;
+    } = open_with_fallback(&address, &request)
+        .await
+        .map_err(|error| {
+            crate::app_log::append(&format!("connect failed: {error}"));
+            error
+        })?;
 
     tracing::info!(
         %address,
@@ -804,6 +831,12 @@ pub(crate) async fn connect_orchard_stream(
         transport = %info.transport,
         "OrchardStream host connected"
     );
+    crate::native_video::set_stream_codec(&info.codec);
+    crate::native_video::reset_stream();
+    crate::app_log::append(&format!(
+        "connected {}x{}@{} codec={} transport={}",
+        info.width, info.height, info.fps, info.codec, info.transport
+    ));
 
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64);
     tokio::spawn(async move {
@@ -816,8 +849,7 @@ pub(crate) async fn connect_orchard_stream(
 
     let metrics: MetricsHandle = Arc::new(StdMutex::new(StreamMetricsState::default()));
     let (reader, udp_reader) = if let Some(udp) = udp {
-        let tcp_reader =
-            spawn_tcp_reader(app.clone(), read_half, None, Arc::clone(&metrics));
+        let tcp_reader = spawn_tcp_reader(app.clone(), read_half, None, Arc::clone(&metrics));
         let udp_reader = spawn_udp_reader(app, udp, tx.clone(), on_frame, Arc::clone(&metrics));
         (tcp_reader, Some(udp_reader))
     } else {
@@ -828,18 +860,13 @@ pub(crate) async fn connect_orchard_stream(
     };
     let clock_reader = spawn_clock(tx.clone());
 
-    if let Some(previous) = state
-        .inner
-        .lock()
-        .await
-        .replace(Connection {
-            tx,
-            reader,
-            udp_reader,
-            clock_reader,
-            metrics,
-        })
-    {
+    if let Some(previous) = state.inner.lock().await.replace(Connection {
+        tx,
+        reader,
+        udp_reader,
+        clock_reader,
+        metrics,
+    }) {
         previous.reader.abort();
         previous.clock_reader.abort();
         if let Some(udp_reader) = previous.udp_reader {
@@ -861,9 +888,9 @@ pub(crate) async fn disconnect_orchard_stream(
             udp_reader.abort();
         }
     }
+    crate::native_video::reset_stream();
     Ok(())
 }
-
 
 #[tauri::command]
 pub(crate) async fn start_orchard_windows_host(
@@ -886,11 +913,7 @@ pub(crate) async fn start_orchard_windows_host(
         if let Some(parent) = exe.parent() {
             candidates.push(parent.join("orchardpane-win-host.exe"));
             if let Some(target_dir) = parent.parent() {
-                candidates.push(
-                    target_dir
-                        .join("release")
-                        .join("orchardpane-win-host.exe"),
-                );
+                candidates.push(target_dir.join("release").join("orchardpane-win-host.exe"));
             }
         }
         let host = candidates.iter().find(|path| path.exists()).ok_or_else(|| {
@@ -941,6 +964,68 @@ pub(crate) async fn stop_orchard_windows_host(
         tracing::info!("Windows NVENC host stopped");
     }
     Ok(())
+}
+
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)]
+pub(crate) fn save_debug_frame(width: u32, height: u32, rgba: Vec<u8>) -> Result<String, String> {
+    if width == 0 || height == 0 || width > 2048 || height > 2048 {
+        return Err("invalid debug frame size".to_string());
+    }
+    let expected = usize::try_from(width)
+        .ok()
+        .and_then(|w| usize::try_from(height).ok().map(|h| w * h * 4))
+        .ok_or_else(|| "debug frame size overflow".to_string())?;
+    if rgba.len() != expected {
+        return Err(format!(
+            "debug frame has {} bytes, expected {expected}",
+            rgba.len()
+        ));
+    }
+    let row_stride =
+        (usize::try_from(width).map_err(|_| "width overflow".to_string())? * 3 + 3) & !3;
+    let image_size = row_stride
+        .checked_mul(usize::try_from(height).map_err(|_| "height overflow".to_string())?)
+        .ok_or_else(|| "debug frame image size overflow".to_string())?;
+    let file_size = 54usize
+        .checked_add(image_size)
+        .ok_or_else(|| "debug frame file size overflow".to_string())?;
+    let mut bmp = Vec::with_capacity(file_size);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&u32::try_from(file_size).unwrap_or(u32::MAX).to_le_bytes());
+    bmp.extend_from_slice(&0u16.to_le_bytes());
+    bmp.extend_from_slice(&0u16.to_le_bytes());
+    bmp.extend_from_slice(&54u32.to_le_bytes());
+    bmp.extend_from_slice(&40u32.to_le_bytes());
+    bmp.extend_from_slice(&i32::try_from(width).unwrap_or(i32::MAX).to_le_bytes());
+    bmp.extend_from_slice(&i32::try_from(height).unwrap_or(i32::MAX).to_le_bytes());
+    bmp.extend_from_slice(&1u16.to_le_bytes());
+    bmp.extend_from_slice(&24u16.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&u32::try_from(image_size).unwrap_or(u32::MAX).to_le_bytes());
+    bmp.extend_from_slice(&2835i32.to_le_bytes());
+    bmp.extend_from_slice(&2835i32.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    let width_usize = usize::try_from(width).map_err(|_| "width overflow".to_string())?;
+    let height_usize = usize::try_from(height).map_err(|_| "height overflow".to_string())?;
+    for y in (0..height_usize).rev() {
+        for x in 0..width_usize {
+            let index = (y * width_usize + x) * 4;
+            bmp.push(rgba[index + 2]);
+            bmp.push(rgba[index + 1]);
+            bmp.push(rgba[index]);
+        }
+        while bmp.len() % 4 != 0 {
+            bmp.push(0);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    let path = std::path::PathBuf::from("/tmp/orchard-mac-frame.bmp");
+    #[cfg(not(target_os = "macos"))]
+    let path = std::env::temp_dir().join("orchard-mac-frame.bmp");
+    std::fs::write(&path, &bmp).map_err(|error| format!("write {}: {error}", path.display()))?;
+    Ok(path.display().to_string())
 }
 
 #[tauri::command]
@@ -995,6 +1080,16 @@ pub(crate) async fn send_orchard_key(
     if let Some(keysym) = keysym {
         enqueue(&state, key_packet(down, keysym)).await;
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn send_orchard_keysym(
+    state: tauri::State<'_, StreamManager>,
+    down: bool,
+    keysym: u32,
+) -> Result<(), String> {
+    enqueue(&state, key_packet(down, keysym)).await;
     Ok(())
 }
 

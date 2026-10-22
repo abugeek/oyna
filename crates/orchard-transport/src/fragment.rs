@@ -7,7 +7,9 @@
 use thiserror::Error;
 
 use crate::fec::{FecConfig, FecEncoder, FecError};
-use crate::packet::{PacketFlags, PacketHeader, PacketType, HEADER_SIZE, MAX_FRAME_SIZE};
+use crate::packet::{
+    frame_checksum, PacketFlags, PacketHeader, PacketType, HEADER_SIZE, MAX_FRAME_SIZE,
+};
 
 /// One encoded access unit to fragment.
 #[derive(Debug, Clone, Copy)]
@@ -35,7 +37,7 @@ pub struct Fragmenter {
 impl Fragmenter {
     /// Creates a fragmenter.
     ///
-    /// `max_datagram_size` includes the 40-byte OPV2 header. The default
+    /// `max_datagram_size` includes the 44-byte OPV2 header. The default
     /// production value is [`crate::packet::MAX_DATAGRAM_SIZE`].
     ///
     /// # Errors
@@ -104,6 +106,7 @@ impl Fragmenter {
             u16::try_from(fragment_count).map_err(|_| FragmentError::TooManyFragments)?;
         let frame_size = u32::try_from(frame.data.len())
             .map_err(|_| FragmentError::FrameTooLarge(frame.data.len()))?;
+        let checksum = frame_checksum(frame.data);
 
         let mut packets = Vec::new();
         let mut fragment_base: u16 = 0;
@@ -154,6 +157,7 @@ impl Fragmenter {
                     fec_data_count: data_count,
                     fec_parity_count: self.config.parity_shards,
                     payload_len,
+                    frame_checksum: checksum,
                 };
                 packets.push(header.encode(shard)?);
                 self.next_sequence = self.next_sequence.wrapping_add(1);
@@ -184,6 +188,7 @@ impl Fragmenter {
                     fec_data_count: data_count,
                     fec_parity_count: self.config.parity_shards,
                     payload_len,
+                    frame_checksum: checksum,
                 };
                 packets.push(header.encode(shard)?);
                 self.next_sequence = self.next_sequence.wrapping_add(1);

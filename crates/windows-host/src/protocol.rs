@@ -127,10 +127,19 @@ pub fn video_packet(pts_us: u64, keyframe: bool, data: &[u8]) -> Vec<u8> {
     payload.push(if keyframe { VIDEO_FLAG_KEYFRAME } else { 0 });
     payload.extend_from_slice(&[0, 0, 0]);
     payload.extend_from_slice(data);
-    packet(TYPE_VIDEO, if keyframe { VIDEO_FLAG_KEYFRAME } else { 0 }, &payload)
+    packet(
+        TYPE_VIDEO,
+        if keyframe { VIDEO_FLAG_KEYFRAME } else { 0 },
+        &payload,
+    )
 }
 
-pub fn timing_packet(pts_us: u32, capture_host_us: u64, send_host_us: u64, encode_us: u32) -> Vec<u8> {
+pub fn timing_packet(
+    pts_us: u32,
+    capture_host_us: u64,
+    send_host_us: u64,
+    encode_us: u32,
+) -> Vec<u8> {
     let mut payload = Vec::with_capacity(24);
     payload.extend_from_slice(&pts_us.to_be_bytes());
     payload.extend_from_slice(&capture_host_us.to_be_bytes());
@@ -329,9 +338,7 @@ mod tests {
 
     #[test]
     fn relative_mouse_deltas_are_signed() {
-        let payload = [
-            0xff, 0x88, 0xff, 0xf0, 0, 4, 0, 0, 0, 0, 0, 0,
-        ];
+        let payload = [0xff, 0x88, 0xff, 0xf0, 0, 4, 0, 0, 0, 0, 0, 0];
         let event = MouseEvent::parse(&payload).unwrap();
         assert_eq!(event.action, 4);
         assert_eq!(event.x.cast_signed(), -120);

@@ -58,6 +58,31 @@ export function App() {
   const [mainTab, setMainTab] = useState<"viewer" | "host">("viewer");
   const [connectTarget, setConnectTarget] = useState<PeerDevice | null>(null);
   const [streamOpen, setStreamOpen] = useState(false);
+
+  // Automation hook: `ORCHARD_AUTO_STREAM=1` opens the OrchardStream panel at
+  // startup so an end-to-end test can run without clicking the floating button.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    const open = () => setStreamOpen(true);
+    window.addEventListener("orchard-open-stream", open);
+    listen("orchard-open-stream", open)
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    void invoke("ui_trace", { event: "app-mounted" }).catch(() => {});
+    void invoke<{ autoOpen?: boolean }>("stream_test_config")
+      .then((config) => {
+        if (config.autoOpen) {
+          setStreamOpen(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      window.removeEventListener("orchard-open-stream", open);
+      unlisten?.();
+    };
+  }, []);
   const [scanning, setScanning] = useState<boolean>(false);
   const [layoutMode, setLayoutMode] = useState<"1x1" | "1x2" | "2x2">("1x1");
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);

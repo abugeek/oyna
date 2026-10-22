@@ -141,7 +141,7 @@ When `helloAck` transport is `1`, video and parity leave the TCP connection and
 travel as OPV2 datagrams to the client UDP port advertised in `hello`. The
 wire format is documented in
 [`crates/orchard-transport/README.md`](../crates/orchard-transport/README.md):
-a 40-byte header, per-frame Reed-Solomon groups (default 10 data + 2 parity),
+a 44-byte header with a per-frame FNV checksum, per-frame Reed-Solomon groups (default 10 data + 2 parity; HEVC UDP uses 4 parity),
 and a 1200-byte datagram budget. The TCP connection remains the control plane
 for input, keyframe requests, NACKs, and receiver reports.
 

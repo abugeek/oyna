@@ -269,6 +269,7 @@ mod tests {
             fec_data_count: 0,
             fec_parity_count: 0,
             payload_len: 0,
+            frame_checksum: 0,
         };
         let datagram = header.encode(&[]).unwrap();
         assert!(matches!(

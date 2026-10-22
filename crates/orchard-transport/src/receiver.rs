@@ -147,6 +147,7 @@ pub struct FrameReorderer {
     next_frame_id: Option<u32>,
     pending: BTreeMap<u32, CompletedFrame>,
     pending_since: Option<Instant>,
+    waiting_for_keyframe: bool,
     grace: Duration,
 }
 
@@ -172,6 +173,18 @@ impl FrameReorderer {
     /// Inserts one completed frame and returns every frame now ready.
     pub fn push(&mut self, frame: CompletedFrame, now: Instant) -> ReorderOutput {
         let Some(next) = self.next_frame_id else {
+            // Never start a decoder on a P-frame. If the initial keyframe was
+            // lost, wait for a fresh IDR instead of feeding WebCodecs a frame
+            // whose reference never arrived.
+            if !frame.keyframe {
+                let request = !self.waiting_for_keyframe;
+                self.waiting_for_keyframe = true;
+                return ReorderOutput {
+                    frames: Vec::new(),
+                    needs_keyframe: request,
+                };
+            }
+            self.waiting_for_keyframe = false;
             self.next_frame_id = Some(frame.frame_id);
             self.pending.insert(frame.frame_id, frame);
             return self.drain(now);
@@ -180,11 +193,15 @@ impl FrameReorderer {
         if frame.frame_id < next {
             return ReorderOutput::default();
         }
-        if frame.keyframe && frame.frame_id > next {
-            // A fresh keyframe starts a new decodable GOP. Drop older pending
-            // frames that would keep the decoder stuck on a gap.
-            self.pending.retain(|frame_id, _| *frame_id >= frame.frame_id);
-            self.next_frame_id = Some(frame.frame_id);
+        if frame.keyframe {
+            self.waiting_for_keyframe = false;
+            if frame.frame_id > next {
+                // A fresh keyframe starts a new decodable GOP. Drop older
+                // pending frames that would keep the decoder stuck on a gap.
+                self.pending
+                    .retain(|frame_id, _| *frame_id >= frame.frame_id);
+                self.next_frame_id = Some(frame.frame_id);
+            }
         }
         self.pending.insert(frame.frame_id, frame);
         if self.pending_since.is_none() {
@@ -217,8 +234,10 @@ impl FrameReorderer {
                 needs_keyframe: true,
             };
         };
-        self.pending.retain(|frame_id, _| *frame_id >= next_keyframe);
+        self.pending
+            .retain(|frame_id, _| *frame_id >= next_keyframe);
         self.next_frame_id = Some(next_keyframe);
+        self.waiting_for_keyframe = false;
         let mut output = self.drain(now);
         output.needs_keyframe = true;
         output
@@ -286,7 +305,31 @@ mod tests {
         assert_eq!(out.frames.len(), 0);
 
         let out = reorderer.push(frame(2, false), now + Duration::from_millis(1));
-        assert_eq!(out.frames.iter().map(|item| item.frame_id).collect::<Vec<_>>(), vec![2, 3]);
+        assert_eq!(
+            out.frames
+                .iter()
+                .map(|item| item.frame_id)
+                .collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+    }
+
+    #[test]
+    fn waits_for_a_keyframe_before_starting_a_stream() {
+        let mut reorderer = FrameReorderer::new();
+        let now = Instant::now();
+        let out = reorderer.push(frame(7, false), now);
+        assert_eq!(out.frames.len(), 0);
+        assert!(out.needs_keyframe);
+
+        let out = reorderer.push(frame(9, true), now + Duration::from_millis(1));
+        assert_eq!(
+            out.frames
+                .iter()
+                .map(|item| item.frame_id)
+                .collect::<Vec<_>>(),
+            vec![9]
+        );
     }
 
     #[test]
@@ -354,7 +397,10 @@ mod tests {
         assert_eq!(requests.len(), 1);
         let report = receiver.report(start + Duration::from_millis(100));
         assert_eq!(report.nack_requests, 1);
-        assert_eq!(report.lost_packets, u32::try_from(requests[0].indices.len()).unwrap());
+        assert_eq!(
+            report.lost_packets,
+            u32::try_from(requests[0].indices.len()).unwrap()
+        );
         let next = receiver.report(start + Duration::from_millis(200));
         assert_eq!(next.nack_requests, 0);
     }

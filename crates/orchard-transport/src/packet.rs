@@ -10,7 +10,7 @@ pub const MAGIC: [u8; 4] = *b"OPV2";
 
 /// Fixed header length. The `header_len` field is present so a future revision
 /// can extend the header without reinterpreting old packets.
-pub const HEADER_SIZE: usize = 40;
+pub const HEADER_SIZE: usize = 44;
 
 /// A conservative datagram budget that stays below a 1500-byte path MTU after
 /// IPv4 and UDP headers.
@@ -111,6 +111,23 @@ pub struct PacketHeader {
     pub fec_data_count: u8,
     pub fec_parity_count: u8,
     pub payload_len: u16,
+    /// Non-cryptographic FNV-1a checksum over the complete access unit.
+    pub frame_checksum: u32,
+}
+
+/// Computes the OPV2 frame checksum used to reject corrupt FEC assemblies.
+///
+/// This is FNV-1a, not a cryptographic hash. It is deliberately cheap enough
+/// to run over every 1440p120 access unit and catches the packet-loss/FEC
+/// corruption that WebCodecs otherwise reports as a fatal decoder error.
+#[must_use]
+pub fn frame_checksum(data: &[u8]) -> u32 {
+    let mut hash = 0x811c_9dc5_u32;
+    for byte in data {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash
 }
 
 impl PacketHeader {
@@ -165,6 +182,7 @@ impl PacketHeader {
         out[36] = self.fec_parity_count;
         out[37] = 0; // reserved / alignment
         out[38..40].copy_from_slice(&self.payload_len.to_be_bytes());
+        out[40..44].copy_from_slice(&self.frame_checksum.to_be_bytes());
         Ok(())
     }
 
@@ -232,6 +250,7 @@ impl PacketHeader {
         let fec_data_count = datagram[35];
         let fec_parity_count = datagram[36];
         let payload_len = read_u16(datagram, 38)?;
+        let frame_checksum = read_u32(datagram, 40)?;
 
         let total = usize::from(header_len)
             .checked_add(usize::from(payload_len))
@@ -258,6 +277,7 @@ impl PacketHeader {
             fec_data_count,
             fec_parity_count,
             payload_len,
+            frame_checksum,
         };
         header.validate_media()?;
 
@@ -386,7 +406,8 @@ mod tests {
             fec_index: 3,
             fec_data_count: 10,
             fec_parity_count: 2,
-            payload_len: 1160,
+            payload_len: 1150,
+            frame_checksum: 0xdead_beef,
         }
     }
 
@@ -425,7 +446,8 @@ mod tests {
             Err(PacketError::TooShort(7))
         ));
 
-        let mut datagram = header().encode(&[0u8; 1160]).unwrap();
+        let payload = vec![0u8; usize::from(header().payload_len)];
+        let mut datagram = header().encode(&payload).unwrap();
         datagram[0] = b'X';
         assert!(matches!(
             PacketHeader::parse(&datagram),
@@ -437,7 +459,8 @@ mod tests {
     fn rejects_data_packet_with_parity_index() {
         let mut header = header();
         header.fec_index = 10;
-        let datagram = header.encode(&[0u8; 1160]).unwrap();
+        let payload = vec![0u8; usize::from(header.payload_len)];
+        let datagram = header.encode(&payload).unwrap();
         assert!(matches!(
             PacketHeader::parse(&datagram),
             Err(PacketError::InvalidField("data packet has a parity index"))
