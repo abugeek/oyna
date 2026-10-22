@@ -187,6 +187,17 @@ pub(crate) struct StreamManager {
     windows_host: std::sync::Mutex<Option<Child>>,
 }
 
+impl Drop for StreamManager {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.windows_host.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
 fn packet(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(HEADER_SIZE + payload.len());
     out.extend_from_slice(MAGIC);
