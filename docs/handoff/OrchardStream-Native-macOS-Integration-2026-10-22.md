@@ -266,13 +266,14 @@ that `SendInput` was called.
   ~5.4 ms encode, ~0.3 ms transport, ~8.6 ms receive→present. True
   glass-to-glass still requires an external camera; the flash pattern and
   procedure are in `scripts/latency-flash.ps1` and the note above.
-- Android now has a working presenter in `android-client/`: OPV1/TCP H.264,
-  `MediaCodec` + `TextureView`, absolute touch, two-finger wheel scrolling,
+- Android now has a working presenter in `android-client/`: Kotlin 2.4.21 with
+  coroutines/Flow and AndroidX, OPV1/TCP H.264, `MediaCodec` + `TextureView`,
+  absolute touch, relative game mode (action 4), two-finger wheel scrolling,
   hardware keysyms, and an IME-backed soft keyboard. Verified with a synthetic
-  1280x720@30 stream (color-bar render, touch/key packets, IME keys) and against
-  the real Windows host at 1440x1080@61 (live game screen rendered, 450+ frames,
-  touch moved the host cursor). Android limits: TCP/H.264 only, no relative game
-  mode or audio.
+  1280x720@30 stream (color-bar render, touch/key packets, REL deltas, IME keys)
+  and against the real Windows host at 1440x1080@61 (live game screen rendered,
+  450+ frames, touch moved the host cursor). Android limits: TCP/H.264 only, no
+  audio or clipboard.
 - iOS is still unimplemented. Xcode 27.1 and an iPhone 15 Pro Max are available
   on the Mac, but the device is currently unavailable and no iOS app exists.
 - The Windows desktop must be awake for any capture path. The host's repeat

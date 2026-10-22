@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Orchard Mobile</string>
+    <string name="status_connecting">Orchard Mobile\nconnecting to %1$s:%2$d</string>
+    <string name="status_generic">Orchard Mobile\n%1$s</string>
+    <string name="status_stream">Orchard Mobile\n%1$s %2$dx%3$d@%4$d %5$s</string>
+    <string name="relative_mode">REL</string>
+    <string name="relative_mode_on">REL ON</string>
+    <string name="keyboard_symbol">⌨</string>
+    <string name="relative_mode_description">Relative mouse mode</string>
+    <string name="keyboard_description">Remote keyboard</string>
+</resources>

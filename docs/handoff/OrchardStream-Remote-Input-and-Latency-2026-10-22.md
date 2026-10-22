@@ -104,12 +104,16 @@ the glass-to-glass latency.
 
 An Android presenter is now implemented in `android-client/`:
 
-- Java, no AndroidX/Compose dependencies.
+- Kotlin 2.4.21, coroutines/Flow, AndroidX, Kotlin DSL, and a version catalog;
+  no Compose for this single full-screen video/IME surface.
 - OPV1/TCP handshake, H.264 Annex-B access units, `MediaCodec` into a
-  `TextureView`, touch → absolute mouse, two-finger wheel scrolling, hardware
-  keyboard → X11 keysyms, and an IME-backed soft keyboard.
+  `TextureView`, touch → absolute mouse, relative action-4 game mode,
+  two-finger wheel scrolling, hardware keyboard → X11 keysyms, and an
+  IME-backed soft keyboard.
 - Soft keyboard taps (`a`, `v`, `x`, backspace) produced the expected keysyms
   (`0x0061`, `0x0076`, `0x0078`, `0xFF08`) in the mock host.
+- REL mode produced action-4 deltas with `buttons=1`, a release, and a tap
+  down/up; switching back to ABS produced action 1/2.
 - Verified against a synthetic OPV1 replay of the macOS `encodetest` pattern:
   1280x720@30 H.264 renders as color bars, and touch/key input arrives as
   `MOUSE x=640 y=360 action=1/2` and `KEY 0x0061`.
@@ -124,8 +128,7 @@ An Android presenter is now implemented in `android-client/`:
   real-host test used a Mac-side TCP proxy at `10.0.2.2:5901`. A phone on the
   LAN should connect to the host IP directly.
 
-Current Android limits: TCP only, H.264 only, no relative game mode, no
-audio/clipboard.
+Current Android limits: TCP only, H.264 only, no audio/clipboard.
 
 iOS is still not implemented. The Mac has Xcode 27.1, Swift 6.4, and an iPhone
 15 Pro Max listed by `devicectl` (currently unavailable/not connected). The
