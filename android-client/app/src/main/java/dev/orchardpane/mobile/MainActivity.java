@@ -10,10 +10,17 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.graphics.SurfaceTexture;
+import android.text.InputType;
 import android.view.TextureView;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -33,8 +40,13 @@ public final class MainActivity extends Activity implements StreamClient.Listene
     private FrameLayout root;
     private AspectTextureView surfaceView;
     private TextView statusView;
+    private Button keyboardButton;
+    private RemoteEditText keyboardInput;
     private Surface surface;
     private volatile boolean surfaceReady;
+    private boolean scrolling;
+    private float scrollLastY;
+    private float scrollAccum;
 
     private String host = DEFAULT_HOST;
     private int port = DEFAULT_PORT;
@@ -78,6 +90,31 @@ public final class MainActivity extends Activity implements StreamClient.Listene
         statusParams.setMargins(20, 20, 20, 20);
         root.addView(statusView, statusParams);
 
+        keyboardInput = new RemoteEditText(this);
+        keyboardInput.setAlpha(0.01f);
+        keyboardInput.setCursorVisible(false);
+        FrameLayout.LayoutParams inputParams = new FrameLayout.LayoutParams(
+                2, 2, Gravity.BOTTOM | Gravity.START);
+        root.addView(keyboardInput, inputParams);
+
+        keyboardButton = new Button(this);
+        keyboardButton.setText("⌨");
+        keyboardButton.setTextSize(18f);
+        keyboardButton.setTextColor(Color.WHITE);
+        keyboardButton.setContentDescription("Remote keyboard");
+        keyboardButton.setBackgroundColor(0x99000000);
+        keyboardButton.setMinWidth(0);
+        keyboardButton.setMinHeight(0);
+        keyboardButton.setPadding(24, 12, 24, 12);
+        keyboardButton.setFocusable(false);
+        FrameLayout.LayoutParams keyboardParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
+        keyboardParams.setMargins(20, 20, 20, 20);
+        root.addView(keyboardButton, keyboardParams);
+        keyboardButton.setOnClickListener(view -> toggleKeyboard());
+
         setContentView(root);
         hideSystemBars();
         root.requestFocus();
@@ -117,24 +154,98 @@ public final class MainActivity extends Activity implements StreamClient.Listene
                 return true;
             }
             int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                hideKeyboard();
+                scrolling = false;
+            }
+            if (action == MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount() >= 2) {
+                scrolling = true;
+                scrollAccum = 0f;
+                scrollLastY = averageY(event);
+                int[] point = mapTouch(view, event.getX(0), event.getY(0));
+                client.sendPointer(point[0], point[1], 0, 2);
+                return true;
+            }
+            if (scrolling) {
+                if (action == MotionEvent.ACTION_MOVE && event.getPointerCount() >= 2) {
+                    float currentY = averageY(event);
+                    scrollAccum += currentY - scrollLastY;
+                    scrollLastY = currentY;
+                    int[] point = mapTouch(view, event.getX(0), event.getY(0));
+                    while (scrollAccum <= -60f) {
+                        client.sendPointer(point[0], point[1], 0, 3, 0, 120);
+                        scrollAccum += 60f;
+                    }
+                    while (scrollAccum >= 60f) {
+                        client.sendPointer(point[0], point[1], 0, 3, 0, -120);
+                        scrollAccum -= 60f;
+                    }
+                } else if (action == MotionEvent.ACTION_POINTER_UP
+                        || action == MotionEvent.ACTION_UP
+                        || action == MotionEvent.ACTION_CANCEL) {
+                    scrolling = false;
+                }
+                return true;
+            }
             if (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_MOVE
                     && action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) {
                 return true;
             }
-            float x = Math.max(0f, Math.min(view.getWidth() - 1f, event.getX(0)));
-            float y = Math.max(0f, Math.min(view.getHeight() - 1f, event.getY(0)));
-            int fbX = Math.round(x / Math.max(1, view.getWidth()) * streamWidth);
-            int fbY = Math.round(y / Math.max(1, view.getHeight()) * streamHeight);
+            int[] point = mapTouch(view, event.getX(0), event.getY(0));
             if (action == MotionEvent.ACTION_DOWN) {
                 view.requestFocus();
-                client.sendPointer(fbX, fbY, 1, 1);
+                client.sendPointer(point[0], point[1], 1, 1);
             } else if (action == MotionEvent.ACTION_MOVE) {
-                client.sendPointer(fbX, fbY, 1, 0);
+                client.sendPointer(point[0], point[1], 1, 0);
             } else {
-                client.sendPointer(fbX, fbY, 0, 2);
+                client.sendPointer(point[0], point[1], 0, 2);
             }
             return true;
         });
+    }
+
+    private int[] mapTouch(android.view.View view, float x, float y) {
+        float clampedX = Math.max(0f, Math.min(view.getWidth() - 1f, x));
+        float clampedY = Math.max(0f, Math.min(view.getHeight() - 1f, y));
+        int fbX = Math.round(clampedX / Math.max(1, view.getWidth()) * streamWidth);
+        int fbY = Math.round(clampedY / Math.max(1, view.getHeight()) * streamHeight);
+        return new int[] {fbX, fbY};
+    }
+
+    private static float averageY(MotionEvent event) {
+        float sum = 0f;
+        int count = Math.max(1, event.getPointerCount());
+        for (int index = 0; index < count; index++) {
+            sum += event.getY(index);
+        }
+        return sum / count;
+    }
+
+    private void toggleKeyboard() {
+        if (keyboardInput.hasFocus()) {
+            hideKeyboard();
+        } else {
+            keyboardInput.requestFocus();
+            keyboardInput.postDelayed(() -> {
+                InputMethodManager manager =
+                        (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (manager != null) {
+                    manager.showSoftInput(keyboardInput, InputMethodManager.SHOW_IMPLICIT);
+                }
+            }, 100);
+        }
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager manager =
+                (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (manager != null) {
+            manager.hideSoftInputFromWindow(keyboardInput.getWindowToken(), 0);
+        }
+        keyboardInput.clearFocus();
+        if (root != null) {
+            root.requestFocus();
+        }
     }
 
     private void startSession() {
@@ -276,6 +387,7 @@ public final class MainActivity extends Activity implements StreamClient.Listene
 
     @Override
     protected void onPause() {
+        hideKeyboard();
         stopSession();
         super.onPause();
     }
@@ -294,6 +406,92 @@ public final class MainActivity extends Activity implements StreamClient.Listene
             controller.hide(WindowInsets.Type.systemBars());
             controller.setSystemBarsBehavior(
                     WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        }
+    }
+
+    /** Invisible EditText that forwards IME commits to the host. */
+    private final class RemoteEditText extends EditText {
+        RemoteEditText(Context context) {
+            super(context);
+            setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                    | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+            setSingleLine(true);
+            setBackgroundColor(Color.TRANSPARENT);
+            setTextColor(Color.TRANSPARENT);
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo attributes) {
+            attributes.inputType = InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            attributes.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                    | EditorInfo.IME_FLAG_NO_FULLSCREEN;
+            return new BaseInputConnection(this, false) {
+                @Override
+                public boolean commitText(CharSequence text, int newCursorPosition) {
+                    sendText(text);
+                    return true;
+                }
+
+                @Override
+                public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+                    StreamClient target = client;
+                    if (target != null) {
+                        for (int index = 0; index < beforeLength; index++) {
+                            target.sendKey(true, 0xFF08);
+                            target.sendKey(false, 0xFF08);
+                        }
+                        for (int index = 0; index < afterLength; index++) {
+                            target.sendKey(true, 0xFFFF);
+                            target.sendKey(false, 0xFFFF);
+                        }
+                    }
+                    return true;
+                }
+
+                @Override
+                public boolean sendKeyEvent(KeyEvent event) {
+                    StreamClient target = client;
+                    if (target != null && (event.getAction() == KeyEvent.ACTION_DOWN
+                            || event.getAction() == KeyEvent.ACTION_UP)) {
+                        int keysym = keysymFor(event);
+                        if (keysym != 0) {
+                            target.sendKey(event.getAction() == KeyEvent.ACTION_DOWN, keysym);
+                            return true;
+                        }
+                    }
+                    return super.sendKeyEvent(event);
+                }
+
+                @Override
+                public boolean setComposingText(CharSequence text, int newCursorPosition) {
+                    // The remote host has no composing state; wait for commitText.
+                    return true;
+                }
+
+                @Override
+                public boolean finishComposingText() {
+                    return true;
+                }
+            };
+        }
+
+        private void sendText(CharSequence text) {
+            StreamClient target = client;
+            if (target == null || text == null) {
+                return;
+            }
+            for (int index = 0; index < text.length(); ) {
+                int codePoint = Character.codePointAt(text, index);
+                int keysym = codePoint == '\n' ? 0xFF0D : codePoint;
+                target.sendKey(true, keysym);
+                target.sendKey(false, keysym);
+                index += Character.charCount(codePoint);
+            }
         }
     }
 

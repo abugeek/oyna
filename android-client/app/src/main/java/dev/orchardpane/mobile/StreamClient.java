@@ -169,6 +169,10 @@ final class StreamClient {
     }
 
     void sendPointer(int x, int y, int buttons, int action) {
+        sendPointer(x, y, buttons, action, 0, 0);
+    }
+
+    void sendPointer(int x, int y, int buttons, int action, int scrollX, int scrollY) {
         int clampedX = Math.max(0, Math.min(65535, x));
         int clampedY = Math.max(0, Math.min(65535, y));
         byte[] payload = new byte[12];
@@ -178,7 +182,10 @@ final class StreamClient {
         payload[3] = (byte) clampedY;
         payload[4] = (byte) (buttons & 0xFF);
         payload[5] = (byte) (action & 0xFF);
-        // payload[6..7] reserved; payload[8..11] scroll deltas stay zero.
+        payload[8] = (byte) (scrollX >> 8);
+        payload[9] = (byte) scrollX;
+        payload[10] = (byte) (scrollY >> 8);
+        payload[11] = (byte) scrollY;
         enqueue(TYPE_MOUSE, payload);
     }
 

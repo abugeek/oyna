@@ -38,6 +38,9 @@ The app retries automatically if the host disconnects.
 
 - Tap: left click at the mapped framebuffer coordinate.
 - Drag: absolute pointer move with the left button held.
+- Two-finger drag: wheel scrolling.
+- ⌨ button: opens the Android IME; committed text, backspace, and key events
+  are forwarded as X11 keysyms.
 - Hardware keyboard (or `adb shell input keyevent`): forwarded as X11 keysyms.
 - Back/volume keys are left to Android.
 
@@ -50,11 +53,14 @@ The app retries automatically if the host disconnects.
 - Verified against the real Windows NVENC host at 1440x1080@61 H.264: the
   live Windows game screen rendered in the TextureView (450+ frames decoded),
   and a center tap moved the host cursor to the mapped framebuffer center. The
-  client requests 61 fps so the Windows host takes its DXGI capture path; the
-  30 fps WGC path stalled in this test environment.
+  client requests 61 fps so the Windows host takes the verified DXGI capture
+  path; the <=60 fps WGC host path is separately supervised and tested.
 - The first keyframe is fed from the reader thread as soon as the ACK arrives,
   before the UI thread can start the decoder. This preserves SPS/PPS on hosts
   that only send parameter sets on the initial IDR.
+- The soft keyboard was verified through the Android IME: tapping `a`, `v`,
+  `x`, then backspace produced `KEY 0x0061`, `0x0076`, `0x0078`, and `0xFF08`
+  in the mock host.
 
 Reproduce the synthetic test:
 
@@ -77,5 +83,5 @@ adb shell am start -n dev.orchardpane.mobile/.MainActivity -e host 10.0.2.2
 
 - TCP media only (no OPV2/UDP).
 - H.264 only; HEVC can be added by changing the hello codec and MediaCodec MIME.
-- No software keyboard, relative game mode, audio, or clipboard.
+- No relative game mode, audio, or clipboard.
 - No A/V sync (there is no audio path).
