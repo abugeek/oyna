@@ -44,6 +44,9 @@ In the OrchardPane viewer, set the host to the Windows machine's IP (or
   microburst pacing, and a bounded sender queue.
 - TCP carries input, keyframe requests, NACKs, receiver reports, ping/pong, and
   timing samples.
+- The host advertises `_orchardpane._tcp` with its name, codecs, and fps. If the
+  AP filters multicast, the viewer's scan also probes TCP port 5901 across the
+  local /24, so a Windows host can still be found without typing an IP.
 - The viewer requests a keyframe after decoder configuration; the host supports
   forced IDR through control command 1.
 - The Tauri viewer excludes its own window from capture on Windows so a local

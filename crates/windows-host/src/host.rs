@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
+use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_input_injector::{GuestPermission, InputInjector};
 use orchardpane_transport::{NackRequest, SenderConfig, ThreadedSender, MAX_DATAGRAM_SIZE};
 use tokio::io::AsyncWriteExt;
@@ -51,6 +52,26 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
         .map_err(|error| format!("bind {}:{}: {error}", args.bind, args.port))?;
     tracing::info!(addr = %listener.local_addr().map(|addr| addr.to_string()).unwrap_or_default(), "OrchardStream Windows NVENC host listening");
     tracing::info!("select OPV2 UDP in the viewer for the lowest latency path");
+
+    let instance_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_string());
+    let host_uuid = format!("windows-{}", instance_name.to_ascii_lowercase());
+    let _advertiser = match HostAdvertiser::register_orchard(
+        &instance_name,
+        args.port,
+        &host_uuid,
+        "windows",
+        "hevc,h264",
+        args.fps,
+    ) {
+        Ok(advertiser) => {
+            tracing::info!(%instance_name, port = args.port, "advertising _orchardpane._tcp over mDNS");
+            Some(advertiser)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "mDNS advertising failed; connect by IP instead");
+            None
+        }
+    };
 
     loop {
         let (stream, peer) = listener

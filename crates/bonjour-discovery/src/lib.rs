@@ -5,8 +5,10 @@ pub mod advertiser;
 pub use advertiser::HostAdvertiser;
 
 use std::collections::{HashMap, HashSet};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
-use std::sync::Arc;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream as StdTcpStream, UdpSocket};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use mdns_sd::{ServiceDaemon, ServiceEvent};
@@ -327,6 +329,74 @@ pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
     }
 
     let _ = mdns.shutdown();
+
+    // Some APs deliver multicast in one direction only (or block wired-to-
+    // wireless mDNS). A short TCP sweep for the default OrchardStream port
+    // gives the viewer a fallback that does not depend on multicast.
+    hosts.extend(probe_orchard_ports(&local_ips, &hosts));
+    hosts.sort_by(|a, b| a.ip.cmp(&b.ip));
+    hosts
+}
+
+fn probe_orchard_ports(local_ips: &HashSet<IpAddr>, existing: &[OrchardHost]) -> Vec<OrchardHost> {
+    let Some(prefix) = detect_local_ipv4_prefix() else {
+        return Vec::new();
+    };
+    let local_ips = Arc::new(local_ips.clone());
+    let seen: Arc<HashSet<(String, u16)>> = Arc::new(
+        existing
+            .iter()
+            .map(|host| (host.ip.clone(), host.port))
+            .collect(),
+    );
+    let ips: Arc<Vec<String>> = Arc::new(
+        (1..=254u8)
+            .map(|host_byte| format!("{prefix}.{host_byte}"))
+            .collect(),
+    );
+    let next = Arc::new(AtomicUsize::new(0));
+    let found = Arc::new(Mutex::new(Vec::<OrchardHost>::new()));
+    let workers = 48.min(ips.len().max(1));
+
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            let ips = Arc::clone(&ips);
+            let local_ips = Arc::clone(&local_ips);
+            let seen = Arc::clone(&seen);
+            let next = Arc::clone(&next);
+            let found = Arc::clone(&found);
+            scope.spawn(move || loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(ip) = ips.get(index) else {
+                    break;
+                };
+                let Ok(parsed) = ip.parse::<IpAddr>() else {
+                    continue;
+                };
+                if local_ips.contains(&parsed) || seen.contains(&(ip.clone(), 5901)) {
+                    continue;
+                }
+                let Ok(addr) = format!("{ip}:5901").parse::<SocketAddr>() else {
+                    continue;
+                };
+                if StdTcpStream::connect_timeout(&addr, Duration::from_millis(220)).is_ok() {
+                    if let Ok(mut guard) = found.lock() {
+                        guard.push(OrchardHost {
+                            name: format!("OrchardStream Host ({ip})"),
+                            ip: ip.clone(),
+                            port: 5901,
+                            codecs: Vec::new(),
+                        });
+                    }
+                }
+            });
+        }
+    });
+
+    let mut hosts = found
+        .lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_default();
     hosts.sort_by(|a, b| a.ip.cmp(&b.ip));
     hosts
 }

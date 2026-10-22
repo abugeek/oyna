@@ -21,6 +21,46 @@ impl std::fmt::Debug for HostAdvertiser {
 }
 
 impl HostAdvertiser {
+    /// Advertise an OrchardStream-only host without claiming to be an RFB/VNC
+    /// server. The Windows DXGI + NVENC host speaks OPV1/OPV2, not RFB.
+    pub fn register_orchard(
+        instance_name: &str,
+        port: u16,
+        host_uuid: &str,
+        os_kind: &str,
+        codecs: &str,
+        fps: u32,
+    ) -> Result<Self, String> {
+        let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
+        let host_name = format!("{}.local.", sanitize_host_label(instance_name));
+
+        let mut props = HashMap::new();
+        props.insert("name".to_string(), instance_name.to_string());
+        props.insert("uuid".to_string(), host_uuid.to_string());
+        props.insert("os".to_string(), os_kind.to_string());
+        props.insert("ver".to_string(), "1.0".to_string());
+        props.insert("codec".to_string(), codecs.to_string());
+        props.insert("fps".to_string(), fps.to_string());
+        props.insert("transport".to_string(), "udp".to_string());
+
+        let service = ServiceInfo::new(
+            "_orchardpane._tcp.local.",
+            instance_name,
+            &host_name,
+            "",
+            port,
+            Some(props),
+        )
+        .map_err(|e| e.to_string())?;
+        let fullname = service.get_fullname().to_string();
+        daemon.register(service).map_err(|e| e.to_string())?;
+
+        Ok(Self {
+            daemon,
+            registered_fullnames: vec![fullname],
+        })
+    }
+
     /// Registers this host on the LAN via mDNS.
     pub fn register(
         instance_name: &str,
@@ -91,5 +131,27 @@ impl HostAdvertiser {
 impl Drop for HostAdvertiser {
     fn drop(&mut self) {
         self.unregister();
+    }
+}
+
+fn sanitize_host_label(name: &str) -> String {
+    let mut label: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while label.contains("--") {
+        label = label.replace("--", "-");
+    }
+    let label = label.trim_matches('-').to_string();
+    if label.is_empty() {
+        "orchardpane-host".to_string()
+    } else {
+        label
     }
 }
