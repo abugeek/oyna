@@ -11,7 +11,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use std::error::Error;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -64,6 +64,8 @@ pub trait FrameSink: Send + Sync {
 pub struct CaptureFlags {
     pub stop: Arc<AtomicBool>,
     pub force_keyframe: Arc<AtomicBool>,
+    pub wgc_closed: Arc<AtomicBool>,
+    pub epoch_us: Arc<AtomicU64>,
     pub sink: Arc<dyn FrameSink>,
     pub fps: u32,
     pub bitrate_bps: u32,
@@ -72,6 +74,20 @@ pub struct CaptureFlags {
 
 type WgcError = Box<dyn Error + Send + Sync>;
 type WgcControl = CaptureControl<WgcCapture, WgcError>;
+
+fn session_epoch(flags: &CaptureFlags, capture_host_us: u64) -> u64 {
+    let mut current = flags.epoch_us.load(Ordering::Relaxed);
+    if current == 0 {
+        let _ = flags.epoch_us.compare_exchange(
+            0,
+            capture_host_us,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+        current = flags.epoch_us.load(Ordering::Relaxed);
+    }
+    current
+}
 
 pub struct WindowsCaptureControl {
     flags: Arc<CaptureFlags>,
@@ -145,27 +161,55 @@ impl WindowsCapture {
 }
 
 fn start_wgc(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WindowsCaptureControl, String> {
-    let interval = Duration::from_micros(1_000_000 / u64::from(flags.fps.max(1)));
-    let settings = Settings::new(
-        monitor,
-        CursorCaptureSettings::WithoutCursor,
-        DrawBorderSettings::WithoutBorder,
-        SecondaryWindowSettings::Default,
-        MinimumUpdateIntervalSettings::Custom(interval),
-        DirtyRegionSettings::Default,
-        ColorFormat::Bgra8,
-        Arc::clone(&flags),
-    );
-    let control = WgcCapture::start_free_threaded(settings)
-        .map_err(|error| format!("start WGC capture: {error:?}"))?;
-    tracing::info!(
-        fps = flags.fps,
-        "using Windows Graphics Capture (SDR BGRA8 fallback)"
-    );
+    let thread_flags = Arc::clone(&flags);
+    let join = thread::Builder::new()
+        .name("opv2-win-capture-wgc".to_string())
+        .spawn(move || {
+            while !thread_flags.stop.load(Ordering::Relaxed) {
+                thread_flags.wgc_closed.store(false, Ordering::Relaxed);
+                let interval =
+                    Duration::from_micros(1_000_000 / u64::from(thread_flags.fps.max(1)));
+                let settings = Settings::new(
+                    monitor,
+                    CursorCaptureSettings::WithoutCursor,
+                    DrawBorderSettings::WithoutBorder,
+                    SecondaryWindowSettings::Default,
+                    MinimumUpdateIntervalSettings::Custom(interval),
+                    DirtyRegionSettings::Default,
+                    ColorFormat::Bgra8,
+                    Arc::clone(&thread_flags),
+                );
+                match WgcCapture::start_free_threaded(settings) {
+                    Ok(control) => {
+                        tracing::info!(
+                            fps = thread_flags.fps,
+                            "using Windows Graphics Capture (SDR BGRA8 fallback)"
+                        );
+                        while !thread_flags.stop.load(Ordering::Relaxed)
+                            && !thread_flags.wgc_closed.load(Ordering::Relaxed)
+                        {
+                            thread::sleep(Duration::from_millis(100));
+                        }
+                        let _ = control.stop();
+                        if thread_flags.stop.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        tracing::warn!("WGC capture closed; retrying");
+                        thread_flags.force_keyframe.store(true, Ordering::Relaxed);
+                        thread::sleep(Duration::from_secs(1));
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "start WGC capture failed; retrying");
+                        thread::sleep(Duration::from_secs(1));
+                    }
+                }
+            }
+        })
+        .map_err(|error| format!("spawn WGC capture thread: {error}"))?;
     Ok(WindowsCaptureControl {
         flags,
-        join: None,
-        wgc: Some(control),
+        join: Some(join),
+        wgc: None,
     })
 }
 
@@ -182,7 +226,6 @@ struct WgcState {
     texture: ID3D11Texture2D,
     frame_count: u64,
     gop: u64,
-    epoch_us: Option<u64>,
 }
 
 unsafe impl Send for WgcCapture {}
@@ -220,9 +263,6 @@ impl GraphicsCaptureApiHandler for WgcCapture {
         let Some(state) = self.state.as_mut() else {
             return Ok(());
         };
-        if state.epoch_us.is_none() {
-            state.epoch_us = Some(capture_host_us);
-        }
         unsafe {
             frame
                 .device_context()
@@ -230,7 +270,7 @@ impl GraphicsCaptureApiHandler for WgcCapture {
         }
         let forced = self.flags.force_keyframe.swap(false, Ordering::Relaxed);
         let keyframe = forced || state.frame_count.is_multiple_of(state.gop);
-        let pts_us = capture_host_us.saturating_sub(state.epoch_us.unwrap_or(capture_host_us));
+        let pts_us = capture_host_us.saturating_sub(session_epoch(&self.flags, capture_host_us));
         let pic_type = if keyframe {
             NVencPicType::IDR
         } else {
@@ -262,7 +302,7 @@ impl GraphicsCaptureApiHandler for WgcCapture {
     }
 
     fn on_closed(&mut self) -> Result<(), Self::Error> {
-        self.flags.stop.store(true, Ordering::Relaxed);
+        self.flags.wgc_closed.store(true, Ordering::Relaxed);
         Ok(())
     }
 }
@@ -326,7 +366,6 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
             texture,
             frame_count: 0,
             gop: u64::from(fps.saturating_mul(2)),
-            epoch_us: None,
         })
     }
 }
@@ -358,7 +397,6 @@ struct EncoderState {
     frame_count: u64,
     gop: u64,
     last_encoded_capture_us: Option<u64>,
-    epoch_us: Option<u64>,
     last_log: Instant,
     captured_since_log: u64,
     encoded_since_log: u64,
@@ -442,9 +480,6 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
             previous_acquisition_us.map_or(0, |previous| capture_host_us.saturating_sub(previous));
         previous_acquisition_us = Some(capture_host_us);
         state.captured_since_log = state.captured_since_log.saturating_add(1);
-        if state.epoch_us.is_none() {
-            state.epoch_us = Some(capture_host_us);
-        }
         if state
             .last_encoded_capture_us
             .is_some_and(|last| capture_host_us.saturating_sub(last) < frame_interval_us)
@@ -527,7 +562,7 @@ fn encode_and_send(
 ) -> Result<(), Box<dyn Error>> {
     let forced = flags.force_keyframe.swap(false, Ordering::Relaxed);
     let keyframe = forced || state.frame_count.is_multiple_of(state.gop);
-    let pts_us = capture_host_us.saturating_sub(state.epoch_us.unwrap_or(capture_host_us));
+    let pts_us = capture_host_us.saturating_sub(session_epoch(flags, capture_host_us));
     let pic_type = if keyframe {
         NVencPicType::IDR
     } else {
@@ -628,7 +663,6 @@ fn initialize_encoder(
         frame_count: 0,
         gop: u64::from(fps.saturating_mul(2)),
         last_encoded_capture_us: None,
-        epoch_us: None,
         last_log: Instant::now(),
         captured_since_log: 0,
         encoded_since_log: 0,

@@ -268,6 +268,8 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
     let flags = Arc::new(CaptureFlags {
         stop: Arc::new(AtomicBool::new(false)),
         force_keyframe: Arc::new(AtomicBool::new(false)),
+        wgc_closed: Arc::new(AtomicBool::new(false)),
+        epoch_us: Arc::new(AtomicU64::new(0)),
         sink,
         fps,
         bitrate_bps: target_bitrate_bps,

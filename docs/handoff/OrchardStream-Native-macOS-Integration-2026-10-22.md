@@ -167,8 +167,14 @@ The Windows viewer now has a native presentation path:
   then unlock). Capture stayed connected: capture_fps fell to ~2 fps while the
   lock screen was static, encode_fps stayed ~120, and the native viewer
   continued at ~120 decoded/presented with no reconnect. The DXGI AccessLost
-  retry path is present as a fallback but was not triggered by this run; the
-  WGC path used at <=60 fps does not yet have that retry.
+  retry path is present as a fallback but was not triggered by this run.
+- The <=60 fps WGC path now runs under a supervisor: `on_closed` or a capture
+  start failure retries a fresh WGC session, and all capture attempts share one
+  PTS epoch so timestamps do not jump backwards. A 30 fps WGC session held
+  through Win+L/unlock, a 1280x720 -> 2560x1440 mode switch, and monitor
+  power-off without closing; disconnect/reconnect stopped and restarted WGC
+  cleanly. The `on_closed` restart branch itself was not triggered because WGC
+  retained the monitor through every reversible test.
 - Native video is now the default on Windows.
 - Native relative mouse is implemented: the overlay captures the cursor, hides
   and recenters it, and sends action-4 packets with signed pixel deltas,
