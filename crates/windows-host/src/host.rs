@@ -138,6 +138,14 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
     let peer = stream
         .peer_addr()
         .map_err(|error| format!("peer address: {error}"))?;
+    let local_client = peer.ip().is_loopback()
+        || orchardpane_bonjour_discovery::get_local_ip_set().contains(&peer.ip());
+    if local_client {
+        tracing::warn!(
+            %peer,
+            "local loopback client: relative mouse injection is disabled to prevent cursor feedback"
+        );
+    }
     let (mut read_half, mut write_half) = stream.into_split();
     let (packet_tx, mut packet_rx) = mpsc::channel::<Vec<u8>>(64);
     let writer = tokio::spawn(async move {
@@ -284,14 +292,19 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
                     if event.action == 4 {
                         // Pointer-locked gaming path: x/y carry signed pixel
                         // deltas; buttons and wheel are applied atomically.
-                        injector.inject_relative_pointer(
-                            event.buttons,
-                            event.x.cast_signed(),
-                            event.y.cast_signed(),
-                            event.scroll_x,
-                            event.scroll_y,
-                            &permission,
-                        );
+                        // A local viewer would read the injected movement back
+                        // as new pointer-lock input and drive the cursor into a
+                        // feedback loop, so require a remote client.
+                        if !local_client {
+                            injector.inject_relative_pointer(
+                                event.buttons,
+                                event.x.cast_signed(),
+                                event.y.cast_signed(),
+                                event.scroll_x,
+                                event.scroll_y,
+                                &permission,
+                            );
+                        }
                     } else {
                         let mut mask = event.buttons;
                         if event.action == 3 {

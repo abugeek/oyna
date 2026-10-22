@@ -141,6 +141,11 @@ function clampI16(value: number): number {
   return Math.max(-32_768, Math.min(32_767, Math.round(value)));
 }
 
+function isLoopbackHost(value: string): boolean {
+  const host = value.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0";
+}
+
 function avcCodec(width: number, height: number, fps: number): string {
   // H.264 levels are limited by macroblocks per second, not just frame size.
   // Counting the rate matters at 90-144 fps: 1440p60 needs High 5.1, while
@@ -212,6 +217,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const [matchRefresh, setMatchRefresh] = useState(SAVED.matchRefresh ?? true);
   const [relativeMouse, setRelativeMouse] = useState(SAVED.relativeMouse ?? false);
   const [relativeLocked, setRelativeLocked] = useState(false);
+  const hostRef = useRef(host);
   const [resolutionIndex, setResolutionIndex] = useState(savedResolutionIndex);
   const [fps, setFps] = useState(savedFps);
   const [codecMode, setCodecMode] = useState<CodecMode>(SAVED.codecMode ?? "auto");
@@ -250,8 +256,13 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const arrivalIntervalsRef = useRef<number[]>([]);
   const clientLagRef = useRef<number[]>([]);
 
+  useEffect(() => {
+    hostRef.current = host;
+  }, [host]);
+
   const supported = typeof VideoDecoder !== "undefined";
   const resolution = RESOLUTIONS[resolutionIndex] ?? RESOLUTIONS[1];
+  const relativeMouseAvailable = !isLoopbackHost(host);
 
   const clearPendingFrames = useCallback(() => {
     for (const pending of pendingFramesRef.current) {
@@ -308,6 +319,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         fps: 120,
         bitrateKbps: 80_000,
       });
+      hostRef.current = "127.0.0.1";
       setHost("127.0.0.1");
       setPort("5901");
       setTransportMode("udp");
@@ -325,7 +337,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       setHosts(found);
       // One Mac on the LAN? Use it immediately. Several? Let the user choose.
       const [only] = found;
-      if (found.length === 1 && only) {
+      if (found.length === 1 && only && !hostRef.current.trim()) {
         setHost(only.ip);
         setPort(String(only.port));
       }
@@ -828,7 +840,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     };
 
     const pointerLocked = () => document.pointerLockElement === canvas;
-    const relativeActive = () => relativeMouse && pointerLocked();
+    const relativeActive = () => relativeMouse && relativeMouseAvailable && pointerLocked();
     const signedToU16 = (value: number) => {
       const clamped = clampI16(value);
       return clamped < 0 ? clamped + 65_536 : clamped;
@@ -862,7 +874,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     const onDown = (event: PointerEvent) => {
       event.preventDefault();
       canvas.focus();
-      if (relativeMouse && !pointerLocked()) {
+      if (relativeMouse && relativeMouseAvailable && !pointerLocked()) {
         void Promise.resolve(
           canvas.requestPointerLock({ unadjustedMovement: true }),
         ).catch(() => {
@@ -1032,7 +1044,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       setRelativeLocked(false);
       buttonsRef.current = 0;
     };
-  }, [status, relativeMouse]);
+  }, [status, relativeMouse, relativeMouseAvailable]);
 
   const live = status === "live";
   const selectedHostValue = hosts.some(
@@ -1150,12 +1162,13 @@ export function StreamView({ onClose }: { onClose: () => void }) {
                 fontSize: 12,
                 whiteSpace: "nowrap",
               }}
-              title="Locks the viewer pointer and sends relative deltas for FPS games (Windows NVENC host)"
+              title={relativeMouseAvailable ? "Locks the viewer pointer and sends relative deltas for FPS games (Windows NVENC host)" : "Relative mouse is disabled for a local loopback connection; injected movement would feed back into the viewer. Connect from another device to test game input."}
             >
               <input
                 type="checkbox"
-                checked={relativeMouse}
+                checked={relativeMouse && relativeMouseAvailable}
                 onChange={(event) => setRelativeMouse(event.target.checked)}
+                disabled={!relativeMouseAvailable}
               />
               Relative mouse (games)
             </label>
@@ -1310,7 +1323,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               display: live ? "block" : "none",
             }}
           />
-          {live && relativeMouse && (
+          {live && relativeMouse && relativeMouseAvailable && (
             <div
               style={{
                 position: "absolute",
@@ -1328,6 +1341,25 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               {relativeLocked
                 ? "Relative mouse active ? Esc releases the pointer"
                 : "Click the video to capture the mouse"}
+            </div>
+          )}
+          {live && relativeMouse && !relativeMouseAvailable && (
+            <div
+              style={{
+                position: "absolute",
+                top: 14,
+                left: 14,
+                maxWidth: 520,
+                padding: "6px 10px",
+                borderRadius: 6,
+                background: "rgba(38, 24, 8, 0.9)",
+                border: "1px solid #5a4220",
+                color: "#e8c98b",
+                fontSize: 12,
+                pointerEvents: "none",
+              }}
+            >
+              Relative mouse is off for local loopback. Connect from another device to test game input.
             </div>
           )}
           {!live && (

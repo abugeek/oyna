@@ -61,5 +61,8 @@ In the OrchardPane viewer, set the host to the Windows machine's IP (or
 - NVENC rate-control reconfiguration is not wired into receiver-report ABR; the
   encoder bitrate is fixed for the session. OPV2 pacing and FEC remain live.
 - The host is trusted-LAN only and has no authentication.
+- Relative mouse is intentionally disabled for loopback clients; injected
+  movement would be read back by a local viewer as new input. Use a second
+  device to test game input.
 - HDR capture is not implemented; DXGI is asked for BGRA8 (SDR).
 - No audio.
