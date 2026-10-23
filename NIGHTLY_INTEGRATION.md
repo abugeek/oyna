@@ -4,6 +4,10 @@ This document records the overnight cross-platform integration work on branch
 `integration/ios-nightly`. It is the branch that contains the Windows/Android
 work plus the completed iOS/macOS feature branch.
 
+**Final state:** `master` is at `9d2ffed`, tagged
+`verified-cross-platform-nightly-2026-10-23`. The iOS simulator suite passed
+9/9 on the integrated tree, and the Windows/Android checks below passed.
+
 ## What was integrated
 
 - Merged `origin/codex/ios-client-upgrades` into the Windows/Android line.
