@@ -549,6 +549,9 @@ class StreamClient(
         } else {
             height
         }.takeIf { it > 0 } ?: height
+        val pointInput = payload.size > 21 && payload[21].toInt() == 1
+        val inputWidth = if (pointInput) pointWidth else width
+        val inputHeight = if (pointInput) pointHeight else height
         val codec = if (payload[1].toInt() == 2) "HEVC" else "H.264"
         val udpTransport = payload.size > 20 && payload[20].toInt() != 0
         lastUdpTransport = udpTransport
@@ -565,8 +568,8 @@ class StreamClient(
             fps,
             codec,
             transport,
-            pointWidth,
-            pointHeight,
+            inputWidth,
+            inputHeight,
         )
         _status.value = "$codec ${width}x$height@$fps $transport"
         return true

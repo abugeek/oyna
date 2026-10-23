@@ -112,6 +112,17 @@ showed `TLS 1.3 + AES-GCM UDP`, RTT 7 ms, 60 decoded frames, and audio 1834
 played / 1 dropped. The iOS connection form now exposes UDP for paired
 sessions, and tapping or dragging the remote view dismisses the keyboard.
 
+**Round 3 macOS/Android input result:** the Android phone was connected to the
+Mac mini through USB with `adb reverse` (TCP media) for controller testing.
+The Mac host lacked relative-pointer handling; it now consumes the signed
+relative mouse action, applies button transitions, and forwards wheel deltas,
+so the Switch Pro's left stick moves the pointer and the right stick scrolls.
+Absolute pointer events now carry an explicit `input_space` byte in the ACK:
+Windows uses desktop points, macOS uses video pixels. The Mac capture queue was
+reduced from 8 to 3, and the Android playout startup delay from 80 ms to 35 ms;
+the observed Android target lag fell to roughly 32–49 ms. The phone's Wi-Fi
+UDP path to the Mac still fell back to TCP, so the USB test used TCP media.
+
 ### Round 2 evidence
 
 - **Windows viewer ↔ Windows pinned-TLS host:** negotiated `transport=tls`,
@@ -273,6 +284,10 @@ sessions, and tapping or dragging the remote view dismisses the keyboard.
 5. **WGC backend.** DXGI remains the default. WGC is now one-shot per process:
    the first `ORCHARD_WGC_CAPTURE=1` session uses WGC, and later sessions fall
    back to DXGI to avoid the WinRT teardown fault.
+6. **Android to macOS Wi-Fi UDP.** The real phone's Wi-Fi UDP path to the Mac
+   still falls back to TCP after three seconds. USB `adb reverse` TCP works and
+   is the current controller test path; a client-side UDP punch or a
+   source-port-preserving sender is needed to make that Wi-Fi path reliable.
 
 ## Reproduce the main checks
 

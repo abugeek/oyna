@@ -69,6 +69,49 @@ final class InputInjector {
 
         case .scroll:
             postScroll(dx: event.scrollX, dy: event.scrollY, point: point)
+
+        case .relative:
+            postRelative(event: event)
+        }
+    }
+
+    /// Relative input arrives from pointer-locked gamepad/trackpad clients. The
+    /// deltas are in framebuffer pixels, so scale them into display points and
+    /// apply button transitions atomically with the move.
+    private func postRelative(event: MouseEvent) {
+        let dx = CGFloat(Int16(bitPattern: event.x)) * (pointSize.width / max(1, frameSize.width))
+        let dy = CGFloat(Int16(bitPattern: event.y)) * (pointSize.height / max(1, frameSize.height))
+        let current = CGEvent(source: nil)?.location ?? lastPoint
+        let target = CGPoint(
+            x: min(max(0, current.x + dx), max(0, pointSize.width - 1)),
+            y: min(max(0, current.y + dy), max(0, pointSize.height - 1))
+        )
+        lastPoint = target
+
+        let added = event.buttons & ~pressedButtons
+        let removed = pressedButtons & ~event.buttons
+        pressedButtons = event.buttons
+
+        let type: CGEventType
+        if pressedButtons & MouseButton.left.rawValue != 0 {
+            type = .leftMouseDragged
+        } else if pressedButtons & MouseButton.right.rawValue != 0 {
+            type = .rightMouseDragged
+        } else if pressedButtons & MouseButton.middle.rawValue != 0 {
+            type = .otherMouseDragged
+        } else {
+            type = .mouseMoved
+        }
+        postMouseEvent(type: type, point: target, button: .left)
+
+        if let bit = Self.firstButton(added) {
+            postMouseEvent(type: Self.downType(bit), point: target, button: Self.cgButton(bit))
+        }
+        if let bit = Self.firstButton(removed) {
+            postMouseEvent(type: Self.upType(bit), point: target, button: Self.cgButton(bit))
+        }
+        if event.scrollX != 0 || event.scrollY != 0 {
+            postScroll(dx: event.scrollX, dy: event.scrollY, point: target)
         }
     }
 

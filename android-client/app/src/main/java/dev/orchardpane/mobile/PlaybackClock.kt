@@ -9,7 +9,7 @@ package dev.orchardpane.mobile
  * an impossible future timestamp re-anchors after a host encoder restart.
  */
 class PlaybackClock(
-    private val startupDelayNs: Long = 80_000_000L,
+    private val startupDelayNs: Long = 35_000_000L,
 ) {
     private val lock = Any()
     private var anchored = false

@@ -46,6 +46,7 @@ enum MouseAction: UInt8 {
     case down = 1
     case up = 2
     case scroll = 3
+    case relative = 4
 }
 
 enum MouseButton: UInt8 {
@@ -290,6 +291,7 @@ func encodeHelloAck(status: AckStatus,
     writer.f32(pointWidth)
     writer.f32(pointHeight)
     writer.u8(transport) // 0 = OPV1 TCP video, 1 = OPV2 UDP video
+    writer.u8(0)         // pointer coordinates are in video pixels
     return writer.data
 }
 

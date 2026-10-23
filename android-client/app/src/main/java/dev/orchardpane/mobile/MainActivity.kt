@@ -819,6 +819,7 @@ class MainActivity : ComponentActivity() {
             gamepadY = event.getAxisValue(MotionEvent.AXIS_Y)
             val scrollAxes = listOf(
                 MotionEvent.AXIS_RY,
+                MotionEvent.AXIS_RX,
                 MotionEvent.AXIS_RZ,
                 MotionEvent.AXIS_Z,
             ).map { event.getAxisValue(it) }

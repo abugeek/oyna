@@ -58,7 +58,7 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         let frameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
         configuration.minimumFrameInterval = CMTimeMultiplyByFloat64(frameInterval, multiplier: 0.9)
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        configuration.queueDepth = 8
+        configuration.queueDepth = 3
         configuration.showsCursor = showCursor
         configuration.capturesAudio = true
         configuration.sampleRate = 48_000

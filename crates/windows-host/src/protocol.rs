@@ -117,6 +117,8 @@ pub fn hello_ack(
     payload.extend_from_slice(&point_width.to_be_bytes());
     payload.extend_from_slice(&point_height.to_be_bytes());
     payload.push(transport);
+    // Windows accepts absolute pointer events in desktop point space.
+    payload.push(1);
     packet(TYPE_ACK, 0, &payload)
 }
 
