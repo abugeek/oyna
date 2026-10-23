@@ -10,6 +10,8 @@
 //! missing tail packet.
 
 pub mod abr;
+#[cfg(feature = "android-jni")]
+mod android_jni;
 pub mod control;
 pub mod fec;
 pub mod ffi;

@@ -1,11 +1,17 @@
 package dev.orchardpane.mobile
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.util.Log
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
@@ -20,6 +26,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
@@ -29,6 +36,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -42,7 +50,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var statusView: TextView
     private lateinit var relativeButton: Button
     private lateinit var keyboardButton: Button
+    private lateinit var audioButton: Button
+    private lateinit var clipboardButton: Button
+    private lateinit var displayButton: Button
     private lateinit var keyboardInput: RemoteEditText
+    private var audioPlayer: AudioPlayer? = null
+    private var clipboardFetchPending = false
 
     @Volatile
     private var surface: Surface? = null
@@ -57,6 +70,9 @@ class MainActivity : ComponentActivity() {
     private var streamHeight = 1440
 
     private var host = DEFAULT_HOST
+    private var port = DEFAULT_PORT
+    private var udp = true
+    private var forceH264 = false
     private var client: StreamClient? = null
     private var decoder: VideoDecoder? = null
     private var sessionJob: Job? = null
@@ -73,6 +89,10 @@ class MainActivity : ComponentActivity() {
     private var relativeLastY = 0f
     private var relativeRemainderX = 0f
     private var relativeRemainderY = 0f
+    private var lastPointerX = 0
+    private var lastPointerY = 0
+    private var mouseLastX = 0f
+    private var mouseLastY = 0f
 
     private val Int.dp: Int
         get() = (this * resources.displayMetrics.density).roundToInt()
@@ -82,6 +102,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         host = intent.getStringExtra("host")?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_HOST
+        port = intent.getIntExtra("port", DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
+        val emulator = Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
+            Build.MODEL.contains("sdk_gphone", ignoreCase = true) ||
+            Build.MODEL.contains("emulator", ignoreCase = true)
+        udp = intent.getBooleanExtra("udp", !emulator)
+        forceH264 = intent.getBooleanExtra("h264", false)
 
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -103,7 +129,7 @@ class MainActivity : ComponentActivity() {
             textSize = 12f
             setPadding(18.dp, 12.dp, 18.dp, 12.dp)
             setBackgroundColor(0x99000000.toInt())
-            text = getString(R.string.status_connecting, host, PORT)
+            text = getString(R.string.status_connecting, host, port)
         }
         root.addView(
             statusView,
@@ -133,18 +159,67 @@ class MainActivity : ComponentActivity() {
         ) { toggleKeyboard() }.apply {
             textSize = 18f
         }
-        val toolbar = LinearLayout(this).apply {
+        audioButton = actionButton(
+            getString(R.string.audio_on),
+            getString(R.string.audio_on_description),
+        ) { toggleAudio() }.apply {
+            visibility = View.GONE
+        }
+        clipboardButton = actionButton(
+            getString(R.string.clipboard_symbol),
+            getString(R.string.clipboard_description),
+        ) { showClipboard() }.apply {
+            visibility = View.GONE
+        }
+        displayButton = actionButton(
+            getString(R.string.display_symbol),
+            getString(R.string.display_description),
+        ) { showDisplays() }.apply {
+            visibility = View.GONE
+        }
+        val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
         }
-        toolbar.addView(
+        topRow.addView(
             relativeButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginEnd = 8.dp },
         )
-        toolbar.addView(keyboardButton)
+        topRow.addView(keyboardButton)
+        val featureRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        featureRow.addView(
+            audioButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = 8.dp },
+        )
+        featureRow.addView(
+            clipboardButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = 8.dp },
+        )
+        featureRow.addView(displayButton)
+        val toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+        }
+        toolbar.addView(topRow)
+        toolbar.addView(
+            featureRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = 6.dp },
+        )
         root.addView(
             toolbar,
             FrameLayout.LayoutParams(
@@ -201,10 +276,16 @@ class MainActivity : ComponentActivity() {
             return
         }
         sessionStarted = true
-        val stream = StreamClient(host, PORT)
+        val stream = StreamClient(host, port, udp, forceH264)
         val videoDecoder = VideoDecoder()
+        val player = AudioPlayer().also { it.start() }
         client = stream
         decoder = videoDecoder
+        audioPlayer = player
+        clipboardFetchPending = false
+        audioButton.visibility = View.GONE
+        clipboardButton.visibility = View.GONE
+        displayButton.visibility = View.GONE
         sessionJob = lifecycleScope.launch {
             launch {
                 stream.status.collect { status ->
@@ -237,6 +318,34 @@ class MainActivity : ComponentActivity() {
                     stream.requestKeyframe()
                 }
             }
+            launch {
+                stream.features.collect { features ->
+                    audioButton.visibility = if (features.audio) View.VISIBLE else View.GONE
+                    clipboardButton.visibility = if (features.clipboard) View.VISIBLE else View.GONE
+                    displayButton.visibility = if (features.displays.size > 1) View.VISIBLE else View.GONE
+                    player.setEnabled(features.audio && stream.audioEnabled.value)
+                    updateAudioButton()
+                }
+            }
+            launch {
+                for (packet in stream.audioPackets) {
+                    player.submit(packet)
+                }
+            }
+            launch {
+                stream.clipboardText.collect { text ->
+                    if (text != null) {
+                        onHostClipboard(text)
+                    }
+                }
+            }
+            launch {
+                stream.notice.collect { notice ->
+                    if (notice.isNotBlank()) {
+                        Toast.makeText(this@MainActivity, notice, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
         }
         stream.start()
     }
@@ -250,10 +359,15 @@ class MainActivity : ComponentActivity() {
         client = null
         decoder?.stop()
         decoder = null
+        audioPlayer?.stop()
+        audioPlayer = null
     }
 
     private fun handleTouch(view: View, event: MotionEvent): Boolean {
         val active = client ?: return true
+        if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
+            return handleMouse(active, event)
+        }
         if (streamWidth <= 0 || streamHeight <= 0) {
             return true
         }
@@ -378,11 +492,125 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
+    private fun handleMouse(active: StreamClient, event: MotionEvent): Boolean {
+        val point = mapTouch(surfaceView, event.getX(0), event.getY(0))
+        val buttons = hostButtonMask(event.buttonState)
+        val action = event.actionMasked
+        when (action) {
+            MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> {
+                if (relativeMode) {
+                    val dx = event.getX(0) - mouseLastX
+                    val dy = event.getY(0) - mouseLastY
+                    mouseLastX = event.getX(0)
+                    mouseLastY = event.getY(0)
+                    if (dx != 0f || dy != 0f || buttons != 0) {
+                        active.sendRelative(
+                            (dx * RELATIVE_SENSITIVITY).roundToInt(),
+                            (dy * RELATIVE_SENSITIVITY).roundToInt(),
+                            buttons,
+                        )
+                    }
+                } else {
+                    active.sendPointer(point.first, point.second, buttons, 0)
+                }
+            }
+            MotionEvent.ACTION_BUTTON_PRESS -> {
+                active.sendPointer(point.first, point.second, buttons, 1)
+            }
+            MotionEvent.ACTION_BUTTON_RELEASE -> {
+                active.sendPointer(point.first, point.second, buttons, 2)
+            }
+            MotionEvent.ACTION_SCROLL -> {
+                val vertical = (event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 120f).roundToInt()
+                val horizontal = (event.getAxisValue(MotionEvent.AXIS_HSCROLL) * 120f).roundToInt()
+                if (vertical != 0 || horizontal != 0) {
+                    active.sendPointer(
+                        point.first,
+                        point.second,
+                        0,
+                        3,
+                        scrollX = horizontal,
+                        scrollY = vertical,
+                    )
+                }
+            }
+            MotionEvent.ACTION_DOWN -> {
+                mouseLastX = event.getX(0)
+                mouseLastY = event.getY(0)
+                if (buttons != 0) {
+                    active.sendPointer(point.first, point.second, buttons, 1)
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (buttons != 0) {
+                    active.sendPointer(point.first, point.second, 0, 2)
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun hostButtonMask(state: Int): Int {
+        var mask = 0
+        if (state and MotionEvent.BUTTON_PRIMARY != 0) mask = mask or 1
+        if (state and MotionEvent.BUTTON_TERTIARY != 0) mask = mask or 2
+        if (state and MotionEvent.BUTTON_SECONDARY != 0) mask = mask or 4
+        return mask
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        val active = client
+        if (active != null && event.source and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE) {
+            if (handleMouse(active, event)) {
+                return true
+            }
+        }
+        if (active != null &&
+            event.source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK &&
+            event.actionMasked == MotionEvent.ACTION_MOVE
+        ) {
+            val x = event.getAxisValue(MotionEvent.AXIS_X)
+            val y = event.getAxisValue(MotionEvent.AXIS_Y)
+            if (abs(x) > 0.18f || abs(y) > 0.18f) {
+                active.sendRelative(
+                    (x * GAMEPAD_SENSITIVITY).roundToInt(),
+                    (y * GAMEPAD_SENSITIVITY).roundToInt(),
+                    0,
+                )
+            }
+            val scroll = event.getAxisValue(MotionEvent.AXIS_RY)
+            if (abs(scroll) > 0.25f) {
+                active.sendRelative(0, 0, 0, scrollY = (scroll * 120f).roundToInt())
+            }
+            return true
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
+    private fun handleGamepadButton(event: KeyEvent, down: Boolean): Boolean {
+        val button = when (event.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_A -> 1
+            KeyEvent.KEYCODE_BUTTON_B -> 4
+            KeyEvent.KEYCODE_BUTTON_X -> 2
+            else -> 0
+        }
+        if (button == 0) {
+            return false
+        }
+        val active = client ?: return true
+        val x = lastPointerX.takeIf { it > 0 } ?: streamWidth / 2
+        val y = lastPointerY.takeIf { it > 0 } ?: streamHeight / 2
+        active.sendPointer(x, y, if (down) button else 0, if (down) 1 else 2)
+        return true
+    }
     private fun mapTouch(view: View, x: Float, y: Float): Pair<Int, Int> {
         val clampedX = x.coerceIn(0f, max(0f, view.width - 1f))
         val clampedY = y.coerceIn(0f, max(0f, view.height - 1f))
         val fbX = (clampedX / max(1, view.width) * streamWidth).roundToInt()
         val fbY = (clampedY / max(1, view.height) * streamHeight).roundToInt()
+        lastPointerX = fbX
+        lastPointerY = fbY
         return fbX to fbY
     }
 
@@ -422,6 +650,85 @@ class MainActivity : ComponentActivity() {
         }, 100)
     }
 
+    private fun toggleAudio() {
+        val stream = client ?: return
+        if (!stream.features.value.audio) {
+            return
+        }
+        val enabled = !stream.audioEnabled.value
+        stream.setAudio(enabled)
+        audioPlayer?.setEnabled(enabled)
+        updateAudioButton()
+    }
+
+    private fun updateAudioButton() {
+        val enabled = client?.audioEnabled?.value == true
+        audioButton.text = getString(if (enabled) R.string.audio_on else R.string.audio_off)
+        audioButton.contentDescription = getString(
+            if (enabled) R.string.audio_on_description else R.string.audio_off_description,
+        )
+        audioButton.setBackgroundColor(
+            if (enabled) 0xCC1B5E20.toInt() else 0x99000000.toInt(),
+        )
+    }
+
+    private fun showClipboard() {
+        val stream = client ?: return
+        if (!stream.features.value.clipboard) {
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.clipboard_title)
+            .setMessage(R.string.clipboard_help)
+            .setPositiveButton(R.string.clipboard_send) { _, _ ->
+                val manager = getSystemService(ClipboardManager::class.java)
+                val text = manager?.primaryClip?.takeIf { it.itemCount > 0 }
+                    ?.getItemAt(0)?.coerceToText(this)?.toString()
+                if (text.isNullOrEmpty()) {
+                    Toast.makeText(this, R.string.clipboard_empty, Toast.LENGTH_SHORT).show()
+                } else {
+                    stream.sendClipboard(text)
+                    Toast.makeText(this, R.string.clipboard_sent, Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNeutralButton(R.string.clipboard_fetch) { _, _ ->
+                clipboardFetchPending = true
+                stream.requestClipboard()
+                Toast.makeText(this, R.string.clipboard_requested, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun onHostClipboard(text: String) {
+        val manager = getSystemService(ClipboardManager::class.java)
+        manager?.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
+        clipboardFetchPending = false
+        Log.i("OrchardMobile", "clipboard copied to device chars=${text.length}")
+        Toast.makeText(this, R.string.clipboard_received, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showDisplays() {
+        val stream = client ?: return
+        val displays = stream.features.value.displays
+        if (displays.size <= 1) {
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.display_title)
+            .setItems(displays.map { it.name }.toTypedArray()) { _, which ->
+                val display = displays[which]
+                stream.selectDisplay(display.id)
+                Toast.makeText(
+                    this,
+                    getString(R.string.display_switching, display.name),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
     private fun hideKeyboard() {
         WindowCompat.getInsetsController(window, keyboardInput)
             .hide(WindowInsetsCompat.Type.ime())
@@ -430,6 +737,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (handleGamepadButton(event, true)) {
+            return true
+        }
         val active = client
         if (active != null) {
             val keysym = keysymFor(event)
@@ -442,6 +752,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (handleGamepadButton(event, false)) {
+            return true
+        }
         val active = client
         if (active != null) {
             val keysym = keysymFor(event)
@@ -621,8 +934,9 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val DEFAULT_HOST = "192.168.1.5"
-        private const val PORT = 5901
+        private const val DEFAULT_PORT = 5901
         private const val RELATIVE_SENSITIVITY = 1.75f
+        private const val GAMEPAD_SENSITIVITY = 14f
     }
 }
 

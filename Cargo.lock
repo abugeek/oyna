@@ -2963,6 +2963,7 @@ dependencies = [
 name = "orchardpane-transport"
 version = "1.0.0"
 dependencies = [
+ "jni",
  "reed-solomon-erasure",
  "thiserror 1.0.69",
 ]

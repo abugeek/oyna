@@ -1,0 +1,156 @@
+//! JNI bridge for the shared Rust OPV2 FEC/reordering receiver.
+//!
+//! The Android client owns one handle per connection and calls every method
+//! from a single UDP coroutine, matching the iOS adapter's confinement rules.
+#![allow(unsafe_code, clippy::missing_safety_doc)]
+
+use std::ffi::c_void;
+use std::slice;
+
+use jni::objects::{JByteArray, JObject};
+use jni::sys::{jboolean, jbyteArray, jint, jlong};
+use jni::JNIEnv;
+
+use crate::receiver_ffi::{
+    opv2_receiver_control, opv2_receiver_free, opv2_receiver_ingest, opv2_receiver_new,
+    opv2_receiver_poll, opv2_receiver_pop, opv2_receiver_report, Opv2ReceivedFrame,
+};
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNew(
+    _env: JNIEnv,
+    _this: JObject,
+    session_id: jint,
+) -> jlong {
+    opv2_receiver_new(session_id as u32) as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeIngest(
+    mut env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+    data: JByteArray,
+) -> jint {
+    let Ok(bytes) = env.convert_byte_array(data) else {
+        return -1;
+    };
+    if handle == 0 || bytes.is_empty() {
+        return -1;
+    }
+    // SAFETY: The Kotlin owner guarantees one live handle and the byte array
+    // remains alive for the duration of this call.
+    unsafe { opv2_receiver_ingest(handle as *mut c_void, bytes.as_ptr(), bytes.len()) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePop(
+    mut env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+) -> jbyteArray {
+    if handle == 0 {
+        return std::ptr::null_mut();
+    }
+    let mut frame = Opv2ReceivedFrame::default();
+    // SAFETY: The Kotlin owner guarantees one live handle and the output
+    // struct points to native storage that is copied before the next pop.
+    let status = unsafe { opv2_receiver_pop(handle as *mut c_void, &raw mut frame) };
+    if status != 1 || frame.data.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: The receiver returned a readable slice of `frame.len` bytes.
+    let data = unsafe { slice::from_raw_parts(frame.data, frame.len) };
+    let mut payload = Vec::with_capacity(12 + data.len());
+    payload.extend_from_slice(&u64::from(frame.pts_us).to_be_bytes());
+    payload.push(frame.keyframe);
+    payload.extend_from_slice(&[0, 0, 0]);
+    payload.extend_from_slice(data);
+    match env.byte_array_from_slice(&payload) {
+        Ok(array) => array.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePoll(
+    _env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+) -> jboolean {
+    if handle == 0 {
+        return 0;
+    }
+    // SAFETY: The Kotlin owner guarantees one live handle.
+    u8::from(unsafe { opv2_receiver_poll(handle as *mut c_void) } != 0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeControl(
+    mut env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+) -> jbyteArray {
+    if handle == 0 {
+        return std::ptr::null_mut();
+    }
+    let mut pointer: *const u8 = std::ptr::null();
+    let mut length = 0usize;
+    // SAFETY: The Kotlin owner guarantees one live handle and writable output
+    // pointer/length variables.
+    let status =
+        unsafe { opv2_receiver_control(handle as *mut c_void, &raw mut pointer, &raw mut length) };
+    if status != 1 || pointer.is_null() || length == 0 {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: The control buffer is valid until the next control call; copy it
+    // into the JVM before returning.
+    let data = unsafe { slice::from_raw_parts(pointer, length) };
+    match env.byte_array_from_slice(data) {
+        Ok(array) => array.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeReport(
+    mut env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+    rtt_ms: jint,
+    frame_interval_ms: jint,
+) -> jbyteArray {
+    if handle == 0 {
+        return std::ptr::null_mut();
+    }
+    let mut report = [0u8; 28];
+    // SAFETY: The Kotlin owner guarantees one live handle and the output array
+    // has the 28 bytes required by the C adapter.
+    let status = unsafe {
+        opv2_receiver_report(
+            handle as *mut c_void,
+            report.as_mut_ptr(),
+            rtt_ms.max(0) as u32,
+            frame_interval_ms.max(0) as u32,
+        )
+    };
+    if status != 0 {
+        return std::ptr::null_mut();
+    }
+    match env.byte_array_from_slice(&report) {
+        Ok(array) => array.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeFree(
+    _env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+) {
+    if handle != 0 {
+        // SAFETY: The Kotlin AutoCloseable transfers the handle exactly once.
+        unsafe { opv2_receiver_free(handle as *mut c_void) };
+    }
+}

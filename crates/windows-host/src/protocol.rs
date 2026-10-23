@@ -20,6 +20,10 @@ pub const TYPE_PONG: u8 = 8;
 pub const TYPE_NACK: u8 = 9;
 pub const TYPE_FEEDBACK: u8 = 10;
 pub const TYPE_TIMING: u8 = 11;
+pub const TYPE_CAPABILITIES: u8 = 12;
+pub const TYPE_AUDIO: u8 = 13;
+pub const TYPE_CLIPBOARD: u8 = 14;
+pub const TYPE_NOTICE: u8 = 15;
 
 pub const VIDEO_FLAG_KEYFRAME: u8 = 1;
 pub const HELLO_FLAG_UDP: u8 = 0x02;
@@ -27,6 +31,10 @@ pub const HELLO_FLAG_UDP: u8 = 0x02;
 pub const CONTROL_REQUEST_KEYFRAME: u8 = 1;
 pub const CONTROL_SET_BITRATE: u8 = 2;
 pub const CONTROL_SET_FPS: u8 = 3;
+pub const CONTROL_REQUEST_CAPABILITIES: u8 = 20;
+pub const CONTROL_AUDIO: u8 = 21;
+pub const CONTROL_CLIPBOARD_READ: u8 = 23;
+pub const CLIPBOARD_LIMIT: usize = 65_536;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Hello {
@@ -119,6 +127,49 @@ pub fn packet(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
     out.extend_from_slice(payload);
     out
+}
+
+pub fn capabilities_packet(width: u16, height: u16, audio: bool) -> Vec<u8> {
+    let features = serde_json::json!({
+        "version": 1,
+        "audio": audio,
+        "clipboard": true,
+        "displays": [{
+            "id": 0,
+            "name": "Windows desktop",
+            "width": width,
+            "height": height,
+        }],
+        "frameRateControl": false,
+    });
+    let payload = serde_json::to_vec(&features).unwrap_or_default();
+    packet(TYPE_CAPABILITIES, 0, &payload)
+}
+
+pub fn audio_packet(pts_us: u64, sample_rate: u32, channels: u8, pcm: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(16 + pcm.len());
+    payload.extend_from_slice(&pts_us.to_be_bytes());
+    payload.extend_from_slice(&sample_rate.to_be_bytes());
+    payload.push(channels);
+    payload.push(1);
+    payload.extend_from_slice(&0u16.to_be_bytes());
+    payload.extend_from_slice(pcm);
+    packet(TYPE_AUDIO, 0, &payload)
+}
+
+pub fn clipboard_packet(text: &str) -> Vec<u8> {
+    let mut payload = String::new();
+    for character in text.chars() {
+        if payload.len() + character.len_utf8() > CLIPBOARD_LIMIT {
+            break;
+        }
+        payload.push(character);
+    }
+    packet(TYPE_CLIPBOARD, 0, payload.as_bytes())
+}
+
+pub fn notice_packet(text: &str) -> Vec<u8> {
+    packet(TYPE_NOTICE, 0, text.as_bytes())
 }
 
 pub fn video_packet(pts_us: u64, keyframe: bool, data: &[u8]) -> Vec<u8> {

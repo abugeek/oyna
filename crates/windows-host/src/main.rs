@@ -7,7 +7,11 @@
 #![allow(clippy::cast_precision_loss)]
 
 #[cfg(target_os = "windows")]
+mod audio;
+#[cfg(target_os = "windows")]
 mod capture;
+#[cfg(target_os = "windows")]
+mod clipboard;
 #[cfg(target_os = "windows")]
 mod host;
 mod protocol;

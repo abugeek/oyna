@@ -9,4 +9,23 @@
     <string name="keyboard_symbol">⌨</string>
     <string name="relative_mode_description">Relative mouse mode</string>
     <string name="keyboard_description">Remote keyboard</string>
+    <string name="audio_on">AUD</string>
+    <string name="audio_off">MUTE</string>
+    <string name="clipboard_symbol">CLIP</string>
+    <string name="display_symbol">DISP</string>
+    <string name="audio_on_description">Mute host audio</string>
+    <string name="audio_off_description">Play host audio</string>
+    <string name="clipboard_description">Host clipboard</string>
+    <string name="display_description">Select host display</string>
+    <string name="clipboard_title">Clipboard</string>
+    <string name="clipboard_help">Send this device\'s clipboard to the host, or fetch the host clipboard. Fetched text is copied to this device automatically.</string>
+    <string name="clipboard_send">Send device</string>
+    <string name="clipboard_fetch">Fetch host</string>
+    <string name="clipboard_empty">Device clipboard is empty</string>
+    <string name="clipboard_sent">Clipboard sent to host</string>
+    <string name="clipboard_requested">Requested host clipboard</string>
+    <string name="clipboard_received">Host clipboard copied</string>
+    <string name="display_title">Select display</string>
+    <string name="display_switching">Switching to %1$s</string>
+    <string name="close">Close</string>
 </resources>

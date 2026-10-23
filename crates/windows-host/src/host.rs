@@ -5,9 +5,10 @@
 //! same TCP connection carries input, control, NACKs, receiver reports, ping,
 //! and timing samples.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_input_injector::{GuestPermission, InputInjector};
@@ -16,13 +17,15 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
+use crate::audio::AudioCapture;
 use crate::capture::{
     host_monotonic_us, CaptureFlags, FrameSink, WindowsCapture, WindowsCaptureControl,
 };
 use crate::protocol::{
-    self, ControlEvent, FeedbackEvent, Hello, KeyEvent, MouseEvent, NackEvent,
-    CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE, CONTROL_SET_FPS, TYPE_CONTROL, TYPE_FEEDBACK,
-    TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING,
+    self, ControlEvent, FeedbackEvent, Hello, KeyEvent, MouseEvent, NackEvent, CONTROL_AUDIO,
+    CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME,
+    CONTROL_SET_BITRATE, CONTROL_SET_FPS, TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_HELLO,
+    TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING,
 };
 
 #[derive(Debug, Clone)]
@@ -95,10 +98,13 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
     }
 }
 
+static PARAMETER_SETS: OnceLock<Mutex<HashMap<u8, Vec<u8>>>> = OnceLock::new();
+
 struct MediaSink {
     sender: Option<Arc<ThreadedSender>>,
     write_tx: mpsc::Sender<Vec<u8>>,
     last_timing_us: AtomicU64,
+    codec: u8,
 }
 
 impl FrameSink for MediaSink {
@@ -110,6 +116,8 @@ impl FrameSink for MediaSink {
         capture_host_us: u64,
         send_host_us: u64,
     ) {
+        let augmented = ensure_parameter_sets(data, keyframe, self.codec);
+        let data = augmented.as_deref().unwrap_or(data);
         let pts_u32 = u32::try_from(pts_us).unwrap_or(0);
         if let Some(sender) = &self.sender {
             if let Err(error) = sender.send_frame(data, pts_u32, keyframe) {
@@ -259,11 +267,32 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
         transport,
     )
     .await;
+    let audio_enabled = Arc::new(AtomicBool::new(false));
+    let audio_stop = Arc::new(AtomicBool::new(false));
+    let audio_capture = match AudioCapture::start(
+        packet_tx.clone(),
+        Arc::clone(&audio_enabled),
+        Arc::clone(&audio_stop),
+    ) {
+        Ok(capture) => Some(capture),
+        Err(error) => {
+            tracing::warn!(%error, "system audio capture unavailable");
+            None
+        }
+    };
+    let audio_available = audio_capture.is_some();
+    let capabilities = protocol::capabilities_packet(
+        u16::try_from(width).unwrap_or(0),
+        u16::try_from(height).unwrap_or(0),
+        audio_available,
+    );
+    let _ = packet_tx.send(capabilities).await;
 
     let sink = Arc::new(MediaSink {
         sender: sender.clone(),
         write_tx: packet_tx.clone(),
         last_timing_us: AtomicU64::new(0),
+        codec,
     });
     let flags = Arc::new(CaptureFlags {
         stop: Arc::new(AtomicBool::new(false)),
@@ -297,7 +326,7 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
     let permission = GuestPermission {
         allow_mouse: true,
         allow_keyboard: true,
-        allow_clipboard: false,
+        allow_clipboard: true,
     };
     // Opt-in input diagnostics for end-to-end tests. Mouse movement is
     // high-rate, so only every 60th move is logged; clicks, wheel, and keys
@@ -386,7 +415,47 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
             }
             TYPE_CONTROL => {
                 if let Some(event) = ControlEvent::parse(&payload) {
-                    handle_control(event, &flags, fps, bitrate_kbps);
+                    match event.command {
+                        CONTROL_REQUEST_CAPABILITIES => {
+                            let capabilities = protocol::capabilities_packet(
+                                u16::try_from(width).unwrap_or(0),
+                                u16::try_from(height).unwrap_or(0),
+                                audio_available,
+                            );
+                            let _ = packet_tx.send(capabilities).await;
+                        }
+                        CONTROL_AUDIO => {
+                            audio_enabled.store(event.value != 0, Ordering::Relaxed);
+                            tracing::info!(enabled = event.value != 0, "client audio state");
+                        }
+                        CONTROL_CLIPBOARD_READ => {
+                            let text = crate::clipboard::read_text().unwrap_or_default();
+                            tracing::info!(bytes = text.len(), "clipboard read");
+                            let _ = packet_tx.send(protocol::clipboard_packet(&text)).await;
+                        }
+                        _ => handle_control(event, &flags, fps, bitrate_kbps),
+                    }
+                }
+            }
+            TYPE_CLIPBOARD => {
+                if payload.len() <= protocol::CLIPBOARD_LIMIT {
+                    match String::from_utf8(payload) {
+                        Ok(text) => {
+                            if crate::clipboard::write_text(&text) {
+                                tracing::info!(bytes = text.len(), "clipboard updated");
+                            } else {
+                                tracing::warn!("clipboard update failed");
+                                let _ = packet_tx
+                                    .send(protocol::notice_packet(
+                                        "Could not update the host clipboard",
+                                    ))
+                                    .await;
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "clipboard payload is not UTF-8");
+                        }
+                    }
                 }
             }
             TYPE_PING => {
@@ -434,6 +503,11 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
     flags.stop.store(true, Ordering::Relaxed);
     if let Some(control) = capture.take() {
         control.stop();
+    }
+    audio_enabled.store(false, Ordering::Relaxed);
+    audio_stop.store(true, Ordering::Relaxed);
+    if let Some(audio) = audio_capture {
+        audio.stop();
     }
     injector.release_all();
     writer.abort();
@@ -494,4 +568,76 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
     let slice = bytes.get(offset..offset + 8)?;
     let value: [u8; 8] = slice.try_into().ok()?;
     Some(u64::from_be_bytes(value))
+}
+
+fn ensure_parameter_sets(data: &[u8], keyframe: bool, codec: u8) -> Option<Vec<u8>> {
+    let parameter_sets = collect_parameter_sets(data, codec);
+    let cache = PARAMETER_SETS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache = cache.lock().ok()?;
+    if !parameter_sets.is_empty() {
+        cache.insert(codec, parameter_sets);
+        return None;
+    }
+    if !keyframe {
+        return None;
+    }
+    let cached = cache.get(&codec)?;
+    if cached.is_empty() {
+        return None;
+    }
+    let mut augmented = Vec::with_capacity(cached.len() + data.len());
+    augmented.extend_from_slice(cached);
+    augmented.extend_from_slice(data);
+    Some(augmented)
+}
+
+fn collect_parameter_sets(data: &[u8], codec: u8) -> Vec<u8> {
+    let mut output = Vec::new();
+    for (start, header, end) in nal_ranges(data) {
+        let unit = data[header];
+        let nal_type = if codec == 2 {
+            (unit >> 1) & 0x3F
+        } else {
+            unit & 0x1F
+        };
+        let wanted = if codec == 2 {
+            matches!(nal_type, 32..=34)
+        } else {
+            matches!(nal_type, 7 | 8)
+        };
+        if wanted {
+            output.extend_from_slice(&data[start..end]);
+        }
+    }
+    output
+}
+
+fn nal_ranges(data: &[u8]) -> Vec<(usize, usize, usize)> {
+    let mut starts = Vec::new();
+    let mut index = 0;
+    while index + 3 < data.len() {
+        if data[index] == 0 && data[index + 1] == 0 {
+            if data[index + 2] == 1 {
+                starts.push((index, index + 3));
+                index += 3;
+                continue;
+            }
+            if index + 3 < data.len() && data[index + 2] == 0 && data[index + 3] == 1 {
+                starts.push((index, index + 4));
+                index += 4;
+                continue;
+            }
+        }
+        index += 1;
+    }
+    let mut ranges = Vec::with_capacity(starts.len());
+    for (position, (start, header)) in starts.iter().enumerate() {
+        let end = starts
+            .get(position + 1)
+            .map_or(data.len(), |(next, _)| *next);
+        if *header < end {
+            ranges.push((*start, *header, end));
+        }
+    }
+    ranges
 }

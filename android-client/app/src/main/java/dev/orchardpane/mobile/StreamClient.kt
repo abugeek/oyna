@@ -26,12 +26,16 @@ import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.random.Random
+import org.json.JSONObject
 
 /**
  * OPV1 TCP client for the OrchardStream host.
@@ -42,6 +46,8 @@ import java.nio.ByteOrder
 class StreamClient(
     private val host: String,
     private val port: Int,
+    udp: Boolean = true,
+    private val forceH264: Boolean = false,
 ) {
     data class Frame(
         val data: ByteArray,
@@ -57,6 +63,28 @@ class StreamClient(
         val transport: String,
     )
 
+    data class RemoteDisplay(
+        val id: Int,
+        val name: String,
+        val width: Int,
+        val height: Int,
+    )
+
+    data class HostFeatures(
+        val version: Int = 1,
+        val audio: Boolean = false,
+        val clipboard: Boolean = false,
+        val displays: List<RemoteDisplay> = emptyList(),
+        val frameRateControl: Boolean = false,
+    )
+
+    data class AudioPacket(
+        val ptsUs: Long,
+        val sampleRate: Int,
+        val channels: Int,
+        val pcm: ByteArray,
+    )
+
     private data class Packet(val kind: Int, val payload: ByteArray)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -64,6 +92,17 @@ class StreamClient(
     val status: StateFlow<String> = _status.asStateFlow()
     private val _videoSize = MutableStateFlow<VideoSize?>(null)
     val videoSize: StateFlow<VideoSize?> = _videoSize.asStateFlow()
+    private val _features = MutableStateFlow(HostFeatures())
+    val features: StateFlow<HostFeatures> = _features.asStateFlow()
+    private val _clipboardText = MutableStateFlow<String?>(null)
+    val clipboardText: StateFlow<String?> = _clipboardText.asStateFlow()
+    private val _notice = MutableStateFlow("")
+    val notice: StateFlow<String> = _notice.asStateFlow()
+    private val _audioEnabled = MutableStateFlow(true)
+    val audioEnabled: StateFlow<Boolean> = _audioEnabled.asStateFlow()
+
+    private val audio = Channel<AudioPacket>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val audioPackets: ReceiveChannel<AudioPacket> = audio
 
     private val frames = Channel<Frame>(capacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val framesChannel: ReceiveChannel<Frame> = frames
@@ -80,7 +119,29 @@ class StreamClient(
     @Volatile
     private var connected = false
 
+    @Volatile
+    private var helloCodec = 0
+
     private var job: Job? = null
+
+    private var wantsUdp = udp && Opv2Receiver.available
+
+    @Volatile
+    private var udpSocket: DatagramSocket? = null
+
+    @Volatile
+    private var udpReceiver: Opv2Receiver? = null
+
+    private var udpJob: Job? = null
+    private var udpPort = 0
+    private var udpSessionId = 0
+    private var currentFps = 30
+
+    @Volatile
+    private var lastUdpTransport = false
+
+    @Volatile
+    private var handshakeComplete = false
 
     private val hevcSupported: Boolean by lazy {
         val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
@@ -114,6 +175,7 @@ class StreamClient(
         closeSocket()
         frames.close()
         outgoing.close()
+        audio.close()
     }
 
     fun sendPointer(x: Int, y: Int, buttons: Int, action: Int, scrollX: Int = 0, scrollY: Int = 0) {
@@ -157,8 +219,74 @@ class StreamClient(
         }
     }
 
+    fun setAudio(enabled: Boolean) {
+        _audioEnabled.value = enabled
+        if (connected && _features.value.audio) {
+            sendControl(CONTROL_AUDIO, if (enabled) 1 else 0)
+        }
+    }
+
+    fun requestClipboard() {
+        if (connected && _features.value.clipboard) {
+            sendControl(CONTROL_CLIPBOARD_READ)
+        }
+    }
+
+    fun sendClipboard(text: CharSequence) {
+        if (!connected || !_features.value.clipboard) {
+            return
+        }
+        val payload = clipboardBytes(text.toString()) ?: return
+        Log.i(TAG, "sending clipboard bytes=${payload.size}")
+        outgoing.trySend(packet(TYPE_CLIPBOARD, payload))
+    }
+
+    fun selectDisplay(displayId: Int) {
+        if (connected && _features.value.displays.any { it.id == displayId }) {
+            Log.i(TAG, "selecting display $displayId")
+            sendControl(CONTROL_SELECT_DISPLAY, displayId)
+        }
+    }
+
+    private fun sendControl(command: Int, value: Int? = null) {
+        if (!connected) {
+            return
+        }
+        val payload = if (value == null) {
+            byteArrayOf(command.toByte())
+        } else {
+            ByteBuffer.allocate(5).order(ByteOrder.BIG_ENDIAN).apply {
+                put(command.toByte())
+                putInt(value)
+            }.array()
+        }
+        outgoing.trySend(packet(TYPE_CONTROL, payload))
+    }
+
+    private fun clipboardBytes(text: String): ByteArray? {
+        if (text.isEmpty()) {
+            return null
+        }
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        if (bytes.size <= CLIPBOARD_LIMIT) {
+            return bytes
+        }
+        // Trim on a UTF-8 code-point boundary. A truncated scalar would make
+        // the host reject the whole clipboard update.
+        var end = CLIPBOARD_LIMIT
+        while (end > 0 && (bytes[end].toInt() and 0xC0) == 0x80) {
+            end--
+        }
+        return bytes.copyOf(end)
+    }
+
     private suspend fun writerLoop() {
         for (packet in outgoing) {
+            if (!handshakeComplete) {
+                // The hello is written directly so no queued control/report
+                // can reach the host before it.
+                continue
+            }
             val stream = synchronized(lock) { output } ?: continue
             try {
                 synchronized(lock) {
@@ -221,56 +349,290 @@ class StreamClient(
             connected = true
         }
         _status.value = "connected $host:$port"
-        outgoing.send(helloPacket())
+        handshakeComplete = false
+        udpPort = 0
+        udpSessionId = 0
+        if (wantsUdp) {
+            try {
+                val datagram = DatagramSocket().apply { soTimeout = 10 }
+                val session = Random.nextInt(1, Int.MAX_VALUE)
+                val receiver = Opv2Receiver(session)
+                udpSocket = datagram
+                udpReceiver = receiver
+                udpPort = datagram.localPort
+                udpSessionId = session
+                Log.i(TAG, "OPV2 UDP listening on ${datagram.localPort} session=$session")
+            } catch (error: Exception) {
+                Log.w(TAG, "OPV2 UDP setup failed; using TCP", error)
+                runCatching { udpSocket?.close() }
+                udpSocket = null
+                udpReceiver?.close()
+                udpReceiver = null
+                udpPort = 0
+                udpSessionId = 0
+            }
+        }
+        val hello = helloPacket()
+        synchronized(lock) {
+            val stream = output ?: throw IOException("stream closed before hello")
+            stream.write(hello)
+            stream.flush()
+        }
 
         val input = DataInputStream(BufferedInputStream(candidate.getInputStream()))
         val reply = readPacket(input)
         Log.i(TAG, "ack kind=${reply.kind} size=${reply.payload.size}")
-        if (reply.kind != TYPE_ACK || reply.payload.size < 9 || reply.payload[0].toInt() != 0) {
+        if (reply.kind != TYPE_ACK) {
+            throw IOException("host did not acknowledge hello")
+        }
+        if (!applyAck(reply.payload)) {
+            if (helloCodec == 2) {
+                helloCodec = 1
+                Log.w(TAG, "HEVC rejected by host; retrying with H.264")
+            }
             throw IOException("host rejected hello")
         }
-        val width = u16(reply.payload, 2)
-        val height = u16(reply.payload, 4)
-        val fps = u16(reply.payload, 6)
-        val codec = if (reply.payload[1].toInt() == 2) "HEVC" else "H.264"
-        val transport = if (reply.payload.size > 20 && reply.payload[20].toInt() != 0) {
-            "UDP media"
+        if (lastUdpTransport) {
+            val datagram = udpSocket
+            val receiver = udpReceiver
+            if (datagram != null && receiver != null) {
+                udpJob = scope.launch { udpLoop(datagram, receiver) }
+            }
         } else {
-            "TCP media"
+            udpJob?.cancel()
+            udpJob = null
+            runCatching { udpSocket?.close() }
+            udpSocket = null
+            udpReceiver?.close()
+            udpReceiver = null
+            udpPort = 0
+            udpSessionId = 0
         }
-        _videoSize.value = VideoSize(width, height, fps, codec, transport)
-        _status.value = "$codec ${width}x$height@$fps $transport"
+        handshakeComplete = true
         requestKeyframe()
+        sendControl(CONTROL_CAPABILITIES)
 
         while (currentCoroutineContext().isActive) {
             val packet = readPacket(input)
-            if (packet.kind == TYPE_VIDEO && packet.payload.size >= 12) {
-                val ptsUs = ByteBuffer.wrap(packet.payload, 0, 8).order(ByteOrder.BIG_ENDIAN).long
-                val keyframe = (packet.payload[8].toInt() and 1) != 0
-                frames.trySend(
-                    Frame(
-                        data = packet.payload.copyOfRange(12, packet.payload.size),
-                        ptsUs = ptsUs,
-                        keyframe = keyframe,
-                    ),
-                )
+            when (packet.kind) {
+                TYPE_ACK -> {
+                    if (applyAck(packet.payload)) {
+                        requestKeyframe()
+                        sendControl(CONTROL_CAPABILITIES)
+                    }
+                }
+                TYPE_VIDEO -> {
+                    if (packet.payload.size >= 12) {
+                        val ptsUs = ByteBuffer.wrap(packet.payload, 0, 8).order(ByteOrder.BIG_ENDIAN).long
+                        val keyframe = (packet.payload[8].toInt() and 1) != 0
+                        frames.trySend(
+                            Frame(
+                                data = packet.payload.copyOfRange(12, packet.payload.size),
+                                ptsUs = ptsUs,
+                                keyframe = keyframe,
+                            ),
+                        )
+                    }
+                }
+                TYPE_CAPABILITIES -> applyCapabilities(packet.payload)
+                TYPE_AUDIO -> applyAudio(packet.payload)
+                TYPE_CLIPBOARD -> {
+                    if (packet.payload.size <= CLIPBOARD_LIMIT) {
+                        val text = String(packet.payload, Charsets.UTF_8)
+                        Log.i(TAG, "host clipboard bytes=${packet.payload.size}")
+                        _clipboardText.value = text
+                    }
+                }
+                TYPE_NOTICE -> {
+                    _notice.value = String(
+                        packet.payload.copyOfRange(0, minOf(2048, packet.payload.size)),
+                        Charsets.UTF_8,
+                    )
+                }
             }
         }
     }
 
+    private fun applyAck(payload: ByteArray): Boolean {
+        if (payload.size < 9 || payload[0].toInt() != 0) {
+            return false
+        }
+        val width = u16(payload, 2)
+        val height = u16(payload, 4)
+        val fps = u16(payload, 6)
+        val codec = if (payload[1].toInt() == 2) "HEVC" else "H.264"
+        val udpTransport = payload.size > 20 && payload[20].toInt() != 0
+        lastUdpTransport = udpTransport
+        currentFps = fps
+        val transport = if (udpTransport) "UDP media" else "TCP media"
+        _videoSize.value = VideoSize(width, height, fps, codec, transport)
+        _status.value = "$codec ${width}x$height@$fps $transport"
+        return true
+    }
+
+    private fun applyCapabilities(payload: ByteArray) {
+        if (payload.isEmpty() || payload.size > 32_768) {
+            return
+        }
+        val json = runCatching { JSONObject(String(payload, Charsets.UTF_8)) }.getOrNull() ?: return
+        if (json.optInt("version", 0) != 1) {
+            return
+        }
+        val displays = buildList {
+            val array = json.optJSONArray("displays") ?: return@buildList
+            for (index in 0 until minOf(32, array.length())) {
+                val item = array.optJSONObject(index) ?: continue
+                add(
+                    RemoteDisplay(
+                        id = item.optInt("id", 0),
+                        name = item.optString("name", "Display ${index + 1}"),
+                        width = item.optInt("width", 0),
+                        height = item.optInt("height", 0),
+                    ),
+                )
+            }
+        }
+        val updated = HostFeatures(
+            version = 1,
+            audio = json.optBoolean("audio", false),
+            clipboard = json.optBoolean("clipboard", false),
+            displays = displays,
+            frameRateControl = json.optBoolean("frameRateControl", false),
+        )
+        Log.i(TAG, "capabilities audio=${updated.audio} clipboard=${updated.clipboard} displays=${displays.size}")
+        _features.value = updated
+        if (updated.audio) {
+            sendControl(CONTROL_AUDIO, if (_audioEnabled.value) 1 else 0)
+        }
+    }
+
+    private fun applyAudio(payload: ByteArray) {
+        if (payload.size < 17) {
+            return
+        }
+        val rate = ByteBuffer.wrap(payload, 8, 4).order(ByteOrder.BIG_ENDIAN).int
+        val channels = payload[12].toInt() and 0xFF
+        val format = payload[13].toInt() and 0xFF
+        if (format != 1 || rate !in intArrayOf(24_000, 44_100, 48_000) || channels !in 1..2) {
+            return
+        }
+        val pcmSize = payload.size - 16
+        if (pcmSize <= 0 || pcmSize % (channels * 2) != 0 || pcmSize > rate * channels * 2 / 5) {
+            return
+        }
+        audio.trySend(
+            AudioPacket(
+                ptsUs = ByteBuffer.wrap(payload, 0, 8).order(ByteOrder.BIG_ENDIAN).long,
+                sampleRate = rate,
+                channels = channels,
+                pcm = payload.copyOfRange(16, payload.size),
+            ),
+        )
+    }
+
+    private suspend fun udpLoop(socket: DatagramSocket, receiver: Opv2Receiver) {
+        val buffer = ByteArray(MAX_DATAGRAM_SIZE)
+        var lastPoll = 0L
+        var lastReport = 0L
+        var lastFrameAt = System.nanoTime()
+        try {
+            while (currentCoroutineContext().isActive) {
+                try {
+                    val datagram = DatagramPacket(buffer, buffer.size)
+                    socket.receive(datagram)
+                    if (datagram.length in 1..buffer.size) {
+                        receiver.ingest(datagram.data.copyOf(datagram.length))
+                    }
+                } catch (_: SocketTimeoutException) {
+                    // Poll/report below keeps the FEC receiver and sender alive.
+                } catch (error: IOException) {
+                    if (!currentCoroutineContext().isActive) {
+                        break
+                    }
+                    Log.w(TAG, "UDP receive failed", error)
+                    break
+                }
+                val receivedFrames = drainUdpFrames(receiver)
+                val now = System.nanoTime()
+                if (receivedFrames > 0) {
+                    lastFrameAt = now
+                } else if (now - lastFrameAt >= 3_000_000_000L) {
+                    // Some emulators/NATs cannot receive host-initiated UDP on
+                    // the address they used for TCP. Retry the session over TCP
+                    // instead of leaving the viewer black.
+                    Log.w(TAG, "no UDP frames; reconnecting over TCP")
+                    wantsUdp = false
+                    closeSocket()
+                    return
+                }
+                if (now - lastPoll >= 5_000_000L) {
+                    if (receiver.poll()) {
+                        requestKeyframe()
+                    }
+                    while (true) {
+                        val control = receiver.control() ?: break
+                        outgoing.trySend(packet(TYPE_NACK, control))
+                    }
+                    lastPoll = now
+                }
+                if (now - lastReport >= 1_000_000_000L) {
+                    val report = receiver.report(0, 1000 / maxOf(1, currentFps))
+                    if (report != null) {
+                        outgoing.trySend(packet(TYPE_FEEDBACK, report))
+                    }
+                    lastReport = now
+                }
+            }
+        } finally {
+            runCatching { receiver.close() }
+            runCatching { socket.close() }
+            if (udpReceiver === receiver) {
+                udpReceiver = null
+            }
+        }
+    }
+
+    private fun drainUdpFrames(receiver: Opv2Receiver): Int {
+        var received = 0
+        repeat(32) {
+            val raw = receiver.pop() ?: return received
+            if (raw.size >= 12) {
+                val ptsUs = ByteBuffer.wrap(raw, 0, 8).order(ByteOrder.BIG_ENDIAN).long
+                val keyframe = (raw[8].toInt() and 1) != 0
+                frames.trySend(
+                    Frame(
+                        data = raw.copyOfRange(12, raw.size),
+                        ptsUs = ptsUs,
+                        keyframe = keyframe,
+                    ),
+                )
+                received++
+            }
+        }
+        return received
+    }
+
     private fun helloPacket(): ByteArray {
-        val requestedCodec = if (hevcSupported) 2 else 1
-        Log.i(TAG, "requesting ${if (requestedCodec == 2) "HEVC" else "H.264"}")
-        val payload = ByteArrayOutputStream(15).also { bytes ->
+        if (helloCodec == 0) {
+            helloCodec = if (forceH264) 1 else if (hevcSupported) 2 else 1
+        }
+        val requestedCodec = helloCodec
+        val hasUdp = udpPort != 0 && udpSessionId != 0
+        Log.i(TAG, "requesting ${if (requestedCodec == 2) "HEVC" else "H.264"}${if (hasUdp) " + OPV2 UDP" else ""}")
+        val payload = ByteArrayOutputStream(if (hasUdp) 21 else 15).also { bytes ->
             DataOutputStream(bytes).apply {
                 writeShort(1)
                 writeByte(requestedCodec)
-                writeByte(0)
+                writeByte(if (hasUdp) 2 else 0)
                 writeShort(1280)
                 writeShort(720)
                 writeShort(61)
                 writeInt(4_000)
                 writeByte(72)
+                if (hasUdp) {
+                    writeShort(udpPort)
+                    writeInt(udpSessionId)
+                }
                 flush()
             }
         }.toByteArray()
@@ -323,8 +685,19 @@ class StreamClient(
 
     private fun closeSocket() {
         connected = false
+        handshakeComplete = false
         synchronized(lock) {
             output = null
+        }
+        val runningUdp = udpJob
+        udpJob = null
+        runningUdp?.cancel()
+        runCatching { udpSocket?.close() }
+        udpSocket = null
+        if (runningUdp == null) {
+            val receiver = udpReceiver
+            udpReceiver = null
+            receiver?.close()
         }
         val current = socket
         socket = null
@@ -344,8 +717,20 @@ class StreamClient(
         private const val TYPE_MOUSE = 4
         private const val TYPE_KEY = 5
         private const val TYPE_CONTROL = 6
-        private const val ACTION_RELATIVE = 4
+        private const val TYPE_NACK = 9
+        private const val TYPE_FEEDBACK = 10
+        private const val TYPE_CAPABILITIES = 12
+        private const val TYPE_AUDIO = 13
+        private const val TYPE_CLIPBOARD = 14
+        private const val TYPE_NOTICE = 15
         private const val CONTROL_REQUEST_KEYFRAME = 1
+        private const val CONTROL_CAPABILITIES = 20
+        private const val CONTROL_AUDIO = 21
+        private const val CONTROL_SELECT_DISPLAY = 22
+        private const val CONTROL_CLIPBOARD_READ = 23
+        private const val CLIPBOARD_LIMIT = 65_536
+        private const val MAX_DATAGRAM_SIZE = 2_048
+        private const val ACTION_RELATIVE = 4
     }
 }
 

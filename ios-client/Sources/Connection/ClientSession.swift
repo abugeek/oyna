@@ -128,6 +128,7 @@ final class ClientSession {
             self.isConnected = true
             self.isConnecting = false
             self.decodedFrames = 0
+            self.notice = ""
             self.presenter.reset()
             self.status = "\(stream.width) × \(stream.height) · \(stream.fps) fps · \(stream.codec.name)"
             self.cursor = CGPoint(x: Double(stream.width) / 2, y: Double(stream.height) / 2)

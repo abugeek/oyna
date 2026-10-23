@@ -5,11 +5,16 @@ edition.workspace = true
 license.workspace = true
 
 [lib]
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib", "staticlib", "cdylib"]
 
 [dependencies]
 reed-solomon-erasure.workspace = true
 thiserror.workspace = true
+jni = { version = "0.21.1", optional = true }
+
+[features]
+default = []
+android-jni = ["dep:jni"]
 
 [lints]
 workspace = true
