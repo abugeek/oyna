@@ -9,8 +9,9 @@ tagged `verified-cross-platform-nightly-2026-10-23-final`. The follow-up
 Windows pinned TLS pairing and viewer media work is tagged
 `verified-cross-platform-nightly-2026-10-23-pairing`. Round 2 (host
 concurrency, A/V sync, and authenticated OPV2 UDP) is tagged
-`verified-cross-platform-nightly-2026-10-23-authudp`. The iOS simulator suite
-passed 9/9, and the Windows/Android checks below passed.
+`verified-cross-platform-nightly-2026-10-23-authudp`. The real Android and
+iPhone hardware pass is tagged `verified-real-hardware-2026-10-23`. The iOS
+simulator suite passed 9/9, and the Windows/Android checks below passed.
 
 ## Follow-up: Windows pinned TLS pairing and viewer media
 
