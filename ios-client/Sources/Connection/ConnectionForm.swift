@@ -34,7 +34,11 @@ struct ConnectionForm: View {
                 } else {
                     Text("Compatibility connections have no encryption or host authentication. Use a trusted private network.")
                         .foregroundStyle(.secondary)
-                    Toggle("Try UDP video", isOn: $session.settings.udp)
+                }
+                Toggle("Try UDP video", isOn: $session.settings.udp)
+                if session.settings.udp {
+                    Text("UDP keeps latency low on a local network. If the phone cannot reach the host over UDP, reconnect over TCP.")
+                        .foregroundStyle(.secondary)
                 }
                 Picker("Codec", selection: $session.settings.codec) {
                     ForEach(VideoCodec.allCases) { codec in Text(codec.name).tag(codec) }

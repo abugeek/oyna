@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ClientRootView: View {
     @State private var session = ClientSession()
@@ -7,6 +8,9 @@ struct ClientRootView: View {
     var body: some View {
         ClientView(session: session)
             .task { session.autoConnect() }
+            .onChange(of: session.isConnected) {
+                UIApplication.shared.isIdleTimerDisabled = session.isConnected
+            }
             .task {
                 for await _ in NotificationCenter.default.notifications(named: ProcessInfo.thermalStateDidChangeNotification) {
                     session.updateConstraints()
