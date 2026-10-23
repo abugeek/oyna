@@ -98,6 +98,16 @@ can add drop-oldest frame recovery, an automatic 720p/540p bitrate ladder, and
 a TCP fallback for sufficiently bad 2.4 GHz links; WebRTC/SRT would be a larger
 rewrite.
 
+**Round 3 real-iPhone result:** the iPhone 15 Pro Max connected to the macOS
+host over pinned TLS 1.3 + AES-GCM OPV2 UDP at 1280x720@60 H.264. The Mac
+paired listener proxies TLS through loopback, so the backend originally saw
+127.0.0.1 as the UDP peer and sent datagrams to itself. The proxy now forwards
+the real client IPv4 address in an `OPIP` preamble, the backend consumes it
+only when present, and the host reports `UDP peer 192.168.1.8`. The iPhone
+showed `TLS 1.3 + AES-GCM UDP`, RTT 7 ms, 60 decoded frames, and audio 1834
+played / 1 dropped. The iOS connection form now exposes UDP for paired
+sessions, and tapping or dragging the remote view dismisses the keyboard.
+
 ### Round 2 evidence
 
 - **Windows viewer ↔ Windows pinned-TLS host:** negotiated `transport=tls`,

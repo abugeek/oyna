@@ -107,6 +107,33 @@ private func peerIPv4(_ fd: Int32) -> String? {
     return String(cString: buffer)
 }
 
+/// The paired macOS listener terminates TLS and proxies plaintext to a
+/// loopback backend, so `getpeername` reports 127.0.0.1. The bridge prefixes
+/// the backend stream with `OPIP` + the real client IPv4 address; consume it
+/// only when present, leaving legacy direct connections untouched.
+private func readPeerOverride(_ fd: Int32) -> String? {
+    var prefix = [UInt8](repeating: 0, count: 8)
+    let peeked = prefix.withUnsafeMutableBytes { raw -> Int in
+        recv(fd, raw.baseAddress, raw.count, MSG_PEEK)
+    }
+    guard peeked == 8, Data(prefix.prefix(4)) == Data("OPIP".utf8) else {
+        return nil
+    }
+    guard let consumed = readExact(fd, 8), consumed.count == 8 else {
+        return nil
+    }
+    var address = in_addr()
+    withUnsafeMutableBytes(of: &address) { raw in
+        consumed.copyBytes(to: raw, from: 4..<8)
+    }
+    var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+    var rawAddress = address
+    guard inet_ntop(AF_INET, &rawAddress, &buffer, socklen_t(buffer.count)) != nil else {
+        return nil
+    }
+    return String(cString: buffer)
+}
+
 private func readExact(_ fd: Int32, _ count: Int) -> Data? {
     guard count > 0 else { return Data() }
     var buffer = [UInt8](repeating: 0, count: count)
@@ -222,6 +249,7 @@ final class ClientSession {
     private var lastTimingSentUs: UInt64 = 0
     private let timingQueue = DispatchQueue(label: "orchardpane.opv2.timing", qos: .utility)
     private var lastHello: HelloRequest?
+    private var peerOverride: String?
     private var selectedDisplayID: UInt32 = 0
     private var audioEnabled = false
     private var replayRunning = false
@@ -237,6 +265,7 @@ final class ClientSession {
 
     func run() {
         configureSocket()
+        peerOverride = readPeerOverride(fd)
         defer { cleanup() }
 
         guard let headerData = readExact(fd, packetHeaderSize),
@@ -652,7 +681,8 @@ final class ClientSession {
 
     private func startUDPSender(hello: HelloRequest, bitrate: Int) -> Bool {
         guard hello.useUdp, let port = hello.udpPort,
-              let session = hello.udpSession, port != 0, let peer = peerIPv4(fd) else { return false }
+              let session = hello.udpSession, port != 0,
+              let peer = peerOverride ?? peerIPv4(fd) else { return false }
         if let mediaToken, mediaToken.count == 32 {
             udpSender = mediaToken.withUnsafeBytes { token in
                 peer.withCString { peerPointer in

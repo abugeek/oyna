@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Darwin
 import OrchardStreamCore
 
 final class PairedBridge {
@@ -51,13 +52,54 @@ final class PairedBridge {
                 self.backend.stateUpdateHandler = { [weak self] backendState in
                     guard let self else { return }
                     if case .ready = backendState {
-                        self.forward(self.client, to: self.backend)
-                        self.forward(self.backend, to: self.client)
+                        self.startForwarding()
                     } else if case .failed = backendState { self.stop() }
                 }
                 self.backend.start(queue: self.queue)
             })
         }
+    }
+
+    private func startForwarding() {
+        let peer = clientIPv4()
+        if let peer, let bytes = ipv4Bytes(peer) {
+            var preamble = Data("OPIP".utf8)
+            preamble.append(bytes)
+            log("paired client UDP peer \(peer)")
+            backend.send(content: preamble, completion: .contentProcessed { [weak self] error in
+                guard let self, !self.stopped, error == nil else { self?.stop(); return }
+                self.forward(self.client, to: self.backend)
+                self.forward(self.backend, to: self.client)
+            })
+        } else {
+            log("paired client has no IPv4 peer; using backend address")
+            forward(client, to: backend)
+            forward(backend, to: client)
+        }
+    }
+
+    private func clientIPv4() -> String? {
+        let endpoint = client.currentPath?.remoteEndpoint ?? client.endpoint
+        guard case let .hostPort(host, _) = endpoint else { return nil }
+        switch host {
+        case .ipv4(let address):
+            return "\(address)"
+        case .ipv6(let address):
+            let text = "\(address)"
+            // Network.framework represents IPv4-mapped addresses in this form.
+            if text.hasPrefix("::ffff:") { return String(text.dropFirst(7)) }
+            return nil
+        case .name(let name, _):
+            return name
+        @unknown default:
+            return nil
+        }
+    }
+
+    private func ipv4Bytes(_ text: String) -> Data? {
+        var address = in_addr()
+        guard inet_pton(AF_INET, text, &address) == 1 else { return nil }
+        return withUnsafeBytes(of: &address) { Data($0) }
     }
 
     private func forward(_ source: NWConnection, to target: NWConnection) {
