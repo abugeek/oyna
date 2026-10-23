@@ -1,0 +1,295 @@
+//! Authenticated OPV2 media datagrams.
+//!
+//! Paired sessions derive an AES-256-GCM key from the 32-byte pairing token
+//! with HKDF-SHA256. Every datagram is sealed with a nonce made from the
+//! session id and a monotonic counter, and the OPV2 header plus that counter
+//! are authenticated as associated data. The receiver tracks a 128-packet
+//! replay window after successful authentication.
+
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+use ring::hkdf::{KeyType, Salt, HKDF_SHA256};
+use thiserror::Error;
+
+use crate::packet::{PacketError, PacketHeader, HEADER_SIZE};
+
+/// Flag set on OPV2 datagrams that carry an encrypted payload.
+pub const AUTHENTICATED_FLAG: u8 = 0x10;
+/// Wire overhead: 8-byte nonce counter plus a 16-byte GCM tag.
+pub const AUTH_OVERHEAD: usize = 24;
+
+const HKDF_SALT: &[u8] = b"orchardpane-opv2-v1";
+const HKDF_INFO: &[u8] = b"opv2-udp-media-aes256gcm";
+
+/// Media authentication and replay errors.
+#[derive(Debug, Error)]
+pub enum CryptoError {
+    #[error("invalid OPV2 media key")]
+    InvalidKey,
+    #[error("OPV2 datagram is not authenticated")]
+    NotAuthenticated,
+    #[error("OPV2 datagram authentication failed")]
+    Authentication,
+    #[error("OPV2 datagram was already received")]
+    Replay,
+    #[error("malformed OPV2 datagram: {0}")]
+    Packet(#[from] PacketError),
+}
+
+impl From<ring::error::Unspecified> for CryptoError {
+    fn from(_: ring::error::Unspecified) -> Self {
+        Self::Authentication
+    }
+}
+
+/// Derives the per-session media key from a pairing token.
+#[must_use]
+pub fn derive_media_key(token: &[u8; 32]) -> [u8; 32] {
+    let salt = Salt::new(HKDF_SHA256, HKDF_SALT);
+    let prk = salt.extract(token);
+    let mut key = [0u8; 32];
+    // The only failure mode is an impossible OKM length for this fixed type.
+    let _ = prk
+        .expand(&[HKDF_INFO], MediaKeyType)
+        .and_then(|okm| okm.fill(&mut key));
+    key
+}
+
+struct MediaKeyType;
+
+impl KeyType for MediaKeyType {
+    fn len(&self) -> usize {
+        32
+    }
+}
+
+/// AES-256-GCM seal/open for OPV2 datagrams.
+#[derive(Debug)]
+pub struct MediaCipher {
+    key: LessSafeKey,
+}
+
+impl MediaCipher {
+    /// Builds a cipher from a pairing token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CryptoError::InvalidKey`] if ring rejects the derived key.
+    pub fn from_token(token: &[u8; 32]) -> Result<Self, CryptoError> {
+        let key = UnboundKey::new(&AES_256_GCM, &derive_media_key(token))
+            .map_err(|_| CryptoError::InvalidKey)?;
+        Ok(Self {
+            key: LessSafeKey::new(key),
+        })
+    }
+
+    /// Authenticates and encrypts one complete OPV2 datagram.
+    ///
+    /// The input datagram is `header + payload`; the result is
+    /// `header + counter + ciphertext + tag`. The header gets the authenticated
+    /// flag, and the header plus counter are used as AEAD associated data.
+    ///
+    /// # Errors
+    ///
+    /// Returns a packet or authentication error when the datagram is malformed.
+    pub fn seal(
+        &self,
+        session_id: u32,
+        counter: u64,
+        datagram: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        if datagram.len() < HEADER_SIZE {
+            return Err(PacketError::TooShort(datagram.len()).into());
+        }
+        let header_len = usize::from(u16::from_be_bytes([datagram[6], datagram[7]]));
+        if header_len < HEADER_SIZE || datagram.len() < header_len {
+            return Err(PacketError::InvalidHeaderLength(
+                u16::try_from(header_len).unwrap_or(u16::MAX),
+            )
+            .into());
+        }
+        let mut header = datagram[..header_len].to_vec();
+        header[5] |= AUTHENTICATED_FLAG;
+        let counter_bytes = counter.to_be_bytes();
+        let mut aad = Vec::with_capacity(header_len + 8);
+        aad.extend_from_slice(&header);
+        aad.extend_from_slice(&counter_bytes);
+        let mut ciphertext = datagram[header_len..].to_vec();
+        self.key
+            .seal_in_place_append_tag(
+                nonce(session_id, counter),
+                Aad::from(aad.as_slice()),
+                &mut ciphertext,
+            )
+            .map_err(|_| CryptoError::Authentication)?;
+
+        let mut output = Vec::with_capacity(header_len + 8 + ciphertext.len());
+        output.extend_from_slice(&header);
+        output.extend_from_slice(&counter_bytes);
+        output.extend_from_slice(&ciphertext);
+        Ok(output)
+    }
+
+    /// Authenticates and decrypts one OPV2 datagram.
+    ///
+    /// Returns the sender counter and the original `header + payload` datagram.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CryptoError::NotAuthenticated`] when the flag is missing, or
+    /// an authentication/packet error for malformed or tampered input.
+    pub fn open(&self, session_id: u32, datagram: &[u8]) -> Result<(u64, Vec<u8>), CryptoError> {
+        let (header, _) = PacketHeader::parse(datagram)?;
+        if header.flags & AUTHENTICATED_FLAG == 0 {
+            return Err(CryptoError::NotAuthenticated);
+        }
+        let header_len = usize::from(u16::from_be_bytes([datagram[6], datagram[7]]));
+        let payload_len = usize::from(header.payload_len);
+        let counter_offset = header_len;
+        let ciphertext_offset = counter_offset + 8;
+        let required = ciphertext_offset
+            .checked_add(payload_len)
+            .and_then(|value| value.checked_add(16))
+            .ok_or(CryptoError::Authentication)?;
+        if datagram.len() < required {
+            return Err(PacketError::Truncated {
+                declared: required,
+                actual: datagram.len(),
+            }
+            .into());
+        }
+        let counter = u64::from_be_bytes(
+            datagram[counter_offset..ciphertext_offset]
+                .try_into()
+                .map_err(|_| CryptoError::Authentication)?,
+        );
+        let mut aad = Vec::with_capacity(header_len + 8);
+        aad.extend_from_slice(&datagram[..header_len]);
+        aad.extend_from_slice(&datagram[counter_offset..ciphertext_offset]);
+        let mut ciphertext = datagram[ciphertext_offset..required].to_vec();
+        let plaintext_len = self
+            .key
+            .open_in_place(
+                nonce(session_id, counter),
+                Aad::from(aad.as_slice()),
+                &mut ciphertext,
+            )
+            .map_err(|_| CryptoError::Authentication)?
+            .len();
+        ciphertext.truncate(plaintext_len);
+
+        let mut output = Vec::with_capacity(header_len + plaintext_len);
+        output.extend_from_slice(&datagram[..header_len]);
+        output[5] &= !AUTHENTICATED_FLAG;
+        output.extend_from_slice(&ciphertext);
+        Ok((counter, output))
+    }
+}
+
+/// Sliding replay window for authenticated UDP counters.
+#[derive(Debug, Default)]
+pub struct ReplayWindow {
+    highest: Option<u64>,
+    bitmap: u128,
+}
+
+impl ReplayWindow {
+    /// Returns true once for a fresh counter, false for a replay or one older
+    /// than the 128-packet window. Call only after authentication succeeds.
+    pub fn accept(&mut self, counter: u64) -> bool {
+        match self.highest {
+            None => {
+                self.highest = Some(counter);
+                self.bitmap = 1;
+                true
+            }
+            Some(highest) if counter > highest => {
+                let shift = counter - highest;
+                self.bitmap = if shift >= 128 {
+                    1
+                } else {
+                    (self.bitmap << shift) | 1
+                };
+                self.highest = Some(counter);
+                true
+            }
+            Some(highest) => {
+                let difference = highest - counter;
+                if difference >= 128 {
+                    return false;
+                }
+                let bit = 1u128 << difference;
+                if self.bitmap & bit != 0 {
+                    false
+                } else {
+                    self.bitmap |= bit;
+                    true
+                }
+            }
+        }
+    }
+}
+
+fn nonce(session_id: u32, counter: u64) -> Nonce {
+    let mut bytes = [0u8; 12];
+    bytes[..4].copy_from_slice(&session_id.to_be_bytes());
+    bytes[4..].copy_from_slice(&counter.to_be_bytes());
+    Nonce::assume_unique_for_key(bytes)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::packet::{PacketFlags, PacketType};
+
+    fn header(payload_len: u16) -> Vec<u8> {
+        let header = PacketHeader {
+            packet_type: PacketType::Video,
+            flags: PacketFlags::KEYFRAME,
+            session_id: 7,
+            sequence: 3,
+            frame_id: 9,
+            pts_us: 1234,
+            frame_size: u32::from(payload_len),
+            fragment_index: 0,
+            fragment_count: 1,
+            fec_group_id: 0,
+            fec_index: 0,
+            fec_data_count: 1,
+            fec_parity_count: 0,
+            payload_len,
+            frame_checksum: 42,
+        };
+        let mut bytes = [0u8; HEADER_SIZE];
+        header.write_into(&mut bytes).expect("header");
+        bytes.to_vec()
+    }
+
+    #[test]
+    fn seal_open_round_trip_and_tamper_rejected() {
+        let cipher = MediaCipher::from_token(&[7u8; 32]).expect("cipher");
+        let mut packet = header(5);
+        packet.extend_from_slice(b"hello");
+        let sealed = cipher.seal(7, 1, &packet).expect("seal");
+        assert_eq!(sealed[5] & AUTHENTICATED_FLAG, AUTHENTICATED_FLAG);
+        let (counter, plain) = cipher.open(7, &sealed).expect("open");
+        assert_eq!(counter, 1);
+        assert_eq!(plain, packet);
+
+        let mut tampered = sealed;
+        let index = tampered.len() - 1;
+        tampered[index] ^= 0x80;
+        assert!(cipher.open(7, &tampered).is_err());
+    }
+
+    #[test]
+    fn replay_window_rejects_duplicates_and_old_packets() {
+        let mut window = ReplayWindow::default();
+        assert!(window.accept(1));
+        assert!(!window.accept(1));
+        assert!(window.accept(2));
+        assert!(window.accept(130));
+        assert!(window.accept(129));
+        assert!(!window.accept(1));
+    }
+}

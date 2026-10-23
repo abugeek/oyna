@@ -28,12 +28,18 @@ actor StreamEngine {
     private var quality: QualityController
     private var lastPing: UInt64 = 0
     private var audioEnabled: Bool
+    private let mediaToken: Data?
 
     init(settings: ConnectionSettings) throws {
         self.settings = settings
         transport = try HostTransport(settings: settings)
         quality = QualityController(bitrate: settings.bitrate)
         audioEnabled = settings.audio
+        if settings.paired, let credential = PairingStore.load(id: settings.id), credential.count == 64 {
+            mediaToken = Data(credential.suffix(32))
+        } else {
+            mediaToken = nil
+        }
     }
 
     func run(callbacks: StreamCallbacks) async throws {
@@ -42,13 +48,13 @@ actor StreamEngine {
             var udpPort: UInt16 = 0
             let sessionID = UInt32.random(in: 1...UInt32.max)
             udpSessionID = sessionID
-            // Existing OPV2 datagrams are unauthenticated. Paired media stays
-            // inside TLS; UDP is an explicit legacy-LAN experiment.
-            if settings.udp && !settings.paired {
+            // Paired UDP is authenticated with a key derived from the pairing
+            // token; legacy UDP remains explicitly unauthenticated.
+            if settings.udp {
                 let udp = try UDPTransport()
                 self.udp = udp
                 udpPort = try await udp.open()
-                receiver = try OPV2Receiver(sessionID: sessionID)
+                receiver = try OPV2Receiver(sessionID: sessionID, token: mediaToken)
             }
             try await transport.send([.hello(codec: settings.codec, width: UInt16(settings.width),
                 height: UInt16(settings.height), fps: UInt16(settings.fps), bitrate: UInt32(settings.bitrate),
@@ -135,11 +141,19 @@ actor StreamEngine {
             allowsReconfigure = false
             let stream = try StreamDescription(ack: packet.payload)
             guard stream.transport == 0 || receiver != nil else { throw WireError.malformed("UDP was not requested") }
-            if reconfiguring, stream.transport == 1 { receiver = try OPV2Receiver(sessionID: udpSessionID) }
+            if reconfiguring, stream.transport == 1 { receiver = try OPV2Receiver(sessionID: udpSessionID, token: mediaToken) }
             streamDescription = stream
             metrics.displayID = stream.displayID
             decoder = VideoDecoder(stream: stream)
-            metrics.transport = settings.paired ? "TLS 1.3" : (stream.transport == 1 ? "UDP / OPV2" : "TCP")
+            metrics.transport = if settings.paired && stream.transport == 1 {
+                "TLS 1.3 + AES-GCM UDP"
+            } else if settings.paired {
+                "TLS 1.3"
+            } else if stream.transport == 1 {
+                "UDP / OPV2"
+            } else {
+                "TCP"
+            }
             lastVideo = ProcessInfo.processInfo.systemUptime
             await callbacks.onStream(stream)
             try await transport.send([.control(20)])

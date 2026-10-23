@@ -56,9 +56,9 @@ mock-host verification, and limits.
 The [SwiftUI + VideoToolbox client](ios-client/README.md) supports paired TLS,
 H.264/HEVC, reconnect and decoder recovery, touch/trackpad/zoom, keyboard input,
 saved hosts, Bonjour discovery, live metrics, adaptive quality, audio, text
-clipboard, and display switching. OPV2 UDP is experimental and restricted to
-explicit unencrypted Compatibility mode. It shares framing and Annex-B code
-with the macOS Swift spike.
+clipboard, and display switching. OPV2 UDP supports AES-256-GCM authenticated
+datagrams in paired mode and plaintext in explicit Compatibility mode. It shares
+framing and Annex-B code with the macOS Swift spike.
 Build with `bash ios-client/build.sh`; see the client README for mock-host
 tests and signed iPhone deployment. Requires Xcode 27 / Swift 6.4 and iOS 27+.
 
@@ -76,8 +76,8 @@ supports:
 
 The Windows viewer consumes that audio with Web Audio scheduled on the video
 PTS clock, and offers explicit host-clipboard fetch/copy/send controls. The
-default remains trusted-LAN Compatibility mode; pairing is opt-in, and paired
-sessions use TLS/TCP because OPV2 datagrams are not yet authenticated.
+default remains trusted-LAN Compatibility mode; pairing is opt-in. Paired OPV2
+is available with AES-256-GCM authentication, while legacy OPV2 stays plaintext.
 
 ## Low-latency video: OrchardStream (macOS host)
 
@@ -150,5 +150,5 @@ The current TCP transport is the reliable baseline for a trusted LAN.
 
 The roadmap is explicit about the remaining gaps: UDP/FEC/NACK/pacing on the
 mobile and legacy paths, bounded sender queue and adaptive bitrate, HDR/10-bit/
-4:4:4, authenticated OPV2 datagrams, NAT traversal/relay, and a signed Mac
-`.app`. None of those are claimed as finished today.
+4:4:4, NAT traversal/relay, and a signed Mac `.app`. None of those are claimed
+as finished today.

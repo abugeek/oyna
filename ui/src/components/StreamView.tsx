@@ -1055,12 +1055,9 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       return;
     }
     const paired = pairingCode.trim().length > 0;
-    const activeTransport: TransportMode = paired ? "tcp" : (transportOverride ?? transportMode);
+    const activeTransport: TransportMode = transportOverride ?? transportMode;
     if (transportOverride === undefined) {
       setFallbackNotice("");
-    }
-    if (paired && transportMode === "udp") {
-      setFallbackNotice("Paired sessions use pinned TLS over TCP; OPV2 UDP is disabled.");
     }
 
     // Clear any stale Rust/TCP session left by a decoder failure before

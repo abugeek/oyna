@@ -13,7 +13,8 @@ use jni::JNIEnv;
 
 use crate::receiver_ffi::{
     opv2_receiver_control, opv2_receiver_free, opv2_receiver_ingest, opv2_receiver_new,
-    opv2_receiver_poll, opv2_receiver_pop, opv2_receiver_report, Opv2ReceivedFrame,
+    opv2_receiver_new_authenticated, opv2_receiver_poll, opv2_receiver_pop, opv2_receiver_report,
+    Opv2ReceivedFrame,
 };
 
 #[no_mangle]
@@ -23,6 +24,26 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNew(
     session_id: jint,
 ) -> jlong {
     opv2_receiver_new(session_id as u32) as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNewAuthenticated(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    session_id: jint,
+    token: JByteArray<'_>,
+) -> jlong {
+    let Ok(bytes) = env.convert_byte_array(token) else {
+        return 0;
+    };
+    if bytes.len() != 32 {
+        return 0;
+    }
+    // SAFETY: `bytes` is alive for the duration of the call and the length was
+    // checked to be exactly one pairing token.
+    unsafe {
+        opv2_receiver_new_authenticated(session_id as u32, bytes.as_ptr(), bytes.len()) as jlong
+    }
 }
 
 #[no_mangle]

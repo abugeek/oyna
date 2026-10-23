@@ -19,7 +19,7 @@ final class StreamingUITests: XCTestCase {
     func testPairedAudioClipboardDisplaysAndLandscape() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--host", "127.0.0.1", "--port", "15903", "--codec", "h264", "--pairing-document", "pairing.key", "--diagnostics", "--autoconnect"]
+        app.launchArguments = ["--host", "127.0.0.1", "--port", "15903", "--codec", "h264", "--pairing-document", "pairing.key", "--diagnostics", "--udp", "--autoconnect"]
         app.launch()
         XCTAssertTrue(app.staticTexts["decodedFrames"].waitForExistence(timeout: 20), app.debugDescription)
         let audio = app.staticTexts["audioBuffers"]

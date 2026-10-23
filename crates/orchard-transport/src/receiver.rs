@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::abr::ReceiverReport;
+use crate::crypto::{CryptoError, MediaCipher, ReplayWindow, AUTHENTICATED_FLAG};
 use crate::nack::{NackPolicy, NackRequest};
 use crate::packet::PacketHeader;
 use crate::reassembler::{CompletedFrame, FrameAssembler, Ingest, ReassemblyError};
@@ -19,7 +20,10 @@ const GAP_WINDOW: usize = 256;
 /// Runtime receive state for one OPV2 session.
 #[derive(Debug)]
 pub struct Receiver {
+    session_id: u32,
     assembler: FrameAssembler,
+    cipher: Option<MediaCipher>,
+    replay: ReplayWindow,
     last_arrival: Option<Instant>,
     gaps_us: VecDeque<u32>,
     received_packets: u32,
@@ -37,8 +41,58 @@ impl Receiver {
     /// Creates a receiver with platform-specific memory bounds.
     #[must_use]
     pub fn with_limits(session_id: u32, max_frames: usize, max_frame_size: usize) -> Self {
-        Self {
+        Self::build_unencrypted(session_id, max_frames, max_frame_size)
+    }
+
+    /// Creates a receiver that only accepts authenticated OPV2 datagrams.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the derived media key is invalid.
+    pub fn with_token(session_id: u32, token: &[u8; 32]) -> Result<Self, CryptoError> {
+        Self::build(session_id, 8, crate::packet::MAX_FRAME_SIZE, Some(token))
+    }
+
+    /// Creates an authenticated receiver with platform-specific memory bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the derived media key is invalid.
+    pub fn with_limits_and_token(
+        session_id: u32,
+        max_frames: usize,
+        max_frame_size: usize,
+        token: &[u8; 32],
+    ) -> Result<Self, CryptoError> {
+        Self::build(session_id, max_frames, max_frame_size, Some(token))
+    }
+
+    fn build(
+        session_id: u32,
+        max_frames: usize,
+        max_frame_size: usize,
+        token: Option<&[u8; 32]>,
+    ) -> Result<Self, CryptoError> {
+        let cipher = token.map(MediaCipher::from_token).transpose()?;
+        Ok(Self {
+            session_id,
             assembler: FrameAssembler::with_limits(session_id, max_frames, max_frame_size),
+            cipher,
+            replay: ReplayWindow::default(),
+            last_arrival: None,
+            gaps_us: VecDeque::with_capacity(GAP_WINDOW),
+            received_packets: 0,
+            lost_packets: 0,
+            nack_requests: 0,
+        })
+    }
+
+    fn build_unencrypted(session_id: u32, max_frames: usize, max_frame_size: usize) -> Self {
+        Self {
+            session_id,
+            assembler: FrameAssembler::with_limits(session_id, max_frames, max_frame_size),
+            cipher: None,
+            replay: ReplayWindow::default(),
             last_arrival: None,
             gaps_us: VecDeque::with_capacity(GAP_WINDOW),
             received_packets: 0,
@@ -50,17 +104,44 @@ impl Receiver {
     /// Ingests one UDP datagram.
     ///
     /// Duplicate, foreign-session, and non-media datagrams are ignored by the
-    /// assembler and do not advance the arrival-gap histogram.
+    /// assembler and do not advance the arrival-gap histogram. When this
+    /// receiver was created with a pairing token, datagrams must be
+    /// authenticated; plaintext datagrams are rejected.
     ///
     /// # Errors
     ///
-    /// Propagates framing and reassembly errors.
+    /// Propagates framing, authentication, and reassembly errors.
     pub fn ingest_datagram(
         &mut self,
         datagram: &[u8],
         now: Instant,
     ) -> Result<Option<CompletedFrame>, ReassemblyError> {
+        let decrypted = if let Some(cipher) = self.cipher.as_ref() {
+            Some(cipher.open(self.session_id, datagram)?)
+        } else {
+            None
+        };
+        if let Some((counter, original)) = decrypted {
+            if !self.replay.accept(counter) {
+                return Ok(None);
+            }
+            let (header, payload) = PacketHeader::parse(&original)?;
+            return self.ingest_media(header, payload, now);
+        }
+
         let (header, payload) = PacketHeader::parse(datagram)?;
+        if header.flags & AUTHENTICATED_FLAG != 0 {
+            return Err(CryptoError::NotAuthenticated.into());
+        }
+        self.ingest_media(header, payload, now)
+    }
+
+    fn ingest_media(
+        &mut self,
+        header: PacketHeader,
+        payload: &[u8],
+        now: Instant,
+    ) -> Result<Option<CompletedFrame>, ReassemblyError> {
         if !header.packet_type.is_media() {
             return Ok(None);
         }
@@ -274,6 +355,7 @@ impl FrameReorderer {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::crypto::MediaCipher;
     use crate::fec::FecConfig;
     use crate::fragment::{Fragmenter, FrameRef};
     use crate::packet::{PacketHeader, HEADER_SIZE};
@@ -299,6 +381,20 @@ mod tests {
             keyframe,
             data: vec![frame_id as u8],
         }
+    }
+
+    #[test]
+    fn authenticated_receiver_rejects_plaintext_and_accepts_sealed() {
+        let token = [7u8; 32];
+        let mut receiver = Receiver::with_token(9, &token).expect("receiver");
+        let packets = packets(9, 1, b"frame");
+        let now = Instant::now();
+        assert!(receiver.ingest_datagram(&packets[0], now).is_err());
+
+        let cipher = MediaCipher::from_token(&token).expect("cipher");
+        let sealed = cipher.seal(9, 0, &packets[0]).expect("seal");
+        assert!(receiver.ingest_datagram(&sealed, now).is_ok());
+        assert!(receiver.ingest_datagram(&sealed, now).is_ok());
     }
 
     #[test]

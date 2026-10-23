@@ -8,9 +8,18 @@ final class OPV2Receiver {
     private var previousPTS: UInt32 = 0
     private var epoch: UInt64 = 0
 
-    init(sessionID: UInt32) throws {
-        guard let handle = opv2_receiver_new(sessionID) else { throw ClientError.message("Could not create UDP receiver.") }
-        self.handle = handle
+    init(sessionID: UInt32, token: Data? = nil) throws {
+        if let token, token.count == 32 {
+            let handle = token.withUnsafeBytes { bytes -> UnsafeMutableRawPointer? in
+                guard let base = bytes.bindMemory(to: UInt8.self).baseAddress else { return nil }
+                return opv2_receiver_new_authenticated(sessionID, base, bytes.count)
+            }
+            guard let handle else { throw ClientError.message("Could not create authenticated UDP receiver.") }
+            self.handle = handle
+        } else {
+            guard let handle = opv2_receiver_new(sessionID) else { throw ClientError.message("Could not create UDP receiver.") }
+            self.handle = handle
+        }
     }
     deinit { opv2_receiver_free(handle) }
 

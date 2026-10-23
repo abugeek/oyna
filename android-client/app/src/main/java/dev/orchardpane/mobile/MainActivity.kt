@@ -294,8 +294,9 @@ class MainActivity : ComponentActivity() {
         }
         sessionStarted = true
         val stream = StreamClient(host, port, udp, forceH264, pairingCode)
-        val videoDecoder = VideoDecoder()
-        val player = AudioPlayer().also { it.start() }
+        val clock = PlaybackClock()
+        val videoDecoder = VideoDecoder(clock)
+        val player = AudioPlayer(clock).also { it.start() }
         client = stream
         decoder = videoDecoder
         audioPlayer = player

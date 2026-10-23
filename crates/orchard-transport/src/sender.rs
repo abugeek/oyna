@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 use crate::abr::{AbrConfig, AbrController, AbrDecision, AbrError, ReceiverReport};
+use crate::crypto::{CryptoError, MediaCipher, AUTH_OVERHEAD};
 use crate::fec::{FecConfig, FecError};
 use crate::fragment::{FragmentError, Fragmenter, FrameRef};
 use crate::nack::NackRequest;
@@ -124,6 +125,20 @@ impl ThreadedSender {
     /// Returns an error for a zero bitrate, an invalid FEC shape, a socket
     /// failure, or an invalid pacing configuration.
     pub fn new(config: SenderConfig) -> Result<Self, SenderError> {
+        Self::new_inner(config, None)
+    }
+
+    /// Creates a sender whose OPV2 media datagrams are authenticated and
+    /// encrypted with a key derived from the pairing token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SenderError::Crypto`] when the key cannot be initialized.
+    pub fn new_authenticated(config: SenderConfig, token: &[u8; 32]) -> Result<Self, SenderError> {
+        Self::new_inner(config, Some(*token))
+    }
+
+    fn new_inner(config: SenderConfig, token: Option<[u8; 32]>) -> Result<Self, SenderError> {
         if config.target_bitrate_bps == 0 {
             return Err(SenderError::InvalidConfig("bitrate is zero"));
         }
@@ -137,11 +152,23 @@ impl ThreadedSender {
             return Err(SenderError::InvalidConfig("datagram size is too small"));
         }
 
+        let cipher = token.as_ref().map(MediaCipher::from_token).transpose()?;
+        let datagram_limit = if cipher.is_some() {
+            config.max_datagram_size.saturating_sub(AUTH_OVERHEAD)
+        } else {
+            config.max_datagram_size
+        };
+        if datagram_limit <= crate::packet::HEADER_SIZE {
+            return Err(SenderError::InvalidConfig(
+                "datagram size is too small for authenticated media",
+            ));
+        }
+
         let socket = UdpSocket::bind(("0.0.0.0", 0))?;
         socket.connect(config.peer)?;
         let mut fragmenter = Fragmenter::new(
             config.session_id,
-            config.max_datagram_size,
+            datagram_limit,
             FecConfig::new(config.data_shards, config.parity_shards)?,
         )?;
         let mut cache = RetransmitCache::new(DEFAULT_CACHE_BYTES, DEFAULT_CACHE_FRAMES)?;
@@ -162,6 +189,7 @@ impl ThreadedSender {
             ABR_MAX_PARITY,
         )?)?;
 
+        let session_id = config.session_id;
         let (tx, rx) = sync_channel(config.queue_frames.max(1));
         let stats = Arc::new(SenderStats::default());
         let thread_stats = Arc::clone(&stats);
@@ -175,6 +203,8 @@ impl ThreadedSender {
                     &mut cache,
                     &mut pacer,
                     &thread_stats,
+                    session_id,
+                    cipher.as_ref(),
                 );
             })?;
 
@@ -322,6 +352,7 @@ enum Command {
     Stop,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sender_loop(
     rx: &StdReceiver<Command>,
     socket: &UdpSocket,
@@ -329,7 +360,10 @@ fn sender_loop(
     cache: &mut RetransmitCache,
     pacer: &mut Pacer,
     stats: &SenderStats,
+    session_id: u32,
+    cipher: Option<&MediaCipher>,
 ) {
+    let mut crypto_counter = 0u64;
     while let Ok(command) = rx.recv() {
         match command {
             Command::Frame {
@@ -349,13 +383,31 @@ fn sender_loop(
                 };
                 let _ = cache.insert_batch(&packets);
                 for packet in &packets {
-                    send_paced(socket, pacer, packet, stats, false);
+                    send_paced(
+                        socket,
+                        pacer,
+                        packet,
+                        stats,
+                        false,
+                        session_id,
+                        cipher,
+                        &mut crypto_counter,
+                    );
                 }
                 stats.frames_sent.fetch_add(1, Ordering::Relaxed);
             }
             Command::Nack(request) => {
                 for packet in cache.retransmit(&request) {
-                    send_paced(socket, pacer, &packet, stats, true);
+                    send_paced(
+                        socket,
+                        pacer,
+                        &packet,
+                        stats,
+                        true,
+                        session_id,
+                        cipher,
+                        &mut crypto_counter,
+                    );
                 }
             }
             Command::SetBitrate(bitrate) => {
@@ -375,19 +427,36 @@ fn sender_loop(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn send_paced(
     socket: &UdpSocket,
     pacer: &mut Pacer,
     packet: &[u8],
     stats: &SenderStats,
     retransmit: bool,
+    session_id: u32,
+    cipher: Option<&MediaCipher>,
+    crypto_counter: &mut u64,
 ) {
-    let bytes = u32::try_from(packet.len()).unwrap_or(u32::MAX);
+    let sealed;
+    let wire = if let Some(cipher) = cipher {
+        if let Ok(value) = cipher.seal(session_id, *crypto_counter, packet) {
+            *crypto_counter = (*crypto_counter).wrapping_add(1);
+            sealed = value;
+            sealed.as_slice()
+        } else {
+            stats.send_errors.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+    } else {
+        packet
+    };
+    let bytes = u32::try_from(wire.len()).unwrap_or(u32::MAX);
     let delay = pacer.schedule(Instant::now(), bytes);
     if !delay.is_zero() {
         thread::sleep(delay);
     }
-    match socket.send(packet) {
+    match socket.send(wire) {
         Ok(sent) => {
             stats.packets_sent.fetch_add(1, Ordering::Relaxed);
             stats
@@ -418,6 +487,8 @@ pub enum SenderError {
     Retransmit(#[from] RetransmitError),
     #[error("pacer error: {0}")]
     Pacer(#[from] PacerError),
+    #[error("media authentication error: {0}")]
+    Crypto(#[from] CryptoError),
     #[error("ABR error: {0}")]
     Abr(#[from] AbrError),
     #[error("send queue is full")]

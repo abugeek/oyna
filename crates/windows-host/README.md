@@ -2,8 +2,8 @@
 
 Windows OrchardStream game host: DXGI Desktop Duplication → NVENC H.264/HEVC
 → OPV2 UDP, with OPV1 TCP fallback and TCP input/control. Pairing is opt-in
-pinned TLS 1.3 + `OPA1` over TCP; the default remains trusted-LAN
-Compatibility mode.
+pinned TLS 1.3 + `OPA1`; paired OPV2 media is additionally sealed with
+AES-256-GCM. The default remains trusted-LAN Compatibility mode.
 
 ## Build
 
@@ -34,9 +34,10 @@ Arguments:
 | `--log-input` | off | log injected input for diagnostics |
 
 In the OrchardPane viewer, set the host to the Windows machine's IP (or
-`127.0.0.1` for a local loopback test), port 5901, and choose a transport:
-**UDP OPV2** for an unpaired legacy session, or paste the host's pairing code
-and use the automatic **TCP** transport for pinned TLS.
+`127.0.0.1` for a local loopback test), port 5901, and choose a transport.
+**UDP OPV2** works in both modes: legacy datagrams are plaintext, while paired
+datagrams are authenticated/encrypted. Paste the host's pairing code when the
+host was started with `--pairing-key-file`.
 
 ## Pairing (opt-in)
 
@@ -57,10 +58,14 @@ followed by a 256-bit client token. Clients pin the certificate and send
 `OPA1` plus the token before any OPV1 bytes. TLS 1.3 is the only accepted
 protocol, and authentication must finish within 10 seconds.
 
-Paired sessions carry media, input, audio, and clipboard inside TLS/TCP. OPV2
-UDP is rejected because its datagrams are not authenticated or encrypted. The
-Windows viewer and Android client keep the pairing code in memory only; the
-identity files are private to the host and should stay out of source control.
+Paired sessions carry input, audio, and clipboard inside TLS. OPV2 media is
+available in paired mode too: each datagram is encrypted with AES-256-GCM using
+a key derived from the pairing token with HKDF-SHA256. The 12-byte nonce is the
+session id plus a sender counter, the header and counter are authenticated as
+associated data, and the receiver rejects replays outside a 128-packet window.
+Plaintext OPV2 is rejected by a paired client. The Windows viewer and Android
+client keep the pairing code in memory only; the identity files are private to
+the host and should stay out of source control.
 
 Removing the key file while keeping `.identity` rotates the token for the same
 certificate and requires re-pairing. Replacing `.identity` changes the
@@ -102,8 +107,10 @@ host stays in legacy Compatibility mode with no authentication.
   encoder bitrate is fixed for the session. OPV2 pacing and FEC remain live.
 - Pairing is opt-in. Without `--pairing-key-file` the host is trusted-LAN only
   and has no authentication.
-- Paired sessions use TLS/TCP. OPV2 UDP remains unavailable until datagrams are
-  authenticated and encrypted.
+- Paired OPV2 datagrams use AES-256-GCM and a replay window; legacy OPV2 is
+  plaintext. The Windows host now uses DXGI Desktop Duplication at every frame
+  rate to avoid a WGC/WinRT teardown fault on back-to-back sessions; set
+  `ORCHARD_WGC_CAPTURE=1` to opt back into WGC for compatibility testing.
 - Audio is 48 kHz stereo signed 16-bit PCM from the default render endpoint.
   The Windows viewer schedules it on the video PTS clock; other clients still
   use simpler queues. Clipboard support is text-only.

@@ -16,7 +16,9 @@ import java.io.IOException
 import java.nio.ByteBuffer
 
 /** H.264 Annex-B -> MediaCodec -> Surface decoder. */
-class VideoDecoder {
+class VideoDecoder(
+    private val clock: PlaybackClock,
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
 
@@ -146,7 +148,8 @@ class VideoDecoder {
         while (true) {
             when (val index = decoder.dequeueOutputBuffer(info, 0)) {
                 in 0..Int.MAX_VALUE -> {
-                    decoder.releaseOutputBuffer(index, true)
+                    val targetNs = clock.targetNanos(info.presentationTimeUs)
+                    decoder.releaseOutputBuffer(index, maxOf(targetNs, System.nanoTime()))
                     decoded++
                     if (decoded % 30L == 0L) {
                         Log.i(TAG, "decoded=$decoded pts=${info.presentationTimeUs}")

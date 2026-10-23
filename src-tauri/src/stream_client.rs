@@ -436,6 +436,7 @@ async fn enqueue(manager: &StreamManager, packet: Vec<u8>) {
 struct UdpSession {
     socket: UdpSocket,
     session_id: u32,
+    media_token: Option<[u8; 32]>,
 }
 
 struct OpenedSession {
@@ -497,7 +498,7 @@ async fn open_session(
         Box::new(stream)
     };
 
-    let use_udp = request.udp && pairing_key.is_none();
+    let use_udp = request.udp;
     let mut udp_socket = None;
     let mut udp_session_id = 0;
     let mut udp_port = None;
@@ -550,14 +551,21 @@ async fn open_session(
         udp_socket.map(|socket| UdpSession {
             socket,
             session_id: udp_session_id,
+            media_token: pairing_key.map(|key| *key.token()),
         })
     } else {
         None
     };
     let mut info = parsed.info;
-    if pairing_key.is_some() {
+    if let Some(udp) = &udp {
+        info.transport = if udp.media_token.is_some() {
+            "tls+udp".to_string()
+        } else {
+            "udp".to_string()
+        };
+    } else if pairing_key.is_some() {
         info.transport = "tls".to_string();
-    } else if udp.is_none() {
+    } else {
         info.transport = "tcp".to_string();
     }
     Ok(OpenedSession {
@@ -788,7 +796,17 @@ fn spawn_udp_reader(
     metrics: MetricsHandle,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut receiver = Receiver::new(udp.session_id);
+        let mut receiver = if let Some(token) = udp.media_token {
+            match Receiver::with_token(udp.session_id, &token) {
+                Ok(receiver) => receiver,
+                Err(error) => {
+                    crate::app_log::append(&format!("authenticated UDP receiver failed: {error}"));
+                    return;
+                }
+            }
+        } else {
+            Receiver::new(udp.session_id)
+        };
         let mut loss = LossInjector::from_env();
         let mut reorderer = FrameReorderer::with_grace(UDP_REORDER_GRACE);
         let mut last_keyframe_request: Option<Instant> = None;
@@ -914,8 +932,8 @@ pub(crate) async fn connect_orchard_stream(
         } else {
             0
         },
-        // Paired sessions must not put media on unauthenticated OPV2 UDP.
-        udp: pairing_key.is_none() && matches!(transport.as_deref(), Some("udp" | "auto")),
+        // Paired UDP is authenticated with a key derived from the pairing token.
+        udp: matches!(transport.as_deref(), Some("udp" | "auto")),
     };
     let OpenedSession {
         info,

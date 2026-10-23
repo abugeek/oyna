@@ -9,8 +9,12 @@ import android.util.Log
  * buffer starts with the same 12-byte OPV1 video prefix used by TCP:
  * [u64 pts][u8 keyframe][3 reserved][Annex-B access unit].
  */
-class Opv2Receiver(sessionId: Int) : AutoCloseable {
-    private var handle: Long = nativeNew(sessionId)
+class Opv2Receiver(sessionId: Int, token: ByteArray? = null) : AutoCloseable {
+    private var handle: Long = if (token != null) {
+        nativeNewAuthenticated(sessionId, token)
+    } else {
+        nativeNew(sessionId)
+    }
 
     fun ingest(data: ByteArray) {
         val current = handle
@@ -50,6 +54,7 @@ class Opv2Receiver(sessionId: Int) : AutoCloseable {
     }
 
     private external fun nativeNew(sessionId: Int): Long
+    private external fun nativeNewAuthenticated(sessionId: Int, token: ByteArray): Long
     private external fun nativeIngest(handle: Long, data: ByteArray)
     private external fun nativePop(handle: Long): ByteArray?
     private external fun nativePoll(handle: Long): Boolean

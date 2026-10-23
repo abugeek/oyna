@@ -126,7 +126,11 @@ impl WindowsCapture {
         monitor: Monitor,
         flags: Arc<CaptureFlags>,
     ) -> Result<WindowsCaptureControl, String> {
-        if flags.fps <= 60 {
+        // DXGI Desktop Duplication is the default at every rate. The optional
+        // WGC backend is still available for compatibility testing, but WGC's
+        // WinRT teardown can fault when a second session starts in the same
+        // process, so it is no longer selected for 60 fps automatically.
+        if std::env::var("ORCHARD_WGC_CAPTURE").is_ok_and(|value| value == "1") {
             return start_wgc(monitor, flags);
         }
         let thread_flags = Arc::clone(&flags);

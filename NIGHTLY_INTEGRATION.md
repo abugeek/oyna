@@ -6,9 +6,11 @@ work plus the completed iOS/macOS feature branch.
 
 **Current state:** the original integration is on `master` at `75aa2bf`,
 tagged `verified-cross-platform-nightly-2026-10-23-final`. The follow-up
-Windows pinned TLS pairing and viewer media work is committed on top of it and
-tagged `verified-cross-platform-nightly-2026-10-23-pairing`. The iOS simulator
-suite passed 9/9, and the Windows/Android checks below passed.
+Windows pinned TLS pairing and viewer media work is tagged
+`verified-cross-platform-nightly-2026-10-23-pairing`. Round 2 (host
+concurrency, A/V sync, and authenticated OPV2 UDP) is tagged
+`verified-cross-platform-nightly-2026-10-23-authudp`. The iOS simulator suite
+passed 9/9, and the Windows/Android checks below passed.
 
 ## Follow-up: Windows pinned TLS pairing and viewer media
 
@@ -21,8 +23,8 @@ This pass closed the Windows-only gaps that did not need physical hardware:
 - The Windows host accepts `--pairing-key-file <path>`. It creates
   `<path>.identity/` (`host.cert.der`, `private-key.der`) on first use, prints
   the pairing code and fingerprint, accepts only TLS 1.3, and forces paired
-  media onto TLS/TCP. OPV2 UDP is rejected when pairing is enabled because
-  datagrams are not yet authenticated or encrypted.
+  media onto TLS or authenticated OPV2. Legacy OPV2 stays plaintext; paired
+  OPV2 datagrams are AES-GCM sealed.
 - Pairing stays opt-in: the Windows host remains in trusted-LAN Compatibility
   mode unless `--pairing-key-file` is supplied. Legacy TCP and UDP behavior is
   unchanged.
@@ -39,7 +41,27 @@ This pass closed the Windows-only gaps that did not need physical hardware:
 - Android gained `PairingKey.kt`, pinned TLS 1.3 + `OPA1`, a `TLS` / `TLS ON`
   button with paste/apply/clear dialog, and intent extras `pairing` or
   `pairingCode`. The code is held in memory only and is never persisted.
-  Paired Android sessions use TLS/TCP and disable UDP.
+  Paired Android sessions use TLS or authenticated OPV2.
+
+### Round 2: host concurrency, A/V sync, authenticated UDP
+
+- The Windows host now accepts connections concurrently. Only one session owns
+  capture/encode; a second client receives protocol ACK status 1 ("host already
+  streaming") instead of hanging in the TCP backlog. A guard releases the
+  single-session slot on every exit path.
+- Windows capture defaults to DXGI Desktop Duplication at all frame rates.
+  WGC is still available with `ORCHARD_WGC_CAPTURE=1`, but its WinRT teardown
+  faulted when a second session started in the same process.
+- Audio and video now share one session PTS epoch on Windows. The viewer,
+  Android, and iOS schedule audio against the video playout timeline with
+  bounded queues, silence fill, and late-packet dropping.
+- Paired OPV2 is authenticated and encrypted with AES-256-GCM. The key is
+  derived from the pairing token with HKDF-SHA256; each datagram carries a
+  sender counter, the OPV2 header and counter are AEAD associated data, and the
+  receiver enforces a 128-packet replay window. Legacy OPV2 remains plaintext.
+- Authenticated sender/receiver support is exposed through the Rust sender API,
+  C FFI (`opv2_sender_new_authenticated`, `opv2_receiver_new_authenticated`),
+  and Android JNI. iOS uses the same Rust receiver through its C header.
 
 ### Evidence
 
@@ -51,7 +73,8 @@ This pass closed the Windows-only gaps that did not need physical hardware:
   restored the exact host text locally.
 - **Android emulator ↔ Windows pinned-TLS host:** logs showed
   `OPA1 pairing authenticated`, H.264 2560x1440@60 decoded continuously, and
-  the UI showed `TLS ON` with `TLS/TCP media`.
+  the UI showed `TLS ON` with `TLS/TCP media` (the Round 2 run later negotiated
+  authenticated TLS+UDP).
 - **Wrong Android pairing code:** rejected locally with
   `CertificateException: pairing certificate pin mismatch`; the host logged
   `received fatal alert: CertificateUnknown`. The viewer never downgraded to
@@ -60,9 +83,25 @@ This pass closed the Windows-only gaps that did not need physical hardware:
   2560x1440@60 while audio arrived over TCP (`559 played / 0 dropped`);
   Android unpaired over TCP decoded H.264 2560x1440@60 with the same
   capabilities.
-- **Tests:** `orchardpane-pairing` 5/5; workspace tests excluding Tauri
-  133 passed, 1 ignored; Tauri 9/9; `cargo fmt --check` clean; UI typecheck and
-  lint clean; Android `:app:assembleDebug` successful.
+- **Busy rejection:** a first TCP client held the only session slot; a second
+  client received ACK kind 2 / status 1 and the host logged
+  `host already has an active session; rejecting second client`.
+- **Windows viewer ↔ Windows paired UDP:** `transport=tls+udp`, H.264
+  2560x1440@60, 60 decoded, audio `608 played / 0 dropped`, and the host stayed
+  alive. Datagrams are AES-GCM sealed; the plaintext path is rejected by
+  `Receiver::with_token`.
+- **iOS simulator ↔ macOS paired UDP:** metrics reported
+  `TLS 1.3 + AES-GCM UDP`, 1021 frames, 1012 audio buffers with 1002 played and
+  5 dropped.
+- **Android authenticated receiver:** UDP was requested with a pairing token,
+  the JNI receiver started, and the emulator NAT fallback reconnected over
+  TLS/TCP without crashing the host. Two back-to-back sessions with the new
+  DXGI default decoded H.264 2560x1440@60 and kept audio at `400 played / 0
+  dropped`.
+- **Tests:** `orchardpane-pairing` 5/5; transport 47/47 (including AES-GCM
+  tamper/replay tests); workspace tests excluding Tauri passed; Tauri 9/9;
+  `cargo fmt --check` clean; UI typecheck and lint clean; Android
+  `:app:assembleDebug` successful; iOS simulator suite 9/9.
 
 ## What was integrated
 
@@ -157,7 +196,7 @@ This pass closed the Windows-only gaps that did not need physical hardware:
 
 ### Build/test result
 
-- `cargo test -p orchardpane-transport`: **44 passed**.
+- `cargo test -p orchardpane-transport`: **47 passed**.
 - `cargo test -p orchardpane-windows-host`: **5 passed**, keyboard integration
   ignored (requires an interactive desktop).
 - `cargo check --workspace --exclude orchardpane-tauri`: clean.
@@ -176,20 +215,19 @@ This pass closed the Windows-only gaps that did not need physical hardware:
    trusted-LAN Compatibility mode.
 2. **OPV2 on a real Android device.** The emulator NAT cannot receive
    host-initiated UDP; the client correctly falls back to TCP. Real-device LAN
-   testing is still needed. Paired sessions intentionally stay on TCP because
-   OPV2 datagrams are not authenticated or encrypted.
-3. **A/V sync outside the Windows viewer.** The Windows viewer now schedules
-   audio on the video PTS timeline. Android still writes PCM through
-   `AudioTrack` without a shared media clock, and iOS uses a fixed 150 ms audio
-   queue. Porting PTS scheduling to both clients remains.
+   testing is still needed, including the new AES-GCM authenticated path.
+3. **Objective A/V sync measurement.** Windows, Android, and iOS now schedule
+   audio on the shared video PTS timeline, but sync was judged from logs and
+   playback stability, not measured with an external camera or audio probe.
 4. **External-camera glass-to-glass latency.** Capture-to-present software
    timing remains ~14.4 ms; a physical camera filming both displays is needed
    for a true glass-to-glass measurement.
 5. **Physical input hardware.** Physical mouse and gamepad injection paths have
    unit/integration coverage, but this pass did not re-verify real hardware.
 6. **HDR and 10-bit capture.** Windows capture is still SDR BGRA8.
-7. **Paired OPV2.** Datagram authentication/encryption is required before UDP
-   can be enabled for pinned-TLS sessions.
+7. **WGC backend.** DXGI is now the default because WGC faulted on the second
+   session in one process. WGC remains behind `ORCHARD_WGC_CAPTURE=1` and needs
+   a WinRT teardown fix before it can be the default again.
 
 ## Reproduce the main checks
 

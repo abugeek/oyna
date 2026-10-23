@@ -23,8 +23,9 @@ final class ClientSession {
     var trackpadMode = false
     var dragLock = false
     private(set) var cursor = CGPoint(x: 640, y: 360)
-    let presenter = VideoPresenter()
-    let audio = AudioPlayback()
+    let clock: PlaybackClock
+    let presenter: VideoPresenter
+    let audio: AudioPlayback
     let library = HostLibrary()
     let discovery = HostDiscovery()
     @ObservationIgnored private var engine: StreamEngine?
@@ -45,6 +46,10 @@ final class ClientSession {
     @ObservationIgnored private let logger = Logger(subsystem: "dev.orchardpane.mobile", category: "stream")
 
     init() {
+        let clock = PlaybackClock()
+        self.clock = clock
+        self.presenter = VideoPresenter(clock: clock)
+        self.audio = AudioPlayback(clock: clock)
         let overrides = ["--host", "--port", "--legacy", "--pairing-file", "--pairing-document", "--autoconnect"]
         if !overrides.contains(where: ProcessInfo.processInfo.arguments.contains), let host = library.hosts.first {
             settings = host.settings
@@ -62,7 +67,6 @@ final class ClientSession {
                 catch { errorMessage = error.localizedDescription; return }
             }
             guard PairingStore.load(id: settings.id) != nil else { errorMessage = ClientError.pairing.localizedDescription; return }
-            settings.udp = false
         }
         wantsConnection = true
         reconnectCount = 0

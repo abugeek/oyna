@@ -92,6 +92,8 @@ class StreamClient(
 
     private data class Packet(val kind: Int, val payload: ByteArray)
 
+    private class HostBusyException : IOException("host is already streaming to another client")
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _status = MutableStateFlow("connecting to $host:$port")
     val status: StateFlow<String> = _status.asStateFlow()
@@ -132,8 +134,8 @@ class StreamClient(
     private val pairing: PairingKey? = PairingKey.parse(pairingCode)
     private val pairingInvalid = !pairingCode.isNullOrBlank() && pairing == null
 
-    // OPV2 datagrams are unauthenticated, so paired media must stay on TLS.
-    private var wantsUdp = udp && pairing == null && Opv2Receiver.available
+    // OPV2 datagrams are encrypted when a pairing token is present.
+    private var wantsUdp = udp && Opv2Receiver.available
 
     val paired: Boolean
         get() = pairing != null
@@ -151,6 +153,9 @@ class StreamClient(
 
     @Volatile
     private var lastUdpTransport = false
+
+    @Volatile
+    private var lastAckStatus = -1
 
     @Volatile
     private var handshakeComplete = false
@@ -333,6 +338,11 @@ class StreamClient(
                 if (currentCoroutineContext().isActive) {
                     _status.value = "disconnected; reconnecting"
                 }
+            } catch (busy: HostBusyException) {
+                Log.w(TAG, "host busy")
+                if (currentCoroutineContext().isActive) {
+                    _status.value = "host already streaming to another client; retrying"
+                }
             } catch (error: IOException) {
                 Log.e(TAG, "connection failed", error)
                 if (currentCoroutineContext().isActive) {
@@ -393,7 +403,7 @@ class StreamClient(
             try {
                 val datagram = DatagramSocket().apply { soTimeout = 10 }
                 val session = Random.nextInt(1, Int.MAX_VALUE)
-                val receiver = Opv2Receiver(session)
+                val receiver = Opv2Receiver(session, pairing?.token)
                 udpSocket = datagram
                 udpReceiver = receiver
                 udpPort = datagram.localPort
@@ -422,11 +432,14 @@ class StreamClient(
             throw IOException("host did not acknowledge hello")
         }
         if (!applyAck(reply.payload)) {
-            if (helloCodec == 2) {
-                helloCodec = 1
-                Log.w(TAG, "HEVC rejected by host; retrying with H.264")
+            when (lastAckStatus) {
+                1 -> throw HostBusyException()
+                2 -> if (helloCodec == 2) {
+                    helloCodec = 1
+                    Log.w(TAG, "HEVC rejected by host; retrying with H.264")
+                }
             }
-            throw IOException("host rejected hello")
+            throw IOException("host rejected hello (status $lastAckStatus)")
         }
         if (lastUdpTransport) {
             val datagram = udpSocket
@@ -517,22 +530,22 @@ class StreamClient(
     }
 
     private fun applyAck(payload: ByteArray): Boolean {
-        if (payload.size < 9 || payload[0].toInt() != 0) {
+        lastAckStatus = payload.firstOrNull()?.toInt() ?: -1
+        if (payload.size < 9 || lastAckStatus != 0) {
             return false
         }
         val width = u16(payload, 2)
         val height = u16(payload, 4)
         val fps = u16(payload, 6)
         val codec = if (payload[1].toInt() == 2) "HEVC" else "H.264"
-        val udpTransport = payload.size > 20 && payload[20].toInt() != 0 && pairing == null
+        val udpTransport = payload.size > 20 && payload[20].toInt() != 0
         lastUdpTransport = udpTransport
         currentFps = fps
-        val transport = if (pairing != null) {
-            "TLS/TCP media"
-        } else if (udpTransport) {
-            "UDP media"
-        } else {
-            "TCP media"
+        val transport = when {
+            pairing != null && udpTransport -> "TLS + AES-GCM UDP"
+            udpTransport -> "UDP media"
+            pairing != null -> "TLS/TCP media"
+            else -> "TCP media"
         }
         _videoSize.value = VideoSize(width, height, fps, codec, transport)
         _status.value = "$codec ${width}x$height@$fps $transport"

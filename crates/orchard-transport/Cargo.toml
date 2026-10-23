@@ -10,6 +10,7 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 [dependencies]
 reed-solomon-erasure.workspace = true
 thiserror.workspace = true
+ring = "0.17"
 jni = { version = "0.21.1", optional = true }
 
 [features]

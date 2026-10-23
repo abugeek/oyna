@@ -13,6 +13,7 @@ pub mod abr;
 #[cfg(feature = "android-jni")]
 mod android_jni;
 pub mod control;
+pub mod crypto;
 pub mod fec;
 pub mod ffi;
 pub mod fragment;
@@ -28,6 +29,9 @@ pub mod sender;
 pub use abr::{AbrConfig, AbrController, AbrDecision, AbrError, AbrReason, ReceiverReport};
 pub use control::{
     decode_feedback, decode_nack, encode_feedback, encode_nack, ControlError, MAX_NACK_INDICES,
+};
+pub use crypto::{
+    derive_media_key, CryptoError, MediaCipher, ReplayWindow, AUTHENTICATED_FLAG, AUTH_OVERHEAD,
 };
 pub use fec::{FecConfig, FecDecoder, FecEncoder, FecError};
 pub use fragment::{FragmentError, Fragmenter, FrameRef};

@@ -10,13 +10,14 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_input_injector::{GuestPermission, InputInjector};
 use orchardpane_pairing::{accept_paired, HostIdentity, AUTH_TIMEOUT};
 use orchardpane_transport::{NackRequest, SenderConfig, ThreadedSender, MAX_DATAGRAM_SIZE};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
 use crate::audio::AudioCapture;
@@ -24,8 +25,8 @@ use crate::capture::{
     host_monotonic_us, CaptureFlags, FrameSink, WindowsCapture, WindowsCaptureControl,
 };
 use crate::protocol::{
-    self, ControlEvent, FeedbackEvent, Hello, KeyEvent, MouseEvent, NackEvent, CONTROL_AUDIO,
-    CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME,
+    self, ControlEvent, FeedbackEvent, Hello, KeyEvent, MouseEvent, NackEvent, ACK_STATUS_BUSY,
+    CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME,
     CONTROL_SET_BITRATE, CONTROL_SET_FPS, TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_HELLO,
     TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING,
 };
@@ -80,20 +81,15 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
             if let Ok(code) = std::fs::read_to_string(path) {
                 tracing::info!(pairing_code = %code.trim(), "pairing code for clients");
             }
-            Some(identity)
+            Some(Arc::new(identity))
         }
         None => None,
     };
-    let acceptor = pairing
-        .as_ref()
-        .map(HostIdentity::acceptor)
-        .transpose()
-        .map_err(|error| format!("TLS acceptor: {error}"))?;
 
     tracing::info!(addr = %listener.local_addr().map(|addr| addr.to_string()).unwrap_or_default(), "OrchardStream Windows NVENC host listening");
-    if acceptor.is_some() {
+    if pairing.is_some() {
         tracing::info!(
-            "pinned TLS mode: clients must paste the pairing code; OPV2 UDP stays disabled"
+            "pinned TLS mode: clients must paste the pairing code; OPV2 UDP is AES-GCM authenticated"
         );
     } else {
         tracing::info!(
@@ -110,7 +106,7 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
         "windows",
         "hevc,h264",
         args.fps,
-        acceptor.is_some(),
+        pairing.is_some(),
     ) {
         Ok(advertiser) => {
             tracing::info!(%instance_name, port = args.port, "advertising _orchardpane._tcp over mDNS");
@@ -122,6 +118,7 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
         }
     };
 
+    let busy = Arc::new(AtomicBool::new(false));
     loop {
         let (stream, peer) = listener
             .accept()
@@ -129,29 +126,112 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
             .map_err(|error| format!("accept: {error}"))?;
         let _ = stream.set_nodelay(true);
         tracing::info!(%peer, "client connected");
-        let result = if let (Some(identity), Some(acceptor)) = (pairing.as_ref(), acceptor.as_ref())
-        {
-            match tokio::time::timeout(
+        let connection_args = args.clone();
+        let connection_pairing = pairing.clone();
+        let connection_busy = Arc::clone(&busy);
+        tokio::spawn(async move {
+            let result = handle_connection(
+                stream,
+                peer,
+                connection_args,
+                connection_pairing,
+                connection_busy,
+            )
+            .await;
+            if let Err(error) = result {
+                tracing::warn!(%peer, %error, "client session ended with error");
+            }
+            tracing::info!(%peer, "client disconnected");
+        });
+    }
+}
+
+/// Owns the single active-session slot and releases it on every exit path.
+struct BusyGuard(Arc<AtomicBool>);
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+async fn handle_connection(
+    stream: TcpStream,
+    peer: SocketAddr,
+    args: HostArgs,
+    pairing: Option<Arc<HostIdentity>>,
+    busy: Arc<AtomicBool>,
+) -> Result<(), String> {
+    // Reserve the host before the TLS/hello exchange so a second client cannot
+    // race the first one into the capture/encoder setup.
+    let active = busy
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok();
+    let _guard = active.then(|| BusyGuard(Arc::clone(&busy)));
+
+    match pairing {
+        Some(identity) => {
+            let acceptor = identity
+                .acceptor()
+                .map_err(|error| format!("TLS acceptor: {error}"))?;
+            let stream = match tokio::time::timeout(
                 AUTH_TIMEOUT,
-                accept_paired(acceptor, stream, identity.pairing_key()),
+                accept_paired(&acceptor, stream, identity.pairing_key()),
             )
             .await
             {
                 Ok(Ok(stream)) => {
                     tracing::info!(%peer, "paired client authenticated");
-                    serve_client(stream, peer, &args, true).await
+                    stream
                 }
-                Ok(Err(error)) => Err(format!("paired handshake: {error}")),
-                Err(_) => Err("paired handshake timed out".to_string()),
+                Ok(Err(error)) => return Err(format!("paired handshake: {error}")),
+                Err(_) => return Err("paired handshake timed out".to_string()),
+            };
+            if active {
+                serve_client(stream, peer, &args, Some(identity.pairing_key().token())).await
+            } else {
+                reject_busy(stream, peer).await
             }
-        } else {
-            serve_client(stream, peer, &args, false).await
-        };
-        if let Err(error) = result {
-            tracing::warn!(%peer, %error, "client session ended with error");
         }
-        tracing::info!(%peer, "client disconnected");
+        None => {
+            if active {
+                serve_client(stream, peer, &args, None).await
+            } else {
+                reject_busy(stream, peer).await
+            }
+        }
     }
+}
+
+/// Reads the new client's hello and answers with the protocol's busy status
+/// instead of leaving the TCP connection queued behind the active session.
+async fn reject_busy<S>(mut stream: S, peer: SocketAddr) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (kind, payload) =
+        tokio::time::timeout(Duration::from_secs(5), protocol::read_packet(&mut stream))
+            .await
+            .map_err(|_| "busy handshake timed out".to_string())?
+            .map_err(|error| format!("read hello: {error}"))?;
+    if kind != TYPE_HELLO {
+        return Err(format!("expected hello, got packet type {kind}"));
+    }
+    let hello = Hello::parse(&payload).ok_or_else(|| "malformed hello".to_string())?;
+    tracing::warn!(
+        %peer,
+        codec = hello.codec,
+        "host already has an active session; rejecting second client"
+    );
+    let ack = protocol::hello_ack(ACK_STATUS_BUSY, hello.codec, 0, 0, 0, 0, 0.0, 0.0, 0);
+    stream
+        .write_all(&ack)
+        .await
+        .map_err(|error| format!("write busy ack: {error}"))?;
+    stream
+        .flush()
+        .await
+        .map_err(|error| format!("flush busy ack: {error}"))
 }
 
 fn hex_fingerprint(bytes: &[u8]) -> String {
@@ -217,7 +297,7 @@ async fn serve_client<S>(
     stream: S,
     peer: SocketAddr,
     args: &HostArgs,
-    paired: bool,
+    media_token: Option<&[u8; 32]>,
 ) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -294,14 +374,14 @@ where
         .min(args.bitrate_kbps.max(1_000));
     let target_bitrate_bps = bitrate_kbps.saturating_mul(1_000);
 
-    if paired && hello.use_udp() {
-        tracing::warn!(%peer, "paired session requested OPV2 UDP; keeping media on TLS/TCP");
+    if let (Some(_), true) = (media_token, hello.use_udp()) {
+        tracing::info!(%peer, "paired session using authenticated OPV2 UDP");
     }
-    let sender = if !paired && hello.use_udp() {
+    let sender = if hello.use_udp() {
         let udp_port = hello.udp_port.unwrap_or(0);
         let session_id = hello.udp_session.unwrap_or(0);
         let peer_addr = SocketAddr::new(peer.ip(), udp_port);
-        match ThreadedSender::new(SenderConfig {
+        let config = SenderConfig {
             session_id,
             peer: peer_addr,
             target_bitrate_bps,
@@ -313,7 +393,12 @@ where
             parity_shards: if codec == 2 { 4 } else { 2 },
             queue_frames: 8,
             max_datagram_size: MAX_DATAGRAM_SIZE,
-        }) {
+        };
+        let created = match media_token {
+            Some(token) => ThreadedSender::new_authenticated(config, token),
+            None => ThreadedSender::new(config),
+        };
+        match created {
             Ok(sender) => Some(Arc::new(sender)),
             Err(error) => {
                 tracing::warn!(?error, "OPV2 sender failed; falling back to TCP video");
@@ -339,10 +424,14 @@ where
     .await;
     let audio_enabled = Arc::new(AtomicBool::new(false));
     let audio_stop = Arc::new(AtomicBool::new(false));
+    // Audio and video share one session epoch so both PTS streams land on the
+    // same client playout clock.
+    let epoch_us = Arc::new(AtomicU64::new(host_monotonic_us()));
     let audio_capture = match AudioCapture::start(
         packet_tx.clone(),
         Arc::clone(&audio_enabled),
         Arc::clone(&audio_stop),
+        Arc::clone(&epoch_us),
     ) {
         Ok(capture) => Some(capture),
         Err(error) => {
@@ -368,7 +457,7 @@ where
         stop: Arc::new(AtomicBool::new(false)),
         force_keyframe: Arc::new(AtomicBool::new(false)),
         wgc_closed: Arc::new(AtomicBool::new(false)),
-        epoch_us: Arc::new(AtomicU64::new(0)),
+        epoch_us: Arc::clone(&epoch_us),
         sink,
         fps,
         bitrate_bps: target_bitrate_bps,

@@ -153,6 +153,7 @@ final class StreamServer {
     func run() throws {
         let listener = try makeListener(port: options.pairingKeyFile == nil ? options.port : 0,
                                         loopback: options.pairingKeyFile != nil)
+        var mediaToken: Data?
         if let keyFile = options.pairingKeyFile {
             var address = sockaddr_in()
             var length = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -163,6 +164,10 @@ final class StreamServer {
             let secure = try PairedListener(port: options.port, backendPort: UInt16(bigEndian: address.sin_port), keyFile: keyFile)
             pairedListener = secure
             secure.start()
+            if let code = try? String(contentsOfFile: keyFile, encoding: .utf8),
+               let credential = PairingCode.key(from: code), credential.count == 64 {
+                mediaToken = Data(credential.suffix(32))
+            }
             log("TLS 1.3 pairing enabled; pairing key stored in \(keyFile)")
         }
         log("OrchardPane host listening on 0.0.0.0:\(options.port)")
@@ -188,7 +193,7 @@ final class StreamServer {
                 continue
             }
 
-            let session = ClientSession(fd: clientFD, options: options)
+            let session = ClientSession(fd: clientFD, options: options, mediaToken: mediaToken)
             DispatchQueue.global(qos: .userInitiated).async {
                 session.run()
                 self.busyLock.lock()
@@ -202,6 +207,7 @@ final class StreamServer {
 final class ClientSession {
     private let fd: Int32
     private let options: HostOptions
+    private let mediaToken: Data?
     private let writeLock = NSLock()
     private let stats = StreamStats()
 
@@ -223,9 +229,10 @@ final class ClientSession {
     private var replayClip: ReplayClip?
     private let replayQueue = DispatchQueue(label: "orchardpane.mock.replay", qos: .userInitiated)
 
-    init(fd: Int32, options: HostOptions) {
+    init(fd: Int32, options: HostOptions, mediaToken: Data?) {
         self.fd = fd
         self.options = options
+        self.mediaToken = mediaToken
     }
 
     func run() {
@@ -644,10 +651,24 @@ final class ClientSession {
     }
 
     private func startUDPSender(hello: HelloRequest, bitrate: Int) -> Bool {
-        guard options.pairingKeyFile == nil, hello.useUdp, let port = hello.udpPort,
+        guard hello.useUdp, let port = hello.udpPort,
               let session = hello.udpSession, port != 0, let peer = peerIPv4(fd) else { return false }
-        udpSender = peer.withCString { opv2_sender_new(session, $0, port, UInt32(max(1000, bitrate)) * 1000, 10, 2, 8) }
-        log(udpSender == nil ? "OPV2 UDP sender could not start; using TCP" : "OPV2 UDP sender ready for \(peer):\(port)")
+        if let mediaToken, mediaToken.count == 32 {
+            udpSender = mediaToken.withUnsafeBytes { token in
+                peer.withCString { peerPointer in
+                    opv2_sender_new_authenticated(
+                        session, peerPointer, port, UInt32(max(1000, bitrate)) * 1000,
+                        10, 2, 8,
+                        token.bindMemory(to: UInt8.self).baseAddress, 32)
+                }
+            }
+        } else {
+            udpSender = peer.withCString {
+                opv2_sender_new(session, $0, port, UInt32(max(1000, bitrate)) * 1000, 10, 2, 8)
+            }
+        }
+        log(udpSender == nil ? "OPV2 UDP sender could not start; using TCP"
+            : "OPV2 UDP sender ready for \(peer):\(port)\(mediaToken == nil ? "" : " (AES-GCM)")")
         return udpSender != nil
     }
 

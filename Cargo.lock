@@ -2980,6 +2980,7 @@ version = "1.0.0"
 dependencies = [
  "jni",
  "reed-solomon-erasure",
+ "ring",
  "thiserror 1.0.69",
 ]
 

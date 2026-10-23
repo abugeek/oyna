@@ -9,13 +9,15 @@
     clippy::cast_possible_truncation
 )]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tokio::sync::mpsc as tokio_mpsc;
+
+use crate::capture::host_monotonic_us;
 
 use windows::core::IUnknown;
 use windows::Win32::Media::Audio::{
@@ -43,13 +45,16 @@ impl AudioCapture {
         packet_tx: tokio_mpsc::Sender<Vec<u8>>,
         enabled: Arc<AtomicBool>,
         stop: Arc<AtomicBool>,
+        epoch_us: Arc<AtomicU64>,
     ) -> Result<Self, String> {
         let (ready_tx, ready_rx) = mpsc::channel();
         let thread_stop = Arc::clone(&stop);
         let thread_enabled = Arc::clone(&enabled);
         let join = thread::Builder::new()
             .name("orchardpane-audio".to_string())
-            .spawn(move || capture_thread(packet_tx, thread_enabled, thread_stop, ready_tx))
+            .spawn(move || {
+                capture_thread(packet_tx, thread_enabled, thread_stop, epoch_us, ready_tx)
+            })
             .map_err(|error| format!("start audio thread: {error}"))?;
         match ready_rx.recv_timeout(Duration::from_secs(3)) {
             Ok(Ok(())) => Ok(Self {
@@ -93,6 +98,7 @@ fn capture_thread(
     packet_tx: tokio_mpsc::Sender<Vec<u8>>,
     enabled: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    epoch_us: Arc<AtomicU64>,
     ready: mpsc::Sender<Result<(), String>>,
 ) {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -100,7 +106,7 @@ fn capture_thread(
     match initialized {
         Ok((client, capture, format)) => {
             let _ = ready.send(Ok(()));
-            run_capture(client, capture, format, packet_tx, enabled, stop);
+            run_capture(client, capture, format, packet_tx, enabled, stop, epoch_us);
         }
         Err(error) => {
             let _ = ready.send(Err(error));
@@ -182,8 +188,8 @@ fn run_capture(
     packet_tx: tokio_mpsc::Sender<Vec<u8>>,
     enabled: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    epoch_us: Arc<AtomicU64>,
 ) {
-    let started = Instant::now();
     let mut pending: Vec<u8> = Vec::with_capacity(CHUNK_BYTES * 2);
     while !stop.load(Ordering::Relaxed) {
         let mut packet_frames = match unsafe { capture.GetNextPacketSize() } {
@@ -216,7 +222,8 @@ fn run_capture(
                 append_resampled(&mut pending, bytes, frames as usize, mix);
                 while pending.len() >= CHUNK_BYTES {
                     let pcm: Vec<u8> = pending.drain(..CHUNK_BYTES).collect();
-                    let pts = u64::try_from(started.elapsed().as_micros()).unwrap_or(0);
+                    let epoch = epoch_us.load(Ordering::Relaxed);
+                    let pts = host_monotonic_us().saturating_sub(epoch);
                     let _ = packet_tx.try_send(protocol::audio_packet(
                         pts,
                         OUTPUT_RATE,

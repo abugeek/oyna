@@ -108,16 +108,80 @@ pub unsafe extern "C" fn opv2_sender_new(
     parity_shards: u8,
     queue_frames: u32,
 ) -> *mut c_void {
-    if peer_ip.is_null() || peer_port == 0 {
+    let Some(config) = sender_config(
+        session_id,
+        peer_ip,
+        peer_port,
+        bitrate_bps,
+        data_shards,
+        parity_shards,
+        queue_frames,
+    ) else {
+        return ptr::null_mut();
+    };
+    match ThreadedSender::new(config) {
+        Ok(sender) => Box::into_raw(Box::new(sender)).cast::<c_void>(),
+        Err(_) => ptr::null_mut(),
+    }
+}
+
+/// Creates a sender whose OPV2 datagrams are authenticated and encrypted with
+/// the 32-byte pairing token.
+///
+/// # Safety
+///
+/// `peer_ip` must be a valid NUL-terminated UTF-8 string and `token` must point
+/// to 32 readable bytes for the duration of the call. The returned handle must
+/// be released with [`opv2_sender_free`].
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_new_authenticated(
+    session_id: u32,
+    peer_ip: *const c_char,
+    peer_port: u16,
+    bitrate_bps: u32,
+    data_shards: u8,
+    parity_shards: u8,
+    queue_frames: u32,
+    token: *const u8,
+    token_len: usize,
+) -> *mut c_void {
+    if token.is_null() || token_len != 32 {
         return ptr::null_mut();
     }
-    let Ok(ip_text) = CStr::from_ptr(peer_ip).to_str() else {
+    let Some(config) = sender_config(
+        session_id,
+        peer_ip,
+        peer_port,
+        bitrate_bps,
+        data_shards,
+        parity_shards,
+        queue_frames,
+    ) else {
         return ptr::null_mut();
     };
-    let Ok(ip) = ip_text.parse::<IpAddr>() else {
-        return ptr::null_mut();
-    };
-    let config = SenderConfig {
+    let mut key = [0u8; 32];
+    key.copy_from_slice(slice::from_raw_parts(token, 32));
+    match ThreadedSender::new_authenticated(config, &key) {
+        Ok(sender) => Box::into_raw(Box::new(sender)).cast::<c_void>(),
+        Err(_) => ptr::null_mut(),
+    }
+}
+
+unsafe fn sender_config(
+    session_id: u32,
+    peer_ip: *const c_char,
+    peer_port: u16,
+    bitrate_bps: u32,
+    data_shards: u8,
+    parity_shards: u8,
+    queue_frames: u32,
+) -> Option<SenderConfig> {
+    if peer_ip.is_null() || peer_port == 0 {
+        return None;
+    }
+    let ip_text = CStr::from_ptr(peer_ip).to_str().ok()?;
+    let ip = ip_text.parse::<IpAddr>().ok()?;
+    Some(SenderConfig {
         session_id,
         peer: (ip, peer_port).into(),
         target_bitrate_bps: bitrate_bps,
@@ -125,11 +189,7 @@ pub unsafe extern "C" fn opv2_sender_new(
         parity_shards,
         queue_frames: usize::try_from(queue_frames).unwrap_or(8),
         max_datagram_size: MAX_DATAGRAM_SIZE,
-    };
-    match ThreadedSender::new(config) {
-        Ok(sender) => Box::into_raw(Box::new(sender)).cast::<c_void>(),
-        Err(_) => ptr::null_mut(),
-    }
+    })
 }
 
 /// Queues one encoded access unit.

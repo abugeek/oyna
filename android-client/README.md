@@ -18,7 +18,7 @@ without helping the video/IME path.
 - OPV2/UDP media through the shared Rust FEC/reorder receiver (JNI), with
   automatic fallback to OPV1/TCP when host-initiated UDP is unreachable.
 - Optional pinned TLS 1.3 pairing (`TLS` / `TLS ON`): certificate pin plus
-  `OPA1` token, with UDP disabled for paired sessions.
+  `OPA1` token, with AES-256-GCM authenticated OPV2 when the host supports it.
 - Host capabilities (`HostFeatures` JSON): audio, clipboard, displays, and
   adaptive frame-rate support.
 - 48 kHz mono/stereo PCM playback from OPV1 type 13 packets and a mute toggle.
@@ -116,7 +116,8 @@ never downgrade to plaintext if the certificate pin or token is wrong.
   sends wheel packets.
 - Two-finger drag: wheel scrolling in absolute or relative mode.
 - `TLS` / `TLS ON`: opens the pinned TLS pairing dialog. Applying a valid
-  Base64 code reconnects over TLS/TCP; clearing it returns to legacy transport.
+  Base64 code reconnects over TLS and enables authenticated OPV2 if the host
+  advertises it; clearing it returns to legacy transport.
 - `AUD`: mutes/unmutes host audio when the host advertises audio.
 - `CLIP`: sends the device clipboard, or fetches the host clipboard. Fetched
   text is copied to the Android clipboard automatically.
@@ -144,9 +145,11 @@ never downgrade to plaintext if the certificate pin or token is wrong.
   initializing 48 kHz stereo playback on the device.
 - Windows pinned TLS host: the Pixel_10a emulator logged
   `OPA1 pairing authenticated`, displayed `TLS ON`, decoded H.264 2560x1440@60
-  continuously over TLS/TCP, and received audio/clipboard capabilities. A
-  wrong code was rejected with `CertificateException: pairing certificate pin
-  mismatch`; the host logged `received fatal alert: CertificateUnknown`.
+  continuously, and received audio/clipboard capabilities. With `udp=true` it
+  creates an authenticated Rust receiver, requests OPV2, and cleanly falls back
+  to TLS/TCP when the emulator NAT cannot deliver host datagrams. A wrong code
+  was rejected with `CertificateException: pairing certificate pin mismatch`;
+  the host logged `received fatal alert: CertificateUnknown`.
 - Legacy unpaired regression: the same emulator connected without a pairing
   code, negotiated no TLS, and decoded H.264 2560x1440@60 over TCP with audio
   and clipboard capabilities intact.
@@ -182,10 +185,13 @@ adb shell am start -n dev.orchardpane.mobile/.MainActivity --es host 10.0.2.2
 
 - Windows pinned TLS pairing is opt-in (`--pairing-key-file`). Legacy hosts
   without a pairing code still use unencrypted Compatibility mode.
-- Paired sessions are TCP-only. OPV2 UDP needs datagram authentication and
-  encryption before it can be enabled with a pairing code.
-- Android audio is 48 kHz PCM written through `AudioTrack` without the video
-  PTS clock used by the Windows viewer. A/V sync on Android remains open.
+- Paired OPV2 is encrypted with AES-256-GCM when the host supports it. The
+  Android emulator cannot receive host-initiated UDP through its NAT, so
+  emulator runs exercise the authenticated receiver setup and then fall back
+  to TLS/TCP; real-device UDP remains the hardware validation item.
+- Android audio now shares a PTS playout clock with video in `AudioPlayer` and
+  `VideoDecoder`, with silence fill and late-packet dropping.
+- `TLS ON` paired sessions use a 50 ms startup playout lead for A/V alignment.
 - External-camera glass-to-glass latency measurement requires physical camera
   positioning; only capture-to-present software timing is automated.
 - Physical mouse and gamepad paths exist, but this pairing pass used the

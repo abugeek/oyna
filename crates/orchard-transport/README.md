@@ -14,16 +14,17 @@ control connection; only media and parity datagrams use UDP.
 
 ## Wire format
 
-All integers are big-endian. A media datagram is `40 + payload_len` bytes and
+All integers are big-endian. A media datagram is `44 + payload_len` bytes and
 must stay below the path MTU; the default budget is 1200 bytes including the
-header.
+header. Authenticated datagrams add 24 bytes (counter plus GCM tag) and shrink
+the fragment budget accordingly.
 
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 4 | Magic `OPV2` |
 | 4 | 1 | Packet type: video, parity, hello, helloAck, NACK, feedback, LTR ack, ping, pong |
 | 5 | 1 | Flags: keyframe, last fragment, retransmit, FEC parity |
-| 6 | 2 | Header length; currently 40 |
+| 6 | 2 | Header length; currently 44 |
 | 8 | 4 | Session id |
 | 12 | 4 | Packet sequence |
 | 16 | 4 | Frame id |
@@ -37,6 +38,7 @@ header.
 | 36 | 1 | FEC parity count `M` |
 | 37 | 1 | Reserved |
 | 38 | 2 | Payload length |
+| 40 | 4 | FNV-1a frame checksum |
 
 Every media packet, including parity, carries `frame_size`, its fragment
 bounds, and its group's `K`/`M`. A receiver can reconstruct and trim a partial
@@ -57,6 +59,17 @@ remains self-describing.
 result to `frame_size`. Recovered middle shards are zero-padded by the codec;
 the final truncation removes only the tail padding.
 
+## Authenticated media
+
+When a pairing token is configured, `MediaCipher` derives an AES-256-GCM key
+with HKDF-SHA256. Each datagram gets flag bit `0x10`, an 8-byte sender counter,
+and a 16-byte tag. The nonce is the session id plus the counter; the OPV2 header
+and counter are AEAD associated data. `Receiver` authenticates before feeding
+the assembler and enforces a 128-packet replay window. `ThreadedSender` reserves
+24 bytes of the datagram budget for this overhead and re-encrypts NACK
+retransmissions with fresh counters. Unpaired senders/receivers keep the
+plaintext format.
+
 ## Modules
 
 | Module | Responsibility |
@@ -71,6 +84,7 @@ the final truncation removes only the tail padding.
 | `abr` | Receiver-report bitrate and parity controller |
 | `sender` | Bounded queue and background UDP sender, cache, pacer, and ABR |
 | `receiver` | Datagram receive state, NACK cadence, and frame-id reorderer |
+| `crypto` | HKDF-SHA256 media key, AES-256-GCM datagram seal/open, replay window |
 | `control` | NACK and receiver-report payloads carried over the TCP channel |
 | `ffi` | Narrow C ABI used by the macOS Swift host |
 

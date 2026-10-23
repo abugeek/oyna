@@ -7,12 +7,16 @@ final class VideoPresenter {
     let layer = AVSampleBufferDisplayLayer()
     private let synchronizer = AVSampleBufferRenderSynchronizer()
     private let receiver: AVSampleBufferVideoRenderer.Receiver
+    private let clock: PlaybackClock
+    private var timelineAnchorPtsUs: UInt64?
+    private var started = false
 
-    init() {
+    init(clock: PlaybackClock) {
+        self.clock = clock
         layer.videoGravity = .resizeAspect
         layer.backgroundColor = CGColor(gray: 0, alpha: 1)
         receiver = synchronizer.sampleBufferReceiver(adding: layer.sampleBufferRenderer)
-        synchronizer.setRate(1, time: .zero)
+        synchronizer.setRate(0, time: .zero)
     }
 
     func display(_ frame: DecodedFrame) throws {
@@ -24,7 +28,18 @@ final class VideoPresenter {
             presentationTimeStamp: CMTime(value: Int64(frame.ptsMicroseconds), timescale: 1_000_000),
             decodeTimeStamp: .invalid)
         let sample = try CMSampleBuffer(imageBuffer: frame.image.buffer, formatDescription: format, sampleTiming: timing)
-        sample.sampleAttachments[0][.displayImmediately] = true
+        let anchorPts = clock.anchorIfNeeded(frame.ptsMicroseconds)
+        if !started || anchorPts != timelineAnchorPtsUs {
+            // Start the synchronizer slightly before the anchor so the first
+            // frame is presented on the same schedule as the first audio
+            // packet rather than instantly.
+            let startPts = anchorPts > clock.startupDelayUs
+                ? anchorPts - clock.startupDelayUs
+                : 0
+            synchronizer.setRate(1, time: CMTime(value: Int64(startPts), timescale: 1_000_000))
+            timelineAnchorPtsUs = anchorPts
+            started = true
+        }
         let ready = CMReadySampleBuffer<CMSampleBuffer.DynamicContent>(unsafeBuffer: sample)
         switch receiver.enqueueImmediately(ready) {
         case .enqueued: break
@@ -38,5 +53,9 @@ final class VideoPresenter {
         }
     }
 
-    func reset() { receiver.flush() }
+    func reset() {
+        receiver.flush()
+        started = false
+        timelineAnchorPtsUs = nil
+    }
 }

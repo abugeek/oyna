@@ -11,18 +11,23 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Plays interleaved little-endian PCM from OPV1 type 13 packets.
  *
- * The host sends at most 200 ms per packet, so a small streaming buffer keeps
- * latency bounded while still absorbing scheduler jitter. Packets are dropped
- * when the queue is saturated instead of blocking the video/socket reader.
+ * Packets are scheduled against the shared [PlaybackClock] rather than written
+ * the instant they arrive. Gaps are filled with silence, late packets are
+ * dropped, and the amount of audio queued ahead of the playout clock is
+ * bounded so audio cannot drift far from video.
  */
-class AudioPlayer {
+class AudioPlayer(
+    private val clock: PlaybackClock,
+) {
     private val packets = Channel<StreamClient.AudioPacket>(
         capacity = 32,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -36,6 +41,10 @@ class AudioPlayer {
     private var track: AudioTrack? = null
     private var sampleRate = 0
     private var channels = 0
+    private var latencyNs = 0L
+    private var writeEndNs = 0L
+    private var packetsPlayed = 0L
+    private var packetsDropped = 0L
 
     fun start() {
         if (job != null) {
@@ -79,21 +88,92 @@ class AudioPlayer {
         scope.cancel()
     }
 
-    private fun play(packet: StreamClient.AudioPacket) {
+    private suspend fun play(packet: StreamClient.AudioPacket) {
         if (packet.pcm.isEmpty()) {
             return
         }
+        val durationNs = packet.pcm.size.toLong() * NANOS_PER_SECOND /
+            (packet.sampleRate.toLong() * packet.channels * 2)
+        if (durationNs <= 0) {
+            return
+        }
+        val initialTarget = clock.targetNanos(packet.ptsUs)
+        val waitNs = initialTarget - System.nanoTime() - WRITE_LEAD_NS
+        if (waitNs > 0) {
+            delay((waitNs + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI)
+        }
+        if (!enabled) {
+            return
+        }
         val current = ensureTrack(packet.sampleRate, packet.channels) ?: return
+        val target = clock.targetNanos(packet.ptsUs)
+        val now = System.nanoTime()
+        if (writeEndNs == 0L || writeEndNs < now - UNDERRUN_NS) {
+            // The track underran or was just created; restart its playhead
+            // estimate from the current time plus its output latency.
+            writeEndNs = now + latencyNs
+        }
+
+        val gap = target - writeEndNs
+        if (gap > MAX_GAP_NS) {
+            val silenceNs = min(gap, MAX_SILENCE_NS)
+            if (!writeSilence(current, silenceNs, packet.sampleRate, packet.channels)) {
+                releaseTrack()
+                return
+            }
+            writeEndNs += silenceNs
+        } else if (target < writeEndNs - LATE_DROP_NS) {
+            packetsDropped += 1
+            if (packetsDropped == 1L || packetsDropped % 100L == 0L) {
+                Log.i(TAG, "dropped late audio packets=$packetsDropped")
+            }
+            return
+        }
+
         try {
             val written = current.write(packet.pcm, 0, packet.pcm.size)
             if (written < 0) {
                 Log.w(TAG, "AudioTrack.write failed: $written")
                 releaseTrack()
+                return
+            }
+            writeEndNs = max(writeEndNs, target) + durationNs
+            packetsPlayed += 1
+            if (packetsPlayed == 1L || packetsPlayed % 200L == 0L) {
+                Log.i(
+                    TAG,
+                    "audio played=$packetsPlayed dropped=$packetsDropped " +
+                        "queue=${(writeEndNs - now) / NANOS_PER_MILLI}ms",
+                )
             }
         } catch (error: IllegalStateException) {
             Log.w(TAG, "audio playback failed", error)
             releaseTrack()
         }
+    }
+
+    private fun writeSilence(
+        current: AudioTrack,
+        durationNs: Long,
+        rate: Int,
+        channelCount: Int,
+    ): Boolean {
+        val bytesPerFrame = channelCount * 2
+        var frames = (durationNs * rate / NANOS_PER_SECOND).toInt()
+        if (frames <= 0) {
+            return true
+        }
+        val silence = ByteArray(min(frames, SILENCE_CHUNK_FRAMES) * bytesPerFrame)
+        while (frames > 0) {
+            val chunkFrames = min(frames, SILENCE_CHUNK_FRAMES)
+            val written = current.write(silence, 0, chunkFrames * bytesPerFrame)
+            if (written < 0) {
+                Log.w(TAG, "AudioTrack silence write failed: $written")
+                return false
+            }
+            frames -= chunkFrames
+        }
+        return true
     }
 
     @Synchronized
@@ -146,7 +226,13 @@ class AudioPlayer {
             track = created
             sampleRate = rate
             channels = channelCount
-            Log.i(TAG, "audio output ${rate}Hz/${channelCount}ch buffer=$bufferSize")
+            latencyNs = MIN_LATENCY_MS.toLong() * NANOS_PER_MILLI
+            writeEndNs = System.nanoTime() + latencyNs
+            Log.i(
+                TAG,
+                "audio output ${rate}Hz/${channelCount}ch buffer=$bufferSize " +
+                    "latency=${latencyNs / NANOS_PER_MILLI}ms",
+            )
             created
         } catch (error: RuntimeException) {
             Log.w(TAG, "could not start audio output", error)
@@ -164,6 +250,8 @@ class AudioPlayer {
         track = null
         sampleRate = 0
         channels = 0
+        latencyNs = 0L
+        writeEndNs = 0L
         if (current != null) {
             runCatching { current.pause() }
             runCatching { current.flush() }
@@ -174,5 +262,14 @@ class AudioPlayer {
 
     companion object {
         private const val TAG = "OrchardMobile"
+        private const val NANOS_PER_SECOND = 1_000_000_000L
+        private const val NANOS_PER_MILLI = 1_000_000L
+        private const val WRITE_LEAD_NS = 120 * NANOS_PER_MILLI
+        private const val MAX_GAP_NS = 5 * NANOS_PER_MILLI
+        private const val MAX_SILENCE_NS = 200 * NANOS_PER_MILLI
+        private const val LATE_DROP_NS = 80 * NANOS_PER_MILLI
+        private const val UNDERRUN_NS = 500 * NANOS_PER_MILLI
+        private const val MIN_LATENCY_MS = 20
+        private const val SILENCE_CHUNK_FRAMES = 4_800
     }
 }

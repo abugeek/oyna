@@ -19,10 +19,11 @@ uses the repository's existing Rust OPV2 receiver. No third-party Swift framewor
 - Observed decoded fps, received bitrate, RTT, decode time, recovery count,
   adaptive bitrate, and low-power/thermal response. Supporting hosts reduce
   capture to at most 30 fps while the device is constrained.
-- Stereo host audio with a 150 ms queue target (maximum 200 ms audio packets), mute, explicit text clipboard
-  transfer in both directions, and display switching on capable hosts.
-- Experimental OPV2 UDP with FEC, reordering, NACKs, and feedback, available
-  only in explicitly selected unencrypted Compatibility mode.
+- Stereo host audio scheduled on the shared video PTS playout clock, with a
+  bounded queue, mute, explicit text clipboard transfer in both directions, and
+  display switching on capable hosts.
+- OPV2 UDP with FEC, reordering, NACKs, and feedback, including AES-256-GCM
+  authenticated datagrams in paired mode and unencrypted legacy mode.
 
 ## Host compatibility and pairing
 
@@ -52,8 +53,10 @@ supports macOS 13+. Rotating the token requires removing/recreating the pairing
 file while preserving `.identity`, then pairing every client again. Replacing
 `.identity` changes the host pin and also requires re-pairing.
 
-Paired media remains inside TLS. OPV2 currently has no encryption or
-per-datagram authentication, so it is not enabled for paired connections.
+Paired OPV2 media is authenticated and encrypted with AES-256-GCM, using a key
+derived from the pairing token with HKDF-SHA256. Each datagram carries a sender
+counter; the header and counter are authenticated, and the receiver enforces a
+replay window. Legacy Compatibility mode keeps plaintext OPV2 for older hosts.
 
 ## Simulator
 
@@ -135,9 +138,9 @@ callbacks from queue resets. The UDP feedback adapter subtracts the nominal
 frame interval from arrival gaps to avoid treating sparse 30 fps video as congestion.
 
 Audio is uncompressed signed 16-bit PCM over the reliable connection, intended
-for LAN use, with approximate synchronization to immediately displayed video.
-There is no microphone return path, compressed audio codec, Internet rendezvous,
-secure UDP, file clipboard, relative game input, or per-client token revocation.
-Those are separate extensions. High frame rate and real network loss need
-hardware measurements; a 120 fps setting is not a measured performance claim.
+for LAN use, scheduled on the shared host-PTS playout timeline. There is no
+microphone return path, compressed audio codec, Internet rendezvous, file
+clipboard, relative game input, or per-client token revocation. Those are
+separate extensions. High frame rate and real network loss need hardware
+measurements; a 120 fps setting is not a measured performance claim.
 See [VERIFICATION.md](VERIFICATION.md) for evidence and remaining manual checks.

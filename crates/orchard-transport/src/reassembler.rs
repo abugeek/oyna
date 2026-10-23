@@ -446,6 +446,8 @@ fn assemble(frame: &FrameState) -> Result<CompletedFrame, ReassemblyError> {
 pub enum ReassemblyError {
     #[error("packet error: {0}")]
     Packet(#[from] PacketError),
+    #[error("media authentication error: {0}")]
+    Crypto(#[from] crate::crypto::CryptoError),
     #[error("FEC error: {0}")]
     Fec(#[from] FecError),
     #[error("frame {0} is larger than the limit")]

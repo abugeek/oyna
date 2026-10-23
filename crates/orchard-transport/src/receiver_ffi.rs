@@ -39,6 +39,41 @@ pub extern "C" fn opv2_receiver_new(session_id: u32) -> *mut c_void {
     .cast()
 }
 
+/// Creates a receiver that only accepts authenticated OPV2 datagrams.
+///
+/// # Safety
+///
+/// `token` must point to `token_len` readable bytes; exactly 32 bytes are
+/// required. The returned handle must be freed with [`opv2_receiver_free`].
+#[no_mangle]
+pub unsafe extern "C" fn opv2_receiver_new_authenticated(
+    session_id: u32,
+    token: *const u8,
+    token_len: usize,
+) -> *mut c_void {
+    if token.is_null() || token_len != 32 {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: The caller supplies 32 readable bytes.
+    let bytes = unsafe { slice::from_raw_parts(token, 32) };
+    let mut key = [0u8; 32];
+    key.copy_from_slice(bytes);
+    let Ok(receiver) = Receiver::with_limits_and_token(session_id, 4, 16 * 1024 * 1024, &key)
+    else {
+        return std::ptr::null_mut();
+    };
+    Box::into_raw(Box::new(ReceiverHandle {
+        receiver,
+        reorderer: FrameReorderer::new(),
+        frames: VecDeque::new(),
+        current: None,
+        controls: VecDeque::new(),
+        current_control: None,
+        keyframe: false,
+    }))
+    .cast()
+}
+
 /// # Safety
 /// Handle must be live, exclusively accessed, and bytes must name len readable bytes.
 #[no_mangle]

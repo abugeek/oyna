@@ -28,6 +28,9 @@ pub const TYPE_NOTICE: u8 = 15;
 pub const VIDEO_FLAG_KEYFRAME: u8 = 1;
 pub const HELLO_FLAG_UDP: u8 = 0x02;
 
+/// Hello acknowledgement status used when another client owns the host.
+pub const ACK_STATUS_BUSY: u8 = 1;
+
 pub const CONTROL_REQUEST_KEYFRAME: u8 = 1;
 pub const CONTROL_SET_BITRATE: u8 = 2;
 pub const CONTROL_SET_FPS: u8 = 3;
