@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.graphics.SurfaceTexture
 import android.os.Bundle
 import android.text.InputType
-import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -231,6 +230,7 @@ class MainActivity : ComponentActivity() {
                             size.width,
                             size.height,
                             size.fps,
+                            size.codec,
                             stream.framesChannel,
                         )
                     }

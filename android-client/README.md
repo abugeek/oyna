@@ -1,8 +1,9 @@
 # Orchard Mobile (Android)
 
 A minimal Android presenter for OrchardStream. It connects to the Windows host
-over OPV1/TCP, requests H.264, decodes with `MediaCodec` into a `TextureView`,
-and forwards touch, wheel, and keyboard input.
+over OPV1/TCP, requests HEVC when the device exposes an HEVC decoder (H.264
+otherwise), decodes with `MediaCodec` into a `TextureView`, and forwards touch,
+wheel, and keyboard input.
 
 The client is Kotlin 2.4.21 with coroutines/Flow and AndroidX. It uses classic
 Views rather than Compose because the screen is a single full-screen
@@ -58,6 +59,10 @@ The app retries automatically if the host disconnects.
 
 - Kotlin build: AGP 9.4.1, Gradle 9.7.1, Kotlin **2.4.21**, AndroidX activity /
   lifecycle / core, and kotlinx-coroutines 1.11.0.
+- HEVC verified with a 1280x720@30 `encodetest` clip: the client selected HEVC,
+  built the VPS+SPS+PPS CSD, configured MediaCodec, and rendered the color bars.
+  The client falls back to H.264 when the device has no HEVC decoder or the host
+  negotiates H.264.
 - Synthetic OPV1 replay of a 1280x720@30 H.264 `encodetest` clip: the decoded
   color-bar pattern renders in the TextureView; touch arrives as
   `MOUSE x=640 y=360 action=1/2`.
@@ -79,6 +84,8 @@ cd macos-host
 .build/release/orchardpane-host --encodetest --seconds 3 --fps 30 --out /tmp/opv-test.h264
 cd ..
 python3 scripts/mock-opv1-host.py /tmp/opv-test.h264 5901
+# HEVC:
+python3 scripts/mock-opv1-host.py /tmp/opv-test-hevc.h265 5901 2
 ```
 
 Then point the Android client at the replay host (`10.0.2.2` for an emulator
@@ -91,7 +98,8 @@ adb shell am start -n dev.orchardpane.mobile/.MainActivity --es host 10.0.2.2
 ## Current limits
 
 - TCP media only (no OPV2/UDP).
-- H.264 only; HEVC can be added by changing the hello codec and MediaCodec MIME.
+- H.264 and HEVC are supported; the client selects HEVC only when the device
+  exposes an HEVC decoder.
 - No audio or clipboard.
 - No A/V sync (there is no audio path).
 - Relative mode is touch-delta based; a physical mouse or controller is not

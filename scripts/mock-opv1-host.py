@@ -12,6 +12,7 @@ import time
 
 STREAM = sys.argv[1] if len(sys.argv) > 1 else "/tmp/opv-test.h264"
 PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 5901
+CODEC = int(sys.argv[3]) if len(sys.argv) > 3 else 1  # 1=H.264, 2=HEVC
 MAGIC = b"OPV1"
 FPS = 30
 
@@ -99,7 +100,7 @@ def main():
             length = struct.unpack(">I", header[12:16])[0]
             hello = recv_exact(client, length) if length else b""
             log(f"hello kind={header[4]} payload={hello.hex()}")
-            ack = struct.pack(">BBHHHIffB", 0, 1, 1280, 720, FPS, 0,
+            ack = struct.pack(">BBHHHIffB", 0, CODEC, 1280, 720, FPS, 0,
                               1280.0, 720.0, 0)
             client.sendall(packet(2, ack))
             threading.Thread(target=input_loop, args=(client,), daemon=True).start()

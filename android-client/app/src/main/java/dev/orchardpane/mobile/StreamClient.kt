@@ -1,5 +1,7 @@
 package dev.orchardpane.mobile
 
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -79,6 +81,15 @@ class StreamClient(
     private var connected = false
 
     private var job: Job? = null
+
+    private val hevcSupported: Boolean by lazy {
+        val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        codecs.codecInfos.any { info ->
+            !info.isEncoder && info.supportedTypes.any {
+                it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true)
+            }
+        }
+    }
 
     fun start() {
         Log.i(TAG, "start $host:$port")
@@ -248,10 +259,12 @@ class StreamClient(
     }
 
     private fun helloPacket(): ByteArray {
+        val requestedCodec = if (hevcSupported) 2 else 1
+        Log.i(TAG, "requesting ${if (requestedCodec == 2) "HEVC" else "H.264"}")
         val payload = ByteArrayOutputStream(15).also { bytes ->
             DataOutputStream(bytes).apply {
                 writeShort(1)
-                writeByte(1)
+                writeByte(requestedCodec)
                 writeByte(0)
                 writeShort(1280)
                 writeShort(720)
@@ -335,6 +348,7 @@ class StreamClient(
         private const val CONTROL_REQUEST_KEYFRAME = 1
     }
 }
+
 
 
 

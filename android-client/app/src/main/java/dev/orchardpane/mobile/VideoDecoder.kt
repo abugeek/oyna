@@ -30,6 +30,7 @@ class VideoDecoder {
         width: Int,
         height: Int,
         fps: Int,
+        codecName: String,
         frames: ReceiveChannel<StreamClient.Frame>,
     ) {
         stop()
@@ -41,7 +42,7 @@ class VideoDecoder {
                     if (!frame.keyframe) {
                         continue
                     }
-                    if (!configure(surface, width, height, fps, frame.data)) {
+                    if (!configure(surface, width, height, fps, codecName, frame.data)) {
                         continue
                     }
                     configured = true
@@ -69,27 +70,37 @@ class VideoDecoder {
         width: Int,
         height: Int,
         fps: Int,
+        codecName: String,
         keyframe: ByteArray,
     ): Boolean {
-        val sps = findParameterSet(keyframe, 7)
-        val pps = findParameterSet(keyframe, 8)
-        if (sps == null || pps == null) {
-            Log.w(TAG, "keyframe without SPS/PPS")
-            return false
-        }
+        val hevc = codecName.equals("HEVC", ignoreCase = true)
+        val mime = if (hevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
         return try {
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
-            format.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
-            format.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+            val format = MediaFormat.createVideoFormat(mime, width, height)
+            if (hevc) {
+                val vps = findParameterSet(keyframe, 32, true)
+                val sps = findParameterSet(keyframe, 33, true)
+                val pps = findParameterSet(keyframe, 34, true)
+                if (vps == null || sps == null || pps == null) {
+                    Log.w(TAG, "HEVC keyframe missing parameter sets")
+                    return false
+                }
+                format.setByteBuffer("csd-0", ByteBuffer.wrap(concatenate(vps, sps, pps)))
+            } else {
+                val sps = findParameterSet(keyframe, 7, false) ?: return false
+                val pps = findParameterSet(keyframe, 8, false) ?: return false
+                format.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
+                format.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+            }
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4 * 1024 * 1024)
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
             format.setInteger(MediaFormat.KEY_OPERATING_RATE, fps)
-            val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val decoder = MediaCodec.createDecoderByType(mime)
             decoder.configure(format, surface, null, 0)
             decoder.start()
             codec = decoder
             decoded = 0
-            Log.i(TAG, "decoder configured ${width}x$height@$fps sps=${sps.size} pps=${pps.size}")
+            Log.i(TAG, "decoder configured $codecName ${width}x$height@$fps")
             true
         } catch (error: IOException) {
             Log.e(TAG, "decoder configure failed", error)
@@ -100,6 +111,16 @@ class VideoDecoder {
             releaseCodec()
             false
         }
+    }
+
+    private fun concatenate(vararg arrays: ByteArray): ByteArray {
+        val output = ByteArray(arrays.sumOf { it.size })
+        var offset = 0
+        for (array in arrays) {
+            array.copyInto(output, offset)
+            offset += array.size
+        }
+        return output
     }
 
     private fun feed(frame: StreamClient.Frame) {
@@ -154,7 +175,7 @@ class VideoDecoder {
         }
     }
 
-    private fun findParameterSet(data: ByteArray, wantedType: Int): ByteArray? {
+    private fun findParameterSet(data: ByteArray, wantedType: Int, hevc: Boolean): ByteArray? {
         var index = 0
         while (index + 4 < data.size) {
             val headerOffset = when {
@@ -177,7 +198,8 @@ class VideoDecoder {
             if (headerOffset >= data.size) {
                 break
             }
-            val nalType = data[headerOffset].toInt() and 0x1F
+            val header = data[headerOffset].toInt() and 0xFF
+            val nalType = if (hevc) (header and 0x7E) ushr 1 else header and 0x1F
             val next = findNextStart(data, headerOffset + 1)
             var end = if (next < 0) data.size else next
             while (end > headerOffset && data[end - 1] == 0.toByte()) {
@@ -211,4 +233,5 @@ class VideoDecoder {
         private const val TAG = "OrchardMobile"
     }
 }
+
 

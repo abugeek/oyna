@@ -106,10 +106,11 @@ An Android presenter is now implemented in `android-client/`:
 
 - Kotlin 2.4.21, coroutines/Flow, AndroidX, Kotlin DSL, and a version catalog;
   no Compose for this single full-screen video/IME surface.
-- OPV1/TCP handshake, H.264 Annex-B access units, `MediaCodec` into a
+- OPV1/TCP handshake, H.264/HEVC Annex-B access units, `MediaCodec` into a
   `TextureView`, touch → absolute mouse, relative action-4 game mode,
   two-finger wheel scrolling, hardware keyboard → X11 keysyms, and an
-  IME-backed soft keyboard.
+  IME-backed soft keyboard. HEVC uses VPS+SPS+PPS for CSD; H.264 uses the
+  device's decoder when HEVC is unavailable.
 - Soft keyboard taps (`a`, `v`, `x`, backspace) produced the expected keysyms
   (`0x0061`, `0x0076`, `0x0078`, `0xFF08`) in the mock host.
 - REL mode produced action-4 deltas with `buttons=1`, a release, and a tap
