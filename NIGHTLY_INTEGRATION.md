@@ -67,10 +67,11 @@ work plus the completed iOS/macOS feature branch.
 
 ### iOS simulator ↔ macOS host
 
-- Full merged iOS mock/UI suite passed before the one-line notice fix
-  (`TEST SUCCEEDED`), including H.264/HEVC, paired TLS, audio, clipboard,
-  discovery, and OPV2 mock cases.
-- The suite was restarted from the final commit after the integration merge.
+- Full merged iOS mock/UI suite passed on the final integrated commit:
+  **9/9 tests, 0 failures** (streaming, corruption recovery, HEVC fallback,
+  reconnect/stall recovery, discovery, paired audio, UDP video), plus the
+  shared Swift tests and Rust transport tests. The suite now clears the stale
+  reconnect notice after a successful reconnect.
 
 ### Android ↔ macOS Swift mock
 
