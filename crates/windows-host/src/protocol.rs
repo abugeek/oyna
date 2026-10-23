@@ -397,6 +397,33 @@ mod tests {
     }
 
     #[test]
+    fn capabilities_advertise_audio_clipboard_and_display() {
+        let packet = capabilities_packet(2560, 1440, true);
+        assert_eq!(packet[4], TYPE_CAPABILITIES);
+        let payload: serde_json::Value = serde_json::from_slice(&packet[HEADER_SIZE..]).unwrap();
+        assert_eq!(payload["version"], 1);
+        assert_eq!(payload["audio"], true);
+        assert_eq!(payload["clipboard"], true);
+        assert_eq!(payload["displays"][0]["width"], 2560);
+        assert_eq!(payload["displays"][0]["height"], 1440);
+    }
+
+    #[test]
+    fn audio_packet_uses_opv1_audio_header() {
+        let pcm = [0x11u8, 0x22, 0x33, 0x44];
+        let packet = audio_packet(1_234_567, 48_000, 2, &pcm);
+        assert_eq!(packet[4], TYPE_AUDIO);
+        let payload = &packet[HEADER_SIZE..];
+        assert_eq!(payload.len(), 16 + pcm.len());
+        assert_eq!(&payload[0..8], &1_234_567u64.to_be_bytes());
+        assert_eq!(&payload[8..12], &48_000u32.to_be_bytes());
+        assert_eq!(payload[12], 2);
+        assert_eq!(payload[13], 1);
+        assert_eq!(&payload[14..16], &[0, 0]);
+        assert_eq!(&payload[16..], &pcm);
+    }
+
+    #[test]
     fn nack_roundtrip() {
         let event = NackEvent::parse(&[0, 0, 0, 7, 0, 2, 3, 0, 2, 5]).unwrap();
         assert_eq!(event.frame_id, 7);

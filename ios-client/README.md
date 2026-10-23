@@ -27,9 +27,11 @@ uses the repository's existing Rust OPV2 receiver. No third-party Swift framewor
 ## Host compatibility and pairing
 
 The upgraded **macOS host** supplies pairing, audio, clipboard, and display
-selection. Older macOS and Windows hosts continue to work in Compatibility
-mode; unavailable features are omitted from the viewer menu. Compatibility
-traffic, including input and clipboard if offered by a host, is unencrypted.
+selection. The updated **Windows NVENC host** supplies audio, clipboard, and a
+single display, but still runs in trusted-LAN Compatibility mode without TLS.
+Older hosts continue to work in Compatibility mode; unavailable features are
+omitted from the viewer menu. Compatibility traffic, including input and
+clipboard if offered by a host, is unencrypted.
 
 Build the macOS host, then enable pairing:
 

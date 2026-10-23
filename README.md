@@ -28,27 +28,53 @@ npm run tauri:build
 ```
 
 ### 3. Android Presenter (`android-client/`)
-A minimal Android client for the OrchardStream host is in `android-client/`. It
-uses OPV1/TCP, H.264, `MediaCodec`, and a `TextureView`, with touch as absolute
-mouse input and hardware-keyboard keysyms.
+
+A native Android client for the OrchardStream host. It negotiates HEVC (with
+H.264 fallback), decodes with `MediaCodec` into a `TextureView`, and supports
+OPV1/TCP plus OPV2/UDP media through the shared Rust FEC/reorder receiver. It
+also supports host capabilities, 48 kHz PCM audio, bidirectional text
+clipboard, display switching, physical mouse/wheel, gamepad sticks/buttons,
+IME/hardware keyboard, and relative game mode.
 
 ```bash
+# Build the optional OPV2 native library first (Rust + NDK + cargo-ndk):
+.\android-client\build-native.ps1
+
 cd android-client
 ./gradlew :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n dev.orchardpane.mobile/.MainActivity -e host 192.168.1.5
+adb shell am start -n dev.orchardpane.mobile/.MainActivity \
+  --es host 192.168.1.5 --ei port 5901
 ```
+
+Without the native library the app still works over TCP. See
+[`android-client/README.md`](android-client/README.md) for controls, extras,
+mock-host verification, and limits.
 
 ### 4. iPhone and iPad Presenter (`ios-client/`)
 
 The [SwiftUI + VideoToolbox client](ios-client/README.md) supports paired TLS,
 H.264/HEVC, reconnect and decoder recovery, touch/trackpad/zoom, keyboard input,
-saved hosts, Bonjour discovery, live metrics, and adaptive quality. Updated
-macOS hosts also provide audio, text clipboard, and display switching. OPV2 UDP
-is experimental and restricted to explicit unencrypted Compatibility mode.
-It shares framing and Annex-B code with the macOS Swift spike.
+saved hosts, Bonjour discovery, live metrics, adaptive quality, audio, text
+clipboard, and display switching. OPV2 UDP is experimental and restricted to
+explicit unencrypted Compatibility mode. It shares framing and Annex-B code
+with the macOS Swift spike.
 Build with `bash ios-client/build.sh`; see the client README for mock-host
 tests and signed iPhone deployment. Requires Xcode 27 / Swift 6.4 and iOS 27+.
+
+### 5. Windows NVENC host enhancements
+
+The native `crates/windows-host` host now advertises OPV1 capabilities and
+supports:
+
+- bidirectional UTF-8 clipboard (control 23 / type 14);
+- WASAPI loopback system audio converted to 48 kHz stereo PCM (type 13);
+- HEVC parameter-set caching across reconnects, so a second session gets
+  VPS/SPS/PPS even when NVENC omits them from a new IDR;
+- OPV2/UDP media and the existing Windows absolute/relative input.
+
+The Windows host still uses trusted-LAN Compatibility mode (no TLS pairing);
+the macOS host supplies the paired TLS 1.3 path.
 
 ## Low-latency video: OrchardStream (macOS host)
 
