@@ -88,6 +88,9 @@ measured **~55% transmit retry rate**.
   and left-edge coordinate checks matched exactly.
 - **Interactive queue.** The sender queue was reduced from 8 to 4 frames, and
   the capture loop copies at about 80 Hz instead of every 300 Hz desktop frame.
+  The queue now evicts its oldest video frame under backpressure so a slow
+  Wi-Fi burst cannot replay a stale backlog; the resulting frame-id gap asks
+  the receiver for a fresh keyframe.
 - **Observed result.** 1280×720@60 H.264 over TLS 1.3 + AES-GCM UDP at 6 Mbps,
   roughly 0.3–0.8 s behind the Windows clock, with zero dropped audio packets in
   the checked session. Rapid random drawing is usable, though sudden
@@ -242,7 +245,7 @@ sessions, and tapping or dragging the remote view dismisses the keyboard.
 
 ### Build/test result
 
-- `cargo test -p orchardpane-transport`: **47 passed**.
+- `cargo test -p orchardpane-transport`: **48 passed**.
 - `cargo test -p orchardpane-windows-host`: **5 passed**, keyboard integration
   ignored (requires an interactive desktop).
 - `cargo check --workspace --exclude orchardpane-tauri`: clean.
@@ -255,25 +258,21 @@ sessions, and tapping or dragging the remote view dismisses the keyboard.
 
 ## Remaining gaps
 
-1. **Paired-LAN coverage.** Windows pinned TLS is verified on loopback and
-   through the Android emulator NAT. A real phone and a second LAN machine have
-   not been exercised, and Windows pairing remains opt-in; the default is still
-   trusted-LAN Compatibility mode.
-2. **OPV2 on a real Android device.** The emulator NAT cannot receive
-   host-initiated UDP; the client correctly falls back to TCP. Real-device LAN
-   testing is still needed, including the new AES-GCM authenticated path.
-3. **Objective A/V sync measurement.** Windows, Android, and iOS now schedule
-   audio on the shared video PTS timeline, but sync was judged from logs and
-   playback stability, not measured with an external camera or audio probe.
-4. **External-camera glass-to-glass latency.** Capture-to-present software
-   timing remains ~14.4 ms; a physical camera filming both displays is needed
-   for a true glass-to-glass measurement.
-5. **Physical input hardware.** Physical mouse and gamepad injection paths have
-   unit/integration coverage, but this pass did not re-verify real hardware.
-6. **HDR and 10-bit capture.** Windows capture is still SDR BGRA8.
-7. **WGC backend.** DXGI is now the default because WGC faulted on the second
-   session in one process. WGC remains behind `ORCHARD_WGC_CAPTURE=1` and needs
-   a WinRT teardown fix before it can be the default again.
+1. **Objective A/V sync and glass-to-glass latency.** Windows, Android, and iOS
+   schedule audio on the shared video PTS timeline, but sync and capture-to-
+   display latency were judged from logs and clock screenshots rather than an
+   external camera/audio probe.
+2. **Controller polling re-test.** The final Android build uses a 60 Hz held-
+   button/axis loop, but the left-stick hold path has not been re-verified on
+   the physical controller since that change. Mouse input is verified.
+3. **Windows adaptive encoder bitrate.** The macOS host reconfigures
+   VideoToolbox from receiver reports. The Windows NVENC wrapper cannot
+   reconfigure a live encoder, so Windows keeps the selected 6 Mbps target and
+   relies on the sender's newest-frame queue instead of an encoder ladder.
+4. **HDR and 10-bit capture.** Windows capture is still SDR BGRA8.
+5. **WGC backend.** DXGI remains the default. WGC is now one-shot per process:
+   the first `ORCHARD_WGC_CAPTURE=1` session uses WGC, and later sessions fall
+   back to DXGI to avoid the WinRT teardown fault.
 
 ## Reproduce the main checks
 

@@ -60,6 +60,11 @@ pub trait FrameSink: Send + Sync {
     );
 }
 
+/// WGC's WinRT teardown can fault when a second capture session starts in the
+/// same process. It remains available for a single compatibility session; every
+/// later session in this process uses DXGI.
+static WGC_USED: AtomicBool = AtomicBool::new(false);
+
 #[derive(Clone)]
 pub struct CaptureFlags {
     pub stop: Arc<AtomicBool>,
@@ -129,11 +134,16 @@ impl WindowsCapture {
         flags: Arc<CaptureFlags>,
     ) -> Result<WindowsCaptureControl, String> {
         // DXGI Desktop Duplication is the default at every rate. The optional
-        // WGC backend is still available for compatibility testing, but WGC's
-        // WinRT teardown can fault when a second session starts in the same
-        // process, so it is no longer selected for 60 fps automatically.
+        // WGC backend is still available for a single compatibility session,
+        // but WGC's WinRT teardown can fault when a second session starts in
+        // the same process, so subsequent sessions fall back to DXGI.
         if std::env::var("ORCHARD_WGC_CAPTURE").is_ok_and(|value| value == "1") {
-            return start_wgc(monitor, flags);
+            if !WGC_USED.swap(true, Ordering::AcqRel) {
+                return start_wgc(monitor, flags);
+            }
+            tracing::warn!(
+                "WGC is one-shot per process because of a WinRT teardown fault; using DXGI for this session"
+            );
         }
         let thread_flags = Arc::clone(&flags);
         let join = thread::Builder::new()
