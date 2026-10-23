@@ -54,7 +54,7 @@ class StreamClient(
     udp: Boolean = true,
     private val forceH264: Boolean = false,
     pairingCode: String? = null,
-    private val requestedFps: Int = 30,
+    private val requestedFps: Int = 60,
 ) {
     data class Frame(
         val data: ByteArray,

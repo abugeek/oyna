@@ -136,11 +136,13 @@ Android-to-macOS path on real hardware.
   size. The Android overflow counter was also corrected to count actual
   `DROP_OLDEST` evictions.
 - **2.4 GHz video loss.** On the Honor 9X at `2462 MHz`, RSSI around -59 dBm,
-  Android completed only 14-23 of the host's 30 fps at 720p30 over UDP. TCP
-  decoded the full 30 fps. The Android client now requests 30 fps by default,
-  holds a high-performance Wi-Fi lock, marks media with DSCP, and switches to
-  TCP after a three-second window with media datagrams and under 80% completed
-  frames. The fallback is exercised by the real test and reconnects over TCP.
+  Android completed only 14-23 of the host's 30 fps at 720p30 over UDP; TCP
+  decoded 300 frames in 5.4 seconds at 720p60 (about 55 fps). The Android client
+  now starts on TCP by default when the current Wi-Fi association is 2.4 GHz,
+  requests 60 fps, holds a high-performance Wi-Fi lock, and marks UDP media with
+  DSCP. An explicit `udp` extra still forces UDP, and UDP falls back to TCP
+  after a three-second window with media datagrams and under 80% completed
+  frames.
 - **Audio on macOS under load.** With a 50 fps moving desktop, video remained
   clean but Android reported `played=1400 dropped=146 (8.95%) overflow=146`.
   The Windows sample-count PTS/capture queue fix is covered by unit tests but

@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
     private var port = DEFAULT_PORT
     private var udp = true
     private var forceH264 = false
-    private var requestedFps = 30
+    private var requestedFps = 60
     private var pairingCode: String? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var client: StreamClient? = null
@@ -164,11 +164,17 @@ class MainActivity : ComponentActivity() {
             Build.MODEL.contains("sdk_gphone", ignoreCase = true) ||
             Build.MODEL.contains("emulator", ignoreCase = true)
         udp = intent.getBooleanExtra("udp", !emulator)
+        // A 2.4 GHz link often retries heavily under sustained video. Prefer
+        // TCP there by default; an explicit `udp` extra still overrides this
+        // for testing, and a 5 GHz association keeps UDP.
+        if (!intent.hasExtra("udp") && !emulator && is24GhzWifi()) {
+            udp = false
+        }
         // H.264 is the default on Android: many phone HEVC decoders cannot
         // sustain 1080p60 and fall behind the live stream. HEVC remains
         // available with --ez h264 false for devices that decode it well.
         forceH264 = intent.getBooleanExtra("h264", true)
-        requestedFps = intent.getIntExtra("fps", 30).takeIf { it in 1..120 } ?: 30
+        requestedFps = intent.getIntExtra("fps", 60).takeIf { it in 1..120 } ?: 60
         pairingCode = (intent.getStringExtra("pairing") ?: intent.getStringExtra("pairingCode"))
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
@@ -352,6 +358,12 @@ class MainActivity : ComponentActivity() {
             isFocusable = false
             setOnClickListener { onClick() }
         }
+
+    @Suppress("DEPRECATION")
+    private fun is24GhzWifi(): Boolean = runCatching {
+        val wifi = applicationContext.getSystemService(WifiManager::class.java)
+        wifi.connectionInfo.frequency in 2_400..2_500
+    }.getOrDefault(false)
 
     @Suppress("DEPRECATION")
     private fun acquireWifiLock() {
