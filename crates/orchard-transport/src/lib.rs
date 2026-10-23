@@ -19,6 +19,7 @@ pub mod pacer;
 pub mod packet;
 pub mod reassembler;
 pub mod receiver;
+pub mod receiver_ffi;
 pub mod retransmit;
 pub mod sender;
 

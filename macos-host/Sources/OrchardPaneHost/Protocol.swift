@@ -31,6 +31,10 @@ enum PacketType: UInt8 {
     case nack = 9
     case feedback = 10
     case timing = 11
+    case capabilities = 12
+    case audio = 13
+    case clipboard = 14
+    case notice = 15
 }
 
 enum VideoFlags: UInt8 {
@@ -54,6 +58,10 @@ enum ControlCommand: UInt8 {
     case requestKeyframe = 1
     case setBitrate = 2
     case setFps = 3
+    case capabilities = 20
+    case audio = 21
+    case selectDisplay = 22
+    case clipboardRead = 23
 }
 
 enum AckStatus: UInt8 {

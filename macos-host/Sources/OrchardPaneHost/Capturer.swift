@@ -7,10 +7,12 @@ import CoreGraphics
 
 final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
+    private var configuration: SCStreamConfiguration?
     private let sampleQueue = DispatchQueue(label: "orchardpane.capture", qos: .userInteractive)
 
     var onFrame: ((CVPixelBuffer, CMTime) -> Void)?
     var onError: ((String) -> Void)?
+    var onAudio: ((Data) -> Void)?
 
     private(set) var display: SCDisplay?
     private(set) var pointSize: CGSize = .zero
@@ -58,12 +60,17 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         configuration.queueDepth = 8
         configuration.showsCursor = showCursor
-        configuration.capturesAudio = false
+        configuration.capturesAudio = true
+        configuration.sampleRate = 48_000
+        configuration.channelCount = 2
+        configuration.excludesCurrentProcessAudio = true
 
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: sampleQueue)
         self.stream = stream
+        self.configuration = configuration
         try await stream.startCapture()
         log("capture started: \(width)x\(height) @ \(fps) fps")
     }
@@ -79,7 +86,17 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         log("capture stopped")
     }
 
+    func setFrameRate(_ fps: Int) async throws {
+        guard let stream, let configuration else { return }
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
+        try await stream.updateConfiguration(configuration)
+    }
+
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        if type == .audio {
+            if let audio = AudioCapture.encode(sampleBuffer) { onAudio?(audio) }
+            return
+        }
         guard type == .screen, sampleBuffer.isValid else { return }
 
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
@@ -133,6 +150,20 @@ func stopCaptureSync(_ capturer: ScreenCapturer) {
         semaphore.signal()
     }
     _ = semaphore.wait(timeout: .now() + 3)
+}
+
+func updateCaptureFpsSync(_ capturer: ScreenCapturer, fps: Int) throws {
+    let semaphore = DispatchSemaphore(value: 0)
+    let result = ResultBox<Void>()
+    Task {
+        do { try await capturer.setFrameRate(fps); result.set(.success(())) }
+        catch { result.set(.failure(error)) }
+        semaphore.signal()
+    }
+    guard semaphore.wait(timeout: .now() + 5) == .success, let completed = result.get() else {
+        throw HostError.capture("frame rate update timed out")
+    }
+    try completed.get()
 }
 
 func fitSize(display: SCDisplay, maxWidth: Int, maxHeight: Int) -> (Int, Int) {

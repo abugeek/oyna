@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+bash build-transport.sh
+DEVICE_ID="${1:?Usage: bash run-device.sh DEVICE_ID [HOST] [PORT] [h264|hevc]}"
+HOST_ADDRESS="${2:-192.168.1.5}"
+HOST_PORT="${3:-5901}"
+HOST_CODEC="${4:-hevc}"
+CONNECTION_ARGS=(--legacy)
+xcrun devicectl device info lockState --device "$DEVICE_ID" --timeout 15
+xcodegen generate
+xcodebuild -project OrchardMobile.xcodeproj -scheme OrchardMobile \
+  -destination "id=$DEVICE_ID" -derivedDataPath .build-device \
+  -allowProvisioningUpdates build "DEVELOPMENT_TEAM=${DEVELOPMENT_TEAM:-JVSN9NMGVQ}"
+xcrun devicectl device install app --device "$DEVICE_ID" \
+  .build-device/Build/Products/Debug-iphoneos/OrchardMobile.app
+if [[ -n "${PAIRING_FILE:-}" ]]; then
+  xcrun devicectl device copy to --device "$DEVICE_ID" --source "$PAIRING_FILE" \
+    --destination Documents/pairing.key --domain-type appDataContainer \
+    --domain-identifier dev.orchardpane.mobile
+  CONNECTION_ARGS=(--pairing-document pairing.key)
+fi
+xcrun devicectl device process launch --device "$DEVICE_ID" --terminate-existing \
+  dev.orchardpane.mobile --host "$HOST_ADDRESS" --port "$HOST_PORT" \
+  --codec "$HOST_CODEC" "${CONNECTION_ARGS[@]}" --autoconnect

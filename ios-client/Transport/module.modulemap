@@ -1,0 +1,4 @@
+module COPV2Receiver {
+    header "opv2_receiver.h"
+    export *
+}

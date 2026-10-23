@@ -39,6 +39,17 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n dev.orchardpane.mobile/.MainActivity -e host 192.168.1.5
 ```
 
+### 4. iPhone and iPad Presenter (`ios-client/`)
+
+The [SwiftUI + VideoToolbox client](ios-client/README.md) supports paired TLS,
+H.264/HEVC, reconnect and decoder recovery, touch/trackpad/zoom, keyboard input,
+saved hosts, Bonjour discovery, live metrics, and adaptive quality. Updated
+macOS hosts also provide audio, text clipboard, and display switching. OPV2 UDP
+is experimental and restricted to explicit unencrypted Compatibility mode.
+It shares framing and Annex-B code with the macOS Swift spike.
+Build with `bash ios-client/build.sh`; see the client README for mock-host
+tests and signed iPhone deployment. Requires Xcode 27 / Swift 6.4 and iOS 27+.
+
 ## Low-latency video: OrchardStream (macOS host)
 
 Apple's built-in Screen Sharing is a pixel protocol: one full 1080p frame is

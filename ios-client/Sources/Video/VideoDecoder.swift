@@ -1,0 +1,122 @@
+import CoreMedia
+import CoreVideo
+import Foundation
+import OrchardStreamCore
+import Synchronization
+import VideoToolbox
+
+/// Kept inside StreamEngine's actor. Decode completes synchronously on that
+/// actor, so no decoder backlog or mutable decoder state crosses actors.
+final class VideoDecoder {
+    private var session: VTDecompressionSession?
+    private var format: CMVideoFormatDescription?
+    private var parameterSets: [Data] = []
+    private let stream: StreamDescription
+    private var needsKeyframe = true
+
+    init(stream: StreamDescription) { self.stream = stream }
+
+    deinit { if let session { VTDecompressionSessionInvalidate(session) } }
+
+    func reset() {
+        if let session { VTDecompressionSessionInvalidate(session) }
+        session = nil; format = nil; parameterSets = []; needsKeyframe = true
+    }
+
+    func decode(_ frame: VideoAccessUnit) throws -> DecodedImage? {
+        let nals = AnnexB.split(frame.data)
+        guard !nals.isEmpty else { throw WireError.malformed("empty Annex-B access unit") }
+        if frame.isKeyframe {
+            let sets = stream.codec.parameterSetTypes.compactMap { type in
+                nals.first { $0.first.map(stream.codec.nalType) == type }
+            }
+            if sets.count == stream.codec.parameterSetTypes.count, sets != parameterSets {
+                try configure(parameterSets: sets)
+            }
+        }
+        guard let session, let format, !needsKeyframe || frame.isKeyframe else { return nil }
+        let encoded = AnnexB.lengthPrefixed(nals, codec: stream.codec)
+        guard !encoded.isEmpty else { return nil }
+        var block: CMBlockBuffer?
+        try check(CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
+            blockLength: encoded.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
+            offsetToData: 0, dataLength: encoded.count, flags: 0, blockBufferOut: &block), "Allocate encoded frame")
+        guard let block else { throw ClientError.message("Missing encoded frame buffer.") }
+        try check(encoded.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress else { return kCMBlockBufferBadLengthParameterErr }
+            return CMBlockBufferReplaceDataBytes(with: base, blockBuffer: block,
+                                                 offsetIntoDestination: 0, dataLength: encoded.count)
+        }, "Copy encoded frame")
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: Int32(stream.fps)),
+            presentationTimeStamp: CMTime(value: Int64(frame.ptsMicroseconds), timescale: 1_000_000),
+            decodeTimeStamp: .invalid)
+        var size = encoded.count
+        var sample: CMSampleBuffer?
+        try check(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block,
+            formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1,
+            sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size,
+            sampleBufferOut: &sample), "Create encoded sample")
+        guard let sample else { throw ClientError.message("Missing encoded sample.") }
+        // With both decode flags clear, Apple guarantees the output callback has
+        // completed before this call returns. Mutex also makes that contract
+        // explicit to Swift's Sendable checking without an unsafe conformance.
+        let output = Mutex<(OSStatus, DecodedImage?)>((noErr, nil))
+        let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], infoFlagsOut: nil) {
+            status, _, image, _, _ in
+            let readOnly = image.map { DecodedImage(buffer: $0) }
+            output.withLock { $0 = (status, readOnly) }
+        }
+        try check(status, "Decode frame")
+        let result = output.withLock { $0 }
+        try check(result.0, "Decode output")
+        needsKeyframe = false
+        return result.1
+    }
+
+    private func configure(parameterSets sets: [Data]) throws {
+        var allocations: [UnsafeMutablePointer<UInt8>] = []
+        defer { allocations.forEach { $0.deallocate() } }
+        var pointers: [UnsafePointer<UInt8>] = []
+        var sizes: [Int] = []
+        for set in sets {
+            let pointer = UnsafeMutablePointer<UInt8>.allocate(capacity: set.count)
+            set.copyBytes(to: pointer, count: set.count)
+            allocations.append(pointer)
+            pointers.append(UnsafePointer(pointer))
+            sizes.append(set.count)
+        }
+        var newFormat: CMVideoFormatDescription?
+        let status = pointers.withUnsafeBufferPointer { pointerBuffer in
+            sizes.withUnsafeBufferPointer { sizeBuffer in
+                guard let pointers = pointerBuffer.baseAddress, let sizes = sizeBuffer.baseAddress else { return OSStatus(-1) }
+                if stream.codec == .hevc {
+                    return CMVideoFormatDescriptionCreateFromHEVCParameterSets(allocator: kCFAllocatorDefault,
+                        parameterSetCount: sets.count, parameterSetPointers: pointers, parameterSetSizes: sizes,
+                        nalUnitHeaderLength: 4, extensions: nil, formatDescriptionOut: &newFormat)
+                }
+                return CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: kCFAllocatorDefault,
+                    parameterSetCount: sets.count, parameterSetPointers: pointers, parameterSetSizes: sizes,
+                    nalUnitHeaderLength: 4, formatDescriptionOut: &newFormat)
+            }
+        }
+        try check(status, "Read codec parameter sets")
+        guard let newFormat else { throw ClientError.message("Missing video format.") }
+        if let session { VTDecompressionSessionInvalidate(session) }
+        session = nil
+        let attributes: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]
+        ]
+        try check(VTDecompressionSessionCreate(allocator: kCFAllocatorDefault,
+            formatDescription: newFormat, decoderSpecification: nil,
+            imageBufferAttributes: attributes as CFDictionary, outputCallback: nil,
+            decompressionSessionOut: &session), "Create VideoToolbox decoder")
+        format = newFormat
+        parameterSets = sets
+        needsKeyframe = true
+    }
+
+    private func check(_ status: OSStatus, _ operation: String) throws {
+        guard status == noErr else { throw ClientError.video(operation, status) }
+    }
+}

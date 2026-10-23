@@ -1,19 +1,37 @@
 #!/usr/bin/env python3
-"""Replay an Annex-B test stream as an OPV1 host for mobile-client tests.`n`nGenerate the clip with the macOS host (no Screen Recording permission needed):`n  macos-host/.build/release/orchardpane-host --encodetest --seconds 3 --fps 30 --out /tmp/opv-test.h264`nThen run this on the machine the phone/emulator can reach:
+"""Replay an Annex-B test stream as an OPV1 host for mobile-client tests.
+
+Generate the clip with the macOS host (no Screen Recording permission needed):
+  macos-host/.build/release/orchardpane-host --encodetest --seconds 3 --fps 30 --out /tmp/opv-test.h264
+Then run this on the machine the phone/emulator can reach:
 
 The stream file is the macos-host encodetest format:
   [u32 length][u8 keyframe][annex-b access unit]
 """
+import argparse
 import socket
 import struct
 import sys
 import threading
 import time
 
-STREAM = sys.argv[1] if len(sys.argv) > 1 else "/tmp/opv-test.h264"
-PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 5901
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("stream", nargs="?", default="/tmp/opv-test.h264")
+parser.add_argument("port", nargs="?", type=int, default=5901)
+parser.add_argument("--codec", choices=["h264", "hevc"])
+parser.add_argument("--width", type=int, default=1280)
+parser.add_argument("--height", type=int, default=720)
+parser.add_argument("--fps", type=int, default=30)
+parser.add_argument("--fragment-size", type=int, default=0)
+parser.add_argument("--disconnect-once-after", type=int, default=0)
+parser.add_argument("--stall-once-after", type=int, default=0)
+parser.add_argument("--corrupt-once-at", type=int, default=0)
+args = parser.parse_args()
+STREAM, PORT, FPS = args.stream, args.port, args.fps
+CODEC = 2 if args.codec == "hevc" or (args.codec is None and STREAM.endswith((".h265", ".hevc"))) else 1
 MAGIC = b"OPV1"
-FPS = 30
+fault_lock = threading.Lock()
+fault_claimed = False
 
 
 def log(line):
@@ -53,12 +71,23 @@ def load_frames(path):
         end = start + payload_length
         if payload_length <= 0 or end > len(data):
             break
+        if not frames and not keyframe:
+            raise ValueError("test clip must start at a keyframe")
         frames.append((keyframe, data[start:end]))
         offset = end
+    if offset != len(data):
+        raise ValueError("truncated test clip")
     return frames
 
 
-def input_loop(sock):
+def input_loop(sock, write_lock):
+    try:
+        receive_input(sock, write_lock)
+    except (EOFError, OSError):
+        return
+
+
+def receive_input(sock, write_lock):
     while True:
         header = recv_exact(sock, 16)
         if header[0:4] != MAGIC:
@@ -76,6 +105,9 @@ def input_loop(sock):
             log(f"KEY down={down} keysym=0x{keysym:04x}")
         elif kind == 6:
             log(f"CONTROL {payload.hex()}")
+        elif kind == 7:
+            with write_lock:
+                sock.sendall(packet(8, payload))
         else:
             log(f"PACKET kind={kind} len={length}")
 
@@ -93,36 +125,72 @@ def main():
     log(f"listening on {PORT}")
     while True:
         client, address = server.accept()
-        log(f"client {address}")
-        try:
-            header = recv_exact(client, 16)
-            length = struct.unpack(">I", header[12:16])[0]
-            hello = recv_exact(client, length) if length else b""
-            log(f"hello kind={header[4]} payload={hello.hex()}")
-            ack = struct.pack(">BBHHHIffB", 0, 1, 1280, 720, FPS, 0,
-                              1280.0, 720.0, 0)
-            client.sendall(packet(2, ack))
-            threading.Thread(target=input_loop, args=(client,), daemon=True).start()
-            pts = 0
-            interval = 1.0 / FPS
-            deadline = time.monotonic()
-            while True:
-                for keyframe, data in frames:
-                    payload = (struct.pack(">Q", pts)
-                               + bytes([1 if keyframe else 0, 0, 0, 0])
-                               + data)
-                    client.sendall(packet(3, payload, 1 if keyframe else 0))
-                    pts += int(1_000_000 / FPS)
-                    deadline += interval
-                    delay = deadline - time.monotonic()
-                    if delay > 0:
-                        time.sleep(delay)
-                # loop the clip so the mobile client can be observed for longer
-        except (EOFError, BrokenPipeError, ConnectionResetError, OSError) as error:
-            log(f"client ended: {error}")
-        finally:
-            client.close()
+        threading.Thread(target=serve_client, args=(client, address, frames), daemon=True).start()
     return 0
+
+
+def serve_client(client, address, frames):
+    global fault_claimed
+    log(f"client {address}")
+    try:
+        header = recv_exact(client, 16)
+        length = struct.unpack(">I", header[12:16])[0]
+        hello = recv_exact(client, length) if length else b""
+        log(f"hello kind={header[4]} payload={hello.hex()}")
+        if header[:4] != MAGIC or header[4] != 1 or len(hello) < 14:
+            log("BAD HELLO")
+            return
+        requested_codec = hello[2]
+        status = 0 if requested_codec == CODEC else 2
+        ack = struct.pack(">BBHHHIffB", status, CODEC, args.width, args.height, FPS, 0,
+                          float(args.width), float(args.height), 0)
+        client.sendall(packet(2, ack))
+        if status:
+            log(f"REJECT codec={requested_codec}; retry codec={CODEC}")
+            return
+        write_lock = threading.Lock()
+        threading.Thread(target=input_loop, args=(client, write_lock), daemon=True).start()
+        with fault_lock:
+            inject_fault = not fault_claimed
+            fault_claimed = True
+        pts = 0
+        sent = 0
+        interval = 1.0 / FPS
+        deadline = time.monotonic()
+        while True:
+            for keyframe, data in frames:
+                if inject_fault and args.disconnect_once_after and sent >= args.disconnect_once_after:
+                    log("FAULT disconnect")
+                    client.shutdown(socket.SHUT_RDWR)
+                    return
+                if inject_fault and args.stall_once_after and sent >= args.stall_once_after:
+                    # Keep control traffic alive: the video watchdog must recover.
+                    with write_lock:
+                        client.sendall(packet(7, struct.pack(">Q", pts)))
+                    time.sleep(1)
+                    continue
+                if inject_fault and args.corrupt_once_at and sent == args.corrupt_once_at:
+                    data = b"malformed access unit"
+                    log("FAULT corrupt video")
+                payload = (struct.pack(">Q", pts)
+                           + bytes([1 if keyframe else 0, 0, 0, 0])
+                           + data)
+                encoded = packet(3, payload, 1 if keyframe else 0)
+                chunk_size = args.fragment_size or len(encoded)
+                with write_lock:
+                    for offset in range(0, len(encoded), chunk_size):
+                        client.sendall(encoded[offset:offset + chunk_size])
+                sent += 1
+                pts += int(1_000_000 / FPS)
+                deadline += interval
+                delay = deadline - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+            # loop the clip so the mobile client can be observed for longer
+    except (EOFError, BrokenPipeError, ConnectionResetError, OSError) as error:
+        log(f"client ended: {error}")
+    finally:
+        client.close()
 
 
 if __name__ == "__main__":

@@ -7,15 +7,19 @@ import Foundation
 /// (`_orchardpane._tcp`), which the existing RFB host already advertises.
 final class HostAdvertiser: NSObject, NetServiceDelegate {
     private let port: UInt16
+    private let paired: Bool
+    private let explicitName: String?
     private var service: NetService?
     private var thread: Thread?
 
-    init(port: UInt16) {
+    init(port: UInt16, paired: Bool = false, name: String? = nil) {
         self.port = port
+        self.paired = paired
+        self.explicitName = name
     }
 
     func start() {
-        let name = Host.current().localizedName ?? "OrchardPane Host"
+        let name = explicitName ?? Host.current().localizedName ?? "OrchardPane Host"
         let thread = Thread { [weak self] in
             guard let self else { return }
             let service = NetService(
@@ -31,6 +35,8 @@ final class HostAdvertiser: NSObject, NetServiceDelegate {
             txt["codec"] = Data("h264,hevc".utf8)
             txt["ver"] = Data("1".utf8)
             txt["path"] = Data("orchardstream".utf8)
+            txt["security"] = Data((self.paired ? "pinned-tls13" : "legacy").utf8)
+            txt["features"] = Data("audio,clipboard,displays".utf8)
             service.setTXTRecord(NetService.data(fromTXTRecord: txt))
 
             service.schedule(in: .current, forMode: .default)

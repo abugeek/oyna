@@ -20,13 +20,40 @@ frames, not duplicated 60 Hz frames.
 ## Requirements
 
 - macOS 13 Ventura or newer (Apple silicon or Intel)
-- Xcode Command Line Tools (`xcode-select --install`) with Swift 5.7+
+- Xcode 27 / Swift 6.4+ (the shared Apple protocol package uses Swift 6)
 - Screen Recording permission (capture)
 - Accessibility permission (remote mouse/keyboard)
 
 Constant-quality mode (`--rc quality`, the default) additionally needs macOS 27
 or newer. On older macOS the host automatically uses VBR and treats the
 negotiated bitrate as an average target; no client change is required.
+
+## Native iOS client and paired hosting
+
+The [iPhone/iPad client](../ios-client/README.md) can use a pinned TLS connection
+with a secret client token. On macOS 15+, start the host with:
+
+```sh
+.build/release/orchardpane-host --port 5901 --name 'My Mac' --show-cursor \
+  --pairing-key-file "$HOME/Library/Application Support/OrchardPane/pairing.key"
+```
+
+The host creates the private pairing code file and adjacent `.identity` directory.
+Paste that code into the iOS app using a trusted transfer. Keep these files private;
+the app stores credentials in Keychain. Paired sessions keep all traffic in TLS and
+do not use the current unauthenticated OPV2 datagrams. Existing desktop clients
+need the default legacy listener on a separate host invocation/port.
+
+The capability extension supplies stereo 48 kHz system audio, explicit UTF-8
+clipboard transfers (64 KB), selected-display capture/input, and live frame-rate
+control. Audio is initially disabled until requested by the viewer. ScreenCaptureKit
+captures audio excluding the host process. Input maps to the selected monitor's
+global desktop origin. See [PROTOCOL.md](PROTOCOL.md) for negotiation and wire format.
+
+`--mock-stream PATH` replays a 1280×720 encodetest clip with a quiet stereo tone,
+two mock displays, and deterministic clipboard text. It skips capture/input
+permissions and logs input instead of injecting it. `--codec` must match the clip.
+This mode supports both paired TCP and legacy OPV2 for repeatable iOS tests.
 
 ## Build
 

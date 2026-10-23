@@ -1,0 +1,140 @@
+# OrchardPane for iPhone and iPad
+
+Native SwiftUI remote desktop client with VideoToolbox H.264/HEVC decoding.
+Requires iOS 27+, Xcode 27 / Swift 6.4, XcodeGen, and Rust. It shares OPV1,
+Annex-B parsing, geometry, and input messages with the macOS Swift spike and
+uses the repository's existing Rust OPV2 receiver. No third-party Swift frameworks.
+
+## Features
+
+- Connection timeout, video watchdog, bounded queues, keyframe recovery,
+  automatic reconnect with capped backoff, and foreground resume. HEVC rejection
+  retries once with H.264; authentication failures never downgrade to plaintext.
+- Tap, drag, hold to right-click, two-finger scrolling, pinch zoom/pan,
+  trackpad mode, drag lock, accessible click/scroll actions, software and hardware
+  keyboard input, landscape, and full screen. Held input is released on exit.
+- Paired TLS connections with a pinned certificate and secret client token;
+  pairing credentials are stored in Keychain, separate from saved settings.
+- Saved hosts and quality settings, Bonjour discovery, and remembered display.
+- Observed decoded fps, received bitrate, RTT, decode time, recovery count,
+  adaptive bitrate, and low-power/thermal response. Supporting hosts reduce
+  capture to at most 30 fps while the device is constrained.
+- Stereo host audio with a 150 ms queue target (maximum 200 ms audio packets), mute, explicit text clipboard
+  transfer in both directions, and display switching on capable hosts.
+- Experimental OPV2 UDP with FEC, reordering, NACKs, and feedback, available
+  only in explicitly selected unencrypted Compatibility mode.
+
+## Host compatibility and pairing
+
+The upgraded **macOS host** supplies pairing, audio, clipboard, and display
+selection. Older macOS and Windows hosts continue to work in Compatibility
+mode; unavailable features are omitted from the viewer menu. Compatibility
+traffic, including input and clipboard if offered by a host, is unencrypted.
+
+Build the macOS host, then enable pairing:
+
+```sh
+bash macos-host/build.sh
+macos-host/.build/release/orchardpane-host --port 5901 --show-cursor \
+  --name 'My Mac' \
+  --pairing-key-file "$HOME/Library/Application Support/OrchardPane/pairing.key"
+```
+
+The host creates the private pairing file and an adjacent `.identity` directory.
+Transfer the pairing code through a trusted channel and paste it into the app's
+**Host pairing code** field. Save/Connect stores the credential in Keychain;
+Forget removes it. Keep the host file and identity directory private and out of
+source control. Pairing on the host requires macOS 15+; legacy hosting still
+supports macOS 13+. Rotating the token requires removing/recreating the pairing
+file while preserving `.identity`, then pairing every client again. Replacing
+`.identity` changes the host pin and also requires re-pairing.
+
+Paired media remains inside TLS. OPV2 currently has no encryption or
+per-datagram authentication, so it is not enabled for paired connections.
+
+## Simulator
+
+```sh
+bash ios-client/build.sh
+xcrun simctl list devices available
+xcrun simctl boot SIMULATOR_ID
+xcrun simctl bootstatus SIMULATOR_ID -b
+xcrun simctl install SIMULATOR_ID ios-client/.build/Build/Products/Debug-iphonesimulator/OrchardMobile.app
+xcrun simctl launch SIMULATOR_ID dev.orchardpane.mobile
+```
+
+Open `OrchardMobile.xcodeproj` to run/debug in Xcode. Keep simulator signing
+**enabled**: the app needs its simulated application identifier for Keychain.
+The transport build produces arm64 device and universal arm64/x86_64 simulator
+libraries. Regenerate the project with `xcodegen generate --spec ios-client/project.yml`
+after changing the source layout or project settings.
+
+## Mock tests
+
+The harness builds the app/host, generates real VideoToolbox test clips, starts
+isolated fixtures, imports a temporary credential, tests, and stops its fixtures.
+It requires free TCP ports 15901–15905, 15907, and 15909.
+
+```sh
+bash ios-client/test-mock.sh SIMULATOR_ID
+cargo test -p orchardpane-transport
+```
+
+Tests cover fragmented TCP, HEVC fallback, touch/drag/keyboard wire messages,
+secure pairing acceptance/rejection, audio playback callbacks, clipboard,
+display changes, trackpad/scroll/zoom, saved credentials, discovery, background
+resume, corrupt-frame recovery, dropped connections, stalled video with live
+control traffic, and OPV2 playback. Logs and test results are under `.build/`.
+
+For a manual enhanced mock (1280×720 encodetest clips only):
+
+```sh
+macos-host/.build/release/orchardpane-host --encodetest --codec h264 \
+  --seconds 3 --fps 30 --out /tmp/orchard-test.h264
+macos-host/.build/release/orchardpane-host --mock-stream /tmp/orchard-test.h264 \
+  --codec h264 --fps 30 --port 15903 --name 'OrchardPane Mock' \
+  --pairing-key-file /tmp/orchard-pairing.key
+```
+
+The enhanced mock emits a quiet stereo tone, two mock displays, and deterministic
+clipboard text; it does not capture the desktop or inject input. The Python
+mock also supports `--fragment-size`, `--disconnect-once-after`,
+`--stall-once-after`, and `--corrupt-once-at` (frame counts).
+
+## Unlocked iPhone
+
+Pair the phone, enable Developer Mode, and allow Local Network access. A development
+account/team must be available in Xcode; override `DEVELOPMENT_TEAM` if needed.
+
+```sh
+# Paired host: import through the app's container, then delete the import file.
+PAIRING_FILE='/absolute/private/pairing.key' \
+  bash ios-client/run-device.sh DEVICE_ID 192.168.1.4 5901 h264
+
+# Explicit compatibility connection to the existing Windows host:
+bash ios-client/run-device.sh DEVICE_ID 192.168.1.5 5901 hevc
+```
+
+The helper uses Compatibility mode when `PAIRING_FILE` is absent. The connection
+form itself defaults to paired mode. Launch flags for diagnostics/testing are
+`--host`, `--port`, `--codec h264|hevc`, `--autoconnect`, `--legacy`, `--udp`,
+`--no-reconnect`, `--pairing-document NAME`, and `--diagnostics`. The last writes
+non-secret metrics to `Documents/stream-metrics.json` once per second. Desktop
+Swift integration tests use `ORCHARD_PAIRED_TEST=1` and `ORCHARD_PAIRING_FILE`.
+
+## Measurement and current limits
+
+FPS counts decoded frames; decode time measures access-unit preparation and VideoToolbox decoding;
+RTT is a control-channel round trip. These are not glass-to-glass latency.
+Dropped frames count observed decoder/recovery events, rather than every
+unrecovered network packet. Audio counters distinguish completed playback
+callbacks from queue resets. The UDP feedback adapter subtracts the nominal
+frame interval from arrival gaps to avoid treating sparse 30 fps video as congestion.
+
+Audio is uncompressed signed 16-bit PCM over the reliable connection, intended
+for LAN use, with approximate synchronization to immediately displayed video.
+There is no microphone return path, compressed audio codec, Internet rendezvous,
+secure UDP, file clipboard, relative game input, or per-client token revocation.
+Those are separate extensions. High frame rate and real network loss need
+hardware measurements; a 120 fps setting is not a measured performance claim.
+See [VERIFICATION.md](VERIFICATION.md) for evidence and remaining manual checks.

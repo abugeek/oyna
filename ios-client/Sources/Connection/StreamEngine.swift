@@ -1,0 +1,267 @@
+import Foundation
+import OrchardStreamCore
+import Synchronization
+
+actor StreamEngine {
+    let transport: HostTransport
+    private let settings: ConnectionSettings
+    private var udp: UDPTransport?
+    private var receiver: OPV2Receiver?
+    private var udpSessionID: UInt32 = 0
+    private var decoder: VideoDecoder?
+    private var streamDescription: StreamDescription?
+    private var closed = false
+    private var allowsReconfigure = false
+    private var lastPacket = ProcessInfo.processInfo.systemUptime
+    private var lastVideo = ProcessInfo.processInfo.systemUptime
+    private var lastKeyframeRequest: Double = 0
+    private var lastReport = ProcessInfo.processInfo.systemUptime
+    private var lastFrameCount = 0
+    private var lastBytes: UInt64 = 0
+    private var previousDrops = 0
+    private var decodeTotal: Double = 0
+    private var decodeCount = 0
+    private var consecutiveErrors = 0
+    private var metrics = StreamMetrics()
+    private var constrained = false
+    private var supportsFrameRateControl = false
+    private var quality: QualityController
+    private var lastPing: UInt64 = 0
+    private var audioEnabled: Bool
+
+    init(settings: ConnectionSettings) throws {
+        self.settings = settings
+        transport = try HostTransport(settings: settings)
+        quality = QualityController(bitrate: settings.bitrate)
+        audioEnabled = settings.audio
+    }
+
+    func run(callbacks: StreamCallbacks) async throws {
+        do {
+            try await transport.open()
+            var udpPort: UInt16 = 0
+            let sessionID = UInt32.random(in: 1...UInt32.max)
+            udpSessionID = sessionID
+            // Existing OPV2 datagrams are unauthenticated. Paired media stays
+            // inside TLS; UDP is an explicit legacy-LAN experiment.
+            if settings.udp && !settings.paired {
+                let udp = try UDPTransport()
+                self.udp = udp
+                udpPort = try await udp.open()
+                receiver = try OPV2Receiver(sessionID: sessionID)
+            }
+            try await transport.send([.hello(codec: settings.codec, width: UInt16(settings.width),
+                height: UInt16(settings.height), fps: UInt16(settings.fps), bitrate: UInt32(settings.bitrate),
+                udpPort: udpPort, sessionID: sessionID)])
+            let (events, continuation) = AsyncThrowingStream<IncomingEvent, Error>.makeStream(bufferingPolicy: .bufferingOldest(128))
+            let pendingTick = Mutex(false)
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask { [transport] in
+                    do {
+                        while !Task.isCancelled {
+                            let data = try await transport.receive()
+                            // Retain this bounded read until it fits. Dropping a
+                            // TCP chunk would desynchronize every following packet.
+                            while case .dropped = continuation.yield(.tcp(data)) {
+                                try await Task.sleep(for: .milliseconds(1))
+                            }
+                        }
+                    } catch { continuation.finish(throwing: error) }
+                }
+                if let udp {
+                    group.addTask {
+                        for await data in udp.datagrams {
+                            if Task.isCancelled { return }
+                            continuation.yield(.udp(data))
+                        }
+                    }
+                }
+                let interval: Duration = udpPort == 0 ? .milliseconds(250) : .milliseconds(5)
+                group.addTask {
+                    do {
+                        while !Task.isCancelled {
+                            try await Task.sleep(for: interval)
+                            let alreadyPending = pendingTick.withLock { pending in
+                                if pending { return true }
+                                pending = true
+                                return false
+                            }
+                            if !alreadyPending, case .dropped = continuation.yield(.tick) {
+                                pendingTick.withLock { $0 = false }
+                            }
+                        }
+                    } catch { return }
+                }
+                var framer = OPV1Framer()
+                do {
+                    for try await event in events {
+                        try Task.checkCancellation()
+                        guard !closed else { throw CancellationError() }
+                        switch event {
+                        case .tcp(let data):
+                            lastPacket = ProcessInfo.processInfo.systemUptime
+                            metrics.receivedBytes += UInt64(data.count)
+                            for packet in try framer.append(data) { try await handle(packet, callbacks: callbacks) }
+                        case .udp(let data):
+                            guard streamDescription?.transport == 1 else { continue }
+                            metrics.receivedBytes += UInt64(data.count)
+                            receiver?.ingest(data)
+                            for frame in receiver?.frames() ?? [] { try await decode(frame, callbacks: callbacks) }
+                        case .tick:
+                            pendingTick.withLock { $0 = false }
+                            try await tick(callbacks: callbacks)
+                        }
+                    }
+                } catch {
+                    continuation.finish()
+                    await close()
+                    group.cancelAll()
+                    throw error
+                }
+                await close()
+                group.cancelAll()
+            }
+        } catch {
+            await close()
+            throw error
+        }
+    }
+
+    private func handle(_ packet: OPV1Packet, callbacks: StreamCallbacks) async throws {
+        switch packet.kind {
+        case 2:
+            guard decoder == nil || allowsReconfigure else { throw WireError.malformed("unexpected helloAck") }
+            let reconfiguring = allowsReconfigure
+            allowsReconfigure = false
+            let stream = try StreamDescription(ack: packet.payload)
+            guard stream.transport == 0 || receiver != nil else { throw WireError.malformed("UDP was not requested") }
+            if reconfiguring, stream.transport == 1 { receiver = try OPV2Receiver(sessionID: udpSessionID) }
+            streamDescription = stream
+            metrics.displayID = stream.displayID
+            decoder = VideoDecoder(stream: stream)
+            metrics.transport = settings.paired ? "TLS 1.3" : (stream.transport == 1 ? "UDP / OPV2" : "TCP")
+            lastVideo = ProcessInfo.processInfo.systemUptime
+            await callbacks.onStream(stream)
+            try await transport.send([.control(20)])
+        case 3:
+            guard decoder != nil else { throw WireError.malformed("video before helloAck") }
+            try await decode(VideoAccessUnit(payload: packet.payload, flags: packet.flags), callbacks: callbacks)
+        case 7: try await transport.send([OPV1Packet(kind: 8, payload: packet.payload)])
+        case 8:
+            if let sent: UInt64 = packet.payload.unsignedBE(0), sent == lastPing {
+                let now = UInt64(ProcessInfo.processInfo.systemUptime * 1_000_000)
+                if now >= sent { metrics.rttMilliseconds = Double(now - sent) / 1000 }
+            }
+        case 12:
+            guard packet.payload.count <= 32_768 else { throw WireError.malformed("capabilities length") }
+            let features = try JSONDecoder().decode(HostFeatures.self, from: packet.payload)
+            guard features.version == 1, features.displays.count <= 32 else { throw WireError.malformed("capabilities version") }
+            await callbacks.onFeatures(features)
+            supportsFrameRateControl = features.frameRateControl == true
+            await applyFrameRateConstraint()
+            if features.audio { try await transport.send([.control(21, value: audioEnabled ? 1 : 0)]) }
+        case 13:
+            await callbacks.onAudio(try AudioPacket(payload: packet.payload))
+            metrics.audioBuffers += 1
+        case 14:
+            guard packet.payload.count <= 65_536, let text = String(data: packet.payload, encoding: .utf8) else { throw WireError.malformed("clipboard text") }
+            await callbacks.onClipboard(text)
+        case 15:
+            await callbacks.onNotice(String(decoding: packet.payload.prefix(2048), as: UTF8.self))
+        default: break
+        }
+    }
+
+    private func decode(_ frame: VideoAccessUnit, callbacks: StreamCallbacks) async throws {
+        guard let decoder else { return }
+        let start = ProcessInfo.processInfo.systemUptime
+        do {
+            guard let image = try decoder.decode(frame) else { return }
+            decodeTotal += (ProcessInfo.processInfo.systemUptime - start) * 1000
+            decodeCount += 1
+            lastVideo = ProcessInfo.processInfo.systemUptime
+            metrics.frameCount += 1
+            try await callbacks.onFrame(DecodedFrame(image: image, ptsMicroseconds: frame.ptsMicroseconds, count: metrics.frameCount))
+            consecutiveErrors = 0
+        } catch {
+            metrics.droppedFrames += 1
+            consecutiveErrors += 1
+            decoder.reset()
+            await callbacks.onNotice("Recovering video…")
+            try await requestKeyframe()
+            if consecutiveErrors >= 5 { throw error }
+        }
+    }
+
+    private func requestKeyframe() async throws {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastKeyframeRequest > 0.5 else { return }
+        lastKeyframeRequest = now
+        try await transport.send([.control(1)])
+    }
+
+    private func tick(callbacks: StreamCallbacks) async throws {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastPacket > 8 { throw ClientError.timeout }
+        if now - lastVideo > 3 { try await requestKeyframe() }
+        if now - lastVideo > 12 { throw ClientError.timeout }
+        if let receiver, streamDescription?.transport == 1 {
+            let (keyframe, controls) = receiver.poll()
+            if !controls.isEmpty { try await transport.send(controls) }
+            if keyframe { metrics.droppedFrames += 1; decoder?.reset(); try await requestKeyframe() }
+            for frame in receiver.frames() { try await decode(frame, callbacks: callbacks) }
+        }
+        guard now - lastReport >= 1 else { return }
+        let elapsed = now - lastReport
+        metrics.fps = Double(metrics.frameCount - lastFrameCount) / elapsed
+        metrics.megabits = Double(metrics.receivedBytes - lastBytes) * 8 / elapsed / 1_000_000
+        metrics.decodeMilliseconds = decodeCount == 0 ? 0 : decodeTotal / Double(decodeCount)
+        if settings.adaptiveQuality, let next = quality.update(rtt: metrics.rttMilliseconds,
+            decodeMilliseconds: metrics.decodeMilliseconds, fps: Int(streamDescription?.fps ?? 60),
+            dropped: metrics.droppedFrames - previousDrops, constrained: constrained) {
+            try await transport.send([.control(2, value: UInt32(next))])
+        }
+        previousDrops = metrics.droppedFrames
+        lastFrameCount = metrics.frameCount
+        lastBytes = metrics.receivedBytes
+        lastReport = now
+        decodeTotal = 0; decodeCount = 0
+        await callbacks.onMetrics(metrics)
+        lastPing = UInt64(now * 1_000_000)
+        var ping = Data(); ping.appendBE(lastPing)
+        try await transport.send([OPV1Packet(kind: 7, payload: ping)])
+        if let receiver, streamDescription?.transport == 1 {
+            try await transport.send([receiver.report(rtt: UInt32(clamping: Int(metrics.rttMilliseconds)), fps: streamDescription?.fps ?? 60)])
+        }
+    }
+
+    func setConstrained(_ value: Bool) async {
+        guard constrained != value else { return }
+        constrained = value
+        await applyFrameRateConstraint()
+    }
+
+    private func applyFrameRateConstraint() async {
+        guard supportsFrameRateControl else { return }
+        let fps = constrained ? min(30, settings.fps) : settings.fps
+        do { try await transport.send([.control(3, value: UInt32(fps))]) }
+        catch { await close() }
+    }
+
+    func selectDisplay(_ id: UInt32) async throws {
+        allowsReconfigure = true
+        try await transport.send([.control(22, value: id)])
+    }
+
+    func setAudio(_ enabled: Bool) async {
+        audioEnabled = enabled
+        do { try await transport.send([.control(21, value: enabled ? 1 : 0)]) }
+        catch { await close() }
+    }
+
+    func close() async {
+        closed = true
+        await transport.close()
+        await udp?.close()
+    }
+}
