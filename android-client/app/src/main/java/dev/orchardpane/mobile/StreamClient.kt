@@ -84,6 +84,7 @@ class StreamClient(
         val clipboard: Boolean = false,
         val displays: List<RemoteDisplay> = emptyList(),
         val frameRateControl: Boolean = false,
+        val heartbeat: Boolean = false,
     )
 
     data class AudioPacket(
@@ -94,6 +95,127 @@ class StreamClient(
     )
 
     private data class Packet(val kind: Int, val payload: ByteArray)
+
+    /**
+     * Input/control queue that keeps a TCP stall from replaying stale motion.
+     *
+     * Absolute moves collapse to the newest one. Relative gamepad motion
+     * (left stick) and wheel deltas (right stick) accumulate, so holding a
+     * stick through a retransmission burst produces the same total movement
+     * instead of a long backlog. Keys, buttons, clipboard, NACK, and feedback
+     * packets are never coalesced.
+     */
+    private class OutboundQueue {
+        private val queue = ArrayDeque<Packet>()
+        private var pointerMove: ByteArray? = null
+        private var relative: ByteArray? = null
+        private var relativeDx = 0
+        private var relativeDy = 0
+        private var relativeButtons = 0
+        private var relativeScrollX = 0
+        private var relativeScrollY = 0
+
+        @Synchronized
+        fun add(packet: Packet) {
+            if (packet.kind == TYPE_MOUSE && packet.payload.size >= 6) {
+                when (packet.payload[5].toInt()) {
+                    ACTION_MOVE -> {
+                        flushRelative()
+                        pointerMove = packet.payload
+                        return
+                    }
+                    ACTION_RELATIVE -> {
+                        flushPointerMove()
+                        val nextButtons = packet.payload[4].toInt() and 0xFF
+                        if (relative != null && nextButtons != relativeButtons) {
+                            // Never coalesce a button transition away: a quick
+                            // A/B/X press and release during a TCP stall must
+                            // still arrive as separate events.
+                            flushRelative()
+                        }
+                        accumulateRelative(packet.payload)
+                        return
+                    }
+                }
+            }
+            flushPending()
+            queue.addLast(packet)
+            while (queue.size > MAX_OUTBOUND_PACKETS) {
+                queue.removeFirst()
+            }
+        }
+
+        @Synchronized
+        fun poll(): Packet? {
+            queue.removeFirstOrNull()?.let { return it }
+            pointerMove?.let {
+                pointerMove = null
+                return Packet(TYPE_MOUSE, it)
+            }
+            relative?.let { return buildRelative() }
+            return null
+        }
+
+        @Synchronized
+        fun clear() {
+            queue.clear()
+            pointerMove = null
+            relative = null
+            relativeDx = 0
+            relativeDy = 0
+            relativeButtons = 0
+            relativeScrollX = 0
+            relativeScrollY = 0
+        }
+
+        private fun flushPointerMove() {
+            pointerMove?.let {
+                pointerMove = null
+                queue.addLast(Packet(TYPE_MOUSE, it))
+            }
+        }
+
+        private fun flushRelative() {
+            if (relative != null) {
+                queue.addLast(buildRelative())
+            }
+        }
+
+        private fun flushPending() {
+            flushPointerMove()
+            flushRelative()
+        }
+
+        private fun accumulateRelative(payload: ByteArray) {
+            val buffer = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+            val dx = buffer.getShort(0).toInt()
+            val dy = buffer.getShort(2).toInt()
+            relativeDx = (relativeDx + dx).coerceIn(-32768, 32767)
+            relativeDy = (relativeDy + dy).coerceIn(-32768, 32767)
+            relativeButtons = payload[4].toInt() and 0xFF
+            relativeScrollX = (relativeScrollX + buffer.getShort(8)).coerceIn(-32768, 32767)
+            relativeScrollY = (relativeScrollY + buffer.getShort(10)).coerceIn(-32768, 32767)
+            relative = payload
+        }
+
+        private fun buildRelative(): Packet {
+            val payload = ByteBuffer.allocate(12).order(ByteOrder.BIG_ENDIAN).apply {
+                putShort(relativeDx.toShort())
+                putShort(relativeDy.toShort())
+                put(relativeButtons.toByte())
+                put(ACTION_RELATIVE.toByte())
+                putShort(0)
+                putShort(relativeScrollX.toShort())
+                putShort(relativeScrollY.toShort())
+            }.array()
+            relative = null
+            relativeDx = 0
+            relativeDy = 0
+            relativeScrollX = 0
+            relativeScrollY = 0
+            return Packet(TYPE_MOUSE, payload)
+        }
+    }
 
     private class HostBusyException : IOException("host is already streaming to another client")
 
@@ -117,7 +239,8 @@ class StreamClient(
     private val frames = Channel<Frame>(capacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val framesChannel: ReceiveChannel<Frame> = frames
 
-    private val outgoing = Channel<ByteArray>(capacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val outgoing = OutboundQueue()
+    private val outgoingSignal = Channel<Unit>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val lock = Any()
 
     @Volatile
@@ -138,7 +261,14 @@ class StreamClient(
     private val pairingInvalid = !pairingCode.isNullOrBlank() && pairing == null
 
     // OPV2 datagrams are encrypted when a pairing token is present.
-    private var wantsUdp = udp && Opv2Receiver.available
+    private val udpPreferred = udp && Opv2Receiver.available
+
+    @Volatile
+    private var wantsUdp = udpPreferred
+
+    /** Consecutive UDP silence recoveries since the last healthy datagram. */
+    @Volatile
+    private var udpRecoveryAttempts = 0
 
     val paired: Boolean
         get() = pairing != null
@@ -196,8 +326,28 @@ class StreamClient(
         scope.cancel()
         closeSocket()
         frames.close()
-        outgoing.close()
+        outgoing.clear()
+        outgoingSignal.close()
         audio.close()
+    }
+
+    /**
+     * Forces a fresh handshake after Wi-Fi/cellular or access-point changes.
+     *
+     * Android can keep the same TCP socket across a default-network switch
+     * while the host's connected UDP socket still points at the old address.
+     * Dropping the TCP session makes the connection loop advertise a new UDP
+     * port and session id, and the host rebuilds its sender for the new path.
+     */
+    fun onNetworkChanged() {
+        if (job?.isActive != true) {
+            return
+        }
+        Log.i(TAG, "default network changed; renegotiating transport")
+        udpRecoveryAttempts = 0
+        wantsUdp = udpPreferred
+        _status.value = "network changed; reconnecting"
+        closeSocket()
     }
 
     fun sendPointer(x: Int, y: Int, buttons: Int, action: Int, scrollX: Int = 0, scrollY: Int = 0) {
@@ -206,7 +356,7 @@ class StreamClient(
         }
         val clampedX = x.coerceIn(0, 0xFFFF)
         val clampedY = y.coerceIn(0, 0xFFFF)
-        outgoing.trySend(packet(TYPE_MOUSE, mousePayload(clampedX, clampedY, buttons, action, scrollX, scrollY)))
+        enqueue(Packet(TYPE_MOUSE, mousePayload(clampedX, clampedY, buttons, action, scrollX, scrollY)))
     }
 
     fun sendRelative(dx: Int, dy: Int, buttons: Int, scrollX: Int = 0, scrollY: Int = 0) {
@@ -215,12 +365,17 @@ class StreamClient(
         }
         val x = dx.coerceIn(-32768, 32767) and 0xFFFF
         val y = dy.coerceIn(-32768, 32767) and 0xFFFF
-        outgoing.trySend(
-            packet(
+        enqueue(
+            Packet(
                 TYPE_MOUSE,
                 mousePayload(x, y, buttons, ACTION_RELATIVE, scrollX, scrollY),
             ),
         )
+    }
+
+    private fun enqueue(packet: Packet) {
+        outgoing.add(packet)
+        outgoingSignal.trySend(Unit)
     }
 
     fun sendKey(down: Boolean, keysym: Int) {
@@ -232,12 +387,12 @@ class StreamClient(
             put(0)
             putInt(keysym)
         }.array()
-        outgoing.trySend(packet(TYPE_KEY, payload))
+        enqueue(Packet(TYPE_KEY, payload))
     }
 
     fun requestKeyframe() {
         if (connected) {
-            outgoing.trySend(packet(TYPE_CONTROL, byteArrayOf(CONTROL_REQUEST_KEYFRAME.toByte())))
+            enqueue(Packet(TYPE_CONTROL, byteArrayOf(CONTROL_REQUEST_KEYFRAME.toByte())))
         }
     }
 
@@ -260,7 +415,7 @@ class StreamClient(
         }
         val payload = clipboardBytes(text.toString()) ?: return
         Log.i(TAG, "sending clipboard bytes=${payload.size}")
-        outgoing.trySend(packet(TYPE_CLIPBOARD, payload))
+        enqueue(Packet(TYPE_CLIPBOARD, payload))
     }
 
     fun selectDisplay(displayId: Int) {
@@ -282,7 +437,7 @@ class StreamClient(
                 putInt(value)
             }.array()
         }
-        outgoing.trySend(packet(TYPE_CONTROL, payload))
+        enqueue(Packet(TYPE_CONTROL, payload))
     }
 
     private fun clipboardBytes(text: String): ByteArray? {
@@ -303,7 +458,12 @@ class StreamClient(
     }
 
     private suspend fun writerLoop() {
-        for (packet in outgoing) {
+        while (currentCoroutineContext().isActive) {
+            val packet = outgoing.poll()
+            if (packet == null) {
+                outgoingSignal.receive()
+                continue
+            }
             if (!handshakeComplete) {
                 // The hello is written directly so no queued control/report
                 // can reach the host before it.
@@ -312,7 +472,7 @@ class StreamClient(
             val stream = synchronized(lock) { output } ?: continue
             try {
                 synchronized(lock) {
-                    stream.write(packet)
+                    stream.write(packet(packet.kind, packet.payload))
                     stream.flush()
                 }
             } catch (error: IOException) {
@@ -607,8 +767,13 @@ class StreamClient(
             clipboard = json.optBoolean("clipboard", false),
             displays = displays,
             frameRateControl = json.optBoolean("frameRateControl", false),
+            heartbeat = json.optBoolean("heartbeat", false),
         )
-        Log.i(TAG, "capabilities audio=${updated.audio} clipboard=${updated.clipboard} displays=${displays.size}")
+        Log.i(
+            TAG,
+            "capabilities audio=${updated.audio} clipboard=${updated.clipboard} " +
+                "displays=${displays.size} heartbeat=${updated.heartbeat}",
+        )
         _features.value = updated
         if (updated.audio) {
             sendControl(CONTROL_AUDIO, if (_audioEnabled.value) 1 else 0)
@@ -644,6 +809,7 @@ class StreamClient(
         var lastPoll = 0L
         var lastReport = 0L
         var lastDatagramAt = System.nanoTime()
+        var firstDatagramAt = 0L
         var sawDatagram = false
         if (udpSourcePort != 0) {
             runCatching {
@@ -662,8 +828,12 @@ class StreamClient(
                     val datagram = DatagramPacket(buffer, buffer.size)
                     socket.receive(datagram)
                     if (datagram.length in 1..buffer.size) {
+                        val now = System.nanoTime()
                         sawDatagram = true
-                        lastDatagramAt = System.nanoTime()
+                        lastDatagramAt = now
+                        if (firstDatagramAt == 0L) {
+                            firstDatagramAt = now
+                        }
                         val result = receiver.ingest(datagram.data.copyOf(datagram.length))
                         if (result != 0 && ingestErrors++ < 5) {
                             Log.w(TAG, "OPV2 UDP ingest error code=$result")
@@ -680,12 +850,26 @@ class StreamClient(
                 }
                 val receivedFrames = drainUdpFrames(receiver)
                 val now = System.nanoTime()
-                if (receivedFrames == 0 && !sawDatagram &&
-                    now - lastDatagramAt >= 3_000_000_000L) {
-                    // Some emulators/NATs cannot receive host-initiated UDP on
-                    // the address they used for TCP. Once the punch succeeds and
-                    // any datagram arrives, keep the session on UDP: a static
-                    // screen can legitimately produce no video frames.
+                // A datagram every second is expected even when the screen is
+                // static. A long silence means the AP roamed, the NAT mapping
+                // changed, or the radio path died while TCP stayed healthy.
+                if (_features.value.heartbeat) {
+                    if (now - lastDatagramAt >= UDP_SILENCE_TIMEOUT_NS) {
+                        recoverUdp("no UDP datagrams for ${UDP_SILENCE_TIMEOUT_NS / 1_000_000} ms")
+                        return
+                    }
+                    if (udpRecoveryAttempts > 0 && firstDatagramAt != 0L &&
+                        now - firstDatagramAt >= UDP_RECOVERY_STABLE_NS
+                    ) {
+                        // The path has been healthy long enough to give future
+                        // failures their own recovery budget.
+                        udpRecoveryAttempts = 0
+                    }
+                } else if (receivedFrames == 0 && !sawDatagram &&
+                    now - lastDatagramAt >= LEGACY_UDP_PROBE_TIMEOUT_NS
+                ) {
+                    // Older hosts do not send idle heartbeats. Preserve the
+                    // original "can we receive UDP at all?" fallback.
                     Log.w(TAG, "no UDP datagrams; reconnecting over TCP")
                     wantsUdp = false
                     closeSocket()
@@ -697,14 +881,14 @@ class StreamClient(
                     }
                     while (true) {
                         val control = receiver.control() ?: break
-                        outgoing.trySend(packet(TYPE_NACK, control))
+                        enqueue(Packet(TYPE_NACK, control))
                     }
                     lastPoll = now
                 }
                 if (now - lastReport >= 1_000_000_000L) {
                     val report = receiver.report(0, 1000 / maxOf(1, currentFps))
                     if (report != null) {
-                        outgoing.trySend(packet(TYPE_FEEDBACK, report))
+                        enqueue(Packet(TYPE_FEEDBACK, report))
                     }
                     lastReport = now
                 }
@@ -716,6 +900,26 @@ class StreamClient(
                 udpReceiver = null
             }
         }
+    }
+
+    /**
+     * Re-runs the handshake with a fresh UDP socket.
+     *
+     * The first two stalls keep UDP; the third falls back to TCP so a network
+     * that cannot carry UDP at all does not reconnect forever. A later network
+     * change resets the budget and tries UDP again.
+     */
+    private fun recoverUdp(reason: String) {
+        udpRecoveryAttempts += 1
+        val fallback = udpRecoveryAttempts >= MAX_UDP_RECOVERIES
+        Log.w(TAG, "UDP stalled ($reason); attempt=$udpRecoveryAttempts fallback=$fallback")
+        if (fallback) {
+            wantsUdp = false
+            _status.value = "UDP stalled; reconnecting over TCP"
+        } else {
+            _status.value = "UDP stalled; renegotiating"
+        }
+        closeSocket()
     }
 
     private fun drainUdpFrames(receiver: Opv2Receiver): Int {
@@ -812,6 +1016,7 @@ class StreamClient(
     private fun closeSocket() {
         connected = false
         handshakeComplete = false
+        outgoing.clear()
         synchronized(lock) {
             output = null
         }
@@ -858,7 +1063,13 @@ class StreamClient(
         private const val CONTROL_CLIPBOARD_READ = 23
         private const val CLIPBOARD_LIMIT = 65_536
         private const val MAX_DATAGRAM_SIZE = 2_048
+        private const val ACTION_MOVE = 0
         private const val ACTION_RELATIVE = 4
+        private const val MAX_OUTBOUND_PACKETS = 256
+        private const val UDP_SILENCE_TIMEOUT_NS = 3_000_000_000L
+        private const val UDP_RECOVERY_STABLE_NS = 10_000_000_000L
+        private const val LEGACY_UDP_PROBE_TIMEOUT_NS = 3_000_000_000L
+        private const val MAX_UDP_RECOVERIES = 3
     }
 }
 

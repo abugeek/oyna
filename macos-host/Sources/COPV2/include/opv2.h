@@ -27,7 +27,7 @@ typedef struct Opv2Decision {
     uint8_t fec_parity_shards;
     uint8_t changed;
     uint8_t reason; /* 0 hold, 1 decrease, 2 increase */
-    uint8_t reserved;
+    uint8_t resolution_percent; /* encoder scale, 100/75/50 */
 } Opv2Decision;
 
 Opv2SenderHandle opv2_sender_new(uint32_t session_id,

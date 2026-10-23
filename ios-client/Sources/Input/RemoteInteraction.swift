@@ -59,9 +59,8 @@ final class RemoteInteraction {
         } else if points.isEmpty {
             if let ending, ending.phase != .cancelled, !multiple, !dragging, let origin {
                 if session.trackpadMode { session.click(button: ending.timestamp - started >= 0.5 ? 2 : 1) }
-                else if let stream = session.stream,
-                        let point = VideoGeometry.remotePoint(viewport.unproject(origin, bounds: bounds),
-                            in: bounds, width: stream.width, height: stream.height) {
+                else if let point = session.remotePoint(viewport.unproject(origin, bounds: bounds),
+                                                         in: bounds) {
                     session.click(button: ending.timestamp - started >= 0.5 ? 2 : 1,
                                   point: CGPoint(x: Int(point.0), y: Int(point.1)))
                 }

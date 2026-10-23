@@ -20,6 +20,13 @@ if [[ -n "${PAIRING_FILE:-}" ]]; then
     --domain-identifier dev.orchardpane.mobile
   CONNECTION_ARGS=(--pairing-document pairing.key)
 fi
+APP_ARGS=(--host "$HOST_ADDRESS" --port "$HOST_PORT" \
+  --codec "$HOST_CODEC" "${CONNECTION_ARGS[@]}" --autoconnect)
+if [[ "${ORCHARD_UDP:-0}" == "1" ]]; then
+  APP_ARGS+=(--udp)
+fi
+if [[ "${ORCHARD_DIAGNOSTICS:-0}" == "1" ]]; then
+  APP_ARGS+=(--diagnostics)
+fi
 xcrun devicectl device process launch --device "$DEVICE_ID" --terminate-existing \
-  dev.orchardpane.mobile --host "$HOST_ADDRESS" --port "$HOST_PORT" \
-  --codec "$HOST_CODEC" "${CONNECTION_ARGS[@]}" --autoconnect
+  dev.orchardpane.mobile "${APP_ARGS[@]}"

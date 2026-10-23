@@ -22,6 +22,16 @@ public struct OPV1Packet: Sendable, Equatable {
         return data
     }
 
+    /// Mouse action byte for a mouse packet, otherwise nil.
+    public var mouseAction: UInt8? {
+        guard kind == 4, payload.count >= 6 else { return nil }
+        return payload[payload.startIndex + 5]
+    }
+
+    /// An absolute pointer move can be replaced by a newer move without
+    /// changing the resulting cursor state.
+    public var isCoalescablePointerMove: Bool { mouseAction == 0 }
+
     public static func hello(codec: VideoCodec, width: UInt16, height: UInt16,
                              fps: UInt16, bitrate: UInt32, udpPort: UInt16 = 0, sessionID: UInt32 = 0) -> Self {
         var payload = Data([0, 1, codec.rawValue, 0]) // v1, TCP; no display-mode switch

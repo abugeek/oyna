@@ -30,14 +30,16 @@ final class ClientSession {
     let discovery = HostDiscovery()
     @ObservationIgnored private var engine: StreamEngine?
     @ObservationIgnored private var connectionTask: Task<Void, Never>?
-    @ObservationIgnored private var inputTask: Task<Void, Never>?
-    @ObservationIgnored private var inputContinuation: AsyncStream<[OPV1Packet]>.Continuation?
+    @ObservationIgnored private var inputCoalescer = InputCoalescer()
+    @ObservationIgnored private var inputTransport: HostTransport?
+    @ObservationIgnored private var inputEngine: StreamEngine?
+    @ObservationIgnored private var inputAttempt = UUID()
+    @ObservationIgnored private var inputDraining = false
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var attemptID = UUID()
     @ObservationIgnored private var pointer: (UInt16, UInt16)?
     @ObservationIgnored private var buttons: UInt8 = 0
     @ObservationIgnored private var keyboard = KeyboardState()
-    @ObservationIgnored private var inputOverflow = false
     @ObservationIgnored private var inputGeneration = UUID()
     @ObservationIgnored private var wantsConnection = false
     @ObservationIgnored private var resumeRequested = false
@@ -135,7 +137,7 @@ final class ClientSession {
             self.notice = ""
             self.presenter.reset()
             self.status = "\(stream.width) × \(stream.height) · \(stream.fps) fps · \(stream.codec.name)"
-            self.cursor = CGPoint(x: Double(stream.width) / 2, y: Double(stream.height) / 2)
+            self.cursor = CGPoint(x: Double(stream.inputWidth) / 2, y: Double(stream.inputHeight) / 2)
             self.audio.enabled = self.settings.audio
             UIApplication.shared.isIdleTimerDisabled = true
             self.startInput(transport: engine.transport, engine: engine, attempt: attempt)
@@ -186,28 +188,21 @@ final class ClientSession {
     }
 
     private func startInput(transport: HostTransport, engine: StreamEngine, attempt: UUID) {
-        inputContinuation?.finish()
         inputGeneration = UUID()
-        let inputID = inputGeneration
-        let (events, continuation) = AsyncStream<[OPV1Packet]>.makeStream(bufferingPolicy: .bufferingOldest(128))
-        inputContinuation = continuation
-        inputOverflow = false
-        inputTask = Task {
-            do { for await packets in events { try await transport.send(packets) } }
-            catch {
-                guard attemptID == attempt, inputGeneration == inputID else { return }
-                notice = "Input connection ended. Reconnecting…"
-                await engine.close()
-            }
-        }
+        inputCoalescer.removeAll()
+        inputTransport = transport
+        inputEngine = engine
+        inputAttempt = attempt
+        inputDraining = false
     }
 
     private func endAttempt() {
         releaseInput()
-        inputContinuation?.finish()
-        inputContinuation = nil
-        inputTask = nil
+        inputTransport = nil
+        inputEngine = nil
+        inputCoalescer.removeAll()
         inputGeneration = UUID()
+        inputDraining = false
         engine = nil
         isConnected = false
         stream = nil
@@ -221,17 +216,18 @@ final class ClientSession {
         wantsConnection = false
         resumeRequested = false
         releaseInput()
-        let oldInput = inputTask
         let oldEngine = engine
-        inputContinuation?.finish()
-        inputContinuation = nil
-        inputTask = nil
+        inputTransport = nil
+        inputEngine = nil
+        inputCoalescer.removeAll()
+        inputGeneration = UUID()
+        inputDraining = false
         generation = UUID()
         attemptID = UUID()
         connectionTask?.cancel()
         connectionTask = nil
         engine = nil
-        Task { @concurrent in await oldInput?.value; await oldEngine?.close() }
+        Task { @concurrent in await oldEngine?.close() }
         Task { @concurrent in
             do { try await Task.sleep(for: .milliseconds(250)); await oldEngine?.close() }
             catch { return }
@@ -337,15 +333,26 @@ final class ClientSession {
     func fetchClipboard() { if features.clipboard { enqueue([.control(23)]) } }
     func copyClipboard() { if let clipboardText { UIPasteboard.general.string = clipboardText; notice = "Copied host clipboard." } }
 
+    /// Maps a point in the remote view to the host's advertised input space.
+    ///
+    /// The visible rect is derived from the encoded video size, but a 720p
+    /// stream of a 4K desktop still expects coordinates in the host's full
+    /// point (or full video-pixel) space.
+    func remotePoint(_ location: CGPoint, in bounds: CGSize, clamp: Bool = false) -> (UInt16, UInt16)? {
+        guard let stream else { return nil }
+        return VideoGeometry.remotePoint(location, in: bounds,
+            width: stream.width, height: stream.height,
+            inputWidth: stream.inputWidth, inputHeight: stream.inputHeight, clamp: clamp)
+    }
+
     func pointerChanged(location: CGPoint, start: CGPoint, bounds: CGSize) {
-        guard let stream else { return }
         if buttons == 0 {
-            guard let point = VideoGeometry.remotePoint(start, in: bounds, width: stream.width, height: stream.height) else { return }
+            guard let point = remotePoint(start, in: bounds) else { return }
             pointer = point
             buttons = 1
             enqueue([.mouse(x: point.0, y: point.1, buttons: 1, action: 1)])
         }
-        guard let point = VideoGeometry.remotePoint(location, in: bounds, width: stream.width, height: stream.height, clamp: true) else { return }
+        guard let point = remotePoint(location, in: bounds, clamp: true) else { return }
         pointer = point
         cursor = CGPoint(x: Int(point.0), y: Int(point.1))
         enqueue([.mouse(x: point.0, y: point.1, buttons: buttons, action: 0)])
@@ -361,8 +368,8 @@ final class ClientSession {
         guard let stream else { return }
         pointerEnded()
         let point = point ?? cursor
-        let x = UInt16(min(Double(stream.width - 1), max(0, point.x)))
-        let y = UInt16(min(Double(stream.height - 1), max(0, point.y)))
+        let x = UInt16(min(Double(stream.inputWidth - 1), max(0, point.x)))
+        let y = UInt16(min(Double(stream.inputHeight - 1), max(0, point.y)))
         cursor = CGPoint(x: Int(x), y: Int(y))
         pointer = (x, y)
         enqueue([.mouse(x: x, y: y, buttons: button, action: 1), .mouse(x: x, y: y, buttons: 0, action: 2)])
@@ -370,9 +377,10 @@ final class ClientSession {
 
     func trackpadMove(_ delta: CGSize, bounds: CGSize) {
         guard let stream else { return }
-        let scale = max(Double(stream.width) / max(1, bounds.width), Double(stream.height) / max(1, bounds.height))
-        let x = UInt16(min(Double(stream.width - 1), max(0, cursor.x + delta.width * scale)))
-        let y = UInt16(min(Double(stream.height - 1), max(0, cursor.y + delta.height * scale)))
+        let scale = max(Double(stream.inputWidth) / max(1, bounds.width),
+                        Double(stream.inputHeight) / max(1, bounds.height))
+        let x = UInt16(min(Double(stream.inputWidth - 1), max(0, cursor.x + delta.width * scale)))
+        let y = UInt16(min(Double(stream.inputHeight - 1), max(0, cursor.y + delta.height * scale)))
         if dragLock && buttons == 0 { enqueue([.mouse(x: x, y: y, buttons: 1, action: 1)]); buttons = 1 }
         cursor = CGPoint(x: Int(x), y: Int(y)); pointer = (x, y)
         enqueue([.mouse(x: x, y: y, buttons: buttons, action: 0)])
@@ -380,7 +388,7 @@ final class ClientSession {
 
     func scroll(_ delta: CGSize) {
         guard let stream else { return }
-        let point = pointer ?? (stream.width / 2, stream.height / 2)
+        let point = pointer ?? (stream.inputWidth / 2, stream.inputHeight / 2)
         enqueue([.mouse(x: point.0, y: point.1, buttons: 0, action: 3,
             scrollX: Int16(clamping: Int(delta.width)), scrollY: Int16(clamping: Int(delta.height)))])
     }
@@ -406,12 +414,39 @@ final class ClientSession {
     }
 
     private func enqueue(_ packets: [OPV1Packet]) {
-        guard isConnected, !inputOverflow, !packets.isEmpty else { return }
-        if case .dropped = inputContinuation?.yield(packets) {
-            inputOverflow = true
-            notice = "Input queue exceeded its limit. Reconnecting…"
-            let engine = engine
-            Task { @concurrent in await engine?.close() }
+        guard isConnected, !packets.isEmpty else { return }
+        let before = inputCoalescer.droppedPackets
+        inputCoalescer.append(contentsOf: packets)
+        if inputCoalescer.droppedPackets > before {
+            logger.warning("input queue overflow; dropped \(self.inputCoalescer.droppedPackets) packets")
+        }
+        pumpInput()
+    }
+
+    /// Sends queued input without letting a stalled TCP write serialize every
+    /// pointer move behind it. Redundant moves were already coalesced; control
+    /// and button transitions remain in order.
+    private func pumpInput() {
+        guard !inputDraining, let transport = inputTransport else { return }
+        inputDraining = true
+        let inputID = inputGeneration
+        let attempt = inputAttempt
+        let engine = inputEngine
+        Task {
+            defer {
+                if inputGeneration == inputID { inputDraining = false }
+            }
+            do {
+                while inputGeneration == inputID {
+                    let batch = inputCoalescer.takeBatch()
+                    if batch.isEmpty { break }
+                    try await transport.send(batch)
+                }
+            } catch {
+                guard inputGeneration == inputID, attemptID == attempt else { return }
+                notice = "Input connection ended. Reconnecting…"
+                await engine?.close()
+            }
         }
     }
 }

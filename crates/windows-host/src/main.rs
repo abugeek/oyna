@@ -35,10 +35,105 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tracing_subscriber::fmt()
             .with_max_level(tracing::Level::INFO)
             .init();
+        if let Some(args) = parse_wgc_worker_args() {
+            capture::run_wgc_worker(
+                args.monitor,
+                args.fps,
+                args.codec,
+                args.bitrate_bps,
+                args.width,
+                args.height,
+                args.epoch_us,
+                args.worker_port,
+            )
+            .map_err(std::io::Error::other)?;
+            return Ok(());
+        }
         let args = parse_args();
         host::run(args).await.map_err(std::io::Error::other)?;
         Ok(())
     }
+}
+
+#[cfg(target_os = "windows")]
+struct WgcWorkerArgs {
+    monitor: usize,
+    fps: u32,
+    codec: u8,
+    bitrate_bps: u32,
+    width: u32,
+    height: u32,
+    epoch_us: u64,
+    worker_port: u16,
+}
+
+/// The WGC backend is started as `orchardpane-win-host --wgc-worker ...`.
+/// Parsing is deliberately separate from the normal host flags so a worker can
+/// never accidentally bind the TCP listener.
+#[cfg(target_os = "windows")]
+fn parse_wgc_worker_args() -> Option<WgcWorkerArgs> {
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    if !arguments.iter().any(|argument| argument == "--wgc-worker") {
+        return None;
+    }
+    let mut args = WgcWorkerArgs {
+        monitor: 1,
+        fps: 60,
+        codec: 1,
+        bitrate_bps: 20_000_000,
+        width: 1920,
+        height: 1080,
+        epoch_us: 0,
+        worker_port: 0,
+    };
+    let mut iter = arguments.into_iter();
+    while let Some(argument) = iter.next() {
+        let mut value = || iter.next();
+        match argument.as_str() {
+            "--monitor" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.monitor = parsed;
+                }
+            }
+            "--fps" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.fps = parsed;
+                }
+            }
+            "--codec" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.codec = parsed;
+                }
+            }
+            "--bitrate-bps" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.bitrate_bps = parsed;
+                }
+            }
+            "--width" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.width = parsed;
+                }
+            }
+            "--height" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.height = parsed;
+                }
+            }
+            "--epoch-us" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.epoch_us = parsed;
+                }
+            }
+            "--worker-port" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.worker_port = parsed;
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(args)
 }
 
 #[cfg(target_os = "windows")]

@@ -148,6 +148,7 @@ pub fn capabilities_packet(width: u16, height: u16, audio: bool) -> Vec<u8> {
             "height": height,
         }],
         "frameRateControl": false,
+        "heartbeat": true,
     });
     let payload = serde_json::to_vec(&features).unwrap_or_default();
     packet(TYPE_CAPABILITIES, 0, &payload)
@@ -411,6 +412,7 @@ mod tests {
         assert_eq!(payload["version"], 1);
         assert_eq!(payload["audio"], true);
         assert_eq!(payload["clipboard"], true);
+        assert_eq!(payload["heartbeat"], true);
         assert_eq!(payload["displays"][0]["width"], 2560);
         assert_eq!(payload["displays"][0]["height"], 1440);
     }
@@ -428,6 +430,16 @@ mod tests {
         assert_eq!(payload[13], 1);
         assert_eq!(&payload[14..16], &[0, 0]);
         assert_eq!(&payload[16..], &pcm);
+    }
+
+    #[test]
+    fn hello_ack_exposes_udp_sender_source_port() {
+        let packet = hello_ack(0, 2, 1280, 720, 60, 7, 2560.0, 1440.0, 1, 42_000);
+        let payload = &packet[HEADER_SIZE..];
+        assert_eq!(payload.len(), 24);
+        assert_eq!(payload[20], 1, "UDP transport flag");
+        assert_eq!(payload[21], 1, "Windows input space is desktop points");
+        assert_eq!(&payload[22..24], &42_000u16.to_be_bytes());
     }
 
     #[test]

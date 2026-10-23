@@ -44,6 +44,12 @@ type StreamMetrics = {
   encodeMs: number;
   transitMs: number;
   captureAgeMs: number;
+  rttP95Ms: number;
+  encodeP95Ms: number;
+  transitP95Ms: number;
+  captureAgeP95Ms: number;
+  packetLossPct: number;
+  packetLossP95Pct: number;
 };
 
 type OrchardHost = {
@@ -292,6 +298,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const [testConfigLoaded, setTestConfigLoaded] = useState(false);
   const [relativeLocked, setRelativeLocked] = useState(false);
   const [statsVisible, setStatsVisible] = useState(true);
+  const [p95OverlayVisible, setP95OverlayVisible] = useState(true);
   const hostRef = useRef(host);
   const [resolutionIndex, setResolutionIndex] = useState(savedResolutionIndex);
   const [fps, setFps] = useState(savedFps);
@@ -1992,6 +1999,11 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   }, [status, relativeMouse, relativeMouseAvailable]);
 
   const live = status === "live";
+  const p95PipeMs = streamMetrics
+    ? streamMetrics.captureAgeP95Ms + clientLag
+    : 0;
+  const p95LossPct = streamMetrics ? streamMetrics.packetLossP95Pct : 0;
+  const aggregateLossPct = streamMetrics ? streamMetrics.packetLossPct : 0;
   const selectedHostValue = hosts.some(
     (candidate) => candidate.ip === host.trim() && String(candidate.port) === port.trim(),
   )
@@ -2044,6 +2056,13 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               title="Show detailed stream timing and queue statistics"
             >
               {statsVisible ? "Hide stats" : "Stats"}
+            </button>
+            <button
+              style={buttonStyle}
+              onClick={() => setP95OverlayVisible((visible) => !visible)}
+              title="Show the p95 latency and packet-loss overlay on the video"
+            >
+              {p95OverlayVisible ? "Hide p95" : "P95 HUD"}
             </button>
             <button
               style={buttonStyle}
@@ -2410,6 +2429,52 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               display: live ? "block" : "none",
             }}
           />
+          {live && p95OverlayVisible && (
+            <div
+              style={{
+                position: "absolute",
+                right: 14,
+                bottom: 14,
+                minWidth: 220,
+                padding: "7px 10px",
+                borderRadius: 7,
+                background: "rgba(8, 12, 22, 0.84)",
+                border: "1px solid #2b3550",
+                color: "#dbe4f5",
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                fontSize: 11,
+                lineHeight: 1.5,
+                pointerEvents: "none",
+                zIndex: 6,
+              }}
+              title="p95 figures use the last 256 timing samples and the last 64 receiver reports. pipe = host capture to client draw; it excludes display scanout."
+            >
+              <div style={{ color: "#93a0ba", marginBottom: 2 }}>
+                p95 latency / loss
+              </div>
+              <div>
+                pipe{" "}
+                <strong style={{ color: p95PipeMs < 50 ? "#4ade80" : p95PipeMs < 90 ? "#facc15" : "#f87171" }}>
+                  {p95PipeMs.toFixed(1)} ms
+                </strong>
+                {" · "}draw {clientLag.toFixed(1)} ms
+              </div>
+              <div>
+                loss{" "}
+                <strong style={{ color: aggregateLossPct === 0 ? "#4ade80" : "#f87171" }}>
+                  {aggregateLossPct.toFixed(2)}%
+                </strong>
+                {" · "}p95 {p95LossPct.toFixed(2)}%
+              </div>
+              {streamMetrics && (
+                <div style={{ color: "#8b93a7" }}>
+                  rtt {streamMetrics.rttP95Ms.toFixed(1)} · xfer{" "}
+                  {streamMetrics.transitP95Ms.toFixed(1)} · enc{" "}
+                  {streamMetrics.encodeP95Ms.toFixed(1)} ms
+                </div>
+              )}
+            </div>
+          )}
           {live && !nativeActive && relativeMouse && relativeMouseAvailable && (
             <div
               style={{

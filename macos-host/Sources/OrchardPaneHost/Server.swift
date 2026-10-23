@@ -256,6 +256,14 @@ final class ClientSession {
     private var replayGeneration: UInt64 = 0
     private var replayClip: ReplayClip?
     private let replayQueue = DispatchQueue(label: "orchardpane.mock.replay", qos: .userInitiated)
+    /// Current ABR rung and encoder bitrate; kept so a resolution restart uses
+    /// the latest decision instead of the hello defaults.
+    private var activeResolutionPercent = 100
+    private var activeBitrateKbps = 0
+    /// Pointer coordinates remain in the geometry advertised by the last ACK;
+    /// an ABR resolution restart must not change the input mapping.
+    private var inputFrameSize = CGSize.zero
+    private var restartingMedia = false
 
     init(fd: Int32, options: HostOptions, mediaToken: Data?) {
         self.fd = fd
@@ -320,7 +328,10 @@ final class ClientSession {
         readLoop()
     }
 
-    private func startStream(hello: HelloRequest) throws {
+    private func startStream(hello: HelloRequest,
+                             resolutionPercent: Int = 100,
+                             bitrateOverride: Int? = nil,
+                             restart: Bool = false) throws {
         lastHello = hello
         if let path = options.mockStream {
             try startReplay(hello: hello, path: path)
@@ -336,7 +347,7 @@ final class ClientSession {
         // A 120 fps capture is only meaningful when the Mac is actually
         // scanning out at 120 Hz. The client opts in with hello flag bit 0;
         // the host operator can still disable the switch with --no-match-refresh.
-        if options.matchRefresh && hello.matchDisplayRefresh {
+        if !restart && options.matchRefresh && hello.matchDisplayRefresh {
             let actualRefresh = matchDisplayRefresh(displayID: display.displayID,
                                                     width: pixelWidth,
                                                     height: pixelHeight,
@@ -367,9 +378,26 @@ final class ClientSession {
         width = max(2, width & ~1)
         height = max(2, height & ~1)
 
+        // The ACK advertises this geometry for absolute and relative pointer
+        // input. Preserve it across ABR restarts; only the capture/encode size
+        // follows the resolution ladder.
+        let negotiatedInputSize = CGSize(width: width, height: height)
+        if !restart {
+            inputFrameSize = negotiatedInputSize
+        }
+
+        // Apply the ABR resolution rung after preserving the source aspect
+        // ratio. A 720p session therefore steps 1280x720 -> 960x540 -> 640x360.
+        let scale = max(50, min(100, resolutionPercent))
+        if scale != 100 {
+            width = max(2, (width * scale / 100) & ~1)
+            height = max(2, (height * scale / 100) & ~1)
+        }
+
         // The viewer negotiates its own rate, but the operator's --bitrate is a
         // hard ceiling so a remote user cannot saturate a constrained link.
-        let bitrate = min(min(max(1000, Int(hello.bitrateKbps)), max(1000, options.bitrateKbps)), 100_000)
+        let bitrate = min(min(max(1000, bitrateOverride ?? Int(hello.bitrateKbps)),
+                              max(1000, options.bitrateKbps)), 100_000)
 
         let codec = VideoCodec(rawValue: hello.codec) ?? .h264
         let qualityFactor = hello.qualityPercent.map { Double($0) / 100.0 } ?? options.qualityFactor
@@ -395,12 +423,21 @@ final class ClientSession {
 
         let injector = InputInjector(
             pointSize: pointBounds.size,
-            frameSize: CGSize(width: width, height: height), origin: pointBounds.origin
+            frameSize: inputFrameSize == .zero ? negotiatedInputSize : inputFrameSize,
+            origin: pointBounds.origin
         )
         self.injector = injector
 
-        let udpSourcePort = startUDPSender(hello: hello, bitrate: bitrate)
+        // A resolution restart keeps the existing connected UDP socket: the
+        // client keeps sending to the port advertised in the original ACK.
+        let udpSourcePort: UInt16? = if restart {
+            udpSender.map { opv2_sender_local_port($0) }
+        } else {
+            startUDPSender(hello: hello, bitrate: bitrate)
+        }
         let udpActive = udpSourcePort != nil
+        activeResolutionPercent = scale
+        activeBitrateKbps = bitrate
 
         capturer.onFrame = { pixelBuffer, time in
             let seconds = CMTimeGetSeconds(time)
@@ -454,6 +491,12 @@ final class ClientSession {
             // The handshake has not been answered yet; `run` reports the
             // failure to the client before closing the socket.
             throw error
+        }
+
+        guard !restart else {
+            // ready stays true across a resolution restart; only the encoder
+            // and capture geometry change.
+            return
         }
 
         // Write the ack and open the video gate under the same lock, otherwise
@@ -525,7 +568,7 @@ final class ClientSession {
                                                 fec_parity_shards: 0,
                                                 changed: 0,
                                                 reason: 0,
-                                                reserved: 0)
+                                                resolution_percent: 100)
                     let result = opv2_sender_feedback(sender,
                                                       event.receivedPackets,
                                                       event.lostPackets,
@@ -538,8 +581,22 @@ final class ClientSession {
                                                       &decision)
                     if result == 0, decision.changed != 0 {
                         let kbps = max(1000, Int(decision.target_bitrate_bps / 1000))
+                        activeBitrateKbps = kbps
                         encoder?.setBitrate(kbps: kbps)
-                        log("OPV2 ABR: \(kbps) kbps, parity \(decision.fec_parity_shards)")
+                        log("OPV2 ABR: \(kbps) kbps, parity \(decision.fec_parity_shards), resolution \(decision.resolution_percent)%")
+                        if decision.reason == 1 {
+                            encoder?.requestKeyframe()
+                        }
+                        let targetResolution = Int(decision.resolution_percent)
+                        if (50...100).contains(targetResolution),
+                           targetResolution != activeResolutionPercent {
+                            do {
+                                try reconfigureResolution(percent: targetResolution)
+                            } catch {
+                                sendPacket(type: .notice, flags: 0,
+                                           payload: Data("Resolution change failed: \(error)".utf8))
+                            }
+                        }
                     }
                 }
             case .clipboard:
@@ -563,6 +620,7 @@ final class ClientSession {
             if kbps != requested {
                 log("client requested \(requested) kbps; host ceiling is \(cap) kbps")
             }
+            activeBitrateKbps = kbps
             encoder?.setBitrate(kbps: kbps)
             if let sender = udpSender {
                 _ = opv2_sender_set_bitrate(sender, UInt32(kbps) * 1000)
@@ -590,7 +648,9 @@ final class ClientSession {
                 } else if ![1, 2].contains(event.value) { throw HostError.capture("mock display unavailable") }
                 stopMedia()
                 selectedDisplayID = event.value
-                try startStream(hello: hello)
+                try startStream(hello: hello,
+                                 resolutionPercent: activeResolutionPercent,
+                                 bitrateOverride: activeBitrateKbps)
             } catch {
                 sendPacket(type: .notice, flags: 0, payload: Data("Display switch failed: \(error)".utf8))
             }
@@ -639,7 +699,7 @@ final class ClientSession {
 
     private func sendCapabilities() {
         do {
-            let features = HostFeatures(audio: true, clipboard: true, displays: try availableDisplayList(), frameRateControl: options.mockStream == nil)
+            let features = HostFeatures(audio: true, clipboard: true, displays: try availableDisplayList(), frameRateControl: options.mockStream == nil, heartbeat: true)
             sendPacket(type: .capabilities, flags: 0, payload: try JSONEncoder().encode(features))
         } catch { log("capabilities unavailable: \(error)") }
     }
@@ -720,6 +780,43 @@ final class ClientSession {
         }
         writer.append(pcm)
         return writer.data
+    }
+
+    /// Tears down capture/encode/input while preserving the control and UDP
+    /// sockets. Used by the ABR resolution ladder.
+    private func stopVideoOnly() {
+        capturer?.onFrame = nil
+        capturer?.onAudio = nil
+        capturer?.onError = nil
+        if let capturer { stopCaptureSync(capturer) }
+        capturer = nil
+        encoder?.onFrame = nil
+        encoder?.invalidate()
+        encoder = nil
+        injector?.releaseAll()
+        injector = nil
+    }
+
+    private func reconfigureResolution(percent: Int) throws {
+        guard options.mockStream == nil, !restartingMedia, let hello = lastHello else { return }
+        let target = max(50, min(100, percent))
+        guard target != activeResolutionPercent else { return }
+        restartingMedia = true
+        defer { restartingMedia = false }
+        let previous = activeResolutionPercent
+        log("ABR resolution \(previous)% -> \(target)%")
+        stopVideoOnly()
+        do {
+            try startStream(hello: hello, resolutionPercent: target,
+                            bitrateOverride: activeBitrateKbps, restart: true)
+            encoder?.requestKeyframe()
+        } catch {
+            log("resolution restart failed: \(error); restoring \(previous)%")
+            try? startStream(hello: hello, resolutionPercent: previous,
+                             bitrateOverride: activeBitrateKbps, restart: true)
+            encoder?.requestKeyframe()
+            throw error
+        }
     }
 
     private func stopMedia() {

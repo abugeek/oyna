@@ -31,6 +31,20 @@ pub struct ReceiverReport {
     pub playout_queue: u16,
 }
 
+/// Resolution rungs relative to the negotiated video size. A 720p session
+/// therefore steps 720p -> 540p -> 360p; a 1080p session steps 1080p -> 810p
+/// -> 540p. Scaling before the encoder is much cheaper for a weak 2.4 GHz link
+/// than lowering bitrate alone, because fewer pixels are captured, converted,
+/// encoded, and transmitted.
+const RESOLUTION_LEVELS: [u8; 3] = [100, 75, 50];
+/// Sustained stress needed before dropping a rung. One bad report should only
+/// move bitrate/parity; two in a row indicate a genuinely weak path.
+const RESOLUTION_STRESS_REPORTS: u8 = 2;
+/// Clean reports needed before climbing back one rung.
+const RESOLUTION_RECOVERY_REPORTS: u8 = 10;
+/// Minimum time between upward resolution changes.
+const RESOLUTION_RECOVERY_INTERVAL: Duration = Duration::from_secs(10);
+
 /// Controller limits and cadence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbrConfig {
@@ -102,7 +116,10 @@ pub struct AbrDecision {
     pub target_bitrate_bps: u32,
     /// Recommended Reed-Solomon parity shard count.
     pub fec_parity_shards: u8,
-    /// Whether the bitrate or parity changed.
+    /// Recommended encoder resolution as a percentage of the negotiated size
+    /// (100, 75, or 50).
+    pub resolution_percent: u8,
+    /// Whether the bitrate, parity, or resolution changed.
     pub changed: bool,
     /// Reason for the decision.
     pub reason: AbrReason,
@@ -118,8 +135,12 @@ pub struct AbrController {
     config: AbrConfig,
     target_bitrate_bps: u32,
     fec_parity_shards: u8,
+    resolution_percent: u8,
     clean_reports: u8,
+    stress_reports: u8,
+    clean_resolution_reports: u8,
     last_change: Option<Instant>,
+    last_resolution_change: Option<Instant>,
 }
 
 impl AbrController {
@@ -133,8 +154,12 @@ impl AbrController {
             config,
             target_bitrate_bps: config.initial_bitrate_bps,
             fec_parity_shards: 2,
+            resolution_percent: RESOLUTION_LEVELS[0],
             clean_reports: 0,
+            stress_reports: 0,
+            clean_resolution_reports: 0,
             last_change: None,
+            last_resolution_change: None,
         })
     }
 
@@ -148,6 +173,13 @@ impl AbrController {
     #[must_use]
     pub const fn fec_parity_shards(&self) -> u8 {
         self.fec_parity_shards
+    }
+
+    /// Current resolution recommendation as a percentage of the negotiated
+    /// video size.
+    #[must_use]
+    pub const fn resolution_percent(&self) -> u8 {
+        self.resolution_percent
     }
 
     /// Applies one receiver report.
@@ -167,10 +199,35 @@ impl AbrController {
             && report.decode_queue <= 2
             && report.playout_queue <= 4;
 
+        let stress = loss_per_mille >= 50
+            || nack_per_mille >= 100
+            || report.rtt_ms > 80
+            || report.arrival_gap_p95_ms > 40;
+
         let previous_target = self.target_bitrate_bps;
         let previous_parity = self.fec_parity_shards;
+        let previous_resolution = self.resolution_percent;
 
-        let reason = if severe {
+        if stress {
+            self.stress_reports = self.stress_reports.saturating_add(1);
+            self.clean_resolution_reports = 0;
+            if self.stress_reports >= RESOLUTION_STRESS_REPORTS {
+                self.resolution_percent = lower_resolution(self.resolution_percent);
+                self.stress_reports = 0;
+                if self.resolution_percent != previous_resolution {
+                    self.last_resolution_change = Some(now);
+                }
+            }
+        } else {
+            self.stress_reports = self.stress_reports.saturating_sub(1);
+            if clean {
+                self.clean_resolution_reports = self.clean_resolution_reports.saturating_add(1);
+            } else if severe {
+                self.clean_resolution_reports = 0;
+            }
+        }
+
+        let mut reason = if severe {
             self.target_bitrate_bps = percentage(self.target_bitrate_bps, 85)
                 .max(self.config.min_bitrate_bps)
                 .min(self.config.max_bitrate_bps);
@@ -183,7 +240,7 @@ impl AbrController {
                 now.saturating_duration_since(last) >= self.config.increase_interval
             });
             if interval_elapsed {
-                self.target_bitrate_bps = percentage(self.target_bitrate_bps, 103)
+                self.target_bitrate_bps = percentage(self.target_bitrate_bps, 105)
                     .max(self.config.min_bitrate_bps)
                     .min(self.config.max_bitrate_bps);
                 self.fec_parity_shards =
@@ -205,16 +262,54 @@ impl AbrController {
             AbrReason::Hold
         };
 
+        // Recover resolution more slowly than bitrate: a short clean window is
+        // not enough evidence that the 2.4 GHz path can carry the extra
+        // pixels again. Climbing a rung forces a new IDR, so this must not
+        // oscillate with the fast bitrate loop.
+        if clean
+            && self.resolution_percent < RESOLUTION_LEVELS[0]
+            && self.clean_resolution_reports >= RESOLUTION_RECOVERY_REPORTS
+            && self.last_resolution_change.is_none_or(|last| {
+                now.saturating_duration_since(last) >= RESOLUTION_RECOVERY_INTERVAL
+            })
+        {
+            self.resolution_percent = higher_resolution(self.resolution_percent);
+            self.clean_resolution_reports = 0;
+            self.last_resolution_change = Some(now);
+            if reason == AbrReason::Hold {
+                reason = AbrReason::Increase;
+            }
+        }
+
         AbrDecision {
             target_bitrate_bps: self.target_bitrate_bps,
             fec_parity_shards: self.fec_parity_shards,
+            resolution_percent: self.resolution_percent,
             changed: previous_target != self.target_bitrate_bps
-                || previous_parity != self.fec_parity_shards,
+                || previous_parity != self.fec_parity_shards
+                || previous_resolution != self.resolution_percent,
             reason,
             loss_per_mille,
             nack_per_mille,
         }
     }
+}
+
+fn lower_resolution(current: u8) -> u8 {
+    RESOLUTION_LEVELS
+        .iter()
+        .copied()
+        .find(|level| *level < current)
+        .unwrap_or(current)
+}
+
+fn higher_resolution(current: u8) -> u8 {
+    RESOLUTION_LEVELS
+        .iter()
+        .rev()
+        .copied()
+        .find(|level| *level > current)
+        .unwrap_or(current)
 }
 
 fn per_mille(part: u32, total: u64) -> u32 {
@@ -307,7 +402,63 @@ mod tests {
         }
         let decision = controller.update(clean_report(), start + Duration::from_millis(600));
         assert_eq!(decision.reason, AbrReason::Increase);
-        assert_eq!(decision.target_bitrate_bps, 41_200_000);
+        assert_eq!(decision.target_bitrate_bps, 42_000_000);
+    }
+
+    #[test]
+    fn resolution_ladder_steps_down_after_sustained_stress() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let report = ReceiverReport {
+            lost_packets: 120,
+            received_packets: 880,
+            nack_requests: 40,
+            rtt_ms: 30,
+            arrival_gap_p95_ms: 45,
+            ..clean_report()
+        };
+        let start = Instant::now();
+        let first = controller.update(report, start);
+        assert_eq!(first.resolution_percent, 100);
+        let second = controller.update(report, start + Duration::from_millis(100));
+        assert_eq!(second.resolution_percent, 75);
+        assert!(second.changed);
+        let third = controller.update(report, start + Duration::from_millis(200));
+        assert_eq!(third.resolution_percent, 75);
+        let fourth = controller.update(report, start + Duration::from_millis(300));
+        assert_eq!(fourth.resolution_percent, 50);
+        let fifth = controller.update(report, start + Duration::from_millis(400));
+        assert_eq!(
+            fifth.resolution_percent, 50,
+            "ladder stops at 360p for a 720p session"
+        );
+    }
+
+    #[test]
+    fn resolution_recovers_slowly_after_clean_reports() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let stress = ReceiverReport {
+            lost_packets: 120,
+            received_packets: 880,
+            nack_requests: 40,
+            arrival_gap_p95_ms: 45,
+            ..clean_report()
+        };
+        let start = Instant::now();
+        for index in 0..2 {
+            controller.update(stress, start + Duration::from_millis(index * 100));
+        }
+        assert_eq!(controller.resolution_percent(), 75);
+
+        for index in 0..9 {
+            let decision = controller.update(
+                clean_report(),
+                start + Duration::from_millis(400 + index * 100),
+            );
+            assert_eq!(decision.resolution_percent, 75);
+        }
+        let recovered = controller.update(clean_report(), start + Duration::from_secs(11));
+        assert_eq!(recovered.resolution_percent, 100);
+        assert_eq!(recovered.reason, AbrReason::Increase);
     }
 
     #[test]

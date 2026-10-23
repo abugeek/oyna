@@ -108,9 +108,17 @@ host stays in legacy Compatibility mode with no authentication.
 - Pairing is opt-in. Without `--pairing-key-file` the host is trusted-LAN only
   and has no authentication.
 - Paired OPV2 datagrams use AES-256-GCM and a replay window; legacy OPV2 is
-  plaintext. The Windows host now uses DXGI Desktop Duplication at every frame
-  rate to avoid a WGC/WinRT teardown fault on back-to-back sessions; set
-  `ORCHARD_WGC_CAPTURE=1` to opt back into WGC for compatibility testing.
+  plaintext. DXGI Desktop Duplication remains the default. Set
+  `ORCHARD_WGC_CAPTURE=1` to opt into Windows Graphics Capture for compatibility
+  testing: every session starts a fresh `--wgc-worker` child process, so a
+  WinRT teardown fault is contained and the next client can use WGC again. The
+  compatibility worker keeps its initial encoder until the next session.
+- The parent and WGC worker use a shared QPC-based microsecond clock, so worker
+  video timestamps stay on the same session timeline as audio. The worker
+  channel is a framed loopback TCP stream between the parent and its child; it
+  is not exposed to the LAN. The child's stdout is discarded because the NVENC
+  wrapper prints on drop. Run `scripts/smoke-wgc-restart.ps1` to verify two
+  consecutive WGC sessions on a Windows machine.
 - Audio is 48 kHz stereo signed 16-bit PCM from the default render endpoint.
   The Windows viewer schedules it on the video PTS clock; other clients still
   use simpler queues. Clipboard support is text-only.

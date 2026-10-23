@@ -15,7 +15,9 @@ use std::time::Duration;
 use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_input_injector::{GuestPermission, InputInjector};
 use orchardpane_pairing::{accept_paired, HostIdentity, AUTH_TIMEOUT};
-use orchardpane_transport::{NackRequest, SenderConfig, ThreadedSender, MAX_DATAGRAM_SIZE};
+use orchardpane_transport::{
+    NackRequest, ReceiverReport, SenderConfig, ThreadedSender, MAX_DATAGRAM_SIZE,
+};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
@@ -249,6 +251,10 @@ struct MediaSink {
     sender: Option<Arc<ThreadedSender>>,
     write_tx: mpsc::Sender<Vec<u8>>,
     last_timing_us: AtomicU64,
+    /// Armed only after the hello ACK is queued. Capture can start before the
+    /// TCP writer flushes, so a timing packet must be blocked here rather than
+    /// relying on the channel race.
+    ready: AtomicBool,
     codec: u8,
 }
 
@@ -274,6 +280,9 @@ impl FrameSink for MediaSink {
                 .try_send(protocol::video_packet(pts_us, keyframe, data));
         }
 
+        if !self.ready.load(Ordering::Acquire) {
+            return;
+        }
         let last = self.last_timing_us.load(Ordering::Relaxed);
         if (last == 0 || send_host_us.saturating_sub(last) >= 500_000)
             && self
@@ -312,10 +321,24 @@ where
     }
     let (mut read_half, mut write_half) = tokio::io::split(stream);
     let (packet_tx, mut packet_rx) = mpsc::channel::<Vec<u8>>(64);
+    // Audio has its own queue and the writer polls it first. A video or
+    // control burst must not sit in front of a 20 ms audio buffer on TCP.
+    let (audio_tx, mut audio_rx) = mpsc::channel::<Vec<u8>>(64);
     let writer = tokio::spawn(async move {
-        while let Some(packet) = packet_rx.recv().await {
-            if write_half.write_all(&packet).await.is_err() {
-                break;
+        loop {
+            tokio::select! {
+                biased;
+                Some(packet) = audio_rx.recv() => {
+                    if write_half.write_all(&packet).await.is_err() {
+                        break;
+                    }
+                }
+                Some(packet) = packet_rx.recv() => {
+                    if write_half.write_all(&packet).await.is_err() {
+                        break;
+                    }
+                }
+                else => break,
             }
         }
     });
@@ -397,6 +420,7 @@ where
             // could hold ~133 ms of stale video after a drawing burst.
             queue_frames: 4,
             max_datagram_size: MAX_DATAGRAM_SIZE,
+            heartbeat_interval: SenderConfig::default_heartbeat_interval(),
         };
         let created = match media_token {
             Some(token) => ThreadedSender::new_authenticated(config, token),
@@ -413,6 +437,13 @@ where
         None
     };
     let transport = u8::from(sender.is_some());
+    let sink = Arc::new(MediaSink {
+        sender: sender.clone(),
+        write_tx: packet_tx.clone(),
+        last_timing_us: AtomicU64::new(0),
+        ready: AtomicBool::new(false),
+        codec,
+    });
     send_ack(
         &packet_tx,
         0,
@@ -427,13 +458,16 @@ where
         sender.as_ref().map_or(0, |sender| sender.local_port()),
     )
     .await;
+    // The ACK is now queued ahead of every timing/video packet. Arm the gate
+    // before capture starts so no early encoded frame can precede the ACK.
+    sink.ready.store(true, Ordering::Release);
     let audio_enabled = Arc::new(AtomicBool::new(false));
     let audio_stop = Arc::new(AtomicBool::new(false));
     // Audio and video share one session epoch so both PTS streams land on the
     // same client playout clock.
     let epoch_us = Arc::new(AtomicU64::new(host_monotonic_us()));
     let audio_capture = match AudioCapture::start(
-        packet_tx.clone(),
+        audio_tx.clone(),
         Arc::clone(&audio_enabled),
         Arc::clone(&audio_stop),
         Arc::clone(&epoch_us),
@@ -452,12 +486,6 @@ where
     );
     let _ = packet_tx.send(capabilities).await;
 
-    let sink = Arc::new(MediaSink {
-        sender: sender.clone(),
-        write_tx: packet_tx.clone(),
-        last_timing_us: AtomicU64::new(0),
-        codec,
-    });
     let flags = Arc::new(CaptureFlags {
         stop: Arc::new(AtomicBool::new(false)),
         force_keyframe: Arc::new(AtomicBool::new(false)),
@@ -465,9 +493,10 @@ where
         epoch_us: Arc::clone(&epoch_us),
         sink,
         fps,
-        target_width,
-        target_height,
         bitrate_bps: target_bitrate_bps,
+        desired_width: std::sync::atomic::AtomicU32::new(target_width),
+        desired_height: std::sync::atomic::AtomicU32::new(target_height),
+        desired_bitrate_bps: std::sync::atomic::AtomicU32::new(target_bitrate_bps),
         codec,
     });
     let mut capture: Option<WindowsCaptureControl> =
@@ -601,7 +630,7 @@ where
                             tracing::info!(bytes = text.len(), "clipboard read");
                             let _ = packet_tx.send(protocol::clipboard_packet(&text)).await;
                         }
-                        _ => handle_control(event, &flags, fps, bitrate_kbps),
+                        _ => handle_control(event, &flags, sender.as_ref(), fps, bitrate_kbps),
                     }
                 }
             }
@@ -646,11 +675,7 @@ where
                 }
             }
             TYPE_FEEDBACK => {
-                if let Some(event) = FeedbackEvent::parse(&payload) {
-                    // NVENC rate control cannot be reconfigured through the
-                    // current nvenc wrapper. Keep the pacer at the session
-                    // bitrate instead of letting receiver reports throttle it
-                    // below the encoder's fixed output.
+                if let (Some(sender), Some(event)) = (&sender, FeedbackEvent::parse(&payload)) {
                     tracing::debug!(
                         received = event.received_packets,
                         lost = event.lost_packets,
@@ -662,6 +687,40 @@ where
                         playout_queue = event.playout_queue,
                         "receiver report"
                     );
+                    let report = ReceiverReport {
+                        received_packets: event.received_packets,
+                        lost_packets: event.lost_packets,
+                        nack_requests: event.nack_requests,
+                        fec_recovered_packets: event.fec_recovered_packets,
+                        rtt_ms: event.rtt_ms,
+                        arrival_gap_p95_ms: event.arrival_gap_p95_ms,
+                        decode_queue: event.decode_queue,
+                        playout_queue: event.playout_queue,
+                    };
+                    match sender.feedback(report) {
+                        Ok(decision) if decision.changed => {
+                            let width = scaled_dimension(target_width, decision.resolution_percent);
+                            let height =
+                                scaled_dimension(target_height, decision.resolution_percent);
+                            flags.desired_width.store(width, Ordering::Relaxed);
+                            flags.desired_height.store(height, Ordering::Relaxed);
+                            flags
+                                .desired_bitrate_bps
+                                .store(decision.target_bitrate_bps, Ordering::Relaxed);
+                            flags.force_keyframe.store(true, Ordering::Relaxed);
+                            tracing::info!(
+                                width,
+                                height,
+                                bitrate_bps = decision.target_bitrate_bps,
+                                parity = decision.fec_parity_shards,
+                                resolution_percent = decision.resolution_percent,
+                                reason = ?decision.reason,
+                                "ABR reconfiguring NVENC"
+                            );
+                        }
+                        Ok(_) => {}
+                        Err(error) => tracing::warn!(?error, "ABR feedback rejected"),
+                    }
                 }
             }
             _ => {}
@@ -682,16 +741,37 @@ where
     result
 }
 
-fn handle_control(event: ControlEvent, flags: &CaptureFlags, fps: u32, bitrate_kbps: u32) {
+/// Scales a negotiated dimension by an ABR rung while keeping it even.
+fn scaled_dimension(base: u32, percent: u8) -> u32 {
+    let percent = u32::from(percent.clamp(50, 100));
+    (base.saturating_mul(percent) / 100).max(2) & !1
+}
+
+fn handle_control(
+    event: ControlEvent,
+    flags: &CaptureFlags,
+    sender: Option<&Arc<ThreadedSender>>,
+    fps: u32,
+    bitrate_kbps: u32,
+) {
     match event.command {
         CONTROL_REQUEST_KEYFRAME => {
             flags.force_keyframe.store(true, Ordering::Relaxed);
         }
         CONTROL_SET_BITRATE => {
+            let kbps = event.value.clamp(1_000, bitrate_kbps.max(1_000));
+            let bps = kbps.saturating_mul(1_000);
+            flags.desired_bitrate_bps.store(bps, Ordering::Relaxed);
+            flags.force_keyframe.store(true, Ordering::Relaxed);
+            if let Some(sender) = sender {
+                if let Err(error) = sender.set_bitrate(bps) {
+                    tracing::warn!(?error, "client bitrate request rejected by sender");
+                }
+            }
             tracing::info!(
-                requested = event.value,
-                current = bitrate_kbps,
-                "client requested a new bitrate (NVENC reconfigure is not wired yet)"
+                requested_kbps = kbps,
+                current_kbps = bitrate_kbps,
+                "client requested a new bitrate; restarting NVENC"
             );
         }
         CONTROL_SET_FPS => {
@@ -810,4 +890,47 @@ fn nal_ranges(data: &[u8]) -> Vec<(usize, usize, usize)> {
         }
     }
     ranges
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn timing_packet_cannot_leave_before_the_ack_gate_opens() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let sink = MediaSink {
+            sender: None,
+            write_tx: tx.clone(),
+            last_timing_us: AtomicU64::new(0),
+            ready: AtomicBool::new(false),
+            codec: 1,
+        };
+        send_ack(&tx, 0, 1, 1280, 720, 60, 0, 1280.0, 720.0, 0, 0).await;
+        sink.deliver(b"frame", true, 10, 100, 200);
+        let ack = rx.recv().await.expect("ack");
+        assert_eq!(ack[4], protocol::TYPE_ACK);
+        let video = rx.recv().await.expect("video");
+        assert_eq!(video[4], protocol::TYPE_VIDEO);
+        assert!(
+            rx.try_recv().is_err(),
+            "unarmed sink must not emit a timing packet"
+        );
+
+        sink.ready.store(true, Ordering::Release);
+        sink.deliver(b"frame", false, 11, 200, 900_000);
+        assert_eq!(rx.recv().await.expect("video")[4], protocol::TYPE_VIDEO);
+        assert_eq!(rx.recv().await.expect("timing")[4], protocol::TYPE_TIMING);
+    }
+
+    #[test]
+    fn abr_resolution_ladder_matches_720p_rungs() {
+        assert_eq!(scaled_dimension(1280, 100), 1280);
+        assert_eq!(scaled_dimension(1280, 75), 960);
+        assert_eq!(scaled_dimension(1280, 50), 640);
+        assert_eq!(scaled_dimension(720, 100), 720);
+        assert_eq!(scaled_dimension(720, 75), 540);
+        assert_eq!(scaled_dimension(720, 50), 360);
+    }
 }

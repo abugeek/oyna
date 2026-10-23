@@ -68,12 +68,13 @@ pub struct Opv2Decision {
     pub target_bitrate_bps: u32,
     /// Recommended parity shard count.
     pub fec_parity_shards: u8,
-    /// Non-zero when the target or parity changed.
+    /// Non-zero when the target, parity, or resolution changed.
     pub changed: u8,
     /// 0 hold, 1 decrease, 2 increase.
     pub reason: u8,
-    /// Reserved for alignment.
-    pub reserved: u8,
+    /// Recommended resolution as a percentage of the negotiated size
+    /// (100, 75, or 50).
+    pub resolution_percent: u8,
 }
 
 impl From<AbrDecision> for Opv2Decision {
@@ -87,7 +88,7 @@ impl From<AbrDecision> for Opv2Decision {
                 AbrReason::Decrease => 1,
                 AbrReason::Increase => 2,
             },
-            reserved: 0,
+            resolution_percent: decision.resolution_percent,
         }
     }
 }
@@ -189,6 +190,7 @@ unsafe fn sender_config(
         parity_shards,
         queue_frames: usize::try_from(queue_frames).unwrap_or(8),
         max_datagram_size: MAX_DATAGRAM_SIZE,
+        heartbeat_interval: SenderConfig::default_heartbeat_interval(),
     })
 }
 

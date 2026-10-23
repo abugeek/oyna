@@ -81,7 +81,7 @@ rounds both dimensions down to even numbers, and reports the result in
 `helloAck`. It never upscales: a 1080p desktop stays 1080p even if the client
 asks for 1440p.
 
-## helloAck (type 2, payload 21)
+## helloAck (type 2, payload 24)
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -94,10 +94,15 @@ asks for 1440p.
 | 12 | 4 | display width in points (float32) |
 | 16 | 4 | display height in points (float32) |
 | 20 | 1 | transport: 0 = OPV1 TCP video, 1 = OPV2 UDP video |
+| 21 | 1 | input space: 0 = video pixels, 1 = display points |
+| 22 | 2 | sender UDP source port (0 when TCP video) |
 
-The point size lets the client map framebuffer pixels to CGEvent coordinates
-for remote input. On a 2× Retina display the point size is half the pixel
-size.
+The point size and input-space byte tell the client which coordinate space
+absolute mouse packets use. macOS reports `input_space=0`, so input coordinates
+are encoded video pixels even when the stream is smaller than the desktop.
+Windows reports `input_space=1`, so input coordinates are desktop points. On a
+2× Retina display the point size is half the pixel size. Older 21-byte ACKs are
+treated as video-pixel input.
 
 The codec byte is the codec the host actually started, which may differ from
 the request during fallback. A host pinned with `--codec h264` answers an HEVC
@@ -171,8 +176,13 @@ Six big-endian `u32` values followed by two `u16` values:
 `rtt_ms`, `arrival_gap_p95_ms`, `decode_queue`, `playout_queue`.
 
 The host's conservative ABR controller uses this report to lower the encoder
-bitrate and raise FEC parity on sustained loss. It increases only after several
-clean reports and a minimum interval.
+bitrate and raise FEC parity on sustained loss. After two sustained-stress
+reports it also drops one resolution rung (100% -> 75% -> 50% of the negotiated
+size, so 720p becomes 540p and then 360p). Bitrate climbs 5% after clean reports
+and a 250 ms interval; resolution climbs one rung only after ten clean reports
+and ten seconds. Both hosts emit a fresh IDR after an ABR change. The macOS host
+restarts capture/encode at the new size while keeping its TCP control socket and
+connected UDP media socket.
 
 ## mouse (type 4, payload 12)
 
@@ -191,10 +201,11 @@ the host derives the newly pressed button by diffing; for `up` it derives the
 released button the same way. This makes duplicate or dropped packets
 self-correcting.
 
-Action 4 is the pointer-locked game path implemented by the Windows host. `x`
-and `y` are signed int16 pixel deltas (encoded in the two big-endian u16 fields),
-`buttons` is the complete state, and the scroll fields carry signed wheel
-deltas. The Mac host ignores action 4 and keeps using absolute actions 0-3.
+Action 4 is the pointer-locked game path implemented by both hosts. `x` and `y`
+are signed int16 deltas (encoded in the two big-endian u16 fields), `buttons` is
+the complete state, and the scroll fields carry signed wheel deltas. Windows
+injects a coalesced relative move; macOS scales the deltas from video pixels to
+display points and applies button transitions atomically with the move.
 
 Scroll values are in pixels. Positive `scroll y` means "wheel up" (content
 moves down), i.e. the opposite sign of `WheelEvent.deltaY` in the browser.
@@ -331,8 +342,16 @@ feature commands unless the capability is advertised.
 | 15 notice | host → client | human-readable UTF-8 status |
 
 Capabilities version 1 contains `version:1`, `audio:Bool`, `clipboard:Bool`,
-`displays:[{id:UInt32,name:String,width:Int,height:Int}]`, and optional
-`frameRateControl:Bool`. Clients bound the display list to 32 entries.
+`displays:[{id:UInt32,name:String,width:Int,height:Int}]`, optional
+`frameRateControl:Bool`, and optional `heartbeat:Bool`. Clients bound the display
+list to 32 entries.
+
+When `heartbeat:true`, the OPV2 sender emits an authenticated (when paired)
+`Ping` datagram about once per second even with no encoded frames. A client
+using UDP should treat any datagram as liveness and re-run the hello with a new
+UDP port after roughly three seconds of silence. Three consecutive recoveries
+may fall back to OPV1/TCP; a default-network change should reset that budget. Do not
+infer liveness from video frames: a static screen legitimately produces none.
 
 Control type 6 adds commands (one command byte plus optional big-endian u32):
 

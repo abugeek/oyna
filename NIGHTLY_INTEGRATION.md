@@ -13,6 +13,139 @@ concurrency, A/V sync, and authenticated OPV2 UDP) is tagged
 iPhone hardware pass is tagged `verified-real-hardware-2026-10-23`. The iOS
 simulator suite passed 9/9, and the Windows/Android checks below passed.
 
+## P1 follow-up — 24 October 2026
+
+This pass closes the remaining cross-platform correctness items from the 23
+October list. It is code-complete and covered by Rust/Android builds and unit
+tests; the physical controller pass over the 2.4 GHz Wi-Fi UDP session still
+requires the real controller and phone.
+
+- **iOS input space.** iOS now parses the ACK's `point_width`, `point_height`,
+  and `input_space` byte instead of assuming the encoded video size. Windows
+  ACKs desktop points (`input_space=1`); macOS ACKs video pixels
+  (`input_space=0`). Touch, tap-to-click, trackpad deltas, and scroll all map
+  through the advertised input space, so an iPhone streaming a 4K desktop at
+  720p clicks the correct point. Video letterboxing still uses the encoded size.
+- **Input coalescing.** Both clients keep absolute pointer moves coalesced to
+  the newest position. Android also accumulates relative left-stick motion and
+  right-stick wheel deltas, so holding a stick through a TCP retransmission
+  burst produces the same total movement rather than replaying a queue of stale
+  packets. Keys, button transitions, clipboard, NACK, and feedback packets keep
+  their order.
+- **Resolution ladder.** The shared ABR controller now recommends 100%, 75%,
+  and 50% encoder rungs (720p -> 540p -> 360p for a 720p session). It drops a
+  rung after two sustained-stress reports and climbs back only after ten clean
+  reports and ten seconds. macOS restarts capture/encode at the new size while
+  preserving the TCP and UDP sockets. Windows rebuilds the NVENC session in the
+  capture thread and reuses the last captured texture, so a static desktop does
+  not go black during the restart. This applies to DXGI, the default path; the
+  WGC compatibility worker (which now gets a fresh process per session) still
+  uses its initial encoder for the life of that worker.
+- **Faster recovery.** ABR increases 5% every 250 ms after clean reports.
+  Bitrate drops and resolution changes force an IDR. Android detects a dead UDP
+  path after three seconds of missing heartbeats (down from five). iOS asks for
+  a keyframe after one second without video and reconnects after six seconds on
+  legacy hosts; heartbeat-capable hosts use datagram liveness so a static screen
+  does not reconnect.
+- **Checks.** `orchardpane-transport` 51/51, `orchardpane-windows-host` 9/9
+  (keyboard integration ignored), `cargo clippy -D warnings` clean for both
+  crates, `cargo fmt --check` clean, and Android
+  `:app:compileDebugKotlin` successful. New iOS core tests cover ACK input
+  spaces and move coalescing; run them on macOS with
+  `swift test --package-path apple-client-core`.
+
+## P2 capture and measurement - 24 October 2026
+
+This pass closes the code-side P2 items. The only remaining P2 task is the
+physical camera/audio run itself; the recording and analysis tooling is now in
+the repository.
+
+- **Restartable WGC.** `ORCHARD_WGC_CAPTURE=1` no longer becomes DXGI after the
+  first session. Each WGC session runs in a short-lived child process
+  (`orchardpane-win-host --wgc-worker ...`) with a framed loopback channel
+  carrying encoded access units and host timestamps. A WinRT teardown fault can
+  only kill that worker; the next client gets a fresh process. The parent falls
+  back to DXGI only if the worker cannot be spawned. `host_monotonic_us` now
+  uses QPC, whose origin is shared by all processes on the machine, so audio,
+  video, and worker timestamps remain on one PTS timeline. The child's stdout is
+  discarded because the NVENC wrapper prints lifecycle messages there on drop;
+  a shared stdout frame pipe would be corrupted.
+- **Capture format.** HDR/10-bit remains intentionally out of scope for this
+  pass; DXGI and the WGC compatibility worker still capture SDR BGRA8. No
+  color-pipeline claim is made.
+- **UDP handshake regressions.** Windows ACKs are tested for the UDP sender
+  source-port field, the Windows viewer parses that field and punches it from
+  the same socket that receives media, and the Android/macOS path keeps its
+  existing punch. A transport test holds the sender's advertised local port
+  stable across a punch and frame send.
+- **Timing cannot race the ACK.** The Windows host arms timing packets only
+  after the hello ACK is queued, with a regression test that proves an unarmed
+  sink emits video but no timing packet. macOS already had the equivalent
+  `ready` gate.
+- **p95 latency and loss overlay.** The stream viewer now has a compact
+  on-video HUD with a p95 pipe estimate (host capture-to-receipt plus client
+  receive-to-draw), p95 receive-to-draw, aggregate loss, p95 per-report loss,
+  and p95 RTT/transit/encode. Rust keeps 256-sample latency windows and 64
+  loss-report samples.
+- **External-camera probe.** `scripts/latency-flash.ps1` now has an optional
+  synchronized click and CSV event log. `scripts/measure-latency.py` detects
+  host/client flash rising edges in one high-frame-rate recording, reports
+  glass-to-glass p50/p95/max, and reports A/V skew from the click onsets.
+  `docs/verification/latency-and-fuzz.md` contains the setup and acceptance
+  procedure. This is the required objective measurement path instead of
+  inferring latency from logs.
+- **Fuzzing and device smoke tests.** `fuzz/` contains cargo-fuzz targets for
+  the OPV2 packet parser, AES-GCM media-open path, and receiver/FEC/NACK state.
+  `scripts/smoke-real-device.ps1` drives an Android phone through adb and checks
+  the handshake, UDP receiver, codec configure, and decode evidence;
+  `scripts/smoke-ios-real-device.sh` does the equivalent for a real iPhone and
+  copies its metrics JSON back for verification.
+- **Local WGC evidence.** On the RTX 5070 development host,
+  `scripts/smoke-wgc-restart.ps1` ran two consecutive 1280x720@30 WGC
+  handshakes, each with a valid ACK and a delivered video packet. The parent
+  logged two fresh worker starts and zero worker-pipe failures. This is the
+  first two-session WGC pass since the one-shot workaround.
+- **Checks.** `orchardpane-transport` 52/52,
+  `orchardpane-windows-host` 14/14 (keyboard integration ignored),
+  `orchardpane-tauri` 13/13, the workspace suite passed, both Rust crates are
+  clippy-clean with `-D warnings`, `cargo fmt --check` is clean, and the UI
+  typecheck/lint passed. The external-camera measurement and the real
+  Android/iPhone smoke runs still require the physical hardware and are the
+  remaining P2 evidence items.
+
+## Integration verification - 24 October 2026
+
+This pass re-ran the agent changes on the integration worktree and exercised the
+Android-to-macOS path on real hardware.
+
+- **Automated.** `orchardpane-transport` 52/52, `orchardpane-windows-host`
+  14/14, `cargo clippy --workspace --all-targets -- -D warnings` clean,
+  `cargo fmt --all -- --check` clean, Android `:app:assembleDebug` successful,
+  `apple-client-core` 20/20, the iOS simulator suite 9/9, the macOS host build
+  successful, and `scripts/smoke-wgc-restart.ps1` passed two consecutive WGC
+  sessions with zero worker-pipe failures.
+- **Wi-Fi UDP and heartbeat.** The real Android phone connected to the macOS
+  host with `heartbeat=true`; a static desktop stayed on `UDP/OPV2` without a
+  false TCP fallback. Disabling and re-enabling Wi-Fi triggered
+  `default network changed`, a fresh UDP port/session, and a successful
+  reconnect. The three-failure TCP fallback was not forced on hardware.
+- **Input geometry during ABR.** The macOS ABR restart initially rebuilt the
+  input injector at the reduced capture size, which would have compressed
+  absolute and relative pointer coordinates after a 75%/50% rung. The host now
+  preserves the geometry advertised in the ACK and only changes capture/encode
+  size. The Android overflow counter was also corrected to count actual
+  `DROP_OLDEST` evictions.
+- **Audio on macOS under load.** With a 50 fps moving desktop, video remained
+  clean but Android reported `played=1400 dropped=146 (8.95%) overflow=146`.
+  The Windows sample-count PTS/capture queue fix is covered by unit tests but
+  was not run on Windows hardware here; macOS still needs an equivalent audio
+  queue/timestamp pass or Opus/UDP audio to reach the under-1% target.
+- **iOS liveness.** UDP datagrams now count toward iOS packet liveness, and
+  heartbeat-capable hosts use datagram liveness instead of the six-second
+  video watchdog, so a static screen does not force a reconnect.
+- **Still physical.** The controller pass over 2.4 GHz Wi-Fi, the real iPhone
+  run, and the camera/audio latency probe remain outstanding.
+
 ## Follow-up: Windows pinned TLS pairing and viewer media
 
 This pass closed the Windows-only gaps that did not need physical hardware:
@@ -284,18 +417,24 @@ which a timing packet could overtake the hello ACK was fixed at the same time.
 2. **Controller polling re-test.** The final Android build uses a 60 Hz held-
    button/axis loop, but the left-stick hold path has not been re-verified on
    the physical controller since that change. Mouse input is verified.
-3. **Windows adaptive encoder bitrate.** The macOS host reconfigures
-   VideoToolbox from receiver reports. The Windows NVENC wrapper cannot
-   reconfigure a live encoder, so Windows keeps the selected 6 Mbps target and
-   relies on the sender's newest-frame queue instead of an encoder ladder.
+3. **Windows adaptive encoder bitrate.** The NVENC rebuild path is implemented
+   and unit-covered, but a sustained 2.4 GHz stress run on Windows hardware is
+   still needed to confirm the bitrate/resolution ladder and static-texture
+   reuse.
 4. **HDR and 10-bit capture.** Windows capture is still SDR BGRA8.
-5. **WGC backend.** DXGI remains the default. WGC is now one-shot per process:
-   the first `ORCHARD_WGC_CAPTURE=1` session uses WGC, and later sessions fall
-   back to DXGI to avoid the WinRT teardown fault.
+5. **WGC backend.** DXGI remains the default. The two-session worker restart
+   smoke passed on the RTX 5070 host; WGC remains opt-in and needs a final
+   real-session check on the target machine.
 6. **Android to macOS Wi-Fi UDP.** Resolved on the real phone and access point:
    the host advertises its sender UDP port in the ACK, Android punches from the
    same socket, and the session stays on UDP even when the screen is static. USB
    `adb reverse` remains useful for a zero-configuration fallback.
+7. **Audio on the macOS / 2.4 GHz path.** The Windows burst-PTS fix does not
+   cover macOS. A 50 fps moving-desktop check still produced 8.95% Android
+   audio overflow. The next audio pass should either mirror the sample-count
+   PTS/writer queue on macOS or move to Opus over a jitter-buffered UDP stream.
+8. **Physical-device pass.** The controller over the new Wi-Fi UDP session, the
+   real iPhone, and the camera/audio latency probe still need hands-on runs.
 
 ## Reproduce the main checks
 
@@ -313,6 +452,22 @@ cargo fmt --all -- --check
 $key = "$env:TEMP\orchard-pairing.key"
 .\target\debug\orchardpane-win-host.exe --port 5901 --pairing-key-file $key
 Get-Content $key
+
+# WGC compatibility sessions use a fresh worker process:
+$env:ORCHARD_WGC_CAPTURE="1"
+.\target\debug\orchardpane-win-host.exe --port 5901 --fps 30 --bitrate 6000
+# Automated two-session restart regression:
+.\scripts\smoke-wgc-restart.ps1
+
+# Objective camera probe and device smoke:
+.\scripts\latency-flash.ps1 -IntervalMs 500 -Beep
+python scripts\measure-latency.py capture.mp4 --fps 240
+.\scripts\smoke-real-device.ps1 -HostAddress 192.168.1.5 -AndroidSerial TFY-LX1
+
+# OPV2 parser/crypto fuzzing (nightly + cargo-fuzz):
+cargo +nightly fuzz run packet
+cargo +nightly fuzz run crypto
+cargo +nightly fuzz run receiver
 
 # Android native OPV2 + APK
 .\android-client\build-native.ps1

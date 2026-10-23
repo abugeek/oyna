@@ -26,6 +26,7 @@ use crate::fec::{FecConfig, FecError};
 use crate::fragment::{FragmentError, Fragmenter, FrameRef};
 use crate::nack::NackRequest;
 use crate::pacer::{Pacer, PacerConfig, PacerError};
+use crate::packet::{frame_checksum, PacketHeader, PacketType};
 use crate::retransmit::{RetransmitCache, RetransmitError};
 
 const DEFAULT_MAX_DATAGRAM_SIZE: usize = crate::packet::MAX_DATAGRAM_SIZE;
@@ -33,8 +34,10 @@ const DEFAULT_BURST_BYTES: u32 = 9_600;
 const DEFAULT_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_CACHE_FRAMES: usize = 120;
 const PACING_MULTIPLIER: f64 = 2.75;
-const ABR_INCREASE_INTERVAL: Duration = Duration::from_millis(500);
+const ABR_INCREASE_INTERVAL: Duration = Duration::from_millis(250);
 const ABR_MAX_PARITY: u8 = 4;
+const HEARTBEAT_PAYLOAD_SIZE: usize = 8;
+const MIN_HEARTBEAT_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Sender setup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +56,10 @@ pub struct SenderConfig {
     pub queue_frames: usize,
     /// Maximum UDP datagram size, including the 44-byte OPV2 header.
     pub max_datagram_size: usize,
+    /// Idle heartbeat cadence. The sender emits an OPV2 ping even when the
+    /// encoder is producing no frames, so a client can distinguish a static
+    /// screen from a dead UDP path.
+    pub heartbeat_interval: Duration,
 }
 
 impl SenderConfig {
@@ -60,6 +67,12 @@ impl SenderConfig {
     #[must_use]
     pub const fn default_max_datagram_size() -> usize {
         DEFAULT_MAX_DATAGRAM_SIZE
+    }
+
+    /// Returns the production idle heartbeat cadence.
+    #[must_use]
+    pub const fn default_heartbeat_interval() -> Duration {
+        Duration::from_secs(1)
     }
 }
 
@@ -78,6 +91,8 @@ pub struct SenderStatsSnapshot {
     pub dropped_packets: u64,
     /// Retransmitted datagrams sent in response to a NACK.
     pub retransmits: u64,
+    /// Idle OPV2 ping datagrams sent.
+    pub heartbeats_sent: u64,
     /// UDP send errors.
     pub send_errors: u64,
 }
@@ -90,6 +105,7 @@ struct SenderStats {
     dropped_frames: AtomicU64,
     dropped_packets: AtomicU64,
     retransmits: AtomicU64,
+    heartbeats_sent: AtomicU64,
     send_errors: AtomicU64,
 }
 
@@ -102,6 +118,7 @@ impl SenderStats {
             dropped_frames: self.dropped_frames.load(Ordering::Relaxed),
             dropped_packets: self.dropped_packets.load(Ordering::Relaxed),
             retransmits: self.retransmits.load(Ordering::Relaxed),
+            heartbeats_sent: self.heartbeats_sent.load(Ordering::Relaxed),
             send_errors: self.send_errors.load(Ordering::Relaxed),
         }
     }
@@ -126,6 +143,13 @@ struct QueueState {
     closed: bool,
 }
 
+#[derive(Debug)]
+enum PopTimeout {
+    Command(Command),
+    Timeout,
+    Closed,
+}
+
 impl CommandQueue {
     fn new(capacity: usize) -> Self {
         Self {
@@ -136,61 +160,74 @@ impl CommandQueue {
     }
 
     fn push_frame(&self, command: Command, stats: &SenderStats) -> Result<(), SenderError> {
-        let mut state = self.state.lock().map_err(|_| SenderError::Closed)?;
-        if state.closed {
+        let mut queue = self.state.lock().map_err(|_| SenderError::Closed)?;
+        if queue.closed {
             return Err(SenderError::Closed);
         }
-        if state.commands.len() >= self.capacity {
-            if let Some(position) = state
+        if queue.commands.len() >= self.capacity {
+            if let Some(position) = queue
                 .commands
                 .iter()
                 .position(|item| matches!(item, Command::Frame { .. }))
             {
-                state.commands.remove(position);
+                queue.commands.remove(position);
                 stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
             } else {
-                state.commands.pop_front();
+                queue.commands.pop_front();
                 stats.dropped_packets.fetch_add(1, Ordering::Relaxed);
             }
         }
-        state.commands.push_back(command);
+        queue.commands.push_back(command);
         self.wake.notify_one();
         Ok(())
     }
 
     fn push_control(&self, command: Command, stats: &SenderStats) -> Result<(), SenderError> {
-        let mut state = self.state.lock().map_err(|_| SenderError::Closed)?;
-        if state.closed {
+        let mut queue = self.state.lock().map_err(|_| SenderError::Closed)?;
+        if queue.closed {
             return Err(SenderError::Closed);
         }
-        if state.commands.len() >= self.capacity {
-            if let Some(position) = state
+        if queue.commands.len() >= self.capacity {
+            if let Some(position) = queue
                 .commands
                 .iter()
                 .position(|item| matches!(item, Command::Frame { .. }))
             {
-                state.commands.remove(position);
+                queue.commands.remove(position);
                 stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
             } else {
-                state.commands.pop_front();
+                queue.commands.pop_front();
                 stats.dropped_packets.fetch_add(1, Ordering::Relaxed);
             }
         }
-        state.commands.push_back(command);
+        queue.commands.push_back(command);
         self.wake.notify_one();
         Ok(())
     }
 
-    fn pop(&self) -> Option<Command> {
-        let mut state = self.state.lock().ok()?;
+    /// Waits up to `timeout` for a command so the sender thread can also run
+    /// its idle heartbeat timer.
+    fn pop_timeout(&self, timeout: Duration) -> PopTimeout {
+        let Ok(mut state) = self.state.lock() else {
+            return PopTimeout::Closed;
+        };
+        let deadline = Instant::now() + timeout;
         loop {
             if let Some(command) = state.commands.pop_front() {
-                return Some(command);
+                return PopTimeout::Command(command);
             }
             if state.closed {
-                return None;
+                return PopTimeout::Closed;
             }
-            state = self.wake.wait(state).ok()?;
+            let now = Instant::now();
+            if now >= deadline {
+                return PopTimeout::Timeout;
+            }
+            let remaining = deadline.saturating_duration_since(now);
+            state = match self.wake.wait_timeout(state, remaining) {
+                Ok((state, _)) => state,
+                Err(_) => return PopTimeout::Closed,
+            };
         }
     }
 
@@ -248,6 +285,11 @@ impl ThreadedSender {
         if config.max_datagram_size <= crate::packet::HEADER_SIZE {
             return Err(SenderError::InvalidConfig("datagram size is too small"));
         }
+        if config.heartbeat_interval < MIN_HEARTBEAT_INTERVAL {
+            return Err(SenderError::InvalidConfig(
+                "heartbeat interval is too short",
+            ));
+        }
 
         let cipher = token.as_ref().map(MediaCipher::from_token).transpose()?;
         let datagram_limit = if cipher.is_some() {
@@ -288,6 +330,7 @@ impl ThreadedSender {
         )?)?;
 
         let session_id = config.session_id;
+        let heartbeat_interval = config.heartbeat_interval;
         let queue = Arc::new(CommandQueue::new(config.queue_frames.max(1)));
         let thread_queue = Arc::clone(&queue);
         let stats = Arc::new(SenderStats::default());
@@ -303,6 +346,7 @@ impl ThreadedSender {
                     &mut pacer,
                     &thread_stats,
                     session_id,
+                    heartbeat_interval,
                     cipher.as_ref(),
                 );
             })?;
@@ -458,68 +502,138 @@ fn sender_loop(
     pacer: &mut Pacer,
     stats: &SenderStats,
     session_id: u32,
+    heartbeat_interval: Duration,
     cipher: Option<&MediaCipher>,
 ) {
     let mut crypto_counter = 0u64;
-    while let Some(command) = queue.pop() {
-        match command {
-            Command::Frame {
-                frame_id,
-                pts_us,
-                keyframe,
-                data,
-            } => {
-                let Ok(packets) = fragmenter.fragment(FrameRef {
+    let mut heartbeat_sequence = 0u32;
+    let started = Instant::now();
+    let mut next_heartbeat = started;
+    loop {
+        let now = Instant::now();
+        let wait = next_heartbeat.saturating_duration_since(now);
+        match queue.pop_timeout(wait) {
+            PopTimeout::Closed => break,
+            PopTimeout::Timeout => {}
+            PopTimeout::Command(command) => match command {
+                Command::Frame {
                     frame_id,
                     pts_us,
                     keyframe,
-                    data: &data,
-                }) else {
-                    stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
-                    continue;
-                };
-                let _ = cache.insert_batch(&packets);
-                for packet in &packets {
-                    send_paced(
-                        socket,
-                        pacer,
-                        packet,
-                        stats,
-                        false,
-                        session_id,
-                        cipher,
-                        &mut crypto_counter,
-                    );
+                    data,
+                } => {
+                    let Ok(packets) = fragmenter.fragment(FrameRef {
+                        frame_id,
+                        pts_us,
+                        keyframe,
+                        data: &data,
+                    }) else {
+                        stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    };
+                    let _ = cache.insert_batch(&packets);
+                    for packet in &packets {
+                        send_paced(
+                            socket,
+                            pacer,
+                            packet,
+                            stats,
+                            false,
+                            session_id,
+                            cipher,
+                            &mut crypto_counter,
+                        );
+                    }
+                    stats.frames_sent.fetch_add(1, Ordering::Relaxed);
                 }
-                stats.frames_sent.fetch_add(1, Ordering::Relaxed);
-            }
-            Command::Nack(request) => {
-                for packet in cache.retransmit(&request) {
-                    send_paced(
-                        socket,
-                        pacer,
-                        &packet,
-                        stats,
-                        true,
-                        session_id,
-                        cipher,
-                        &mut crypto_counter,
-                    );
-                }
-            }
-            Command::SetBitrate(bitrate) => {
-                if let Ok(config) =
-                    PacerConfig::new(bitrate, PACING_MULTIPLIER, DEFAULT_BURST_BYTES)
-                {
-                    if let Ok(next) = Pacer::new(config) {
-                        *pacer = next;
+                Command::Nack(request) => {
+                    for packet in cache.retransmit(&request) {
+                        send_paced(
+                            socket,
+                            pacer,
+                            &packet,
+                            stats,
+                            true,
+                            session_id,
+                            cipher,
+                            &mut crypto_counter,
+                        );
                     }
                 }
-            }
-            Command::SetParity(parity) => {
-                let _ = fragmenter.set_parity_shards(parity);
-            }
+                Command::SetBitrate(bitrate) => {
+                    if let Ok(config) =
+                        PacerConfig::new(bitrate, PACING_MULTIPLIER, DEFAULT_BURST_BYTES)
+                    {
+                        if let Ok(next) = Pacer::new(config) {
+                            *pacer = next;
+                        }
+                    }
+                }
+                Command::SetParity(parity) => {
+                    let _ = fragmenter.set_parity_shards(parity);
+                }
+            },
         }
+
+        let now = Instant::now();
+        if now >= next_heartbeat {
+            let elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+            let packet = heartbeat_packet(session_id, heartbeat_sequence, elapsed_us);
+            heartbeat_sequence = heartbeat_sequence.wrapping_add(1);
+            send_once(
+                socket,
+                &packet,
+                stats,
+                session_id,
+                cipher,
+                &mut crypto_counter,
+            );
+            stats.heartbeats_sent.fetch_add(1, Ordering::Relaxed);
+            next_heartbeat = now + heartbeat_interval;
+        }
+    }
+}
+
+fn heartbeat_packet(session_id: u32, sequence: u32, elapsed_us: u64) -> Vec<u8> {
+    let payload = elapsed_us.to_be_bytes();
+    let header = PacketHeader {
+        packet_type: PacketType::Ping,
+        flags: 0,
+        session_id,
+        sequence,
+        frame_id: 0,
+        pts_us: u32::try_from(elapsed_us & u64::from(u32::MAX)).unwrap_or(0),
+        frame_size: 0,
+        fragment_index: 0,
+        fragment_count: 0,
+        fec_group_id: 0,
+        fec_index: 0,
+        fec_data_count: 0,
+        fec_parity_count: 0,
+        payload_len: u16::try_from(HEARTBEAT_PAYLOAD_SIZE).unwrap_or(0),
+        frame_checksum: frame_checksum(&payload),
+    };
+    header.encode(&payload).unwrap_or_default()
+}
+
+fn seal_packet<'a>(
+    packet: &'a [u8],
+    stats: &SenderStats,
+    session_id: u32,
+    cipher: Option<&MediaCipher>,
+    crypto_counter: &mut u64,
+) -> Option<std::borrow::Cow<'a, [u8]>> {
+    use std::borrow::Cow;
+    if let Some(cipher) = cipher {
+        if let Ok(sealed) = cipher.seal(session_id, *crypto_counter, packet) {
+            *crypto_counter = (*crypto_counter).wrapping_add(1);
+            Some(Cow::Owned(sealed))
+        } else {
+            stats.send_errors.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+    } else {
+        Some(Cow::Borrowed(packet))
     }
 }
 
@@ -534,25 +648,15 @@ fn send_paced(
     cipher: Option<&MediaCipher>,
     crypto_counter: &mut u64,
 ) {
-    let sealed;
-    let wire = if let Some(cipher) = cipher {
-        if let Ok(value) = cipher.seal(session_id, *crypto_counter, packet) {
-            *crypto_counter = (*crypto_counter).wrapping_add(1);
-            sealed = value;
-            sealed.as_slice()
-        } else {
-            stats.send_errors.fetch_add(1, Ordering::Relaxed);
-            return;
-        }
-    } else {
-        packet
+    let Some(wire) = seal_packet(packet, stats, session_id, cipher, crypto_counter) else {
+        return;
     };
     let bytes = u32::try_from(wire.len()).unwrap_or(u32::MAX);
     let delay = pacer.schedule(Instant::now(), bytes);
     if !delay.is_zero() {
         thread::sleep(delay);
     }
-    match socket.send(wire) {
+    match socket.send(&wire) {
         Ok(sent) => {
             stats.packets_sent.fetch_add(1, Ordering::Relaxed);
             stats
@@ -565,6 +669,22 @@ fn send_paced(
         Err(_) => {
             stats.send_errors.fetch_add(1, Ordering::Relaxed);
         }
+    }
+}
+
+fn send_once(
+    socket: &UdpSocket,
+    packet: &[u8],
+    stats: &SenderStats,
+    session_id: u32,
+    cipher: Option<&MediaCipher>,
+    crypto_counter: &mut u64,
+) {
+    let Some(wire) = seal_packet(packet, stats, session_id, cipher, crypto_counter) else {
+        return;
+    };
+    if socket.send(&wire).is_err() {
+        stats.send_errors.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -614,6 +734,7 @@ mod tests {
             parity_shards: 1,
             queue_frames: 4,
             max_datagram_size: HEADER_SIZE + 8,
+            heartbeat_interval: Duration::from_secs(60),
         })
         .unwrap();
 
@@ -661,13 +782,73 @@ mod tests {
         }
         let mut ids = Vec::new();
         queue.close();
-        while let Some(command) = queue.pop() {
-            if let Command::Frame { frame_id, .. } = command {
-                ids.push(frame_id);
+        loop {
+            match queue.pop_timeout(Duration::ZERO) {
+                PopTimeout::Command(Command::Frame { frame_id, .. }) => ids.push(frame_id),
+                PopTimeout::Command(_) => {}
+                PopTimeout::Timeout | PopTimeout::Closed => break,
             }
         }
         assert_eq!(ids, vec![1, 2]);
         assert_eq!(stats.snapshot().dropped_frames, 1);
+    }
+
+    #[test]
+    fn sends_idle_heartbeats_without_frames() {
+        let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let sender = ThreadedSender::new(SenderConfig {
+            session_id: 91,
+            peer: sink.local_addr().unwrap(),
+            target_bitrate_bps: 8_000_000,
+            data_shards: 4,
+            parity_shards: 1,
+            queue_frames: 4,
+            max_datagram_size: HEADER_SIZE + 8,
+            heartbeat_interval: Duration::from_millis(50),
+        })
+        .unwrap();
+
+        let mut buffer = [0u8; 128];
+        for _ in 0..3 {
+            let (length, _) = sink.recv_from(&mut buffer).unwrap();
+            let (header, payload) = PacketHeader::parse(&buffer[..length]).unwrap();
+            assert_eq!(header.packet_type, crate::packet::PacketType::Ping);
+            assert_eq!(header.session_id, 91);
+            assert_eq!(payload.len(), 8);
+        }
+        assert!(sender.stats().heartbeats_sent >= 3);
+    }
+
+    #[test]
+    fn reports_a_stable_nonzero_local_port_for_udp_punch() {
+        let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        let sender = ThreadedSender::new(SenderConfig {
+            session_id: 19,
+            peer: sink.local_addr().unwrap(),
+            target_bitrate_bps: 8_000_000,
+            data_shards: 4,
+            parity_shards: 1,
+            queue_frames: 4,
+            max_datagram_size: HEADER_SIZE + 8,
+            heartbeat_interval: SenderConfig::default_heartbeat_interval(),
+        })
+        .unwrap();
+        let port = sender.local_port();
+        assert_ne!(port, 0);
+        assert_eq!(sender.local_port(), port);
+        // The same socket must remain able to send after a client punch. On
+        // loopback the punch itself only proves the advertised port is live.
+        let client = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        client
+            .send_to(&[0u8], ("127.0.0.1", port))
+            .expect("punch datagram");
+        sender
+            .send_frame(&[1, 2, 3], 7, true)
+            .expect("frame after punch");
+        let mut buffer = [0u8; 128];
+        sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let _ = sink.recv_from(&mut buffer).expect("sender still emits");
     }
 
     #[test]
@@ -681,6 +862,7 @@ mod tests {
             parity_shards: 1,
             queue_frames: 4,
             max_datagram_size: HEADER_SIZE + 8,
+            heartbeat_interval: SenderConfig::default_heartbeat_interval(),
         })
         .is_err());
     }

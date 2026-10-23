@@ -143,4 +143,7 @@ microphone return path, compressed audio codec, Internet rendezvous, file
 clipboard, relative game input, or per-client token revocation. Those are
 separate extensions. High frame rate and real network loss need hardware
 measurements; a 120 fps setting is not a measured performance claim.
-See [VERIFICATION.md](VERIFICATION.md) for evidence and remaining manual checks.
+Run `scripts/smoke-ios-real-device.sh` for a real-device handshake/decode check,
+and use `docs/verification/latency-and-fuzz.md` for the external-camera
+glass-to-glass and A/V skew procedure. See [VERIFICATION.md](VERIFICATION.md)
+for evidence and remaining manual checks.

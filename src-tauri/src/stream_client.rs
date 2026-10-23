@@ -5,7 +5,8 @@
 //!
 //! Wire format: see `macos-host/PROTOCOL.md`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::net::SocketAddr;
 use std::process::Child;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -92,6 +93,15 @@ pub(crate) struct StreamMetricsSnapshot {
     pub encode_ms: f64,
     pub transit_ms: f64,
     pub capture_age_ms: f64,
+    pub rtt_p95_ms: f64,
+    pub encode_p95_ms: f64,
+    pub transit_p95_ms: f64,
+    pub capture_age_p95_ms: f64,
+    /// Aggregate packet loss since this session opened, in percent.
+    pub packet_loss_pct: f64,
+    /// p95 of the per-report loss percentages, in percent. This exposes short
+    /// bursts that an aggregate average would hide.
+    pub packet_loss_p95_pct: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -101,6 +111,9 @@ struct TimingSample {
     capture_host_us: u64,
     send_host_us: u64,
 }
+
+const METRIC_WINDOW: usize = 256;
+const LOSS_WINDOW: usize = 64;
 
 #[derive(Debug, Default)]
 struct StreamMetricsState {
@@ -112,6 +125,29 @@ struct StreamMetricsState {
     capture_age_us: u32,
     pending: HashMap<u32, TimingSample>,
     recent_receipts: HashMap<u32, u64>,
+    rtt_samples: VecDeque<u32>,
+    encode_samples: VecDeque<u32>,
+    transit_samples: VecDeque<u32>,
+    capture_age_samples: VecDeque<u32>,
+    received_packets: u64,
+    lost_packets: u64,
+    loss_samples_centipercent: VecDeque<u32>,
+}
+
+fn push_metric(window: &mut VecDeque<u32>, value: u32) {
+    if window.len() == METRIC_WINDOW {
+        window.pop_front();
+    }
+    window.push_back(value);
+}
+
+fn p95_of(values: &VecDeque<u32>) -> u32 {
+    if values.is_empty() {
+        return 0;
+    }
+    let mut sorted: Vec<u32> = values.iter().copied().collect();
+    sorted.sort_unstable();
+    sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)]
 }
 
 impl StreamMetricsState {
@@ -124,6 +160,10 @@ impl StreamMetricsState {
     ) {
         let rtt_us = client_recv_us.saturating_sub(client_send_us);
         self.rtt_us = rtt_us;
+        push_metric(
+            &mut self.rtt_samples,
+            u32::try_from(rtt_us).unwrap_or(u32::MAX),
+        );
         if self.best_rtt_us == 0 || rtt_us <= self.best_rtt_us {
             self.best_rtt_us = rtt_us;
             let host_span = i128::from(host_recv_us) - i128::from(client_send_us);
@@ -131,6 +171,24 @@ impl StreamMetricsState {
             let offset = i128::midpoint(host_span, client_span);
             self.offset_us = i64::try_from(offset).unwrap_or(0);
         }
+    }
+
+    /// Records one receiver interval. The transport report resets per call, so
+    /// the aggregate loss ratio is accumulated here for the overlay.
+    fn record_receiver_report(&mut self, received_packets: u32, lost_packets: u32) {
+        let received = u64::from(received_packets);
+        let lost = u64::from(lost_packets);
+        self.received_packets = self.received_packets.saturating_add(received);
+        self.lost_packets = self.lost_packets.saturating_add(lost);
+        let total = received.saturating_add(lost);
+        let centipercent = lost
+            .saturating_mul(10_000)
+            .checked_div(total)
+            .map_or(0, |value| u32::try_from(value).unwrap_or(u32::MAX));
+        if self.loss_samples_centipercent.len() == LOSS_WINDOW {
+            self.loss_samples_centipercent.pop_front();
+        }
+        self.loss_samples_centipercent.push_back(centipercent);
     }
 
     fn record_timing(&mut self, sample: TimingSample) {
@@ -173,15 +231,31 @@ impl StreamMetricsState {
             u32::try_from((receipt - capture_client_us).max(0)).unwrap_or(u32::MAX);
         self.encode_us = u32::try_from(sample.send_host_us.saturating_sub(sample.capture_host_us))
             .unwrap_or(u32::MAX);
+        push_metric(&mut self.transit_samples, self.transit_us);
+        push_metric(&mut self.capture_age_samples, self.capture_age_us);
+        push_metric(&mut self.encode_samples, self.encode_us);
     }
 
     #[allow(clippy::cast_precision_loss)]
     fn snapshot(&self) -> StreamMetricsSnapshot {
+        let total_packets = self.received_packets.saturating_add(self.lost_packets);
+        let packet_loss_pct = if total_packets == 0 {
+            0.0
+        } else {
+            self.lost_packets as f64 * 100.0 / total_packets as f64
+        };
+        let packet_loss_p95_pct = f64::from(p95_of(&self.loss_samples_centipercent)) / 100.0;
         StreamMetricsSnapshot {
             rtt_ms: self.rtt_us as f64 / 1_000.0,
             encode_ms: f64::from(self.encode_us) / 1_000.0,
             transit_ms: f64::from(self.transit_us) / 1_000.0,
             capture_age_ms: f64::from(self.capture_age_us) / 1_000.0,
+            rtt_p95_ms: f64::from(p95_of(&self.rtt_samples)) / 1_000.0,
+            encode_p95_ms: f64::from(p95_of(&self.encode_samples)) / 1_000.0,
+            transit_p95_ms: f64::from(p95_of(&self.transit_samples)) / 1_000.0,
+            capture_age_p95_ms: f64::from(p95_of(&self.capture_age_samples)) / 1_000.0,
+            packet_loss_pct,
+            packet_loss_p95_pct,
         }
     }
 }
@@ -338,6 +412,9 @@ fn handle_metrics_packet(metrics: &MetricsHandle, kind: u8, payload: &[u8]) -> b
 struct ParsedAck {
     info: StreamInfo,
     udp: bool,
+    /// UDP source port of the host sender. The client punches this port from
+    /// the same socket that carries media so NAT/AP return state is opened.
+    udp_source_port: u16,
 }
 
 fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
@@ -360,6 +437,11 @@ fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
     let point_width = f32::from_be_bytes([payload[12], payload[13], payload[14], payload[15]]);
     let point_height = f32::from_be_bytes([payload[16], payload[17], payload[18], payload[19]]);
     let udp = payload.get(20).copied() == Some(1);
+    let udp_source_port = if udp && payload.len() >= 24 {
+        u16::from_be_bytes([payload[22], payload[23]])
+    } else {
+        0
+    };
 
     Ok(ParsedAck {
         info: StreamInfo {
@@ -373,7 +455,23 @@ fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
             transport: if udp { "udp" } else { "tcp" }.to_string(),
         },
         udp,
+        udp_source_port,
     })
+}
+
+/// Sends a one-byte punch from the client's media socket to the host sender.
+///
+/// Without this, some NATs and wireless APs drop the first unsolicited
+/// host-to-client datagram. Sending before the host starts streaming makes the
+/// return path look like a reply to an existing flow.
+async fn send_udp_punch(socket: &UdpSocket, host: SocketAddr) -> Result<(), String> {
+    for _ in 0..3 {
+        socket
+            .send_to(&[0u8], host)
+            .await
+            .map_err(|error| format!("UDP punch to {host}: {error}"))?;
+    }
+    Ok(())
 }
 
 async fn read_packet<R: AsyncRead + Unpin>(reader: &mut R) -> Result<(u8, Vec<u8>), String> {
@@ -483,9 +581,12 @@ async fn open_session(
     stream
         .set_nodelay(true)
         .map_err(|e| OpenFailure::Message(format!("set TCP_NODELAY: {e}")))?;
+    // Keep the peer address before TLS/split; it is the destination for the
+    // UDP punch when the host advertises its sender source port.
+    let udp_peer_ip = stream.peer_addr().ok().map(|peer| peer.ip());
 
-    // Pinned TLS is authenticated before the first OPV1 byte. Paired media
-    // deliberately stays on TCP because OPV2 datagrams are not authenticated.
+    // Pinned TLS is authenticated before the first OPV1 byte. Paired OPV2
+    // datagrams are sealed with a key derived from the pairing token.
     let stream: BoxedStream = if let Some(key) = pairing_key {
         let tls = tokio::time::timeout(Duration::from_secs(15), open_paired(stream, key))
             .await
@@ -548,6 +649,20 @@ async fn open_session(
     }
     let parsed = parse_ack(&payload).map_err(OpenFailure::Message)?;
     let udp = if parsed.udp {
+        if let (Some(socket), Some(peer_ip), Some(source_port)) = (
+            udp_socket.as_ref(),
+            udp_peer_ip,
+            (parsed.udp_source_port != 0).then_some(parsed.udp_source_port),
+        ) {
+            let target = SocketAddr::new(peer_ip, source_port);
+            if let Err(error) = send_udp_punch(socket, target).await {
+                // The media path can still work when the host is local or the
+                // punch is unnecessary; keep the session and let UDP decide.
+                tracing::warn!(%error, "UDP punch failed");
+            } else {
+                tracing::info!(%target, "UDP punch sent from the media socket");
+            }
+        }
         udp_socket.map(|socket| UdpSession {
             socket,
             session_id: udp_session_id,
@@ -870,6 +985,10 @@ fn spawn_udp_reader(
                 }
                 _ = feedback_tick.tick() => {
                     let report = receiver.report(Instant::now());
+                    metrics
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .record_receiver_report(report.received_packets, report.lost_packets);
                     let payload = encode_feedback(&report);
                     let _ = tx.try_send(packet(TYPE_FEEDBACK, 0, &payload));
                 }
@@ -1346,9 +1465,12 @@ mod tests {
         payload.extend_from_slice(&1920.0f32.to_be_bytes());
         payload.extend_from_slice(&1080.0f32.to_be_bytes());
         payload.push(1); // UDP accepted
+        payload.push(1); // Windows input space: desktop points
+        payload.extend_from_slice(&42000u16.to_be_bytes());
 
         let parsed = parse_ack(&payload).expect("ack should parse");
         assert!(parsed.udp);
+        assert_eq!(parsed.udp_source_port, 42000);
         let info = parsed.info;
         assert_eq!(info.width, 1920);
         assert_eq!(info.height, 1080);
@@ -1361,11 +1483,97 @@ mod tests {
     }
 
     #[test]
+    fn ack_source_port_is_optional_and_ignored_for_tcp() {
+        let mut payload = vec![0u8; 24];
+        payload[1] = 1;
+        payload[2..4].copy_from_slice(&1280u16.to_be_bytes());
+        payload[4..6].copy_from_slice(&720u16.to_be_bytes());
+        payload[6..8].copy_from_slice(&60u16.to_be_bytes());
+        payload[20] = 0;
+        payload[22..24].copy_from_slice(&42000u16.to_be_bytes());
+        let parsed = parse_ack(&payload).expect("legacy ACK");
+        assert!(!parsed.udp);
+        assert_eq!(parsed.udp_source_port, 0);
+
+        payload.truncate(22);
+        payload[20] = 1;
+        let parsed = parse_ack(&payload).expect("ACK without source port");
+        assert!(parsed.udp);
+        assert_eq!(parsed.udp_source_port, 0);
+    }
+
+    #[test]
     fn ack_reports_busy_and_short_payloads() {
         let mut busy = vec![1u8; 20];
         busy[0] = 1;
         assert!(parse_ack(&busy).is_err());
         assert!(parse_ack(&[0u8; 19]).is_err());
+    }
+
+    #[tokio::test]
+    async fn udp_punch_uses_the_media_socket() {
+        let receiver = UdpSocket::bind(("127.0.0.1", 0)).await.expect("receiver");
+        let target = receiver.local_addr().expect("receiver address");
+        let media = UdpSocket::bind(("127.0.0.1", 0)).await.expect("media");
+        send_udp_punch(&media, target).await.expect("punch");
+        let mut buffer = [1u8; 8];
+        let (length, source) =
+            tokio::time::timeout(Duration::from_secs(1), receiver.recv_from(&mut buffer))
+                .await
+                .expect("punch timeout")
+                .expect("punch datagram");
+        assert_eq!(length, 1);
+        assert_eq!(buffer[0], 0);
+        assert_eq!(
+            source.port(),
+            media.local_addr().expect("media address").port()
+        );
+    }
+
+    #[test]
+    fn metrics_expose_p95_latency_and_loss() {
+        let mut state = StreamMetricsState {
+            best_rtt_us: 1_000,
+            ..StreamMetricsState::default()
+        };
+        for index in 1..=100u64 {
+            state.compute(
+                TimingSample {
+                    pts_us: u32::try_from(index).expect("pts"),
+                    capture_host_us: 0,
+                    send_host_us: index * 1_000,
+                },
+                index * 1_000 + 2_000,
+            );
+            state.record_receiver_report(1_000, u32::try_from(index % 5).expect("loss"));
+        }
+        state.record_pong(0, 1_000, 1_000, 4_000);
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.transit_ms, 2.0);
+        assert_eq!(snapshot.rtt_ms, 4.0);
+        assert_eq!(snapshot.rtt_p95_ms, 4.0);
+        assert!(snapshot.capture_age_p95_ms >= 95.0);
+        assert!(snapshot.packet_loss_pct > 0.0);
+        assert!(snapshot.packet_loss_p95_pct > 0.0);
+    }
+
+    #[test]
+    fn metrics_serialize_the_camel_case_contract() {
+        let json = serde_json::to_value(StreamMetricsSnapshot::default()).expect("serialize");
+        for key in [
+            "rttMs",
+            "encodeMs",
+            "transitMs",
+            "captureAgeMs",
+            "rttP95Ms",
+            "encodeP95Ms",
+            "transitP95Ms",
+            "captureAgeP95Ms",
+            "packetLossPct",
+            "packetLossP95Pct",
+        ] {
+            assert!(json.get(key).is_some(), "missing {key} in {json}");
+        }
     }
 
     #[test]

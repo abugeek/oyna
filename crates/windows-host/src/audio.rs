@@ -6,7 +6,11 @@
 #![allow(
     unsafe_code,
     clippy::undocumented_unsafe_blocks,
-    clippy::cast_possible_truncation
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::manual_let_else,
+    clippy::needless_pass_by_value,
+    clippy::uninlined_format_args
 )]
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -34,6 +38,38 @@ const OUTPUT_RATE: u32 = 48_000;
 const OUTPUT_CHANNELS: u16 = 2;
 const CHUNK_FRAMES: usize = 960; // 20 ms
 const CHUNK_BYTES: usize = CHUNK_FRAMES * OUTPUT_CHANNELS as usize * 2;
+/// If the capture thread wakes after a long stall, re-anchor instead of
+/// emitting a burst of stale timestamps that the client would drop.
+const MAX_PTS_LEAD_US: u64 = 500_000;
+
+/// Advances audio presentation time by the number of captured frames rather
+/// than by the wall clock at drain time.
+///
+/// WASAPI can deliver several loopback buffers in one wake. Stamping every
+/// 20 ms chunk with "now" collapses their PTS spacing to nearly zero, so the
+/// client sees the following chunks as late and discards them. Sample-count
+/// continuity keeps the client playout queue stable under exactly the load
+/// that causes capture-thread delays.
+#[derive(Debug, Default)]
+struct AudioPtsClock {
+    next_pts_us: Option<u64>,
+}
+
+impl AudioPtsClock {
+    fn reset(&mut self) {
+        self.next_pts_us = None;
+    }
+
+    fn stamp(&mut self, now_us: u64, frames: usize) -> u64 {
+        let pts = match self.next_pts_us {
+            Some(next) if now_us <= next.saturating_add(MAX_PTS_LEAD_US) => next,
+            _ => now_us,
+        };
+        let advance_us = (frames as u64 * 1_000_000) / u64::from(OUTPUT_RATE);
+        self.next_pts_us = Some(pts.saturating_add(advance_us));
+        pts
+    }
+}
 
 pub struct AudioCapture {
     stop: Arc<AtomicBool>,
@@ -53,7 +89,7 @@ impl AudioCapture {
         let join = thread::Builder::new()
             .name("orchardpane-audio".to_string())
             .spawn(move || {
-                capture_thread(packet_tx, thread_enabled, thread_stop, epoch_us, ready_tx)
+                capture_thread(packet_tx, thread_enabled, thread_stop, epoch_us, ready_tx);
             })
             .map_err(|error| format!("start audio thread: {error}"))?;
         match ready_rx.recv_timeout(Duration::from_secs(3)) {
@@ -191,6 +227,8 @@ fn run_capture(
     epoch_us: Arc<AtomicU64>,
 ) {
     let mut pending: Vec<u8> = Vec::with_capacity(CHUNK_BYTES * 2);
+    let mut clock = AudioPtsClock::default();
+    let mut dropped = 0u64;
     while !stop.load(Ordering::Relaxed) {
         let mut packet_frames = match unsafe { capture.GetNextPacketSize() } {
             Ok(frames) => frames,
@@ -211,7 +249,14 @@ fn run_capture(
             {
                 break;
             }
-            if frames > 0 && enabled.load(Ordering::Relaxed) {
+            let active = enabled.load(Ordering::Relaxed);
+            if !active {
+                // Muting discards audio; re-anchor so the first chunk after
+                // unmuting is scheduled at the live edge instead of replaying
+                // timestamps from the muted interval.
+                clock.reset();
+                pending.clear();
+            } else if frames > 0 {
                 // SAFETY: GetBuffer returns `frames * block_align` readable
                 // bytes valid until ReleaseBuffer.
                 let bytes = if data.is_null() {
@@ -223,13 +268,22 @@ fn run_capture(
                 while pending.len() >= CHUNK_BYTES {
                     let pcm: Vec<u8> = pending.drain(..CHUNK_BYTES).collect();
                     let epoch = epoch_us.load(Ordering::Relaxed);
-                    let pts = host_monotonic_us().saturating_sub(epoch);
-                    let _ = packet_tx.try_send(protocol::audio_packet(
-                        pts,
-                        OUTPUT_RATE,
-                        u8::try_from(OUTPUT_CHANNELS).unwrap_or(2),
-                        &pcm,
-                    ));
+                    let now = host_monotonic_us().saturating_sub(epoch);
+                    let pts = clock.stamp(now, CHUNK_FRAMES);
+                    if packet_tx
+                        .try_send(protocol::audio_packet(
+                            pts,
+                            OUTPUT_RATE,
+                            u8::try_from(OUTPUT_CHANNELS).unwrap_or(2),
+                            &pcm,
+                        ))
+                        .is_err()
+                    {
+                        dropped = dropped.saturating_add(1);
+                        if dropped == 1 || dropped.is_multiple_of(100) {
+                            tracing::warn!(dropped, "audio packets dropped by writer queue");
+                        }
+                    }
                 }
             }
             let _ = unsafe { capture.ReleaseBuffer(frames) };
@@ -313,4 +367,35 @@ fn read_sample(data: &[u8], frame: usize, channel: usize, mix: MixFormat) -> f32
 
 fn to_i16(value: f32) -> i16 {
     (value.clamp(-1.0, 1.0) * 32_767.0) as i16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AudioPtsClock, CHUNK_FRAMES};
+
+    #[test]
+    fn drain_burst_keeps_20ms_spacing() {
+        let mut clock = AudioPtsClock::default();
+        let first = clock.stamp(1_000_000, CHUNK_FRAMES);
+        let second = clock.stamp(1_000_000, CHUNK_FRAMES);
+        let third = clock.stamp(1_000_000, CHUNK_FRAMES);
+        assert_eq!(first, 1_000_000);
+        assert_eq!(second, 1_020_000);
+        assert_eq!(third, 1_040_000);
+    }
+
+    #[test]
+    fn mute_resets_to_the_live_edge() {
+        let mut clock = AudioPtsClock::default();
+        assert_eq!(clock.stamp(5_000_000, CHUNK_FRAMES), 5_000_000);
+        clock.reset();
+        assert_eq!(clock.stamp(9_000_000, CHUNK_FRAMES), 9_000_000);
+    }
+
+    #[test]
+    fn long_capture_stall_reanchors_instead_of_replaying_stale_audio() {
+        let mut clock = AudioPtsClock::default();
+        assert_eq!(clock.stamp(1_000_000, CHUNK_FRAMES), 1_000_000);
+        assert_eq!(clock.stamp(2_000_000, CHUNK_FRAMES), 2_000_000);
+    }
 }

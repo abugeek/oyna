@@ -6,6 +6,9 @@ import android.content.Context
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.SurfaceTexture
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
@@ -112,6 +115,38 @@ class MainActivity : ComponentActivity() {
     private var gamepadButtons = 0
     private var mouseLastX = 0f
     private var mouseLastY = 0f
+
+    @Volatile
+    private var networkKey: String? = null
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            val transports = buildString {
+                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) append('w')
+                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) append('c')
+                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) append('e')
+                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) append('v')
+            }
+            noteNetwork("${network.networkHandle}:$transports")
+        }
+
+        override fun onLost(network: Network) {
+            noteNetwork(null)
+        }
+    }
+
+    /**
+     * Android may move the default route between Wi-Fi, cellular, and VPN
+     * without closing the existing TCP socket. Force a fresh handshake so the
+     * host learns the new source address for its connected UDP socket.
+     */
+    private fun noteNetwork(key: String?) {
+        val previous = networkKey
+        networkKey = key
+        if (previous != null && previous != key) {
+            client?.onNetworkChanged()
+        }
+    }
 
     private val Int.dp: Int
         get() = (this * resources.displayMetrics.density).roundToInt()
@@ -291,6 +326,13 @@ class MainActivity : ComponentActivity() {
         }
 
         surfaceView.setOnTouchListener { view, event -> handleTouch(view, event) }
+
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)
+                .registerDefaultNetworkCallback(networkCallback)
+        }.onFailure {
+            Log.w("OrchardMobile", "default network callback unavailable", it)
+        }
     }
 
     private fun actionButton(label: String, description: String, onClick: () -> Unit): Button =
@@ -1105,6 +1147,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        runCatching {
+            getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
+        }
+        networkKey = null
         stopSession()
         super.onDestroy()
     }

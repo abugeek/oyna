@@ -14,6 +14,7 @@ actor StreamEngine {
     private var allowsReconfigure = false
     private var lastPacket = ProcessInfo.processInfo.systemUptime
     private var lastVideo = ProcessInfo.processInfo.systemUptime
+    private var supportsHeartbeat = false
     private var lastKeyframeRequest: Double = 0
     private var lastReport = ProcessInfo.processInfo.systemUptime
     private var lastFrameCount = 0
@@ -110,6 +111,7 @@ actor StreamEngine {
                             for packet in try framer.append(data) { try await handle(packet, callbacks: callbacks) }
                         case .udp(let data):
                             guard streamDescription?.transport == 1 else { continue }
+                            lastPacket = ProcessInfo.processInfo.systemUptime
                             metrics.receivedBytes += UInt64(data.count)
                             receiver?.ingest(data)
                             for frame in receiver?.frames() ?? [] { try await decode(frame, callbacks: callbacks) }
@@ -172,6 +174,7 @@ actor StreamEngine {
             guard features.version == 1, features.displays.count <= 32 else { throw WireError.malformed("capabilities version") }
             await callbacks.onFeatures(features)
             supportsFrameRateControl = features.frameRateControl == true
+            supportsHeartbeat = features.heartbeat == true
             await applyFrameRateConstraint()
             if features.audio { try await transport.send([.control(21, value: audioEnabled ? 1 : 0)]) }
         case 13:
@@ -216,9 +219,17 @@ actor StreamEngine {
 
     private func tick(callbacks: StreamCallbacks) async throws {
         let now = ProcessInfo.processInfo.systemUptime
-        if now - lastPacket > 8 { throw ClientError.timeout }
-        if now - lastVideo > 3 { try await requestKeyframe() }
-        if now - lastVideo > 12 { throw ClientError.timeout }
+        // A 2.4 GHz burst normally clears in well under a second. Ask for an
+        // IDR quickly instead of letting a single lost reference freeze the
+        // view for several seconds; only escalate to a reconnect if the path
+        // stays dead through several keyframe attempts. Hosts that send idle
+        // heartbeats can legitimately have no video for a static screen, so use
+        // datagram liveness for those sessions instead of the video watchdog.
+        if now - lastPacket > 5 { throw ClientError.timeout }
+        if !supportsHeartbeat {
+            if now - lastVideo > 1 { try await requestKeyframe() }
+            if now - lastVideo > 6 { throw ClientError.timeout }
+        }
         if let receiver, streamDescription?.transport == 1 {
             let (keyframe, controls) = receiver.poll()
             if !controls.isEmpty { try await transport.send(controls) }

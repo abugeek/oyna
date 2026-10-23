@@ -16,11 +16,22 @@ public enum VideoGeometry {
 
     public static func remotePoint(_ point: CGPoint, in bounds: CGSize, width: UInt16,
                                    height: UInt16, clamp: Bool = false) -> (UInt16, UInt16)? {
+        remotePoint(point, in: bounds, width: width, height: height,
+                    inputWidth: width, inputHeight: height, clamp: clamp)
+    }
+
+    /// Maps a view point into the host's input space. The visible content rect
+    /// follows the encoded video aspect; the resulting coordinates use the
+    /// separate input dimensions because a 720p stream of a 4K desktop still
+    /// expects desktop-point (or full-video-pixel) pointer coordinates.
+    public static func remotePoint(_ point: CGPoint, in bounds: CGSize, width: UInt16,
+                                   height: UInt16, inputWidth: UInt16, inputHeight: UInt16,
+                                   clamp: Bool = false) -> (UInt16, UInt16)? {
         let rect = contentRect(in: bounds, width: width, height: height)
-        guard rect.width > 0, rect.height > 0,
+        guard rect.width > 0, rect.height > 0, inputWidth > 0, inputHeight > 0,
               clamp || (point.x >= rect.minX && point.x <= rect.maxX && point.y >= rect.minY && point.y <= rect.maxY)
         else { return nil }
-        return (UInt16(min(Double(width - 1), max(0, (point.x - rect.minX) / rect.width * Double(width)))),
-                UInt16(min(Double(height - 1), max(0, (point.y - rect.minY) / rect.height * Double(height)))))
+        return (UInt16(min(Double(inputWidth - 1), max(0, (point.x - rect.minX) / rect.width * Double(inputWidth)))),
+                UInt16(min(Double(inputHeight - 1), max(0, (point.y - rect.minY) / rect.height * Double(inputHeight)))))
     }
 }

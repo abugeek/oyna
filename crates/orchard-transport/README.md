@@ -81,7 +81,7 @@ plaintext format.
 | `nack` | Reorder/tail grace, deficit-only NACK requests, retry bounds |
 | `retransmit` | Bounded cache and retransmit-flagged NACK responses |
 | `pacer` | 2.5x-3x microburst token bucket with burst cap |
-| `abr` | Receiver-report bitrate and parity controller |
+| `abr` | Receiver-report bitrate, parity, and resolution-rung controller |
 | `sender` | Bounded queue and background UDP sender, cache, pacer, and ABR |
 | `receiver` | Datagram receive state, NACK cadence, and frame-id reorderer |
 | `crypto` | HKDF-SHA256 media key, AES-256-GCM datagram seal/open, replay window |
@@ -109,6 +109,26 @@ frame-id order for WebCodecs. If a gap outlives its 12 ms grace, it jumps to the
 next complete keyframe, or waits for one and asks the client to request a fresh
 keyframe.
 
+### Idle liveness heartbeat
+
+`ThreadedSender` wakes on a timer as well as on queued frames and emits a small
+OPV2 `ping` every second (configurable through
+`SenderConfig::heartbeat_interval`). The heartbeat is sealed with the same
+AES-GCM key as media when pairing is enabled. It means "the UDP path is alive",
+not "a frame was produced": a static desktop, a minimized window, or a paused
+encoder still produces traffic. Clients should treat any authenticated datagram
+as activity and renegotiate after roughly three seconds of silence. Without this,
+a client that once received a datagram could remain on a dead UDP socket
+forever while its TCP control connection stayed healthy.
+
+The client-side policy is deliberately separate from frame arrival. A missing
+video frame may be a keyframe request or an encoder pause; three seconds without
+**any** datagram, including a ping, means the socket path itself is stale.
+
+ABR has a 100/75/50% resolution ladder in addition to bitrate and parity. Two
+sustained-stress reports drop one rung; ten clean reports and ten seconds climb
+one rung. Bitrate recovers 5% per 250 ms once the path is clean again.
+
 ## C ABI
 
 `include/opv2.h` is the source of truth for the Swift host. The handle-based ABI
@@ -132,9 +152,11 @@ Both are carried inside the existing OPV1 TCP packet framing with types `9` and
 The viewer polls `get_orchard_stream_metrics` once per second. The host sends a
 `timing` control packet roughly every 500 ms with the frame PTS, host monotonic
 capture/send times, and the encode estimate. The client correlates that sample
-with its native frame receipt and displays `enc`, `xfer`, `capture_age`, and
-`pipe`; `pipe` adds the client receipt-to-draw lag and is capture-to-canvas, not
-glass-to-glass.
+with its native frame receipt and reports last and p95 values for RTT, encode,
+transit, and capture age. The on-video P95 HUD adds the client
+receipt-to-draw p95 to capture age for `pipe`; this is capture-to-canvas, not
+glass-to-glass. External-camera measurement is in
+`docs/verification/latency-and-fuzz.md`.
 
 For development only, setting `ORCHARDSTREAM_UDP_LOSS_PERCENT` to `1`-`100`
 drops that percentage of incoming video datagrams in the client before
@@ -150,8 +172,13 @@ cargo test -p orchardpane-transport
 cargo clippy -p orchardpane-transport --all-targets -- -D warnings
 ```
 
-The 40-test suite covers intact and lossy frames, FEC-recovered tail loss,
+The 52-test suite covers intact and lossy frames, FEC-recovered tail loss,
 insufficient parity with a late retransmission, duplicate/foreign packets,
 NACK grace and deficit selection, retransmit cache eviction, ABR thresholds,
-control-message round trips, out-of-order frame completion, and the threaded
-sender's actual UDP datagram output.
+control-message round trips, out-of-order frame completion, the threaded
+sender's actual UDP datagram output, and the stable source port used for UDP
+punch.
+
+`fuzz/` contains cargo-fuzz targets for `PacketHeader::parse`, AES-256-GCM
+`MediaCipher::open`, and `Receiver::ingest_datagram` plus the FEC/NACK report
+path. See `fuzz/README.md`.
