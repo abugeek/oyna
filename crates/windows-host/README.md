@@ -1,7 +1,9 @@
 # orchardpane-windows-host
 
 Windows OrchardStream game host: DXGI Desktop Duplication → NVENC H.264/HEVC
-→ OPV2 UDP, with OPV1 TCP fallback and TCP input/control.
+→ OPV2 UDP, with OPV1 TCP fallback and TCP input/control. Pairing is opt-in
+pinned TLS 1.3 + `OPA1` over TCP; the default remains trusted-LAN
+Compatibility mode.
 
 ## Build
 
@@ -28,10 +30,42 @@ Arguments:
 | `--bitrate` | `80000` | NVENC ceiling in kbps |
 | `--monitor` | `1` | one-based DXGI monitor index |
 | `--bind` | `0.0.0.0` | listener address |
+| `--pairing-key-file` | unset | enable pinned TLS 1.3 + `OPA1`; create the identity beside this file if absent |
+| `--log-input` | off | log injected input for diagnostics |
 
 In the OrchardPane viewer, set the host to the Windows machine's IP (or
-`127.0.0.1` for a local loopback test), port 5901, **Transport: UDP OPV2**, and
-**Latency: Low**.
+`127.0.0.1` for a local loopback test), port 5901, and choose a transport:
+**UDP OPV2** for an unpaired legacy session, or paste the host's pairing code
+and use the automatic **TCP** transport for pinned TLS.
+
+## Pairing (opt-in)
+
+```powershell
+$key = "$env:TEMP\orchard-pairing.key"
+.\target\release\orchardpane-win-host.exe --port 5901 --pairing-key-file $key
+Get-Content $key
+```
+
+On first run the host creates `$key.identity\host.cert.der` and
+`private-key.der`, writes the Base64 pairing code to `$key`, and logs the code
+and certificate fingerprint. Transfer the code through a trusted channel and
+paste it into the viewer's **Pairing** field, or pass it to Android as the
+`pairing` / `pairingCode` intent extra.
+
+The code decodes to 64 bytes: a SHA-256 fingerprint of the host certificate
+followed by a 256-bit client token. Clients pin the certificate and send
+`OPA1` plus the token before any OPV1 bytes. TLS 1.3 is the only accepted
+protocol, and authentication must finish within 10 seconds.
+
+Paired sessions carry media, input, audio, and clipboard inside TLS/TCP. OPV2
+UDP is rejected because its datagrams are not authenticated or encrypted. The
+Windows viewer and Android client keep the pairing code in memory only; the
+identity files are private to the host and should stay out of source control.
+
+Removing the key file while keeping `.identity` rotates the token for the same
+certificate and requires re-pairing. Replacing `.identity` changes the
+certificate pin and also requires re-pairing. Without `--pairing-key-file` the
+host stays in legacy Compatibility mode with no authentication.
 
 ## What it does
 
@@ -46,8 +80,14 @@ In the OrchardPane viewer, set the host to the Windows machine's IP (or
   timing samples. Pointer-locked game input uses mouse action 4: signed pixel
   deltas with the full button state and wheel data; the viewer enables it with
   **Relative mouse (games)**.
-- The host advertises `_orchardpane._tcp` with its name, codecs, and fps. If the
-  AP filters multicast, the viewer's scan also probes TCP port 5901 across the
+- WASAPI loopback system audio: default render endpoint, 48 kHz stereo signed
+  16-bit PCM in 20 ms OPV1 type-13 packets with host PTS. Clients opt in with
+  control 21.
+- UTF-8 clipboard: client→host type 14 and host→client on control 23, with a
+  65,536-byte limit and validation.
+- The host advertises `_orchardpane._tcp` with its name, codecs, fps, and
+  `security` / `paired` / `features` / `transport` TXT records. If the AP
+  filters multicast, the viewer's scan also probes TCP port 5901 across the
   local /24, so a Windows host can still be found without typing an IP.
 - The viewer requests a keyframe after decoder configuration; the host supports
   forced IDR through control command 1.
@@ -60,9 +100,14 @@ In the OrchardPane viewer, set the host to the Windows machine's IP (or
   requested size or switch the Windows display mode yet.
 - NVENC rate-control reconfiguration is not wired into receiver-report ABR; the
   encoder bitrate is fixed for the session. OPV2 pacing and FEC remain live.
-- The host is trusted-LAN only and has no authentication.
+- Pairing is opt-in. Without `--pairing-key-file` the host is trusted-LAN only
+  and has no authentication.
+- Paired sessions use TLS/TCP. OPV2 UDP remains unavailable until datagrams are
+  authenticated and encrypted.
+- Audio is 48 kHz stereo signed 16-bit PCM from the default render endpoint.
+  The Windows viewer schedules it on the video PTS clock; other clients still
+  use simpler queues. Clipboard support is text-only.
 - Relative mouse is intentionally disabled for loopback clients; injected
   movement would be read back by a local viewer as new input. Use a second
   device to test game input.
 - HDR capture is not implemented; DXGI is asked for BGRA8 (SDR).
-- No audio.

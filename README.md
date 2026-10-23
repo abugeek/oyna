@@ -32,9 +32,9 @@ npm run tauri:build
 A native Android client for the OrchardStream host. It negotiates HEVC (with
 H.264 fallback), decodes with `MediaCodec` into a `TextureView`, and supports
 OPV1/TCP plus OPV2/UDP media through the shared Rust FEC/reorder receiver. It
-also supports host capabilities, 48 kHz PCM audio, bidirectional text
-clipboard, display switching, physical mouse/wheel, gamepad sticks/buttons,
-IME/hardware keyboard, and relative game mode.
+also supports optional pinned TLS 1.3 pairing, host capabilities, 48 kHz PCM
+audio, bidirectional text clipboard, display switching, physical mouse/wheel,
+gamepad sticks/buttons, IME/hardware keyboard, and relative game mode.
 
 ```bash
 # Build the optional OPV2 native library first (Rust + NDK + cargo-ndk):
@@ -71,10 +71,13 @@ supports:
 - WASAPI loopback system audio converted to 48 kHz stereo PCM (type 13);
 - HEVC parameter-set caching across reconnects, so a second session gets
   VPS/SPS/PPS even when NVENC omits them from a new IDR;
-- OPV2/UDP media and the existing Windows absolute/relative input.
+- OPV2/UDP media and the existing Windows absolute/relative input;
+- opt-in pinned TLS 1.3 + `OPA1` pairing via `--pairing-key-file`.
 
-The Windows host still uses trusted-LAN Compatibility mode (no TLS pairing);
-the macOS host supplies the paired TLS 1.3 path.
+The Windows viewer consumes that audio with Web Audio scheduled on the video
+PTS clock, and offers explicit host-clipboard fetch/copy/send controls. The
+default remains trusted-LAN Compatibility mode; pairing is opt-in, and paired
+sessions use TLS/TCP because OPV2 datagrams are not yet authenticated.
 
 ## Low-latency video: OrchardStream (macOS host)
 
@@ -136,16 +139,16 @@ The current TCP transport is the reliable baseline for a trusted LAN.
   and HDR/10-bit. OrchardPane's next milestone is the same UDP + FEC/NACK +
   pacing path; the detailed plan is in
   [`macos-host/STREAMING-ROADMAP.md`](macos-host/STREAMING-ROADMAP.md).
-- **Versus RustDesk:** RustDesk is stronger on reach and trust: pairing,
-  encryption, NAT traversal/relay, file transfer, clipboard and cross-platform
-  installers. OrchardPane currently targets a trusted LAN and has no
-  authentication on the beta stream; pairing/TLS and relay are on the roadmap.
+- **Versus RustDesk:** RustDesk is stronger on reach and trust: NAT traversal,
+  relay, file transfer, and cross-platform installers. OrchardPane now supports
+  opt-in pinned TLS 1.3 pairing on macOS and Windows hosts, plus text clipboard
+  and system audio, but it still targets a trusted LAN and has no relay.
 - **Where OrchardPane wins:** it is a native macOS host with no GPU-vendor
   lock-in, an efficient constant-quality HEVC desktop mode, selectable
   90/120/144 fps with automatic panel-refresh matching, local-cursor input
   latency, and a simple Bonjour + auto-connect setup.
 
-The roadmap is explicit about the remaining gaps: UDP/FEC/NACK/pacing,
-bounded sender queue and adaptive bitrate, loss resilience without RFI,
-audio, HDR/10-bit/4:4:4, pairing/TLS, NAT traversal, and a signed Mac `.app`.
-None of those are claimed as finished today.
+The roadmap is explicit about the remaining gaps: UDP/FEC/NACK/pacing on the
+mobile and legacy paths, bounded sender queue and adaptive bitrate, HDR/10-bit/
+4:4:4, authenticated OPV2 datagrams, NAT traversal/relay, and a signed Mac
+`.app`. None of those are claimed as finished today.

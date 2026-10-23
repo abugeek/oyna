@@ -30,6 +30,7 @@ impl HostAdvertiser {
         os_kind: &str,
         codecs: &str,
         fps: u32,
+        paired: bool,
     ) -> Result<Self, String> {
         let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
         let host_name = format!("{}.local.", sanitize_host_label(instance_name));
@@ -41,7 +42,20 @@ impl HostAdvertiser {
         props.insert("ver".to_string(), "1.0".to_string());
         props.insert("codec".to_string(), codecs.to_string());
         props.insert("fps".to_string(), fps.to_string());
-        props.insert("transport".to_string(), "udp".to_string());
+        props.insert("path".to_string(), "orchardstream".to_string());
+        props.insert(
+            "security".to_string(),
+            if paired { "pinned-tls13" } else { "legacy" }.to_string(),
+        );
+        props.insert(
+            "features".to_string(),
+            "audio,clipboard,displays".to_string(),
+        );
+        // Paired sessions keep media on TLS/TCP; legacy sessions may use OPV2.
+        props.insert(
+            "transport".to_string(),
+            if paired { "tcp" } else { "udp" }.to_string(),
+        );
 
         let service = ServiceInfo::new(
             "_orchardpane._tcp.local.",

@@ -7,14 +7,16 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_input_injector::{GuestPermission, InputInjector};
+use orchardpane_pairing::{accept_paired, HostIdentity, AUTH_TIMEOUT};
 use orchardpane_transport::{NackRequest, SenderConfig, ThreadedSender, MAX_DATAGRAM_SIZE};
-use tokio::io::AsyncWriteExt;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use crate::audio::AudioCapture;
@@ -36,6 +38,7 @@ pub struct HostArgs {
     pub bitrate_kbps: u32,
     pub monitor: usize,
     pub log_input: bool,
+    pub pairing_key_file: Option<String>,
 }
 
 impl Default for HostArgs {
@@ -47,6 +50,7 @@ impl Default for HostArgs {
             bitrate_kbps: 80_000,
             monitor: 1,
             log_input: false,
+            pairing_key_file: None,
         }
     }
 }
@@ -57,13 +61,45 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
         bitrate_kbps = args.bitrate_kbps,
         monitor = args.monitor,
         log_input = args.log_input,
+        pairing = args.pairing_key_file.is_some(),
         "host arguments"
     );
     let listener = TcpListener::bind((args.bind.as_str(), args.port))
         .await
         .map_err(|error| format!("bind {}:{}: {error}", args.bind, args.port))?;
+
+    let pairing = match args.pairing_key_file.as_deref() {
+        Some(path) => {
+            let identity = HostIdentity::load_or_create(Path::new(path))
+                .map_err(|error| format!("pairing identity {path}: {error}"))?;
+            tracing::info!(
+                key_file = path,
+                fingerprint = %hex_fingerprint(identity.fingerprint()),
+                "pinned TLS 1.3 pairing enabled"
+            );
+            if let Ok(code) = std::fs::read_to_string(path) {
+                tracing::info!(pairing_code = %code.trim(), "pairing code for clients");
+            }
+            Some(identity)
+        }
+        None => None,
+    };
+    let acceptor = pairing
+        .as_ref()
+        .map(HostIdentity::acceptor)
+        .transpose()
+        .map_err(|error| format!("TLS acceptor: {error}"))?;
+
     tracing::info!(addr = %listener.local_addr().map(|addr| addr.to_string()).unwrap_or_default(), "OrchardStream Windows NVENC host listening");
-    tracing::info!("select OPV2 UDP in the viewer for the lowest latency path");
+    if acceptor.is_some() {
+        tracing::info!(
+            "pinned TLS mode: clients must paste the pairing code; OPV2 UDP stays disabled"
+        );
+    } else {
+        tracing::info!(
+            "legacy compatibility mode: select OPV2 UDP in the viewer for the lowest latency path"
+        );
+    }
 
     let instance_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_string());
     let host_uuid = format!("windows-{}", instance_name.to_ascii_lowercase());
@@ -74,6 +110,7 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
         "windows",
         "hevc,h264",
         args.fps,
+        acceptor.is_some(),
     ) {
         Ok(advertiser) => {
             tracing::info!(%instance_name, port = args.port, "advertising _orchardpane._tcp over mDNS");
@@ -90,12 +127,40 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
             .accept()
             .await
             .map_err(|error| format!("accept: {error}"))?;
+        let _ = stream.set_nodelay(true);
         tracing::info!(%peer, "client connected");
-        if let Err(error) = serve_client(stream, &args).await {
+        let result = if let (Some(identity), Some(acceptor)) = (pairing.as_ref(), acceptor.as_ref())
+        {
+            match tokio::time::timeout(
+                AUTH_TIMEOUT,
+                accept_paired(acceptor, stream, identity.pairing_key()),
+            )
+            .await
+            {
+                Ok(Ok(stream)) => {
+                    tracing::info!(%peer, "paired client authenticated");
+                    serve_client(stream, peer, &args, true).await
+                }
+                Ok(Err(error)) => Err(format!("paired handshake: {error}")),
+                Err(_) => Err("paired handshake timed out".to_string()),
+            }
+        } else {
+            serve_client(stream, peer, &args, false).await
+        };
+        if let Err(error) = result {
             tracing::warn!(%peer, %error, "client session ended with error");
         }
         tracing::info!(%peer, "client disconnected");
     }
+}
+
+fn hex_fingerprint(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(output, "{byte:02x}");
+    }
+    output
 }
 
 static PARAMETER_SETS: OnceLock<Mutex<HashMap<u8, Vec<u8>>>> = OnceLock::new();
@@ -148,13 +213,15 @@ impl FrameSink for MediaSink {
     }
 }
 
-async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> {
-    stream
-        .set_nodelay(true)
-        .map_err(|error| format!("set TCP_NODELAY: {error}"))?;
-    let peer = stream
-        .peer_addr()
-        .map_err(|error| format!("peer address: {error}"))?;
+async fn serve_client<S>(
+    stream: S,
+    peer: SocketAddr,
+    args: &HostArgs,
+    paired: bool,
+) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let local_client = peer.ip().is_loopback()
         || orchardpane_bonjour_discovery::get_local_ip_set().contains(&peer.ip());
     if local_client {
@@ -163,7 +230,7 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
             "local loopback client: relative mouse injection is disabled to prevent cursor feedback"
         );
     }
-    let (mut read_half, mut write_half) = stream.into_split();
+    let (mut read_half, mut write_half) = tokio::io::split(stream);
     let (packet_tx, mut packet_rx) = mpsc::channel::<Vec<u8>>(64);
     let writer = tokio::spawn(async move {
         while let Some(packet) = packet_rx.recv().await {
@@ -227,7 +294,10 @@ async fn serve_client(stream: TcpStream, args: &HostArgs) -> Result<(), String> 
         .min(args.bitrate_kbps.max(1_000));
     let target_bitrate_bps = bitrate_kbps.saturating_mul(1_000);
 
-    let sender = if hello.use_udp() {
+    if paired && hello.use_udp() {
+        tracing::warn!(%peer, "paired session requested OPV2 UDP; keeping media on TLS/TCP");
+    }
+    let sender = if !paired && hello.use_udp() {
         let udp_port = hello.udp_port.unwrap_or(0);
         let session_id = hello.udp_session.unwrap_or(0);
         let peer_addr = SocketAddr::new(peer.ip(), udp_port);

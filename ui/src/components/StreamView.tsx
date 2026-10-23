@@ -51,6 +51,23 @@ type OrchardHost = {
   ip: string;
   port: number;
   codecs?: string[];
+  security?: string;
+  paired?: boolean;
+  features?: string[];
+};
+
+type HostCapabilities = {
+  version?: number;
+  audio?: boolean;
+  clipboard?: boolean;
+  frameRateControl?: boolean;
+  displays?: Array<{ id: number; name: string; width: number; height: number }>;
+};
+
+type PendingAudio = {
+  ptsUs: number;
+  buffer: AudioBuffer;
+  arrivalAt: number;
 };
 
 type SavedSettings = {
@@ -90,6 +107,13 @@ const IS_WINDOWS = /Windows/.test(navigator.userAgent);
 const NATIVE_SUPPORTED = IS_MACOS || IS_WINDOWS;
 
 const VIDEO_MESSAGE_KIND = 1;
+const AUDIO_MESSAGE_KIND = 2;
+const CLIPBOARD_MESSAGE_KIND = 3;
+const NOTICE_MESSAGE_KIND = 4;
+const CAPABILITIES_MESSAGE_KIND = 5;
+const AUDIO_QUEUE_LIMIT = 48;
+const AUDIO_LOOKAHEAD_MS = 120;
+const AUDIO_LATE_MS = 80;
 const SETTINGS_KEY = "orchardstream.settings.v1";
 
 // Decoded frames are held in a short PTS-based jitter buffer instead of being
@@ -309,6 +333,25 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const arrivalIntervalsRef = useRef<number[]>([]);
   const clientLagRef = useRef<number[]>([]);
 
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioGainRef = useRef<GainNode | null>(null);
+  const audioQueueRef = useRef<PendingAudio[]>([]);
+  const audioSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const audioEnabledRef = useRef(true);
+  const audioPlayedRef = useRef(0);
+  const audioDroppedRef = useRef(0);
+  const noticeTimerRef = useRef(0);
+  const [pairingCode, setPairingCode] = useState("");
+  const [audioEnabled, setAudioEnabled] = useState(true);
+  const [audioAvailable, setAudioAvailable] = useState(true);
+  const [audioPlayed, setAudioPlayed] = useState(0);
+  const [audioDropped, setAudioDropped] = useState(0);
+  const [clipboardAvailable, setClipboardAvailable] = useState(true);
+  const [clipboardText, setClipboardText] = useState("");
+  const [clipboardStatus, setClipboardStatus] = useState("");
+  const [hostNotice, setHostNotice] = useState("");
+  const [hostCapabilities, setHostCapabilities] = useState<HostCapabilities | null>(null);
+
   useEffect(() => {
     hostRef.current = host;
   }, [host]);
@@ -327,6 +370,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       fps?: number | null;
       bitrateKbps?: number | null;
       native?: boolean | null;
+      pairingKey?: string | null;
     }>("stream_test_config")
       .then((config) => {
         if (config.host) setHost(config.host);
@@ -341,6 +385,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         }
         if (config.fps) setFps(config.fps);
         if (config.bitrateKbps) setBitrateKbps(config.bitrateKbps);
+        if (config.pairingKey) setPairingCode(config.pairingKey);
       })
       .catch(() => {})
       .finally(() => setTestConfigLoaded(true));
@@ -370,6 +415,244 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     arrivalIntervalsRef.current = [];
     clientLagRef.current = [];
   }, []);
+
+  const ensureAudioContext = useCallback((): AudioContext | null => {
+    if (!audioContextRef.current) {
+      try {
+        const context = new AudioContext({ latencyHint: "interactive" });
+        const gain = context.createGain();
+        gain.gain.value = 1;
+        gain.connect(context.destination);
+        audioContextRef.current = context;
+        audioGainRef.current = gain;
+      } catch {
+        return null;
+      }
+    }
+    const context = audioContextRef.current;
+    if (context.state === "suspended") {
+      void context.resume().catch(() => {});
+    }
+    return context;
+  }, []);
+
+  // Stop queued/scheduled audio without touching React state. Used by both the
+  // explicit disconnect path and component teardown.
+  const stopAudioSources = useCallback(() => {
+    for (const source of audioSourcesRef.current) {
+      try {
+        source.stop();
+      } catch {
+        // Already stopped by the audio clock.
+      }
+      try {
+        source.disconnect();
+      } catch {
+        // The destination may already be gone.
+      }
+    }
+    audioSourcesRef.current = [];
+    audioQueueRef.current = [];
+  }, []);
+
+  const stopAudioPlayback = useCallback(() => {
+    stopAudioSources();
+    audioPlayedRef.current = 0;
+    audioDroppedRef.current = 0;
+    setAudioPlayed(0);
+    setAudioDropped(0);
+  }, [stopAudioSources]);
+
+  const enqueueAudioMessage = useCallback(
+    (bytes: Uint8Array) => {
+      if (!audioEnabledRef.current || bytes.length < 20) {
+        return;
+      }
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const ptsUs = Number(view.getBigUint64(4, false));
+      const sampleRate = view.getUint32(12, false);
+      const channels = bytes[16] ?? 0;
+      const format = bytes[17] ?? 0;
+      if (
+        format !== 1 ||
+        (channels !== 1 && channels !== 2) ||
+        sampleRate < 8_000 ||
+        sampleRate > 192_000
+      ) {
+        return;
+      }
+      const frameBytes = channels * 2;
+      const frames = Math.floor((bytes.length - 20) / frameBytes);
+      if (frames === 0) {
+        return;
+      }
+      const context = ensureAudioContext();
+      if (!context) {
+        return;
+      }
+      let buffer: AudioBuffer;
+      try {
+        buffer = context.createBuffer(channels, frames, sampleRate);
+      } catch {
+        return;
+      }
+      const pcm = new DataView(
+        bytes.buffer,
+        bytes.byteOffset + 20,
+        frames * frameBytes,
+      );
+      for (let channel = 0; channel < channels; channel += 1) {
+        const output = buffer.getChannelData(channel);
+        let source = channel * 2;
+        for (let frame = 0; frame < frames; frame += 1) {
+          output[frame] = pcm.getInt16(source, true) / 32_768;
+          source += frameBytes;
+        }
+      }
+      const queue = audioQueueRef.current;
+      queue.push({ ptsUs, buffer, arrivalAt: performance.now() });
+      while (queue.length > AUDIO_QUEUE_LIMIT) {
+        queue.shift();
+        audioDroppedRef.current += 1;
+      }
+    },
+    [ensureAudioContext],
+  );
+
+  // Audio uses the same host-PTS playout anchor as video. The first packet
+  // waits briefly for the video timeline; if audio starts first, it anchors the
+  // shared clock itself. Scheduling against AudioContext.currentTime (instead
+  // of writing PCM immediately) keeps speech aligned with the presented frame.
+  const scheduleAudio = useCallback(() => {
+    const context = audioContextRef.current;
+    const gain = audioGainRef.current;
+    const queue = audioQueueRef.current;
+    if (!context || !gain || context.state === "closed" || queue.length === 0) {
+      return;
+    }
+    const now = performance.now();
+    let basePts = playoutBasePtsRef.current;
+    let baseAt = playoutBaseAtRef.current;
+    if (baseAt === 0) {
+      const first = queue[0];
+      if (!first) return;
+      // Give the first video frame a chance to anchor the same timeline.
+      if (now - first.arrivalAt < 60) return;
+      basePts = first.ptsUs;
+      baseAt = now + 45;
+      playoutBasePtsRef.current = basePts;
+      playoutBaseAtRef.current = baseAt;
+    }
+    const outputLeadMs = (context.baseLatency + context.outputLatency + 0.004) * 1_000;
+    while (queue.length > 0) {
+      const packet = queue[0];
+      if (!packet) break;
+      const deadline = baseAt + (packet.ptsUs - basePts) / 1_000;
+      if (deadline - now > AUDIO_LOOKAHEAD_MS) {
+        break;
+      }
+      queue.shift();
+      const remaining = deadline - now - outputLeadMs;
+      if (remaining < -AUDIO_LATE_MS) {
+        audioDroppedRef.current += 1;
+        continue;
+      }
+      const source = context.createBufferSource();
+      source.buffer = packet.buffer;
+      source.connect(gain);
+      source.onended = () => {
+        const index = audioSourcesRef.current.indexOf(source);
+        if (index >= 0) {
+          audioSourcesRef.current.splice(index, 1);
+        }
+        try {
+          source.disconnect();
+        } catch {
+          // Already disconnected during teardown.
+        }
+      };
+      try {
+        source.start(context.currentTime + Math.max(0, remaining) / 1_000);
+      } catch {
+        audioDroppedRef.current += 1;
+        continue;
+      }
+      audioSourcesRef.current.push(source);
+      if (audioSourcesRef.current.length > 64) {
+        const oldest = audioSourcesRef.current.shift();
+        try {
+          oldest?.stop();
+        } catch {
+          // The oldest source may have already ended.
+        }
+      }
+      audioPlayedRef.current += 1;
+    }
+  }, []);
+
+  useEffect(() => {
+    audioEnabledRef.current = audioEnabled;
+  }, [audioEnabled]);
+
+  useEffect(() => {
+    const timer = window.setInterval(scheduleAudio, 10);
+    return () => window.clearInterval(timer);
+  }, [scheduleAudio]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setAudioPlayed(audioPlayedRef.current);
+      setAudioDropped(audioDroppedRef.current);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const setAudio = useCallback(
+    async (enabled: boolean) => {
+      setAudioEnabled(enabled);
+      audioEnabledRef.current = enabled;
+      if (!enabled) {
+        stopAudioPlayback();
+      } else {
+        ensureAudioContext();
+      }
+      if (status === "live") {
+        await invoke("set_orchard_audio", { enabled }).catch(() => {});
+      }
+    },
+    [ensureAudioContext, status, stopAudioPlayback],
+  );
+
+  const fetchHostClipboard = useCallback(async () => {
+    if (status !== "live") return;
+    setClipboardStatus("Requesting the host clipboard…");
+    try {
+      await invoke("request_orchard_clipboard");
+    } catch (error) {
+      setClipboardStatus(`Clipboard request failed: ${String(error)}`);
+    }
+  }, [status]);
+
+  const copyHostClipboard = useCallback(async () => {
+    if (!clipboardText) return;
+    try {
+      await invoke("write_local_clipboard", { text: clipboardText });
+      setClipboardStatus("Host clipboard copied to this PC.");
+    } catch (error) {
+      setClipboardStatus(`Could not write the local clipboard: ${String(error)}`);
+    }
+  }, [clipboardText]);
+
+  const sendLocalClipboard = useCallback(async () => {
+    if (status !== "live") return;
+    setClipboardStatus("Sending this PC's clipboard…");
+    try {
+      const bytes = await invoke<number>("send_orchard_clipboard", { text: null });
+      setClipboardStatus(`Sent ${bytes.toLocaleString()} bytes to the host.`);
+    } catch (error) {
+      setClipboardStatus(`Clipboard send failed: ${String(error)}`);
+    }
+  }, [status]);
 
   useEffect(() => {
     playoutProfileRef.current = PLAYOUT_PROFILES[latencyMode];
@@ -653,12 +936,16 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     decoderRef.current?.close();
     decoderRef.current = null;
     clearPendingFrames();
+    stopAudioPlayback();
     buttonsRef.current = 0;
     lastPresentedAtRef.current = 0;
     presentationIntervalsRef.current = [];
+    setHostCapabilities(null);
+    setClipboardStatus("");
+    setHostNotice("");
     setFallbackNotice("");
     setStatus("idle");
-  }, [clearPendingFrames]);
+  }, [clearPendingFrames, stopAudioPlayback]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -670,6 +957,8 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       decoderRef.current?.close();
       decoderRef.current = null;
       clearPendingFrames();
+      stopAudioPlayback();
+      setHostCapabilities(null);
       setStatus("idle");
       setMessage("the host closed the stream");
     })
@@ -680,7 +969,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     return () => {
       unlisten?.();
     };
-  }, [clearPendingFrames]);
+  }, [clearPendingFrames, stopAudioPlayback]);
 
   useEffect(() => {
     if (status !== "live") {
@@ -740,8 +1029,12 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       decoderRef.current?.close();
       decoderRef.current = null;
       clearPendingFrames();
+      stopAudioSources();
+      void audioContextRef.current?.close().catch(() => {});
+      audioContextRef.current = null;
+      audioGainRef.current = null;
     };
-  }, [clearPendingFrames]);
+  }, [clearPendingFrames, stopAudioSources]);
 
   const connect = useCallback(async (transportOverride?: TransportMode) => {
     void invoke("ui_trace", {
@@ -758,12 +1051,16 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     }
     if (!host.trim()) {
       setStatus("error");
-      setMessage("Enter the Mac's address or press Scan.");
+      setMessage("Enter the host address or press Scan.");
       return;
     }
-    const activeTransport = transportOverride ?? transportMode;
+    const paired = pairingCode.trim().length > 0;
+    const activeTransport: TransportMode = paired ? "tcp" : (transportOverride ?? transportMode);
     if (transportOverride === undefined) {
       setFallbackNotice("");
+    }
+    if (paired && transportMode === "udp") {
+      setFallbackNotice("Paired sessions use pinned TLS over TCP; OPV2 UDP is disabled.");
     }
 
     // Clear any stale Rust/TCP session left by a decoder failure before
@@ -977,8 +1274,42 @@ export function StreamView({ onClose }: { onClose: () => void }) {
 
     const channel = new Channel<ArrayBuffer>();
     channel.onmessage = (buffer: ArrayBuffer) => {
+      const bytes = new Uint8Array(buffer);
+      const messageKind = bytes[0];
+      if (messageKind === AUDIO_MESSAGE_KIND) {
+        enqueueAudioMessage(bytes);
+        return;
+      }
+      if (messageKind === CLIPBOARD_MESSAGE_KIND) {
+        const text = new TextDecoder().decode(bytes.subarray(4));
+        setClipboardText(text);
+        setClipboardStatus(
+          `Host clipboard received (${text.length.toLocaleString()} characters).`,
+        );
+        return;
+      }
+      if (messageKind === NOTICE_MESSAGE_KIND) {
+        const text = new TextDecoder().decode(bytes.subarray(4));
+        setHostNotice(text);
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = window.setTimeout(() => setHostNotice(""), 12_000);
+        return;
+      }
+      if (messageKind === CAPABILITIES_MESSAGE_KIND) {
+        try {
+          const capabilities = JSON.parse(
+            new TextDecoder().decode(bytes.subarray(4)),
+          ) as HostCapabilities;
+          setHostCapabilities(capabilities);
+          setAudioAvailable(capabilities.audio !== false);
+          setClipboardAvailable(capabilities.clipboard !== false);
+        } catch {
+          // Older hosts may send a capability shape this client does not know.
+        }
+        return;
+      }
       if (nativeActiveRef.current) {
-        // Rust routes frames directly to the AppKit layer while native video is
+        // Rust routes frames directly to the native layer while native video is
         // active; anything still arriving here is a stale in-flight frame.
         return;
       }
@@ -986,8 +1317,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       if (!current) {
         return;
       }
-      const bytes = new Uint8Array(buffer);
-      if (bytes.length < 13 || bytes[0] !== VIDEO_MESSAGE_KIND) {
+      if (bytes.length < 13 || messageKind !== VIDEO_MESSAGE_KIND) {
         return;
       }
       const view = new DataView(buffer);
@@ -1041,6 +1371,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         quality,
         matchRefresh,
         transport: activeTransport,
+        pairingKey: paired ? pairingCode.trim() : null,
         onFrame: channel,
       });
       // Configure after the handshake so the level matches the real frame size
@@ -1090,6 +1421,10 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       setInfo(result);
       setStatus("live");
       setMessage(configured ? "" : "Waiting for an HEVC keyframe…");
+      if (audioEnabledRef.current) {
+        ensureAudioContext();
+      }
+      void invoke("set_orchard_audio", { enabled: audioEnabledRef.current }).catch(() => {});
       window.setTimeout(() => canvasRef.current?.focus(), 0);
     } catch (error) {
       decoder?.close();
@@ -1112,6 +1447,9 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     supported,
     nativeWanted,
     clearPendingFrames,
+    pairingCode,
+    ensureAudioContext,
+    enqueueAudioMessage,
   ]);
 
   // Keep a reference to the newest connect callback. The fallback effect is
@@ -1664,8 +2002,8 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     : "";
 
   const pipelineStatus = nativeActive
-    ? `native ${nativeStats?.frames ?? 0} frames · ${nativeStats?.failures ?? 0} err · layer ${nativeStats?.layerStatus ?? 0}${nativeStats?.ready ? "" : " · waiting"}`
-    : `${frameRate} dec · ${presentRate} shown · ${displayRate} rAF · ±${frameJitter.toFixed(1)} ms · lag ${clientLag50.toFixed(0)}/${clientLag.toFixed(0)} ms · net ±${arrivalJitter.toFixed(1)} ms · q${queueDepth} · drop ${outputDrops}/${drawDrops}`;
+    ? `native ${nativeStats?.frames ?? 0} frames · ${nativeStats?.failures ?? 0} err · layer ${nativeStats?.layerStatus ?? 0}${nativeStats?.ready ? "" : " · waiting"} · audio ${audioPlayed}/${audioDropped}`
+    : `${frameRate} dec · ${presentRate} shown · ${displayRate} rAF · ±${frameJitter.toFixed(1)} ms · lag ${clientLag50.toFixed(0)}/${clientLag.toFixed(0)} ms · net ±${arrivalJitter.toFixed(1)} ms · q${queueDepth} · drop ${outputDrops}/${drawDrops} · audio ${audioPlayed}/${audioDropped}`;
 
   return (
     <div style={overlayStyle}>
@@ -1841,6 +2179,73 @@ export function StreamView({ onClose }: { onClose: () => void }) {
           </div>
 
           <div style={toolbarRowStyle}>
+            <span style={labelStyle}>Pairing</span>
+            <input
+              style={{ ...inputStyle, width: 330 }}
+              type="password"
+              value={pairingCode}
+              onChange={(event) => setPairingCode(event.target.value)}
+              placeholder="pairing code (optional, pinned TLS 1.3)"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={live || status === "connecting"}
+              title="Paste the Base64 pairing code printed by the host. It is held in memory only and never saved. Leave empty for legacy TCP/UDP."
+            />
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                color: "#8b93a7",
+                fontSize: 12,
+                whiteSpace: "nowrap",
+              }}
+              title={audioAvailable ? "Play host audio with the video PTS playout clock" : "The host reported that audio capture is unavailable"}
+            >
+              <input
+                type="checkbox"
+                checked={audioEnabled && audioAvailable}
+                onChange={(event) => void setAudio(event.target.checked)}
+                disabled={!audioAvailable}
+              />
+              Audio
+            </label>
+            <button
+              style={buttonStyle}
+              onClick={() => void fetchHostClipboard()}
+              disabled={!live || !clipboardAvailable}
+              title="Ask the host for its current text clipboard. Nothing is overwritten locally until you click Copy."
+            >
+              Fetch clipboard
+            </button>
+            <button
+              style={buttonStyle}
+              onClick={() => void copyHostClipboard()}
+              disabled={!clipboardText}
+              title="Copy the last host clipboard text to this PC"
+            >
+              Copy to PC
+            </button>
+            <button
+              style={buttonStyle}
+              onClick={() => void sendLocalClipboard()}
+              disabled={!live || !clipboardAvailable}
+              title="Send this PC's text clipboard to the host"
+            >
+              Send clipboard
+            </button>
+            <span
+              style={{ ...labelStyle, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              title={clipboardText ? clipboardText.slice(0, 2_000) : undefined}
+            >
+              {clipboardStatus ||
+                (hostCapabilities
+                  ? `host: ${hostCapabilities.audio === false ? "no audio" : "audio"}${hostCapabilities.clipboard === false ? "" : ", clipboard"}`
+                  : "")}
+            </span>
+          </div>
+
+          <div style={toolbarRowStyle}>
             <span style={labelStyle}>Size</span>
             <select
               style={{ ...inputStyle, width: 148 }}
@@ -1959,6 +2364,13 @@ export function StreamView({ onClose }: { onClose: () => void }) {
             </span>
           </div>
 
+          {hostNotice && (
+            <div style={{ ...toolbarRowStyle, color: "#e8c98b", fontSize: 12 }}>
+              <span style={labelStyle}>Host notice</span>
+              <span>{hostNotice}</span>
+            </div>
+          )}
+
           {nativeActive && nativeStats && (
             <div style={toolbarRowStyle}>
               <span style={labelStyle}>Native video</span>
@@ -2060,7 +2472,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               }}
             >
               <div style={{ color: "#93a0ba", marginBottom: 3 }}>
-                {info.width}?{info.height} @ {info.fps} ? {info.codec === "hevc" ? "HEVC" : "H.264"} ? {transportMode.toUpperCase()}
+                {info.width}?{info.height} @ {info.fps} ? {info.codec === "hevc" ? "HEVC" : "H.264"} ? {(info.transport ?? transportMode).toUpperCase()}
               </div>
               <div>
                 dec {frameRate} ? shown {presentRate} ? rAF {displayRate} Hz
@@ -2081,6 +2493,10 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               <div style={{ color: "#8b93a7", marginTop: 3 }}>
                 {latencyMode} ? {relativeLocked ? "pointer locked" : "pointer free"} ? skip {skippedFrames}
                 {drawError ? ` ? ${drawError}` : ""}
+              </div>
+              <div style={{ color: "#8b93a7" }}>
+                audio {audioEnabled ? "on" : "off"} · played {audioPlayed} · dropped {audioDropped}
+                {clipboardText ? ` · clipboard ${clipboardText.length} chars` : ""}
               </div>
               {fallbackNotice ? (
                 <div style={{ color: "#e8c98b", marginTop: 3 }}>{fallbackNotice}</div>

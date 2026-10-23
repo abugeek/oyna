@@ -261,6 +261,15 @@ pub struct OrchardHost {
     pub port: u16,
     #[serde(default)]
     pub codecs: Vec<String>,
+    /// `pinned-tls13` for a paired host, `legacy` for a plaintext host.
+    #[serde(default)]
+    pub security: String,
+    /// Convenience flag derived from `security`.
+    #[serde(default)]
+    pub paired: bool,
+    /// Advertised feature names such as `audio`, `clipboard`, and `displays`.
+    #[serde(default)]
+    pub features: Vec<String>,
 }
 
 /// Browses `_orchardpane._tcp`, the service the Swift host advertises.
@@ -318,12 +327,30 @@ pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
                         .collect()
                 })
                 .unwrap_or_default();
+            let security = info
+                .get_property_val_str("security")
+                .unwrap_or("legacy")
+                .to_string();
+            let features = info
+                .get_property_val_str("features")
+                .map(|value| {
+                    value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|feature| !feature.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
 
             hosts.push(OrchardHost {
                 name,
                 ip,
                 port,
                 codecs,
+                paired: security == "pinned-tls13",
+                security,
+                features,
             });
         }
     }
@@ -386,6 +413,9 @@ fn probe_orchard_ports(local_ips: &HashSet<IpAddr>, existing: &[OrchardHost]) ->
                             ip: ip.clone(),
                             port: 5901,
                             codecs: Vec::new(),
+                            security: "legacy".to_string(),
+                            paired: false,
+                            features: Vec::new(),
                         });
                     }
                 }

@@ -4,9 +4,65 @@ This document records the overnight cross-platform integration work on branch
 `integration/ios-nightly`. It is the branch that contains the Windows/Android
 work plus the completed iOS/macOS feature branch.
 
-**Final state:** `master` is at `9d2ffed`, tagged
-`verified-cross-platform-nightly-2026-10-23`. The iOS simulator suite passed
-9/9 on the integrated tree, and the Windows/Android checks below passed.
+**Current state:** the original integration is on `master` at `75aa2bf`,
+tagged `verified-cross-platform-nightly-2026-10-23-final`. The follow-up
+Windows pinned TLS pairing and viewer media work is committed on top of it and
+tagged `verified-cross-platform-nightly-2026-10-23-pairing`. The iOS simulator
+suite passed 9/9, and the Windows/Android checks below passed.
+
+## Follow-up: Windows pinned TLS pairing and viewer media
+
+This pass closed the Windows-only gaps that did not need physical hardware:
+
+- Added the shared `orchardpane-pairing` crate. It mirrors the macOS pinned TLS
+  1.3 + `OPA1` design: the Base64 pairing code is exactly 64 bytes (a SHA-256
+  certificate fingerprint followed by a 256-bit client token), clients pin the
+  leaf certificate, and the token is checked before any OPV1 bytes flow.
+- The Windows host accepts `--pairing-key-file <path>`. It creates
+  `<path>.identity/` (`host.cert.der`, `private-key.der`) on first use, prints
+  the pairing code and fingerprint, accepts only TLS 1.3, and forces paired
+  media onto TLS/TCP. OPV2 UDP is rejected when pairing is enabled because
+  datagrams are not yet authenticated or encrypted.
+- Pairing stays opt-in: the Windows host remains in trusted-LAN Compatibility
+  mode unless `--pairing-key-file` is supplied. Legacy TCP and UDP behavior is
+  unchanged.
+- Bonjour TXT records now carry `security=pinned-tls13|legacy`, `paired`,
+  `features=audio,clipboard,displays`, `path`, and `transport=tcp|udp`;
+  `OrchardHost` parses them for discovery.
+- The Windows viewer gained a pairing field (in-memory only), TLS transport
+  labels, host capability parsing, explicit clipboard fetch/copy/send buttons,
+  and Web Audio playback scheduled against the video PTS playout clock. Late
+  audio (over 80 ms) is dropped; the queue is bounded.
+- The TCP reader now forwards OPV1 types 12-15 to the webview as message kinds
+  2-5 even when video uses OPV2/UDP, which makes audio and clipboard work in
+  legacy UDP sessions too.
+- Android gained `PairingKey.kt`, pinned TLS 1.3 + `OPA1`, a `TLS` / `TLS ON`
+  button with paste/apply/clear dialog, and intent extras `pairing` or
+  `pairingCode`. The code is held in memory only and is never persisted.
+  Paired Android sessions use TLS/TCP and disable UDP.
+
+### Evidence
+
+- **Windows viewer ↔ Windows pinned-TLS host:** negotiated `transport=tls`,
+  H.264 2560x1440@60, WebCodecs first frame, capabilities `audio, clipboard`,
+  and audio stats `1520 played / 0 dropped`.
+- **Windows clipboard round trip:** Send delivered 29 bytes to the host
+  (`clipboard updated bytes=29`); Fetch returned 30 characters; Copy to PC
+  restored the exact host text locally.
+- **Android emulator ↔ Windows pinned-TLS host:** logs showed
+  `OPA1 pairing authenticated`, H.264 2560x1440@60 decoded continuously, and
+  the UI showed `TLS ON` with `TLS/TCP media`.
+- **Wrong Android pairing code:** rejected locally with
+  `CertificateException: pairing certificate pin mismatch`; the host logged
+  `received fatal alert: CertificateUnknown`. The viewer never downgraded to
+  plaintext.
+- **Legacy regression check (unpaired):** Windows viewer over OPV2/UDP decoded
+  2560x1440@60 while audio arrived over TCP (`559 played / 0 dropped`);
+  Android unpaired over TCP decoded H.264 2560x1440@60 with the same
+  capabilities.
+- **Tests:** `orchardpane-pairing` 5/5; workspace tests excluding Tauri
+  133 passed, 1 ignored; Tauri 9/9; `cargo fmt --check` clean; UI typecheck and
+  lint clean; Android `:app:assembleDebug` successful.
 
 ## What was integrated
 
@@ -114,29 +170,43 @@ work plus the completed iOS/macOS feature branch.
 
 ## Remaining gaps
 
-1. **Windows host TLS pairing/auth.** The Windows host is still trusted-LAN
-   Compatibility mode. The macOS host provides pinned TLS 1.3 + OPA1 token.
-   Porting that to Windows and the Windows/Android clients is the next large
-   security task.
-2. **OPV2 on a real Android device.** The emulator’s NAT cannot receive
-   host-initiated UDP; the client correctly falls back to TCP. Real-device
-   LAN testing is still needed.
-3. **Windows viewer audio/clipboard.** The Android/iOS clients now consume
-   host audio/clipboard; the Tauri Windows viewer path still uses its existing
-   RFB features and does not play OPV1 type-13 audio.
-4. **External-camera glass-to-glass latency.** Capture→present software
+1. **Paired-LAN coverage.** Windows pinned TLS is verified on loopback and
+   through the Android emulator NAT. A real phone and a second LAN machine have
+   not been exercised, and Windows pairing remains opt-in; the default is still
+   trusted-LAN Compatibility mode.
+2. **OPV2 on a real Android device.** The emulator NAT cannot receive
+   host-initiated UDP; the client correctly falls back to TCP. Real-device LAN
+   testing is still needed. Paired sessions intentionally stay on TCP because
+   OPV2 datagrams are not authenticated or encrypted.
+3. **A/V sync outside the Windows viewer.** The Windows viewer now schedules
+   audio on the video PTS timeline. Android still writes PCM through
+   `AudioTrack` without a shared media clock, and iOS uses a fixed 150 ms audio
+   queue. Porting PTS scheduling to both clients remains.
+4. **External-camera glass-to-glass latency.** Capture-to-present software
    timing remains ~14.4 ms; a physical camera filming both displays is needed
-   for true glass-to-glass measurement.
-5. **A/V sync.** Audio is write-through PCM without a shared media clock.
+   for a true glass-to-glass measurement.
+5. **Physical input hardware.** Physical mouse and gamepad injection paths have
+   unit/integration coverage, but this pass did not re-verify real hardware.
+6. **HDR and 10-bit capture.** Windows capture is still SDR BGRA8.
+7. **Paired OPV2.** Datagram authentication/encryption is required before UDP
+   can be enabled for pinned-TLS sessions.
 
 ## Reproduce the main checks
 
 ```powershell
 # Windows
+cargo test -p orchardpane-pairing
 cargo test -p orchardpane-transport
 cargo test -p orchardpane-windows-host
+cargo test -p orchardpane-tauri
 cargo check --workspace --exclude orchardpane-tauri
-cargo check -p orchardpane-tauri
+cargo fmt --all -- --check
+
+# Pinned TLS host: first run creates the identity beside the key file and
+# prints the Base64 code. Paste that code into the viewer Pairing field.
+$key = "$env:TEMP\orchard-pairing.key"
+.\target\debug\orchardpane-win-host.exe --port 5901 --pairing-key-file $key
+Get-Content $key
 
 # Android native OPV2 + APK
 .\android-client\build-native.ps1

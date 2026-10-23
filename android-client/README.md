@@ -3,7 +3,8 @@
 A full-screen Android presenter for OrchardPane. It negotiates HEVC when the
 device exposes an HEVC decoder (H.264 otherwise), decodes with `MediaCodec` into
 a `TextureView`, and supports OPV1/TCP with automatic OPV2/UDP media when the
-host and network allow it.
+host and network allow it. Hosts that expose a pairing code can be connected
+with pinned TLS 1.3.
 
 The client is Kotlin 2.4.21 with coroutines/Flow and AndroidX. It uses classic
 Views rather than Compose because the screen is a single full-screen
@@ -16,6 +17,8 @@ without helping the video/IME path.
   HEVC or its decoder cannot configure the stream.
 - OPV2/UDP media through the shared Rust FEC/reorder receiver (JNI), with
   automatic fallback to OPV1/TCP when host-initiated UDP is unreachable.
+- Optional pinned TLS 1.3 pairing (`TLS` / `TLS ON`): certificate pin plus
+  `OPA1` token, with UDP disabled for paired sessions.
 - Host capabilities (`HostFeatures` JSON): audio, clipboard, displays, and
   adaptive frame-rate support.
 - 48 kHz mono/stereo PCM playback from OPV1 type 13 packets and a mute toggle.
@@ -89,8 +92,20 @@ The host defaults to `192.168.1.5:5901`. Optional extras:
 | `port` | int | `5901` | Host TCP port |
 | `udp` | boolean | `true` on devices, `false` on emulators | Request OPV2/UDP |
 | `h264` | boolean | `false` | Force H.264 instead of HEVC |
+| `pairing` / `pairingCode` | string | unset | Base64 host pairing code; enables pinned TLS 1.3 |
 
 The app retries automatically if the host disconnects.
+
+For a paired session, pass the code without saving it to the device:
+
+```bash
+adb shell am start -n dev.orchardpane.mobile/.MainActivity \
+  --es host 192.168.1.5 --ei port 5901 --es pairing "$PAIRING_CODE"
+```
+
+The code stays in memory. The `TLS` button opens a paste/apply/clear dialog;
+`TLS ON` means the current session is paired. Paired sessions force TCP and
+never downgrade to plaintext if the certificate pin or token is wrong.
 
 ## Controls
 
@@ -100,6 +115,8 @@ The app retries automatically if the host disconnects.
   deltas (1.75x touch sensitivity); tap is a left click. Two-finger drag still
   sends wheel packets.
 - Two-finger drag: wheel scrolling in absolute or relative mode.
+- `TLS` / `TLS ON`: opens the pinned TLS pairing dialog. Applying a valid
+  Base64 code reconnects over TLS/TCP; clearing it returns to legacy transport.
 - `AUD`: mutes/unmutes host audio when the host advertises audio.
 - `CLIP`: sends the device clipboard, or fetches the host clipboard. Fetched
   text is copied to the Android clipboard automatically.
@@ -125,6 +142,14 @@ The app retries automatically if the host disconnects.
 - Windows host: UTF-8 clipboard round-trip both directions (`win-clip-123`),
   gamepad A/B arriving as host left/right clicks, and system speech audio
   initializing 48 kHz stereo playback on the device.
+- Windows pinned TLS host: the Pixel_10a emulator logged
+  `OPA1 pairing authenticated`, displayed `TLS ON`, decoded H.264 2560x1440@60
+  continuously over TLS/TCP, and received audio/clipboard capabilities. A
+  wrong code was rejected with `CertificateException: pairing certificate pin
+  mismatch`; the host logged `received fatal alert: CertificateUnknown`.
+- Legacy unpaired regression: the same emulator connected without a pairing
+  code, negotiated no TLS, and decoded H.264 2560x1440@60 over TCP with audio
+  and clipboard capabilities intact.
 - OPV2: the native receiver negotiates UDP (`transport=1`) and falls back
   cleanly to TCP when the emulator NAT cannot receive host-initiated UDP. The
   Rust FEC/reorder core has its own loss/reorder tests.
@@ -155,15 +180,15 @@ adb shell am start -n dev.orchardpane.mobile/.MainActivity --es host 10.0.2.2
 
 ## Current limits
 
-- OPV2/UDP requires a real device or a network where the host can send UDP back
-  to the client; the Android emulator's NAT cannot, so the client falls back to
-  TCP automatically.
-- The Windows host exposes clipboard and system audio but not TLS pairing/auth;
-  iOS therefore uses Compatibility mode against it. The macOS host offers the
-  paired TLS path.
-- Audio is 48 kHz PCM with no A/V clock synchronization; video remains the
-  primary latency path.
+- Windows pinned TLS pairing is opt-in (`--pairing-key-file`). Legacy hosts
+  without a pairing code still use unencrypted Compatibility mode.
+- Paired sessions are TCP-only. OPV2 UDP needs datagram authentication and
+  encryption before it can be enabled with a pairing code.
+- Android audio is 48 kHz PCM written through `AudioTrack` without the video
+  PTS clock used by the Windows viewer. A/V sync on Android remains open.
 - External-camera glass-to-glass latency measurement requires physical camera
   positioning; only capture-to-present software timing is automated.
+- Physical mouse and gamepad paths exist, but this pairing pass used the
+  emulator for TLS/video/audio checks rather than re-testing real hardware.
 - When moving targetSdk to Android 17 (37), add ACCESS_LOCAL_NETWORK and request
   it at runtime for LAN access.

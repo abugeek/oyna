@@ -18,6 +18,7 @@ tracing-subscriber.workspace = true
 orchardpane-transport = { path = "../orchard-transport" }
 orchardpane-input-injector = { path = "../input-injector" }
 orchardpane-bonjour-discovery = { path = "../bonjour-discovery" }
+orchardpane-pairing = { path = "../pairing" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-capture = "2.0.1"

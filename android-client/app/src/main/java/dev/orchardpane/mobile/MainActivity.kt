@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var statusView: TextView
     private lateinit var relativeButton: Button
     private lateinit var keyboardButton: Button
+    private lateinit var pairingButton: Button
     private lateinit var audioButton: Button
     private lateinit var clipboardButton: Button
     private lateinit var displayButton: Button
@@ -73,6 +74,7 @@ class MainActivity : ComponentActivity() {
     private var port = DEFAULT_PORT
     private var udp = true
     private var forceH264 = false
+    private var pairingCode: String? = null
     private var client: StreamClient? = null
     private var decoder: VideoDecoder? = null
     private var sessionJob: Job? = null
@@ -108,6 +110,9 @@ class MainActivity : ComponentActivity() {
             Build.MODEL.contains("emulator", ignoreCase = true)
         udp = intent.getBooleanExtra("udp", !emulator)
         forceH264 = intent.getBooleanExtra("h264", false)
+        pairingCode = (intent.getStringExtra("pairing") ?: intent.getStringExtra("pairingCode"))
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
 
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -149,6 +154,10 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams(2.dp, 2.dp, Gravity.BOTTOM or Gravity.START),
         )
 
+        pairingButton = actionButton(
+            getString(if (pairingCode != null) R.string.pairing_on else R.string.pairing_symbol),
+            getString(R.string.pairing_description),
+        ) { showPairing() }
         relativeButton = actionButton(
             getString(R.string.relative_mode),
             getString(R.string.relative_mode_description),
@@ -181,6 +190,13 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
         }
+        topRow.addView(
+            pairingButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = 8.dp },
+        )
         topRow.addView(
             relativeButton,
             LinearLayout.LayoutParams(
@@ -230,6 +246,7 @@ class MainActivity : ComponentActivity() {
         )
 
         setContentView(root)
+        updatePairingButton()
         hideSystemBars()
         root.requestFocus()
 
@@ -276,7 +293,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         sessionStarted = true
-        val stream = StreamClient(host, port, udp, forceH264)
+        val stream = StreamClient(host, port, udp, forceH264, pairingCode)
         val videoDecoder = VideoDecoder()
         val player = AudioPlayer().also { it.start() }
         client = stream
@@ -361,6 +378,72 @@ class MainActivity : ComponentActivity() {
         decoder = null
         audioPlayer?.stop()
         audioPlayer = null
+    }
+
+    private fun updatePairingButton() {
+        if (!::pairingButton.isInitialized) {
+            return
+        }
+        pairingButton.text = getString(
+            if (pairingCode != null) R.string.pairing_on else R.string.pairing_symbol,
+        )
+        pairingButton.setBackgroundColor(
+            if (pairingCode != null) 0xCC1F6F3F.toInt() else 0x99000000.toInt(),
+        )
+    }
+
+    private fun restartSession() {
+        stopSession()
+        startSession()
+    }
+
+    private fun showPairing() {
+        val input = EditText(this).apply {
+            setText(pairingCode.orEmpty())
+            hint = getString(R.string.pairing_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            isSingleLine = true
+            textSize = 13f
+            setPadding(32.dp, 12.dp, 32.dp, 12.dp)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.pairing_title)
+            .setMessage(R.string.pairing_help)
+            .setView(input)
+            .setPositiveButton(R.string.pairing_apply, null)
+            .setNeutralButton(R.string.pairing_clear, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val code = input.text.toString().trim()
+                if (PairingKey.parse(code) == null) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        getString(R.string.pairing_invalid),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    return@setOnClickListener
+                }
+                pairingCode = code
+                updatePairingButton()
+                dialog.dismiss()
+                Log.i("OrchardMobile", "pinned TLS pairing enabled")
+                restartSession()
+            }
+            if (pairingCode == null) {
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).visibility = View.GONE
+            } else {
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                    pairingCode = null
+                    updatePairingButton()
+                    dialog.dismiss()
+                    Log.i("OrchardMobile", "pinned TLS pairing cleared")
+                    restartSession()
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun handleTouch(view: View, event: MotionEvent): Boolean {

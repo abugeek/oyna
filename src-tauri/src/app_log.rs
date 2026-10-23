@@ -50,6 +50,7 @@ pub(crate) struct StreamTestConfig {
     pub fps: Option<u16>,
     pub bitrate_kbps: Option<u32>,
     pub native: Option<bool>,
+    pub pairing_key: Option<String>,
     pub auto_open: bool,
 }
 
@@ -66,6 +67,10 @@ pub(crate) fn stream_test_config() -> StreamTestConfig {
             .and_then(|value| value.parse().ok()),
         native: override_value("ORCHARD_STREAM_NATIVE", "/tmp/orchard-stream-native")
             .map(|value| value == "1" || value.eq_ignore_ascii_case("true")),
+        pairing_key: override_value(
+            "ORCHARD_STREAM_PAIRING_KEY",
+            "/tmp/orchard-stream-pairing-key",
+        ),
         auto_open: std::env::var("ORCHARD_AUTO_STREAM").is_ok_and(|value| value == "1")
             || marker.exists()
             || std::path::Path::new("/tmp/orchard-auto-stream").exists(),

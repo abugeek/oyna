@@ -75,9 +75,14 @@ fn parse_args() -> HostArgs {
                     args.bind = value;
                 }
             }
+            "--pairing-key-file" => {
+                if let Some(value) = iter.next() {
+                    args.pairing_key_file = Some(value);
+                }
+            }
             "--help" | "-h" => {
                 println!(
-                    "orchardpane-win-host\n  --port <port>       default 5901\n  --fps <fps>         default 120\n  --bitrate <kbps>    default 80000\n  --monitor <index>   default 1 (primary)\n  --bind <addr>       default 0.0.0.0\n  --log-input         log injected input for diagnostics"
+                    "orchardpane-win-host\n  --port <port>       default 5901\n  --fps <fps>         default 120\n  --bitrate <kbps>    default 80000\n  --monitor <index>   default 1 (primary)\n  --bind <addr>       default 0.0.0.0\n  --pairing-key-file <path>\n                      enable pinned TLS 1.3 + OPA1 pairing;\n                      create the private identity beside this file if absent\n  --log-input         log injected input for diagnostics"
                 );
                 std::process::exit(0);
             }

@@ -27,5 +27,14 @@
     <string name="clipboard_received">Host clipboard copied</string>
     <string name="display_title">Select display</string>
     <string name="display_switching">Switching to %1$s</string>
+    <string name="pairing_symbol">TLS</string>
+    <string name="pairing_on">TLS ON</string>
+    <string name="pairing_description">Pinned TLS 1.3 pairing</string>
+    <string name="pairing_title">Pinned TLS 1.3 pairing</string>
+    <string name="pairing_help">Paste the Base64 pairing code printed by the host. The code pins the host certificate and authenticates this device; it stays in memory and is not saved. Paired sessions use TLS over TCP, not OPV2 UDP.</string>
+    <string name="pairing_hint">Base64 pairing code</string>
+    <string name="pairing_apply">Apply</string>
+    <string name="pairing_clear">Clear</string>
+    <string name="pairing_invalid">Invalid pairing code: expected Base64 for 64 bytes</string>
     <string name="close">Close</string>
 </resources>

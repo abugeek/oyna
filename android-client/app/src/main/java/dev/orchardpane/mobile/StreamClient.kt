@@ -34,6 +34,10 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.SecureRandom
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManager
 import kotlin.random.Random
 import org.json.JSONObject
 
@@ -48,6 +52,7 @@ class StreamClient(
     private val port: Int,
     udp: Boolean = true,
     private val forceH264: Boolean = false,
+    pairingCode: String? = null,
 ) {
     data class Frame(
         val data: ByteArray,
@@ -124,7 +129,14 @@ class StreamClient(
 
     private var job: Job? = null
 
-    private var wantsUdp = udp && Opv2Receiver.available
+    private val pairing: PairingKey? = PairingKey.parse(pairingCode)
+    private val pairingInvalid = !pairingCode.isNullOrBlank() && pairing == null
+
+    // OPV2 datagrams are unauthenticated, so paired media must stay on TLS.
+    private var wantsUdp = udp && pairing == null && Opv2Receiver.available
+
+    val paired: Boolean
+        get() = pairing != null
 
     @Volatile
     private var udpSocket: DatagramSocket? = null
@@ -337,18 +349,43 @@ class StreamClient(
     }
 
     private suspend fun connectOnce() {
-        val target = InetSocketAddress(host, port)
-        val candidate = Socket().apply {
-            tcpNoDelay = true
-            connect(target, 4_000)
-            soTimeout = 15_000
+        if (pairingInvalid) {
+            throw IOException("invalid pairing code")
         }
-        socket = candidate
+        val target = InetSocketAddress(host, port)
+        val candidate: Socket
+        val input: DataInputStream
+        if (pairing != null) {
+            val raw = Socket().apply {
+                tcpNoDelay = true
+                connect(target, 4_000)
+                soTimeout = 15_000
+            }
+            socket = raw
+            val secure = createPinnedSocket(raw)
+            secure.startHandshake()
+            socket = secure
+            input = DataInputStream(BufferedInputStream(secure.inputStream))
+            authenticatePairing(secure, input)
+            candidate = secure
+        } else {
+            candidate = Socket().apply {
+                tcpNoDelay = true
+                connect(target, 4_000)
+                soTimeout = 15_000
+            }
+            socket = candidate
+            input = DataInputStream(BufferedInputStream(candidate.getInputStream()))
+        }
         synchronized(lock) {
             output = candidate.getOutputStream()
             connected = true
         }
-        _status.value = "connected $host:$port"
+        _status.value = if (pairing != null) {
+            "connected $host:$port (pinned TLS 1.3)"
+        } else {
+            "connected $host:$port"
+        }
         handshakeComplete = false
         udpPort = 0
         udpSessionId = 0
@@ -379,7 +416,6 @@ class StreamClient(
             stream.flush()
         }
 
-        val input = DataInputStream(BufferedInputStream(candidate.getInputStream()))
         val reply = readPacket(input)
         Log.i(TAG, "ack kind=${reply.kind} size=${reply.payload.size}")
         if (reply.kind != TYPE_ACK) {
@@ -453,6 +489,33 @@ class StreamClient(
         }
     }
 
+    private fun createPinnedSocket(raw: Socket): SSLSocket {
+        val key = pairing ?: throw IOException("pairing key missing")
+        val context = SSLContext.getInstance("TLS")
+        context.init(null, arrayOf<TrustManager>(PinnedTrustManager(key)), SecureRandom())
+        val secure = context.socketFactory.createSocket(raw, host, port, true) as SSLSocket
+        secure.enabledProtocols = arrayOf("TLSv1.3")
+        secure.soTimeout = 15_000
+        secure.tcpNoDelay = true
+        return secure
+    }
+
+    private fun authenticatePairing(secure: SSLSocket, input: DataInputStream) {
+        val key = pairing ?: throw IOException("pairing key missing")
+        val message = ByteArray(36)
+        MAGIC_OPA1.copyInto(message, 0)
+        key.token.copyInto(message, 4)
+        val stream = secure.outputStream
+        stream.write(message)
+        stream.flush()
+        val reply = ByteArray(5)
+        input.readFully(reply)
+        if (!reply.copyOfRange(0, 4).contentEquals(MAGIC_OPA1) || reply[4].toInt() != 1) {
+            throw IOException("paired authentication rejected")
+        }
+        Log.i(TAG, "OPA1 pairing authenticated")
+    }
+
     private fun applyAck(payload: ByteArray): Boolean {
         if (payload.size < 9 || payload[0].toInt() != 0) {
             return false
@@ -461,10 +524,16 @@ class StreamClient(
         val height = u16(payload, 4)
         val fps = u16(payload, 6)
         val codec = if (payload[1].toInt() == 2) "HEVC" else "H.264"
-        val udpTransport = payload.size > 20 && payload[20].toInt() != 0
+        val udpTransport = payload.size > 20 && payload[20].toInt() != 0 && pairing == null
         lastUdpTransport = udpTransport
         currentFps = fps
-        val transport = if (udpTransport) "UDP media" else "TCP media"
+        val transport = if (pairing != null) {
+            "TLS/TCP media"
+        } else if (udpTransport) {
+            "UDP media"
+        } else {
+            "TCP media"
+        }
         _videoSize.value = VideoSize(width, height, fps, codec, transport)
         _status.value = "$codec ${width}x$height@$fps $transport"
         return true
@@ -710,6 +779,8 @@ class StreamClient(
     companion object {
         private const val TAG = "OrchardMobile"
         private val MAGIC = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
+        private val MAGIC_OPA1 =
+            byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte())
         private const val HEADER_SIZE = 16
         private const val TYPE_HELLO = 1
         private const val TYPE_ACK = 2

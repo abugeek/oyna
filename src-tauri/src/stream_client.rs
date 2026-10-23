@@ -11,14 +11,14 @@ use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use orchardpane_mac_input_bridge::MacInputBridge;
+use orchardpane_pairing::{open_paired, PairingKey};
 use orchardpane_transport::{
     encode_feedback, encode_nack, CompletedFrame, FrameReorderer, NackPolicy, Receiver,
 };
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
@@ -38,6 +38,16 @@ const TYPE_PONG: u8 = 8;
 const TYPE_NACK: u8 = 9;
 const TYPE_FEEDBACK: u8 = 10;
 const TYPE_TIMING: u8 = 11;
+const TYPE_CAPABILITIES: u8 = 12;
+const TYPE_AUDIO: u8 = 13;
+const TYPE_CLIPBOARD: u8 = 14;
+const TYPE_NOTICE: u8 = 15;
+
+const CONTROL_AUDIO: u8 = 21;
+const CONTROL_CLIPBOARD_READ: u8 = 23;
+const CLIPBOARD_LIMIT: usize = 65_536;
+const CAPABILITIES_LIMIT: usize = 32_768;
+const NOTICE_LIMIT: usize = 2_048;
 
 const HELLO_FLAG_MATCH_REFRESH: u8 = 0x01;
 const HELLO_FLAG_UDP: u8 = 0x02;
@@ -48,9 +58,18 @@ const NACK_TICK: Duration = Duration::from_millis(2);
 const FEEDBACK_TICK: Duration = Duration::from_millis(100);
 const UDP_REORDER_GRACE: Duration = Duration::from_millis(12);
 
-/// Video message handed to the webview:
-/// `[kind u8 = 1][flags u8][reserved u16][pts_us u64][annex-b bytes]`.
+/// Messages handed to the webview share a one-byte kind tag.
+///
+/// Video: `[1][flags][reserved u16][pts_us u64][annex-b bytes]`.
+/// Audio: `[2][0][0][0]` followed by the OPV1 type-13 payload.
+/// Clipboard: `[3][0][0][0]` followed by UTF-8.
+/// Notice: `[4][0][0][0]` followed by UTF-8.
+/// Capabilities: `[5][0][0][0]` followed by host-feature JSON.
 const VIDEO_MESSAGE_KIND: u8 = 1;
+const AUDIO_MESSAGE_KIND: u8 = 2;
+const CLIPBOARD_MESSAGE_KIND: u8 = 3;
+const NOTICE_MESSAGE_KIND: u8 = 4;
+const CAPABILITIES_MESSAGE_KIND: u8 = 5;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -168,6 +187,14 @@ impl StreamMetricsState {
 }
 
 type MetricsHandle = Arc<StdMutex<StreamMetricsState>>;
+
+/// Runtime-selected transport: plain TCP for legacy hosts or pinned TLS 1.3.
+trait ClientStream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> ClientStream for T {}
+
+type BoxedStream = Box<dyn ClientStream>;
+type BoxedReadHalf = ReadHalf<BoxedStream>;
+type BoxedWriteHalf = WriteHalf<BoxedStream>;
 
 struct Connection {
     tx: mpsc::Sender<Vec<u8>>,
@@ -413,8 +440,8 @@ struct UdpSession {
 
 struct OpenedSession {
     info: StreamInfo,
-    read_half: OwnedReadHalf,
-    write_half: OwnedWriteHalf,
+    read_half: BoxedReadHalf,
+    write_half: BoxedWriteHalf,
     udp: Option<UdpSession>,
 }
 
@@ -446,6 +473,7 @@ fn new_session_id() -> u32 {
 async fn open_session(
     address: &str,
     request: &StreamRequest,
+    pairing_key: Option<&PairingKey>,
 ) -> Result<OpenedSession, OpenFailure> {
     let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(address))
         .await
@@ -455,10 +483,25 @@ async fn open_session(
         .set_nodelay(true)
         .map_err(|e| OpenFailure::Message(format!("set TCP_NODELAY: {e}")))?;
 
+    // Pinned TLS is authenticated before the first OPV1 byte. Paired media
+    // deliberately stays on TCP because OPV2 datagrams are not authenticated.
+    let stream: BoxedStream = if let Some(key) = pairing_key {
+        let tls = tokio::time::timeout(Duration::from_secs(15), open_paired(stream, key))
+            .await
+            .map_err(|_| OpenFailure::Message(format!("TLS pairing with {address}: timed out")))?
+            .map_err(|error| {
+                OpenFailure::Message(format!("TLS pairing with {address}: {error}"))
+            })?;
+        Box::new(tls)
+    } else {
+        Box::new(stream)
+    };
+
+    let use_udp = request.udp && pairing_key.is_none();
     let mut udp_socket = None;
     let mut udp_session_id = 0;
     let mut udp_port = None;
-    if request.udp {
+    if use_udp {
         let socket = UdpSocket::bind(("0.0.0.0", 0))
             .await
             .map_err(|e| OpenFailure::Message(format!("bind UDP: {e}")))?;
@@ -471,7 +514,7 @@ async fn open_session(
         udp_socket = Some(socket);
     }
 
-    let (mut read_half, mut write_half) = stream.into_split();
+    let (mut read_half, mut write_half) = tokio::io::split(stream);
     write_half
         .write_all(&hello_packet(
             request.width,
@@ -512,7 +555,9 @@ async fn open_session(
         None
     };
     let mut info = parsed.info;
-    if udp.is_none() {
+    if pairing_key.is_some() {
+        info.transport = "tls".to_string();
+    } else if udp.is_none() {
         info.transport = "tcp".to_string();
     }
     Ok(OpenedSession {
@@ -529,8 +574,9 @@ async fn open_session(
 async fn open_with_fallback(
     address: &str,
     request: &StreamRequest,
+    pairing_key: Option<&PairingKey>,
 ) -> Result<OpenedSession, String> {
-    match open_session(address, request).await {
+    match open_session(address, request, pairing_key).await {
         Ok(session) => Ok(session),
         Err(OpenFailure::Unsupported) if request.codec == 2 => {
             tracing::info!(%address, "host rejected HEVC; retrying with H.264");
@@ -538,7 +584,7 @@ async fn open_with_fallback(
                 codec: 1,
                 ..*request
             };
-            open_session(address, &fallback)
+            open_session(address, &fallback, pairing_key)
                 .await
                 .map_err(|failure| match failure {
                     OpenFailure::Unsupported => {
@@ -606,44 +652,95 @@ fn request_keyframe(tx: &mpsc::Sender<Vec<u8>>) {
 
 fn spawn_tcp_reader(
     app: AppHandle,
-    mut read_half: OwnedReadHalf,
+    mut read_half: BoxedReadHalf,
     on_frame: Option<Channel<InvokeResponseBody>>,
     metrics: MetricsHandle,
+    video_over_tcp: bool,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
+        let mut first_packet = true;
+        let mut logged_audio = false;
         loop {
-            let Ok((kind, payload)) = read_packet(&mut read_half).await else {
-                break;
+            let (kind, payload) = match read_packet(&mut read_half).await {
+                Ok(packet) => packet,
+                Err(error) => {
+                    crate::app_log::append(&format!("tcp reader stopped: {error}"));
+                    break;
+                }
             };
+            if first_packet {
+                crate::app_log::append(&format!(
+                    "tcp reader first packet kind={kind} len={}",
+                    payload.len()
+                ));
+                first_packet = false;
+            }
             if handle_metrics_packet(&metrics, kind, &payload) {
                 continue;
             }
             let Some(on_frame) = on_frame.as_ref() else {
                 continue;
             };
-            if kind != TYPE_VIDEO || payload.len() < 12 {
+            if kind == TYPE_VIDEO {
+                if !video_over_tcp || payload.len() < 12 {
+                    continue;
+                }
+                let pts = u64::from_be_bytes([
+                    payload[0], payload[1], payload[2], payload[3], payload[4], payload[5],
+                    payload[6], payload[7],
+                ]);
+                let flags = payload[8];
+
+                // In native mode the compressed access unit goes straight to
+                // the native presenter; the webview channel stays idle.
+                if crate::native_video::push_frame(&payload[12..], pts, flags & 1 != 0) {
+                    continue;
+                }
+
+                let mut message = Vec::with_capacity(12 + payload.len() - 12);
+                message.push(VIDEO_MESSAGE_KIND);
+                message.push(flags);
+                message.extend_from_slice(&[0, 0]);
+                message.extend_from_slice(&pts.to_be_bytes());
+                message.extend_from_slice(&payload[12..]);
+
+                if let Err(error) = on_frame.send(InvokeResponseBody::Raw(message)) {
+                    crate::app_log::append(&format!("tcp reader video channel closed: {error}"));
+                    break;
+                }
                 continue;
             }
-            let pts = u64::from_be_bytes([
-                payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6],
-                payload[7],
-            ]);
-            let flags = payload[8];
 
-            // In native mode the compressed access unit goes straight to
-            // AVSampleBufferDisplayLayer; the webview channel stays idle.
-            if crate::native_video::push_frame(&payload[12..], pts, flags & 1 != 0) {
+            let (message_kind, limit) = match kind {
+                TYPE_AUDIO => (AUDIO_MESSAGE_KIND, 256 * 1024),
+                TYPE_CLIPBOARD => (CLIPBOARD_MESSAGE_KIND, CLIPBOARD_LIMIT),
+                TYPE_NOTICE => (NOTICE_MESSAGE_KIND, NOTICE_LIMIT),
+                TYPE_CAPABILITIES => (CAPABILITIES_MESSAGE_KIND, CAPABILITIES_LIMIT),
+                _ => continue,
+            };
+            if payload.len() > limit {
+                tracing::warn!(
+                    kind,
+                    length = payload.len(),
+                    "ignoring oversized host message"
+                );
                 continue;
             }
-
-            let mut message = Vec::with_capacity(12 + payload.len() - 12);
-            message.push(VIDEO_MESSAGE_KIND);
-            message.push(flags);
-            message.extend_from_slice(&[0, 0]);
-            message.extend_from_slice(&pts.to_be_bytes());
-            message.extend_from_slice(&payload[12..]);
-
-            let _ = on_frame.send(InvokeResponseBody::Raw(message));
+            if kind == TYPE_AUDIO && !logged_audio {
+                let rate = read_u32(&payload, 8).unwrap_or(0);
+                crate::app_log::append(&format!(
+                    "tcp reader first audio len={} rate={rate}",
+                    payload.len()
+                ));
+                logged_audio = true;
+            }
+            let mut message = Vec::with_capacity(4 + payload.len());
+            message.extend_from_slice(&[message_kind, 0, 0, 0]);
+            message.extend_from_slice(&payload);
+            if on_frame.send(InvokeResponseBody::Raw(message)).is_err() {
+                crate::app_log::append("tcp reader message channel closed");
+                break;
+            }
         }
         let _ = app.emit("orchard-stream-closed", ());
     })
@@ -790,11 +887,20 @@ pub(crate) async fn connect_orchard_stream(
     quality: Option<u8>,
     match_refresh: Option<bool>,
     transport: Option<String>,
+    pairing_key: Option<String>,
     on_frame: Channel<InvokeResponseBody>,
 ) -> Result<StreamInfo, String> {
     let address = format!("{host}:{port}");
+    let pairing_key = pairing_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+        .map(PairingKey::parse)
+        .transpose()
+        .map_err(|error| format!("pairing code: {error}"))?;
     crate::app_log::append(&format!(
-        "connect request address={address} codec={codec:?} transport={transport:?} fps={fps:?} bitrate={bitrate_kbps:?}"
+        "connect request address={address} codec={codec:?} transport={transport:?} paired={} fps={fps:?} bitrate={bitrate_kbps:?}",
+        pairing_key.is_some()
     ));
     let request = StreamRequest {
         width: width.unwrap_or(1920),
@@ -808,14 +914,15 @@ pub(crate) async fn connect_orchard_stream(
         } else {
             0
         },
-        udp: matches!(transport.as_deref(), Some("udp" | "auto")),
+        // Paired sessions must not put media on unauthenticated OPV2 UDP.
+        udp: pairing_key.is_none() && matches!(transport.as_deref(), Some("udp" | "auto")),
     };
     let OpenedSession {
         info,
         read_half,
         mut write_half,
         udp,
-    } = open_with_fallback(&address, &request)
+    } = open_with_fallback(&address, &request, pairing_key.as_ref())
         .await
         .map_err(|error| {
             crate::app_log::append(&format!("connect failed: {error}"));
@@ -849,12 +956,20 @@ pub(crate) async fn connect_orchard_stream(
 
     let metrics: MetricsHandle = Arc::new(StdMutex::new(StreamMetricsState::default()));
     let (reader, udp_reader) = if let Some(udp) = udp {
-        let tcp_reader = spawn_tcp_reader(app.clone(), read_half, None, Arc::clone(&metrics));
+        // Even when video bypasses TCP via OPV2, the TCP reader must stay
+        // alive for audio, clipboard, notices, and capability updates.
+        let tcp_reader = spawn_tcp_reader(
+            app.clone(),
+            read_half,
+            Some(on_frame.clone()),
+            Arc::clone(&metrics),
+            false,
+        );
         let udp_reader = spawn_udp_reader(app, udp, tx.clone(), on_frame, Arc::clone(&metrics));
         (tcp_reader, Some(udp_reader))
     } else {
         (
-            spawn_tcp_reader(app, read_half, Some(on_frame), Arc::clone(&metrics)),
+            spawn_tcp_reader(app, read_half, Some(on_frame), Arc::clone(&metrics), true),
             None,
         )
     };
@@ -890,6 +1005,57 @@ pub(crate) async fn disconnect_orchard_stream(
     }
     crate::native_video::reset_stream();
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn set_orchard_audio(
+    state: tauri::State<'_, StreamManager>,
+    enabled: bool,
+) -> Result<(), String> {
+    enqueue(&state, control_packet(CONTROL_AUDIO, u32::from(enabled))).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn request_orchard_clipboard(
+    state: tauri::State<'_, StreamManager>,
+) -> Result<(), String> {
+    enqueue(&state, control_packet(CONTROL_CLIPBOARD_READ, 0)).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn send_orchard_clipboard(
+    state: tauri::State<'_, StreamManager>,
+    text: Option<String>,
+) -> Result<usize, String> {
+    let text = match text {
+        Some(text) => text,
+        None => local_clipboard_text()?,
+    };
+    if text.len() > CLIPBOARD_LIMIT {
+        return Err(format!(
+            "clipboard is {} bytes; the host accepts at most {CLIPBOARD_LIMIT}",
+            text.len()
+        ));
+    }
+    enqueue(&state, packet(TYPE_CLIPBOARD, 0, text.as_bytes())).await;
+    Ok(text.len())
+}
+
+#[tauri::command]
+pub(crate) fn write_local_clipboard(text: String) -> Result<(), String> {
+    arboard::Clipboard::new()
+        .map_err(|error| format!("open clipboard: {error}"))?
+        .set_text(text)
+        .map_err(|error| format!("write clipboard: {error}"))
+}
+
+fn local_clipboard_text() -> Result<String, String> {
+    arboard::Clipboard::new()
+        .map_err(|error| format!("open clipboard: {error}"))?
+        .get_text()
+        .map_err(|error| format!("read clipboard: {error}"))
 }
 
 #[tauri::command]

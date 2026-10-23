@@ -8,6 +8,7 @@ members = [
     "crates/input-injector",
     "crates/orchard-stream",
     "crates/orchard-transport",
+    "crates/pairing",
     "crates/windows-host",
     "crates/e2e-tests",
     "src-tauri",
