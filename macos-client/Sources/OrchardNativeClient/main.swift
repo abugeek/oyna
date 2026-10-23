@@ -3,6 +3,7 @@ import AVFoundation
 import CoreMedia
 import Network
 import VideoToolbox
+import OrchardStreamCore
 
 private let logQueue = DispatchQueue(label: "orchard.native.log")
 private let logPath = "/tmp/orchard-native.log"
@@ -49,67 +50,22 @@ private extension Data {
     }
 }
 
-private func appendU16(_ value: UInt16, to data: inout Data) {
-    data.append(UInt8((value >> 8) & 0xff))
-    data.append(UInt8(value & 0xff))
-}
-
-private func appendU32(_ value: UInt32, to data: inout Data) {
-    data.append(UInt8((value >> 24) & 0xff))
-    data.append(UInt8((value >> 16) & 0xff))
-    data.append(UInt8((value >> 8) & 0xff))
-    data.append(UInt8(value & 0xff))
-}
-
-private func appendI16(_ value: Int16, to data: inout Data) {
-    appendU16(UInt16(bitPattern: value), to: &data)
-}
-
 private struct NalUnit {
     let type: UInt8
     let data: Data
 }
 
 private func splitAnnexB(_ data: Data) -> [NalUnit] {
-    let bytes = [UInt8](data)
-    var starts: [Int] = []
-    var index = 0
-    while index + 3 <= bytes.count {
-        if bytes[index] == 0, bytes[index + 1] == 0, bytes[index + 2] == 1 {
-            starts.append(index + 3)
-            index += 3
-        } else if index + 4 <= bytes.count,
-                  bytes[index] == 0, bytes[index + 1] == 0,
-                  bytes[index + 2] == 0, bytes[index + 3] == 1 {
-            starts.append(index + 4)
-            index += 4
-        } else {
-            index += 1
-        }
+    AnnexB.split(data).compactMap { data in
+        guard let first = data.first else { return nil }
+        return NalUnit(type: VideoCodec.hevc.nalType(first), data: data)
     }
-
-    var units: [NalUnit] = []
-    for unitIndex in starts.indices {
-        let start = starts[unitIndex]
-        let next = unitIndex + 1 < starts.count ? starts[unitIndex + 1] : bytes.count
-        if next <= start { continue }
-        var end = next
-        while end > start, bytes[end - 1] == 0 {
-            end -= 1
-        }
-        if end <= start { continue }
-        units.append(NalUnit(
-            type: (bytes[start] >> 1) & 0x3f,
-            data: Data(bytes[start..<end])
-        ))
-    }
-    return units
 }
 
 private final class HostConnection {
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "orchard.native.network")
-    private var buffer = Data()
+    private var framer = OPV1Framer()
     private var sentHello = false
     private let width: UInt16
     private let height: UInt16
@@ -163,39 +119,13 @@ private final class HostConnection {
     private func sendHello() {
         guard !sentHello else { return }
         sentHello = true
-        var payload = Data()
-        payload.append(contentsOf: [0, 1]) // protocol version
-        payload.append(2) // HEVC Annex-B
-        payload.append(0) // flags: TCP
-        appendU16(width, to: &payload)
-        appendU16(height, to: &payload)
-        appendU16(fps, to: &payload)
-        appendU32(bitrate, to: &payload)
-        payload.append(72) // quality target
-        var packet = Data("OPV1".utf8)
-        packet.append(1) // hello
-        packet.append(0)
-        appendU16(0, to: &packet)
-        appendU32(0, to: &packet)
-        appendU32(UInt32(payload.count), to: &packet)
-        packet.append(payload)
-        send(packet)
+        send(OPV1Packet.hello(codec: .hevc, width: width, height: height,
+                              fps: fps, bitrate: bitrate).encoded)
         log("hello sent \(width)x\(height)@\(fps) \(bitrate) kbps")
     }
 
     func sendKey(down: Bool, keysym: UInt32) {
-        var payload = Data()
-        payload.append(down ? 1 : 0)
-        payload.append(0)
-        appendU32(keysym, to: &payload)
-        var packet = Data("OPV1".utf8)
-        packet.append(5) // key
-        packet.append(0)
-        appendU16(0, to: &packet)
-        appendU32(0, to: &packet)
-        appendU32(UInt32(payload.count), to: &packet)
-        packet.append(payload)
-        send(packet)
+        send(OPV1Packet.key(down: down, keysym: keysym).encoded)
     }
 
     func sendMouse(
@@ -206,30 +136,23 @@ private final class HostConnection {
         scrollX: Int16 = 0,
         scrollY: Int16 = 0
     ) {
-        var payload = Data()
-        appendU16(x, to: &payload)
-        appendU16(y, to: &payload)
-        payload.append(buttons)
-        payload.append(action)
-        appendU16(0, to: &payload)
-        appendI16(scrollX, to: &payload)
-        appendI16(scrollY, to: &payload)
-        var packet = Data("OPV1".utf8)
-        packet.append(4) // mouse
-        packet.append(0)
-        appendU16(0, to: &packet)
-        appendU32(0, to: &packet)
-        appendU32(UInt32(payload.count), to: &packet)
-        packet.append(payload)
-        send(packet)
+        send(OPV1Packet.mouse(x: x, y: y, buttons: buttons, action: action,
+                              scrollX: scrollX, scrollY: scrollY).encoded)
     }
 
     private func receive() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, complete, error in
             guard let self else { return }
             if let data, !data.isEmpty {
-                self.buffer.append(data)
-                self.drainPackets()
+                do {
+                    for packet in try self.framer.append(data) {
+                        self.handlePacket(kind: packet.kind, payload: packet.payload)
+                    }
+                } catch {
+                    log("OPV1 framing failed: \(error)")
+                    self.connection.cancel()
+                    return
+                }
             }
             if let error {
                 log("receive failed: \(error)")
@@ -240,25 +163,6 @@ private final class HostConnection {
                 return
             }
             self.receive()
-        }
-    }
-
-    private func drainPackets() {
-        while buffer.count >= 16 {
-            let base = buffer.startIndex
-            if buffer[base] != 0x4f || buffer[base + 1] != 0x50
-                || buffer[base + 2] != 0x56 || buffer[base + 3] != 0x31 {
-                log("invalid OPV1 magic; closing")
-                connection.cancel()
-                return
-            }
-            guard let length = buffer.u32(12) else { return }
-            let total = 16 + Int(length)
-            if buffer.count < total { return }
-            let kind = buffer[base + 4]
-            let payload = buffer.subdata(in: (base + 16)..<(base + total))
-            buffer.removeFirst(total)
-            handlePacket(kind: kind, payload: payload)
         }
     }
 

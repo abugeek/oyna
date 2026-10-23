@@ -1,0 +1,5 @@
+.build/
+.build-device/
+.build-signed/
+*.xcuserstate
+xcuserdata/

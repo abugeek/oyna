@@ -5,6 +5,8 @@ import CoreGraphics
 import CoreMedia
 import CoreVideo
 import COPV2
+import OrchardStreamCore
+import ScreenCaptureKit
 
 final class StreamStats {
     private let lock = NSLock()
@@ -38,7 +40,7 @@ final class StreamStats {
     }
 }
 
-private func makeListener(port: UInt16) throws -> Int32 {
+private func makeListener(port: UInt16, loopback: Bool = false) throws -> Int32 {
     let fd = socket(AF_INET, SOCK_STREAM, 0)
     guard fd >= 0 else {
         throw HostError.network("socket() failed (errno \(errno))")
@@ -51,7 +53,7 @@ private func makeListener(port: UInt16) throws -> Int32 {
     address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
     address.sin_family = sa_family_t(AF_INET)
     address.sin_port = port.bigEndian
-    address.sin_addr = in_addr(s_addr: INADDR_ANY)
+    address.sin_addr = in_addr(s_addr: loopback ? inet_addr("127.0.0.1") : INADDR_ANY)
 
     let bindResult = withUnsafePointer(to: &address) { pointer in
         pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPointer in
@@ -142,13 +144,27 @@ final class StreamServer {
     private let options: HostOptions
     private let busyLock = NSLock()
     private var busy = false
+    private var pairedListener: PairedListener?
 
     init(options: HostOptions) {
         self.options = options
     }
 
     func run() throws {
-        let listener = try makeListener(port: options.port)
+        let listener = try makeListener(port: options.pairingKeyFile == nil ? options.port : 0,
+                                        loopback: options.pairingKeyFile != nil)
+        if let keyFile = options.pairingKeyFile {
+            var address = sockaddr_in()
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let result = withUnsafeMutablePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &length) }
+            }
+            guard result == 0 else { throw HostError.network("cannot locate private listener") }
+            let secure = try PairedListener(port: options.port, backendPort: UInt16(bigEndian: address.sin_port), keyFile: keyFile)
+            pairedListener = secure
+            secure.start()
+            log("TLS 1.3 pairing enabled; pairing key stored in \(keyFile)")
+        }
         log("OrchardPane host listening on 0.0.0.0:\(options.port)")
         log("waiting for a client...")
 
@@ -199,6 +215,13 @@ final class ClientSession {
     private let timingLock = NSLock()
     private var lastTimingSentUs: UInt64 = 0
     private let timingQueue = DispatchQueue(label: "orchardpane.opv2.timing", qos: .utility)
+    private var lastHello: HelloRequest?
+    private var selectedDisplayID: UInt32 = 0
+    private var audioEnabled = false
+    private var replayRunning = false
+    private var replayGeneration: UInt64 = 0
+    private var replayClip: ReplayClip?
+    private let replayQueue = DispatchQueue(label: "orchardpane.mock.replay", qos: .userInitiated)
 
     init(fd: Int32, options: HostOptions) {
         self.fd = fd
@@ -262,7 +285,12 @@ final class ClientSession {
     }
 
     private func startStream(hello: HelloRequest) throws {
-        let display = try syncMainDisplay()
+        lastHello = hello
+        if let path = options.mockStream {
+            try startReplay(hello: hello, path: path)
+            return
+        }
+        let display = try selectedDisplay()
         let pointBounds = CGDisplayBounds(display.displayID)
         let pixelWidth = max(2, Int(CGDisplayPixelsWide(display.displayID)))
         let pixelHeight = max(2, Int(CGDisplayPixelsHigh(display.displayID)))
@@ -331,28 +359,11 @@ final class ClientSession {
 
         let injector = InputInjector(
             pointSize: pointBounds.size,
-            frameSize: CGSize(width: width, height: height)
+            frameSize: CGSize(width: width, height: height), origin: pointBounds.origin
         )
         self.injector = injector
 
-        var udpActive = false
-        if hello.useUdp,
-           let udpPort = hello.udpPort,
-           let udpSession = hello.udpSession,
-           udpPort != 0,
-           let peer = peerIPv4(fd) {
-            let bitrateBps = UInt32(bitrate) * 1000
-            let handle = peer.withCString { peerCString in
-                opv2_sender_new(udpSession, peerCString, udpPort, bitrateBps, 10, 2, 8)
-            }
-            if let handle {
-                self.udpSender = handle
-                udpActive = true
-                log("OPV2 UDP sender ready for \(peer):\(udpPort), session \(udpSession)")
-            } else {
-                log("OPV2 UDP sender could not start; falling back to TCP video")
-            }
-        }
+        let udpActive = startUDPSender(hello: hello, bitrate: bitrate)
 
         capturer.onFrame = { pixelBuffer, time in
             let seconds = CMTimeGetSeconds(time)
@@ -362,6 +373,13 @@ final class ClientSession {
             encoder.encode(pixelBuffer: pixelBuffer,
                            ptsMicros: micros,
                            captureHostUs: hostMonotonicMicros())
+        }
+        capturer.onAudio = { [weak self] payload in
+            guard let self else { return }
+            self.writeLock.lock()
+            let enabled = self.audioEnabled && self.ready && !self.closed
+            self.writeLock.unlock()
+            if enabled { self.sendPacket(type: .audio, flags: 0, payload: payload) }
         }
 
         encoder.onFrame = { [weak self] frame in
@@ -432,12 +450,14 @@ final class ClientSession {
 
             switch header.type {
             case .mouse:
-                if let event = MouseEvent.parse(payload), let injector {
-                    injector.postMouse(event)
+                if let event = MouseEvent.parse(payload) {
+                    injector?.postMouse(event)
+                    if options.mockStream != nil { log("MOCK MOUSE x=\(event.x) y=\(event.y) buttons=\(event.buttons) action=\(event.action.rawValue) scroll=\(event.scrollX),\(event.scrollY)") }
                 }
             case .key:
-                if let event = KeyEvent.parse(payload), let injector {
-                    injector.postKey(event)
+                if let event = KeyEvent.parse(payload) {
+                    injector?.postKey(event)
+                    if options.mockStream != nil { log("MOCK KEY down=\(event.down) keysym=\(event.keysym)") }
                 }
             case .control:
                 if let event = ControlEvent.parse(payload) {
@@ -484,6 +504,10 @@ final class ClientSession {
                         log("OPV2 ABR: \(kbps) kbps, parity \(decision.fec_parity_shards)")
                     }
                 }
+            case .clipboard:
+                guard payload.count <= 65_536, let text = String(data: payload, encoding: .utf8) else { continue }
+                if options.mockStream == nil { HostClipboard.write(text) }
+                else { log("MOCK clipboard received bytes=\(payload.count)") }
             default:
                 break
             }
@@ -506,8 +530,158 @@ final class ClientSession {
                 _ = opv2_sender_set_bitrate(sender, UInt32(kbps) * 1000)
             }
         case .setFps:
-            log("client requested \(event.value) fps (applies on next connection)")
+            if let capturer {
+                do { try updateCaptureFpsSync(capturer, fps: min(max(1, Int(event.value)), options.fps)) }
+                catch { sendPacket(type: .notice, flags: 0, payload: Data("Frame rate update failed: \(error)".utf8)) }
+            }
+        case .capabilities:
+            sendCapabilities()
+        case .audio:
+            writeLock.lock()
+            audioEnabled = event.value != 0
+            writeLock.unlock()
+        case .clipboardRead:
+            let text = options.mockStream == nil ? HostClipboard.read() : "OrchardPane mock clipboard"
+            sendPacket(type: .clipboard, flags: 0, payload: OPV1Packet.clipboard(text).payload)
+        case .selectDisplay:
+            guard let hello = lastHello else { return }
+            do {
+                if options.mockStream == nil {
+                    let displays = try availableDisplayList()
+                    guard displays.contains(where: { $0.id == event.value }) else { throw HostError.capture("display unavailable") }
+                } else if ![1, 2].contains(event.value) { throw HostError.capture("mock display unavailable") }
+                stopMedia()
+                selectedDisplayID = event.value
+                try startStream(hello: hello)
+            } catch {
+                sendPacket(type: .notice, flags: 0, payload: Data("Display switch failed: \(error)".utf8))
+            }
         }
+    }
+
+    private func selectedDisplay() throws -> SCDisplay {
+        if selectedDisplayID == 0 { return try syncMainDisplay() }
+        let result = ResultBox<SCDisplay>()
+        let semaphore = DispatchSemaphore(value: 0)
+        Task {
+            do {
+                guard let display = try await ScreenCapturer.availableDisplays().first(where: { $0.displayID == selectedDisplayID }) else {
+                    throw HostError.capture("selected display is unavailable")
+                }
+                result.set(.success(display))
+            } catch { result.set(.failure(error)) }
+            semaphore.signal()
+        }
+        guard semaphore.wait(timeout: .now() + 10) == .success, let completed = result.get() else {
+            throw HostError.capture("display lookup timed out")
+        }
+        return try completed.get()
+    }
+
+    private func availableDisplayList() throws -> [RemoteDisplay] {
+        if options.mockStream != nil {
+            return [RemoteDisplay(id: 1, name: "Mock primary", width: 1280, height: 720),
+                    RemoteDisplay(id: 2, name: "Mock secondary", width: 1280, height: 720)]
+        }
+        let result = ResultBox<[RemoteDisplay]>()
+        let semaphore = DispatchSemaphore(value: 0)
+        Task {
+            do {
+                let displays = try await ScreenCapturer.availableDisplays()
+                result.set(.success(displays.map { RemoteDisplay(id: $0.displayID, name: "Display \($0.displayID)",
+                    width: Int(CGDisplayPixelsWide($0.displayID)), height: Int(CGDisplayPixelsHigh($0.displayID))) }))
+            } catch { result.set(.failure(error)) }
+            semaphore.signal()
+        }
+        guard semaphore.wait(timeout: .now() + 10) == .success, let completed = result.get() else {
+            throw HostError.capture("display list timed out")
+        }
+        return try completed.get()
+    }
+
+    private func sendCapabilities() {
+        do {
+            let features = HostFeatures(audio: true, clipboard: true, displays: try availableDisplayList(), frameRateControl: options.mockStream == nil)
+            sendPacket(type: .capabilities, flags: 0, payload: try JSONEncoder().encode(features))
+        } catch { log("capabilities unavailable: \(error)") }
+    }
+
+    private func startReplay(hello: HelloRequest, path: String) throws {
+        let clip = try replayClip ?? ReplayClip(path: path)
+        replayClip = clip
+        let fps = min(max(1, Int(hello.fps)), options.fps)
+        let udpActive = startUDPSender(hello: hello, bitrate: min(Int(hello.bitrateKbps), options.bitrateKbps))
+        let ack = encodeHelloAck(status: .ok, codec: hello.codec, width: 1280, height: 720,
+            fps: UInt16(fps), displayID: selectedDisplayID == 0 ? 1 : selectedDisplayID, pointWidth: 1280, pointHeight: 720, transport: udpActive ? 1 : 0)
+        sendPacket(type: .helloAck, flags: 0, payload: ack)
+        writeLock.lock()
+        ready = true
+        replayRunning = true
+        replayGeneration &+= 1
+        let generation = replayGeneration
+        writeLock.unlock()
+        replayQueue.async { [weak self] in
+            var index = 0
+            var pts: UInt64 = 0
+            var deadline = ProcessInfo.processInfo.systemUptime
+            while let self {
+                self.writeLock.lock()
+                let running = self.replayRunning && !self.closed && self.replayGeneration == generation
+                let audio = self.audioEnabled
+                self.writeLock.unlock()
+                guard running else { return }
+                let frame = clip.frames[index % clip.frames.count]
+                self.sendEncoded(VideoFrame(ptsMicros: pts, captureHostUs: hostMonotonicMicros(), keyframe: frame.0, data: frame.1))
+                if audio { self.sendPacket(type: .audio, flags: 0, payload: Self.mockAudio(pts: pts, frames: 48_000 / fps)) }
+                pts += UInt64(1_000_000 / fps)
+                index += 1
+                deadline += 1 / Double(fps)
+                let delay = deadline - ProcessInfo.processInfo.systemUptime
+                if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+                else if delay < -0.5 { deadline = ProcessInfo.processInfo.systemUptime }
+            }
+        }
+    }
+
+    private func startUDPSender(hello: HelloRequest, bitrate: Int) -> Bool {
+        guard options.pairingKeyFile == nil, hello.useUdp, let port = hello.udpPort,
+              let session = hello.udpSession, port != 0, let peer = peerIPv4(fd) else { return false }
+        udpSender = peer.withCString { opv2_sender_new(session, $0, port, UInt32(max(1000, bitrate)) * 1000, 10, 2, 8) }
+        log(udpSender == nil ? "OPV2 UDP sender could not start; using TCP" : "OPV2 UDP sender ready for \(peer):\(port)")
+        return udpSender != nil
+    }
+
+    private static func mockAudio(pts: UInt64, frames: Int) -> Data {
+        var writer = ByteWriter()
+        writer.u64(pts); writer.u32(48_000); writer.u8(2); writer.u8(1); writer.u16(0)
+        var pcm = Data(capacity: frames * 4)
+        for frame in 0..<frames {
+            var sample = Int16(sin((Double(pts) / 1_000_000 + Double(frame) / 48_000) * 440 * 2 * .pi) * 2000).littleEndian
+            withUnsafeBytes(of: &sample) { pcm.append(contentsOf: $0); pcm.append(contentsOf: $0) }
+        }
+        writer.append(pcm)
+        return writer.data
+    }
+
+    private func stopMedia() {
+        writeLock.lock()
+        ready = false
+        replayRunning = false
+        replayGeneration &+= 1
+        writeLock.unlock()
+        // Drain the old replay worker before releasing its Rust sender.
+        replayQueue.sync {}
+        capturer?.onFrame = nil
+        capturer?.onAudio = nil
+        capturer?.onError = nil
+        if let capturer { stopCaptureSync(capturer) }
+        capturer = nil
+        encoder?.onFrame = nil
+        encoder?.invalidate()
+        encoder = nil
+        injector?.releaseAll()
+        injector = nil
+        if let sender = udpSender { opv2_sender_free(sender); udpSender = nil }
     }
 
     @discardableResult
@@ -599,6 +773,7 @@ final class ClientSession {
     }
 
     private func cleanup() {
+        stopMedia()
         capturer?.onFrame = nil
         capturer?.onError = nil
         encoder?.onFrame = nil

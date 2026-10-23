@@ -1,0 +1,183 @@
+import XCTest
+
+@MainActor
+final class StreamingUITests: XCTestCase {
+    func testNearbyHostDiscovery() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = []
+        app.launch()
+        for _ in 0..<4 { app.swipeUp() }
+        let host = app.buttons["OrchardPane Paired Mock"]
+        XCTAssertTrue(host.waitForExistence(timeout: 10), app.debugDescription)
+        host.tap()
+        app.swipeDown(); app.swipeDown(); app.swipeDown()
+        XCTAssertEqual(app.textFields["hostAddress"].value as? String, "OrchardPane Paired Mock")
+        XCTAssertTrue(app.buttons.containing(NSPredicate(format: "label CONTAINS 'Connection security, Paired'")).firstMatch.exists)
+    }
+
+    func testPairedAudioClipboardDisplaysAndLandscape() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--host", "127.0.0.1", "--port", "15903", "--codec", "h264", "--pairing-document", "pairing.key", "--diagnostics", "--autoconnect"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["decodedFrames"].waitForExistence(timeout: 20), app.debugDescription)
+        let audio = app.staticTexts["audioBuffers"]
+        XCTAssertTrue(audio.waitForExistence(timeout: 10), app.debugDescription)
+        expectation(for: NSPredicate(format: "label MATCHES 'Audio [1-9][0-9]* played.*'"), evaluatedWith: audio)
+        waitForExpectations(timeout: 15)
+        app.buttons["More"].tap()
+        app.buttons["Clipboard"].tap()
+        app.buttons["fetchClipboard"].tap()
+        let clipboard = app.staticTexts["hostClipboardText"]
+        expectation(for: NSPredicate(format: "label == 'OrchardPane mock clipboard'"), evaluatedWith: clipboard)
+        waitForExpectations(timeout: 5)
+        app.buttons["Copy to this device"].tap()
+        app.buttons["Paste text to host clipboard"].tap()
+        app.buttons["Done"].tap()
+        app.buttons["More"].tap()
+        app.buttons["Display"].tap()
+        app.buttons["Mock secondary"].tap()
+        let details = app.staticTexts["sessionDetails"]
+        expectation(for: NSPredicate(format: "label BEGINSWITH 'Display 2'"), evaluatedWith: details)
+        waitForExpectations(timeout: 10)
+        app.buttons["More"].tap()
+        app.buttons["Pointer controls"].tap()
+        let trackpad = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Trackpad mode'")).firstMatch
+        trackpad.tap()
+        let video = app.otherElements["remoteDisplay"]
+        video.swipeRight()
+        app.buttons["More"].tap()
+        app.buttons["Pointer controls"].tap()
+        app.buttons["Scroll up"].tap()
+        video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.7)
+        video.pinch(withScale: 2, velocity: 1)
+        XCTAssertTrue(app.buttons["Reset zoom"].waitForExistence(timeout: 3), app.debugDescription)
+        app.buttons["Reset zoom"].tap()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.buttons["More"].tap()
+        app.buttons["Full screen"].tap()
+        XCTAssertTrue(app.buttons["showControls"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertGreaterThan(video.frame.width, video.frame.height, app.debugDescription)
+        XCTAssertTrue(app.buttons["showControls"].isHittable)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "Paired full screen landscape"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["showControls"].tap()
+        app.buttons["Disconnect"].tap()
+        XCUIDevice.shared.orientation = .portrait
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(app.buttons["connectButton"].waitForExistence(timeout: 5))
+        app.buttons["connectButton"].tap()
+        XCTAssertTrue(app.staticTexts["decodedFrames"].waitForExistence(timeout: 15), app.debugDescription)
+        // The pairing import was deleted on first use; this connection uses Keychain.
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+        app.activate()
+        XCTAssertTrue(app.staticTexts["decodedFrames"].waitForExistence(timeout: 15), app.debugDescription)
+        app.buttons["Disconnect"].tap()
+    }
+
+    func testReconnectAfterDisconnect() { verifyReconnect(port: "15904") }
+    func testReconnectAfterVideoStallsWithLiveControlConnection() { verifyReconnect(port: "15905") }
+
+    private func verifyReconnect(port: String) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--legacy", "--host", "127.0.0.1", "--port", port, "--codec", "h264", "--diagnostics", "--autoconnect"]
+        app.launch()
+        let details = app.staticTexts["sessionDetails"]
+        XCTAssertTrue(details.waitForExistence(timeout: 20), app.debugDescription)
+        expectation(for: NSPredicate(format: "label CONTAINS 'Reconnects 1'"), evaluatedWith: details)
+        waitForExpectations(timeout: 30)
+        let frames = app.staticTexts["decodedFrames"]
+        expectation(for: NSPredicate(format: "label != 'Decoded 0 frames' AND label != 'Decoded 1 frames'"), evaluatedWith: frames)
+        waitForExpectations(timeout: 10)
+        app.buttons["Disconnect"].tap()
+    }
+
+    func testVideoThenTouchAndKeyboard() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--legacy", "--no-reconnect", "--host", "127.0.0.1", "--port", "15901", "--codec", "h264", "--autoconnect"]
+        app.launch()
+        let frames = app.staticTexts["decodedFrames"]
+        XCTAssertTrue(frames.waitForExistence(timeout: 30), app.debugDescription)
+        let decoded = NSPredicate(format: "label != 'Decoded 0 frames' AND label != 'Decoded 1 frames'")
+        expectation(for: decoded, evaluatedWith: frames)
+        waitForExpectations(timeout: 20)
+        let video = app.otherElements["remoteDisplay"]
+        XCTAssertTrue(video.exists)
+        video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        video.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: video.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)))
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Mock host video after touch"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        app.buttons["keyboardButton"].tap()
+        let text = app.textFields["remoteText"]
+        text.tap()
+        text.typeText("hello")
+        app.buttons["sendTextButton"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        app.buttons["remoteTab"].tap()
+        app.buttons["remoteEscape"].tap()
+        app.buttons["keyboardModifiers"].tap()
+        let control = app.descendants(matching: .any)["controlModifier"].firstMatch
+        XCTAssertTrue(control.exists, app.debugDescription)
+        control.tap()
+        text.tap()
+        text.typeText("a")
+        app.buttons["sendTextButton"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        app.buttons["keyboardModifiers"].tap()
+        app.descendants(matching: .any)["controlModifier"].firstMatch.tap()
+        app.buttons["Disconnect"].tap()
+        XCTAssertTrue(app.buttons["connectButton"].waitForExistence(timeout: 5))
+    }
+
+    func testHEVCVideo() {
+        verifyVideo(port: "15902", codec: "hevc", expectedCodec: "HEVC")
+    }
+
+    func testUDPVideo() { verifyVideo(port: "15907", codec: "h264", expectedCodec: "H.264", udp: true) }
+
+    func testCorruptVideoRecoversAtKeyframe() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--legacy", "--no-reconnect", "--host", "127.0.0.1", "--port", "15909", "--codec", "h264", "--autoconnect"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["decodedFrames"].waitForExistence(timeout: 20), app.debugDescription)
+        let dropped = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Dropped 1'")).firstMatch
+        XCTAssertTrue(dropped.waitForExistence(timeout: 15), app.debugDescription)
+        let frames = app.staticTexts["decodedFrames"]
+        expectation(for: NSPredicate(format: "label != 'Decoded 0 frames' AND label != 'Decoded 1 frames'"), evaluatedWith: frames)
+        waitForExpectations(timeout: 10)
+        app.buttons["Disconnect"].tap()
+    }
+
+    func testHEVCRejectionFallsBackToH264() {
+        verifyVideo(port: "15901", codec: "hevc", expectedCodec: "H.264")
+    }
+
+    private func verifyVideo(port: String, codec: String, expectedCodec: String, udp: Bool = false) {
+        let app = XCUIApplication()
+        app.launchArguments = ["--legacy", "--no-reconnect", "--host", "127.0.0.1", "--port", port, "--codec", codec, "--autoconnect"]
+        if udp { app.launchArguments.append("--udp") }
+        app.launch()
+        let frames = app.staticTexts["decodedFrames"]
+        XCTAssertTrue(frames.waitForExistence(timeout: 30), app.debugDescription)
+        expectation(for: NSPredicate(format: "label != 'Decoded 0 frames' AND label != 'Decoded 1 frames'"), evaluatedWith: frames)
+        waitForExpectations(timeout: 20)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", expectedCodec)).firstMatch.exists)
+        if udp { XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'UDP / OPV2'")).firstMatch.waitForExistence(timeout: 5)) }
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "\(expectedCodec) playback"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        app.buttons["Disconnect"].tap()
+    }
+}

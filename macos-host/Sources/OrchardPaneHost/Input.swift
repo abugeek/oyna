@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import ApplicationServices
+import OrchardStreamCore
 
 /// Injects remote mouse and keyboard events into the local session.
 ///
@@ -11,15 +12,17 @@ import ApplicationServices
 final class InputInjector {
     private let pointSize: CGSize
     private let frameSize: CGSize
+    private let origin: CGPoint
 
     private var pressedButtons: UInt8 = 0
     private var modifiers: Set<CGKeyCode> = []
     private var pressedKeys: Set<CGKeyCode> = []
     private var lastPoint: CGPoint = .zero
 
-    init(pointSize: CGSize, frameSize: CGSize) {
+    init(pointSize: CGSize, frameSize: CGSize, origin: CGPoint = .zero) {
         self.pointSize = pointSize
         self.frameSize = frameSize
+        self.origin = origin
         log("input injector: \(Int(frameSize.width))x\(Int(frameSize.height)) px -> \(Int(pointSize.width))x\(Int(pointSize.height)) pt")
     }
 
@@ -32,10 +35,8 @@ final class InputInjector {
     }
 
     func postMouse(_ event: MouseEvent) {
-        let point = CGPoint(
-            x: pointSize.width * CGFloat(event.x) / max(1, frameSize.width),
-            y: pointSize.height * CGFloat(event.y) / max(1, frameSize.height)
-        )
+        let point = VideoGeometry.hostPoint(x: event.x, y: event.y, frameSize: frameSize,
+            displayBounds: CGRect(origin: origin, size: pointSize))
         lastPoint = point
 
         switch event.action {

@@ -1,0 +1,67 @@
+import Foundation
+
+public struct OPV1Packet: Sendable, Equatable {
+    public let kind: UInt8
+    public let flags: UInt8
+    public let sequence: UInt32
+    public let payload: Data
+
+    public init(kind: UInt8, flags: UInt8 = 0, sequence: UInt32 = 0, payload: Data) {
+        self.kind = kind
+        self.flags = flags
+        self.sequence = sequence
+        self.payload = payload
+    }
+
+    public var encoded: Data {
+        var data = Data("OPV1".utf8)
+        data.append(contentsOf: [kind, flags, 0, 0])
+        data.appendBE(sequence)
+        data.appendBE(UInt32(payload.count))
+        data.append(payload)
+        return data
+    }
+
+    public static func hello(codec: VideoCodec, width: UInt16, height: UInt16,
+                             fps: UInt16, bitrate: UInt32, udpPort: UInt16 = 0, sessionID: UInt32 = 0) -> Self {
+        var payload = Data([0, 1, codec.rawValue, 0]) // v1, TCP; no display-mode switch
+        if udpPort != 0 { payload[3] = 2 }
+        payload.appendBE(width)
+        payload.appendBE(height)
+        payload.appendBE(fps)
+        payload.appendBE(bitrate)
+        payload.append(72)
+        if udpPort != 0 { payload.appendBE(udpPort); payload.appendBE(sessionID) }
+        return Self(kind: 1, payload: payload)
+    }
+
+    public static func control(_ command: UInt8, value: UInt32? = nil) -> Self {
+        var payload = Data([command])
+        if let value { payload.appendBE(value) }
+        return Self(kind: 6, payload: payload)
+    }
+
+    public static func clipboard(_ text: String) -> Self {
+        var payload = Data(text.utf8.prefix(65_536))
+        // A byte limit must not split a multibyte Unicode scalar.
+        while String(data: payload, encoding: .utf8) == nil { payload.removeLast() }
+        return Self(kind: 14, payload: payload)
+    }
+
+    public static func mouse(x: UInt16, y: UInt16, buttons: UInt8, action: UInt8,
+                             scrollX: Int16 = 0, scrollY: Int16 = 0) -> Self {
+        var payload = Data()
+        payload.appendBE(x)
+        payload.appendBE(y)
+        payload.append(contentsOf: [buttons, action, 0, 0])
+        payload.appendBE(scrollX)
+        payload.appendBE(scrollY)
+        return Self(kind: 4, payload: payload)
+    }
+
+    public static func key(down: Bool, keysym: UInt32) -> Self {
+        var payload = Data([down ? 1 : 0, 0])
+        payload.appendBE(keysym)
+        return Self(kind: 5, payload: payload)
+    }
+}

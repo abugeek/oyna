@@ -31,8 +31,14 @@ impl Receiver {
     /// Creates a receiver for `session_id`.
     #[must_use]
     pub fn new(session_id: u32) -> Self {
+        Self::with_limits(session_id, 8, crate::packet::MAX_FRAME_SIZE)
+    }
+
+    /// Creates a receiver with platform-specific memory bounds.
+    #[must_use]
+    pub fn with_limits(session_id: u32, max_frames: usize, max_frame_size: usize) -> Self {
         Self {
-            assembler: FrameAssembler::new(session_id),
+            assembler: FrameAssembler::with_limits(session_id, max_frames, max_frame_size),
             last_arrival: None,
             gaps_us: VecDeque::with_capacity(GAP_WINDOW),
             received_packets: 0,

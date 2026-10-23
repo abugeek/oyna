@@ -44,6 +44,9 @@ struct HostOptions {
     var seconds: Double = 5
     var outPath: String = "orchardpane-selftest.h264"
     var listDisplays: Bool = false
+    var pairingKeyFile: String?
+    var mockStream: String?
+    var serviceName: String?
     var help: Bool = false
 
     static let usage = """
@@ -54,6 +57,7 @@ struct HostOptions {
 
     Options:
       --port N            TCP port to listen on (default 5901)
+      --name NAME         host name shown in nearby-host discovery
       --fps N             maximum capture/encode frame rate (default 144)
       --bitrate N         bitrate ceiling in kbps (default 20000)
       --codec NAME        auto (default), h264, or hevc
@@ -66,6 +70,8 @@ struct HostOptions {
       --show-cursor       draw the pointer into the captured frames
       --hide-cursor       do not capture the pointer (default)
       --list-displays     print available displays and exit
+      --pairing-key-file PATH  enable TLS 1.3 pairing; create a private key file if absent
+      --mock-stream PATH  replay an encodetest clip, synthetic stereo audio, and mock displays
       --selftest          capture and encode for --seconds, write an Annex-B file
       --encodetest        encode a synthetic pattern (no capture permission)
       --seconds N         selftest duration in seconds (default 5)
@@ -97,6 +103,10 @@ struct HostOptions {
         while index < arguments.count {
             let argument = arguments[index]
             switch argument {
+            case "--name":
+                let value = try nextValue(argument)
+                guard !value.isEmpty, value.utf8.count <= 63 else { throw HostError.unsupported("host name must be 1...63 UTF-8 bytes") }
+                options.serviceName = value
             case "--port":
                 let value = try nextValue(argument)
                 guard let port = UInt16(value), port > 0 else {
@@ -173,6 +183,10 @@ struct HostOptions {
                 options.outPath = try nextValue(argument)
             case "--list-displays":
                 options.listDisplays = true
+            case "--pairing-key-file":
+                options.pairingKeyFile = try nextValue(argument)
+            case "--mock-stream":
+                options.mockStream = try nextValue(argument)
             case "--help", "-h":
                 options.help = true
             default:
@@ -488,14 +502,14 @@ if options.encodeTest {
     }
 }
 
-if !CGPreflightScreenCaptureAccess() {
+if options.mockStream == nil, !CGPreflightScreenCaptureAccess() {
     log("warning: Screen Recording permission not granted yet — macOS will prompt on first capture")
 }
-if !InputInjector.ensureAccessibility() {
+if options.mockStream == nil, !InputInjector.ensureAccessibility() {
     log("warning: Accessibility permission not granted — remote keyboard/mouse will be dropped until you enable it in System Settings > Privacy & Security > Accessibility")
 }
 
-let advertiser = HostAdvertiser(port: options.port)
+let advertiser = HostAdvertiser(port: options.port, paired: options.pairingKeyFile != nil, name: options.serviceName)
 advertiser.start()
 
 let server = StreamServer(options: options)

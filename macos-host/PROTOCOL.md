@@ -290,3 +290,84 @@ The host serves **one client at a time**. A second connection receives a
 The service is advertised by the Swift host via `NetService` and browsed by
 the Windows app's `discover_orchard_hosts` command. It is independent of
 macOS Screen Sharing's `_rfb._tcp`; both can run at the same time.
+
+## Paired transport (optional)
+
+`--pairing-key-file PATH` replaces the public plaintext listener with Network.framework
+TLS (minimum TLS 1.3). The existing OPV1 backend binds only to an ephemeral
+loopback port. A backend connection is opened only after client authentication.
+The key file is Base64 of exactly 64 bytes: SHA-256 of the DER leaf certificate
+(32 bytes), followed by a cryptographically random client token (32 bytes).
+The client pins the exact certificate; it does not use public PKI for this private
+self-signed identity. Pairing codes must be obtained through a trusted channel.
+
+After TLS reaches ready, before OPV1:
+
+1. Client writes ASCII `OPA1` followed by the 32-byte token (36 bytes total).
+2. Host compares the token in constant time and replies `OPA1` plus byte `1`.
+3. Client sends the ordinary OPV1 hello. Invalid pin/token closes the connection;
+   there is no plaintext fallback. Unauthenticated bridges expire after 10 seconds.
+
+The host limits simultaneous TLS bridges to eight, stores its identity only in
+its private directory (0700, files 0600), and imports the PKCS#12 identity into
+memory without installing it in the user's keychain. Paired mode needs macOS 15+.
+Paired video/audio/input/clipboard stay on TLS/TCP; OPV2 is rejected for paired
+sessions because its current datagrams are unauthenticated and unencrypted.
+Bonjour TXT `security` is `pinned-tls13` or `legacy`. TXT `features` advertises
+`audio,clipboard,displays`; actual support is negotiated below. Discovery metadata
+is a hint, never a substitute for certificate/token verification.
+
+## Capability and utility extensions
+
+Older clients/hosts can ignore unknown packet types and control commands. A new
+client requests capabilities only after a successful helloAck. It must not send
+feature commands unless the capability is advertised.
+
+| Type | Direction | Payload |
+| --- | --- | --- |
+| 12 capabilities | host → client | UTF-8 JSON, up to 32 KB |
+| 13 audio | host → client | header below + interleaved PCM |
+| 14 clipboard | either | up to 65,536 UTF-8 bytes, no split Unicode scalar |
+| 15 notice | host → client | human-readable UTF-8 status |
+
+Capabilities version 1 contains `version:1`, `audio:Bool`, `clipboard:Bool`,
+`displays:[{id:UInt32,name:String,width:Int,height:Int}]`, and optional
+`frameRateControl:Bool`. Clients bound the display list to 32 entries.
+
+Control type 6 adds commands (one command byte plus optional big-endian u32):
+
+| Command | Value | Behavior |
+| --- | --- | --- |
+| 20 | absent | request capability packet |
+| 21 | 0 or 1 | disable/enable host audio, initially off |
+| 22 | display ID | release input, stop old media, select display and send a new helloAck |
+| 23 | absent | explicitly fetch clipboard as packet type 14 |
+
+Display reconfiguration reuses the reliable connection and negotiated quality.
+A client accepts a second helloAck only after it requested a display change.
+A fresh OPV2 receiver is needed when the sender restarts its frame numbering.
+Mouse framebuffer coordinates map through the selected display's desktop origin,
+including monitors with negative desktop coordinates. A failed switch emits a notice;
+client watchdogs recover if no new video can be produced.
+
+Control 3 now updates ScreenCaptureKit's minimum frame interval live on the
+macOS host, clamped to its configured maximum. Low-power/thermal clients may
+request 30 fps and restore their configured maximum later, without changing
+the host's desktop refresh mode.
+
+Audio type 13 header (16 bytes):
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 8 | PTS in microseconds, big-endian |
+| 8 | 4 | sample rate (24,000 / 44,100 / 48,000), big-endian |
+| 12 | 1 | channels (1 or 2) |
+| 13 | 1 | encoding (1 = signed 16-bit little-endian PCM) |
+| 14 | 2 | reserved zero |
+| 16 | remaining | interleaved PCM, whole frames, maximum 200 ms |
+
+The macOS host captures 48 kHz stereo system audio, excluding its own process.
+Audio starts only after command 21. Clipboard transfers are explicit text actions;
+receiving text updates the host clipboard, rather than simulating a paste shortcut.
+The mock host returns deterministic clipboard text and logs writes without touching
+the real desktop clipboard.

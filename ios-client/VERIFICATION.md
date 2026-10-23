@@ -1,0 +1,89 @@
+# Verification — 23 October 2026
+
+Xcode 27.0, Swift 6.4, iOS 27.0 target. Native code uses Swift 6 language mode
+and complete concurrency checking. Simulator signing is required for Keychain.
+
+## Automated checks
+
+- 18 shared Swift tests, including a live TLS integration test. Valid certificate
+  pin/token accepted; wrong pin and wrong token rejected. Boundaries include TCP
+  fragmentation, Annex-B delimiters/parameters, audio formats/lengths, Unicode
+  clipboard limits, ACK transport, exact input bytes, hardware key release,
+  letterboxing, zoom transforms, secondary-display origin, retry caps and adaptation.
+- 44 Rust transport tests, including new C-adapter FEC loss recovery, frame
+  reordering, ownership, feedback, null pointers and malformed datagrams.
+- 126 repository Rust tests with `--exclude orchardpane-tauri`; 135 with the
+  complete workspace. No failures. Transport Clippy and workspace formatting pass.
+- Existing web UI typecheck, lint and production build pass. macOS Swift spike,
+  macOS host, generic simulator (arm64/x86_64) and signed arm64 iPhone builds pass.
+- Nine native UI cases cover H.264 touch/drag/text/special keys/Control+A,
+  HEVC, HEVC rejection/fallback, discovery, paired audio and both clipboard
+  directions, display switching, trackpad/scroll/right click, pinch/reset,
+  full screen/landscape, persisted Keychain credentials, foreground resume,
+  OPV2 playback, corrupt video recovery, dropped TCP and frozen video with live
+  control traffic. `test-mock.sh` also checks the input wire log.
+
+Final complete harness run: all nine UI cases passed (zero failures), followed
+by a passing wire check for click/drag/release, `hello`, Tab, Escape, Control+A,
+and key releases. The result bundle is
+`.build/Logs/Test/Test-OrchardMobile-2026.10.23_05-12-16-+0500.xcresult`.
+
+The harness creates real VideoToolbox H.264/HEVC clips at 1280×720/30 fps.
+Legacy replays split TCP writes into 257/251-byte chunks. Credentials are temporary,
+kept out of launch arguments and logs, imported into Keychain, and removed with
+fixture cleanup. No Screen Recording or Accessibility permission is needed for mocks.
+
+## Device and live-host observations
+
+- Installed and launched on the connected iPhone 15 Pro Max, iOS 27.0.1, using
+  development signing. Paired TLS replay on Wi-Fi produced approximately 30 fps,
+  8.6 ms average decode time and 15.2 ms control RTT in one sampled interval.
+  At 1,055 decoded frames: zero observed decoder/recovery errors or reconnects,
+  1,046 completed audio playback callbacks, and one audio queue reset. A longer
+  sample reached 4,693 frames and 4,684 playback callbacks with the same single
+  queue reset, zero video recovery errors and zero reconnects. The final installed
+  build was launched again and produced fresh paired video/audio diagnostics.
+- The initial client also verified H.264/HEVC on this iPhone and received actual
+  touch/drag/release packets from the phone. Enhanced gestures and keyboard
+  layouts have simulator UI coverage; see the remaining manual checks below.
+- iPad Pro 11 simulator: OPV2 mock playback held around 30 fps, 4.3 ms decode,
+  zero observed decoder/recovery errors and no reconnects in the retained sample
+  at 1,084 frames. An earlier load test exposed event-queue pressure; the client
+  now retains TCP reads until consumed and coalesces timer wakeups.
+- A real ScreenCaptureKit/VideoToolbox Mac host streamed over paired TLS to the
+  iPad simulator: 1114×720, about 30 fps in a changing desktop sample, with audio
+  packets and completed playback callbacks. At 1,141 frames, zero observed
+  decoder/recovery errors or reconnects. The host advertised 60 fps; observed
+  desktop/capture cadence was lower. This is not a 60/120 fps benchmark.
+  Later the capture source became unavailable and the host closed the session;
+  busy/unavailable capture responses are treated as retryable by the client.
+- Existing Windows host `192.168.1.5:5901` accepted TCP connections but returned
+  no OPV1 response to either TCP or UDP requests during this run. Its live
+  streaming path could not be validated. It has not received the new macOS
+  pairing/audio/clipboard/display extensions.
+
+All timing samples are local diagnostic observations, not glass-to-glass latency
+or a controlled performance comparison. Queue resets differ from individual
+lost audio buffers; decoder recovery counts do not count every network loss.
+
+## Remaining manual/release checks
+
+- Physical external keyboard, Bluetooth audio route changes/calls, VoiceOver,
+  largest accessibility text sizes, freely resized iPad windows, multiple active
+  audio windows, and long physical-device landscape sessions need hands-on QA.
+- Thermal/power adaptation has controller coverage and live frame-rate support;
+  no device was deliberately overheated. No sustained 120 fps or WAN-loss claim.
+- Audio is uncompressed PCM with bounded buffering and approximate A/V sync.
+  Secure UDP, compressed audio, file clipboard, microphone return, Internet
+  rendezvous and independent per-client token revocation are separate extensions.
+- Workspace Clippy still fails on pre-existing non-Windows input-injector stubs:
+  unused x/y/delta/keysym parameters and an unnecessary return in
+  `crates/input-injector/src/lib.rs`. The changed transport target is Clippy-clean.
+- Xcode emits internal test-runner QoS/debugger/accessibility-bundle warnings.
+  Automatic diagnostic collection is disabled because it previously hung after
+  successful tests. The audio-session main-thread activation warning was fixed
+  by using asynchronous activation/deactivation with shared window leases.
+
+Evidence is retained locally in `.build/verification/`, `.build/Logs/Test/`,
+`.build-signed/UpgradeFinal.xcresult`, and temporary build/test logs. These are
+ignored by Git. Reproduce with `bash ios-client/test-mock.sh SIMULATOR_ID`.

@@ -17,6 +17,7 @@ let package = Package(
     products: [
         .executable(name: "orchardpane-host", targets: ["OrchardPaneHost"])
     ],
+    dependencies: [.package(path: "../apple-client-core")],
     targets: [
         .target(
             name: "COPV2",
@@ -25,7 +26,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "OrchardPaneHost",
-            dependencies: ["COPV2"],
+            dependencies: ["COPV2", .product(name: "OrchardStreamCore", package: "apple-client-core")],
             path: "Sources/OrchardPaneHost",
             linkerSettings: [
                 .unsafeFlags(["-L", rustLibraryDirectory, "-lorchardpane_transport"]),

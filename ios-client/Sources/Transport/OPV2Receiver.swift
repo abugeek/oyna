@@ -1,0 +1,56 @@
+import COPV2Receiver
+import Foundation
+import OrchardStreamCore
+
+/// Confined to StreamEngine's actor; the Rust handle is never shared.
+final class OPV2Receiver {
+    private let handle: UnsafeMutableRawPointer
+    private var previousPTS: UInt32 = 0
+    private var epoch: UInt64 = 0
+
+    init(sessionID: UInt32) throws {
+        guard let handle = opv2_receiver_new(sessionID) else { throw ClientError.message("Could not create UDP receiver.") }
+        self.handle = handle
+    }
+    deinit { opv2_receiver_free(handle) }
+
+    func ingest(_ data: Data) {
+        data.withUnsafeBytes { bytes in
+            // Malformed or foreign datagrams are discarded by the shared core.
+            if let base = bytes.bindMemory(to: UInt8.self).baseAddress {
+                let result = opv2_receiver_ingest(handle, base, bytes.count)
+                if result != 0 { return }
+            }
+        }
+    }
+
+    func frames() -> [VideoAccessUnit] {
+        var frames: [VideoAccessUnit] = []
+        var raw = Opv2ReceivedFrame()
+        while opv2_receiver_pop(handle, &raw) == 1, let data = raw.data {
+            if raw.pts_us < previousPTS, previousPTS - raw.pts_us > UInt32.max / 2 { epoch += 1 << 32 }
+            previousPTS = raw.pts_us
+            frames.append(VideoAccessUnit(ptsMicroseconds: epoch + UInt64(raw.pts_us),
+                isKeyframe: raw.keyframe != 0, data: Data(bytes: data, count: raw.len)))
+        }
+        return frames
+    }
+
+    func poll() -> (Bool, [OPV1Packet]) {
+        let keyframe = opv2_receiver_poll(handle) != 0
+        var controls: [OPV1Packet] = []
+        var pointer: UnsafePointer<UInt8>?
+        var length = 0
+        while opv2_receiver_control(handle, &pointer, &length) == 1, let pointer {
+            controls.append(OPV1Packet(kind: 9, payload: Data(bytes: pointer, count: length)))
+        }
+        return (keyframe, controls)
+    }
+
+    func report(rtt: UInt32, fps: UInt16) -> OPV1Packet {
+        var bytes = [UInt8](repeating: 0, count: 28)
+        let status = opv2_receiver_report(handle, &bytes, rtt, UInt32(1000 / max(1, fps)))
+        if status != 0 { return OPV1Packet(kind: 10, payload: Data(repeating: 0, count: 28)) }
+        return OPV1Packet(kind: 10, payload: Data(bytes))
+    }
+}
