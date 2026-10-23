@@ -2,7 +2,7 @@
 //!
 //! The Android client owns one handle per connection and calls every method
 //! from a single UDP coroutine, matching the iOS adapter's confinement rules.
-#![allow(unsafe_code, clippy::missing_safety_doc)]
+#![allow(unsafe_code, clippy::missing_safety_doc, unreachable_pub)]
 
 use std::ffi::c_void;
 use std::slice;
@@ -18,8 +18,8 @@ use crate::receiver_ffi::{
 
 #[no_mangle]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNew(
-    _env: JNIEnv,
-    _this: JObject,
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
     session_id: jint,
 ) -> jlong {
     opv2_receiver_new(session_id as u32) as jlong
@@ -27,10 +27,10 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNew(
 
 #[no_mangle]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeIngest(
-    mut env: JNIEnv,
-    _this: JObject,
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
     handle: jlong,
-    data: JByteArray,
+    data: JByteArray<'_>,
 ) -> jint {
     let Ok(bytes) = env.convert_byte_array(data) else {
         return -1;
@@ -45,8 +45,8 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeIngest(
 
 #[no_mangle]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePop(
-    mut env: JNIEnv,
-    _this: JObject,
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
     handle: jlong,
 ) -> jbyteArray {
     if handle == 0 {
@@ -74,8 +74,8 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePop(
 
 #[no_mangle]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePoll(
-    _env: JNIEnv,
-    _this: JObject,
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
     handle: jlong,
 ) -> jboolean {
     if handle == 0 {
@@ -87,8 +87,8 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePoll(
 
 #[no_mangle]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeControl(
-    mut env: JNIEnv,
-    _this: JObject,
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
     handle: jlong,
 ) -> jbyteArray {
     if handle == 0 {
@@ -114,8 +114,8 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeControl(
 
 #[no_mangle]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeReport(
-    mut env: JNIEnv,
-    _this: JObject,
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
     handle: jlong,
     rtt_ms: jint,
     frame_interval_ms: jint,
@@ -145,8 +145,8 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeReport(
 
 #[no_mangle]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeFree(
-    _env: JNIEnv,
-    _this: JObject,
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
     handle: jlong,
 ) {
     if handle != 0 {

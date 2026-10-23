@@ -102,7 +102,7 @@ work plus the completed iOS/macOS feature branch.
 ### Build/test result
 
 - `cargo test -p orchardpane-transport`: **44 passed**.
-- `cargo test -p orchardpane-windows-host`: **3 passed**, keyboard integration
+- `cargo test -p orchardpane-windows-host`: **5 passed**, keyboard integration
   ignored (requires an interactive desktop).
 - `cargo check --workspace --exclude orchardpane-tauri`: clean.
 - `cargo check -p orchardpane-tauri`: clean.
