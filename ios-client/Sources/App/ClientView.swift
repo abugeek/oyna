@@ -13,6 +13,18 @@ struct ClientView: View {
             VStack(spacing: 0) {
                 if session.isConnected {
                     RemoteVideoView(session: session)
+                        .overlay {
+                            if showsKeyboard {
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { toggleKeyboard() }
+                                    .gesture(
+                                        DragGesture(minimumDistance: 8).onEnded { _ in
+                                            toggleKeyboard()
+                                        }
+                                    )
+                            }
+                        }
                     if !fullScreen && !showsKeyboard && verticalSizeClass == .regular {
                         Text(session.status).font(.footnote).foregroundStyle(.secondary).padding(.top)
                     }
