@@ -54,6 +54,7 @@ class StreamClient(
     udp: Boolean = true,
     private val forceH264: Boolean = false,
     pairingCode: String? = null,
+    private val requestedFps: Int = 30,
 ) {
     data class Frame(
         val data: ByteArray,
@@ -566,7 +567,12 @@ class StreamClient(
         udpSessionId = 0
         if (wantsUdp) {
             try {
-                val datagram = DatagramSocket().apply { soTimeout = 10 }
+                val datagram = DatagramSocket().apply {
+                    soTimeout = 10
+                    // Prefer WMM voice/expedited handling on APs that respect
+                    // the DSCP marking. Failure is harmless on older stacks.
+                    runCatching { trafficClass = 0xB8 }
+                }
                 val session = Random.nextInt(1, Int.MAX_VALUE)
                 val receiver = Opv2Receiver(session, pairing?.token)
                 udpSocket = datagram
@@ -811,6 +817,9 @@ class StreamClient(
         var lastDatagramAt = System.nanoTime()
         var firstDatagramAt = 0L
         var sawDatagram = false
+        var qualityWindowStart = 0L
+        var qualityMediaDatagrams = 0
+        var qualityFrames = 0
         if (udpSourcePort != 0) {
             runCatching {
                 val address = InetAddress.getByName(host)
@@ -833,6 +842,12 @@ class StreamClient(
                         lastDatagramAt = now
                         if (firstDatagramAt == 0L) {
                             firstDatagramAt = now
+                            qualityWindowStart = now
+                            qualityMediaDatagrams = 0
+                            qualityFrames = 0
+                        }
+                        if (datagram.length >= MEDIA_DATAGRAM_MIN_BYTES) {
+                            qualityMediaDatagrams++
                         }
                         val result = receiver.ingest(datagram.data.copyOf(datagram.length))
                         if (result != 0 && ingestErrors++ < 5) {
@@ -849,7 +864,33 @@ class StreamClient(
                     break
                 }
                 val receivedFrames = drainUdpFrames(receiver)
+                qualityFrames += receivedFrames
                 val now = System.nanoTime()
+                if (qualityWindowStart != 0L &&
+                    now - qualityWindowStart >= UDP_QUALITY_WINDOW_NS
+                ) {
+                    val seconds = (now - qualityWindowStart) / 1_000_000_000.0
+                    val expectedFrames = currentFps * seconds
+                    // Only judge a window that carries real media; idle
+                    // heartbeats must not make a static screen look lossy.
+                    val hasMedia = qualityMediaDatagrams >=
+                        maxOf(10, (expectedFrames * 2).toInt())
+                    val completed = qualityFrames / expectedFrames.coerceAtLeast(1.0)
+                    if (hasMedia && completed < UDP_MIN_FRAME_COMPLETION) {
+                        Log.w(
+                            TAG,
+                            "UDP video loss: completed ${"%.0f".format(completed * 100)}% " +
+                                "of ${expectedFrames.toInt()} frames; switching to TCP",
+                        )
+                        wantsUdp = false
+                        _status.value = "UDP video loss; switching to TCP"
+                        closeSocket()
+                        return
+                    }
+                    qualityWindowStart = now
+                    qualityMediaDatagrams = 0
+                    qualityFrames = 0
+                }
                 // A datagram every second is expected even when the screen is
                 // static. A long silence means the AP roamed, the NAT mapping
                 // changed, or the radio path died while TCP stayed healthy.
@@ -956,7 +997,7 @@ class StreamClient(
                 writeByte(if (hasUdp) 2 else 0)
                 writeShort(1280)
                 writeShort(720)
-                writeShort(61)
+                writeShort(requestedFps.coerceIn(1, 120))
                 writeInt(6_000)
                 writeByte(72)
                 if (hasUdp) {
@@ -1070,6 +1111,9 @@ class StreamClient(
         private const val UDP_RECOVERY_STABLE_NS = 10_000_000_000L
         private const val LEGACY_UDP_PROBE_TIMEOUT_NS = 3_000_000_000L
         private const val MAX_UDP_RECOVERIES = 3
+        private const val UDP_QUALITY_WINDOW_NS = 3_000_000_000L
+        private const val MEDIA_DATAGRAM_MIN_BYTES = 500
+        private const val UDP_MIN_FRAME_COMPLETION = 0.80
     }
 }
 

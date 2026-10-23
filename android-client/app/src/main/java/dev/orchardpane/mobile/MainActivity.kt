@@ -9,6 +9,7 @@ import android.graphics.SurfaceTexture
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
@@ -85,7 +86,9 @@ class MainActivity : ComponentActivity() {
     private var port = DEFAULT_PORT
     private var udp = true
     private var forceH264 = false
+    private var requestedFps = 30
     private var pairingCode: String? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var client: StreamClient? = null
     private var decoder: VideoDecoder? = null
     private var sessionJob: Job? = null
@@ -165,6 +168,7 @@ class MainActivity : ComponentActivity() {
         // sustain 1080p60 and fall behind the live stream. HEVC remains
         // available with --ez h264 false for devices that decode it well.
         forceH264 = intent.getBooleanExtra("h264", true)
+        requestedFps = intent.getIntExtra("fps", 30).takeIf { it in 1..120 } ?: 30
         pairingCode = (intent.getStringExtra("pairing") ?: intent.getStringExtra("pairingCode"))
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
@@ -349,6 +353,33 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { onClick() }
         }
 
+    @Suppress("DEPRECATION")
+    private fun acquireWifiLock() {
+        if (wifiLock != null) {
+            return
+        }
+        runCatching {
+            val wifi = applicationContext.getSystemService(WifiManager::class.java)
+            wifiLock = wifi.createWifiLock(
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                "orchardpane:stream",
+            ).apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+            Log.i("OrchardMobile", "high-performance Wi-Fi lock acquired")
+        }.onFailure {
+            Log.w("OrchardMobile", "could not acquire Wi-Fi lock", it)
+        }
+    }
+
+    private fun releaseWifiLock() {
+        wifiLock?.let {
+            runCatching { if (it.isHeld) it.release() }
+            wifiLock = null
+        }
+    }
+
     private fun startSession() {
         val currentSurface = surface
         if (!surfaceReady || currentSurface == null || sessionStarted) {
@@ -359,7 +390,8 @@ class MainActivity : ComponentActivity() {
         pendingMousePress = false
         pendingMouseButtons = 0
         gamepadButtons = 0
-        val stream = StreamClient(host, port, udp, forceH264, pairingCode)
+        acquireWifiLock()
+        val stream = StreamClient(host, port, udp, forceH264, pairingCode, requestedFps)
         val clock = PlaybackClock()
         val videoDecoder = VideoDecoder(clock)
         val player = AudioPlayer(clock).also { it.start() }
@@ -472,6 +504,7 @@ class MainActivity : ComponentActivity() {
 
     private fun stopSession() {
         sessionStarted = false
+        releaseWifiLock()
         relativeDown = false
         gamepadJob?.cancel()
         gamepadJob = null

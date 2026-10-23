@@ -135,6 +135,12 @@ Android-to-macOS path on real hardware.
   preserves the geometry advertised in the ACK and only changes capture/encode
   size. The Android overflow counter was also corrected to count actual
   `DROP_OLDEST` evictions.
+- **2.4 GHz video loss.** On the Honor 9X at `2462 MHz`, RSSI around -59 dBm,
+  Android completed only 14-23 of the host's 30 fps at 720p30 over UDP. TCP
+  decoded the full 30 fps. The Android client now requests 30 fps by default,
+  holds a high-performance Wi-Fi lock, marks media with DSCP, and switches to
+  TCP after a three-second window with media datagrams and under 80% completed
+  frames. The fallback is exercised by the real test and reconnects over TCP.
 - **Audio on macOS under load.** With a 50 fps moving desktop, video remained
   clean but Android reported `played=1400 dropped=146 (8.95%) overflow=146`.
   The Windows sample-count PTS/capture queue fix is covered by unit tests but
