@@ -2,18 +2,19 @@
 //!
 //! The encoder callback must never block on fragmentation, Reed-Solomon parity,
 //! pacing, or a UDP write. A bounded command queue decouples it from the sender
-//! thread; when the queue is full the newest frame is dropped and counted so the
-//! stream can re-synchronize on the next keyframe instead of building latency.
+//! thread; when the queue is full the oldest video frame is evicted so the
+//! viewer stays at the live edge instead of replaying a stale backlog. Dropping
+//! a frame creates an id gap, which makes the receiver request a keyframe.
 //!
 //! NACKs and receiver reports enter through the same command queue. The sender
 //! thread owns the fragmenter, retransmit cache, and pacer, so no transport
 //! state is shared across threads except the atomics used for statistics and the
 //! ABR controller.
 
+use std::collections::VecDeque;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver as StdReceiver, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -106,10 +107,105 @@ impl SenderStats {
     }
 }
 
+/// Bounded command queue that prefers the newest video frame.
+///
+/// A slow network or encoder must not make the viewer replay a backlog of
+/// stale frames. Controls stay ordered and are retained when possible; when
+/// the queue fills, the oldest video frame is evicted. Dropping a frame leaves
+/// a frame-id gap, which makes the receiver request a fresh keyframe.
+#[derive(Debug)]
+struct CommandQueue {
+    state: Mutex<QueueState>,
+    wake: Condvar,
+    capacity: usize,
+}
+
+#[derive(Debug, Default)]
+struct QueueState {
+    commands: VecDeque<Command>,
+    closed: bool,
+}
+
+impl CommandQueue {
+    fn new(capacity: usize) -> Self {
+        Self {
+            state: Mutex::new(QueueState::default()),
+            wake: Condvar::new(),
+            capacity: capacity.max(1),
+        }
+    }
+
+    fn push_frame(&self, command: Command, stats: &SenderStats) -> Result<(), SenderError> {
+        let mut state = self.state.lock().map_err(|_| SenderError::Closed)?;
+        if state.closed {
+            return Err(SenderError::Closed);
+        }
+        if state.commands.len() >= self.capacity {
+            if let Some(position) = state
+                .commands
+                .iter()
+                .position(|item| matches!(item, Command::Frame { .. }))
+            {
+                state.commands.remove(position);
+                stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
+            } else {
+                state.commands.pop_front();
+                stats.dropped_packets.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        state.commands.push_back(command);
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    fn push_control(&self, command: Command, stats: &SenderStats) -> Result<(), SenderError> {
+        let mut state = self.state.lock().map_err(|_| SenderError::Closed)?;
+        if state.closed {
+            return Err(SenderError::Closed);
+        }
+        if state.commands.len() >= self.capacity {
+            if let Some(position) = state
+                .commands
+                .iter()
+                .position(|item| matches!(item, Command::Frame { .. }))
+            {
+                state.commands.remove(position);
+                stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
+            } else {
+                state.commands.pop_front();
+                stats.dropped_packets.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        state.commands.push_back(command);
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    fn pop(&self) -> Option<Command> {
+        let mut state = self.state.lock().ok()?;
+        loop {
+            if let Some(command) = state.commands.pop_front() {
+                return Some(command);
+            }
+            if state.closed {
+                return None;
+            }
+            state = self.wake.wait(state).ok()?;
+        }
+    }
+
+    fn close(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.closed = true;
+            self.wake.notify_all();
+        }
+    }
+}
+
 /// A sender runtime that owns a bounded queue and a background UDP thread.
 #[derive(Debug)]
 pub struct ThreadedSender {
-    tx: Option<SyncSender<Command>>,
+    queue: Option<Arc<CommandQueue>>,
     join: Option<JoinHandle<()>>,
     stats: Arc<SenderStats>,
     abr: Arc<Mutex<AbrController>>,
@@ -190,14 +286,15 @@ impl ThreadedSender {
         )?)?;
 
         let session_id = config.session_id;
-        let (tx, rx) = sync_channel(config.queue_frames.max(1));
+        let queue = Arc::new(CommandQueue::new(config.queue_frames.max(1)));
+        let thread_queue = Arc::clone(&queue);
         let stats = Arc::new(SenderStats::default());
         let thread_stats = Arc::clone(&stats);
         let join = thread::Builder::new()
             .name("opv2-sender".to_string())
             .spawn(move || {
                 sender_loop(
-                    &rx,
+                    &thread_queue,
                     &socket,
                     &mut fragmenter,
                     &mut cache,
@@ -209,7 +306,7 @@ impl ThreadedSender {
             })?;
 
         Ok(Self {
-            tx: Some(tx),
+            queue: Some(queue),
             join: Some(join),
             stats,
             abr: Arc::new(Mutex::new(abr)),
@@ -225,9 +322,9 @@ impl ThreadedSender {
     ///
     /// # Errors
     ///
-    /// Returns [`SenderError::QueueFull`] when the encoder is ahead of the
-    /// network, [`SenderError::Closed`] after shutdown, or
-    /// [`SenderError::EmptyFrame`] for an empty access unit.
+    /// Returns [`SenderError::Closed`] after shutdown or
+    /// [`SenderError::EmptyFrame`] for an empty access unit. A full queue
+    /// evicts an older frame instead of blocking the encoder.
     pub fn send_frame(&self, data: &[u8], pts_us: u32, keyframe: bool) -> Result<u32, SenderError> {
         if data.is_empty() {
             return Err(SenderError::EmptyFrame);
@@ -239,15 +336,11 @@ impl ThreadedSender {
             keyframe,
             data: data.to_vec(),
         };
-        match self.tx.as_ref() {
-            Some(tx) => match tx.try_send(command) {
-                Ok(()) => Ok(frame_id),
-                Err(TrySendError::Full(_)) => {
-                    self.stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
-                    Err(SenderError::QueueFull)
-                }
-                Err(TrySendError::Disconnected(_)) => Err(SenderError::Closed),
-            },
+        match self.queue.as_ref() {
+            Some(queue) => {
+                queue.push_frame(command, &self.stats)?;
+                Ok(frame_id)
+            }
             None => Err(SenderError::Closed),
         }
     }
@@ -312,15 +405,8 @@ impl ThreadedSender {
     }
 
     fn try_command(&self, command: Command) -> Result<(), SenderError> {
-        match self.tx.as_ref() {
-            Some(tx) => match tx.try_send(command) {
-                Ok(()) => Ok(()),
-                Err(TrySendError::Full(_)) => {
-                    self.stats.dropped_packets.fetch_add(1, Ordering::Relaxed);
-                    Err(SenderError::QueueFull)
-                }
-                Err(TrySendError::Disconnected(_)) => Err(SenderError::Closed),
-            },
+        match self.queue.as_ref() {
+            Some(queue) => queue.push_control(command, &self.stats),
             None => Err(SenderError::Closed),
         }
     }
@@ -328,9 +414,8 @@ impl ThreadedSender {
 
 impl Drop for ThreadedSender {
     fn drop(&mut self) {
-        if let Some(tx) = self.tx.take() {
-            let _ = tx.try_send(Command::Stop);
-            drop(tx);
+        if let Some(queue) = self.queue.take() {
+            queue.close();
         }
         if let Some(join) = self.join.take() {
             let _ = join.join();
@@ -349,12 +434,11 @@ enum Command {
     Nack(NackRequest),
     SetBitrate(u32),
     SetParity(u8),
-    Stop,
 }
 
 #[allow(clippy::too_many_arguments)]
 fn sender_loop(
-    rx: &StdReceiver<Command>,
+    queue: &CommandQueue,
     socket: &UdpSocket,
     fragmenter: &mut Fragmenter,
     cache: &mut RetransmitCache,
@@ -364,7 +448,7 @@ fn sender_loop(
     cipher: Option<&MediaCipher>,
 ) {
     let mut crypto_counter = 0u64;
-    while let Ok(command) = rx.recv() {
+    while let Some(command) = queue.pop() {
         match command {
             Command::Frame {
                 frame_id,
@@ -422,7 +506,6 @@ fn sender_loop(
             Command::SetParity(parity) => {
                 let _ = fragmenter.set_parity_shards(parity);
             }
-            Command::Stop => break,
         }
     }
 }
@@ -544,6 +627,34 @@ mod tests {
         assert_eq!(stats.frames_sent, 1);
         assert_eq!(stats.packets_sent, 7);
         assert_eq!(stats.dropped_frames, 0);
+    }
+
+    #[test]
+    fn queue_evicts_the_oldest_frame() {
+        let queue = CommandQueue::new(2);
+        let stats = SenderStats::default();
+        for frame_id in 0..3 {
+            queue
+                .push_frame(
+                    Command::Frame {
+                        frame_id,
+                        pts_us: frame_id,
+                        keyframe: false,
+                        data: vec![frame_id as u8],
+                    },
+                    &stats,
+                )
+                .unwrap();
+        }
+        let mut ids = Vec::new();
+        queue.close();
+        while let Some(command) = queue.pop() {
+            if let Command::Frame { frame_id, .. } = command {
+                ids.push(frame_id);
+            }
+        }
+        assert_eq!(ids, vec![1, 2]);
+        assert_eq!(stats.snapshot().dropped_frames, 1);
     }
 
     #[test]
