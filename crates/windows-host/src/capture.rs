@@ -29,7 +29,7 @@ use windows::Win32::Graphics::Direct3D::{ID3DBlob, D3D11_PRIMITIVE_TOPOLOGY_TRIA
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Device, ID3D11PixelShader, ID3D11RasterizerState, ID3D11RenderTargetView,
     ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader,
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_COMPARISON_NEVER,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_COMPARISON_NEVER,
     D3D11_CPU_ACCESS_READ, D3D11_CULL_NONE, D3D11_FILL_SOLID, D3D11_FILTER_MIN_MAG_MIP_LINEAR,
     D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_RASTERIZER_DESC, D3D11_SAMPLER_DESC,
     D3D11_TEXTURE2D_DESC, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
@@ -68,6 +68,8 @@ pub struct CaptureFlags {
     pub epoch_us: Arc<AtomicU64>,
     pub sink: Arc<dyn FrameSink>,
     pub fps: u32,
+    pub target_width: u32,
+    pub target_height: u32,
     pub bitrate_bps: u32,
     pub codec: u8,
 }
@@ -382,8 +384,8 @@ struct Converter {
     source: ID3D11Texture2D,
     target: ID3D11Texture2D,
     encoder_texture: ID3D11Texture2D,
-    staging: ID3D11Texture2D,
-    source_is_bgra: bool,
+    sync_staging: ID3D11Texture2D,
+    direct_copy: bool,
     source_view: ID3D11ShaderResourceView,
     target_view: ID3D11RenderTargetView,
     vertex: ID3D11VertexShader,
@@ -401,11 +403,11 @@ struct EncoderState {
     frame_count: u64,
     gop: u64,
     last_encoded_capture_us: Option<u64>,
+    last_copied_capture_us: Option<u64>,
     last_log: Instant,
     captured_since_log: u64,
     encoded_since_log: u64,
     encode_us_since_log: u64,
-    debugged: bool,
 }
 
 fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Error>> {
@@ -484,15 +486,28 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
             previous_acquisition_us.map_or(0, |previous| capture_host_us.saturating_sub(previous));
         previous_acquisition_us = Some(capture_host_us);
         state.captured_since_log = state.captured_since_log.saturating_add(1);
-        if state
+        let encode_due = state
             .last_encoded_capture_us
-            .is_some_and(|last| capture_host_us.saturating_sub(last) < frame_interval_us)
-        {
+            .is_none_or(|last| capture_host_us.saturating_sub(last) >= frame_interval_us);
+        // Keep the encoder input at the newest desktop frame even when this
+        // acquisition is not due for encoding. On 70 Hz desktops the next frame
+        // can always arrive just under the 60 Hz deadline; skipping the copy
+        // here leaves NVENC re-encoding a single stale frame forever. Copy at
+        // most slightly faster than the encode cadence so a 300 Hz desktop does
+        // not turn into a 300 Hz GPU copy loop.
+        let copy_due = state
+            .last_copied_capture_us
+            .is_none_or(|last| capture_host_us.saturating_sub(last) >= frame_interval_us * 3 / 4);
+        if copy_due || encode_due {
+            state.last_copied_capture_us = Some(capture_host_us);
+            copy_frame_to_encoder(state, &frame);
+        }
+        if !encode_due {
+            drop(frame);
             continue;
         }
         state.last_encoded_capture_us = Some(capture_host_us);
 
-        copy_frame_to_encoder(state, &frame);
         // Keep the duplication frame alive until the encoder has consumed the
         // copied texture; releasing it first can let the GPU copy race with
         // DXGI recycling the source and produce a black frame.
@@ -520,7 +535,7 @@ fn copy_frame_to_encoder(
 ) {
     unsafe {
         let context = frame.device_context();
-        if state.converter.source_is_bgra {
+        if state.converter.direct_copy {
             context.CopyResource(&state.converter.encoder_texture, frame.texture());
         } else {
             context.CopyResource(&state.converter.source, frame.texture());
@@ -552,9 +567,39 @@ fn copy_frame_to_encoder(
         // returns. Flush so the GPU copy is submitted before the source texture
         // can be recycled; without this the encoder can read a black frame.
         context.Flush();
-        if !state.debugged {
-            state.debugged = true;
-            save_debug_target(context, &state.converter, frame.width(), frame.height());
+        // Flush only submits the copy. Wait for it to finish before NVENC reads
+        // the registered texture, otherwise keyframes can be captured while the
+        // copy is still in flight and the whole GOP is encoded black.
+        let sync_box = D3D11_BOX {
+            left: 0,
+            top: 0,
+            front: 0,
+            right: 1,
+            bottom: 1,
+            back: 1,
+        };
+        context.CopySubresourceRegion(
+            &state.converter.sync_staging,
+            0,
+            0,
+            0,
+            0,
+            &state.converter.encoder_texture,
+            0,
+            Some(&sync_box),
+        );
+        let mut sync_mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        if context
+            .Map(
+                &state.converter.sync_staging,
+                0,
+                D3D11_MAP_READ,
+                0,
+                Some(&raw mut sync_mapped),
+            )
+            .is_ok()
+        {
+            context.Unmap(&state.converter.sync_staging, 0);
         }
     }
 }
@@ -619,8 +664,8 @@ fn initialize_encoder(
     frame: &windows_capture::dxgi_duplication_api::DxgiDuplicationFrame<'_>,
     flags: &CaptureFlags,
 ) -> Result<EncoderState, Box<dyn Error>> {
-    let width = frame.width();
-    let height = frame.height();
+    let width = flags.target_width.max(2) & !1;
+    let height = flags.target_height.max(2) & !1;
     let codec_guid = if flags.codec == 2 {
         NV_ENC_CODEC_HEVC_GUID
     } else {
@@ -667,11 +712,11 @@ fn initialize_encoder(
         frame_count: 0,
         gop: u64::from(fps.saturating_mul(2)),
         last_encoded_capture_us: None,
+        last_copied_capture_us: None,
         last_log: Instant::now(),
         captured_since_log: 0,
         encoded_since_log: 0,
         encode_us_since_log: 0,
-        debugged: false,
     })
 }
 
@@ -811,10 +856,10 @@ fn create_converter(
             .CreateSamplerState(&raw const sampler_desc, Some(&raw mut sampler))
             .map_err(|error| -> Box<dyn Error> { format!("create sampler: {error}").into() })?;
 
-        let mut staging = None;
-        let staging_create = D3D11_TEXTURE2D_DESC {
-            Width: width,
-            Height: height,
+        let mut sync_staging = None;
+        let sync_create = D3D11_TEXTURE2D_DESC {
+            Width: 1,
+            Height: 1,
             MipLevels: 1,
             ArraySize: 1,
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -828,12 +873,12 @@ fn create_converter(
             MiscFlags: 0,
         };
         device
-            .CreateTexture2D(&raw const staging_create, None, Some(&raw mut staging))
+            .CreateTexture2D(&raw const sync_create, None, Some(&raw mut sync_staging))
             .map_err(|error| -> Box<dyn Error> {
-                format!("create debug staging: {error}").into()
+                format!("create copy sync staging: {error}").into()
             })?;
-        let staging = staging.ok_or_else(|| -> Box<dyn Error> {
-            "D3D11 did not create debug staging".to_string().into()
+        let sync_staging = sync_staging.ok_or_else(|| -> Box<dyn Error> {
+            "D3D11 did not create copy sync staging".to_string().into()
         })?;
 
         let rasterizer_desc = D3D11_RASTERIZER_DESC {
@@ -856,8 +901,10 @@ fn create_converter(
             source: source_texture,
             target: target_texture,
             encoder_texture,
-            staging,
-            source_is_bgra: source_desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM,
+            sync_staging,
+            direct_copy: source_desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM
+                && source_desc.Width == width
+                && source_desc.Height == height,
             source_view,
             target_view,
             vertex: vertex_shader.ok_or_else(|| -> Box<dyn Error> {
@@ -880,71 +927,6 @@ fn create_converter(
                 MaxDepth: 1.0,
             },
         })
-    }
-}
-
-fn save_debug_target(
-    context: &windows::Win32::Graphics::Direct3D11::ID3D11DeviceContext,
-    converter: &Converter,
-    width: u32,
-    height: u32,
-) {
-    unsafe {
-        context.CopyResource(&converter.staging, &converter.target);
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        if context
-            .Map(
-                &converter.staging,
-                0,
-                D3D11_MAP_READ,
-                0,
-                Some(&raw mut mapped),
-            )
-            .is_err()
-        {
-            return;
-        }
-        let row_stride = (usize::try_from(width).unwrap_or(0) * 3 + 3) & !3;
-        let image_size = row_stride.saturating_mul(usize::try_from(height).unwrap_or(0));
-        let mut bmp = Vec::with_capacity(54 + image_size);
-        bmp.extend_from_slice(b"BM");
-        bmp.extend_from_slice(
-            &u32::try_from(54 + image_size)
-                .unwrap_or(u32::MAX)
-                .to_le_bytes(),
-        );
-        bmp.extend_from_slice(&0u16.to_le_bytes());
-        bmp.extend_from_slice(&0u16.to_le_bytes());
-        bmp.extend_from_slice(&54u32.to_le_bytes());
-        bmp.extend_from_slice(&40u32.to_le_bytes());
-        bmp.extend_from_slice(&i32::try_from(width).unwrap_or(i32::MAX).to_le_bytes());
-        bmp.extend_from_slice(&i32::try_from(height).unwrap_or(i32::MAX).to_le_bytes());
-        bmp.extend_from_slice(&1u16.to_le_bytes());
-        bmp.extend_from_slice(&24u16.to_le_bytes());
-        bmp.extend_from_slice(&0u32.to_le_bytes());
-        bmp.extend_from_slice(&u32::try_from(image_size).unwrap_or(u32::MAX).to_le_bytes());
-        bmp.extend_from_slice(&2835i32.to_le_bytes());
-        bmp.extend_from_slice(&2835i32.to_le_bytes());
-        bmp.extend_from_slice(&0u32.to_le_bytes());
-        bmp.extend_from_slice(&0u32.to_le_bytes());
-        let source = mapped.pData.cast::<u8>();
-        for y in (0..height).rev() {
-            let row = source.add(usize::try_from(y * mapped.RowPitch).unwrap_or(0));
-            for x in 0..width {
-                let offset = usize::try_from(x * 4).unwrap_or(0);
-                bmp.push(*row.add(offset + 2));
-                bmp.push(*row.add(offset + 1));
-                bmp.push(*row.add(offset));
-            }
-            while bmp.len() % 4 != 0 {
-                bmp.push(0);
-            }
-        }
-        context.Unmap(&converter.staging, 0);
-        let _ = std::fs::write(
-            r"C:\Users\abdul\AppData\Local\Temp\opencode\converter-target.bmp",
-            bmp,
-        );
     }
 }
 

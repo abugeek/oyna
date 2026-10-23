@@ -151,7 +151,7 @@ class VideoDecoder(
                     val targetNs = clock.targetNanos(info.presentationTimeUs)
                     decoder.releaseOutputBuffer(index, maxOf(targetNs, System.nanoTime()))
                     decoded++
-                    if (decoded % 30L == 0L) {
+                    if (decoded % 300L == 0L) {
                         Log.i(TAG, "decoded=$decoded pts=${info.presentationTimeUs}")
                     }
                 }

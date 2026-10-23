@@ -34,7 +34,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
@@ -70,6 +72,12 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var streamHeight = 1440
 
+    @Volatile
+    private var inputWidth = 2560
+
+    @Volatile
+    private var inputHeight = 1440
+
     private var host = DEFAULT_HOST
     private var port = DEFAULT_PORT
     private var udp = true
@@ -79,6 +87,11 @@ class MainActivity : ComponentActivity() {
     private var decoder: VideoDecoder? = null
     private var sessionJob: Job? = null
     private var sessionStarted = false
+    private var gamepadJob: Job? = null
+    private var gamepadX = 0f
+    private var gamepadY = 0f
+    private var gamepadScroll = 0f
+    private var lastGamepadScrollAt = 0L
 
     private var scrolling = false
     private var swallowUntilUp = false
@@ -93,6 +106,10 @@ class MainActivity : ComponentActivity() {
     private var relativeRemainderY = 0f
     private var lastPointerX = 0
     private var lastPointerY = 0
+    private var pointerKnown = false
+    private var pendingMousePress = false
+    private var pendingMouseButtons = 0
+    private var gamepadButtons = 0
     private var mouseLastX = 0f
     private var mouseLastY = 0f
 
@@ -109,7 +126,10 @@ class MainActivity : ComponentActivity() {
             Build.MODEL.contains("sdk_gphone", ignoreCase = true) ||
             Build.MODEL.contains("emulator", ignoreCase = true)
         udp = intent.getBooleanExtra("udp", !emulator)
-        forceH264 = intent.getBooleanExtra("h264", false)
+        // H.264 is the default on Android: many phone HEVC decoders cannot
+        // sustain 1080p60 and fall behind the live stream. HEVC remains
+        // available with --ez h264 false for devices that decode it well.
+        forceH264 = intent.getBooleanExtra("h264", true)
         pairingCode = (intent.getStringExtra("pairing") ?: intent.getStringExtra("pairingCode"))
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
@@ -293,6 +313,10 @@ class MainActivity : ComponentActivity() {
             return
         }
         sessionStarted = true
+        pointerKnown = false
+        pendingMousePress = false
+        pendingMouseButtons = 0
+        gamepadButtons = 0
         val stream = StreamClient(host, port, udp, forceH264, pairingCode)
         val clock = PlaybackClock()
         val videoDecoder = VideoDecoder(clock)
@@ -314,6 +338,13 @@ class MainActivity : ComponentActivity() {
                 stream.videoSize.filterNotNull().collect { size ->
                     streamWidth = size.width
                     streamHeight = size.height
+                    inputWidth = size.pointWidth
+                    inputHeight = size.pointHeight
+                    if (!pointerKnown) {
+                        lastPointerX = inputWidth / 2
+                        lastPointerY = inputHeight / 2
+                        pointerKnown = true
+                    }
                     statusView.text = getString(
                         R.string.status_stream,
                         size.codec,
@@ -366,11 +397,46 @@ class MainActivity : ComponentActivity() {
             }
         }
         stream.start()
+        gamepadJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(16)
+                val active = client ?: continue
+                val x = gamepadX
+                val y = gamepadY
+                if (abs(x) > 0.18f || abs(y) > 0.18f) {
+                    val dx = (x * GAMEPAD_SENSITIVITY).roundToInt()
+                    val dy = (y * GAMEPAD_SENSITIVITY).roundToInt()
+                    if (dx != 0 || dy != 0) {
+                        applyRelative(dx, dy)
+                        active.sendRelative(dx, dy, gamepadButtons)
+                    }
+                }
+                val scroll = gamepadScroll
+                if (abs(scroll) > 0.25f) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastGamepadScrollAt >= 50) {
+                        lastGamepadScrollAt = now
+                        active.sendRelative(
+                            0,
+                            0,
+                            gamepadButtons,
+                            scrollY = (scroll * 120f).roundToInt(),
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun stopSession() {
         sessionStarted = false
         relativeDown = false
+        gamepadJob?.cancel()
+        gamepadJob = null
+        gamepadX = 0f
+        gamepadY = 0f
+        gamepadScroll = 0f
+        lastGamepadScrollAt = 0L
         sessionJob?.cancel()
         sessionJob = null
         client?.stop()
@@ -450,9 +516,9 @@ class MainActivity : ComponentActivity() {
     private fun handleTouch(view: View, event: MotionEvent): Boolean {
         val active = client ?: return true
         if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
-            return handleMouse(active, event)
+            return handleMouseTouch(active, event)
         }
-        if (streamWidth <= 0 || streamHeight <= 0) {
+        if (inputWidth <= 0 || inputHeight <= 0) {
             return true
         }
         val action = event.actionMasked
@@ -539,6 +605,7 @@ class MainActivity : ComponentActivity() {
                 relativeRemainderX = scaledX - dx
                 relativeRemainderY = scaledY - dy
                 if (dx != 0 || dy != 0) {
+                    applyRelative(dx, dy)
                     active.sendRelative(dx, dy, 1)
                 }
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
@@ -576,38 +643,120 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
-    private fun handleMouse(active: StreamClient, event: MotionEvent): Boolean {
-        val point = mapTouch(surfaceView, event.getX(0), event.getY(0))
-        val buttons = hostButtonMask(event.buttonState)
+    /**
+     * Button-held mouse movement arrives through the touch pipeline; hover,
+     * scroll, and press/release arrive through onGenericMotionEvent. Do not
+     * send press here (that path already does) but do forward drag moves.
+     */
+    private fun handleMouseTouch(active: StreamClient, event: MotionEvent): Boolean {
         val action = event.actionMasked
+        val buttons = hostButtonMask(event.buttonState)
         when (action) {
-            MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> {
+            MotionEvent.ACTION_DOWN -> {
+                mouseLastX = event.getX(0)
+                mouseLastY = event.getY(0)
+            }
+            MotionEvent.ACTION_MOVE -> {
                 if (relativeMode) {
                     val dx = event.getX(0) - mouseLastX
                     val dy = event.getY(0) - mouseLastY
                     mouseLastX = event.getX(0)
                     mouseLastY = event.getY(0)
-                    if (dx != 0f || dy != 0f || buttons != 0) {
-                        active.sendRelative(
-                            (dx * RELATIVE_SENSITIVITY).roundToInt(),
-                            (dy * RELATIVE_SENSITIVITY).roundToInt(),
-                            buttons,
-                        )
+                    val scaledX = (dx * RELATIVE_SENSITIVITY).roundToInt()
+                    val scaledY = (dy * RELATIVE_SENSITIVITY).roundToInt()
+                    if (scaledX != 0 || scaledY != 0) {
+                        applyRelative(scaledX, scaledY)
+                        active.sendRelative(scaledX, scaledY, if (buttons != 0) buttons else 1)
                     }
                 } else {
+                    val point = mapTouch(surfaceView, event.getX(0), event.getY(0))
+                    if (pendingMousePress) {
+                        active.sendPointer(
+                            point.first,
+                            point.second,
+                            pendingMouseButtons,
+                            1,
+                        )
+                        pendingMousePress = false
+                    }
+                    active.sendPointer(
+                        point.first,
+                        point.second,
+                        if (buttons != 0) buttons else 1,
+                        0,
+                    )
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (relativeMode) {
+                    active.sendRelative(0, 0, 0)
+                } else {
+                    if (pendingMousePress) {
+                        active.sendPointer(pointerX(), pointerY(), pendingMouseButtons, 1)
+                        pendingMousePress = false
+                    }
+                    active.sendPointer(pointerX(), pointerY(), 0, 2)
+                }
+            }
+            else -> return true
+        }
+        return true
+    }
+
+    private fun handleMouse(active: StreamClient, event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        val buttons = hostButtonMask(event.buttonState)
+        // onGenericMotionEvent is dispatched to the Activity, so its
+        // coordinates are window-relative; the touch listener is view-local.
+        val mouseX = event.getX(0) - surfaceView.left
+        val mouseY = event.getY(0) - surfaceView.top
+
+        when (action) {
+            MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> {
+                if (relativeMode) {
+                    val dx = mouseX - mouseLastX
+                    val dy = mouseY - mouseLastY
+                    mouseLastX = mouseX
+                    mouseLastY = mouseY
+                    val scaledX = (dx * RELATIVE_SENSITIVITY).roundToInt()
+                    val scaledY = (dy * RELATIVE_SENSITIVITY).roundToInt()
+                    if (scaledX != 0 || scaledY != 0 || buttons != 0) {
+                        applyRelative(scaledX, scaledY)
+                        active.sendRelative(scaledX, scaledY, buttons)
+                    }
+                } else {
+                    val point = mapTouch(surfaceView, mouseX, mouseY)
+                    if (pendingMousePress && buttons != 0) {
+                        active.sendPointer(point.first, point.second, pendingMouseButtons, 1)
+                        pendingMousePress = false
+                    }
                     active.sendPointer(point.first, point.second, buttons, 0)
                 }
             }
             MotionEvent.ACTION_BUTTON_PRESS -> {
-                active.sendPointer(point.first, point.second, buttons, 1)
+                if (relativeMode) {
+                    active.sendRelative(0, 0, buttons)
+                } else {
+                    pendingMousePress = true
+                    pendingMouseButtons = if (buttons != 0) buttons else 1
+                }
             }
             MotionEvent.ACTION_BUTTON_RELEASE -> {
-                active.sendPointer(point.first, point.second, buttons, 2)
+                if (relativeMode) {
+                    active.sendRelative(0, 0, 0)
+                } else {
+                    if (pendingMousePress) {
+                        active.sendPointer(pointerX(), pointerY(), pendingMouseButtons, 1)
+                        pendingMousePress = false
+                    }
+                    active.sendPointer(pointerX(), pointerY(), 0, 2)
+                }
             }
             MotionEvent.ACTION_SCROLL -> {
                 val vertical = (event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 120f).roundToInt()
                 val horizontal = (event.getAxisValue(MotionEvent.AXIS_HSCROLL) * 120f).roundToInt()
                 if (vertical != 0 || horizontal != 0) {
+                    val point = mapTouch(surfaceView, mouseX, mouseY)
                     active.sendPointer(
                         point.first,
                         point.second,
@@ -619,21 +768,33 @@ class MainActivity : ComponentActivity() {
                 }
             }
             MotionEvent.ACTION_DOWN -> {
-                mouseLastX = event.getX(0)
-                mouseLastY = event.getY(0)
-                if (buttons != 0) {
-                    active.sendPointer(point.first, point.second, buttons, 1)
+                mouseLastX = mouseX
+                mouseLastY = mouseY
+                if (!relativeMode && buttons != 0) {
+                    pendingMousePress = true
+                    pendingMouseButtons = buttons
                 }
             }
             MotionEvent.ACTION_UP -> {
-                if (buttons != 0) {
-                    active.sendPointer(point.first, point.second, 0, 2)
+                if (relativeMode) {
+                    active.sendRelative(0, 0, 0)
+                } else {
+                    if (pendingMousePress) {
+                        active.sendPointer(pointerX(), pointerY(), pendingMouseButtons, 1)
+                        pendingMousePress = false
+                    }
+                    active.sendPointer(pointerX(), pointerY(), 0, 2)
                 }
             }
             else -> return false
         }
         return true
     }
+    private fun pointerX(): Int =
+        if (pointerKnown) lastPointerX else inputWidth / 2
+
+    private fun pointerY(): Int =
+        if (pointerKnown) lastPointerY else inputHeight / 2
 
     private fun hostButtonMask(state: Int): Int {
         var mask = 0
@@ -654,19 +815,14 @@ class MainActivity : ComponentActivity() {
             event.source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK &&
             event.actionMasked == MotionEvent.ACTION_MOVE
         ) {
-            val x = event.getAxisValue(MotionEvent.AXIS_X)
-            val y = event.getAxisValue(MotionEvent.AXIS_Y)
-            if (abs(x) > 0.18f || abs(y) > 0.18f) {
-                active.sendRelative(
-                    (x * GAMEPAD_SENSITIVITY).roundToInt(),
-                    (y * GAMEPAD_SENSITIVITY).roundToInt(),
-                    0,
-                )
-            }
-            val scroll = event.getAxisValue(MotionEvent.AXIS_RY)
-            if (abs(scroll) > 0.25f) {
-                active.sendRelative(0, 0, 0, scrollY = (scroll * 120f).roundToInt())
-            }
+            gamepadX = event.getAxisValue(MotionEvent.AXIS_X)
+            gamepadY = event.getAxisValue(MotionEvent.AXIS_Y)
+            val scrollAxes = listOf(
+                MotionEvent.AXIS_RY,
+                MotionEvent.AXIS_RZ,
+                MotionEvent.AXIS_Z,
+            ).map { event.getAxisValue(it) }
+            gamepadScroll = scrollAxes.maxBy { abs(it) }
             return true
         }
         return super.onGenericMotionEvent(event)
@@ -682,20 +838,70 @@ class MainActivity : ComponentActivity() {
         if (button == 0) {
             return false
         }
+        if (down && event.repeatCount > 0) {
+            return true
+        }
         val active = client ?: return true
-        val x = lastPointerX.takeIf { it > 0 } ?: streamWidth / 2
-        val y = lastPointerY.takeIf { it > 0 } ?: streamHeight / 2
-        active.sendPointer(x, y, if (down) button else 0, if (down) 1 else 2)
+        gamepadButtons = if (down) {
+            gamepadButtons or button
+        } else {
+            gamepadButtons and button.inv()
+        }
+        if (relativeMode) {
+            active.sendRelative(0, 0, gamepadButtons)
+        } else {
+            active.sendPointer(
+                pointerX(),
+                pointerY(),
+                gamepadButtons,
+                if (down) 1 else 2,
+            )
+        }
         return true
     }
+
     private fun mapTouch(view: View, x: Float, y: Float): Pair<Int, Int> {
-        val clampedX = x.coerceIn(0f, max(0f, view.width - 1f))
-        val clampedY = y.coerceIn(0f, max(0f, view.height - 1f))
-        val fbX = (clampedX / max(1, view.width) * streamWidth).roundToInt()
-        val fbY = (clampedY / max(1, view.height) * streamHeight).roundToInt()
+        val viewWidth = max(1, view.width)
+        val viewHeight = max(1, view.height)
+        val videoW = max(1, streamWidth)
+        val videoH = max(1, streamHeight)
+        val inputW = max(1, inputWidth)
+        val inputH = max(1, inputHeight)
+        val videoAspect = videoW.toFloat() / videoH
+        val viewAspect = viewWidth.toFloat() / viewHeight
+        val contentWidth: Float
+        val contentHeight: Float
+        val left: Float
+        val top: Float
+        if (viewAspect > videoAspect) {
+            contentHeight = viewHeight.toFloat()
+            contentWidth = contentHeight * videoAspect
+            left = (viewWidth - contentWidth) / 2f
+            top = 0f
+        } else {
+            contentWidth = viewWidth.toFloat()
+            contentHeight = contentWidth / videoAspect
+            left = 0f
+            top = (viewHeight - contentHeight) / 2f
+        }
+        val normalizedX = ((x - left) / contentWidth).coerceIn(0f, 1f)
+        val normalizedY = ((y - top) / contentHeight).coerceIn(0f, 1f)
+        val fbX = (normalizedX * (inputW - 1)).roundToInt().coerceIn(0, inputW - 1)
+        val fbY = (normalizedY * (inputH - 1)).roundToInt().coerceIn(0, inputH - 1)
         lastPointerX = fbX
         lastPointerY = fbY
+        pointerKnown = true
         return fbX to fbY
+    }
+
+    private fun applyRelative(dx: Int, dy: Int) {
+        if (!pointerKnown) {
+            lastPointerX = inputWidth / 2
+            lastPointerY = inputHeight / 2
+            pointerKnown = true
+        }
+        lastPointerX = (lastPointerX + dx).coerceIn(0, max(0, inputWidth - 1))
+        lastPointerY = (lastPointerY + dy).coerceIn(0, max(0, inputHeight - 1))
     }
 
     private fun averageY(event: MotionEvent): Float {

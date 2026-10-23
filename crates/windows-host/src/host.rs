@@ -365,6 +365,8 @@ where
         .map_err(|error| format!("monitor height: {error:?}"))?;
     let width = width & !1;
     let height = height & !1;
+    let target_width = u32::from(hello.width).clamp(320, width) & !1;
+    let target_height = u32::from(hello.height).clamp(180, height) & !1;
     let fps = u32::from(hello.fps.max(1))
         .min(args.fps.max(1))
         .clamp(1, 240);
@@ -391,7 +393,9 @@ where
             // the receiver still drops a bad frame and requests an IDR if even
             // this cannot reconstruct it.
             parity_shards: if codec == 2 { 4 } else { 2 },
-            queue_frames: 8,
+            // Keep the interactive queue short. The old eight-frame queue
+            // could hold ~133 ms of stale video after a drawing burst.
+            queue_frames: 4,
             max_datagram_size: MAX_DATAGRAM_SIZE,
         };
         let created = match media_token {
@@ -413,8 +417,8 @@ where
         &packet_tx,
         0,
         codec,
-        u16::try_from(width).unwrap_or(0),
-        u16::try_from(height).unwrap_or(0),
+        u16::try_from(target_width).unwrap_or(0),
+        u16::try_from(target_height).unwrap_or(0),
         u16::try_from(fps).unwrap_or(0),
         0,
         width as f32,
@@ -460,6 +464,8 @@ where
         epoch_us: Arc::clone(&epoch_us),
         sink,
         fps,
+        target_width,
+        target_height,
         bitrate_bps: target_bitrate_bps,
         codec,
     });
@@ -472,8 +478,10 @@ where
             }
         };
     tracing::info!(
-        width,
-        height,
+        source_width = width,
+        source_height = height,
+        width = target_width,
+        height = target_height,
         fps,
         bitrate_kbps,
         transport,

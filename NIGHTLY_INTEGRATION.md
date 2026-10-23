@@ -63,7 +63,42 @@ This pass closed the Windows-only gaps that did not need physical hardware:
   C FFI (`opv2_sender_new_authenticated`, `opv2_receiver_new_authenticated`),
   and Android JNI. iOS uses the same Rust receiver through its C header.
 
-### Evidence
+### Round 3: real Android hardware and weak Wi-Fi
+
+The real phone is an Honor 9X (`TFY-LX1`, Android 13) on the 2.4 GHz
+`abu_home` network. It has **no usable 5 GHz or USB path**, so the stream has to
+work over 802.11n: negotiated link speed 96 Mbps, RSSI about −48 dBm, and a
+measured **~55% transmit retry rate**.
+
+- **Host capture cadence fix.** DXGI delivered roughly 70 new frames per second,
+  while the encoder deadline was 60 fps. Every new frame arrived just under the
+  16.7 ms deadline and was skipped, so NVENC re-encoded one stale texture
+  forever. The capture loop now refreshes the encoder input before the deadline
+  check and paces the GPU copy separately from the 60 fps encode cadence. This
+  removed the 10–50 second frozen-frame behavior.
+- **Codec choice.** HEVC at 1080p60 fell to roughly 10–25 decoded fps on this
+  phone and built a multi-second backlog. H.264 now defaults on Android; HEVC
+  remains available with `--ez h264 false`.
+- **Weak-network profile.** 20 Mbps and 8 Mbps UDP produced block corruption;
+  6 Mbps UDP is clean and stable. Android now requests 6 Mbps, and the host
+  honors the client's **1280×720** request instead of always encoding the full
+  monitor. The video is GPU-scaled and the protocol reports separate point
+  dimensions, so mouse/touch still map to the full 1920×1080 desktop. Center
+  and left-edge coordinate checks matched exactly.
+- **Interactive queue.** The sender queue was reduced from 8 to 4 frames, and
+  the capture loop copies at about 80 Hz instead of every 300 Hz desktop frame.
+- **Observed result.** 1280×720@60 H.264 over TLS 1.3 + AES-GCM UDP at 6 Mbps,
+  roughly 0.3–0.8 s behind the Windows clock, with zero dropped audio packets in
+  the checked session. Rapid random drawing is usable, though sudden
+  full-screen motion still exposes the 2.4 GHz radio retry limit.
+
+**Remaining for this round:** real iPhone 15 Pro Max validation against the
+macOS host, and real-device paired UDP on that path. A future transport pass
+can add drop-oldest frame recovery, an automatic 720p/540p bitrate ladder, and
+a TCP fallback for sufficiently bad 2.4 GHz links; WebRTC/SRT would be a larger
+rewrite.
+
+### Round 2 evidence
 
 - **Windows viewer ↔ Windows pinned-TLS host:** negotiated `transport=tls`,
   H.264 2560x1440@60, WebCodecs first frame, capabilities `audio, clipboard`,

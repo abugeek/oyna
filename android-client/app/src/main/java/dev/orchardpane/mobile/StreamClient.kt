@@ -66,6 +66,8 @@ class StreamClient(
         val fps: Int,
         val codec: String,
         val transport: String,
+        val pointWidth: Int = width,
+        val pointHeight: Int = height,
     )
 
     data class RemoteDisplay(
@@ -537,6 +539,16 @@ class StreamClient(
         val width = u16(payload, 2)
         val height = u16(payload, 4)
         val fps = u16(payload, 6)
+        val pointWidth = if (payload.size >= 20) {
+            ByteBuffer.wrap(payload, 12, 4).order(ByteOrder.BIG_ENDIAN).float.toInt()
+        } else {
+            width
+        }.takeIf { it > 0 } ?: width
+        val pointHeight = if (payload.size >= 20) {
+            ByteBuffer.wrap(payload, 16, 4).order(ByteOrder.BIG_ENDIAN).float.toInt()
+        } else {
+            height
+        }.takeIf { it > 0 } ?: height
         val codec = if (payload[1].toInt() == 2) "HEVC" else "H.264"
         val udpTransport = payload.size > 20 && payload[20].toInt() != 0
         lastUdpTransport = udpTransport
@@ -547,7 +559,15 @@ class StreamClient(
             pairing != null -> "TLS/TCP media"
             else -> "TCP media"
         }
-        _videoSize.value = VideoSize(width, height, fps, codec, transport)
+        _videoSize.value = VideoSize(
+            width,
+            height,
+            fps,
+            codec,
+            transport,
+            pointWidth,
+            pointHeight,
+        )
         _status.value = "$codec ${width}x$height@$fps $transport"
         return true
     }
@@ -709,7 +729,7 @@ class StreamClient(
                 writeShort(1280)
                 writeShort(720)
                 writeShort(61)
-                writeInt(4_000)
+                writeInt(6_000)
                 writeByte(72)
                 if (hasUdp) {
                     writeShort(udpPort)
