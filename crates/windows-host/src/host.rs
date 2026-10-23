@@ -223,7 +223,7 @@ where
         codec = hello.codec,
         "host already has an active session; rejecting second client"
     );
-    let ack = protocol::hello_ack(ACK_STATUS_BUSY, hello.codec, 0, 0, 0, 0, 0.0, 0.0, 0);
+    let ack = protocol::hello_ack(ACK_STATUS_BUSY, hello.codec, 0, 0, 0, 0, 0.0, 0.0, 0, 0);
     stream
         .write_all(&ack)
         .await
@@ -340,13 +340,13 @@ where
         "client hello"
     );
     if hello.version != 1 {
-        send_ack(&packet_tx, 3, 1, 0, 0, 0, 0, 0.0, 0.0, 0).await;
+        send_ack(&packet_tx, 3, 1, 0, 0, 0, 0, 0.0, 0.0, 0, 0).await;
         return Err(format!("unsupported protocol version {}", hello.version));
     }
     let codec = match hello.codec {
         1 | 2 => hello.codec,
         other => {
-            send_ack(&packet_tx, 2, 1, 0, 0, 0, 0, 0.0, 0.0, 0).await;
+            send_ack(&packet_tx, 2, 1, 0, 0, 0, 0, 0.0, 0.0, 0, 0).await;
             return Err(format!("codec {other} is unsupported"));
         }
     };
@@ -424,6 +424,7 @@ where
         width as f32,
         height as f32,
         transport,
+        sender.as_ref().map_or(0, |sender| sender.local_port()),
     )
     .await;
     let audio_enabled = Arc::new(AtomicBool::new(false));
@@ -716,6 +717,7 @@ async fn send_ack(
     point_width: f32,
     point_height: f32,
     transport: u8,
+    udp_source_port: u16,
 ) {
     let packet = protocol::hello_ack(
         status,
@@ -727,6 +729,7 @@ async fn send_ack(
         point_width,
         point_height,
         transport,
+        udp_source_port,
     );
     let _ = tx.send(packet).await;
 }

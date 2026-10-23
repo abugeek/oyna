@@ -399,7 +399,8 @@ final class ClientSession {
         )
         self.injector = injector
 
-        let udpActive = startUDPSender(hello: hello, bitrate: bitrate)
+        let udpSourcePort = startUDPSender(hello: hello, bitrate: bitrate)
+        let udpActive = udpSourcePort != nil
 
         capturer.onFrame = { pixelBuffer, time in
             let seconds = CMTimeGetSeconds(time)
@@ -443,7 +444,8 @@ final class ClientSession {
             displayID: display.displayID,
             pointWidth: Float(pointBounds.width),
             pointHeight: Float(pointBounds.height),
-            transport: udpActive ? 1 : 0
+            transport: udpActive ? 1 : 0,
+            udpSourcePort: udpSourcePort ?? 0
         )
 
         do {
@@ -646,9 +648,11 @@ final class ClientSession {
         let clip = try replayClip ?? ReplayClip(path: path)
         replayClip = clip
         let fps = min(max(1, Int(hello.fps)), options.fps)
-        let udpActive = startUDPSender(hello: hello, bitrate: min(Int(hello.bitrateKbps), options.bitrateKbps))
+        let udpSourcePort = startUDPSender(hello: hello, bitrate: min(Int(hello.bitrateKbps), options.bitrateKbps))
+        let udpActive = udpSourcePort != nil
         let ack = encodeHelloAck(status: .ok, codec: hello.codec, width: 1280, height: 720,
-            fps: UInt16(fps), displayID: selectedDisplayID == 0 ? 1 : selectedDisplayID, pointWidth: 1280, pointHeight: 720, transport: udpActive ? 1 : 0)
+            fps: UInt16(fps), displayID: selectedDisplayID == 0 ? 1 : selectedDisplayID, pointWidth: 1280, pointHeight: 720,
+            transport: udpActive ? 1 : 0, udpSourcePort: udpSourcePort ?? 0)
         sendPacket(type: .helloAck, flags: 0, payload: ack)
         writeLock.lock()
         ready = true
@@ -679,10 +683,10 @@ final class ClientSession {
         }
     }
 
-    private func startUDPSender(hello: HelloRequest, bitrate: Int) -> Bool {
+    private func startUDPSender(hello: HelloRequest, bitrate: Int) -> UInt16? {
         guard hello.useUdp, let port = hello.udpPort,
               let session = hello.udpSession, port != 0,
-              let peer = peerOverride ?? peerIPv4(fd) else { return false }
+              let peer = peerOverride ?? peerIPv4(fd) else { return nil }
         if let mediaToken, mediaToken.count == 32 {
             udpSender = mediaToken.withUnsafeBytes { token in
                 peer.withCString { peerPointer in
@@ -697,9 +701,13 @@ final class ClientSession {
                 opv2_sender_new(session, $0, port, UInt32(max(1000, bitrate)) * 1000, 10, 2, 8)
             }
         }
-        log(udpSender == nil ? "OPV2 UDP sender could not start; using TCP"
-            : "OPV2 UDP sender ready for \(peer):\(port)\(mediaToken == nil ? "" : " (AES-GCM)")")
-        return udpSender != nil
+        guard let sender = udpSender else {
+            log("OPV2 UDP sender could not start; using TCP")
+            return nil
+        }
+        let localPort = opv2_sender_local_port(sender)
+        log("OPV2 UDP sender ready for \(peer):\(port) local:\(localPort)\(mediaToken == nil ? "" : " (AES-GCM)")")
+        return localPort
     }
 
     private static func mockAudio(pts: UInt64, frames: Int) -> Data {
@@ -767,6 +775,14 @@ final class ClientSession {
     }
 
     private func maybeSendTiming(frame: VideoFrame, sendHostUs: UInt64) {
+        // Capture starts before the hello ACK is written. Never let a timing
+        // packet overtake that ACK on the TCP stream, or the client will read
+        // the timing packet as its handshake reply.
+        writeLock.lock()
+        let canSend = ready && !closed
+        writeLock.unlock()
+        guard canSend else { return }
+
         timingLock.lock()
         let due = lastTimingSentUs == 0 || sendHostUs &- lastTimingSentUs >= 500_000
         if due {

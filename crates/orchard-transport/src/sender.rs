@@ -211,6 +211,7 @@ pub struct ThreadedSender {
     abr: Arc<Mutex<AbrController>>,
     next_frame_id: AtomicU32,
     data_shards: u8,
+    local_port: u16,
 }
 
 impl ThreadedSender {
@@ -261,6 +262,7 @@ impl ThreadedSender {
         }
 
         let socket = UdpSocket::bind(("0.0.0.0", 0))?;
+        let local_port = socket.local_addr()?.port();
         socket.connect(config.peer)?;
         let mut fragmenter = Fragmenter::new(
             config.session_id,
@@ -312,6 +314,7 @@ impl ThreadedSender {
             abr: Arc::new(Mutex::new(abr)),
             next_frame_id: AtomicU32::new(0),
             data_shards: config.data_shards,
+            local_port,
         })
     }
 
@@ -396,6 +399,16 @@ impl ThreadedSender {
             self.set_parity(decision.fec_parity_shards)?;
         }
         Ok(decision)
+    }
+
+    /// Returns the local UDP port used by this sender.
+    ///
+    /// Clients can send a single punch datagram to this port before the sender
+    /// starts streaming, which keeps the return UDP path open on NATs and
+    /// wireless APs that filter unsolicited inbound datagrams.
+    #[must_use]
+    pub fn local_port(&self) -> u16 {
+        self.local_port
     }
 
     /// Returns cumulative statistics.

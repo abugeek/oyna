@@ -106,6 +106,7 @@ pub fn hello_ack(
     point_width: f32,
     point_height: f32,
     transport: u8,
+    udp_source_port: u16,
 ) -> Vec<u8> {
     let mut payload = Vec::with_capacity(21);
     payload.push(status);
@@ -119,6 +120,7 @@ pub fn hello_ack(
     payload.push(transport);
     // Windows accepts absolute pointer events in desktop point space.
     payload.push(1);
+    payload.extend_from_slice(&udp_source_port.to_be_bytes());
     packet(TYPE_ACK, 0, &payload)
 }
 

@@ -120,8 +120,16 @@ so the Switch Pro's left stick moves the pointer and the right stick scrolls.
 Absolute pointer events now carry an explicit `input_space` byte in the ACK:
 Windows uses desktop points, macOS uses video pixels. The Mac capture queue was
 reduced from 8 to 3, and the Android playout startup delay from 80 ms to 35 ms;
-the observed Android target lag fell to roughly 32–49 ms. The phone's Wi-Fi
-UDP path to the Mac still fell back to TCP, so the USB test used TCP media.
+the observed Android target lag fell to roughly 32–49 ms.
+
+**Round 3 Wi-Fi UDP result:** Android now connects to macOS over untethered
+Wi-Fi UDP. The Mac host advertises the sender's local UDP port in the ACK and
+the phone sends a punch datagram from its media socket before receiving.
+Android also keeps the UDP session alive when the remote screen is static; the
+fallback now waits for no datagrams rather than no complete frames. The phone
+received 1200-byte AES-GCM datagrams, completed video frames, and stayed on
+`UDP/OPV2` for the full check instead of switching to TCP. A startup race in
+which a timing packet could overtake the hello ACK was fixed at the same time.
 
 ### Round 2 evidence
 
@@ -284,10 +292,10 @@ UDP path to the Mac still fell back to TCP, so the USB test used TCP media.
 5. **WGC backend.** DXGI remains the default. WGC is now one-shot per process:
    the first `ORCHARD_WGC_CAPTURE=1` session uses WGC, and later sessions fall
    back to DXGI to avoid the WinRT teardown fault.
-6. **Android to macOS Wi-Fi UDP.** The real phone's Wi-Fi UDP path to the Mac
-   still falls back to TCP after three seconds. USB `adb reverse` TCP works and
-   is the current controller test path; a client-side UDP punch or a
-   source-port-preserving sender is needed to make that Wi-Fi path reliable.
+6. **Android to macOS Wi-Fi UDP.** Resolved on the real phone and access point:
+   the host advertises its sender UDP port in the ACK, Android punches from the
+   same socket, and the session stays on UDP even when the screen is static. USB
+   `adb reverse` remains useful for a zero-configuration fallback.
 
 ## Reproduce the main checks
 

@@ -16,11 +16,9 @@ class Opv2Receiver(sessionId: Int, token: ByteArray? = null) : AutoCloseable {
         nativeNew(sessionId)
     }
 
-    fun ingest(data: ByteArray) {
+    fun ingest(data: ByteArray): Int {
         val current = handle
-        if (current != 0L) {
-            nativeIngest(current, data)
-        }
+        return if (current != 0L) nativeIngest(current, data) else -1
     }
 
     /** Returns the next completed/reordered frame or null when none is ready. */
@@ -55,7 +53,7 @@ class Opv2Receiver(sessionId: Int, token: ByteArray? = null) : AutoCloseable {
 
     private external fun nativeNew(sessionId: Int): Long
     private external fun nativeNewAuthenticated(sessionId: Int, token: ByteArray): Long
-    private external fun nativeIngest(handle: Long, data: ByteArray)
+    private external fun nativeIngest(handle: Long, data: ByteArray): Int
     private external fun nativePop(handle: Long): ByteArray?
     private external fun nativePoll(handle: Long): Boolean
     private external fun nativeControl(handle: Long): ByteArray?

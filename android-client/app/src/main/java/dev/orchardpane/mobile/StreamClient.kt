@@ -28,6 +28,7 @@ import java.io.IOException
 import java.io.OutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketException
@@ -151,6 +152,8 @@ class StreamClient(
     private var udpJob: Job? = null
     private var udpPort = 0
     private var udpSessionId = 0
+    @Volatile
+    private var udpSourcePort = 0
     private var currentFps = 30
 
     @Volatile
@@ -555,6 +558,7 @@ class StreamClient(
         val codec = if (payload[1].toInt() == 2) "HEVC" else "H.264"
         val udpTransport = payload.size > 20 && payload[20].toInt() != 0
         lastUdpTransport = udpTransport
+        udpSourcePort = if (udpTransport && payload.size >= 24) u16(payload, 22) else 0
         currentFps = fps
         val transport = when {
             pairing != null && udpTransport -> "TLS + AES-GCM UDP"
@@ -639,14 +643,31 @@ class StreamClient(
         val buffer = ByteArray(MAX_DATAGRAM_SIZE)
         var lastPoll = 0L
         var lastReport = 0L
-        var lastFrameAt = System.nanoTime()
+        var lastDatagramAt = System.nanoTime()
+        var sawDatagram = false
+        if (udpSourcePort != 0) {
+            runCatching {
+                val address = InetAddress.getByName(host)
+                val punch = DatagramPacket(ByteArray(1), 1, address, udpSourcePort)
+                repeat(3) { socket.send(punch) }
+                Log.i(TAG, "OPV2 UDP punch sent to $host:$udpSourcePort from ${socket.localPort}")
+            }.onFailure {
+                Log.w(TAG, "OPV2 UDP punch failed", it)
+            }
+        }
         try {
+            var ingestErrors = 0
             while (currentCoroutineContext().isActive) {
                 try {
                     val datagram = DatagramPacket(buffer, buffer.size)
                     socket.receive(datagram)
                     if (datagram.length in 1..buffer.size) {
-                        receiver.ingest(datagram.data.copyOf(datagram.length))
+                        sawDatagram = true
+                        lastDatagramAt = System.nanoTime()
+                        val result = receiver.ingest(datagram.data.copyOf(datagram.length))
+                        if (result != 0 && ingestErrors++ < 5) {
+                            Log.w(TAG, "OPV2 UDP ingest error code=$result")
+                        }
                     }
                 } catch (_: SocketTimeoutException) {
                     // Poll/report below keeps the FEC receiver and sender alive.
@@ -659,13 +680,13 @@ class StreamClient(
                 }
                 val receivedFrames = drainUdpFrames(receiver)
                 val now = System.nanoTime()
-                if (receivedFrames > 0) {
-                    lastFrameAt = now
-                } else if (now - lastFrameAt >= 3_000_000_000L) {
+                if (receivedFrames == 0 && !sawDatagram &&
+                    now - lastDatagramAt >= 3_000_000_000L) {
                     // Some emulators/NATs cannot receive host-initiated UDP on
-                    // the address they used for TCP. Retry the session over TCP
-                    // instead of leaving the viewer black.
-                    Log.w(TAG, "no UDP frames; reconnecting over TCP")
+                    // the address they used for TCP. Once the punch succeeds and
+                    // any datagram arrives, keep the session on UDP: a static
+                    // screen can legitimately produce no video frames.
+                    Log.w(TAG, "no UDP datagrams; reconnecting over TCP")
                     wantsUdp = false
                     closeSocket()
                     return

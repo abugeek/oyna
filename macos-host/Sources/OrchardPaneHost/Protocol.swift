@@ -280,7 +280,8 @@ func encodeHelloAck(status: AckStatus,
                     displayID: UInt32,
                     pointWidth: Float,
                     pointHeight: Float,
-                    transport: UInt8 = 0) -> Data {
+                    transport: UInt8 = 0,
+                    udpSourcePort: UInt16 = 0) -> Data {
     var writer = ByteWriter()
     writer.u8(status.rawValue)
     writer.u8(codec)
@@ -292,6 +293,7 @@ func encodeHelloAck(status: AckStatus,
     writer.f32(pointHeight)
     writer.u8(transport) // 0 = OPV1 TCP video, 1 = OPV2 UDP video
     writer.u8(0)         // pointer coordinates are in video pixels
+    writer.u16(udpSourcePort)
     return writer.data
 }
 

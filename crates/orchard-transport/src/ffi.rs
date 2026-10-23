@@ -362,6 +362,17 @@ pub unsafe extern "C" fn opv2_sender_get_stats(
     }
 }
 
+/// Returns the sender's local UDP port, or zero for an invalid handle.
+///
+/// # Safety
+///
+/// `sender` must be a live handle from [`opv2_sender_new`] or
+/// [`opv2_sender_new_authenticated`].
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_local_port(sender: *mut c_void) -> u16 {
+    sender_ref(sender).map_or(0, ThreadedSender::local_port)
+}
+
 /// Releases a sender and joins its worker thread.
 ///
 /// # Safety
