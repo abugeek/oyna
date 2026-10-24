@@ -28,7 +28,9 @@ pub mod retransmit;
 pub mod sender;
 pub mod uplink;
 
-pub use abr::{AbrConfig, AbrController, AbrDecision, AbrError, AbrReason, ReceiverReport};
+pub use abr::{
+    AbrConfig, AbrController, AbrDecision, AbrError, AbrReason, AbrTrigger, ReceiverReport,
+};
 pub use audio::{
     AudioDatagram, AudioError, AudioFormat, AudioFrame, AudioJitter, AudioJitterConfig,
     AudioJitterStats, AudioSendState, ReleasedAudio, AUDIO_ENCODING_OPUS, AUDIO_ENCODING_PCM,

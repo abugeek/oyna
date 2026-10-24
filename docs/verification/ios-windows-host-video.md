@@ -123,11 +123,64 @@ All against the Windows host with the VBV cap, `--fps 30 --bitrate 8000`.
 
 Open issue (host ABR, not the client): in the motion and paired runs, the
 host's ABR kept lowering the bitrate (7-9 times, down to 1.9-2.6 Mbps) while
-the phone lost 0-1 frames. `AbrController::update` lowers by 15% on any
-"severe" report: loss > 2%, NACKs > 5%, RTT > 40 ms or p95 arrival gap
-> 20 ms. Pre-repair NACKs or arrival gaps on Wi-Fi are the likely trigger, but
-the host does not log which input fired.
+the phone lost 0-1 frames. Fixed below in "Host ABR: loss-free decreases".
 
 Rig notes: the phone screen must stay on. In one run the app launched but
 connected 70 s later, and `/tmp/ios-run.sh` returned the previous instance's
 metrics. Check that the host log's session start matches the run window.
+
+## Host ABR: loss-free decreases (2026-10-24)
+
+Branch `claude/abr-loss-free-decreases`, on top of 6e59cb0.
+
+### Cause
+
+The host now logs which input fired (`trigger`, `loss_per_mille`,
+`nack_per_mille`, `rtt_ms`, `rtt_floor_ms`, `gap_p95_ms`, `received` on
+"ABR reconfiguring NVENC"). On a 60 s static run with the old controller, 10
+decreases took 8 Mbps to 1.57 Mbps with 0 dropped frames:
+
+- 6 x `Rtt`: one report at 45-70 ms between reports at 15-25 ms. The iPhone
+  reports one TCP ping per second (`StreamEngine`, kind 7/8), unsmoothed and
+  timed after the app's event queue. The spikes kept coming at 1.5-3 Mbps, so
+  a lower bitrate does not remove them. The Wi-Fi radio's power save is the
+  likely cause.
+- 4 x `Loss` at 21-68 per mille: 5-13 packets in one report. `lost_packets`
+  is filled by `Receiver::nack_candidates` when a NACK goes out, before the
+  repair, so it measures pre-repair loss. NACK repaired all of them.
+- Arrival gap never fired: the iOS receiver reports the excess over the
+  33 ms frame interval, and it was 0 throughout.
+- "Clean" needed RTT < 15 ms, which the iPhone's ~20 ms idle ping rarely
+  meets, so the bitrate almost never climbed back.
+
+### Fix (`AbrController::update`)
+
+- A severe report lowers the bitrate only if the previous report was also
+  severe, or if loss is >= 100 per mille (heavy loss still acts at once).
+- The RTT checks use the lowest RTT of the last 3 reports (`rtt_floor_ms`),
+  and only once 3 reports are in. A queue the sender builds keeps every ping
+  high. A run of single slow pings (71, 46, 88 ms in a row on the rig) does
+  not.
+- "Clean" RTT bound 15 -> 30 ms.
+- `ReceiverReport::lost_packets` is documented as pre-repair loss.
+- Tests: one slow ping, a run of slow pings, sustained RTT (cuts on the 4th
+  report), one repaired loss burst, heavy loss (cuts at once), the 60 s rig
+  sequence replayed (no decrease), recovery at 20 ms pings.
+
+### Runs (iPhone 15 Pro Max, Wi-Fi, unpaired UDP, Windows host `--fps 30 --bitrate 8000`, 60 s)
+
+| Controller | Content | fps at end | frames | dropped | iOS queue drops | ABR decreases | lowest target | host retransmits |
+|---|---|---|---|---|---|---|---|---|
+| old | static | 30.0 | 1922 | 0 | 0 | 10 (6 Rtt, 4 Loss) | 1.57 Mbps | - |
+| 2-in-a-row only | static | 25.9 | 1924 | 0 | 0 | 2 (Rtt) | 5.78 Mbps, back to 6.69 | 150 |
+| final | static | 29.9 | 1930 | 0 | 0 | 0 | 8 Mbps | 109 |
+| final | high motion | 30.0 | 1923 | 0 | 0 | 0 | 8 Mbps | 1008 |
+
+The high-motion run received 7.8 Mbps. Its reports had up to 26 NACKed
+packets (about 30 per mille) and two pings over 50 ms, all single reports. The
+static run receives about 1.8 Mbps because a still desktop needs no more.
+Each host log's session start matched its run window.
+
+Not rerun on the rig: injected burst loss. At about 15% pre-repair loss it is
+above the 100 per mille immediate threshold, so it still lowers the bitrate
+from one report (`heavy_loss_lowers_the_bitrate_at_once`).

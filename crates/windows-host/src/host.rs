@@ -758,6 +758,13 @@ where
                                     parity = decision.fec_parity_shards,
                                     resolution_percent = decision.resolution_percent,
                                     reason = ?decision.reason,
+                                    trigger = ?decision.trigger,
+                                    loss_per_mille = decision.loss_per_mille,
+                                    nack_per_mille = decision.nack_per_mille,
+                                    rtt_ms = event.rtt_ms,
+                                    rtt_floor_ms = decision.rtt_floor_ms,
+                                    gap_p95_ms = event.arrival_gap_p95_ms,
+                                    received = event.received_packets,
                                     "ABR reconfiguring NVENC"
                                 );
                             } else {

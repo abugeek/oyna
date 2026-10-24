@@ -1,11 +1,13 @@
 //! Conservative bitrate and FEC-parity adaptation.
 //!
 //! The controller consumes receiver reports, not sender-side success. It
-//! decreases quickly on measured loss, NACK pressure, RTT, or arrival-gap tail,
-//! and increases slowly only after several clean reports. Integer arithmetic is
+//! decreases on sustained loss, NACK pressure, RTT, or arrival-gap tail (two
+//! severe reports in a row, or one with heavy loss), and increases slowly only
+//! after several clean reports. Integer arithmetic is
 //! deliberate: the decisions are not sensitive to fractional rates, and stable
 //! thresholds are easier to reason about than floating-point EWMA state.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use thiserror::Error;
@@ -15,13 +17,15 @@ use thiserror::Error;
 pub struct ReceiverReport {
     /// Unique media packets received in the interval.
     pub received_packets: u32,
-    /// Media packets still missing after FEC and NACK.
+    /// Media packets the receiver asked to have retransmitted. Every OPV2
+    /// client fills this when it sends a NACK, before the repair arrives, so
+    /// it measures pre-repair loss, not frames the viewer lost.
     pub lost_packets: u32,
     /// NACK requests sent in the interval.
     pub nack_requests: u32,
     /// Packets reconstructed by Reed-Solomon rather than retransmission.
     pub fec_recovered_packets: u32,
-    /// Smoothed round-trip time in milliseconds.
+    /// Round-trip time in milliseconds (one ping on current clients).
     pub rtt_ms: u32,
     /// p95 media-packet arrival gap in milliseconds.
     pub arrival_gap_p95_ms: u32,
@@ -40,6 +44,16 @@ const RESOLUTION_LEVELS: [u8; 3] = [100, 75, 50];
 /// Sustained stress needed before dropping a rung. One bad report should only
 /// move bitrate/parity; two in a row indicate a genuinely weak path.
 const RESOLUTION_STRESS_REPORTS: u8 = 2;
+/// Pre-repair loss that lowers the bitrate from a single report. Below this a
+/// severe report must be followed by another one: a lone Wi-Fi blip (one burst
+/// of a few packets, or one slow ping while the phone radio dozes) is repaired
+/// by NACK and FEC and is not congestion a lower bitrate would fix.
+const IMMEDIATE_DECREASE_LOSS_PER_MILLE: u32 = 100;
+/// Reports whose lowest RTT stands for the path's queueing delay. Clients
+/// report one unsmoothed ping per report; on iPhone Wi-Fi single pings reach
+/// 40-90 ms while the radio dozes, at any bitrate. A queue the sender built
+/// keeps every sample high, so the floor of a short window still sees it.
+const RTT_WINDOW: usize = 3;
 /// Clean reports needed before climbing back one rung.
 const RESOLUTION_RECOVERY_REPORTS: u8 = 10;
 /// Minimum time between upward resolution changes.
@@ -109,6 +123,19 @@ pub enum AbrReason {
     Increase,
 }
 
+/// The first report input that made a report severe, in check order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AbrTrigger {
+    /// Post-repair loss above the severe threshold.
+    Loss,
+    /// NACK requests above the severe threshold.
+    Nack,
+    /// The lowest RTT of the last few reports above the severe threshold.
+    Rtt,
+    /// p95 arrival gap above the severe threshold.
+    ArrivalGap,
+}
+
 /// The controller's current recommendation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbrDecision {
@@ -127,6 +154,10 @@ pub struct AbrDecision {
     pub loss_per_mille: u32,
     /// NACK requests in parts per thousand for this report.
     pub nack_per_mille: u32,
+    /// Which input made this report severe, if any.
+    pub trigger: Option<AbrTrigger>,
+    /// Lowest RTT over the last few reports, the value the RTT checks use.
+    pub rtt_floor_ms: u32,
 }
 
 /// Stateful bitrate and parity controller.
@@ -137,6 +168,8 @@ pub struct AbrController {
     fec_parity_shards: u8,
     resolution_percent: u8,
     clean_reports: u8,
+    previous_severe: bool,
+    recent_rtt_ms: VecDeque<u32>,
     stress_reports: u8,
     clean_resolution_reports: u8,
     last_change: Option<Instant>,
@@ -156,6 +189,8 @@ impl AbrController {
             fec_parity_shards: 2,
             resolution_percent: RESOLUTION_LEVELS[0],
             clean_reports: 0,
+            previous_severe: false,
+            recent_rtt_ms: VecDeque::with_capacity(RTT_WINDOW),
             stress_reports: 0,
             clean_resolution_reports: 0,
             last_change: None,
@@ -187,21 +222,45 @@ impl AbrController {
         let total = u64::from(report.received_packets) + u64::from(report.lost_packets);
         let loss_per_mille = per_mille(report.lost_packets, total);
         let nack_per_mille = per_mille(report.nack_requests, total);
+        if self.recent_rtt_ms.len() == RTT_WINDOW {
+            self.recent_rtt_ms.pop_front();
+        }
+        self.recent_rtt_ms.push_back(report.rtt_ms);
+        // Until the window fills there is no floor; the first pings of a
+        // session are the least representative.
+        let rtt_floor_ms = if self.recent_rtt_ms.len() == RTT_WINDOW {
+            self.recent_rtt_ms.iter().copied().min().unwrap_or(0)
+        } else {
+            0
+        };
 
-        let severe = loss_per_mille > 20
-            || nack_per_mille > 50
-            || report.rtt_ms > 40
-            || report.arrival_gap_p95_ms > 20;
+        let trigger = if loss_per_mille > 20 {
+            Some(AbrTrigger::Loss)
+        } else if nack_per_mille > 50 {
+            Some(AbrTrigger::Nack)
+        } else if rtt_floor_ms > 40 {
+            Some(AbrTrigger::Rtt)
+        } else if report.arrival_gap_p95_ms > 20 {
+            Some(AbrTrigger::ArrivalGap)
+        } else {
+            None
+        };
+        let severe = trigger.is_some();
+        let decrease =
+            severe && (self.previous_severe || loss_per_mille >= IMMEDIATE_DECREASE_LOSS_PER_MILLE);
+        self.previous_severe = severe;
+        // iPhone Wi-Fi pings sit at 15-25 ms while idle (radio power save), so
+        // a 15 ms bound kept the controller from ever climbing back.
         let clean = loss_per_mille < 2
             && nack_per_mille < 5
-            && report.rtt_ms < 15
+            && report.rtt_ms < 30
             && report.arrival_gap_p95_ms < 12
             && report.decode_queue <= 2
             && report.playout_queue <= 4;
 
         let stress = loss_per_mille >= 50
             || nack_per_mille >= 100
-            || report.rtt_ms > 80
+            || rtt_floor_ms > 80
             || report.arrival_gap_p95_ms > 40;
 
         let previous_target = self.target_bitrate_bps;
@@ -227,7 +286,7 @@ impl AbrController {
             }
         }
 
-        let mut reason = if severe {
+        let mut reason = if decrease {
             self.target_bitrate_bps = percentage(self.target_bitrate_bps, 85)
                 .max(self.config.min_bitrate_bps)
                 .min(self.config.max_bitrate_bps);
@@ -291,6 +350,8 @@ impl AbrController {
             reason,
             loss_per_mille,
             nack_per_mille,
+            trigger,
+            rtt_floor_ms,
         }
     }
 }
@@ -459,6 +520,192 @@ mod tests {
         let recovered = controller.update(clean_report(), start + Duration::from_secs(11));
         assert_eq!(recovered.resolution_percent, 100);
         assert_eq!(recovered.reason, AbrReason::Increase);
+    }
+
+    /// A 1 s iPhone report on an idle Wi-Fi link: ~200 packets, ping ~20 ms.
+    fn wifi_report() -> ReceiverReport {
+        ReceiverReport {
+            received_packets: 200,
+            rtt_ms: 20,
+            arrival_gap_p95_ms: 0,
+            ..clean_report()
+        }
+    }
+
+    #[test]
+    fn one_slow_ping_does_not_lower_the_bitrate() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let start = Instant::now();
+        let spike = ReceiverReport {
+            rtt_ms: 61,
+            ..wifi_report()
+        };
+        for second in 0..3 {
+            controller.update(wifi_report(), start + Duration::from_secs(second));
+        }
+        let held = controller.update(spike, start + Duration::from_secs(3));
+        assert_eq!(held.reason, AbrReason::Hold);
+        assert_eq!(held.trigger, None, "the 20 ms floor is not severe");
+        assert_eq!(held.target_bitrate_bps, 40_000_000);
+
+        let after = controller.update(wifi_report(), start + Duration::from_secs(4));
+        assert_eq!(after.reason, AbrReason::Hold);
+        assert_eq!(after.target_bitrate_bps, 40_000_000);
+    }
+
+    #[test]
+    fn a_run_of_slow_pings_does_not_lower_the_bitrate() {
+        // Static rig run 2: 71, 46 and 88 ms in a row, then 13 ms.
+        let mut controller = AbrController::new(config()).unwrap();
+        let start = Instant::now();
+        for (second, rtt_ms) in [20, 71, 46, 88, 13, 20].into_iter().enumerate() {
+            let report = ReceiverReport {
+                rtt_ms,
+                ..wifi_report()
+            };
+            let decision = controller.update(report, start + Duration::from_secs(second as u64));
+            assert_ne!(decision.reason, AbrReason::Decrease, "rtt {rtt_ms}");
+        }
+        assert_eq!(controller.target_bitrate_bps(), 40_000_000);
+    }
+
+    #[test]
+    fn sustained_rtt_lowers_the_bitrate() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let start = Instant::now();
+        let slow = ReceiverReport {
+            rtt_ms: 61,
+            ..wifi_report()
+        };
+        let mut decisions =
+            (0..4).map(|second| controller.update(slow, start + Duration::from_secs(second)));
+        for _ in 0..3 {
+            assert_eq!(decisions.next().unwrap().reason, AbrReason::Hold);
+        }
+        let fourth = decisions.next().unwrap();
+        assert_eq!(fourth.reason, AbrReason::Decrease);
+        assert_eq!(fourth.trigger, Some(AbrTrigger::Rtt));
+        assert_eq!(fourth.rtt_floor_ms, 61);
+        assert_eq!(fourth.target_bitrate_bps, 34_000_000);
+    }
+
+    #[test]
+    fn one_repaired_loss_burst_does_not_lower_the_bitrate() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let start = Instant::now();
+        // 10 NACKed packets in a 137-packet report (68 per mille) on the rig;
+        // NACK repaired every one and the phone dropped no frame.
+        let blip = ReceiverReport {
+            received_packets: 137,
+            lost_packets: 10,
+            nack_requests: 3,
+            ..wifi_report()
+        };
+        let held = controller.update(blip, start);
+        assert_eq!(held.reason, AbrReason::Hold);
+        assert_eq!(held.trigger, Some(AbrTrigger::Loss));
+        assert_eq!(held.target_bitrate_bps, 40_000_000);
+    }
+
+    #[test]
+    fn heavy_loss_lowers_the_bitrate_at_once() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let heavy = ReceiverReport {
+            received_packets: 170,
+            lost_packets: 30,
+            ..wifi_report()
+        };
+        let decision = controller.update(heavy, Instant::now());
+        assert_eq!(decision.reason, AbrReason::Decrease);
+        assert_eq!(decision.trigger, Some(AbrTrigger::Loss));
+    }
+
+    #[test]
+    fn isolated_wifi_blips_hold_the_bitrate_for_a_minute() {
+        // The 60 s static run that lowered 8 Mbps to 1.57 Mbps in ten steps:
+        // each severe report was alone, between ordinary ones.
+        let mut controller = AbrController::new(config()).unwrap();
+        let start = Instant::now();
+        let blips = [
+            (
+                1,
+                ReceiverReport {
+                    received_packets: 313,
+                    lost_packets: 7,
+                    nack_requests: 1,
+                    ..wifi_report()
+                },
+            ),
+            (
+                14,
+                ReceiverReport {
+                    rtt_ms: 61,
+                    ..wifi_report()
+                },
+            ),
+            (
+                29,
+                ReceiverReport {
+                    rtt_ms: 58,
+                    ..wifi_report()
+                },
+            ),
+            (
+                41,
+                ReceiverReport {
+                    received_packets: 137,
+                    lost_packets: 10,
+                    nack_requests: 3,
+                    ..wifi_report()
+                },
+            ),
+            (
+                49,
+                ReceiverReport {
+                    rtt_ms: 53,
+                    ..wifi_report()
+                },
+            ),
+            (
+                58,
+                ReceiverReport {
+                    received_packets: 322,
+                    lost_packets: 13,
+                    nack_requests: 3,
+                    ..wifi_report()
+                },
+            ),
+        ];
+        for second in 0..60 {
+            let report = blips
+                .iter()
+                .find(|(at, _)| *at == second)
+                .map_or_else(wifi_report, |(_, report)| *report);
+            let decision = controller.update(report, start + Duration::from_secs(second));
+            assert_ne!(decision.reason, AbrReason::Decrease, "second {second}");
+        }
+        assert!(controller.target_bitrate_bps() >= 40_000_000);
+    }
+
+    #[test]
+    fn recovers_at_wifi_ping_times() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let start = Instant::now();
+        let slow = ReceiverReport {
+            rtt_ms: 61,
+            ..wifi_report()
+        };
+        for second in 0..4 {
+            controller.update(slow, start + Duration::from_secs(second));
+        }
+        assert_eq!(controller.target_bitrate_bps(), 34_000_000);
+        for second in 4..12 {
+            controller.update(wifi_report(), start + Duration::from_secs(second));
+        }
+        assert!(
+            controller.target_bitrate_bps() > 34_000_000,
+            "20 ms pings count as clean"
+        );
     }
 
     #[test]
