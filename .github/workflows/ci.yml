@@ -17,6 +17,10 @@ jobs:
           components: rustfmt, clippy
       - name: Check Rust Formatting
         run: cargo fmt --all -- --check
+      # tauri.windows.conf.json bundles the NVENC host as a sidecar, and
+      # tauri-build refuses to run until that binary exists.
+      - name: Build the Windows host sidecar
+        run: node scripts/prepare-win-host.js
       - name: Run Clippy Static Analysis
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run Workspace Tests
