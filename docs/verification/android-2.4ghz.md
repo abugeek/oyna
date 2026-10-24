@@ -191,8 +191,19 @@ coexistence outage; all of them were repaired in time. One frame of redundancy
 removes 40% of the repairs but loss here is bursty, so NACK remains necessary
 and the redundancy default stays 0 (`--audio-redundancy` keeps it available).
 
-Caveat: the Mac's screen was locked during these runs, so the host captured
-the static lock screen (~9 fps, near-zero video bitrate) and the barcode probe
-had nothing to read. The video columns of these runs are therefore not
-comparable with the tables above; the audio results are unaffected (system
-audio capture continues while locked).
+The runs above had the Mac's screen locked, so the host captured a static
+lock screen. The video check and a second audio comparison were repeated with
+the screen unlocked and the probe page animating, alternating builds back to
+back (old = f8dcf4a host and APK, new = Opus build), 45 s each:
+
+| Run | arrived fps | presented fps | stutters/s | probe p50 / p95 | akbps | audio dropped |
+| --- | --- | --- | --- | --- | --- | --- |
+| new, round 1 | 60 | 56 | 2 | 111 / 192 ms | 58 | 0 / 2000 (0%) |
+| old, round 1 | 60 | 57 | 2 | 114 / 185 ms | 1542 | 520 / 2120 (24.5%) |
+| new, round 2 | 60 | 55.5 | 2 | 111 / 205 ms | 58 | 0 / 1800 (0%) |
+| old, round 2 | 60 | 56 | 2 | 112 / 204 ms | 1542 | 516 / 1916 (27%) |
+
+Video does not regress: presented fps, stutters and probe latency are within
+run-to-run noise. With live video competing for the 2.4 GHz link, PCM over
+TLS/TCP dropped a quarter of its audio as late during Bluetooth outages; Opus
+over UDP dropped none.
