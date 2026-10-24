@@ -31,6 +31,10 @@ actor StreamEngine {
     private var audioEnabled: Bool
     private var hostAudioCodecs: [String]?
     private let mediaToken: Data?
+    /// Second copies of the previous tick's sealed UDP NACKs. Uplink loss is
+    /// bursty, so each goes out twice 5-10 ms apart; the host drops whichever
+    /// copy arrives second as a replay.
+    private var uplinkResends: [Data] = []
 
     init(settings: ConnectionSettings) throws {
         self.settings = settings
@@ -146,7 +150,10 @@ actor StreamEngine {
             allowsReconfigure = false
             let stream = try StreamDescription(ack: packet.payload)
             guard stream.transport == 0 || receiver != nil else { throw WireError.malformed("UDP was not requested") }
-            if reconfiguring, stream.transport == 1 { receiver = try OPV2Receiver(sessionID: udpSessionID, token: mediaToken) }
+            if reconfiguring, stream.transport == 1 {
+                receiver = try OPV2Receiver(sessionID: udpSessionID, token: mediaToken)
+                uplinkResends.removeAll()
+            }
             streamDescription = stream
             metrics.displayID = stream.displayID
             decoder = VideoDecoder(stream: stream)
@@ -240,7 +247,8 @@ actor StreamEngine {
         }
         if let receiver, streamDescription?.transport == 1 {
             let (keyframe, controls) = receiver.poll()
-            if !controls.isEmpty { try await transport.send(controls) }
+            let tcpControls = await sendUplink(controls, receiver: receiver)
+            if !tcpControls.isEmpty { try await transport.send(tcpControls) }
             // A lost frame breaks only the reference chain. Keep the
             // VideoToolbox session and skip to the next IDR.
             if keyframe { metrics.droppedFrames += 1; decoder?.awaitKeyframe(); try await requestKeyframe() }
@@ -292,6 +300,28 @@ actor StreamEngine {
             metrics.audioBuffers += 1
             await callbacks.onAudio(.opus(frame))
         }
+    }
+
+    /// Sends NACKs as sealed UDP datagrams when the host advertised the
+    /// uplink and the session is paired, and returns the ones that must still
+    /// go over TCP. Also sends the second copies queued by the previous tick.
+    private func sendUplink(_ controls: [OPV1Packet], receiver: OPV2Receiver) async -> [OPV1Packet] {
+        guard let udp, mediaToken != nil, let stream = streamDescription, stream.supportsUplinkNack else {
+            return controls
+        }
+        let port = stream.udpSourcePort
+        let resends = uplinkResends
+        uplinkResends.removeAll(keepingCapacity: true)
+        for datagram in resends { await udp.send(datagram, toPort: port) }
+        var tcp: [OPV1Packet] = []
+        for control in controls {
+            if let sealed = receiver.sealNack(control.payload), await udp.send(sealed, toPort: port) {
+                uplinkResends.append(sealed)
+            } else {
+                tcp.append(control)
+            }
+        }
+        return tcp
     }
 
     func setConstrained(_ value: Bool) async {

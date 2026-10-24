@@ -17,6 +17,14 @@ public struct StreamDescription: Sendable {
     /// Clients punch this port from their media socket to open the return path
     /// through a NAT or AP that filters unsolicited datagrams.
     public let udpSourcePort: UInt16
+    /// The host reads sealed NACK datagrams on `udpSourcePort` (helloAck byte
+    /// 24 bit 0). Older hosts send a 24-byte ACK, so their NACKs stay on TCP.
+    public let supportsUplinkNack: Bool
+
+    /// Byte offset of the uplink capability flags in the hello ACK.
+    public static let uplinkFlagsOffset = 24
+    /// Uplink flag: the host accepts sealed UDP NACKs.
+    public static let uplinkNack: UInt8 = 0x01
 
     /// Width expected in absolute mouse packets.
     public var inputWidth: UInt16 { inputSpace == 1 ? pointWidth : width }
@@ -61,5 +69,8 @@ public struct StreamDescription: Sendable {
         self.pointHeight = pointHeight
         self.inputSpace = inputSpace
         self.udpSourcePort = bytes.count >= 24 ? ack.unsignedBE(22) ?? 0 : 0
+        self.supportsUplinkNack = transport == 1 && udpSourcePort != 0
+            && bytes.count > Self.uplinkFlagsOffset
+            && bytes[Self.uplinkFlagsOffset] & Self.uplinkNack != 0
     }
 }

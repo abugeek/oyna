@@ -73,6 +73,19 @@ final class OPV2Receiver {
         return (keyframe, controls)
     }
 
+    /// Seals an encoded NACK (a kind-9 payload from `poll`) for the host's UDP
+    /// sender port. Returns nil when it must go over TCP: the session is
+    /// unpaired or the UDP uplink stopped getting answers.
+    func sealNack(_ control: Data) -> Data? {
+        var out = [UInt8](repeating: 0, count: 1500)
+        let length = control.withUnsafeBytes { bytes -> Int in
+            guard let base = bytes.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+            return opv2_receiver_seal_nack(handle, base, bytes.count, &out, out.count)
+        }
+        guard length > 0 else { return nil }
+        return Data(out.prefix(length))
+    }
+
     func report(rtt: UInt32, fps: UInt16) -> OPV1Packet {
         var bytes = [UInt8](repeating: 0, count: 28)
         let status = opv2_receiver_report(handle, &bytes, rtt, UInt32(1000 / max(1, fps)))

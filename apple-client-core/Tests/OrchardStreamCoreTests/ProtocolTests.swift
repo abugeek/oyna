@@ -84,6 +84,31 @@ import Testing
     #expect(videoPixels.inputWidth == 1280 && videoPixels.inputHeight == 720)
 }
 
+@Test func helloAckParsesTheUplinkNackFlag() throws {
+    var ack = Data([0,1,5,0,2,208,0,30])
+    ack.appendBE(UInt32(1))
+    ack.appendBE(Float(1280).bitPattern)
+    ack.appendBE(Float(720).bitPattern)
+    ack.append(contentsOf: [1, 0]) // UDP video
+    ack.appendBE(UInt16(42000))
+    // Older hosts send 24 bytes: NACKs stay on TCP.
+    #expect(try StreamDescription(ack: ack).supportsUplinkNack == false)
+    #expect(StreamDescription.uplinkFlagsOffset == ack.count)
+    ack.append(StreamDescription.uplinkNack)
+    #expect(try StreamDescription(ack: ack).supportsUplinkNack)
+    // Other flag bits alone do not enable it.
+    ack[24] = 0xFE
+    #expect(try StreamDescription(ack: ack).supportsUplinkNack == false)
+    // TCP video, or no sender port, never uses the uplink.
+    ack[24] = 0x01
+    ack[20] = 0
+    #expect(try StreamDescription(ack: ack).supportsUplinkNack == false)
+    ack[20] = 1
+    ack[22] = 0
+    ack[23] = 0
+    #expect(try StreamDescription(ack: ack).supportsUplinkNack == false)
+}
+
 @Test func inputCoalescerKeepsLatestMoveAndOrderedActions() {
     var queue = InputCoalescer()
     queue.append(contentsOf: [
