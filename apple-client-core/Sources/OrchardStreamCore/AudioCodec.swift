@@ -108,3 +108,50 @@ public struct OpusAudioPacket: Equatable, Sendable {
         return data
     }
 }
+
+/// One Opus packet on the shared playout timeline.
+public struct OpusFrame: Equatable, Sendable {
+    public let ptsMicroseconds: UInt64
+    public let sampleRate: UInt32
+    public let channels: UInt8
+    public let data: Data
+    /// Frames the network lost immediately before this one (OPV2 only).
+    public let lostBefore: UInt32
+
+    public init(ptsMicroseconds: UInt64, sampleRate: UInt32 = 48_000, channels: UInt8 = 2,
+                data: Data, lostBefore: UInt32 = 0) {
+        self.ptsMicroseconds = ptsMicroseconds
+        self.sampleRate = sampleRate
+        self.channels = channels
+        self.data = data
+        self.lostBefore = lostBefore
+    }
+}
+
+extension OpusAudioPacket {
+    /// The packets in order, each stamped with its own PTS.
+    public var timedFrames: [OpusFrame] {
+        let step = UInt64(frameDurationMicroseconds)
+        return frames.enumerated().map { index, data in
+            OpusFrame(ptsMicroseconds: ptsMicroseconds + UInt64(index) * step,
+                      sampleRate: sampleRate, channels: channels, data: data)
+        }
+    }
+}
+
+/// Audio handed to the player: PCM, or one Opus packet to decode first.
+public enum ReceivedAudio: Sendable, Equatable {
+    case pcm(AudioPacket)
+    case opus(OpusFrame)
+
+    /// Parses an OPV1 type 13 payload by its encoding byte. Unknown future
+    /// encodings are skipped instead of being played as noise.
+    public static func parse(payload: Data) throws -> [ReceivedAudio] {
+        guard payload.count >= 16 else { throw WireError.malformed("audio header") }
+        switch AudioEncoding(rawValue: payload[payload.startIndex + 13]) {
+        case .pcm: return [.pcm(try AudioPacket(payload: payload))]
+        case .opus: return try OpusAudioPacket(payload: payload).timedFrames.map(ReceivedAudio.opus)
+        case nil: return []
+        }
+    }
+}

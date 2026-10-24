@@ -10,6 +10,12 @@ struct StreamMetrics: Sendable, Equatable, Codable {
     var audioBuffers = 0
     var audioPlayedBuffers = 0
     var audioDroppedBuffers = 0
+    /// "pcm", "opus/tcp" or "opus/udp" once audio arrives.
+    var audioCodec = ""
+    var audioLostFrames = 0
+    var audioRecoveredFrames = 0
+    var audioNacks = 0
+    var audioDecodeErrors = 0
     var receivedBytes: UInt64 = 0
     var transport = "TCP"
     var reconnectCount = 0

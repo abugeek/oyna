@@ -45,6 +45,23 @@ final class OPV2Receiver {
         return frames
     }
 
+    /// Opus frames released in sequence order by the shared jitter buffer.
+    func audio() -> [OpusFrame] {
+        var frames: [OpusFrame] = []
+        var raw = Opv2ReceivedAudio()
+        while frames.count < 64, opv2_receiver_pop_audio(handle, &raw) == 1, let data = raw.data {
+            guard raw.encoding == AudioEncoding.opus.rawValue, [1, 2].contains(raw.channels) else { continue }
+            frames.append(OpusFrame(ptsMicroseconds: raw.pts_us, sampleRate: raw.sample_rate, channels: raw.channels,
+                data: Data(bytes: data, count: raw.len), lostBefore: raw.lost_before))
+        }
+        return frames
+    }
+
+    func audioStats() -> Opv2AudioStats? {
+        var stats = Opv2AudioStats()
+        return opv2_receiver_audio_stats(handle, &stats) == 0 ? stats : nil
+    }
+
     func poll() -> (Bool, [OPV1Packet]) {
         let keyframe = opv2_receiver_poll(handle) != 0
         var controls: [OPV1Packet] = []

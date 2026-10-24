@@ -169,6 +169,8 @@ final class ClientSession {
             self.metrics = metrics
             self.metrics.audioPlayedBuffers = self.audio.playedBuffers
             self.metrics.audioDroppedBuffers = self.audio.droppedBuffers
+            self.metrics.audioLostFrames = self.audio.lostFrames
+            self.metrics.audioDecodeErrors = self.audio.opusErrors
             self.metrics.reconnectCount = self.reconnectCount
             if ProcessInfo.processInfo.arguments.contains("--diagnostics") {
                 do {

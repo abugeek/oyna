@@ -29,6 +29,7 @@ actor StreamEngine {
     private var quality: QualityController
     private var lastPing: UInt64 = 0
     private var audioEnabled: Bool
+    private var hostAudioCodecs: [String]?
     private let mediaToken: Data?
 
     init(settings: ConnectionSettings) throws {
@@ -115,6 +116,7 @@ actor StreamEngine {
                             metrics.receivedBytes += UInt64(data.count)
                             receiver?.ingest(data)
                             for frame in receiver?.frames() ?? [] { try await decode(frame, callbacks: callbacks) }
+                            await deliverUDPAudio(callbacks: callbacks)
                         case .tick:
                             pendingTick.withLock { $0 = false }
                             try await tick(callbacks: callbacks)
@@ -176,9 +178,13 @@ actor StreamEngine {
             supportsFrameRateControl = features.frameRateControl == true
             supportsHeartbeat = features.heartbeat == true
             await applyFrameRateConstraint()
-            if features.audio { try await transport.send([.control(21, value: audioEnabled ? 1 : 0)]) }
+            hostAudioCodecs = features.audioCodecs
+            if features.audio { try await transport.send([.control(21, value: audioControlValue)]) }
         case 13:
-            await callbacks.onAudio(try AudioPacket(payload: packet.payload))
+            for audio in try ReceivedAudio.parse(payload: packet.payload) {
+                if case .opus = audio { metrics.audioCodec = "opus/tcp" } else { metrics.audioCodec = "pcm" }
+                await callbacks.onAudio(audio)
+            }
             metrics.audioBuffers += 1
         case 14:
             guard packet.payload.count <= 65_536, let text = String(data: packet.payload, encoding: .utf8) else { throw WireError.malformed("clipboard text") }
@@ -235,6 +241,7 @@ actor StreamEngine {
             if !controls.isEmpty { try await transport.send(controls) }
             if keyframe { metrics.droppedFrames += 1; decoder?.reset(); try await requestKeyframe() }
             for frame in receiver.frames() { try await decode(frame, callbacks: callbacks) }
+            await deliverUDPAudio(callbacks: callbacks)
         }
         guard now - lastReport >= 1 else { return }
         let elapsed = now - lastReport
@@ -251,12 +258,33 @@ actor StreamEngine {
         lastBytes = metrics.receivedBytes
         lastReport = now
         decodeTotal = 0; decodeCount = 0
+        if let stats = receiver?.audioStats(), stats.received > 0 {
+            metrics.audioRecoveredFrames = Int(clamping: stats.recovered)
+            metrics.audioNacks = Int(clamping: stats.nacks)
+        }
         await callbacks.onMetrics(metrics)
         lastPing = UInt64(now * 1_000_000)
         var ping = Data(); ping.appendBE(lastPing)
         try await transport.send([OPV1Packet(kind: 7, payload: ping)])
         if let receiver, streamDescription?.transport == 1 {
             try await transport.send([receiver.report(rtt: UInt32(clamping: Int(metrics.rttMilliseconds)), fps: streamDescription?.fps ?? 60)])
+        }
+    }
+
+    /// Control 21 value: Opus only when this device decodes it and the host
+    /// lists it in capabilities; PCM otherwise (older hosts, older clients).
+    private var audioControlValue: UInt32 {
+        AudioNegotiation.controlValue(enabled: audioEnabled, clientDecodesOpus: OpusSupport.isAvailable,
+                                      hostCodecs: hostAudioCodecs)
+    }
+
+    /// Opus frames released in order by the OPV2 jitter buffer.
+    private func deliverUDPAudio(callbacks: StreamCallbacks) async {
+        guard let receiver, streamDescription?.transport == 1 else { return }
+        for frame in receiver.audio() {
+            metrics.audioCodec = "opus/udp"
+            metrics.audioBuffers += 1
+            await callbacks.onAudio(.opus(frame))
         }
     }
 
@@ -280,7 +308,7 @@ actor StreamEngine {
 
     func setAudio(_ enabled: Bool) async {
         audioEnabled = enabled
-        do { try await transport.send([.control(21, value: enabled ? 1 : 0)]) }
+        do { try await transport.send([.control(21, value: audioControlValue)]) }
         catch { await close() }
     }
 
