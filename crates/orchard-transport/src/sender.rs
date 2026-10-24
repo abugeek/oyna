@@ -1020,7 +1020,14 @@ mod tests {
             assert_eq!(header.frame_id, frame_id);
             assert_eq!(header.frame_size, 37);
         }
-        let stats = sender.stats();
+        // The sender thread bumps its counters just after `send` returns, so
+        // the last datagram can be read here before its increment lands.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut stats = sender.stats();
+        while stats.packets_sent < 7 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+            stats = sender.stats();
+        }
         assert_eq!(stats.frames_sent, 1);
         assert_eq!(stats.packets_sent, 7);
         assert_eq!(stats.dropped_frames, 0);
