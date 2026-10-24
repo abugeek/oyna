@@ -107,8 +107,9 @@ pub fn hello_ack(
     point_height: f32,
     transport: u8,
     udp_source_port: u16,
+    uplink_flags: u8,
 ) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(21);
+    let mut payload = Vec::with_capacity(25);
     payload.push(status);
     payload.push(codec);
     payload.extend_from_slice(&width.to_be_bytes());
@@ -121,6 +122,9 @@ pub fn hello_ack(
     // Windows accepts absolute pointer events in desktop point space.
     payload.push(1);
     payload.extend_from_slice(&udp_source_port.to_be_bytes());
+    // Byte 24: UDP uplink capabilities (orchardpane_transport::UPLINK_NACK).
+    // Older clients read at most 24 bytes and ignore it.
+    payload.push(uplink_flags);
     packet(TYPE_ACK, 0, &payload)
 }
 
@@ -434,9 +438,10 @@ mod tests {
 
     #[test]
     fn hello_ack_exposes_udp_sender_source_port() {
-        let packet = hello_ack(0, 2, 1280, 720, 60, 7, 2560.0, 1440.0, 1, 42_000);
+        let packet = hello_ack(0, 2, 1280, 720, 60, 7, 2560.0, 1440.0, 1, 42_000, 1);
         let payload = &packet[HEADER_SIZE..];
-        assert_eq!(payload.len(), 24);
+        assert_eq!(payload.len(), 25);
+        assert_eq!(payload[24], 1, "UDP uplink NACK flag");
         assert_eq!(payload[20], 1, "UDP transport flag");
         assert_eq!(payload[21], 1, "Windows input space is desktop points");
         assert_eq!(&payload[22..24], &42_000u16.to_be_bytes());

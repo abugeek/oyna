@@ -247,14 +247,17 @@ class StreamClient(
 
     @Volatile private var udpDatagrams = 0
     @Volatile private var udpNacks = 0
+    @Volatile private var udpUplinkNacks = 0
     @Volatile private var udpKeyframeRequests = 0
 
     /** UDP counters since the previous call, for [StreamTelemetry.setExtra]. */
     fun takeUdpCounters(): String {
         if (udpSocket == null) return ""
-        val line = "udp dgram=$udpDatagrams nack=$udpNacks kreq=$udpKeyframeRequests"
+        val line = "udp dgram=$udpDatagrams nack=$udpNacks unack=$udpUplinkNacks " +
+            "kreq=$udpKeyframeRequests"
         udpDatagrams = 0
         udpNacks = 0
+        udpUplinkNacks = 0
         udpKeyframeRequests = 0
         return line
     }
@@ -308,6 +311,10 @@ class StreamClient(
 
     @Volatile
     private var lastUdpTransport = false
+
+    /** The host accepts sealed NACK datagrams on [udpSourcePort]. */
+    @Volatile
+    private var udpUplinkNack = false
 
     @Volatile
     private var lastAckStatus = -1
@@ -746,6 +753,11 @@ class StreamClient(
         val udpTransport = payload.size > 20 && payload[20].toInt() != 0
         lastUdpTransport = udpTransport
         udpSourcePort = if (udpTransport && payload.size >= 24) u16(payload, 22) else 0
+        // Byte 24 bit 0: the host reads sealed NACK datagrams. Only paired
+        // sessions can seal them; older hosts send a 24-byte ACK.
+        udpUplinkNack = udpTransport && pairing != null && udpSourcePort != 0 &&
+            payload.size > UPLINK_FLAGS_OFFSET &&
+            (payload[UPLINK_FLAGS_OFFSET].toInt() and UPLINK_NACK) != 0
         currentFps = fps
         val transport = when {
             pairing != null && udpTransport -> "TLS + AES-GCM UDP"
@@ -842,9 +854,15 @@ class StreamClient(
         var qualityWindowStart = 0L
         var qualityMediaDatagrams = 0
         var qualityFrames = 0
+        var hostAddress: InetAddress? = null
+        // Second copies of the previous poll's uplink NACKs. Uplink loss is
+        // bursty, so each sealed NACK goes out twice ~5-10 ms apart; the host
+        // drops whichever copy arrives second as a replay.
+        val uplinkResends = ArrayDeque<ByteArray>()
         if (udpSourcePort != 0) {
             runCatching {
                 val address = InetAddress.getByName(host)
+                hostAddress = address
                 val punch = DatagramPacket(ByteArray(1), 1, address, udpSourcePort)
                 repeat(3) { socket.send(punch) }
                 Log.i(TAG, "OPV2 UDP punch sent to $host:$udpSourcePort from ${socket.localPort}")
@@ -944,10 +962,29 @@ class StreamClient(
                         udpKeyframeRequests++
                         requestKeyframe()
                     }
+                    val uplinkAddress = hostAddress
+                    while (uplinkResends.isNotEmpty()) {
+                        val datagram = uplinkResends.removeFirst()
+                        if (uplinkAddress != null) {
+                            sendUplink(socket, uplinkAddress, datagram)
+                        }
+                    }
                     while (true) {
                         val control = receiver.control() ?: break
                         udpNacks++
-                        enqueue(Packet(TYPE_NACK, control))
+                        val sealed = if (udpUplinkNack && uplinkAddress != null) {
+                            receiver.sealNack(control)
+                        } else {
+                            null
+                        }
+                        if (sealed != null && uplinkAddress != null &&
+                            sendUplink(socket, uplinkAddress, sealed)
+                        ) {
+                            udpUplinkNacks++
+                            uplinkResends.addLast(sealed)
+                        } else {
+                            enqueue(Packet(TYPE_NACK, control))
+                        }
                     }
                     lastPoll = now
                 }
@@ -967,6 +1004,14 @@ class StreamClient(
             }
         }
     }
+
+    /** Sends one sealed NACK to the host's UDP sender port. */
+    private fun sendUplink(socket: DatagramSocket, address: InetAddress, datagram: ByteArray): Boolean =
+        runCatching {
+            socket.send(DatagramPacket(datagram, datagram.size, address, udpSourcePort))
+        }.onFailure {
+            Log.w(TAG, "OPV2 UDP NACK send failed; using TCP", it)
+        }.isSuccess
 
     /**
      * Re-runs the handshake with a fresh UDP socket.
@@ -1154,6 +1199,8 @@ class StreamClient(
         private const val TYPE_KEY = 5
         private const val TYPE_CONTROL = 6
         private const val TYPE_NACK = 9
+        private const val UPLINK_FLAGS_OFFSET = 24
+        private const val UPLINK_NACK = 0x01
         private const val TYPE_FEEDBACK = 10
         private const val TYPE_CAPABILITIES = 12
         private const val TYPE_AUDIO = 13

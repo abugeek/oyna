@@ -38,6 +38,16 @@ class Opv2Receiver(sessionId: Int, token: ByteArray? = null) : AutoCloseable {
         return if (current == 0L) null else nativeControl(current)
     }
 
+    /**
+     * Seals an encoded NACK from [control] for the host's UDP sender port.
+     * Returns null when the NACK must go over TCP: the session is unpaired or
+     * the UDP uplink stopped getting answers.
+     */
+    fun sealNack(control: ByteArray): ByteArray? {
+        val current = handle
+        return if (current == 0L) null else nativeSealNack(current, control)
+    }
+
     fun report(rttMs: Int, frameIntervalMs: Int): ByteArray? {
         val current = handle
         return if (current == 0L) null else nativeReport(current, rttMs, frameIntervalMs)
@@ -57,6 +67,7 @@ class Opv2Receiver(sessionId: Int, token: ByteArray? = null) : AutoCloseable {
     private external fun nativePop(handle: Long): ByteArray?
     private external fun nativePoll(handle: Long): Boolean
     private external fun nativeControl(handle: Long): ByteArray?
+    private external fun nativeSealNack(handle: Long, control: ByteArray): ByteArray?
     private external fun nativeReport(handle: Long, rttMs: Int, frameIntervalMs: Int): ByteArray?
     private external fun nativeFree(handle: Long)
 

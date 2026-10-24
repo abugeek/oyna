@@ -13,9 +13,18 @@ use crate::crypto::{CryptoError, MediaCipher, ReplayWindow, AUTHENTICATED_FLAG};
 use crate::nack::{NackPolicy, NackRequest};
 use crate::packet::PacketHeader;
 use crate::reassembler::{CompletedFrame, FrameAssembler, Ingest, ReassemblyError};
+use crate::uplink::UplinkSealer;
 
 /// Keep enough inter-arrival samples for a stable p95 without unbounded growth.
 const GAP_WINDOW: usize = 256;
+/// Consecutive UDP NACKs without any retransmission arriving, and the time
+/// they must span, before the receiver stops offering the UDP uplink. A host
+/// firewall that drops inbound datagrams would otherwise silently starve every
+/// repair; falling back to TCP NACKs restores the previous behaviour. Both
+/// bounds are generous because NACKs for frames the host already evicted are
+/// legitimately unanswered.
+const UPLINK_GIVE_UP_NACKS: u32 = 48;
+const UPLINK_GIVE_UP_AFTER: Duration = Duration::from_secs(3);
 
 /// Runtime receive state for one OPV2 session.
 #[derive(Debug)]
@@ -29,6 +38,9 @@ pub struct Receiver {
     received_packets: u32,
     lost_packets: u32,
     nack_requests: u32,
+    uplink: Option<UplinkSealer>,
+    uplink_unanswered: u32,
+    uplink_unanswered_since: Option<Instant>,
 }
 
 impl Receiver {
@@ -74,6 +86,9 @@ impl Receiver {
         token: Option<&[u8; 32]>,
     ) -> Result<Self, CryptoError> {
         let cipher = token.map(MediaCipher::from_token).transpose()?;
+        let uplink = token
+            .map(|token| UplinkSealer::from_token(session_id, token))
+            .transpose()?;
         Ok(Self {
             session_id,
             assembler: FrameAssembler::with_limits(session_id, max_frames, max_frame_size),
@@ -84,6 +99,9 @@ impl Receiver {
             received_packets: 0,
             lost_packets: 0,
             nack_requests: 0,
+            uplink,
+            uplink_unanswered: 0,
+            uplink_unanswered_since: None,
         })
     }
 
@@ -98,6 +116,9 @@ impl Receiver {
             received_packets: 0,
             lost_packets: 0,
             nack_requests: 0,
+            uplink: None,
+            uplink_unanswered: 0,
+            uplink_unanswered_since: None,
         }
     }
 
@@ -147,6 +168,10 @@ impl Receiver {
         }
         self.note_arrival(now);
         self.received_packets = self.received_packets.saturating_add(1);
+        if header.is_retransmit() {
+            self.uplink_unanswered = 0;
+            self.uplink_unanswered_since = None;
+        }
         match self.assembler.ingest(header, payload)? {
             Ingest::Frame(frame) => Ok(Some(frame)),
             Ingest::Incomplete | Ingest::Duplicate | Ingest::Ignored => Ok(None),
@@ -169,6 +194,30 @@ impl Receiver {
                 .saturating_add(u32::try_from(request.indices.len()).unwrap_or(u32::MAX));
         }
         requests
+    }
+
+    /// Seals an encoded NACK (as returned for the TCP control path) into a
+    /// datagram for the host's UDP sender port.
+    ///
+    /// Returns `None` when the NACK must go over TCP instead: the session is
+    /// not paired (uplink datagrams are never sent in plaintext), the payload
+    /// is malformed, or many UDP NACKs in a row have gone unanswered. The
+    /// caller should send the returned bytes twice a few milliseconds apart;
+    /// the host drops whichever copy arrives second.
+    pub fn seal_uplink_nack(&mut self, encoded: &[u8], now: Instant) -> Option<Vec<u8>> {
+        let sealer = self.uplink.as_mut()?;
+        if self.uplink_unanswered >= UPLINK_GIVE_UP_NACKS
+            && self
+                .uplink_unanswered_since
+                .is_some_and(|since| now.saturating_duration_since(since) >= UPLINK_GIVE_UP_AFTER)
+        {
+            self.uplink = None;
+            return None;
+        }
+        let datagram = sealer.seal_encoded_nack(encoded).ok()?;
+        self.uplink_unanswered = self.uplink_unanswered.saturating_add(1);
+        self.uplink_unanswered_since.get_or_insert(now);
+        Some(datagram)
     }
 
     /// Builds a receiver report for the interval since the previous report.
@@ -413,6 +462,57 @@ mod tests {
         let sealed = cipher.seal(9, 0, &packets[0]).expect("seal");
         assert!(receiver.ingest_datagram(&sealed, now).is_ok());
         assert!(receiver.ingest_datagram(&sealed, now).is_ok());
+    }
+
+    #[test]
+    fn uplink_nacks_are_sealed_only_for_paired_sessions() {
+        let encoded = crate::encode_nack(&NackRequest::whole_frame(4, 0)).unwrap();
+        let now = Instant::now();
+        // Unpaired: no plaintext uplink, the caller keeps using TCP.
+        let mut plain = Receiver::new(9);
+        assert!(plain.seal_uplink_nack(&encoded, now).is_none());
+
+        let token = [7u8; 32];
+        let mut receiver = Receiver::with_token(9, &token).unwrap();
+        assert!(receiver.seal_uplink_nack(&[1, 2], now).is_none());
+        let sealed = receiver.seal_uplink_nack(&encoded, now).unwrap();
+        let mut opener = crate::uplink::UplinkOpener::from_token(9, &token).unwrap();
+        let request = opener.open(&sealed, now).unwrap();
+        assert!(request.is_whole_frame());
+        assert_eq!(request.frame_id, 4);
+    }
+
+    #[test]
+    fn unanswered_uplink_falls_back_to_tcp_unless_repairs_arrive() {
+        let token = [7u8; 32];
+        let encoded = crate::encode_nack(&NackRequest::whole_frame(4, 0)).unwrap();
+        let start = Instant::now();
+        let mut receiver = Receiver::with_token(9, &token).unwrap();
+        for _ in 0..UPLINK_GIVE_UP_NACKS {
+            assert!(receiver.seal_uplink_nack(&encoded, start).is_some());
+        }
+        // Many unanswered NACKs in a burst are not enough on their own.
+        assert!(receiver.seal_uplink_nack(&encoded, start).is_some());
+
+        // A retransmission arriving proves the uplink works and resets it.
+        let cipher = MediaCipher::from_token(&token).unwrap();
+        let mut repair = packets(9, 1, b"frame").remove(0);
+        repair[5] |= crate::packet::PacketFlags::RETRANSMIT;
+        let sealed = cipher.seal(9, 0, &repair).unwrap();
+        receiver.ingest_datagram(&sealed, start).unwrap();
+        let later = start + UPLINK_GIVE_UP_AFTER;
+        assert!(receiver.seal_uplink_nack(&encoded, later).is_some());
+
+        // Sustained silence: give up and stay on TCP for the session.
+        for _ in 0..UPLINK_GIVE_UP_NACKS {
+            receiver.seal_uplink_nack(&encoded, later);
+        }
+        let much_later = later + UPLINK_GIVE_UP_AFTER;
+        assert!(receiver.seal_uplink_nack(&encoded, much_later).is_none());
+        receiver
+            .ingest_datagram(&cipher.seal(9, 1, &repair).unwrap(), much_later)
+            .unwrap();
+        assert!(receiver.seal_uplink_nack(&encoded, much_later).is_none());
     }
 
     #[test]

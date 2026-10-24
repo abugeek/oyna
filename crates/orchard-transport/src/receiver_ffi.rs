@@ -235,6 +235,47 @@ pub unsafe extern "C" fn opv2_receiver_control(
     1
 }
 
+/// Seals one encoded NACK (from [`opv2_receiver_control`]) for the host's UDP
+/// sender port.
+///
+/// Returns the datagram length written to `out`, 0 when the NACK must go over
+/// the TCP control connection instead (unpaired session, or the UDP uplink
+/// stopped getting answers), or -1 for invalid arguments or a short buffer.
+/// Send the datagram twice a few milliseconds apart; the host ignores the
+/// second copy when the first arrived. Only call this when the host
+/// advertised the uplink in its hello acknowledgement.
+///
+/// # Safety
+/// Handle must be live and exclusively accessed; `control` must name
+/// `control_len` readable bytes and `out` `out_cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn opv2_receiver_seal_nack(
+    handle: *mut c_void,
+    control: *const u8,
+    control_len: usize,
+    out: *mut u8,
+    out_cap: usize,
+) -> isize {
+    if handle.is_null() || control.is_null() || out.is_null() {
+        return -1;
+    }
+    // SAFETY: The caller owns the live handle exclusively.
+    let receiver = unsafe { &mut *handle.cast::<ReceiverHandle>() };
+    // SAFETY: The caller guarantees the control byte range.
+    let encoded = unsafe { slice::from_raw_parts(control, control_len) };
+    let Some(sealed) = receiver.receiver.seal_uplink_nack(encoded, Instant::now()) else {
+        return 0;
+    };
+    if sealed.len() > out_cap {
+        return -1;
+    }
+    // SAFETY: `out` has `out_cap >= sealed.len()` writable bytes.
+    unsafe {
+        std::ptr::copy_nonoverlapping(sealed.as_ptr(), out, sealed.len());
+    }
+    isize::try_from(sealed.len()).unwrap_or(-1)
+}
+
 /// # Safety
 /// Handle must be live and exclusively accessed; out must have at least 28 bytes.
 #[no_mangle]

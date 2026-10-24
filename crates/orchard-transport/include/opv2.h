@@ -64,6 +64,12 @@ int32_t opv2_sender_feedback(Opv2SenderHandle sender,
 int32_t opv2_sender_set_bitrate(Opv2SenderHandle sender, uint32_t bitrate_bps);
 int32_t opv2_sender_set_parity(Opv2SenderHandle sender, uint8_t parity_shards);
 void opv2_sender_get_stats(Opv2SenderHandle sender, Opv2SenderStats *out_stats);
+
+/* UDP uplink counters for an authenticated sender: sealed client NACKs
+ * accepted, and datagrams on the sender socket that were rejected. */
+void opv2_sender_uplink_stats(Opv2SenderHandle sender,
+                              uint64_t *out_accepted,
+                              uint64_t *out_rejected);
 void opv2_sender_free(Opv2SenderHandle sender);
 
 #ifdef __cplusplus

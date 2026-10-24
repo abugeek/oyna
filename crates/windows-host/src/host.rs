@@ -16,7 +16,7 @@ use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_input_injector::{GuestPermission, InputInjector};
 use orchardpane_pairing::{accept_paired, HostIdentity, AUTH_TIMEOUT};
 use orchardpane_transport::{
-    NackRequest, ReceiverReport, SenderConfig, ThreadedSender, MAX_DATAGRAM_SIZE,
+    NackRequest, ReceiverReport, SenderConfig, ThreadedSender, MAX_DATAGRAM_SIZE, UPLINK_NACK,
 };
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -225,7 +225,7 @@ where
         codec = hello.codec,
         "host already has an active session; rejecting second client"
     );
-    let ack = protocol::hello_ack(ACK_STATUS_BUSY, hello.codec, 0, 0, 0, 0, 0.0, 0.0, 0, 0);
+    let ack = protocol::hello_ack(ACK_STATUS_BUSY, hello.codec, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0);
     stream
         .write_all(&ack)
         .await
@@ -363,13 +363,13 @@ where
         "client hello"
     );
     if hello.version != 1 {
-        send_ack(&packet_tx, 3, 1, 0, 0, 0, 0, 0.0, 0.0, 0, 0).await;
+        send_ack(&packet_tx, 3, 1, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0).await;
         return Err(format!("unsupported protocol version {}", hello.version));
     }
     let codec = match hello.codec {
         1 | 2 => hello.codec,
         other => {
-            send_ack(&packet_tx, 2, 1, 0, 0, 0, 0, 0.0, 0.0, 0, 0).await;
+            send_ack(&packet_tx, 2, 1, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0).await;
             return Err(format!("codec {other} is unsupported"));
         }
     };
@@ -437,6 +437,12 @@ where
         None
     };
     let transport = u8::from(sender.is_some());
+    // An authenticated sender reads sealed client NACKs from its UDP socket.
+    let uplink_flags = if sender.is_some() && media_token.is_some() {
+        UPLINK_NACK
+    } else {
+        0
+    };
     let sink = Arc::new(MediaSink {
         sender: sender.clone(),
         write_tx: packet_tx.clone(),
@@ -456,6 +462,7 @@ where
         height as f32,
         transport,
         sender.as_ref().map_or(0, |sender| sender.local_port()),
+        uplink_flags,
     )
     .await;
     // The ACK is now queued ahead of every timing/video packet. Arm the gate
@@ -798,6 +805,7 @@ async fn send_ack(
     point_height: f32,
     transport: u8,
     udp_source_port: u16,
+    uplink_flags: u8,
 ) {
     let packet = protocol::hello_ack(
         status,
@@ -810,6 +818,7 @@ async fn send_ack(
         point_height,
         transport,
         udp_source_port,
+        uplink_flags,
     );
     let _ = tx.send(packet).await;
 }
@@ -907,7 +916,7 @@ mod tests {
             ready: AtomicBool::new(false),
             codec: 1,
         };
-        send_ack(&tx, 0, 1, 1280, 720, 60, 0, 1280.0, 720.0, 0, 0).await;
+        send_ack(&tx, 0, 1, 1280, 720, 60, 0, 1280.0, 720.0, 0, 0, 0).await;
         sink.deliver(b"frame", true, 10, 100, 200);
         let ack = rx.recv().await.expect("ack");
         assert_eq!(ack[4], protocol::TYPE_ACK);

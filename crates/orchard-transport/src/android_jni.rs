@@ -14,7 +14,7 @@ use jni::JNIEnv;
 use crate::receiver_ffi::{
     opv2_receiver_control, opv2_receiver_free, opv2_receiver_ingest, opv2_receiver_new,
     opv2_receiver_new_authenticated, opv2_receiver_poll, opv2_receiver_pop, opv2_receiver_report,
-    Opv2ReceivedFrame,
+    opv2_receiver_seal_nack, Opv2ReceivedFrame,
 };
 
 #[no_mangle]
@@ -128,6 +128,45 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeControl(
     // into the JVM before returning.
     let data = unsafe { slice::from_raw_parts(pointer, length) };
     match env.byte_array_from_slice(data) {
+        Ok(array) => array.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Returns the sealed UDP datagram for one encoded NACK, or null when the
+/// NACK must be sent over TCP.
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeSealNack(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+    control: JByteArray<'_>,
+) -> jbyteArray {
+    if handle == 0 {
+        return std::ptr::null_mut();
+    }
+    let Ok(bytes) = env.convert_byte_array(control) else {
+        return std::ptr::null_mut();
+    };
+    let mut sealed = [0u8; crate::MAX_DATAGRAM_SIZE];
+    // SAFETY: The Kotlin owner guarantees one live handle; both buffers are
+    // alive for the duration of the call.
+    let length = unsafe {
+        opv2_receiver_seal_nack(
+            handle as *mut c_void,
+            bytes.as_ptr(),
+            bytes.len(),
+            sealed.as_mut_ptr(),
+            sealed.len(),
+        )
+    };
+    let Ok(length) = usize::try_from(length) else {
+        return std::ptr::null_mut();
+    };
+    if length == 0 {
+        return std::ptr::null_mut();
+    }
+    match env.byte_array_from_slice(&sealed[..length]) {
         Ok(array) => array.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }
