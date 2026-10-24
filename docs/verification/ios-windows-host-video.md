@@ -95,5 +95,39 @@ Rig note: when you restart a Windows host, check that port 5901 is listening
 first. If the bind fails, `/tmp/ios-run.sh` pulls the metrics file of the
 previous app instance, which keeps updating until its own host goes away.
 
-Not covered: high-motion desktop, an injected-loss run that makes the Swift
-gate skip frames, and a paired session against the Windows host.
+### Follow-up runs: motion, injected loss, paired
+
+All against the Windows host with the VBV cap, `--fps 30 --bitrate 8000`.
+
+| Run | Length | fps at end | frames | dropped | iOS queue drops | decoder resets | decode ms | host notes |
+|---|---|---|---|---|---|---|---|---|
+| High motion, UDP | 60 s | 25.8 | 1895 | 1 | 0 | 0 | 9.1 | capture 36-38 fps, frames 11-33 KB, 802 retransmits, 9 ABR decreases to 1.85 Mbps |
+| Injected burst loss, UDP | 54 s | 29.9 | 1565 | 11 | 0 | 0 | 5.1 | 29 packets dropped after repair, 727 retransmits, ABR to 1 Mbps and 640x360 |
+| Paired, TLS 1.3 + AES-GCM UDP | 71 s | 29.9 | 2128 | 0 | 0 | 0 | 7.9 | 110 retransmits, 7 ABR decreases to 2.56 Mbps |
+
+- High motion: a full-screen WinForms window redrew scrolling stripes and 40
+  random coloured blocks every 16 ms on the captured monitor.
+- Injected loss: a throwaway host build (not committed) dropped paced
+  datagrams in `send_paced`. Each one had a 0.5% chance of starting a
+  30-datagram burst drop, about 15% of packets, retransmits included. Each of
+  the 11 lost frames went through `awaitKeyframe()`, and none rebuilt the
+  decoder. The resolution change to 640x360 brings new parameter sets, so the
+  decoder makes a new session for it. That is expected and is not counted in
+  `decoderResets`.
+- The Swift gate still skipped 0 frames. The OPV2 reorderer releases frames
+  only from a keyframe after a gap (`receiver.rs` `push`/`flush`), so the gate
+  cannot see a delta frame after a loss on this path. It can still matter
+  after a decode-error reset, or if the reorderer changes.
+- Paired: the pairing code came from a new scratch identity created with
+  `--pairing-key-file`. No failures on the client side.
+
+Open issue (host ABR, not the client): in the motion and paired runs, the
+host's ABR kept lowering the bitrate (7-9 times, down to 1.9-2.6 Mbps) while
+the phone lost 0-1 frames. `AbrController::update` lowers by 15% on any
+"severe" report: loss > 2%, NACKs > 5%, RTT > 40 ms or p95 arrival gap
+> 20 ms. Pre-repair NACKs or arrival gaps on Wi-Fi are the likely trigger, but
+the host does not log which input fired.
+
+Rig notes: the phone screen must stay on. In one run the app launched but
+connected 70 s later, and `/tmp/ios-run.sh` returned the previous instance's
+metrics. Check that the host log's session start matches the run window.
