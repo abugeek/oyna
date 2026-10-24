@@ -14,7 +14,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use orchardpane_mac_input_bridge::MacInputBridge;
 use orchardpane_pairing::{open_paired, PairingKey};
 use orchardpane_transport::{
-    encode_feedback, encode_nack, CompletedFrame, FrameReorderer, NackPolicy, Receiver,
+    encode_feedback, encode_nack, AudioDatagram, AudioJitter, CompletedFrame, FrameReorderer,
+    NackPolicy, Receiver, ReleasedAudio, AUDIO_ENCODING_OPUS,
 };
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -44,6 +45,7 @@ const TYPE_AUDIO: u8 = 13;
 const TYPE_CLIPBOARD: u8 = 14;
 const TYPE_NOTICE: u8 = 15;
 
+const CONTROL_CAPABILITIES: u8 = 20;
 const CONTROL_AUDIO: u8 = 21;
 const CONTROL_CLIPBOARD_READ: u8 = 23;
 const CLIPBOARD_LIMIT: usize = 65_536;
@@ -66,11 +68,120 @@ const UDP_REORDER_GRACE: Duration = Duration::from_millis(12);
 /// Clipboard: `[3][0][0][0]` followed by UTF-8.
 /// Notice: `[4][0][0][0]` followed by UTF-8.
 /// Capabilities: `[5][0][0][0]` followed by host-feature JSON.
+/// OPV2 Opus frame: `[6][channels][0][0][pts_us u64][lost_before u32]
+/// [sample_rate u32]` followed by one Opus packet, in sequence order.
 const VIDEO_MESSAGE_KIND: u8 = 1;
 const AUDIO_MESSAGE_KIND: u8 = 2;
 const CLIPBOARD_MESSAGE_KIND: u8 = 3;
 const NOTICE_MESSAGE_KIND: u8 = 4;
 const CAPABILITIES_MESSAGE_KIND: u8 = 5;
+const OPUS_FRAME_MESSAGE_KIND: u8 = 6;
+const OPUS_FRAME_HEADER: usize = 20;
+
+/// Control 21 values (see PROTOCOL.md "Opus audio negotiation").
+const AUDIO_OFF: u32 = 0;
+const AUDIO_PCM: u32 = 1;
+const AUDIO_OPUS: u32 = 2;
+
+/// Audio negotiation for one connection.
+///
+/// The webview says whether audio is on and whether WebCodecs decodes Opus;
+/// the host says (in capabilities) whether it encodes Opus. Opus is asked for
+/// only when both are true, so older hosts and older webviews keep PCM.
+#[derive(Debug, Default)]
+struct AudioNegotiation {
+    enabled: bool,
+    client_opus: bool,
+    host_opus: bool,
+    /// Last control 21 value sent, so repeated calls do not resend it.
+    sent: Option<u32>,
+}
+
+impl AudioNegotiation {
+    const fn value(&self) -> u32 {
+        audio_control_value(self.enabled, self.client_opus, self.host_opus)
+    }
+
+    /// The value to send now, if it differs from the last one sent.
+    fn pending(&mut self) -> Option<u32> {
+        let value = self.value();
+        if self.sent == Some(value) {
+            return None;
+        }
+        self.sent = Some(value);
+        Some(value)
+    }
+}
+
+type AudioHandle = Arc<StdMutex<AudioNegotiation>>;
+
+const fn audio_control_value(enabled: bool, client_opus: bool, host_opus: bool) -> u32 {
+    if !enabled {
+        AUDIO_OFF
+    } else if client_opus && host_opus {
+        AUDIO_OPUS
+    } else {
+        AUDIO_PCM
+    }
+}
+
+/// Whether capabilities JSON lists `"opus"` in `audioCodecs`. Absent or
+/// malformed lists mean PCM only.
+fn host_lists_opus(capabilities: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(capabilities)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("audioCodecs")?
+                .as_array()
+                .map(|codecs| codecs.iter().any(|codec| codec.as_str() == Some("opus")))
+        })
+        .unwrap_or(false)
+}
+
+/// Packs a frame released by the audio jitter buffer for the webview.
+fn opus_frame_message(released: &ReleasedAudio, sample_rate: u32, channels: u8) -> Vec<u8> {
+    let frame = &released.frame;
+    let mut message = Vec::with_capacity(OPUS_FRAME_HEADER + frame.data.len());
+    message.extend_from_slice(&[OPUS_FRAME_MESSAGE_KIND, channels, 0, 0]);
+    message.extend_from_slice(&frame.pts_us.to_be_bytes());
+    message.extend_from_slice(&released.lost_before.to_be_bytes());
+    message.extend_from_slice(&sample_rate.to_be_bytes());
+    message.extend_from_slice(&frame.data);
+    message
+}
+
+/// OPV2 audio datagrams in, sequence-ordered Opus frames out.
+#[derive(Debug, Default)]
+struct UdpAudio {
+    jitter: AudioJitter,
+    sample_rate: u32,
+    channels: u8,
+}
+
+impl UdpAudio {
+    fn push(&mut self, datagram: &AudioDatagram, now: Instant) {
+        if datagram.encoding != AUDIO_ENCODING_OPUS {
+            return;
+        }
+        self.sample_rate = datagram.sample_rate;
+        self.channels = datagram.channels;
+        self.jitter.push(&datagram.frames, now);
+    }
+
+    fn messages(&mut self, now: Instant) -> Vec<Vec<u8>> {
+        let (rate, channels) = if self.sample_rate == 0 {
+            (48_000, 2)
+        } else {
+            (self.sample_rate, self.channels)
+        };
+        self.jitter
+            .pop(now)
+            .iter()
+            .map(|released| opus_frame_message(released, rate, channels))
+            .collect()
+    }
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -272,6 +383,7 @@ type BoxedWriteHalf = WriteHalf<BoxedStream>;
 
 struct Connection {
     tx: mpsc::Sender<Vec<u8>>,
+    audio: AudioHandle,
     reader: JoinHandle<()>,
     udp_reader: Option<JoinHandle<()>>,
     clock_reader: JoinHandle<()>,
@@ -773,11 +885,37 @@ fn request_keyframe(tx: &mpsc::Sender<Vec<u8>>) {
     let _ = tx.try_send(control_packet(1, 0));
 }
 
+/// Records the host's audio codecs and renegotiates if Opus became possible.
+fn note_capabilities(audio: &AudioHandle, tx: &mpsc::Sender<Vec<u8>>, payload: &[u8]) {
+    let host_opus = host_lists_opus(payload);
+    let pending = {
+        let mut state = audio
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.host_opus = host_opus;
+        // Only renegotiate once the webview has chosen; its first
+        // set_orchard_audio call sends the initial value.
+        if state.sent.is_some() {
+            state.pending()
+        } else {
+            None
+        }
+    };
+    if let Some(value) = pending {
+        tracing::info!(value, host_opus, "renegotiating host audio");
+        if let Err(error) = tx.try_send(control_packet(CONTROL_AUDIO, value)) {
+            tracing::warn!(%error, "could not queue the audio control");
+        }
+    }
+}
+
 fn spawn_tcp_reader(
     app: AppHandle,
     mut read_half: BoxedReadHalf,
     on_frame: Option<Channel<InvokeResponseBody>>,
     metrics: MetricsHandle,
+    audio: AudioHandle,
+    tx: mpsc::Sender<Vec<u8>>,
     video_over_tcp: bool,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -849,10 +987,14 @@ fn spawn_tcp_reader(
                 );
                 continue;
             }
+            if kind == TYPE_CAPABILITIES {
+                note_capabilities(&audio, &tx, &payload);
+            }
             if kind == TYPE_AUDIO && !logged_audio {
                 let rate = read_u32(&payload, 8).unwrap_or(0);
+                let encoding = payload.get(13).copied().unwrap_or(0);
                 crate::app_log::append(&format!(
-                    "tcp reader first audio len={} rate={rate}",
+                    "tcp reader first audio len={} rate={rate} encoding={encoding}",
                     payload.len()
                 ));
                 logged_audio = true;
@@ -932,6 +1074,8 @@ fn spawn_udp_reader(
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut feedback_tick = tokio::time::interval(FEEDBACK_TICK);
         feedback_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let mut audio = UdpAudio::default();
+        let mut audio_logged_at = Instant::now();
 
         loop {
             tokio::select! {
@@ -943,7 +1087,14 @@ fn spawn_udp_reader(
                         continue;
                     }
                     let now = Instant::now();
-                    match receiver.ingest_datagram(&buffer[..length], now) {
+                    let result = receiver.ingest_datagram(&buffer[..length], now);
+                    while let Some(datagram) = receiver.take_audio() {
+                        audio.push(&datagram, now);
+                    }
+                    if !send_audio(&on_frame, audio.messages(now)) {
+                        break;
+                    }
+                    match result {
                         Ok(Some(frame)) => {
                             metrics
                                 .lock()
@@ -982,6 +1133,19 @@ fn spawn_udp_reader(
                     if output.needs_keyframe {
                         request_keyframe(&tx);
                     }
+                    if !send_audio(&on_frame, audio.messages(now)) {
+                        break;
+                    }
+                    if let Some(request) = audio.jitter.nack(now) {
+                        match encode_nack(&request) {
+                            Ok(payload) => {
+                                if let Err(error) = tx.try_send(packet(TYPE_NACK, 0, &payload)) {
+                                    tracing::debug!(%error, "audio NACK dropped");
+                                }
+                            }
+                            Err(error) => tracing::warn!(?error, "audio NACK encode failed"),
+                        }
+                    }
                 }
                 _ = feedback_tick.tick() => {
                     let report = receiver.report(Instant::now());
@@ -991,11 +1155,36 @@ fn spawn_udp_reader(
                         .record_receiver_report(report.received_packets, report.lost_packets);
                     let payload = encode_feedback(&report);
                     let _ = tx.try_send(packet(TYPE_FEEDBACK, 0, &payload));
+                    let stats = audio.jitter.stats();
+                    if stats.received > 0 && audio_logged_at.elapsed() >= Duration::from_secs(10) {
+                        audio_logged_at = Instant::now();
+                        tracing::info!(
+                            received = stats.received,
+                            duplicates = stats.duplicates,
+                            late = stats.late,
+                            recovered = stats.recovered,
+                            lost = stats.lost,
+                            nacks = stats.nacks,
+                            malformed = receiver.malformed_audio(),
+                            "opus udp audio"
+                        );
+                    }
                 }
             }
         }
         let _ = app.emit("orchard-stream-closed", ());
     })
+}
+
+/// Forwards Opus frames to the webview. Returns false once the channel closed.
+fn send_audio(on_frame: &Channel<InvokeResponseBody>, messages: Vec<Vec<u8>>) -> bool {
+    for message in messages {
+        if let Err(error) = on_frame.send(InvokeResponseBody::Raw(message)) {
+            crate::app_log::append(&format!("udp reader audio channel closed: {error}"));
+            return false;
+        }
+    }
+    true
 }
 
 fn spawn_clock(tx: mpsc::Sender<Vec<u8>>) -> JoinHandle<()> {
@@ -1092,6 +1281,7 @@ pub(crate) async fn connect_orchard_stream(
     });
 
     let metrics: MetricsHandle = Arc::new(StdMutex::new(StreamMetricsState::default()));
+    let audio: AudioHandle = Arc::new(StdMutex::new(AudioNegotiation::default()));
     let (reader, udp_reader) = if let Some(udp) = udp {
         // Even when video bypasses TCP via OPV2, the TCP reader must stay
         // alive for audio, clipboard, notices, and capability updates.
@@ -1100,20 +1290,36 @@ pub(crate) async fn connect_orchard_stream(
             read_half,
             Some(on_frame.clone()),
             Arc::clone(&metrics),
+            Arc::clone(&audio),
+            tx.clone(),
             false,
         );
         let udp_reader = spawn_udp_reader(app, udp, tx.clone(), on_frame, Arc::clone(&metrics));
         (tcp_reader, Some(udp_reader))
     } else {
         (
-            spawn_tcp_reader(app, read_half, Some(on_frame), Arc::clone(&metrics), true),
+            spawn_tcp_reader(
+                app,
+                read_half,
+                Some(on_frame),
+                Arc::clone(&metrics),
+                Arc::clone(&audio),
+                tx.clone(),
+                true,
+            ),
             None,
         )
     };
     let clock_reader = spawn_clock(tx.clone());
+    // The macOS host sends capabilities (and its audio codecs) only on
+    // request; the Windows host also sends them unprompted.
+    if let Err(error) = tx.try_send(control_packet(CONTROL_CAPABILITIES, 0)) {
+        tracing::warn!(%error, "could not request host capabilities");
+    }
 
     if let Some(previous) = state.inner.lock().await.replace(Connection {
         tx,
+        audio,
         reader,
         udp_reader,
         clock_reader,
@@ -1148,8 +1354,25 @@ pub(crate) async fn disconnect_orchard_stream(
 pub(crate) async fn set_orchard_audio(
     state: tauri::State<'_, StreamManager>,
     enabled: bool,
+    opus: Option<bool>,
 ) -> Result<(), String> {
-    enqueue(&state, control_packet(CONTROL_AUDIO, u32::from(enabled))).await;
+    let pending = {
+        let guard = state.inner.lock().await;
+        let Some(connection) = guard.as_ref() else {
+            return Ok(());
+        };
+        let mut audio = connection
+            .audio
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        audio.enabled = enabled;
+        audio.client_opus = opus.unwrap_or(false);
+        audio.pending()
+    };
+    if let Some(value) = pending {
+        tracing::info!(value, "host audio control");
+        enqueue(&state, control_packet(CONTROL_AUDIO, value)).await;
+    }
     Ok(())
 }
 
@@ -1417,6 +1640,100 @@ pub(crate) async fn set_orchard_bitrate(
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use orchardpane_transport::AudioFrame;
+
+    #[test]
+    fn opus_is_requested_only_when_both_sides_support_it() {
+        assert_eq!(audio_control_value(false, true, true), AUDIO_OFF);
+        assert_eq!(audio_control_value(true, true, true), AUDIO_OPUS);
+        assert_eq!(
+            audio_control_value(true, false, true),
+            AUDIO_PCM,
+            "no WebCodecs Opus"
+        );
+        assert_eq!(
+            audio_control_value(true, true, false),
+            AUDIO_PCM,
+            "PCM-only host"
+        );
+
+        assert!(host_lists_opus(
+            br#"{"version":1,"audioCodecs":["pcm","opus"]}"#
+        ));
+        assert!(!host_lists_opus(br#"{"version":1,"audioCodecs":["pcm"]}"#));
+        assert!(
+            !host_lists_opus(br#"{"version":1,"audio":true}"#),
+            "older host"
+        );
+        assert!(!host_lists_opus(br#"{"audioCodecs":"opus"}"#));
+        assert!(!host_lists_opus(b"not json"));
+    }
+
+    #[test]
+    fn negotiation_sends_each_value_once_and_upgrades_after_capabilities() {
+        let mut state = AudioNegotiation {
+            enabled: true,
+            client_opus: true,
+            ..AudioNegotiation::default()
+        };
+        // Before capabilities arrive the host is assumed PCM-only.
+        assert_eq!(state.pending(), Some(AUDIO_PCM));
+        assert_eq!(state.pending(), None);
+        state.host_opus = true;
+        assert_eq!(state.pending(), Some(AUDIO_OPUS));
+        state.enabled = false;
+        assert_eq!(state.pending(), Some(AUDIO_OFF));
+    }
+
+    #[test]
+    fn released_opus_frames_carry_pts_loss_and_format() {
+        let released = ReleasedAudio {
+            frame: AudioFrame {
+                sequence: 7,
+                pts_us: 0x0102_0304_0506_0708,
+                data: vec![0xFC, 1, 2],
+            },
+            lost_before: 3,
+        };
+        let message = opus_frame_message(&released, 48_000, 2);
+        assert_eq!(&message[..4], &[OPUS_FRAME_MESSAGE_KIND, 2, 0, 0]);
+        assert_eq!(read_u64(&message, 4), Some(0x0102_0304_0506_0708));
+        assert_eq!(read_u32(&message, 12), Some(3));
+        assert_eq!(read_u32(&message, 16), Some(48_000));
+        assert_eq!(&message[OPUS_FRAME_HEADER..], &[0xFC, 1, 2]);
+    }
+
+    #[test]
+    fn udp_audio_releases_frames_in_sequence_order() {
+        let now = Instant::now();
+        let datagram = |sequence: u32| AudioDatagram {
+            encoding: AUDIO_ENCODING_OPUS,
+            channels: 2,
+            sample_rate: 48_000,
+            frame_duration_us: 20_000,
+            frames: vec![AudioFrame {
+                sequence,
+                pts_us: u64::from(sequence) * 20_000,
+                data: vec![0xFC, u8::try_from(sequence).expect("small")],
+            }],
+        };
+        let mut audio = UdpAudio::default();
+        audio.push(&datagram(0), now);
+        assert_eq!(audio.messages(now).len(), 1);
+        // Sequence 2 waits for 1.
+        audio.push(&datagram(2), now);
+        assert_eq!(audio.messages(now), Vec::<Vec<u8>>::new());
+        audio.push(&datagram(1), now);
+        let released = audio.messages(now);
+        assert_eq!(released.len(), 2);
+        assert_eq!(read_u64(&released[0], 4), Some(20_000));
+        assert_eq!(read_u64(&released[1], 4), Some(40_000));
+        // Other encodings never reach the webview.
+        let mut pcm = datagram(3);
+        pcm.encoding = 1;
+        audio.push(&pcm, now);
+        assert_eq!(audio.messages(now), Vec::<Vec<u8>>::new());
+    }
 
     #[test]
     fn hello_matches_the_wire_format() {

@@ -8,6 +8,16 @@ import {
   splitAnnexB,
   toLengthPrefixed,
 } from "../lib/hevc";
+import {
+  AUDIO_ENCODING_OPUS,
+  OPUS_LOOKAHEAD_US,
+  audioEncoding,
+  parseTcpOpus,
+  parseUdpOpus,
+  probeOpusDecoder,
+  type OpusFrame,
+} from "../lib/opusAudio";
+import type { SetOrchardAudioArgs } from "../types/ipc";
 
 type StreamInfo = {
   width: number;
@@ -117,6 +127,7 @@ const AUDIO_MESSAGE_KIND = 2;
 const CLIPBOARD_MESSAGE_KIND = 3;
 const NOTICE_MESSAGE_KIND = 4;
 const CAPABILITIES_MESSAGE_KIND = 5;
+const OPUS_FRAME_MESSAGE_KIND = 6;
 const AUDIO_QUEUE_LIMIT = 48;
 const AUDIO_LOOKAHEAD_MS = 120;
 const AUDIO_LATE_MS = 80;
@@ -347,6 +358,19 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const audioEnabledRef = useRef(true);
   const audioPlayedRef = useRef(0);
   const audioDroppedRef = useRef(0);
+  // Opus is requested from the host only when WebCodecs can decode it here.
+  const opusSupportedRef = useRef(false);
+  const opusDecoderRef = useRef<AudioDecoder | null>(null);
+  const opusDecoderKeyRef = useRef("");
+  const opusOutputsRef = useRef(0);
+  // Input PTS per decode call, in order. Chromium stamps AudioDecoder output
+  // by counting samples from the first input, so a host PTS jump (capture gap,
+  // mute) would leave every later frame late; one Opus packet yields one
+  // output, so outputs take their PTS from this queue instead.
+  const opusPtsRef = useRef<number[]>([]);
+  // Drop causes, for the periodic audio trace.
+  const audioLateRef = useRef(0);
+  const audioOverflowRef = useRef(0);
   const noticeTimerRef = useRef(0);
   const [pairingCode, setPairingCode] = useState("");
   const [audioEnabled, setAudioEnabled] = useState(true);
@@ -443,6 +467,131 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     return context;
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    void probeOpusDecoder().then((supported) => {
+      if (active) {
+        opusSupportedRef.current = supported;
+        void invoke("ui_trace", { event: "opus-decoder-probe", detail: `supported=${supported}` }).catch((error: unknown) =>
+          console.warn("ui_trace failed", error),
+        );
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const audioArgs = useCallback(
+    (enabled: boolean): SetOrchardAudioArgs => ({ enabled, opus: opusSupportedRef.current }),
+    [],
+  );
+
+  const closeOpusDecoder = useCallback(() => {
+    const decoder = opusDecoderRef.current;
+    opusDecoderRef.current = null;
+    opusDecoderKeyRef.current = "";
+    opusPtsRef.current = [];
+    if (decoder && decoder.state !== "closed") {
+      decoder.close();
+    }
+  }, []);
+
+  // Decoded Opus joins the PCM queue, so scheduling and A/V sync are shared.
+  const queueDecodedAudio = useCallback(
+    (data: AudioData) => {
+      try {
+        const context = audioContextRef.current;
+        if (!context || !audioEnabledRef.current || data.numberOfFrames === 0) {
+          return;
+        }
+        const buffer = context.createBuffer(data.numberOfChannels, data.numberOfFrames, data.sampleRate);
+        for (let channel = 0; channel < data.numberOfChannels; channel += 1) {
+          data.copyTo(buffer.getChannelData(channel), { planeIndex: channel, format: "f32-planar" });
+        }
+        opusOutputsRef.current += 1;
+        if (opusOutputsRef.current === 1 || opusOutputsRef.current % 3_000 === 0) {
+          void invoke("ui_trace", {
+            event: "opus-decoded",
+            detail: `outputs=${opusOutputsRef.current} frames=${data.numberOfFrames} rate=${data.sampleRate} channels=${data.numberOfChannels} format=${data.format ?? "none"} dropped=${audioDroppedRef.current} played=${audioPlayedRef.current}`,
+          }).catch((error: unknown) => console.warn("ui_trace failed", error));
+        }
+        const queue = audioQueueRef.current;
+        const inputPts = opusPtsRef.current.shift() ?? data.timestamp;
+        queue.push({
+          ptsUs: Math.max(0, inputPts - OPUS_LOOKAHEAD_US),
+          buffer,
+          arrivalAt: performance.now(),
+        });
+        while (queue.length > AUDIO_QUEUE_LIMIT) {
+          queue.shift();
+          audioDroppedRef.current += 1;
+          audioOverflowRef.current += 1;
+        }
+      } catch (error) {
+        audioDroppedRef.current += 1;
+        console.warn("Opus output conversion failed", error);
+      } finally {
+        data.close();
+      }
+    },
+    [],
+  );
+
+  const decodeOpusFrame = useCallback(
+    (frame: OpusFrame) => {
+      if (!audioEnabledRef.current) {
+        return;
+      }
+      audioDroppedRef.current += frame.lostBefore;
+      if (!ensureAudioContext()) {
+        return;
+      }
+      const key = `${frame.sampleRate}/${frame.channels}`;
+      let decoder = opusDecoderRef.current;
+      if (!decoder || decoder.state === "closed" || opusDecoderKeyRef.current !== key) {
+        closeOpusDecoder();
+        decoder = new AudioDecoder({
+          output: queueDecodedAudio,
+          error: (error: DOMException) => {
+            // The next frame recreates the decoder; this one is a gap.
+            console.warn("Opus decoder error", error);
+            audioDroppedRef.current += 1;
+            opusDecoderRef.current = null;
+            opusPtsRef.current = [];
+          },
+        });
+        decoder.configure({
+          codec: "opus",
+          sampleRate: frame.sampleRate,
+          numberOfChannels: frame.channels,
+        });
+        opusDecoderRef.current = decoder;
+        opusDecoderKeyRef.current = key;
+      }
+      try {
+        opusPtsRef.current.push(frame.ptsUs);
+        if (opusPtsRef.current.length > AUDIO_QUEUE_LIMIT) {
+          opusPtsRef.current.shift();
+        }
+        decoder.decode(
+          new EncodedAudioChunk({
+            type: "key",
+            timestamp: frame.ptsUs,
+            duration: frame.durationUs,
+            data: frame.data,
+          }),
+        );
+      } catch (error) {
+        opusPtsRef.current.pop();
+        audioDroppedRef.current += 1;
+        console.warn("Opus decode rejected", error);
+        closeOpusDecoder();
+      }
+    },
+    [closeOpusDecoder, ensureAudioContext, queueDecodedAudio],
+  );
+
   // Stop queued/scheduled audio without touching React state. Used by both the
   // explicit disconnect path and component teardown.
   const stopAudioSources = useCallback(() => {
@@ -460,12 +609,16 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     }
     audioSourcesRef.current = [];
     audioQueueRef.current = [];
-  }, []);
+    closeOpusDecoder();
+  }, [closeOpusDecoder]);
 
   const stopAudioPlayback = useCallback(() => {
     stopAudioSources();
     audioPlayedRef.current = 0;
     audioDroppedRef.current = 0;
+    audioLateRef.current = 0;
+    audioOverflowRef.current = 0;
+    opusOutputsRef.current = 0;
     setAudioPlayed(0);
     setAudioDropped(0);
   }, [stopAudioSources]);
@@ -473,6 +626,17 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const enqueueAudioMessage = useCallback(
     (bytes: Uint8Array) => {
       if (!audioEnabledRef.current || bytes.length < 20) {
+        return;
+      }
+      if (audioEncoding(bytes) === AUDIO_ENCODING_OPUS) {
+        const frames = parseTcpOpus(bytes);
+        if (!frames) {
+          audioDroppedRef.current += 1;
+          return;
+        }
+        for (const frame of frames) {
+          decodeOpusFrame(frame);
+        }
         return;
       }
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -521,9 +685,10 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       while (queue.length > AUDIO_QUEUE_LIMIT) {
         queue.shift();
         audioDroppedRef.current += 1;
+        audioOverflowRef.current += 1;
       }
     },
-    [ensureAudioContext],
+    [decodeOpusFrame, ensureAudioContext],
   );
 
   // Audio uses the same host-PTS playout anchor as video. The first packet
@@ -562,6 +727,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       const remaining = deadline - now - outputLeadMs;
       if (remaining < -AUDIO_LATE_MS) {
         audioDroppedRef.current += 1;
+        audioLateRef.current += 1;
         continue;
       }
       const source = context.createBufferSource();
@@ -607,9 +773,26 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   }, [scheduleAudio]);
 
   useEffect(() => {
+    let ticks = 0;
+    let traced = -1;
     const timer = window.setInterval(() => {
       setAudioPlayed(audioPlayedRef.current);
       setAudioDropped(audioDroppedRef.current);
+      ticks += 1;
+      const total = audioPlayedRef.current + audioDroppedRef.current;
+      if (ticks % 20 === 0 && total !== traced) {
+        traced = total;
+        const head = audioQueueRef.current[0];
+        const baseAt = playoutBaseAtRef.current;
+        const leadMs =
+          head && baseAt !== 0
+            ? baseAt + (head.ptsUs - playoutBasePtsRef.current) / 1_000 - performance.now()
+            : 0;
+        void invoke("ui_trace", {
+          event: "audio-stats",
+          detail: `played=${audioPlayedRef.current} dropped=${audioDroppedRef.current} late=${audioLateRef.current} overflow=${audioOverflowRef.current} queued=${audioQueueRef.current.length} headLeadMs=${leadMs.toFixed(0)}`,
+        }).catch((error: unknown) => console.warn("ui_trace failed", error));
+      }
     }, 500);
     return () => window.clearInterval(timer);
   }, []);
@@ -624,10 +807,12 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         ensureAudioContext();
       }
       if (status === "live") {
-        await invoke("set_orchard_audio", { enabled }).catch(() => {});
+        await invoke("set_orchard_audio", audioArgs(enabled)).catch((error: unknown) =>
+          console.warn("set_orchard_audio failed", error),
+        );
       }
     },
-    [ensureAudioContext, status, stopAudioPlayback],
+    [audioArgs, ensureAudioContext, status, stopAudioPlayback],
   );
 
   const fetchHostClipboard = useCallback(async () => {
@@ -1284,6 +1469,15 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         enqueueAudioMessage(bytes);
         return;
       }
+      if (messageKind === OPUS_FRAME_MESSAGE_KIND) {
+        const frame = parseUdpOpus(bytes);
+        if (frame) {
+          decodeOpusFrame(frame);
+        } else {
+          audioDroppedRef.current += 1;
+        }
+        return;
+      }
       if (messageKind === CLIPBOARD_MESSAGE_KIND) {
         const text = new TextDecoder().decode(bytes.subarray(4));
         setClipboardText(text);
@@ -1428,7 +1622,9 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       if (audioEnabledRef.current) {
         ensureAudioContext();
       }
-      void invoke("set_orchard_audio", { enabled: audioEnabledRef.current }).catch(() => {});
+      void invoke("set_orchard_audio", audioArgs(audioEnabledRef.current)).catch((error: unknown) =>
+        console.warn("set_orchard_audio failed", error),
+      );
       window.setTimeout(() => canvasRef.current?.focus(), 0);
     } catch (error) {
       decoder?.close();
@@ -1454,6 +1650,8 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     pairingCode,
     ensureAudioContext,
     enqueueAudioMessage,
+    decodeOpusFrame,
+    audioArgs,
   ]);
 
   // Keep a reference to the newest connect callback. The fallback effect is
