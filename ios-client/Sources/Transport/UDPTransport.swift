@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 
 actor UDPTransport {
     private let listener: NWListener
@@ -43,6 +44,26 @@ actor UDPTransport {
             if error == nil { receive(connection, continuation: continuation) }
         }
     }
+
+    /// Sends a datagram from the media port to the host's UDP sender port,
+    /// over the inbound connection the host's media opened. Returns false
+    /// when there is no such connection yet or the send failed.
+    @discardableResult
+    func send(_ datagram: Data, toPort port: UInt16) async -> Bool {
+        let connection = connections.first { connection in
+            if case .hostPort(_, let remote) = connection.endpoint { return remote.rawValue == port }
+            return false
+        }
+        guard let connection else { return false }
+        return await withCheckedContinuation { result in
+            connection.send(content: datagram, completion: .contentProcessed { error in
+                if let error { Self.logger.warning("OPV2 UDP NACK send failed: \(error.localizedDescription, privacy: .public)") }
+                result.resume(returning: error == nil)
+            })
+        }
+    }
+
+    private static let logger = Logger(subsystem: "dev.orchardpane.mobile", category: "udp")
 
     func close() {
         listener.cancel()

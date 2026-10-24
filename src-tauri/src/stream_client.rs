@@ -15,6 +15,7 @@ use orchardpane_mac_input_bridge::MacInputBridge;
 use orchardpane_pairing::{open_paired, PairingKey};
 use orchardpane_transport::{
     encode_feedback, encode_nack, CompletedFrame, FrameReorderer, NackPolicy, Receiver,
+    HELLO_ACK_UPLINK_OFFSET, UPLINK_NACK,
 };
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -58,6 +59,10 @@ const UDP_LOSS_ENV: &str = "ORCHARDSTREAM_UDP_LOSS_PERCENT";
 const NACK_TICK: Duration = Duration::from_millis(2);
 const FEEDBACK_TICK: Duration = Duration::from_millis(100);
 const UDP_REORDER_GRACE: Duration = Duration::from_millis(12);
+/// Delay before the second copy of a sealed UDP NACK. Uplink loss is bursty,
+/// so each NACK goes out twice 5-10 ms apart; the host drops whichever copy
+/// arrives second as a replay.
+const UPLINK_RESEND_DELAY: Duration = Duration::from_millis(6);
 
 /// Messages handed to the webview share a one-byte kind tag.
 ///
@@ -415,6 +420,9 @@ struct ParsedAck {
     /// UDP source port of the host sender. The client punches this port from
     /// the same socket that carries media so NAT/AP return state is opened.
     udp_source_port: u16,
+    /// The host reads sealed NACK datagrams on `udp_source_port`
+    /// (hello-ack byte 24 bit 0). Older hosts send a 24-byte ACK.
+    uplink_nack: bool,
 }
 
 fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
@@ -442,6 +450,10 @@ fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
     } else {
         0
     };
+    let uplink_nack = udp_source_port != 0
+        && payload
+            .get(HELLO_ACK_UPLINK_OFFSET)
+            .is_some_and(|flags| flags & UPLINK_NACK != 0);
 
     Ok(ParsedAck {
         info: StreamInfo {
@@ -456,6 +468,7 @@ fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
         },
         udp,
         udp_source_port,
+        uplink_nack,
     })
 }
 
@@ -535,6 +548,65 @@ struct UdpSession {
     socket: UdpSocket,
     session_id: u32,
     media_token: Option<[u8; 32]>,
+    /// Host sender address for sealed NACK datagrams. Set only for paired
+    /// sessions whose host advertised the uplink; otherwise NACKs use TCP.
+    uplink_target: Option<SocketAddr>,
+}
+
+/// Sends sealed NACKs from the media socket, each twice.
+struct UplinkNacks {
+    target: SocketAddr,
+    resends: VecDeque<(Instant, Vec<u8>)>,
+}
+
+impl UplinkNacks {
+    fn new(target: SocketAddr) -> Self {
+        Self {
+            target,
+            resends: VecDeque::new(),
+        }
+    }
+
+    /// Seals and sends one encoded NACK. Returns false when it must go over
+    /// TCP instead: the receiver declined to seal it (unpaired, or the
+    /// uplink stopped getting answers) or the socket refused the datagram.
+    async fn send(
+        &mut self,
+        socket: &UdpSocket,
+        receiver: &mut Receiver,
+        encoded: &[u8],
+        now: Instant,
+    ) -> bool {
+        let Some(sealed) = receiver.seal_uplink_nack(encoded, now) else {
+            return false;
+        };
+        if !self.send_datagram(socket, &sealed).await {
+            return false;
+        }
+        if self.resends.len() < 128 {
+            self.resends.push_back((now + UPLINK_RESEND_DELAY, sealed));
+        }
+        true
+    }
+
+    /// Sends the second copies that are due.
+    async fn flush(&mut self, socket: &UdpSocket, now: Instant) {
+        while self.resends.front().is_some_and(|(due, _)| *due <= now) {
+            if let Some((_, datagram)) = self.resends.pop_front() {
+                self.send_datagram(socket, &datagram).await;
+            }
+        }
+    }
+
+    async fn send_datagram(&self, socket: &UdpSocket, datagram: &[u8]) -> bool {
+        match socket.send_to(datagram, self.target).await {
+            Ok(_) => true,
+            Err(error) => {
+                tracing::warn!(%error, target = %self.target, "OPV2 UDP NACK send failed; using TCP");
+                false
+            }
+        }
+    }
 }
 
 struct OpenedSession {
@@ -663,10 +735,20 @@ async fn open_session(
                 tracing::info!(%target, "UDP punch sent from the media socket");
             }
         }
+        let media_token = pairing_key.map(|key| *key.token());
+        // Uplink datagrams are always sealed, so only paired sessions use it.
+        let uplink_target = match (media_token.is_some() && parsed.uplink_nack, udp_peer_ip) {
+            (true, Some(peer_ip)) => Some(SocketAddr::new(peer_ip, parsed.udp_source_port)),
+            _ => None,
+        };
+        if let Some(target) = uplink_target {
+            tracing::info!(%target, "OPV2 NACKs use the authenticated UDP uplink");
+        }
         udp_socket.map(|socket| UdpSession {
             socket,
             session_id: udp_session_id,
-            media_token: pairing_key.map(|key| *key.token()),
+            media_token,
+            uplink_target,
         })
     } else {
         None
@@ -932,6 +1014,7 @@ fn spawn_udp_reader(
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut feedback_tick = tokio::time::interval(FEEDBACK_TICK);
         feedback_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let mut uplink = udp.uplink_target.map(UplinkNacks::new);
 
         loop {
             tokio::select! {
@@ -972,9 +1055,21 @@ fn spawn_udp_reader(
                 }
                 _ = tick.tick() => {
                     let now = Instant::now();
+                    if let Some(uplink) = uplink.as_mut() {
+                        uplink.flush(&udp.socket, now).await;
+                    }
                     for request in receiver.nack_candidates(now, policy) {
-                        if let Ok(payload) = encode_nack(&request) {
-                            let _ = tx.try_send(packet(TYPE_NACK, 0, &payload));
+                        let Ok(payload) = encode_nack(&request) else {
+                            continue;
+                        };
+                        let sent = match uplink.as_mut() {
+                            Some(uplink) => uplink.send(&udp.socket, &mut receiver, &payload, now).await,
+                            None => false,
+                        };
+                        if !sent {
+                            if let Err(error) = tx.try_send(packet(TYPE_NACK, 0, &payload)) {
+                                tracing::debug!(%error, "TCP NACK dropped");
+                            }
                         }
                     }
                     let output = reorderer.flush(now);
@@ -1500,6 +1595,84 @@ mod tests {
         let parsed = parse_ack(&payload).expect("ACK without source port");
         assert!(parsed.udp);
         assert_eq!(parsed.udp_source_port, 0);
+    }
+
+    fn udp_ack(source_port: u16) -> Vec<u8> {
+        let mut payload = vec![0u8; 24];
+        payload[1] = 1;
+        payload[2..4].copy_from_slice(&1280u16.to_be_bytes());
+        payload[4..6].copy_from_slice(&720u16.to_be_bytes());
+        payload[6..8].copy_from_slice(&60u16.to_be_bytes());
+        payload[20] = 1;
+        payload[22..24].copy_from_slice(&source_port.to_be_bytes());
+        payload
+    }
+
+    #[test]
+    fn ack_parses_the_uplink_nack_flag() {
+        // Older hosts send 24 bytes: NACKs stay on TCP.
+        let mut payload = udp_ack(42000);
+        assert!(!parse_ack(&payload).expect("legacy ACK").uplink_nack);
+
+        payload.push(UPLINK_NACK);
+        assert_eq!(HELLO_ACK_UPLINK_OFFSET, 24);
+        assert!(parse_ack(&payload).expect("uplink ACK").uplink_nack);
+
+        // Unknown flag bits alone do not enable it.
+        payload[HELLO_ACK_UPLINK_OFFSET] = 0xFE;
+        assert!(!parse_ack(&payload).expect("other flags").uplink_nack);
+
+        // Without a sender port there is nowhere to send it.
+        let mut no_port = udp_ack(0);
+        no_port.push(UPLINK_NACK);
+        assert!(!parse_ack(&no_port).expect("no port").uplink_nack);
+
+        // TCP video never uses the uplink.
+        payload[HELLO_ACK_UPLINK_OFFSET] = UPLINK_NACK;
+        payload[20] = 0;
+        assert!(!parse_ack(&payload).expect("TCP ACK").uplink_nack);
+    }
+
+    #[tokio::test]
+    async fn uplink_sends_each_sealed_nack_twice_from_the_media_socket() {
+        let token = [7u8; 32];
+        let host = UdpSocket::bind(("127.0.0.1", 0)).await.expect("host");
+        let media = UdpSocket::bind(("127.0.0.1", 0)).await.expect("media");
+        let mut receiver = Receiver::with_token(21, &token).expect("receiver");
+        let mut uplink = UplinkNacks::new(host.local_addr().expect("host address"));
+        let request = orchardpane_transport::NackRequest::whole_frame(5, 0);
+        let encoded = encode_nack(&request).expect("encode");
+
+        let start = Instant::now();
+        assert!(uplink.send(&media, &mut receiver, &encoded, start).await);
+        uplink.flush(&media, start).await;
+        assert_eq!(uplink.resends.len(), 1, "second copy waits");
+        uplink.flush(&media, start + UPLINK_RESEND_DELAY).await;
+        assert!(uplink.resends.is_empty());
+
+        let mut opener =
+            orchardpane_transport::UplinkOpener::from_token(21, &token).expect("opener");
+        let media_port = media.local_addr().expect("media address").port();
+        let mut buffer = [0u8; UDP_RECEIVE_BUFFER];
+        let mut copies = Vec::new();
+        for _ in 0..2 {
+            let (length, source) =
+                tokio::time::timeout(Duration::from_secs(1), host.recv_from(&mut buffer))
+                    .await
+                    .expect("uplink timeout")
+                    .expect("uplink datagram");
+            assert_eq!(source.port(), media_port);
+            copies.push(buffer[..length].to_vec());
+        }
+        assert_eq!(copies[0], copies[1]);
+        let nack = opener.open(&copies[0], start).expect("sealed NACK");
+        assert_eq!(nack.frame_id, 5);
+        assert!(opener.open(&copies[1], start).is_err(), "copy is a replay");
+
+        // An unpaired receiver never seals: the caller falls back to TCP.
+        let mut plain = Receiver::new(21);
+        assert!(!uplink.send(&media, &mut plain, &encoded, start).await);
+        assert!(uplink.resends.is_empty());
     }
 
     #[test]
