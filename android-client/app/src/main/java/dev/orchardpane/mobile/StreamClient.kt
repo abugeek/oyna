@@ -248,13 +248,14 @@ class StreamClient(
     @Volatile private var udpDatagrams = 0
     @Volatile private var udpNacks = 0
     @Volatile private var udpUplinkNacks = 0
+    @Volatile private var udpRepairRttMs = 0
     @Volatile private var udpKeyframeRequests = 0
 
     /** UDP counters since the previous call, for [StreamTelemetry.setExtra]. */
     fun takeUdpCounters(): String {
         if (udpSocket == null) return ""
         val line = "udp dgram=$udpDatagrams nack=$udpNacks unack=$udpUplinkNacks " +
-            "kreq=$udpKeyframeRequests"
+            "rrtt=$udpRepairRttMs kreq=$udpKeyframeRequests"
         udpDatagrams = 0
         udpNacks = 0
         udpUplinkNacks = 0
@@ -989,6 +990,7 @@ class StreamClient(
                     lastPoll = now
                 }
                 if (now - lastReport >= 1_000_000_000L) {
+                    udpRepairRttMs = receiver.repairRttUs() / 1000
                     val report = receiver.report(0, 1000 / maxOf(1, currentFps))
                     if (report != null) {
                         enqueue(Packet(TYPE_FEEDBACK, report))

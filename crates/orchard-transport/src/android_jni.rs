@@ -13,8 +13,8 @@ use jni::JNIEnv;
 
 use crate::receiver_ffi::{
     opv2_receiver_control, opv2_receiver_free, opv2_receiver_ingest, opv2_receiver_new,
-    opv2_receiver_new_authenticated, opv2_receiver_poll, opv2_receiver_pop, opv2_receiver_report,
-    opv2_receiver_seal_nack, Opv2ReceivedFrame,
+    opv2_receiver_new_authenticated, opv2_receiver_poll, opv2_receiver_pop,
+    opv2_receiver_repair_rtt_us, opv2_receiver_report, opv2_receiver_seal_nack, Opv2ReceivedFrame,
 };
 
 #[no_mangle]
@@ -131,6 +131,20 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeControl(
         Ok(array) => array.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeRepairRttUs(
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+) -> jint {
+    if handle == 0 {
+        return 0;
+    }
+    // SAFETY: The Kotlin owner guarantees one live handle.
+    let rtt = unsafe { opv2_receiver_repair_rtt_us(handle as *mut c_void) };
+    jint::try_from(rtt).unwrap_or(jint::MAX)
 }
 
 /// Returns the sealed UDP datagram for one encoded NACK, or null when the

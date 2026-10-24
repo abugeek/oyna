@@ -48,6 +48,12 @@ class Opv2Receiver(sessionId: Int, token: ByteArray? = null) : AutoCloseable {
         return if (current == 0L) null else nativeSealNack(current, control)
     }
 
+    /** Smoothed NACK-to-repair round trip in microseconds; 0 before the first repair. */
+    fun repairRttUs(): Int {
+        val current = handle
+        return if (current == 0L) 0 else nativeRepairRttUs(current)
+    }
+
     fun report(rttMs: Int, frameIntervalMs: Int): ByteArray? {
         val current = handle
         return if (current == 0L) null else nativeReport(current, rttMs, frameIntervalMs)
@@ -67,6 +73,7 @@ class Opv2Receiver(sessionId: Int, token: ByteArray? = null) : AutoCloseable {
     private external fun nativePop(handle: Long): ByteArray?
     private external fun nativePoll(handle: Long): Boolean
     private external fun nativeControl(handle: Long): ByteArray?
+    private external fun nativeRepairRttUs(handle: Long): Int
     private external fun nativeSealNack(handle: Long, control: ByteArray): ByteArray?
     private external fun nativeReport(handle: Long, rttMs: Int, frameIntervalMs: Int): ByteArray?
     private external fun nativeFree(handle: Long)

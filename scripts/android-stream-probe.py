@@ -135,6 +135,10 @@ def parse_stats(lines: list[str]) -> dict[str, object]:
         "drops_channel_input_waitkey_stale": [sum(d[i] for d in drops) for i in range(4)] if drops else [],
         "keyframes": sum(int(r.get("key", 0)) for r in rows),
         "udp_nacks": sum(int(r.get("nack", 0)) for r in rows),
+        # NACKs that went out as sealed UDP datagrams instead of over TCP.
+        "udp_uplink_nacks": sum(int(r.get("unack", 0)) for r in rows),
+        # Smoothed NACK-to-repair round trip, sampled once per second.
+        "repair_rtt_ms": summary([v for v in ints("rrtt") if v > 0]),
         "udp_keyframe_requests": sum(int(r.get("kreq", 0)) for r in rows),
     }
 

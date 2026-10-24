@@ -235,6 +235,24 @@ pub unsafe extern "C" fn opv2_receiver_control(
     1
 }
 
+/// Smoothed NACK-to-repair round-trip time in microseconds, or 0 before the
+/// first repair. Diagnostics only.
+///
+/// # Safety
+/// Handle must be live and exclusively accessed.
+#[no_mangle]
+pub unsafe extern "C" fn opv2_receiver_repair_rtt_us(handle: *mut c_void) -> u32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: The caller owns the live handle exclusively.
+    let receiver = unsafe { &*handle.cast::<ReceiverHandle>() };
+    receiver
+        .receiver
+        .rtt()
+        .map_or(0, |rtt| u32::try_from(rtt.as_micros()).unwrap_or(u32::MAX))
+}
+
 /// Seals one encoded NACK (from [`opv2_receiver_control`]) for the host's UDP
 /// sender port.
 ///
