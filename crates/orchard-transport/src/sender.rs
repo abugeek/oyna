@@ -6,14 +6,17 @@
 //! viewer stays at the live edge instead of replaying a stale backlog. Dropping
 //! a frame creates an id gap, which makes the receiver request a keyframe.
 //!
-//! NACKs and receiver reports enter through the same command queue. The sender
+//! NACKs and receiver reports enter through the same command queue. For paired
+//! sessions a second thread also reads the connected UDP socket, so a client
+//! can send sealed NACK datagrams (see [`crate::uplink`]) instead of queuing
+//! them behind the TCP control stream. The sender
 //! thread owns the fragmenter, retransmit cache, and pacer, so no transport
 //! state is shared across threads except the atomics used for statistics and the
 //! ABR controller.
 
 use std::collections::VecDeque;
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -29,6 +32,7 @@ use crate::nack::NackRequest;
 use crate::pacer::{Pacer, PacerConfig, PacerError};
 use crate::packet::{frame_checksum, PacketHeader, PacketType};
 use crate::retransmit::{RetransmitCache, RetransmitError};
+use crate::uplink::UplinkOpener;
 
 const DEFAULT_MAX_DATAGRAM_SIZE: usize = crate::packet::MAX_DATAGRAM_SIZE;
 const DEFAULT_BURST_BYTES: u32 = 9_600;
@@ -56,6 +60,11 @@ const MIN_HEARTBEAT_INTERVAL: Duration = Duration::from_millis(50);
 /// Audio datagrams kept for NACK repair: 1.28 s of 20 ms frames covers a
 /// Bluetooth coexistence outage plus several repair round trips.
 const AUDIO_CACHE_FRAMES: usize = 64;
+/// How often the uplink thread wakes without traffic to notice shutdown.
+const UPLINK_READ_TIMEOUT: Duration = Duration::from_millis(50);
+/// Back-off after an unexpected socket error so a persistent error (for
+/// example repeated ICMP port-unreachable reports) cannot spin a core.
+const UPLINK_ERROR_BACKOFF: Duration = Duration::from_millis(5);
 
 /// Sender setup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +128,12 @@ pub struct SenderStatsSnapshot {
     pub send_errors: u64,
     /// Whether the OS accepted the AF41 (WMM video) DSCP marking.
     pub dscp_marked: bool,
+    /// Authenticated NACK datagrams accepted from the client.
+    pub uplink_nacks: u64,
+    /// Datagrams on the sender socket that were rejected (unauthenticated,
+    /// replayed, malformed, or over the rate limit). The client's one-byte
+    /// UDP punch lands here too.
+    pub uplink_rejected: u64,
 }
 
 #[derive(Debug, Default)]
@@ -133,7 +148,9 @@ struct SenderStats {
     audio_sent: AtomicU64,
     audio_retransmits: AtomicU64,
     send_errors: AtomicU64,
-    dscp_marked: std::sync::atomic::AtomicBool,
+    dscp_marked: AtomicBool,
+    uplink_nacks: AtomicU64,
+    uplink_rejected: AtomicU64,
 }
 
 impl SenderStats {
@@ -150,6 +167,8 @@ impl SenderStats {
             audio_retransmits: self.audio_retransmits.load(Ordering::Relaxed),
             send_errors: self.send_errors.load(Ordering::Relaxed),
             dscp_marked: self.dscp_marked.load(Ordering::Relaxed),
+            uplink_nacks: self.uplink_nacks.load(Ordering::Relaxed),
+            uplink_rejected: self.uplink_rejected.load(Ordering::Relaxed),
         }
     }
 }
@@ -274,6 +293,7 @@ impl CommandQueue {
 pub struct ThreadedSender {
     queue: Option<Arc<CommandQueue>>,
     join: Option<JoinHandle<()>>,
+    uplink: Option<UplinkThread>,
     stats: Arc<SenderStats>,
     abr: Arc<Mutex<AbrController>>,
     next_frame_id: AtomicU32,
@@ -294,6 +314,9 @@ impl ThreadedSender {
 
     /// Creates a sender whose OPV2 media datagrams are authenticated and
     /// encrypted with a key derived from the pairing token.
+    ///
+    /// The sender also accepts sealed NACK datagrams from the client on its
+    /// UDP socket; hosts advertise this with [`crate::uplink::UPLINK_NACK`].
     ///
     /// # Errors
     ///
@@ -322,6 +345,10 @@ impl ThreadedSender {
         }
 
         let cipher = token.as_ref().map(MediaCipher::from_token).transpose()?;
+        let opener = token
+            .as_ref()
+            .map(|token| UplinkOpener::from_token(config.session_id, token))
+            .transpose()?;
         let datagram_limit = if cipher.is_some() {
             config.max_datagram_size.saturating_sub(AUTH_OVERHEAD)
         } else {
@@ -370,6 +397,15 @@ impl ThreadedSender {
         let stats = Arc::new(SenderStats::default());
         stats.dscp_marked.store(dscp_marked, Ordering::Relaxed);
         let thread_stats = Arc::clone(&stats);
+        let uplink = match opener {
+            Some(opener) => Some(UplinkThread::spawn(
+                socket.try_clone()?,
+                opener,
+                Arc::clone(&queue),
+                Arc::clone(&stats),
+            )?),
+            None => None,
+        };
         let join = thread::Builder::new()
             .name("opv2-sender".to_string())
             .spawn(move || {
@@ -391,6 +427,7 @@ impl ThreadedSender {
         Ok(Self {
             queue: Some(queue),
             join: Some(join),
+            uplink,
             stats,
             abr: Arc::new(Mutex::new(abr)),
             next_frame_id: AtomicU32::new(0),
@@ -548,7 +585,77 @@ impl Drop for ThreadedSender {
             queue.close();
         }
         if let Some(join) = self.join.take() {
-            let _ = join.join();
+            if join.join().is_err() {
+                self.stats.send_errors.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        if let Some(uplink) = self.uplink.take() {
+            uplink.stop(&self.stats);
+        }
+    }
+}
+
+/// Reads sealed client NACKs from the connected sender socket.
+#[derive(Debug)]
+struct UplinkThread {
+    stop: Arc<AtomicBool>,
+    join: JoinHandle<()>,
+}
+
+impl UplinkThread {
+    fn spawn(
+        socket: UdpSocket,
+        opener: UplinkOpener,
+        queue: Arc<CommandQueue>,
+        stats: Arc<SenderStats>,
+    ) -> Result<Self, SenderError> {
+        socket.set_read_timeout(Some(UPLINK_READ_TIMEOUT))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = Arc::clone(&stop);
+        let join = thread::Builder::new()
+            .name("opv2-uplink".to_string())
+            .spawn(move || uplink_loop(&socket, opener, &queue, &stats, &thread_stop))?;
+        Ok(Self { stop, join })
+    }
+
+    /// Signals the loop and waits for it; it wakes within one read timeout.
+    fn stop(self, stats: &SenderStats) {
+        self.stop.store(true, Ordering::Release);
+        if self.join.join().is_err() {
+            stats.send_errors.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+fn uplink_loop(
+    socket: &UdpSocket,
+    mut opener: UplinkOpener,
+    queue: &CommandQueue,
+    stats: &SenderStats,
+    stop: &AtomicBool,
+) {
+    // Sealed NACKs are a few hundred bytes; anything longer than a media
+    // datagram is not ours and fails authentication after truncation.
+    let mut buffer = [0u8; crate::packet::MAX_DATAGRAM_SIZE];
+    while !stop.load(Ordering::Acquire) {
+        match socket.recv(&mut buffer) {
+            Ok(length) => match opener.open(&buffer[..length], Instant::now()) {
+                Ok(request) => {
+                    stats.uplink_nacks.fetch_add(1, Ordering::Relaxed);
+                    if queue.push_control(Command::Nack(request), stats).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => {
+                    stats.uplink_rejected.fetch_add(1, Ordering::Relaxed);
+                }
+            },
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => thread::sleep(UPLINK_ERROR_BACKOFF),
         }
     }
 }
@@ -1155,6 +1262,86 @@ mod tests {
         assert_eq!(stats.audio_sent, 2);
         assert_eq!(stats.audio_retransmits, 1);
         assert!(sender.send_audio(&[], 0, format).is_err());
+    }
+
+    #[test]
+    fn authenticated_sender_answers_sealed_udp_nacks_once() {
+        let token = [5u8; 32];
+        let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        sink.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let sender = ThreadedSender::new_authenticated(
+            SenderConfig {
+                session_id: 33,
+                peer: sink.local_addr().unwrap(),
+                target_bitrate_bps: 8_000_000,
+                data_shards: 4,
+                parity_shards: 1,
+                queue_frames: 4,
+                max_datagram_size: HEADER_SIZE + AUTH_OVERHEAD + 8,
+                heartbeat_interval: Duration::from_secs(60),
+            },
+            &token,
+        )
+        .unwrap();
+        let host = ("127.0.0.1", sender.local_port());
+        let downlink = MediaCipher::from_token(&token).unwrap();
+        let frame_id = sender.send_frame(&[1, 2, 3], 9, false).unwrap();
+
+        // Drain the original frame (one data shard, one parity shard).
+        let retransmits = |sink: &UdpSocket| {
+            let mut count = 0;
+            let mut buffer = [0u8; 256];
+            while let Ok((length, _)) = sink.recv_from(&mut buffer) {
+                let (_, plain) = downlink.open(33, &buffer[..length]).unwrap();
+                let (header, _) = PacketHeader::parse(&plain).unwrap();
+                if header.packet_type.is_media() && header.is_retransmit() {
+                    count += 1;
+                }
+            }
+            count
+        };
+        assert_eq!(retransmits(&sink), 0);
+
+        // A plaintext NACK and the punch byte are ignored.
+        let request = NackRequest {
+            frame_id,
+            pts_us: 9,
+            fec_group_id: 0,
+            indices: vec![0],
+        };
+        sink.send_to(&[0u8], host).unwrap();
+        sink.send_to(&crate::control::encode_nack(&request).unwrap(), host)
+            .unwrap();
+        assert_eq!(retransmits(&sink), 0);
+
+        // The sealed NACK is sent twice; only the first copy is answered.
+        let mut sealer = crate::uplink::UplinkSealer::from_token(33, &token).unwrap();
+        let datagram = sealer.seal_nack(&request).unwrap();
+        sink.send_to(&datagram, host).unwrap();
+        sink.send_to(&datagram, host).unwrap();
+        assert_eq!(retransmits(&sink), 1);
+        let stats = sender.stats();
+        assert_eq!(stats.uplink_nacks, 1);
+        assert_eq!(stats.uplink_rejected, 3);
+        assert_eq!(stats.retransmits, 1);
+    }
+
+    #[test]
+    fn plaintext_sender_does_not_read_uplink_nacks() {
+        let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        let sender = ThreadedSender::new(SenderConfig {
+            session_id: 34,
+            peer: sink.local_addr().unwrap(),
+            target_bitrate_bps: 8_000_000,
+            data_shards: 4,
+            parity_shards: 1,
+            queue_frames: 4,
+            max_datagram_size: HEADER_SIZE + 8,
+            heartbeat_interval: Duration::from_secs(60),
+        })
+        .unwrap();
+        assert!(sender.uplink.is_none());
     }
 
     #[test]

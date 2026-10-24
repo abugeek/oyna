@@ -9,8 +9,10 @@ not own capture, encode, decode, or rendering.
 `Transport: TCP (compatible)` and `UDP OPV2 (beta)`; TCP remains the automatic
 fallback when the host does not accept UDP. The macOS host links this crate as a
 static library through the `COPV2` SwiftPM target and calls the narrow C ABI in
-`src/ffi.rs`. NACKs and receiver reports stay on the existing reliable TCP
-control connection; only media and parity datagrams use UDP.
+`src/ffi.rs`. Receiver reports stay on the existing reliable TCP control
+connection. NACKs use it too unless the session is paired and the host sets the
+UDP uplink flag in `helloAck`; then they travel as sealed datagrams to the
+sender socket (see `uplink` below).
 
 ## Wire format
 
@@ -70,6 +72,14 @@ the assembler and enforces a 128-packet replay window. `ThreadedSender` reserves
 retransmissions with fresh counters. Unpaired senders/receivers keep the
 plaintext format.
 
+Client-to-host NACK datagrams (`uplink`) use the same framing with a second
+HKDF label (`opv2-udp-uplink-aes256gcm`), so the client's counters never reuse
+a host nonce. An authenticated `ThreadedSender` reads its connected socket on an
+`opv2-uplink` thread; `UplinkOpener` authenticates, applies its own replay
+window and a 512-per-second cap, and queues the NACK like a TCP one. Clients
+send each datagram twice; the replay window turns the second copy into a no-op.
+There is no plaintext uplink.
+
 ## Opus audio
 
 `audio` carries negotiated Opus audio on the same socket and key as video:
@@ -102,6 +112,7 @@ C ABI: `opv2_sender_send_audio`, `opv2_sender_set_audio_redundancy`,
 | `receiver` | Datagram receive state, NACK cadence, and frame-id reorderer |
 | `crypto` | HKDF-SHA256 media key, AES-256-GCM datagram seal/open, replay window |
 | `control` | NACK and receiver-report payloads carried over the TCP channel |
+| `uplink` | Sealed client-to-host NACK datagrams, replay window, rate limit |
 | `ffi` | Narrow C ABI used by the macOS Swift host |
 
 ## Runtime path

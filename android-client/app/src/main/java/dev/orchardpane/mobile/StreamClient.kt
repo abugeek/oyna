@@ -258,15 +258,19 @@ class StreamClient(
 
     @Volatile private var udpDatagrams = 0
     @Volatile private var udpNacks = 0
+    @Volatile private var udpUplinkNacks = 0
+    @Volatile private var udpRepairRttMs = 0
     @Volatile private var udpKeyframeRequests = 0
 
     /** UDP counters since the previous call, for [StreamTelemetry.setExtra]. */
     fun takeUdpCounters(): String {
         if (udpSocket == null) return ""
         val audio = if (opusFrames > 0) " opus=$opusFrames arec=$opusRecovered alost=$opusLost" else ""
-        val line = "udp dgram=$udpDatagrams nack=$udpNacks kreq=$udpKeyframeRequests$audio"
+        val line = "udp dgram=$udpDatagrams nack=$udpNacks unack=$udpUplinkNacks " +
+            "rrtt=$udpRepairRttMs kreq=$udpKeyframeRequests$audio"
         udpDatagrams = 0
         udpNacks = 0
+        udpUplinkNacks = 0
         udpKeyframeRequests = 0
         return line
     }
@@ -320,6 +324,10 @@ class StreamClient(
 
     @Volatile
     private var lastUdpTransport = false
+
+    /** The host accepts sealed NACK datagrams on [udpSourcePort]. */
+    @Volatile
+    private var udpUplinkNack = false
 
     @Volatile
     private var lastAckStatus = -1
@@ -442,11 +450,8 @@ class StreamClient(
      * `opus` in capabilities and this device has a decoder. Everything else
      * keeps PCM, so older hosts and clients are unaffected.
      */
-    private fun audioControlValue(enabled: Boolean, features: HostFeatures): Int = when {
-        !enabled -> 0
-        opusDecoder != null && "opus" in features.audioCodecs -> 2
-        else -> 1
-    }
+    private fun audioControlValue(enabled: Boolean, features: HostFeatures): Int =
+        OpusWire.audioControlValue(enabled, opusDecoder != null, features.audioCodecs)
 
     fun requestClipboard() {
         if (connected && _features.value.clipboard) {
@@ -771,6 +776,11 @@ class StreamClient(
         val udpTransport = payload.size > 20 && payload[20].toInt() != 0
         lastUdpTransport = udpTransport
         udpSourcePort = if (udpTransport && payload.size >= 24) u16(payload, 22) else 0
+        // Byte 24 bit 0: the host reads sealed NACK datagrams. Only paired
+        // sessions can seal them; older hosts send a 24-byte ACK.
+        udpUplinkNack = udpTransport && pairing != null && udpSourcePort != 0 &&
+            payload.size > UPLINK_FLAGS_OFFSET &&
+            (payload[UPLINK_FLAGS_OFFSET].toInt() and UPLINK_NACK) != 0
         currentFps = fps
         val transport = when {
             pairing != null && udpTransport -> "TLS + AES-GCM UDP"
@@ -846,8 +856,8 @@ class StreamClient(
         val rate = ByteBuffer.wrap(payload, 8, 4).order(ByteOrder.BIG_ENDIAN).int
         val channels = payload[12].toInt() and 0xFF
         val format = payload[13].toInt() and 0xFF
-        if (format == AUDIO_OPUS) {
-            applyOpusAudio(payload, rate, channels)
+        if (format == OpusWire.ENCODING_OPUS) {
+            applyOpusAudio(payload)
             return
         }
         if (format != 1 || rate !in intArrayOf(24_000, 44_100, 48_000) || channels !in 1..2) {
@@ -869,33 +879,21 @@ class StreamClient(
     }
 
     /** OPV1 type 13 encoding 2: u16 length-prefixed Opus packets of equal duration. */
-    private fun applyOpusAudio(payload: ByteArray, rate: Int, channels: Int) {
+    private fun applyOpusAudio(payload: ByteArray) {
         val decoder = opusDecoder ?: return
-        val samplesPerFrame = u16(payload, 14)
-        if (rate != 48_000 || channels !in 1..2 || samplesPerFrame !in 120..rate / 5) {
-            return
-        }
+        val packet = OpusWire.parseTcp(payload) ?: return
         telemetry?.onAudio(payload.size - 16)
-        val frameUs = samplesPerFrame * 1_000_000L / rate
-        var ptsUs = ByteBuffer.wrap(payload, 0, 8).order(ByteOrder.BIG_ENDIAN).long
-        var offset = 16
-        while (offset + 2 <= payload.size) {
-            val length = u16(payload, offset)
-            if (length == 0 || offset + 2 + length > payload.size) {
-                return
-            }
+        packet.frames.forEachIndexed { index, data ->
             decoder.submit(
                 OpusAudioDecoder.Input(
-                    ptsUs = ptsUs,
-                    sampleRate = rate,
-                    channels = channels,
-                    data = payload.copyOfRange(offset + 2, offset + 2 + length),
+                    ptsUs = packet.ptsUs + index * packet.frameUs,
+                    sampleRate = packet.sampleRate,
+                    channels = packet.channels,
+                    data = data,
                     lostBefore = 0,
                 ),
             )
             opusFrames++
-            ptsUs += frameUs
-            offset += 2 + length
         }
     }
 
@@ -904,19 +902,13 @@ class StreamClient(
         val decoder = opusDecoder ?: return
         repeat(64) {
             val raw = receiver.popAudio() ?: return
-            if (raw.size <= OPV2_AUDIO_PREFIX) {
-                return@repeat
-            }
-            val buffer = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN)
-            val ptsUs = buffer.getLong(0)
-            val lostBefore = buffer.getInt(12)
-            val rate = buffer.getInt(16)
-            val channels = raw[20].toInt() and 0xFF
-            val data = raw.copyOfRange(OPV2_AUDIO_PREFIX, raw.size)
-            telemetry?.onAudio(data.size)
+            val frame = OpusWire.parseOpv2(raw) ?: return@repeat
+            telemetry?.onAudio(frame.data.size)
             opusFrames++
-            opusLost += lostBefore
-            decoder.submit(OpusAudioDecoder.Input(ptsUs, rate, channels, data, lostBefore))
+            opusLost += frame.lostBefore
+            decoder.submit(
+                OpusAudioDecoder.Input(frame.ptsUs, frame.sampleRate, frame.channels, frame.data, frame.lostBefore),
+            )
         }
     }
 
@@ -945,9 +937,15 @@ class StreamClient(
         var qualityWindowStart = 0L
         var qualityMediaDatagrams = 0
         var qualityFrames = 0
+        var hostAddress: InetAddress? = null
+        // Second copies of the previous poll's uplink NACKs. Uplink loss is
+        // bursty, so each sealed NACK goes out twice ~5-10 ms apart; the host
+        // drops whichever copy arrives second as a replay.
+        val uplinkResends = ArrayDeque<ByteArray>()
         if (udpSourcePort != 0) {
             runCatching {
                 val address = InetAddress.getByName(host)
+                hostAddress = address
                 val punch = DatagramPacket(ByteArray(1), 1, address, udpSourcePort)
                 repeat(3) { socket.send(punch) }
                 Log.i(TAG, "OPV2 UDP punch sent to $host:$udpSourcePort from ${socket.localPort}")
@@ -1049,10 +1047,29 @@ class StreamClient(
                         requestKeyframe()
                     }
                     drainUdpAudio(receiver)
+                    val uplinkAddress = hostAddress
+                    while (uplinkResends.isNotEmpty()) {
+                        val datagram = uplinkResends.removeFirst()
+                        if (uplinkAddress != null) {
+                            sendUplink(socket, uplinkAddress, datagram)
+                        }
+                    }
                     while (true) {
                         val control = receiver.control() ?: break
                         udpNacks++
-                        enqueue(Packet(TYPE_NACK, control))
+                        val sealed = if (udpUplinkNack && uplinkAddress != null) {
+                            receiver.sealNack(control)
+                        } else {
+                            null
+                        }
+                        if (sealed != null && uplinkAddress != null &&
+                            sendUplink(socket, uplinkAddress, sealed)
+                        ) {
+                            udpUplinkNacks++
+                            uplinkResends.addLast(sealed)
+                        } else {
+                            enqueue(Packet(TYPE_NACK, control))
+                        }
                     }
                     lastPoll = now
                 }
@@ -1061,6 +1078,7 @@ class StreamClient(
                     lastAudioLog = now
                 }
                 if (now - lastReport >= 1_000_000_000L) {
+                    udpRepairRttMs = receiver.repairRttUs() / 1000
                     val report = receiver.report(0, 1000 / maxOf(1, currentFps))
                     if (report != null) {
                         enqueue(Packet(TYPE_FEEDBACK, report))
@@ -1076,6 +1094,14 @@ class StreamClient(
             }
         }
     }
+
+    /** Sends one sealed NACK to the host's UDP sender port. */
+    private fun sendUplink(socket: DatagramSocket, address: InetAddress, datagram: ByteArray): Boolean =
+        runCatching {
+            socket.send(DatagramPacket(datagram, datagram.size, address, udpSourcePort))
+        }.onFailure {
+            Log.w(TAG, "OPV2 UDP NACK send failed; using TCP", it)
+        }.isSuccess
 
     /**
      * Re-runs the handshake with a fresh UDP socket.
@@ -1263,6 +1289,8 @@ class StreamClient(
         private const val TYPE_KEY = 5
         private const val TYPE_CONTROL = 6
         private const val TYPE_NACK = 9
+        private const val UPLINK_FLAGS_OFFSET = 24
+        private const val UPLINK_NACK = 0x01
         private const val TYPE_FEEDBACK = 10
         private const val TYPE_CAPABILITIES = 12
         private const val TYPE_AUDIO = 13
@@ -1274,8 +1302,6 @@ class StreamClient(
         private const val CONTROL_SELECT_DISPLAY = 22
         private const val CONTROL_CLIPBOARD_READ = 23
         private const val CLIPBOARD_LIMIT = 65_536
-        private const val AUDIO_OPUS = 2
-        private const val OPV2_AUDIO_PREFIX = 24
         private const val MAX_DATAGRAM_SIZE = 2_048
         private const val ACTION_MOVE = 0
         private const val ACTION_RELATIVE = 4

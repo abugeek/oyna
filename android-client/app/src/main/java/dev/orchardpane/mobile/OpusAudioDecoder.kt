@@ -168,7 +168,7 @@ class OpusAudioDecoder(
         releaseCodec()
         return try {
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, rate, channels).apply {
-                setByteBuffer("csd-0", opusHead(rate, channels))
+                setByteBuffer("csd-0", ByteBuffer.wrap(OpusWire.opusHead(rate, channels)))
                 // Codec delay (pre-skip) and seek pre-roll, in nanoseconds.
                 setByteBuffer("csd-1", nanosLe(0))
                 setByteBuffer("csd-2", nanosLe(SEEK_PREROLL_NS))
@@ -226,19 +226,6 @@ class OpusAudioDecoder(
                 false
             }
         }
-
-        /** RFC 7845 identification header, channel mapping family 0. */
-        private fun opusHead(rate: Int, channels: Int): ByteBuffer =
-            ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN).apply {
-                put("OpusHead".toByteArray(Charsets.US_ASCII))
-                put(1)
-                put(channels.toByte())
-                putShort(0)
-                putInt(rate)
-                putShort(0)
-                put(0)
-                flip()
-            }
 
         private fun nanosLe(value: Long): ByteBuffer =
             ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).apply {

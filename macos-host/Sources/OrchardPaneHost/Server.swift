@@ -273,6 +273,21 @@ final class ClientSession {
     /// an ABR resolution restart must not change the input mapping.
     private var inputFrameSize = CGSize.zero
     private var restartingMedia = false
+    private var lastUplinkLog = Date.distantPast
+
+    /// An authenticated OPV2 sender reads sealed client NACKs from its UDP
+    /// socket, so the client can skip the TCP control stream for repairs.
+    private var udpUplinkFlags: UInt8 {
+        udpSender != nil && mediaToken?.count == 32 ? 0x01 : 0
+    }
+
+    private func logUplinkStats(_ sender: UnsafeMutableRawPointer, final: Bool) {
+        guard mediaToken?.count == 32 else { return }
+        var accepted: UInt64 = 0
+        var rejected: UInt64 = 0
+        opv2_sender_uplink_stats(sender, &accepted, &rejected)
+        log("OPV2 UDP uplink\(final ? " (session end)" : ""): \(accepted) NACKs accepted, \(rejected) datagrams rejected")
+    }
 
     init(fd: Int32, options: HostOptions, mediaToken: Data?) {
         self.fd = fd
@@ -492,7 +507,8 @@ final class ClientSession {
             pointWidth: Float(pointBounds.width),
             pointHeight: Float(pointBounds.height),
             transport: udpActive ? 1 : 0,
-            udpSourcePort: udpSourcePort ?? 0
+            udpSourcePort: udpSourcePort ?? 0,
+            uplinkFlags: udpUplinkFlags
         )
 
         do {
@@ -574,6 +590,10 @@ final class ClientSession {
                 }
             case .feedback:
                 if let event = FeedbackEvent.parse(payload), let sender = udpSender {
+                    if Date().timeIntervalSince(lastUplinkLog) >= 10 {
+                        lastUplinkLog = Date()
+                        logUplinkStats(sender, final: false)
+                    }
                     var decision = Opv2Decision(target_bitrate_bps: 0,
                                                 fec_parity_shards: 0,
                                                 changed: 0,
@@ -733,7 +753,8 @@ final class ClientSession {
         let udpActive = udpSourcePort != nil
         let ack = encodeHelloAck(status: .ok, codec: hello.codec, width: 1280, height: 720,
             fps: UInt16(fps), displayID: selectedDisplayID == 0 ? 1 : selectedDisplayID, pointWidth: 1280, pointHeight: 720,
-            transport: udpActive ? 1 : 0, udpSourcePort: udpSourcePort ?? 0)
+            transport: udpActive ? 1 : 0, udpSourcePort: udpSourcePort ?? 0,
+            uplinkFlags: udpUplinkFlags)
         sendPacket(type: .helloAck, flags: 0, payload: ack)
         writeLock.lock()
         ready = true
@@ -923,7 +944,11 @@ final class ClientSession {
         encoder = nil
         injector?.releaseAll()
         injector = nil
-        if let sender = udpSender { opv2_sender_free(sender); udpSender = nil }
+        if let sender = udpSender {
+            logUplinkStats(sender, final: true)
+            opv2_sender_free(sender)
+            udpSender = nil
+        }
     }
 
     @discardableResult
@@ -1030,6 +1055,7 @@ final class ClientSession {
         injector?.releaseAll()
 
         if let sender = udpSender {
+            logUplinkStats(sender, final: true)
             opv2_sender_free(sender)
             udpSender = nil
         }

@@ -150,13 +150,47 @@ frame rate does not help with it.
   Over Bluetooth, expect a brief hitch roughly every half second on phones
   whose firmware gives LE scanning long radio slices.
 
+## UDP uplink NACKs (2026-10-24)
+
+NACKs from paired clients now travel as sealed OPV2 datagrams to the host's
+sender port when the host sets `helloAck` byte 24 bit 0 (design and security
+rules in `macos-host/PROTOCOL.md`, "UDP uplink NACKs"). Each NACK is sent twice;
+the host's replay window drops the second copy.
+
+Rig: same Honor phone on 2.4 GHz (2462 MHz), Bluetooth on, 720p60 H.264,
+`--ez latencyProbe true --ez udpFallback false` (pins UDP video so the
+client's loss heuristic cannot switch a run to TCP), 40 s per run, one APK for
+all runs. TCP-NACK runs use the previous host build, which does not advertise
+the flag; that also checks the fallback on real hardware (`unack=0`).
+`rrtt` = the receiver's smoothed NACK→repair RTT, sampled once a second (new
+`OrchardStats` field, `repair_rtt_ms` in the probe JSON).
+
+| Run | NACKs (UDP) | repair RTT p50 / p95 | queue delay p95 (median of per-second) / p95 | presented fps | stutters/s | probe p50 / p95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| A2, TCP NACKs | 75 (0) | 23 / 35 ms | 159 / 179 ms | 56 | 2 | 111 / 203 ms |
+| A3, TCP NACKs | 153 (0) | 18 / 31 ms | 162 / (one 17 s clock artifact after a host restart) | 56 | 2 | 111 / 203 ms |
+| B, UDP NACKs | 77 (77) | 24 / 28 ms | 162 / 184 ms | 57 | 2 | 115 / 206 ms |
+| B2, UDP NACKs | 172 (172) | 24 / 28 ms | 158 / 192 ms | 54 | 2 | 95 / 202 ms |
+
+Host log for run B: 76 NACKs accepted, 78 datagrams rejected (3 punch bytes
+and the replayed second copies), so the uplink lost almost nothing here.
+
+Reading: the repair-RTT tail tightens (p95 28 ms in both UDP runs against
+31-35 ms over TCP); medians are unchanged. Queue delay is set by the ~200 ms
+Bluetooth outages and is the same within run-to-run noise (per-second medians
+158-162 ms in every run; the tail moved by 5-13 ms, less than the spread
+between runs of one build). The Mac reported a locked session during these
+runs, but the probe read live frames throughout, so the numbers are valid for
+an A/B; a run on an unlocked Mac with more repetitions would tighten the tail
+comparison.
+
 ## Not yet done
 
 - Camera glass-to-glass p95 against the agreed ≤ 80 ms target. Probe p95 is
   49 ms with Bluetooth off; host compositing plus phone scanout should add
   roughly 25-40 ms. That is borderline, so the camera run decides.
-- NACKs still travel over the TLS/TCP uplink; an authenticated UDP NACK path
-  would take repairs out of TCP head-of-line blocking during outages.
+- Receiver reports (ABR feedback) and the iOS and Tauri clients' NACKs still
+  use TCP; they could use the same sealed uplink.
 - Opus audio: done, see below.
 - `StreamingUITests.testNearbyHostDiscovery` fails on iOS simulator both with
   and without these changes (UI scroll assertion); all streaming tests pass.
@@ -207,3 +241,10 @@ Video does not regress: presented fps, stutters and probe latency are within
 run-to-run noise. With live video competing for the 2.4 GHz link, PCM over
 TLS/TCP dropped a quarter of its audio as late during Bluetooth outages; Opus
 over UDP dropped none.
+
+With the UDP-uplink NACK branch merged, audio NACKs (group `0xFFFE`) are sealed
+and sent over the same UDP uplink as video NACKs, and an audio repair counts as
+an answer for the uplink's give-up logic. Merged build, same rig, 45 s x 2:
+60 fps arrived, 56.5-57 presented, 1.5-2 stutters/s, probe 116-119 / 195-207 ms,
+audio 0 / 3800 dropped (0 lost, 72 of 1991 frames repaired in the second run);
+the host accepted 193 uplink NACKs.

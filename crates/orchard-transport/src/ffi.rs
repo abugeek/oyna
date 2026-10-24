@@ -444,6 +444,32 @@ pub unsafe extern "C" fn opv2_sender_get_stats(
     }
 }
 
+/// Reads the UDP uplink counters: sealed client NACKs accepted, and datagrams
+/// on the sender socket that were rejected. Both stay zero for a plaintext
+/// sender, which does not read its socket.
+///
+/// # Safety
+///
+/// `sender` must be a live handle. Each output pointer must be null or point to
+/// a writable `u64`.
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_uplink_stats(
+    sender: *mut c_void,
+    out_accepted: *mut u64,
+    out_rejected: *mut u64,
+) {
+    let Some(sender) = sender_ref(sender) else {
+        return;
+    };
+    let stats = sender.stats();
+    if !out_accepted.is_null() {
+        *out_accepted = stats.uplink_nacks;
+    }
+    if !out_rejected.is_null() {
+        *out_rejected = stats.uplink_rejected;
+    }
+}
+
 /// Returns the sender's local UDP port, or zero for an invalid handle.
 ///
 /// # Safety

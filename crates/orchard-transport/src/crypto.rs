@@ -19,6 +19,9 @@ pub const AUTH_OVERHEAD: usize = 24;
 
 const HKDF_SALT: &[u8] = b"orchardpane-opv2-v1";
 const HKDF_INFO: &[u8] = b"opv2-udp-media-aes256gcm";
+/// Client-to-host datagrams use their own key so they never share the host's
+/// nonce space (both directions number their counters from zero).
+const HKDF_UPLINK_INFO: &[u8] = b"opv2-udp-uplink-aes256gcm";
 
 /// Media authentication and replay errors.
 #[derive(Debug, Error)]
@@ -44,12 +47,22 @@ impl From<ring::error::Unspecified> for CryptoError {
 /// Derives the per-session media key from a pairing token.
 #[must_use]
 pub fn derive_media_key(token: &[u8; 32]) -> [u8; 32] {
+    derive_key(token, HKDF_INFO)
+}
+
+/// Derives the per-session client-to-host key from a pairing token.
+#[must_use]
+pub fn derive_uplink_key(token: &[u8; 32]) -> [u8; 32] {
+    derive_key(token, HKDF_UPLINK_INFO)
+}
+
+fn derive_key(token: &[u8; 32], info: &[u8]) -> [u8; 32] {
     let salt = Salt::new(HKDF_SHA256, HKDF_SALT);
     let prk = salt.extract(token);
     let mut key = [0u8; 32];
     // The only failure mode is an impossible OKM length for this fixed type.
     let _ = prk
-        .expand(&[HKDF_INFO], MediaKeyType)
+        .expand(&[info], MediaKeyType)
         .and_then(|okm| okm.fill(&mut key));
     key
 }
@@ -75,8 +88,20 @@ impl MediaCipher {
     ///
     /// Returns [`CryptoError::InvalidKey`] if ring rejects the derived key.
     pub fn from_token(token: &[u8; 32]) -> Result<Self, CryptoError> {
-        let key = UnboundKey::new(&AES_256_GCM, &derive_media_key(token))
-            .map_err(|_| CryptoError::InvalidKey)?;
+        Self::from_key(&derive_media_key(token))
+    }
+
+    /// Builds the client-to-host cipher from a pairing token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CryptoError::InvalidKey`] if ring rejects the derived key.
+    pub fn uplink_from_token(token: &[u8; 32]) -> Result<Self, CryptoError> {
+        Self::from_key(&derive_uplink_key(token))
+    }
+
+    fn from_key(key: &[u8; 32]) -> Result<Self, CryptoError> {
+        let key = UnboundKey::new(&AES_256_GCM, key).map_err(|_| CryptoError::InvalidKey)?;
         Ok(Self {
             key: LessSafeKey::new(key),
         })
@@ -280,6 +305,23 @@ mod tests {
         let index = tampered.len() - 1;
         tampered[index] ^= 0x80;
         assert!(cipher.open(7, &tampered).is_err());
+    }
+
+    #[test]
+    fn uplink_key_is_distinct_and_cannot_open_host_datagrams() {
+        let token = [3u8; 32];
+        assert_ne!(derive_media_key(&token), derive_uplink_key(&token));
+        let host = MediaCipher::from_token(&token).expect("host cipher");
+        let uplink = MediaCipher::uplink_from_token(&token).expect("uplink cipher");
+        let mut packet = header(2);
+        packet.extend_from_slice(b"hi");
+        // Same session id and counter in both directions: different keys keep
+        // the nonces from colliding, and neither direction opens the other.
+        let down = host.seal(7, 0, &packet).expect("seal down");
+        let up = uplink.seal(7, 0, &packet).expect("seal up");
+        assert_ne!(down, up);
+        assert!(uplink.open(7, &down).is_err());
+        assert!(host.open(7, &up).is_err());
     }
 
     #[test]

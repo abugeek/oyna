@@ -81,7 +81,7 @@ rounds both dimensions down to even numbers, and reports the result in
 `helloAck`. It never upscales: a 1080p desktop stays 1080p even if the client
 asks for 1440p.
 
-## helloAck (type 2, payload 24)
+## helloAck (type 2, payload 25)
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -96,13 +96,15 @@ asks for 1440p.
 | 20 | 1 | transport: 0 = OPV1 TCP video, 1 = OPV2 UDP video |
 | 21 | 1 | input space: 0 = video pixels, 1 = display points |
 | 22 | 2 | sender UDP source port (0 when TCP video) |
+| 24 | 1 | UDP uplink flags: bit 0 = host accepts sealed NACK datagrams |
 
 The point size and input-space byte tell the client which coordinate space
 absolute mouse packets use. macOS reports `input_space=0`, so input coordinates
 are encoded video pixels even when the stream is smaller than the desktop.
 Windows reports `input_space=1`, so input coordinates are desktop points. On a
 2× Retina display the point size is half the pixel size. Older 21-byte ACKs are
-treated as video-pixel input.
+treated as video-pixel input. Older 24-byte ACKs have no uplink flags; every
+client parser ignores bytes past the ones it knows.
 
 The codec byte is the codec the host actually started, which may differ from
 the request during fallback. A host pinned with `--codec h264` answers an HEVC
@@ -167,6 +169,30 @@ re-ordered by frame id before WebCodecs sees them.
 The host retransmits cached datagrams with the OPV2 `RETRANSMIT` flag. A NACK is
 only advisory: the receiver's retry budget and the sender's cache bounds decide
 whether a packet can be recovered.
+
+### UDP uplink NACKs
+
+A TCP NACK queued behind a stalled segment waits for TCP's retransmission
+timer; on a 2.4 GHz phone whose radio leaves for Bluetooth every ~0.6 s that
+head-of-line delay hit every repair. When `helloAck` byte 24 has bit 0 set and
+the session is paired, the client instead sends each NACK as an OPV2 datagram
+from its media UDP socket to the sender UDP source port:
+
+- OPV2 header type `5` (nack), the client's session id, `frame_id` and
+  `fec_group_id` of the request, payload = the type-9 layout above.
+- Sealed exactly like media (`AUTHENTICATED` flag, 8-byte counter, AES-256-GCM,
+  header + counter as AAD) but with a separate key: HKDF-SHA256 over the
+  pairing token with salt `orchardpane-opv2-v1` and info
+  `opv2-udp-uplink-aes256gcm`. The client counter starts at 0 per session and
+  never shares the host's nonce space.
+- The host drops datagrams that are plaintext, fail authentication, name
+  another session, replay a counter (128-entry window), or exceed 512 NACKs per
+  second. Answers come only from the bounded retransmit cache, so a NACK cannot
+  make the host send anything it has not already sent.
+- The client sends each sealed datagram twice, 5-10 ms apart; the host drops
+  the later copy as a replay. Unpaired sessions, older hosts, and a client
+  whose UDP NACKs see no retransmission for 48 requests over 3 s keep using
+  type-9 TCP NACKs. Receiver reports stay on TCP.
 
 ## feedback (type 10, payload 28)
 
@@ -279,7 +305,8 @@ excludes Windows compositor and panel scanout.
    transport byte. On status `2` the client may retry once with H.264.
 4. Host starts capture. With transport `0` it streams `video` packets on TCP;
    with transport `1` it streams OPV2 media on UDP and keeps TCP for control.
-5. Input, control, NACK, and feedback packets flow on TCP at any time.
+5. Input, control, NACK, and feedback packets flow on TCP at any time (NACKs
+   move to UDP when negotiated; see "UDP uplink NACKs").
 6. Either side closes the socket. The host stops capture and returns to the
    accept loop.
 
