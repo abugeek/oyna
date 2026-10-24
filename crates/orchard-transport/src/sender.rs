@@ -37,6 +37,20 @@ const PACING_MULTIPLIER: f64 = 2.75;
 const ABR_INCREASE_INTERVAL: Duration = Duration::from_millis(250);
 const ABR_MAX_PARITY: u8 = 4;
 const HEARTBEAT_PAYLOAD_SIZE: usize = 8;
+/// Parity leaves this long after its frame's data. Wi-Fi loses datagrams in
+/// bursts (a failed aggregate takes several consecutive packets), so parity
+/// sent back-to-back with the data it protects tends to die with it. A few
+/// milliseconds of separation decorrelates the two at no cost to the
+/// loss-free path, where the data alone completes the frame.
+const PARITY_SPREAD: Duration = Duration::from_millis(6);
+/// Keyframes are the costliest frames to lose (the receiver must wait for
+/// another IDR), so they get at least this many parity shards per group.
+const KEYFRAME_MIN_PARITY: u8 = 4;
+/// DSCP AF41 (`0x22 << 2`), the WebRTC marking for interactive video. WMM maps
+/// it to the AC_VI queue, which gets shorter contention windows and longer
+/// transmit opportunities at the access point than best effort, so a backlog
+/// built up while the client radio was briefly away drains sooner.
+const VIDEO_TOS: u32 = 0x88;
 const MIN_HEARTBEAT_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Sender setup.
@@ -95,6 +109,8 @@ pub struct SenderStatsSnapshot {
     pub heartbeats_sent: u64,
     /// UDP send errors.
     pub send_errors: u64,
+    /// Whether the OS accepted the AF41 (WMM video) DSCP marking.
+    pub dscp_marked: bool,
 }
 
 #[derive(Debug, Default)]
@@ -107,6 +123,7 @@ struct SenderStats {
     retransmits: AtomicU64,
     heartbeats_sent: AtomicU64,
     send_errors: AtomicU64,
+    dscp_marked: std::sync::atomic::AtomicBool,
 }
 
 impl SenderStats {
@@ -120,6 +137,7 @@ impl SenderStats {
             retransmits: self.retransmits.load(Ordering::Relaxed),
             heartbeats_sent: self.heartbeats_sent.load(Ordering::Relaxed),
             send_errors: self.send_errors.load(Ordering::Relaxed),
+            dscp_marked: self.dscp_marked.load(Ordering::Relaxed),
         }
     }
 }
@@ -304,6 +322,9 @@ impl ThreadedSender {
         }
 
         let socket = UdpSocket::bind(("0.0.0.0", 0))?;
+        let dscp_marked = socket2::SockRef::from(&socket)
+            .set_tos_v4(VIDEO_TOS)
+            .is_ok();
         let local_port = socket.local_addr()?.port();
         socket.connect(config.peer)?;
         let mut fragmenter = Fragmenter::new(
@@ -334,6 +355,7 @@ impl ThreadedSender {
         let queue = Arc::new(CommandQueue::new(config.queue_frames.max(1)));
         let thread_queue = Arc::clone(&queue);
         let stats = Arc::new(SenderStats::default());
+        stats.dscp_marked.store(dscp_marked, Ordering::Relaxed);
         let thread_stats = Arc::clone(&stats);
         let join = thread::Builder::new()
             .name("opv2-sender".to_string())
@@ -509,9 +531,15 @@ fn sender_loop(
     let mut heartbeat_sequence = 0u32;
     let started = Instant::now();
     let mut next_heartbeat = started;
+    let mut deferred_parity: VecDeque<(Instant, Vec<u8>)> = VecDeque::new();
+    let mut parity = fragmenter.parity_shards();
     loop {
         let now = Instant::now();
-        let wait = next_heartbeat.saturating_duration_since(now);
+        let mut wakeup = next_heartbeat;
+        if let Some((due, _)) = deferred_parity.front() {
+            wakeup = wakeup.min(*due);
+        }
+        let wait = wakeup.saturating_duration_since(now);
         match queue.pop_timeout(wait) {
             PopTimeout::Closed => break,
             PopTimeout::Timeout => {}
@@ -522,21 +550,36 @@ fn sender_loop(
                     keyframe,
                     data,
                 } => {
-                    let Ok(packets) = fragmenter.fragment(FrameRef {
+                    let boosted = keyframe && parity < KEYFRAME_MIN_PARITY;
+                    if boosted && fragmenter.set_parity_shards(KEYFRAME_MIN_PARITY).is_err() {
+                        stats.send_errors.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let framed = fragmenter.fragment(FrameRef {
                         frame_id,
                         pts_us,
                         keyframe,
                         data: &data,
-                    }) else {
+                    });
+                    if boosted && fragmenter.set_parity_shards(parity).is_err() {
+                        stats.send_errors.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let Ok(packets) = framed else {
                         stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
                         continue;
                     };
-                    let _ = cache.insert_batch(&packets);
-                    for packet in &packets {
+                    if cache.insert_batch(&packets).is_err() {
+                        stats.send_errors.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let parity_due = Instant::now() + PARITY_SPREAD;
+                    for packet in packets {
+                        if is_parity(&packet) {
+                            deferred_parity.push_back((parity_due, packet));
+                            continue;
+                        }
                         send_paced(
                             socket,
                             pacer,
-                            packet,
+                            &packet,
                             stats,
                             false,
                             session_id,
@@ -569,10 +612,28 @@ fn sender_loop(
                         }
                     }
                 }
-                Command::SetParity(parity) => {
-                    let _ = fragmenter.set_parity_shards(parity);
+                Command::SetParity(shards) => {
+                    if fragmenter.set_parity_shards(shards).is_ok() {
+                        parity = shards;
+                    }
                 }
             },
+        }
+
+        let now = Instant::now();
+        while deferred_parity.front().is_some_and(|(due, _)| *due <= now) {
+            if let Some((_, packet)) = deferred_parity.pop_front() {
+                send_paced(
+                    socket,
+                    pacer,
+                    &packet,
+                    stats,
+                    false,
+                    session_id,
+                    cipher,
+                    &mut crypto_counter,
+                );
+            }
         }
 
         let now = Instant::now();
@@ -592,6 +653,12 @@ fn sender_loop(
             next_heartbeat = now + heartbeat_interval;
         }
     }
+}
+
+fn is_parity(packet: &[u8]) -> bool {
+    packet
+        .get(5)
+        .is_some_and(|flags| flags & crate::packet::PacketFlags::FEC_PARITY != 0)
 }
 
 fn heartbeat_packet(session_id: u32, sequence: u32, elapsed_us: u64) -> Vec<u8> {
@@ -739,17 +806,9 @@ mod tests {
         .unwrap();
 
         let frame_id = sender
-            .send_frame(&(0..37).collect::<Vec<u8>>(), 1234, true)
+            .send_frame(&(0..37).collect::<Vec<u8>>(), 1234, false)
             .unwrap();
-        let mut received = Vec::new();
-        let mut buffer = [0u8; 256];
-        for _ in 0..16 {
-            let (length, _) = sink.recv_from(&mut buffer).unwrap();
-            received.push(buffer[..length].to_vec());
-            if received.len() == 7 {
-                break;
-            }
-        }
+        let received = receive_media(&sink, 7);
         assert_eq!(received.len(), 7);
         for packet in &received {
             let (header, _) = PacketHeader::parse(packet).unwrap();
@@ -761,6 +820,88 @@ mod tests {
         assert_eq!(stats.frames_sent, 1);
         assert_eq!(stats.packets_sent, 7);
         assert_eq!(stats.dropped_frames, 0);
+        assert!(
+            stats.dscp_marked || cfg!(windows),
+            "unix stacks accept IP_TOS"
+        );
+    }
+
+    /// Collects `count` media datagrams, skipping idle heartbeats.
+    fn receive_media(sink: &UdpSocket, count: usize) -> Vec<Vec<u8>> {
+        let mut received = Vec::new();
+        let mut buffer = [0u8; 256];
+        for _ in 0..64 {
+            let Ok((length, _)) = sink.recv_from(&mut buffer) else {
+                break;
+            };
+            let (header, _) = PacketHeader::parse(&buffer[..length]).unwrap();
+            if header.packet_type.is_media() {
+                received.push(buffer[..length].to_vec());
+            }
+            if received.len() == count {
+                break;
+            }
+        }
+        received
+    }
+
+    #[test]
+    fn parity_follows_data_after_the_spread_and_keyframes_get_more() {
+        let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let sender = ThreadedSender::new(SenderConfig {
+            session_id: 5,
+            peer: sink.local_addr().unwrap(),
+            target_bitrate_bps: 8_000_000,
+            data_shards: 4,
+            parity_shards: 1,
+            queue_frames: 4,
+            max_datagram_size: HEADER_SIZE + 8,
+            heartbeat_interval: Duration::from_secs(60),
+        })
+        .unwrap();
+
+        // 37 bytes = 5 fragments in groups of 4 + 1; a keyframe is boosted to
+        // KEYFRAME_MIN_PARITY parity shards per group.
+        sender
+            .send_frame(&(0..37).collect::<Vec<u8>>(), 1, true)
+            .unwrap();
+        let expected = 5 + 2 * usize::from(KEYFRAME_MIN_PARITY);
+        let started = Instant::now();
+        let mut arrivals = Vec::new();
+        let mut buffer = [0u8; 256];
+        while arrivals.len() < expected {
+            let (length, _) = sink.recv_from(&mut buffer).unwrap();
+            let (header, _) = PacketHeader::parse(&buffer[..length]).unwrap();
+            if header.packet_type.is_media() {
+                arrivals.push((header.packet_type, started.elapsed()));
+            }
+        }
+        let first_parity = arrivals
+            .iter()
+            .position(|(kind, _)| *kind == crate::packet::PacketType::Parity)
+            .unwrap();
+        assert_eq!(first_parity, 5, "all data shards go out before any parity");
+        assert!(
+            arrivals[first_parity].1
+                >= PARITY_SPREAD.checked_sub(Duration::from_millis(1)).unwrap()
+        );
+
+        // The boost is per keyframe: the next inter-frame uses the base parity.
+        sender.send_frame(&[1, 2, 3], 2, false).unwrap();
+        let next = receive_media(&sink, 2);
+        let kinds: Vec<_> = next
+            .iter()
+            .map(|packet| PacketHeader::parse(packet).unwrap().0)
+            .map(|header| (header.packet_type, header.fec_parity_count))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                (crate::packet::PacketType::Video, 1),
+                (crate::packet::PacketType::Parity, 1)
+            ]
+        );
     }
 
     #[test]

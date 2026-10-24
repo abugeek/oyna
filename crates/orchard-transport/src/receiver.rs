@@ -153,6 +153,12 @@ impl Receiver {
         }
     }
 
+    /// Smoothed NACK-to-repair round-trip time, once measured.
+    #[must_use]
+    pub const fn rtt(&self) -> Option<Duration> {
+        self.assembler.srtt()
+    }
+
     /// Returns NACKs whose grace period has expired.
     pub fn nack_candidates(&mut self, now: Instant, policy: NackPolicy) -> Vec<NackRequest> {
         let requests = self.assembler.nack_candidates(now, policy);
@@ -176,6 +182,10 @@ impl Receiver {
             lost_packets: self.lost_packets,
             nack_requests: self.nack_requests,
             fec_recovered_packets: 0,
+            // The NACK repair time is not reported here: it includes any time
+            // the client radio was unavailable (e.g. Bluetooth coexistence),
+            // and the ABR treats RTT as congestion and would cut quality for
+            // an outage that a lower bitrate cannot fix.
             rtt_ms: 0,
             arrival_gap_p95_ms: self.arrival_gap_p95_ms(),
             decode_queue: 0,
@@ -255,6 +265,12 @@ impl FrameReorderer {
             grace,
             ..Self::default()
         }
+    }
+
+    /// Changes how long a gap may stall later frames before the reorderer
+    /// gives up on it and skips to the next keyframe.
+    pub fn set_grace(&mut self, grace: Duration) {
+        self.grace = grace;
     }
 
     /// Inserts one completed frame and returns every frame now ready.
@@ -341,7 +357,9 @@ impl FrameReorderer {
         }
         if self.pending.is_empty() {
             self.pending_since = None;
-        } else if self.pending_since.is_none() {
+        } else if self.pending_since.is_none() || !frames.is_empty() {
+            // Progress resets the clock: a later gap gets its own full grace
+            // instead of inheriting the time already spent on a repaired one.
             self.pending_since = Some(now);
         }
         ReorderOutput {

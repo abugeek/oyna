@@ -37,4 +37,6 @@
     <string name="pairing_clear">Clear</string>
     <string name="pairing_invalid">Invalid pairing code: expected Base64 for 64 bytes</string>
     <string name="close">Close</string>
+    <string name="notice_bluetooth_coexistence">Bluetooth is pausing Wi-Fi about every half second, which causes stutter. If no controller is in use, turn Bluetooth off. Otherwise turn off nearby-device scanning (Google &gt; Devices &amp; sharing &gt; Devices).</string>
+    <string name="notice_wifi_stalls">Wi-Fi keeps pausing for 150 ms or more. Move closer to the router or reduce other 2.4 GHz traffic.</string>
 </resources>

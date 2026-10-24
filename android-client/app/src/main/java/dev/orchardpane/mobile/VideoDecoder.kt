@@ -2,30 +2,53 @@ package dev.orchardpane.mobile
 
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.os.Handler
+import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.ReceiveChannel
 import java.io.IOException
 import java.nio.ByteBuffer
 
-/** H.264 Annex-B -> MediaCodec -> Surface decoder. */
+/**
+ * H.264/HEVC Annex-B -> MediaCodec -> Surface decoder.
+ *
+ * Input and output run on separate threads. Draining output only after each
+ * input (the old loop) held a decoded frame until the *next* frame arrived,
+ * which turned network jitter into extra display jitter. The output thread
+ * releases each frame as soon as it is decoded, scheduled by [PlaybackClock].
+ *
+ * Losing an inter-frame corrupts every frame until the next IDR, so a frame
+ * that cannot be queued is never skipped silently: the decoder discards input
+ * up to the next keyframe and asks the host for one via [onKeyframeNeeded].
+ */
 class VideoDecoder(
     private val clock: PlaybackClock,
+    private val telemetry: StreamTelemetry? = null,
+    private val onKeyframeNeeded: () -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
 
     @Volatile
     private var codec: MediaCodec? = null
+    private var outputThread: Thread? = null
+    private var renderThread: HandlerThread? = null
 
+    @Volatile
     private var decoded = 0L
+
+    /** Report renders from MediaCodec (SurfaceView); TextureView reports its own latches. */
+    var reportRenders = false
+
+    /** Snaps release times to vsync when the output is a SurfaceView. */
+    var vsync: VsyncAligner? = null
 
     fun start(
         surface: Surface,
@@ -38,24 +61,38 @@ class VideoDecoder(
         stop()
         job = scope.launch {
             var configured = false
+            var waitingForKeyframe = false
             while (isActive) {
                 val frame = frames.receiveCatching().getOrNull() ?: break
                 if (!configured) {
                     if (!frame.keyframe) {
+                        telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
                         continue
                     }
                     if (!configure(surface, width, height, fps, codecName, frame.data)) {
+                        telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
                         continue
                     }
                     configured = true
+                    waitingForKeyframe = false
+                }
+                if (waitingForKeyframe) {
+                    if (!frame.keyframe) {
+                        telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
+                        continue
+                    }
+                    waitingForKeyframe = false
                 }
                 try {
-                    feed(frame)
-                    drain()
-                } catch (error: Exception) {
+                    if (!feed(frame)) {
+                        waitingForKeyframe = true
+                        onKeyframeNeeded()
+                    }
+                } catch (error: IllegalStateException) {
                     Log.w(TAG, "decoder failure", error)
                     releaseCodec()
                     configured = false
+                    onKeyframeNeeded()
                 }
             }
         }
@@ -97,11 +134,24 @@ class VideoDecoder(
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4 * 1024 * 1024)
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
             format.setInteger(MediaFormat.KEY_OPERATING_RATE, fps)
+            // Decoders that support it emit each frame as soon as it is
+            // decoded instead of holding a reorder window; others ignore it.
+            format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             val decoder = MediaCodec.createDecoderByType(mime)
+            applyVendorLowLatency(decoder.name, format)
             decoder.configure(format, surface, null, 0)
+            if (reportRenders) {
+                val thread = HandlerThread("orchard-render").also { it.start() }
+                renderThread = thread
+                decoder.setOnFrameRenderedListener(
+                    { _, _, nanoTime -> telemetry?.onPresented(nanoTime) },
+                    Handler(thread.looper),
+                )
+            }
             decoder.start()
             codec = decoder
             decoded = 0
+            startOutput(decoder)
             Log.i(TAG, "decoder configured $codecName ${width}x$height@$fps")
             true
         } catch (error: IOException) {
@@ -115,6 +165,37 @@ class VideoDecoder(
         }
     }
 
+    /**
+     * Many hardware decoders size their output delay from the H.264 level's
+     * DPB (about six 720p frames, ~100 ms at 60 fps) unless told the stream
+     * has no reordering. The host never emits B-frames, so decode order is
+     * display order and each frame can be output as soon as it is decoded.
+     * Vendors expose that through private keys; unknown keys are ignored.
+     */
+    private fun applyVendorLowLatency(name: String, format: MediaFormat) {
+        val keys = when {
+            name.startsWith("OMX.qcom.") || name.startsWith("c2.qti.") -> listOf(
+                "vendor.qti-ext-dec-picture-order.enable" to 1,
+                "vendor.qti-ext-dec-low-latency.enable" to 1,
+            )
+            name.startsWith("OMX.hisi.") || name.startsWith("c2.hisi.") -> listOf(
+                "vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req" to 1,
+                "vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-rdy" to -1,
+            )
+            name.startsWith("OMX.Exynos.") || name.startsWith("c2.exynos.") -> listOf(
+                "vendor.rtc-ext-dec-low-latency.enable" to 1,
+            )
+            name.startsWith("OMX.amlogic.") || name.startsWith("c2.amlogic.") -> listOf(
+                "vendor.low-latency.enable" to 1,
+            )
+            else -> emptyList()
+        }
+        for ((key, value) in keys) {
+            format.setInteger(key, value)
+        }
+        Log.i(TAG, "decoder $name low-latency keys=${keys.joinToString { it.first }}")
+    }
+
     private fun concatenate(vararg arrays: ByteArray): ByteArray {
         val output = ByteArray(arrays.sumOf { it.size })
         var offset = 0
@@ -125,45 +206,68 @@ class VideoDecoder(
         return output
     }
 
-    private fun feed(frame: StreamClient.Frame) {
-        val decoder = codec ?: return
-        val index = decoder.dequeueInputBuffer(10_000)
+    /** Returns false when the frame could not be queued and decode must resync. */
+    private fun feed(frame: StreamClient.Frame): Boolean {
+        val decoder = codec ?: return false
+        val index = decoder.dequeueInputBuffer(INPUT_TIMEOUT_US)
         if (index < 0) {
-            return
+            Log.w(TAG, "decoder input stalled for ${INPUT_TIMEOUT_US / 1000} ms; resyncing at next keyframe")
+            telemetry?.onDrop(StreamTelemetry.Drop.INPUT_BUFFER)
+            return false
         }
-        val buffer = decoder.getInputBuffer(index) ?: return
+        val buffer = decoder.getInputBuffer(index) ?: return false
         buffer.clear()
         if (buffer.capacity() < frame.data.size) {
             Log.w(TAG, "access unit too large: ${frame.data.size} > ${buffer.capacity()}")
             decoder.queueInputBuffer(index, 0, 0, frame.ptsUs, 0)
-            return
+            return false
         }
         buffer.put(frame.data)
         decoder.queueInputBuffer(index, 0, frame.data.size, frame.ptsUs, 0)
+        telemetry?.onFed()
+        return true
     }
 
-    private fun drain() {
-        val decoder = codec ?: return
+    private fun startOutput(decoder: MediaCodec) {
+        val thread = Thread({ drainLoop(decoder) }, "orchard-decode-out").apply {
+            priority = Thread.MAX_PRIORITY
+            isDaemon = true
+        }
+        outputThread = thread
+        thread.start()
+    }
+
+    private fun drainLoop(decoder: MediaCodec) {
         val info = MediaCodec.BufferInfo()
-        while (true) {
-            when (val index = decoder.dequeueOutputBuffer(info, 0)) {
-                in 0..Int.MAX_VALUE -> {
-                    val targetNs = clock.targetNanos(info.presentationTimeUs)
-                    decoder.releaseOutputBuffer(index, maxOf(targetNs, System.nanoTime()))
-                    decoded++
-                    if (decoded % 300L == 0L) {
-                        Log.i(TAG, "decoded=$decoded pts=${info.presentationTimeUs}")
+        try {
+            while (codec === decoder) {
+                when (val index = decoder.dequeueOutputBuffer(info, OUTPUT_TIMEOUT_US)) {
+                    in 0..Int.MAX_VALUE -> {
+                        val readyNs = System.nanoTime()
+                        val targetNs = clock.videoTargetNanos(info.presentationTimeUs, readyNs)
+                        val releaseNs = vsync?.align(maxOf(targetNs, readyNs)) ?: maxOf(targetNs, readyNs)
+                        decoder.releaseOutputBuffer(index, releaseNs)
+                        telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
+                        decoded++
+                        if (decoded % 600L == 0L) {
+                            Log.i(TAG, "decoded=$decoded pts=${info.presentationTimeUs} jitterBuffer=${clock.currentDelayMs}ms")
+                        }
                     }
+                    MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val format = decoder.outputFormat
+                        Log.i(
+                            TAG,
+                            "output format ${format.getInteger(MediaFormat.KEY_WIDTH)}x" +
+                                format.getInteger(MediaFormat.KEY_HEIGHT),
+                        )
+                    }
+                    else -> Unit
                 }
-                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    val format = decoder.outputFormat
-                    Log.i(
-                        TAG,
-                        "output format ${format.getInteger(MediaFormat.KEY_WIDTH)}x" +
-                            format.getInteger(MediaFormat.KEY_HEIGHT),
-                    )
-                }
-                else -> break
+            }
+        } catch (error: IllegalStateException) {
+            // The codec was stopped or released by the input side.
+            if (codec === decoder) {
+                Log.w(TAG, "decoder output failed", error)
             }
         }
     }
@@ -172,10 +276,15 @@ class VideoDecoder(
     private fun releaseCodec() {
         val current = codec
         codec = null
+        val output = outputThread
+        outputThread = null
         if (current != null) {
-            runCatching { current.stop() }
-            runCatching { current.release() }
+            runCatching { current.stop() }.onFailure { Log.w(TAG, "decoder stop failed", it) }
+            output?.join(OUTPUT_JOIN_MS)
+            runCatching { current.release() }.onFailure { Log.w(TAG, "decoder release failed", it) }
         }
+        renderThread?.quitSafely()
+        renderThread = null
     }
 
     private fun findParameterSet(data: ByteArray, wantedType: Int, hevc: Boolean): ByteArray? {
@@ -234,7 +343,9 @@ class VideoDecoder(
 
     companion object {
         private const val TAG = "OrchardMobile"
+        /** Long enough to ride out a decoder hiccup, short enough to resync quickly. */
+        private const val INPUT_TIMEOUT_US = 150_000L
+        private const val OUTPUT_TIMEOUT_US = 20_000L
+        private const val OUTPUT_JOIN_MS = 200L
     }
 }
-
-

@@ -448,12 +448,18 @@ final class ClientSession {
                            ptsMicros: micros,
                            captureHostUs: hostMonotonicMicros())
         }
-        capturer.onAudio = { [weak self] payload in
-            guard let self else { return }
+        capturer.onAudio = { [weak self, weak encoder] payload in
+            guard let self, let encoder else { return }
             self.writeLock.lock()
             let enabled = self.audioEnabled && self.ready && !self.closed
             self.writeLock.unlock()
-            if enabled { self.sendPacket(type: .audio, flags: 0, payload: payload) }
+            // Audio sample buffers carry raw host-clock time while video PTS is
+            // relative to the first encoded frame. Clients schedule both on one
+            // playout clock, so audio must use the video timeline or the clock
+            // keeps re-anchoring between the two and drops audio as late.
+            if enabled, let rebased = Self.audioOnStreamTimeline(payload, encoder: encoder) {
+                self.sendPacket(type: .audio, flags: 0, payload: rebased)
+            }
         }
 
         encoder.onFrame = { [weak self] frame in
@@ -768,6 +774,17 @@ final class ClientSession {
         let localPort = opv2_sender_local_port(sender)
         log("OPV2 UDP sender ready for \(peer):\(port) local:\(localPort)\(mediaToken == nil ? "" : " (AES-GCM)")")
         return localPort
+    }
+
+    static func audioOnStreamTimeline(_ payload: Data, encoder: VideoEncoder) -> Data? {
+        guard payload.count >= 8 else { return nil }
+        let raw = payload.prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+        guard let pts = encoder.streamPts(hostMicros: raw) else { return nil }
+        var rebased = Data(payload)
+        for index in 0..<8 {
+            rebased[index] = UInt8((pts >> UInt64(56 - 8 * index)) & 0xFF)
+        }
+        return rebased
     }
 
     private static func mockAudio(pts: UInt64, frames: Int) -> Data {

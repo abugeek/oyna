@@ -3,7 +3,23 @@
 #![allow(unsafe_code, clippy::missing_safety_doc)]
 
 use crate::{encode_feedback, encode_nack, CompletedFrame, FrameReorderer, NackPolicy, Receiver};
-use std::{collections::VecDeque, ffi::c_void, slice, time::Instant};
+use std::{
+    collections::VecDeque,
+    ffi::c_void,
+    slice,
+    time::{Duration, Instant},
+};
+
+/// In-flight incomplete frames. At 60 fps a repair that takes 100 ms spans six
+/// frames; the old limit of four evicted the frame being repaired.
+const MAX_INCOMPLETE_FRAMES: usize = 32;
+/// Completed frames waiting for the platform decoder before the backlog is
+/// treated as a stall.
+const MAX_READY_FRAMES: usize = 16;
+/// Lower bound between keyframe requests. A request already in flight will
+/// produce an IDR; asking again before it can arrive only queues more of the
+/// largest, most loss-prone frames.
+const MIN_KEYFRAME_INTERVAL: Duration = Duration::from_millis(250);
 
 struct ReceiverHandle {
     receiver: Receiver,
@@ -13,6 +29,34 @@ struct ReceiverHandle {
     controls: VecDeque<Vec<u8>>,
     current_control: Option<Vec<u8>>,
     keyframe: bool,
+    last_keyframe_request: Option<Instant>,
+}
+
+impl ReceiverHandle {
+    fn new(receiver: Receiver) -> Self {
+        Self {
+            receiver,
+            reorderer: FrameReorderer::with_grace(reorder_grace(None)),
+            frames: VecDeque::new(),
+            current: None,
+            controls: VecDeque::new(),
+            current_control: None,
+            keyframe: false,
+            last_keyframe_request: None,
+        }
+    }
+}
+
+/// How long a missing frame may hold back its successors.
+///
+/// It must cover detection plus at least two NACK round trips, otherwise a
+/// repair that is already on its way is thrown away and replaced by a full
+/// keyframe request. The previous fixed 12 ms was shorter than a single
+/// round trip on a busy 2.4 GHz link.
+fn reorder_grace(rtt: Option<Duration>) -> Duration {
+    let rtt = rtt.unwrap_or(Duration::from_millis(20));
+    (rtt * 3 + Duration::from_millis(35))
+        .clamp(Duration::from_millis(60), Duration::from_millis(150))
 }
 
 #[repr(C)]
@@ -27,15 +71,11 @@ pub struct Opv2ReceivedFrame {
 
 #[no_mangle]
 pub extern "C" fn opv2_receiver_new(session_id: u32) -> *mut c_void {
-    Box::into_raw(Box::new(ReceiverHandle {
-        receiver: Receiver::with_limits(session_id, 4, 16 * 1024 * 1024),
-        reorderer: FrameReorderer::new(),
-        frames: VecDeque::new(),
-        current: None,
-        controls: VecDeque::new(),
-        current_control: None,
-        keyframe: false,
-    }))
+    Box::into_raw(Box::new(ReceiverHandle::new(Receiver::with_limits(
+        session_id,
+        MAX_INCOMPLETE_FRAMES,
+        16 * 1024 * 1024,
+    ))))
     .cast()
 }
 
@@ -58,20 +98,12 @@ pub unsafe extern "C" fn opv2_receiver_new_authenticated(
     let bytes = unsafe { slice::from_raw_parts(token, 32) };
     let mut key = [0u8; 32];
     key.copy_from_slice(bytes);
-    let Ok(receiver) = Receiver::with_limits_and_token(session_id, 4, 16 * 1024 * 1024, &key)
+    let Ok(receiver) =
+        Receiver::with_limits_and_token(session_id, MAX_INCOMPLETE_FRAMES, 16 * 1024 * 1024, &key)
     else {
         return std::ptr::null_mut();
     };
-    Box::into_raw(Box::new(ReceiverHandle {
-        receiver,
-        reorderer: FrameReorderer::new(),
-        frames: VecDeque::new(),
-        current: None,
-        controls: VecDeque::new(),
-        current_control: None,
-        keyframe: false,
-    }))
-    .cast()
+    Box::into_raw(Box::new(ReceiverHandle::new(receiver))).cast()
 }
 
 /// # Safety
@@ -94,8 +126,12 @@ pub unsafe extern "C" fn opv2_receiver_ingest(
         Ok(Some(frame)) => {
             let output = receiver.reorderer.push(frame, now);
             receiver.keyframe |= output.needs_keyframe;
+            if output.frames.iter().any(|frame| frame.keyframe) {
+                // A fresh IDR answers any request still waiting to be sent.
+                receiver.keyframe = false;
+            }
             receiver.frames.extend(output.frames);
-            if receiver.frames.len() > 8 {
+            if receiver.frames.len() > MAX_READY_FRAMES {
                 receiver.frames.clear();
                 receiver.keyframe = true;
             }
@@ -146,12 +182,14 @@ pub unsafe extern "C" fn opv2_receiver_poll(handle: *mut c_void) -> u8 {
     // SAFETY: The caller owns this live handle exclusively.
     let receiver = unsafe { &mut *handle.cast::<ReceiverHandle>() };
     let now = Instant::now();
+    let rtt = receiver.receiver.rtt();
+    receiver.reorderer.set_grace(reorder_grace(rtt));
     let output = receiver.reorderer.flush(now);
     receiver.frames.extend(output.frames);
     receiver.keyframe |= output.needs_keyframe;
     for nack in receiver
         .receiver
-        .nack_candidates(now, NackPolicy::default())
+        .nack_candidates(now, NackPolicy::adaptive(rtt))
     {
         if receiver.controls.len() < 64 {
             if let Ok(encoded) = encode_nack(&nack) {
@@ -159,8 +197,16 @@ pub unsafe extern "C" fn opv2_receiver_poll(handle: *mut c_void) -> u8 {
             }
         }
     }
-    let request = receiver.keyframe;
-    receiver.keyframe = false;
+    let spacing = MIN_KEYFRAME_INTERVAL.max(rtt.unwrap_or_default() * 2);
+    let due = receiver
+        .last_keyframe_request
+        .is_none_or(|last| now.saturating_duration_since(last) >= spacing);
+    // Keep the request latched until it may be sent.
+    let request = receiver.keyframe && due;
+    if request {
+        receiver.keyframe = false;
+        receiver.last_keyframe_request = Some(now);
+    }
     u8::from(request)
 }
 
@@ -275,6 +321,40 @@ mod tests {
             let mut report = [0; 28];
             assert_eq!(opv2_receiver_report(handle, report.as_mut_ptr(), 15, 33), 0);
             assert_eq!(crate::decode_feedback(&report).unwrap().rtt_ms, 15);
+            opv2_receiver_free(handle);
+        }
+    }
+
+    #[test]
+    fn mobile_grace_covers_repair_round_trips_within_bounds() {
+        assert_eq!(reorder_grace(None), Duration::from_millis(95));
+        assert_eq!(
+            reorder_grace(Some(Duration::from_millis(1))),
+            Duration::from_millis(60)
+        );
+        assert_eq!(
+            reorder_grace(Some(Duration::from_millis(200))),
+            Duration::from_millis(150)
+        );
+    }
+
+    #[test]
+    fn keyframe_requests_are_rate_limited_but_stay_latched() {
+        let handle = opv2_receiver_new(3);
+        // SAFETY: Test exclusively owns the live handle.
+        unsafe {
+            let state = &mut *handle.cast::<ReceiverHandle>();
+            state.keyframe = true;
+            assert_eq!(opv2_receiver_poll(handle), 1);
+            state.keyframe = true;
+            assert_eq!(
+                opv2_receiver_poll(handle),
+                0,
+                "second request inside the interval"
+            );
+            assert!(state.keyframe, "the request stays latched");
+            state.last_keyframe_request = Instant::now().checked_sub(MIN_KEYFRAME_INTERVAL);
+            assert_eq!(opv2_receiver_poll(handle), 1);
             opv2_receiver_free(handle);
         }
     }

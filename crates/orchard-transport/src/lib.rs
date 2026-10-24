@@ -35,7 +35,7 @@ pub use crypto::{
 };
 pub use fec::{FecConfig, FecDecoder, FecEncoder, FecError};
 pub use fragment::{FragmentError, Fragmenter, FrameRef};
-pub use nack::{NackPolicy, NackPolicyError, NackRequest};
+pub use nack::{NackPolicy, NackPolicyError, NackRequest, WHOLE_FRAME_GROUP, WHOLE_FRAME_INDEX};
 pub use pacer::{Pacer, PacerConfig, PacerError};
 pub use packet::{
     PacketError, PacketFlags, PacketHeader, PacketType, HEADER_SIZE, MAGIC, MAX_DATAGRAM_SIZE,

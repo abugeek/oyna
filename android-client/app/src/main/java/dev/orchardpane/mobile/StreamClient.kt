@@ -55,6 +55,9 @@ class StreamClient(
     private val forceH264: Boolean = false,
     pairingCode: String? = null,
     private val requestedFps: Int = 60,
+    private val telemetry: StreamTelemetry? = null,
+    /** Diagnostic switch: false keeps UDP even when frame completion is poor. */
+    private val udpLossFallback: Boolean = true,
 ) {
     data class Frame(
         val data: ByteArray,
@@ -93,6 +96,8 @@ class StreamClient(
         val sampleRate: Int,
         val channels: Int,
         val pcm: ByteArray,
+        /** Local monotonic arrival time, for the playout clock. */
+        val receivedNs: Long = System.nanoTime(),
     )
 
     private data class Packet(val kind: Int, val payload: ByteArray)
@@ -237,8 +242,22 @@ class StreamClient(
     private val audio = Channel<AudioPacket>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val audioPackets: ReceiveChannel<AudioPacket> = audio
 
-    private val frames = Channel<Frame>(capacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val frames = Channel<Frame>(capacity = FRAME_QUEUE)
     val framesChannel: ReceiveChannel<Frame> = frames
+
+    @Volatile private var udpDatagrams = 0
+    @Volatile private var udpNacks = 0
+    @Volatile private var udpKeyframeRequests = 0
+
+    /** UDP counters since the previous call, for [StreamTelemetry.setExtra]. */
+    fun takeUdpCounters(): String {
+        if (udpSocket == null) return ""
+        val line = "udp dgram=$udpDatagrams nack=$udpNacks kreq=$udpKeyframeRequests"
+        udpDatagrams = 0
+        udpNacks = 0
+        udpKeyframeRequests = 0
+        return line
+    }
 
     private val outgoing = OutboundQueue()
     private val outgoingSignal = Channel<Unit>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -563,12 +582,14 @@ class StreamClient(
             "connected $host:$port"
         }
         handshakeComplete = false
+        waitingForKeyframe = false
         udpPort = 0
         udpSessionId = 0
         if (wantsUdp) {
             try {
                 val datagram = DatagramSocket().apply {
                     soTimeout = 10
+                    receiveBufferSize = UDP_RECEIVE_BUFFER
                     // Prefer WMM voice/expedited handling on APs that respect
                     // the DSCP marking. Failure is harmless on older stacks.
                     runCatching { trafficClass = 0xB8 }
@@ -645,7 +666,7 @@ class StreamClient(
                     if (packet.payload.size >= 12) {
                         val ptsUs = ByteBuffer.wrap(packet.payload, 0, 8).order(ByteOrder.BIG_ENDIAN).long
                         val keyframe = (packet.payload[8].toInt() and 1) != 0
-                        frames.trySend(
+                        deliverFrame(
                             Frame(
                                 data = packet.payload.copyOfRange(12, packet.payload.size),
                                 ptsUs = ptsUs,
@@ -796,6 +817,7 @@ class StreamClient(
         if (format != 1 || rate !in intArrayOf(24_000, 44_100, 48_000) || channels !in 1..2) {
             return
         }
+        telemetry?.onAudio(payload.size)
         val pcmSize = payload.size - 16
         if (pcmSize <= 0 || pcmSize % (channels * 2) != 0 || pcmSize > rate * channels * 2 / 5) {
             return
@@ -849,6 +871,7 @@ class StreamClient(
                         if (datagram.length >= MEDIA_DATAGRAM_MIN_BYTES) {
                             qualityMediaDatagrams++
                         }
+                        udpDatagrams++
                         val result = receiver.ingest(datagram.data.copyOf(datagram.length))
                         if (result != 0 && ingestErrors++ < 5) {
                             Log.w(TAG, "OPV2 UDP ingest error code=$result")
@@ -876,7 +899,7 @@ class StreamClient(
                     val hasMedia = qualityMediaDatagrams >=
                         maxOf(10, (expectedFrames * 2).toInt())
                     val completed = qualityFrames / expectedFrames.coerceAtLeast(1.0)
-                    if (hasMedia && completed < UDP_MIN_FRAME_COMPLETION) {
+                    if (udpLossFallback && hasMedia && completed < UDP_MIN_FRAME_COMPLETION) {
                         Log.w(
                             TAG,
                             "UDP video loss: completed ${"%.0f".format(completed * 100)}% " +
@@ -918,10 +941,12 @@ class StreamClient(
                 }
                 if (now - lastPoll >= 5_000_000L) {
                     if (receiver.poll()) {
+                        udpKeyframeRequests++
                         requestKeyframe()
                     }
                     while (true) {
                         val control = receiver.control() ?: break
+                        udpNacks++
                         enqueue(Packet(TYPE_NACK, control))
                     }
                     lastPoll = now
@@ -963,6 +988,43 @@ class StreamClient(
         closeSocket()
     }
 
+    @Volatile
+    private var waitingForKeyframe = false
+
+    /**
+     * Hands a frame to the decoder.
+     *
+     * A full queue means the decoder is about [FRAME_QUEUE] frames behind live.
+     * Evicting single frames (the old DROP_OLDEST policy) removed reference
+     * frames and smeared the picture until the next IDR, while keeping the
+     * backlog. Instead the backlog is flushed, everything up to the next
+     * keyframe is skipped, and a keyframe is requested.
+     */
+    private fun deliverFrame(frame: Frame) {
+        telemetry?.onFrameArrived(frame.ptsUs, frame.data.size, frame.keyframe)
+        if (waitingForKeyframe) {
+            if (!frame.keyframe) {
+                telemetry?.onDrop(StreamTelemetry.Drop.STALE)
+                return
+            }
+            waitingForKeyframe = false
+        }
+        if (frames.trySend(frame).isSuccess) {
+            return
+        }
+        var flushed = 1
+        while (frames.tryReceive().isSuccess) {
+            flushed++
+        }
+        repeat(flushed) { telemetry?.onDrop(StreamTelemetry.Drop.CHANNEL) }
+        Log.w(TAG, "decoder backlog: flushed $flushed frames; waiting for a keyframe")
+        if (frame.keyframe && frames.trySend(frame).isSuccess) {
+            return
+        }
+        waitingForKeyframe = true
+        requestKeyframe()
+    }
+
     private fun drainUdpFrames(receiver: Opv2Receiver): Int {
         var received = 0
         repeat(32) {
@@ -970,7 +1032,7 @@ class StreamClient(
             if (raw.size >= 12) {
                 val ptsUs = ByteBuffer.wrap(raw, 0, 8).order(ByteOrder.BIG_ENDIAN).long
                 val keyframe = (raw[8].toInt() and 1) != 0
-                frames.trySend(
+                deliverFrame(
                     Frame(
                         data = raw.copyOfRange(12, raw.size),
                         ptsUs = ptsUs,
@@ -1114,6 +1176,12 @@ class StreamClient(
         private const val UDP_QUALITY_WINDOW_NS = 3_000_000_000L
         private const val MEDIA_DATAGRAM_MIN_BYTES = 500
         private const val UDP_MIN_FRAME_COMPLETION = 0.80
+        private const val FRAME_QUEUE = 16
+        /**
+         * A keyframe is ~50-100 datagrams that a 2.4 GHz AP may release in one
+         * aggregate after retries; the platform default buffer can overflow.
+         */
+        private const val UDP_RECEIVE_BUFFER = 1 shl 20
     }
 }
 

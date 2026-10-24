@@ -108,7 +108,7 @@ class AudioPlayer(
         if (durationNs <= 0) {
             return
         }
-        val initialTarget = clock.targetNanos(packet.ptsUs)
+        val initialTarget = clock.audioTargetNanos(packet.ptsUs, packet.receivedNs)
         val waitNs = initialTarget - System.nanoTime() - WRITE_LEAD_NS
         if (waitNs > 0) {
             delay((waitNs + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI)
@@ -117,7 +117,7 @@ class AudioPlayer(
             return
         }
         val current = ensureTrack(packet.sampleRate, packet.channels) ?: return
-        val target = clock.targetNanos(packet.ptsUs)
+        val target = clock.audioTargetNanos(packet.ptsUs, packet.receivedNs)
         val now = System.nanoTime()
         if (writeEndNs == 0L || writeEndNs < now - UNDERRUN_NS) {
             // The track underran or was just created; restart its playhead

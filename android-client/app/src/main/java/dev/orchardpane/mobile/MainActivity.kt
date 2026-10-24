@@ -19,6 +19,8 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
@@ -52,7 +54,7 @@ import kotlin.math.roundToInt
  */
 class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
-    private lateinit var surfaceView: AspectTextureView
+    private lateinit var surfaceView: View
     private lateinit var statusView: TextView
     private lateinit var relativeButton: Button
     private lateinit var keyboardButton: Button
@@ -89,6 +91,9 @@ class MainActivity : ComponentActivity() {
     private var requestedFps = 60
     private var pairingCode: String? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var telemetry: StreamTelemetry? = null
+    private var vsyncAligner: VsyncAligner? = null
+    private var latencyProbe: LatencyProbe? = null
     private var client: StreamClient? = null
     private var decoder: VideoDecoder? = null
     private var sessionJob: Job? = null
@@ -163,12 +168,15 @@ class MainActivity : ComponentActivity() {
         val emulator = Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
             Build.MODEL.contains("sdk_gphone", ignoreCase = true) ||
             Build.MODEL.contains("emulator", ignoreCase = true)
+        // UDP on every band, 2.4 GHz included. Measured on a 2.4 GHz Honor
+        // phone, TCP turned each short radio outage (retries, Bluetooth
+        // coexistence) into a ~250 ms head-of-line stall plus retransmit
+        // backoff, while OPV2 UDP with FEC/NACK repaired the same losses
+        // in-place. The receiver's loss watchdog still falls back to TCP when
+        // UDP is blocked or collapses. `--ez udp false` forces TCP.
         udp = intent.getBooleanExtra("udp", !emulator)
-        // A 2.4 GHz link often retries heavily under sustained video. Prefer
-        // TCP there by default; an explicit `udp` extra still overrides this
-        // for testing, and a 5 GHz association keeps UDP.
-        if (!intent.hasExtra("udp") && !emulator && is24GhzWifi()) {
-            udp = false
+        if (is24GhzWifi()) {
+            Log.i("OrchardMobile", "2.4 GHz Wi-Fi association; using ${if (udp) "UDP" else "TCP"} media")
         }
         // H.264 is the default on Android: many phone HEVC decoders cannot
         // sustain 1080p60 and fall behind the live stream. HEVC remains
@@ -184,7 +192,19 @@ class MainActivity : ComponentActivity() {
             isFocusableInTouchMode = true
         }
 
-        surfaceView = AspectTextureView(this)
+        // SurfaceView is composited by SurfaceFlinger (usually as a hardware
+        // overlay) and honours MediaCodec render timestamps, so the playout
+        // clock's jitter buffer actually paces frames to vsync. TextureView
+        // latches whatever arrived by the next UI draw and adds a GPU copy;
+        // it stays available for A/B comparison.
+        surfaceView = if (intent.getBooleanExtra("textureView", false)) {
+            AspectTextureView(this)
+        } else {
+            AspectSurfaceView(this)
+        }
+        if (intent.getBooleanExtra("latencyProbe", false)) {
+            latencyProbe = LatencyProbe(surfaceView)
+        }
         root.addView(
             surfaceView,
             FrameLayout.LayoutParams(
@@ -315,24 +335,44 @@ class MainActivity : ComponentActivity() {
         hideSystemBars()
         root.requestFocus()
 
-        surfaceView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-                surface = Surface(texture)
-                surfaceReady = true
-                startSession()
+        when (val view = surfaceView) {
+            is TextureView -> view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                    surface = Surface(texture)
+                    surfaceReady = true
+                    startSession()
+                }
+
+                override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+
+                override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                    surfaceReady = false
+                    stopSession()
+                    surface?.release()
+                    surface = null
+                    return true
+                }
+
+                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+                    telemetry?.onPresented()
+                }
             }
+            is SurfaceView -> view.holder.addCallback(object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) {
+                    surface = holder.surface
+                    surfaceReady = true
+                    startSession()
+                }
 
-            override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
 
-            override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-                surfaceReady = false
-                stopSession()
-                surface?.release()
-                surface = null
-                return true
-            }
-
-            override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                    surfaceReady = false
+                    stopSession()
+                    // The holder owns this Surface; do not release it.
+                    surface = null
+                }
+            })
         }
 
         surfaceView.setOnTouchListener { view, event -> handleTouch(view, event) }
@@ -359,6 +399,26 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { onClick() }
         }
 
+    /**
+     * Repeated 150+ ms delivery stalls on an otherwise fast link. On a
+     * shared-antenna phone the usual cause is Bluetooth: background LE
+     * scanning (Fast Pair / nearby-device discovery) and page scanning take
+     * the 2.4 GHz radio away from Wi-Fi in ~200 ms slices. No transport can
+     * deliver while the radio is away, so tell the user what fixes it.
+     */
+    private fun reportRadioStalls() {
+        val bluetoothOn = runCatching {
+            android.provider.Settings.Global.getInt(contentResolver, "bluetooth_on", 0) != 0
+        }.getOrDefault(false)
+        val message = if (bluetoothOn) {
+            getString(R.string.notice_bluetooth_coexistence)
+        } else {
+            getString(R.string.notice_wifi_stalls)
+        }
+        Log.w("OrchardMobile", "repeated radio stalls; bluetooth=$bluetoothOn 2.4GHz=${is24GhzWifi()}")
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
     @Suppress("DEPRECATION")
     private fun is24GhzWifi(): Boolean = runCatching {
         val wifi = applicationContext.getSystemService(WifiManager::class.java)
@@ -372,14 +432,20 @@ class MainActivity : ComponentActivity() {
         }
         runCatching {
             val wifi = applicationContext.getSystemService(WifiManager::class.java)
+            // LOW_LATENCY disables 802.11 power save and background roaming
+            // scans while the activity is foreground with the screen on. On a
+            // 2.4 GHz link a dozing radio lets the AP buffer downlink frames
+            // until the next beacon, which shows up as periodic ~100-300 ms
+            // delivery stalls. HIGH_PERF alone does not disable power save on
+            // every vendor stack (Honor 9X / Android 13 keeps it enabled).
             wifiLock = wifi.createWifiLock(
-                WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
                 "orchardpane:stream",
             ).apply {
                 setReferenceCounted(false)
                 acquire()
             }
-            Log.i("OrchardMobile", "high-performance Wi-Fi lock acquired")
+            Log.i("OrchardMobile", "low-latency Wi-Fi lock acquired")
         }.onFailure {
             Log.w("OrchardMobile", "could not acquire Wi-Fi lock", it)
         }
@@ -403,9 +469,28 @@ class MainActivity : ComponentActivity() {
         pendingMouseButtons = 0
         gamepadButtons = 0
         acquireWifiLock()
-        val stream = StreamClient(host, port, udp, forceH264, pairingCode, requestedFps)
-        val clock = PlaybackClock()
-        val videoDecoder = VideoDecoder(clock)
+        val stats = StreamTelemetry()
+        telemetry = stats
+        val stream = StreamClient(
+            host,
+            port,
+            udp,
+            forceH264,
+            pairingCode,
+            requestedFps,
+            stats,
+            udpLossFallback = intent.getBooleanExtra("udpFallback", true),
+        )
+        val maxJitterMs = intent.getIntExtra("maxJitterMs", DEFAULT_MAX_JITTER_MS).coerceIn(20, 400)
+        val clock = PlaybackClock(maxDelayNs = maxJitterMs * 1_000_000L)
+        stats.setExtra { "jb=${clock.currentDelayMs} ${stream.takeUdpCounters()}".trimEnd() }
+        val videoDecoder = VideoDecoder(clock, stats) { stream.requestKeyframe() }
+        videoDecoder.reportRenders = surfaceView is SurfaceView
+        if (surfaceView is SurfaceView && !intent.getBooleanExtra("noVsyncAlign", false)) {
+            val aligner = VsyncAligner(display?.refreshRate ?: 60f)
+            vsyncAligner = aligner
+            videoDecoder.vsync = aligner
+        }
         val player = AudioPlayer(clock).also { it.start() }
         client = stream
         decoder = videoDecoder
@@ -422,6 +507,8 @@ class MainActivity : ComponentActivity() {
             }
             launch {
                 stream.videoSize.filterNotNull().collect { size ->
+                    stats.configure(size.transport, size.fps)
+                    clock.setFrameRate(size.fps)
                     streamWidth = size.width
                     streamHeight = size.height
                     inputWidth = size.pointWidth
@@ -440,6 +527,17 @@ class MainActivity : ComponentActivity() {
                         size.transport,
                     )
                     val activeSurface = surface
+                    if (activeSurface != null && surfaceView is SurfaceView) {
+                        // Tell SurfaceFlinger the content cadence so a 60/90 Hz
+                        // panel runs at a multiple of the stream rate instead of
+                        // showing 60 fps with 3:2 judder at 90 Hz.
+                        runCatching {
+                            activeSurface.setFrameRate(
+                                size.fps.toFloat(),
+                                Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                            )
+                        }.onFailure { Log.w("OrchardMobile", "setFrameRate failed", it) }
+                    }
                     if (activeSurface != null) {
                         videoDecoder.start(
                             activeSurface,
@@ -460,6 +558,32 @@ class MainActivity : ComponentActivity() {
                     displayButton.visibility = if (features.displays.size > 1) View.VISIBLE else View.GONE
                     player.setEnabled(features.audio && stream.audioEnabled.value)
                     updateAudioButton()
+                }
+            }
+            launch {
+                val stalled = ArrayDeque<Boolean>()
+                var warned = false
+                while (isActive) {
+                    delay(1_000)
+                    val maxGapMs = stats.flush()
+                    if (maxGapMs < 0) continue
+                    stalled.addLast(maxGapMs >= COEX_STALL_MS)
+                    if (stalled.size > COEX_WINDOW_SECONDS) stalled.removeFirst()
+                    if (!warned && stalled.size == COEX_WINDOW_SECONDS &&
+                        stalled.count { it } >= COEX_STALLED_SECONDS
+                    ) {
+                        warned = true
+                        reportRadioStalls()
+                    }
+                }
+            }
+            val probe = latencyProbe
+            if (probe != null) {
+                launch {
+                    while (isActive) {
+                        delay(250)
+                        probe.sample()
+                    }
                 }
             }
             launch {
@@ -516,6 +640,8 @@ class MainActivity : ComponentActivity() {
 
     private fun stopSession() {
         sessionStarted = false
+        vsyncAligner?.stop()
+        vsyncAligner = null
         releaseWifiLock()
         relativeDown = false
         gamepadJob?.cancel()
@@ -1290,6 +1416,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** 16:9 SurfaceView that letterboxes inside the activity. */
+    private class AspectSurfaceView(context: Context) : SurfaceView(context) {
+        init {
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            var width = MeasureSpec.getSize(widthMeasureSpec)
+            var height = MeasureSpec.getSize(heightMeasureSpec)
+            if (width * 9 > height * 16) {
+                width = height * 16 / 9
+            } else {
+                height = width * 9 / 16
+            }
+            setMeasuredDimension(max(1, width), max(1, height))
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+    }
+
     /** 16:9 TextureView that letterboxes inside the activity. */
     private class AspectTextureView(context: Context) : TextureView(context) {
         init {
@@ -1319,6 +1469,14 @@ class MainActivity : ComponentActivity() {
         private const val DEFAULT_PORT = 5901
         private const val RELATIVE_SENSITIVITY = 1.75f
         private const val GAMEPAD_SENSITIVITY = 14f
+        /**
+         * Jitter buffer ceiling. It bounds added latency; outages longer than
+         * this (e.g. Bluetooth coexistence slices) show as a brief hitch.
+         */
+        private const val DEFAULT_MAX_JITTER_MS = 150
+        private const val COEX_STALL_MS = 150
+        private const val COEX_WINDOW_SECONDS = 8
+        private const val COEX_STALLED_SECONDS = 5
     }
 }
 

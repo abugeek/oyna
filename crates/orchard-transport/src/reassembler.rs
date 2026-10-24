@@ -6,7 +6,7 @@
 //! shape.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use thiserror::Error;
 
@@ -66,7 +66,23 @@ struct FrameState {
     data: BTreeMap<u16, Vec<u8>>,
     groups: HashMap<u16, GroupState>,
     updated_at: Instant,
+    last_nack_at: Option<Instant>,
+    nack_requests: u8,
 }
+
+/// A frame id skipped by the sender's sequence that has not produced a single
+/// datagram yet.
+#[derive(Debug, Clone, Copy)]
+struct MissingFrame {
+    noticed_at: Instant,
+    last_nack_at: Option<Instant>,
+    requests: u8,
+}
+
+/// Largest frame-id jump treated as loss rather than a sender restart.
+const MAX_TRACKED_GAP: u32 = 64;
+/// How long an unseen frame stays eligible for a whole-frame NACK.
+const MISSING_FRAME_TTL: Duration = Duration::from_millis(500);
 
 /// Reassembles one sender session.
 #[derive(Debug)]
@@ -77,6 +93,9 @@ pub struct FrameAssembler {
     frames: HashMap<u32, FrameState>,
     completed: HashSet<u32>,
     completed_order: VecDeque<u32>,
+    highest_frame_id: Option<u32>,
+    missing: BTreeMap<u32, MissingFrame>,
+    srtt: Option<Duration>,
 }
 
 impl FrameAssembler {
@@ -99,6 +118,52 @@ impl FrameAssembler {
             frames: HashMap::new(),
             completed: HashSet::new(),
             completed_order: VecDeque::new(),
+            highest_frame_id: None,
+            missing: BTreeMap::new(),
+            srtt: None,
+        }
+    }
+
+    /// Smoothed NACK-to-repair round-trip time, once a retransmission has
+    /// answered a NACK.
+    #[must_use]
+    pub const fn srtt(&self) -> Option<Duration> {
+        self.srtt
+    }
+
+    fn sample_rtt(&mut self, sample: Duration) {
+        let sample = sample.min(Duration::from_secs(1));
+        self.srtt = Some(match self.srtt {
+            None => sample,
+            Some(current) => (current * 7 + sample) / 8,
+        });
+    }
+
+    /// Records `frame_id` and remembers any ids it skipped over as missing.
+    fn note_frame_id(&mut self, frame_id: u32, now: Instant) {
+        match self.highest_frame_id {
+            None => self.highest_frame_id = Some(frame_id),
+            Some(highest) if is_newer(frame_id, highest) => {
+                let gap = frame_id.wrapping_sub(highest);
+                if gap > 1 && gap <= MAX_TRACKED_GAP {
+                    for step in 1..gap {
+                        let skipped = highest.wrapping_add(step);
+                        if !self.completed.contains(&skipped) && !self.frames.contains_key(&skipped)
+                        {
+                            self.missing.entry(skipped).or_insert(MissingFrame {
+                                noticed_at: now,
+                                last_nack_at: None,
+                                requests: 0,
+                            });
+                        }
+                    }
+                }
+                self.highest_frame_id = Some(frame_id);
+            }
+            Some(_) => {}
+        }
+        while self.missing.len() > MAX_TRACKED_GAP as usize {
+            self.missing.pop_first();
         }
     }
 
@@ -134,6 +199,16 @@ impl FrameAssembler {
         if self.completed.contains(&header.frame_id) {
             return Ok(Ingest::Ignored);
         }
+        let now = Instant::now();
+        let was_missing = self.missing.remove(&header.frame_id);
+        if let Some(missing) = was_missing {
+            if header.is_retransmit() {
+                if let Some(asked) = missing.last_nack_at {
+                    self.sample_rtt(now.saturating_duration_since(asked));
+                }
+            }
+        }
+        self.note_frame_id(header.frame_id, now);
 
         let frame_size = usize::try_from(header.frame_size)
             .map_err(|_| ReassemblyError::FrameTooLarge(header.frame_size))?;
@@ -176,7 +251,9 @@ impl FrameAssembler {
                 fragment_count: header.fragment_count,
                 data: BTreeMap::new(),
                 groups: HashMap::new(),
-                updated_at: Instant::now(),
+                updated_at: now,
+                last_nack_at: was_missing.and_then(|missing| missing.last_nack_at),
+                nack_requests: was_missing.map_or(0, |missing| missing.requests),
             });
 
         if frame.frame_size != frame_size
@@ -187,7 +264,13 @@ impl FrameAssembler {
         {
             return Err(ReassemblyError::MetadataMismatch(header.frame_id));
         }
-        frame.updated_at = Instant::now();
+        frame.updated_at = now;
+        let mut rtt_sample = None;
+        if header.is_retransmit() {
+            if let Some(asked) = frame.last_nack_at {
+                rtt_sample = Some(now.saturating_duration_since(asked));
+            }
+        }
 
         let group = frame
             .groups
@@ -212,10 +295,18 @@ impl FrameAssembler {
                 "group metadata changed within a frame",
             ));
         }
+        if header.is_retransmit() {
+            if let Some(asked) = group.last_nack_at {
+                rtt_sample = Some(now.saturating_duration_since(asked));
+            }
+        }
         if group.complete {
+            if let Some(sample) = rtt_sample {
+                self.sample_rtt(sample);
+            }
             return Ok(Ingest::Duplicate);
         }
-        group.last_packet_at = Instant::now();
+        group.last_packet_at = now;
 
         if header.packet_type == PacketType::Parity {
             if group
@@ -241,8 +332,12 @@ impl FrameAssembler {
         for (index, shard) in recovered {
             frame.data.insert(base + u16::from(index), shard);
         }
+        let complete = frame.data.len() == usize::from(frame.fragment_count);
+        if let Some(sample) = rtt_sample {
+            self.sample_rtt(sample);
+        }
 
-        if frame.data.len() == usize::from(frame.fragment_count) {
+        if complete {
             let frame = self
                 .frames
                 .remove(&header.frame_id)
@@ -292,9 +387,46 @@ impl FrameAssembler {
     /// frame's playout deadline.
     pub fn nack_candidates(&mut self, now: Instant, policy: NackPolicy) -> Vec<NackRequest> {
         let mut requests = Vec::new();
+        self.missing.retain(|_, missing| {
+            now.saturating_duration_since(missing.noticed_at) < MISSING_FRAME_TTL
+        });
+        for (frame_id, missing) in &mut self.missing {
+            if now.saturating_duration_since(missing.noticed_at) < policy.reorder_grace
+                || missing.requests >= policy.max_requests
+                || missing
+                    .last_nack_at
+                    .is_some_and(|last| now.saturating_duration_since(last) < policy.min_interval)
+            {
+                continue;
+            }
+            missing.requests = missing.requests.saturating_add(1);
+            missing.last_nack_at = Some(now);
+            requests.push(NackRequest::whole_frame(*frame_id, 0));
+        }
         for frame in self.frames.values_mut() {
             let frame_id = frame.frame_id;
             let pts_us = frame.pts_us;
+            // Groups that never produced a datagram (typically the tail of a
+            // frame lost in one burst) have no state to NACK individually.
+            let covered: usize = frame
+                .groups
+                .values()
+                .map(|group| usize::from(group.data_count))
+                .sum();
+            if covered < usize::from(frame.fragment_count)
+                && now.saturating_duration_since(frame.updated_at) >= policy.tail_grace
+            {
+                if frame.nack_requests < policy.max_requests
+                    && frame.last_nack_at.is_none_or(|last| {
+                        now.saturating_duration_since(last) >= policy.min_interval
+                    })
+                {
+                    frame.nack_requests = frame.nack_requests.saturating_add(1);
+                    frame.last_nack_at = Some(now);
+                    requests.push(NackRequest::whole_frame(frame_id, pts_us));
+                }
+                continue;
+            }
             for (group_id, group) in &mut frame.groups {
                 if group.complete {
                     continue;
@@ -349,6 +481,12 @@ impl FrameAssembler {
         }
         requests
     }
+}
+
+/// Wrapping frame-id comparison: `a` was sent after `b`.
+const fn is_newer(a: u32, b: u32) -> bool {
+    let delta = a.wrapping_sub(b);
+    delta != 0 && delta < u32::MAX / 2
 }
 
 type RecoveredShards = Vec<(u8, Vec<u8>)>;
@@ -510,6 +648,106 @@ mod tests {
             }
         }
         last
+    }
+
+    fn frame_packets(fragmenter: &mut Fragmenter, frame_id: u32, len: usize) -> Vec<Vec<u8>> {
+        fragmenter
+            .fragment(FrameRef {
+                frame_id,
+                pts_us: frame_id * 1000,
+                keyframe: frame_id == 1,
+                data: &vec![u8::try_from(frame_id % 251).unwrap(); len],
+            })
+            .unwrap()
+    }
+
+    fn mark_retransmit(packet: &[u8]) -> Vec<u8> {
+        let mut copy = packet.to_vec();
+        copy[5] |= PacketFlags::RETRANSMIT;
+        copy
+    }
+
+    #[test]
+    fn nacks_a_frame_that_lost_every_datagram_and_measures_the_repair() {
+        let mut fragmenter =
+            Fragmenter::new(SESSION, HEADER_SIZE + 8, FecConfig::new(4, 2).unwrap()).unwrap();
+        let first = frame_packets(&mut fragmenter, 1, 12);
+        let lost = frame_packets(&mut fragmenter, 2, 12);
+        let third = frame_packets(&mut fragmenter, 3, 12);
+        let mut assembler = FrameAssembler::new(SESSION);
+        assert!(matches!(feed_all(&mut assembler, &first), Ingest::Frame(_)));
+        assert!(matches!(feed_all(&mut assembler, &third), Ingest::Frame(_)));
+
+        let policy = NackPolicy::adaptive(None);
+        let soon = Instant::now() + Duration::from_millis(1);
+        assert_eq!(
+            assembler.nack_candidates(soon, policy),
+            Vec::<NackRequest>::new(),
+            "reorder grace first"
+        );
+        let later = Instant::now() + Duration::from_millis(10);
+        let requests = assembler.nack_candidates(later, policy);
+        assert_eq!(requests, vec![NackRequest::whole_frame(2, 0)]);
+        assert_eq!(
+            assembler.nack_candidates(later, policy),
+            Vec::<NackRequest>::new(),
+            "retry waits for min_interval"
+        );
+
+        let repaired: Vec<Vec<u8>> = lost
+            .iter()
+            .filter(|packet| header(packet).packet_type == PacketType::Video)
+            .map(|packet| mark_retransmit(packet))
+            .collect();
+        match feed_all(&mut assembler, &repaired) {
+            Ingest::Frame(frame) => assert_eq!(frame.frame_id, 2),
+            other => panic!("expected the repaired frame, got {other:?}"),
+        }
+        assert!(assembler.srtt().is_some());
+        let after = Instant::now() + Duration::from_secs(1);
+        assert_eq!(
+            assembler.nack_candidates(after, policy),
+            Vec::<NackRequest>::new()
+        );
+    }
+
+    #[test]
+    fn nacks_the_whole_frame_when_a_tail_group_never_arrived() {
+        let mut fragmenter =
+            Fragmenter::new(SESSION, HEADER_SIZE + 8, FecConfig::new(4, 2).unwrap()).unwrap();
+        // 9 fragments: groups of 4 + 4 + 1. Deliver only the first group.
+        let packets = frame_packets(&mut fragmenter, 1, 70);
+        let first_group: Vec<Vec<u8>> = packets
+            .iter()
+            .filter(|packet| header(packet).fec_group_id == header(&packets[0]).fec_group_id)
+            .cloned()
+            .collect();
+        let mut assembler = FrameAssembler::new(SESSION);
+        assert!(!matches!(
+            feed_all(&mut assembler, &first_group),
+            Ingest::Frame(_)
+        ));
+        let requests = assembler.nack_candidates(
+            Instant::now() + Duration::from_millis(10),
+            NackPolicy::adaptive(None),
+        );
+        assert_eq!(requests, vec![NackRequest::whole_frame(1, 1000)]);
+    }
+
+    #[test]
+    fn a_large_frame_id_jump_is_not_treated_as_loss() {
+        let mut fragmenter =
+            Fragmenter::new(SESSION, HEADER_SIZE + 8, FecConfig::new(4, 2).unwrap()).unwrap();
+        let first = frame_packets(&mut fragmenter, 1, 12);
+        let far = frame_packets(&mut fragmenter, 1 + MAX_TRACKED_GAP + 5, 12);
+        let mut assembler = FrameAssembler::new(SESSION);
+        feed_all(&mut assembler, &first);
+        feed_all(&mut assembler, &far);
+        let requests = assembler.nack_candidates(
+            Instant::now() + Duration::from_millis(10),
+            NackPolicy::adaptive(None),
+        );
+        assert_eq!(requests, Vec::<NackRequest>::new());
     }
 
     #[test]
