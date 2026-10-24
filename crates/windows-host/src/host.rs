@@ -551,6 +551,16 @@ where
         tracing::info!(%peer, "input diagnostics enabled for this session");
     }
     let mut mouse_events = 0u64;
+    let stats_task = sender.clone().map(|sender| {
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(10));
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                log_sender_stats(&sender, "OPV2 sender stats");
+            }
+        })
+    });
 
     let result = loop {
         let (kind, payload) = match protocol::read_packet(&mut read_half).await {
@@ -732,21 +742,31 @@ where
                             let width = scaled_dimension(target_width, decision.resolution_percent);
                             let height =
                                 scaled_dimension(target_height, decision.resolution_percent);
-                            flags.desired_width.store(width, Ordering::Relaxed);
-                            flags.desired_height.store(height, Ordering::Relaxed);
-                            flags
-                                .desired_bitrate_bps
-                                .store(decision.target_bitrate_bps, Ordering::Relaxed);
-                            flags.force_keyframe.store(true, Ordering::Relaxed);
-                            tracing::info!(
+                            // The sender applies parity itself. Only a new
+                            // bitrate or size needs NVENC, and its restart
+                            // sends the IDR; a parity-only change must not.
+                            if store_encoder_target(
+                                &flags,
                                 width,
                                 height,
-                                bitrate_bps = decision.target_bitrate_bps,
-                                parity = decision.fec_parity_shards,
-                                resolution_percent = decision.resolution_percent,
-                                reason = ?decision.reason,
-                                "ABR reconfiguring NVENC"
-                            );
+                                decision.target_bitrate_bps,
+                            ) {
+                                tracing::info!(
+                                    width,
+                                    height,
+                                    bitrate_bps = decision.target_bitrate_bps,
+                                    parity = decision.fec_parity_shards,
+                                    resolution_percent = decision.resolution_percent,
+                                    reason = ?decision.reason,
+                                    "ABR reconfiguring NVENC"
+                                );
+                            } else {
+                                tracing::debug!(
+                                    parity = decision.fec_parity_shards,
+                                    reason = ?decision.reason,
+                                    "ABR changed FEC parity only"
+                                );
+                            }
                         }
                         Ok(_) => {}
                         Err(error) => tracing::warn!(?error, "ABR feedback rejected"),
@@ -757,6 +777,12 @@ where
         }
     };
 
+    if let Some(task) = stats_task {
+        task.abort();
+    }
+    if let Some(sender) = &sender {
+        log_sender_stats(sender, "OPV2 sender stats at session end");
+    }
     flags.stop.store(true, Ordering::Relaxed);
     if let Some(control) = capture.take() {
         control.stop();
@@ -769,6 +795,38 @@ where
     injector.release_all();
     writer.abort();
     result
+}
+
+fn log_sender_stats(sender: &ThreadedSender, message: &'static str) {
+    let stats = sender.stats();
+    tracing::info!(
+        frames_sent = stats.frames_sent,
+        packets_sent = stats.packets_sent,
+        bytes_sent = stats.bytes_sent,
+        dropped_frames = stats.dropped_frames,
+        dropped_packets = stats.dropped_packets,
+        retransmits = stats.retransmits,
+        send_errors = stats.send_errors,
+        uplink_nacks = stats.uplink_nacks,
+        "{message}"
+    );
+}
+
+/// Stores a new NVENC target. Returns false when it equals the current one,
+/// so the capture thread neither restarts the encoder nor sends an IDR.
+fn store_encoder_target(flags: &CaptureFlags, width: u32, height: u32, bitrate_bps: u32) -> bool {
+    let unchanged = flags.desired_width.load(Ordering::Relaxed) == width
+        && flags.desired_height.load(Ordering::Relaxed) == height
+        && flags.desired_bitrate_bps.load(Ordering::Relaxed) == bitrate_bps;
+    if unchanged {
+        return false;
+    }
+    flags.desired_width.store(width, Ordering::Relaxed);
+    flags.desired_height.store(height, Ordering::Relaxed);
+    flags
+        .desired_bitrate_bps
+        .store(bitrate_bps, Ordering::Relaxed);
+    true
 }
 
 /// Scales a negotiated dimension by an ABR rung while keeping it even.
@@ -954,6 +1012,39 @@ mod tests {
         sink.deliver(b"frame", false, 11, 200, 900_000);
         assert_eq!(rx.recv().await.expect("video")[4], protocol::TYPE_VIDEO);
         assert_eq!(rx.recv().await.expect("timing")[4], protocol::TYPE_TIMING);
+    }
+
+    #[test]
+    fn parity_only_abr_change_leaves_the_encoder_alone() {
+        let (tx, _rx) = mpsc::channel(1);
+        let flags = CaptureFlags {
+            stop: Arc::new(AtomicBool::new(false)),
+            force_keyframe: Arc::new(AtomicBool::new(false)),
+            wgc_closed: Arc::new(AtomicBool::new(false)),
+            epoch_us: Arc::new(AtomicU64::new(0)),
+            sink: Arc::new(MediaSink {
+                sender: None,
+                write_tx: tx,
+                last_timing_us: AtomicU64::new(0),
+                ready: AtomicBool::new(false),
+                codec: 1,
+            }),
+            fps: 30,
+            bitrate_bps: 8_000_000,
+            desired_width: std::sync::atomic::AtomicU32::new(1280),
+            desired_height: std::sync::atomic::AtomicU32::new(720),
+            desired_bitrate_bps: std::sync::atomic::AtomicU32::new(8_000_000),
+            codec: 1,
+        };
+        assert!(!store_encoder_target(&flags, 1280, 720, 8_000_000));
+        assert!(store_encoder_target(&flags, 1280, 720, 6_800_000));
+        assert_eq!(flags.desired_bitrate_bps.load(Ordering::Relaxed), 6_800_000);
+        assert!(store_encoder_target(&flags, 960, 540, 6_800_000));
+        assert_eq!(flags.desired_width.load(Ordering::Relaxed), 960);
+        assert!(
+            !flags.force_keyframe.load(Ordering::Relaxed),
+            "the NVENC restart, not the ABR handler, sends the IDR"
+        );
     }
 
     #[test]

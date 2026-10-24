@@ -1,11 +1,21 @@
 import Foundation
 import Network
+import Synchronization
+
+/// Counts datagrams discarded because a bounded receive queue was full.
+final class DatagramDropCounter: Sendable {
+    private let count = Atomic<Int>(0)
+    func add() { count.add(1, ordering: .relaxed) }
+    var value: Int { count.load(ordering: .relaxed) }
+}
 
 actor UDPTransport {
     private let listener: NWListener
     private var connections: [NWConnection] = []
     private let continuation: AsyncStream<Data>.Continuation
     let datagrams: AsyncStream<Data>
+    /// Datagrams dropped before StreamEngine read them.
+    let drops = DatagramDropCounter()
 
     init() throws {
         listener = try NWListener(using: .udp, on: .any)
@@ -34,13 +44,14 @@ actor UDPTransport {
         guard connections.count < 8 else { connection.cancel(); return }
         connections.append(connection)
         connection.start(queue: DispatchQueue(label: "dev.orchardpane.udp.receive"))
-        Self.receive(connection, continuation: continuation)
+        Self.receive(connection, continuation: continuation, drops: drops)
     }
 
-    nonisolated private static func receive(_ connection: NWConnection, continuation: AsyncStream<Data>.Continuation) {
+    nonisolated private static func receive(_ connection: NWConnection, continuation: AsyncStream<Data>.Continuation,
+                                            drops: DatagramDropCounter) {
         connection.receiveMessage { data, _, _, error in
-            if let data, data.count <= 1200 { continuation.yield(data) }
-            if error == nil { receive(connection, continuation: continuation) }
+            if let data, data.count <= 1200, case .dropped = continuation.yield(data) { drops.add() }
+            if error == nil { receive(connection, continuation: continuation, drops: drops) }
         }
     }
 

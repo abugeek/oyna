@@ -26,6 +26,7 @@ use nvenc::sys::enums::{
     NVencBufferFormat, NVencParamsRcMode, NVencPicStruct, NVencPicType, NVencTuningInfo,
 };
 use nvenc::sys::guids::{NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_PRESET_P3_GUID};
+use nvenc::sys::structs::NVencRcParams;
 use windows::core::PCSTR;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{ID3DBlob, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST};
@@ -772,8 +773,7 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
     let fps = flags.fps.max(1);
     config.preset_cfg.gop_len = fps.saturating_mul(2);
     config.preset_cfg.frame_interval_p = 1;
-    config.preset_cfg.rc_params.rate_control_mode = NVencParamsRcMode::CBR;
-    config.preset_cfg.rc_params.average_bit_rate = flags.bitrate_bps;
+    configure_rate_control(&mut config.preset_cfg.rc_params, flags.bitrate_bps, fps);
     let init = InitParams {
         encode_guid: codec_guid,
         preset_guid: NV_ENC_PRESET_P3_GUID,
@@ -812,6 +812,45 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
             frame_count: 0,
             gop: u64::from(fps.saturating_mul(2)),
         })
+    }
+}
+
+/// Frame budgets the NVENC VBV may hold. Without an explicit VBV, NVENC's
+/// default buffer let the first frames after an encoder (re)start reach
+/// 180-300 KB at 720p and 5-7 Mbps, about ten frame budgets. That burst
+/// overflowed the iOS client's receive queues; the reported loss made ABR
+/// restart NVENC again, which sent another burst. Two frame budgets keep an
+/// IDR to about 70 paced datagrams while still giving it more than a P frame.
+const VBV_FRAMES: u32 = 2;
+
+/// VBV size in bits for a CBR stream.
+fn vbv_buffer_bits(bitrate_bps: u32, fps: u32) -> u32 {
+    (bitrate_bps / fps.max(1)).saturating_mul(VBV_FRAMES).max(1)
+}
+
+// nvenc 0.1.0 keeps `vbv_buffer_size` and `vbv_initial_delay` private. They
+// are written by position in the `#[repr(C)]` NV_ENC_RC_PARAMS layout:
+// version, rateControlMode (C enum), constQP (3 x u32), averageBitRate,
+// maxBitRate, vbvBufferSize, vbvInitialDelay. These checks pin that layout at
+// compile time against the public fields on either side.
+const RC_AVERAGE_BIT_RATE_INDEX: usize = 5;
+const RC_VBV_BUFFER_SIZE_INDEX: usize = 7;
+const RC_VBV_INITIAL_DELAY_INDEX: usize = 8;
+const _: () =
+    assert!(std::mem::offset_of!(NVencRcParams, average_bit_rate) == RC_AVERAGE_BIT_RATE_INDEX * 4);
+const _: () = assert!(std::mem::offset_of!(NVencRcParams, look_ahead_depth) == 90);
+
+/// CBR at `bitrate_bps` with a VBV of [`VBV_FRAMES`] frame budgets.
+fn configure_rate_control(rc: &mut NVencRcParams, bitrate_bps: u32, fps: u32) {
+    rc.rate_control_mode = NVencParamsRcMode::CBR;
+    rc.average_bit_rate = bitrate_bps;
+    let vbv = vbv_buffer_bits(bitrate_bps, fps);
+    let fields = std::ptr::from_mut(rc).cast::<u32>();
+    // SAFETY: `rc` is a live, exclusive NV_ENC_RC_PARAMS. The const asserts
+    // above pin the u32 slots, and both indices lie inside the struct.
+    unsafe {
+        fields.add(RC_VBV_BUFFER_SIZE_INDEX).write(vbv);
+        fields.add(RC_VBV_INITIAL_DELAY_INDEX).write(vbv);
     }
 }
 
@@ -1217,8 +1256,7 @@ fn initialize_encoder(
     let fps = fps.max(1);
     config.preset_cfg.gop_len = fps.saturating_mul(2);
     config.preset_cfg.frame_interval_p = 1;
-    config.preset_cfg.rc_params.rate_control_mode = NVencParamsRcMode::CBR;
-    config.preset_cfg.rc_params.average_bit_rate = bitrate_bps;
+    configure_rate_control(&mut config.preset_cfg.rc_params, bitrate_bps, fps);
     let init = InitParams {
         encode_guid: codec_guid,
         preset_guid: NV_ENC_PRESET_P3_GUID,
@@ -1564,6 +1602,31 @@ pub fn host_monotonic_us() -> u64 {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn vbv_holds_two_frame_budgets() {
+        assert_eq!(vbv_buffer_bits(8_000_000, 30), 533_332);
+        assert_eq!(vbv_buffer_bits(80_000_000, 120), 1_333_332);
+        assert_eq!(vbv_buffer_bits(1_000_000, 0), 2_000_000);
+    }
+
+    #[test]
+    fn rate_control_writes_cbr_and_vbv_slots() {
+        // SAFETY: every NV_ENC_RC_PARAMS field is an integer, an integer array
+        // or a C enum with a zero variant, so all-zero bytes are a valid value.
+        let mut rc: NVencRcParams = unsafe { std::mem::MaybeUninit::zeroed().assume_init() };
+        configure_rate_control(&mut rc, 6_800_000, 30);
+        let fields = std::ptr::from_ref(&rc).cast::<u32>();
+        // SAFETY: the struct is at least nine u32 slots long (see the const asserts).
+        let slots: Vec<u32> = (0..9)
+            .map(|index| unsafe { fields.add(index).read() })
+            .collect();
+        assert_eq!(slots[1], NVencParamsRcMode::CBR as u32);
+        assert_eq!(slots[RC_AVERAGE_BIT_RATE_INDEX], 6_800_000);
+        assert_eq!(slots[6], 0, "maxBitRate stays unset for CBR");
+        assert_eq!(slots[RC_VBV_BUFFER_SIZE_INDEX], 453_332);
+        assert_eq!(slots[RC_VBV_INITIAL_DELAY_INDEX], 453_332);
+    }
 
     #[test]
     fn wgc_worker_frame_record_roundtrips() {

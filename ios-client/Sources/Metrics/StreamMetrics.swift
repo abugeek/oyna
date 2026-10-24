@@ -17,6 +17,8 @@ struct StreamMetrics: Sendable, Equatable, Codable {
     var audioNacks = 0
     var audioDecodeErrors = 0
     var receivedBytes: UInt64 = 0
+    /// UDP datagrams discarded by the app's bounded receive queues.
+    var udpQueueDrops = 0
     var transport = "TCP"
     var reconnectCount = 0
     var displayID: UInt32 = 0

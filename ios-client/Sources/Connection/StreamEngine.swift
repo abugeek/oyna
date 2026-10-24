@@ -80,7 +80,7 @@ actor StreamEngine {
                     group.addTask {
                         for await data in udp.datagrams {
                             if Task.isCancelled { return }
-                            continuation.yield(.udp(data))
+                            if case .dropped = continuation.yield(.udp(data)) { udp.drops.add() }
                         }
                     }
                 }
@@ -248,6 +248,7 @@ actor StreamEngine {
         metrics.fps = Double(metrics.frameCount - lastFrameCount) / elapsed
         metrics.megabits = Double(metrics.receivedBytes - lastBytes) * 8 / elapsed / 1_000_000
         metrics.decodeMilliseconds = decodeCount == 0 ? 0 : decodeTotal / Double(decodeCount)
+        if let udp { metrics.udpQueueDrops = udp.drops.value }
         if settings.adaptiveQuality, let next = quality.update(rtt: metrics.rttMilliseconds,
             decodeMilliseconds: metrics.decodeMilliseconds, fps: Int(streamDescription?.fps ?? 60),
             dropped: metrics.droppedFrames - previousDrops, constrained: constrained) {
