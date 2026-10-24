@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import OrchardStreamCore
 import Synchronization
 
 /// Counts datagrams discarded because a bounded receive queue was full.
@@ -19,7 +20,7 @@ actor UDPTransport {
 
     init() throws {
         listener = try NWListener(using: .udp, on: .any)
-        let stream = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(128))
+        let stream = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(ReceiveQueue.datagramCapacity))
         datagrams = stream.stream
         continuation = stream.continuation
     }
@@ -50,7 +51,7 @@ actor UDPTransport {
     nonisolated private static func receive(_ connection: NWConnection, continuation: AsyncStream<Data>.Continuation,
                                             drops: DatagramDropCounter) {
         connection.receiveMessage { data, _, _, error in
-            if let data, data.count <= 1200, case .dropped = continuation.yield(data) { drops.add() }
+            if let data, data.count <= ReceiveQueue.maxDatagramBytes, case .dropped = continuation.yield(data) { drops.add() }
             if error == nil { receive(connection, continuation: continuation, drops: drops) }
         }
     }

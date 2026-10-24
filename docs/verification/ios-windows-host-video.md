@@ -49,3 +49,51 @@ runner relaunching the app. It is not a client watchdog.
 
 Not covered: a high-motion desktop (the motion window in run 5 did not reach the
 captured monitor), and paired sessions.
+
+## iOS client burst hardening (2026-10-24)
+
+Branch `claude/ios-udp-burst-hardening`, on top of 6a0b697.
+
+- Both receive queues (`UDPTransport.datagrams` and the `StreamEngine` event
+  stream) now hold `ReceiveQueue.datagramCapacity` = 873 datagrams, about
+  1 MB of full 1200-byte datagrams, instead of 128. The event stream gets 64
+  more slots for TCP chunks and ticks.
+- A lost frame reported by `receiver.poll()` now calls
+  `VideoDecoder.awaitKeyframe()`. The VideoToolbox session and its parameter
+  sets stay. Only delta frames are skipped until the next IDR
+  (`KeyframeGate`, apple-client-core). `reset()` is still used for decode
+  errors.
+- New metrics: `skippedFrames` (delta frames the gate skipped) and
+  `decoderResets` (sessions rebuilt after a decode error).
+- Tests: `VideoRecoveryTests` (queue sizing, gate after loss, failed IDR,
+  repeated loss). `swift test`: 29 pass.
+
+The Rust OPV2 reorderer already drops delta frames after a gap and restarts at
+the next keyframe, so `skippedFrames` stayed 0 in every run. The gate is a
+backstop. The gain is that a lost frame no longer destroys the decoder.
+
+Runs (iPhone 15 Pro Max, Wi-Fi, same Windows host settings as above; the
+macOS host is the live nightly host, paired, 60 fps, 6 Mbps):
+
+| Host | Length | fps at end | frames | dropped | iOS queue drops | decoder resets | decode ms | host notes |
+|---|---|---|---|---|---|---|---|---|
+| Windows, VBV cap (6a0b697) | 30 s | 30.0 | 982 | 0 | 0 | 0 | 9.2 | 335 retransmits |
+| Windows, VBV cap (6a0b697) | 60 s | 29.9 | 1924 | 0 | 0 | 0 | 10.6 | 251 retransmits, largest frame 48 KB |
+| Windows, VBV cap removed (stress) | 60 s | 21.9 | 1717 | 18 | 0 | 0 | 6.7 | frames up to 277 KB, 2999 retransmits, sender dropped 54 frames, ABR fell to 1 Mbps |
+| macOS, paired UDP | 30 s | 57.8 | 1956 | 1 | 0 | 0 | 6.7 | |
+| macOS, paired UDP | 60 s | 57.6 | 3692 | 1 | 0 | 0 | 6.7 | |
+
+The stress host is 6a0b697 with the VBV write set to 0 (the NVENC default
+before the fix). It was built only for this run and not committed. It
+reproduces the bursts behind "before, run 3" (2.0 fps, 1158 queue drops,
+68 ms decode). With the new client, the same bursts caused no queue drops and
+no decoder rebuilds, and decode time stayed at 6.7 ms. The remaining loss was
+on the host: its sender dropped frames under backpressure, and ABR still
+lowered the bitrate. The VBV cap fixes that on the host side.
+
+Rig note: when you restart a Windows host, check that port 5901 is listening
+first. If the bind fails, `/tmp/ios-run.sh` pulls the metrics file of the
+previous app instance, which keeps updating until its own host goes away.
+
+Not covered: high-motion desktop, an injected-loss run that makes the Swift
+gate skip frames, and a paired session against the Windows host.

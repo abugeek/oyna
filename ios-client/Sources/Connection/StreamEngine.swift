@@ -61,7 +61,8 @@ actor StreamEngine {
             try await transport.send([.hello(codec: settings.codec, width: UInt16(settings.width),
                 height: UInt16(settings.height), fps: UInt16(settings.fps), bitrate: UInt32(settings.bitrate),
                 udpPort: udpPort, sessionID: sessionID)])
-            let (events, continuation) = AsyncThrowingStream<IncomingEvent, Error>.makeStream(bufferingPolicy: .bufferingOldest(128))
+            let (events, continuation) = AsyncThrowingStream<IncomingEvent, Error>.makeStream(
+                bufferingPolicy: .bufferingOldest(ReceiveQueue.datagramCapacity + 64))
             let pendingTick = Mutex(false)
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask { [transport] in
@@ -209,6 +210,7 @@ actor StreamEngine {
         } catch {
             metrics.droppedFrames += 1
             consecutiveErrors += 1
+            metrics.decoderResets += 1
             decoder.reset()
             await callbacks.onNotice("Recovering video…")
             try await requestKeyframe()
@@ -239,7 +241,9 @@ actor StreamEngine {
         if let receiver, streamDescription?.transport == 1 {
             let (keyframe, controls) = receiver.poll()
             if !controls.isEmpty { try await transport.send(controls) }
-            if keyframe { metrics.droppedFrames += 1; decoder?.reset(); try await requestKeyframe() }
+            // A lost frame breaks only the reference chain. Keep the
+            // VideoToolbox session and skip to the next IDR.
+            if keyframe { metrics.droppedFrames += 1; decoder?.awaitKeyframe(); try await requestKeyframe() }
             for frame in receiver.frames() { try await decode(frame, callbacks: callbacks) }
             await deliverUDPAudio(callbacks: callbacks)
         }
@@ -249,6 +253,7 @@ actor StreamEngine {
         metrics.megabits = Double(metrics.receivedBytes - lastBytes) * 8 / elapsed / 1_000_000
         metrics.decodeMilliseconds = decodeCount == 0 ? 0 : decodeTotal / Double(decodeCount)
         if let udp { metrics.udpQueueDrops = udp.drops.value }
+        metrics.skippedFrames = decoder?.skippedFrames ?? metrics.skippedFrames
         if settings.adaptiveQuality, let next = quality.update(rtt: metrics.rttMilliseconds,
             decodeMilliseconds: metrics.decodeMilliseconds, fps: Int(streamDescription?.fps ?? 60),
             dropped: metrics.droppedFrames - previousDrops, constrained: constrained) {

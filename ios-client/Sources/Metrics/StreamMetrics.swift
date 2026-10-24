@@ -19,6 +19,10 @@ struct StreamMetrics: Sendable, Equatable, Codable {
     var receivedBytes: UInt64 = 0
     /// UDP datagrams discarded by the app's bounded receive queues.
     var udpQueueDrops = 0
+    /// Delta frames skipped while waiting for an IDR after a loss.
+    var skippedFrames = 0
+    /// VideoToolbox sessions rebuilt after a decode error.
+    var decoderResets = 0
     var transport = "TCP"
     var reconnectCount = 0
     var displayID: UInt32 = 0

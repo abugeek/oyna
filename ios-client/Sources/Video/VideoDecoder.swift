@@ -12,7 +12,9 @@ final class VideoDecoder {
     private var format: CMVideoFormatDescription?
     private var parameterSets: [Data] = []
     private let stream: StreamDescription
-    private var needsKeyframe = true
+    private var gate = KeyframeGate()
+    /// Delta frames skipped while waiting for an IDR.
+    var skippedFrames: Int { gate.skipped }
 
     init(stream: StreamDescription) { self.stream = stream }
 
@@ -20,8 +22,12 @@ final class VideoDecoder {
 
     func reset() {
         if let session { VTDecompressionSessionInvalidate(session) }
-        session = nil; format = nil; parameterSets = []; needsKeyframe = true
+        session = nil; format = nil; parameterSets = []; gate.awaitKeyframe()
     }
+
+    /// After a lost frame: keep the session and parameter sets, and skip
+    /// delta frames until the next IDR. Use `reset()` only for decode errors.
+    func awaitKeyframe() { gate.awaitKeyframe() }
 
     func decode(_ frame: VideoAccessUnit) throws -> DecodedImage? {
         let nals = AnnexB.split(frame.data)
@@ -34,7 +40,7 @@ final class VideoDecoder {
                 try configure(parameterSets: sets)
             }
         }
-        guard let session, let format, !needsKeyframe || frame.isKeyframe else { return nil }
+        guard let session, let format, gate.admit(isKeyframe: frame.isKeyframe) else { return nil }
         let encoded = AnnexB.lengthPrefixed(nals, codec: stream.codec)
         guard !encoded.isEmpty else { return nil }
         var block: CMBlockBuffer?
@@ -69,7 +75,7 @@ final class VideoDecoder {
         try check(status, "Decode frame")
         let result = output.withLock { $0 }
         try check(result.0, "Decode output")
-        needsKeyframe = false
+        gate.decoded()
         return result.1
     }
 
@@ -113,7 +119,7 @@ final class VideoDecoder {
             decompressionSessionOut: &session), "Create VideoToolbox decoder")
         format = newFormat
         parameterSets = sets
-        needsKeyframe = true
+        gate.awaitKeyframe()
     }
 
     private func check(_ status: OSStatus, _ operation: String) throws {
