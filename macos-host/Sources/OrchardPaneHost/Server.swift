@@ -251,7 +251,16 @@ final class ClientSession {
     private var lastHello: HelloRequest?
     private var peerOverride: String?
     private var selectedDisplayID: UInt32 = 0
-    private var audioEnabled = false
+    /// Negotiated audio encoding; nil while the client has audio off.
+    /// Guarded by writeLock.
+    private var audioEncoding: AudioEncoding?
+    /// Opus state is owned by whichever queue produces audio (the capture
+    /// queue, or the replay queue for --mock-stream); only one runs at a time.
+    private var opusEncoder: OpusEncoder?
+    private var opusEncoderGeneration: UInt64 = 0
+    private var audioGeneration: UInt64 = 0
+    private var audioStatsLoggedUs: UInt64 = 0
+    private var opusBytesSinceLog = 0
     private var replayRunning = false
     private var replayGeneration: UInt64 = 0
     private var replayClip: ReplayClip?
@@ -448,18 +457,13 @@ final class ClientSession {
                            ptsMicros: micros,
                            captureHostUs: hostMonotonicMicros())
         }
-        capturer.onAudio = { [weak self, weak encoder] payload in
+        capturer.onAudio = { [weak self, weak encoder] samples in
             guard let self, let encoder else { return }
-            self.writeLock.lock()
-            let enabled = self.audioEnabled && self.ready && !self.closed
-            self.writeLock.unlock()
             // Audio sample buffers carry raw host-clock time while video PTS is
             // relative to the first encoded frame. Clients schedule both on one
             // playout clock, so audio must use the video timeline or the clock
             // keeps re-anchoring between the two and drops audio as late.
-            if enabled, let rebased = Self.audioOnStreamTimeline(payload, encoder: encoder) {
-                self.sendPacket(type: .audio, flags: 0, payload: rebased)
-            }
+            self.handleAudio(samples) { encoder.streamPts(hostMicros: $0) }
         }
 
         encoder.onFrame = { [weak self] frame in
@@ -639,9 +643,18 @@ final class ClientSession {
         case .capabilities:
             sendCapabilities()
         case .audio:
+            let encoding = AudioNegotiation.hostEncoding(controlValue: event.value,
+                                                         hostEncodesOpus: opusOffered)
             writeLock.lock()
-            audioEnabled = event.value != 0
+            let changed = audioEncoding != encoding
+            audioEncoding = encoding
+            if changed { audioGeneration &+= 1 }
+            let udp = udpSender != nil
             writeLock.unlock()
+            if changed {
+                let route = encoding == .opus ? (udp ? " over OPV2 UDP" : " over TCP") : ""
+                log("client audio: \(encoding.map { $0.capabilityName } ?? "off")\(route)")
+            }
         case .clipboardRead:
             let text = options.mockStream == nil ? HostClipboard.read() : "OrchardPane mock clipboard"
             sendPacket(type: .clipboard, flags: 0, payload: OPV1Packet.clipboard(text).payload)
@@ -705,7 +718,9 @@ final class ClientSession {
 
     private func sendCapabilities() {
         do {
-            let features = HostFeatures(audio: true, clipboard: true, displays: try availableDisplayList(), frameRateControl: options.mockStream == nil, heartbeat: true)
+            let features = HostFeatures(audio: true, clipboard: true, displays: try availableDisplayList(),
+                                        frameRateControl: options.mockStream == nil, heartbeat: true,
+                                        audioCodecs: opusOffered ? ["pcm", "opus"] : ["pcm"])
             sendPacket(type: .capabilities, flags: 0, payload: try JSONEncoder().encode(features))
         } catch { log("capabilities unavailable: \(error)") }
     }
@@ -733,12 +748,11 @@ final class ClientSession {
             while let self {
                 self.writeLock.lock()
                 let running = self.replayRunning && !self.closed && self.replayGeneration == generation
-                let audio = self.audioEnabled
                 self.writeLock.unlock()
                 guard running else { return }
                 let frame = clip.frames[index % clip.frames.count]
                 self.sendEncoded(VideoFrame(ptsMicros: pts, captureHostUs: hostMonotonicMicros(), keyframe: frame.0, data: frame.1))
-                if audio { self.sendPacket(type: .audio, flags: 0, payload: Self.mockAudio(pts: pts, frames: 48_000 / fps)) }
+                self.handleAudio(Self.mockAudio(pts: pts, frames: 48_000 / fps)) { $0 }
                 pts += UInt64(1_000_000 / fps)
                 index += 1
                 deadline += 1 / Double(fps)
@@ -776,27 +790,82 @@ final class ClientSession {
         return localPort
     }
 
-    static func audioOnStreamTimeline(_ payload: Data, encoder: VideoEncoder) -> Data? {
-        guard payload.count >= 8 else { return nil }
-        let raw = payload.prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-        guard let pts = encoder.streamPts(hostMicros: raw) else { return nil }
-        var rebased = Data(payload)
-        for index in 0..<8 {
-            rebased[index] = UInt8((pts >> UInt64(56 - 8 * index)) & 0xFF)
+    /// Opus is offered when this Mac can encode it and the operator allows it.
+    private var opusOffered: Bool { !options.disableOpus && OpusEncoder.isAvailable }
+
+    /// Sends one captured audio buffer in the negotiated encoding.
+    ///
+    /// `rebase` maps a host-clock PTS onto the video timeline (nil until the
+    /// first video frame sets the base). Opus leaves on the OPV2 sender when
+    /// UDP is active, sealed with the session's AES-GCM key when paired, and
+    /// otherwise as OPV1 type 13 on the reliable connection. Runs on the
+    /// capture (or replay) queue.
+    private func handleAudio(_ samples: AudioSamples, rebase: (UInt64) -> UInt64?) {
+        writeLock.lock()
+        let encoding = (ready && !closed) ? audioEncoding : nil
+        let generation = audioGeneration
+        let sender = udpSender
+        writeLock.unlock()
+        guard let encoding else {
+            opusEncoder = nil
+            return
         }
-        return rebased
+        switch encoding {
+        case .pcm:
+            if let pts = rebase(samples.ptsMicros) {
+                sendPacket(type: .audio, flags: 0, payload: AudioCapture.pcmPayload(samples, ptsMicros: pts))
+            }
+        case .opus:
+            if opusEncoder == nil || opusEncoderGeneration != generation {
+                opusEncoder = OpusEncoder(bitrate: UInt32(options.audioBitrateKbps * 1000))
+                opusEncoderGeneration = generation
+                if let sender {
+                    _ = opv2_sender_set_audio_redundancy(sender, UInt8(options.audioRedundancy))
+                }
+            }
+            guard let opusEncoder else { return }
+            for (hostPts, packet) in opusEncoder.encode(samples) {
+                guard let pts = rebase(hostPts) else { continue }
+                opusBytesSinceLog += packet.count
+                if let sender {
+                    let result = packet.withUnsafeBytes { raw -> Int32 in
+                        guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+                        return opv2_sender_send_audio(sender, base, packet.count, pts,
+                                                      OpusEncoder.sampleRate, OpusEncoder.channels,
+                                                      UInt32(OpusEncoder.frameMicros))
+                    }
+                    if result != 0 { log("OPV2 audio send failed (code \(result))") }
+                } else {
+                    sendPacket(type: .audio, flags: 0,
+                               payload: OpusAudioPacket(ptsMicroseconds: pts, frames: [packet]).payload)
+                }
+            }
+            logAudioStats(sender: sender)
+        }
     }
 
-    private static func mockAudio(pts: UInt64, frames: Int) -> Data {
-        var writer = ByteWriter()
-        writer.u64(pts); writer.u32(48_000); writer.u8(2); writer.u8(1); writer.u16(0)
-        var pcm = Data(capacity: frames * 4)
+    private func logAudioStats(sender: UnsafeMutableRawPointer?) {
+        let now = hostMonotonicMicros()
+        if audioStatsLoggedUs == 0 { audioStatsLoggedUs = now; return }
+        let elapsed = now &- audioStatsLoggedUs
+        guard elapsed >= 10_000_000 else { return }
+        var sent: UInt64 = 0
+        var repaired: UInt64 = 0
+        if let sender { opv2_sender_get_audio_stats(sender, &sent, &repaired) }
+        log("opus audio \(opusBytesSinceLog * 8 / Int(max(1, elapsed / 1_000))) kbps"
+            + (sender == nil ? " (TCP)" : ", udp datagrams=\(sent) repairs=\(repaired)"))
+        opusBytesSinceLog = 0
+        audioStatsLoggedUs = now
+    }
+
+    private static func mockAudio(pts: UInt64, frames: Int) -> AudioSamples {
+        var interleaved = [Float](repeating: 0, count: frames * 2)
         for frame in 0..<frames {
-            var sample = Int16(sin((Double(pts) / 1_000_000 + Double(frame) / 48_000) * 440 * 2 * .pi) * 2000).littleEndian
-            withUnsafeBytes(of: &sample) { pcm.append(contentsOf: $0); pcm.append(contentsOf: $0) }
+            let value = Float(sin((Double(pts) / 1_000_000 + Double(frame) / 48_000) * 440 * 2 * .pi) * 2000 / 32767)
+            interleaved[frame * 2] = value
+            interleaved[frame * 2 + 1] = value
         }
-        writer.append(pcm)
-        return writer.data
+        return AudioSamples(ptsMicros: pts, interleaved: interleaved)
     }
 
     /// Tears down capture/encode/input while preserving the control and UDP

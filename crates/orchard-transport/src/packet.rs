@@ -45,6 +45,9 @@ pub enum PacketType {
     Ping = 8,
     /// Round-trip probe response.
     Pong = 9,
+    /// One or more encoded audio frames (see [`crate::audio`]). Only sent to
+    /// clients that negotiated Opus audio; never part of a video frame.
+    Audio = 10,
 }
 
 impl TryFrom<u8> for PacketType {
@@ -61,6 +64,7 @@ impl TryFrom<u8> for PacketType {
             7 => Ok(Self::LtrAck),
             8 => Ok(Self::Ping),
             9 => Ok(Self::Pong),
+            10 => Ok(Self::Audio),
             other => Err(PacketError::UnknownType(other)),
         }
     }

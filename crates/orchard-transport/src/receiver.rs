@@ -9,13 +9,17 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::abr::ReceiverReport;
+use crate::audio::AudioDatagram;
 use crate::crypto::{CryptoError, MediaCipher, ReplayWindow, AUTHENTICATED_FLAG};
 use crate::nack::{NackPolicy, NackRequest};
-use crate::packet::PacketHeader;
+use crate::packet::{PacketHeader, PacketType};
 use crate::reassembler::{CompletedFrame, FrameAssembler, Ingest, ReassemblyError};
 
 /// Keep enough inter-arrival samples for a stable p95 without unbounded growth.
 const GAP_WINDOW: usize = 256;
+/// Audio datagrams waiting for [`Receiver::take_audio`]. One second of 20 ms
+/// frames; the caller drains after every ingest.
+const AUDIO_INBOX: usize = 50;
 
 /// Runtime receive state for one OPV2 session.
 #[derive(Debug)]
@@ -29,6 +33,8 @@ pub struct Receiver {
     received_packets: u32,
     lost_packets: u32,
     nack_requests: u32,
+    audio: VecDeque<AudioDatagram>,
+    malformed_audio: u64,
 }
 
 impl Receiver {
@@ -84,6 +90,8 @@ impl Receiver {
             received_packets: 0,
             lost_packets: 0,
             nack_requests: 0,
+            audio: VecDeque::new(),
+            malformed_audio: 0,
         })
     }
 
@@ -98,6 +106,8 @@ impl Receiver {
             received_packets: 0,
             lost_packets: 0,
             nack_requests: 0,
+            audio: VecDeque::new(),
+            malformed_audio: 0,
         }
     }
 
@@ -142,6 +152,10 @@ impl Receiver {
         payload: &[u8],
         now: Instant,
     ) -> Result<Option<CompletedFrame>, ReassemblyError> {
+        if header.packet_type == PacketType::Audio {
+            self.ingest_audio(&header, payload);
+            return Ok(None);
+        }
         if !header.packet_type.is_media() {
             return Ok(None);
         }
@@ -151,6 +165,35 @@ impl Receiver {
             Ingest::Frame(frame) => Ok(Some(frame)),
             Ingest::Incomplete | Ingest::Duplicate | Ingest::Ignored => Ok(None),
         }
+    }
+
+    /// Audio datagrams are kept apart from video: they never touch the
+    /// assembler, the packet-loss counters, or the arrival-gap histogram that
+    /// drive the video ABR.
+    fn ingest_audio(&mut self, header: &PacketHeader, payload: &[u8]) {
+        if header.session_id != self.session_id {
+            return;
+        }
+        match AudioDatagram::from_packet(header, payload) {
+            Ok(datagram) => {
+                if self.audio.len() == AUDIO_INBOX {
+                    self.audio.pop_front();
+                }
+                self.audio.push_back(datagram);
+            }
+            Err(_) => self.malformed_audio += 1,
+        }
+    }
+
+    /// Returns the oldest received audio datagram, if any.
+    pub fn take_audio(&mut self) -> Option<AudioDatagram> {
+        self.audio.pop_front()
+    }
+
+    /// Audio datagrams rejected for a bad checksum or payload.
+    #[must_use]
+    pub const fn malformed_audio(&self) -> u64 {
+        self.malformed_audio
     }
 
     /// Smoothed NACK-to-repair round-trip time, once measured.
@@ -413,6 +456,53 @@ mod tests {
         let sealed = cipher.seal(9, 0, &packets[0]).expect("seal");
         assert!(receiver.ingest_datagram(&sealed, now).is_ok());
         assert!(receiver.ingest_datagram(&sealed, now).is_ok());
+    }
+
+    fn audio_wire(session: u32, sequence: u32) -> Vec<u8> {
+        crate::audio::AudioDatagram {
+            encoding: crate::audio::AUDIO_ENCODING_OPUS,
+            channels: 2,
+            sample_rate: 48_000,
+            frame_duration_us: 20_000,
+            frames: vec![crate::audio::AudioFrame {
+                sequence,
+                pts_us: u64::from(sequence) * 20_000,
+                data: vec![0xFC, 1, 2, 3],
+            }],
+        }
+        .encode_datagram(session)
+        .expect("audio datagram")
+    }
+
+    #[test]
+    fn audio_datagrams_are_sealed_kept_apart_from_video_and_session_checked() {
+        let token = [3u8; 32];
+        let mut receiver = Receiver::with_token(11, &token).expect("receiver");
+        let now = Instant::now();
+        let plaintext = audio_wire(11, 4);
+        assert!(
+            receiver.ingest_datagram(&plaintext, now).is_err(),
+            "paired audio must never be accepted in plaintext"
+        );
+        let cipher = MediaCipher::from_token(&token).expect("cipher");
+        let sealed = cipher.seal(11, 0, &plaintext).expect("seal");
+        assert!(receiver
+            .ingest_datagram(&sealed, now)
+            .expect("ingest")
+            .is_none());
+        let audio = receiver.take_audio().expect("audio datagram");
+        assert_eq!(audio.frames[0].sequence, 4);
+        assert!(receiver.take_audio().is_none());
+
+        let foreign = cipher.seal(11, 1, &audio_wire(12, 5)).expect("seal");
+        assert!(receiver.ingest_datagram(&foreign, now).is_ok());
+        assert!(
+            receiver.take_audio().is_none(),
+            "other session ids are ignored"
+        );
+
+        let report = receiver.report(now);
+        assert_eq!(report.received_packets, 0, "audio is not video ABR input");
     }
 
     #[test]

@@ -12,6 +12,7 @@
 pub mod abr;
 #[cfg(feature = "android-jni")]
 mod android_jni;
+pub mod audio;
 pub mod control;
 pub mod crypto;
 pub mod fec;
@@ -27,6 +28,11 @@ pub mod retransmit;
 pub mod sender;
 
 pub use abr::{AbrConfig, AbrController, AbrDecision, AbrError, AbrReason, ReceiverReport};
+pub use audio::{
+    AudioDatagram, AudioError, AudioFormat, AudioFrame, AudioJitter, AudioJitterConfig,
+    AudioJitterStats, AudioSendState, ReleasedAudio, AUDIO_ENCODING_OPUS, AUDIO_ENCODING_PCM,
+    AUDIO_NACK_GROUP,
+};
 pub use control::{
     decode_feedback, decode_nack, encode_feedback, encode_nack, ControlError, MAX_NACK_INDICES,
 };

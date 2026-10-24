@@ -52,6 +52,8 @@ class AudioPlayer(
     @Volatile private var packetsPlayed = 0L
     @Volatile private var packetsDropped = 0L
     @Volatile private var packetsOverflowed = 0L
+    /** Frames the network lost and never repaired (Opus over UDP). */
+    @Volatile private var packetsLost = 0L
 
     fun start() {
         if (job != null) {
@@ -73,6 +75,7 @@ class AudioPlayer(
             return
         }
         packetsReceived += 1
+        packetsLost += packet.lostBefore
         // DROP_OLDEST evictions are counted by the channel's
         // onUndeliveredElement callback.
         packets.trySend(packet)
@@ -151,14 +154,14 @@ class AudioPlayer(
             writeEndNs = max(writeEndNs, target) + durationNs
             packetsPlayed += 1
             if (packetsPlayed == 1L || packetsPlayed % 200L == 0L) {
-                val dropped = packetsDropped + packetsOverflowed
-                val total = packetsReceived.coerceAtLeast(packetsPlayed + dropped)
+                val dropped = packetsDropped + packetsOverflowed + packetsLost
+                val total = (packetsReceived + packetsLost).coerceAtLeast(packetsPlayed + dropped)
                 val percent = if (total == 0L) 0.0 else dropped * 100.0 / total
                 Log.i(
                     TAG,
                     "audio played=$packetsPlayed dropped=$dropped " +
                         "(${String.format(Locale.US, "%.2f", percent)}%) " +
-                        "late=$packetsDropped overflow=$packetsOverflowed " +
+                        "late=$packetsDropped overflow=$packetsOverflowed lost=$packetsLost " +
                         "queue=${(writeEndNs - now) / NANOS_PER_MILLI}ms",
                 )
             }

@@ -17,6 +17,7 @@ use std::ptr;
 use std::slice;
 
 use crate::abr::{AbrDecision, AbrReason, ReceiverReport};
+use crate::audio::AudioFormat;
 use crate::nack::NackRequest;
 use crate::packet::MAX_DATAGRAM_SIZE;
 use crate::sender::{SenderConfig, SenderError, SenderStatsSnapshot, ThreadedSender};
@@ -227,6 +228,85 @@ pub unsafe extern "C" fn opv2_sender_send_frame(
         Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
         Err(SenderError::Closed) => RESULT_CLOSED,
         Err(_) => RESULT_INVALID,
+    }
+}
+
+/// Queues one encoded audio frame (one Opus packet).
+///
+/// The frame is sent on the media socket, sealed like video when the sender
+/// was created with a pairing token. Returns 0 on success, 2 when the sender
+/// is closed, and -1 for invalid arguments.
+///
+/// # Safety
+///
+/// `sender` must be a live handle. `data` must point to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_send_audio(
+    sender: *mut c_void,
+    data: *const u8,
+    len: usize,
+    pts_us: u64,
+    sample_rate: u32,
+    channels: u8,
+    frame_duration_us: u32,
+) -> i32 {
+    let Some(sender) = sender_ref(sender) else {
+        return RESULT_INVALID;
+    };
+    if data.is_null() || len == 0 || len > crate::audio::MAX_AUDIO_FRAME_BYTES {
+        return RESULT_INVALID;
+    }
+    let frame = slice::from_raw_parts(data, len);
+    let format = AudioFormat {
+        sample_rate,
+        channels,
+        frame_duration_us,
+    };
+    match sender.send_audio(frame, pts_us, format) {
+        Ok(()) => RESULT_OK,
+        Err(SenderError::Closed) => RESULT_CLOSED,
+        Err(_) => RESULT_INVALID,
+    }
+}
+
+/// Sets how many previous audio frames each audio datagram repeats (0-3).
+///
+/// # Safety
+///
+/// `sender` must be a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_set_audio_redundancy(sender: *mut c_void, frames: u8) -> i32 {
+    let Some(sender) = sender_ref(sender) else {
+        return RESULT_INVALID;
+    };
+    match sender.set_audio_redundancy(frames) {
+        Ok(()) => RESULT_OK,
+        Err(SenderError::Closed) => RESULT_CLOSED,
+        Err(_) => RESULT_INVALID,
+    }
+}
+
+/// Reads cumulative audio counters: datagrams sent and NACK repairs sent.
+///
+/// # Safety
+///
+/// `sender` must be a live handle; each output pointer must be null or
+/// writable.
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_get_audio_stats(
+    sender: *mut c_void,
+    out_sent: *mut u64,
+    out_retransmits: *mut u64,
+) {
+    let Some(sender) = sender_ref(sender) else {
+        return;
+    };
+    let stats = sender.stats();
+    if !out_sent.is_null() {
+        *out_sent = stats.audio_sent;
+    }
+    if !out_retransmits.is_null() {
+        *out_retransmits = stats.audio_retransmits;
     }
 }
 

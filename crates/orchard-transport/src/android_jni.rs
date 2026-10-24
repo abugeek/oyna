@@ -8,12 +8,13 @@ use std::ffi::c_void;
 use std::slice;
 
 use jni::objects::{JByteArray, JObject};
-use jni::sys::{jboolean, jbyteArray, jint, jlong};
+use jni::sys::{jboolean, jbyteArray, jint, jlong, jlongArray};
 use jni::JNIEnv;
 
 use crate::receiver_ffi::{
-    opv2_receiver_control, opv2_receiver_free, opv2_receiver_ingest, opv2_receiver_new,
-    opv2_receiver_new_authenticated, opv2_receiver_poll, opv2_receiver_pop, opv2_receiver_report,
+    opv2_receiver_audio_stats, opv2_receiver_control, opv2_receiver_free, opv2_receiver_ingest,
+    opv2_receiver_new, opv2_receiver_new_authenticated, opv2_receiver_poll, opv2_receiver_pop,
+    opv2_receiver_pop_audio, opv2_receiver_report, Opv2AudioStats, Opv2ReceivedAudio,
     Opv2ReceivedFrame,
 };
 
@@ -91,6 +92,76 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePop(
         Ok(array) => array.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }
+}
+
+/// Next audio frame in sequence order as
+/// `[u64 pts][u32 sequence][u32 lost_before][u32 sample_rate][u8 channels]
+/// [u8 encoding][2 reserved][Opus packet]`, or null.
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePopAudio(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+) -> jbyteArray {
+    if handle == 0 {
+        return std::ptr::null_mut();
+    }
+    let mut audio = Opv2ReceivedAudio::default();
+    // SAFETY: The Kotlin owner guarantees one live handle; the frame storage
+    // is copied before the next pop.
+    let status = unsafe { opv2_receiver_pop_audio(handle as *mut c_void, &raw mut audio) };
+    if status != 1 || audio.data.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: The receiver returned a readable slice of `audio.len` bytes.
+    let data = unsafe { slice::from_raw_parts(audio.data, audio.len) };
+    let mut payload = Vec::with_capacity(24 + data.len());
+    payload.extend_from_slice(&audio.pts_us.to_be_bytes());
+    payload.extend_from_slice(&audio.sequence.to_be_bytes());
+    payload.extend_from_slice(&audio.lost_before.to_be_bytes());
+    payload.extend_from_slice(&audio.sample_rate.to_be_bytes());
+    payload.push(audio.channels);
+    payload.push(audio.encoding);
+    payload.extend_from_slice(&[0, 0]);
+    payload.extend_from_slice(data);
+    match env.byte_array_from_slice(&payload) {
+        Ok(array) => array.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Audio counters: received, duplicates, late, recovered, lost, nacks, malformed.
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeAudioStats(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+) -> jlongArray {
+    if handle == 0 {
+        return std::ptr::null_mut();
+    }
+    let mut stats = Opv2AudioStats::default();
+    // SAFETY: The Kotlin owner guarantees one live handle.
+    if unsafe { opv2_receiver_audio_stats(handle as *mut c_void, &raw mut stats) } != 0 {
+        return std::ptr::null_mut();
+    }
+    let values = [
+        stats.received,
+        stats.duplicates,
+        stats.late,
+        stats.recovered,
+        stats.lost,
+        stats.nacks,
+        stats.malformed,
+    ]
+    .map(|value| i64::try_from(value).unwrap_or(i64::MAX));
+    let Ok(array) = env.new_long_array(7) else {
+        return std::ptr::null_mut();
+    };
+    if env.set_long_array_region(&array, 0, &values).is_err() {
+        return std::ptr::null_mut();
+    }
+    array.into_raw()
 }
 
 #[no_mangle]

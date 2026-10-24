@@ -157,7 +157,42 @@ frame rate does not help with it.
   roughly 25-40 ms. That is borderline, so the camera run decides.
 - NACKs still travel over the TLS/TCP uplink; an authenticated UDP NACK path
   would take repairs out of TCP head-of-line blocking during outages.
-- Audio is still 1.5 Mbps PCM over TCP (0 drops after the clock fix); Opus over
-  UDP would cut airtime and make audio independent of TCP stalls.
+- Opus audio: done, see below.
 - `StreamingUITests.testNearbyHostDiscovery` fails on iOS simulator both with
   and without these changes (UI scroll assertion); all streaming tests pass.
+
+## Opus audio over OPV2 UDP
+
+Negotiated per session (capabilities `audioCodecs`, control 21 value 2; see
+`macos-host/PROTOCOL.md`). The macOS host encodes 48 kHz stereo Opus, 20 ms
+frames, 96 kbps target, with AudioToolbox on the capture queue. With UDP active
+the frames travel as OPV2 type-10 datagrams sealed with the session's AES-GCM
+key, and gaps are repaired by audio NACK (`fec_group_id 0xFFFE`, 64-frame host
+cache, 320 ms receiver hold). Android decodes with MediaCodec `audio/opus` and
+keeps the existing playout clock and silence gap-fill. Old clients and the
+Windows host stay on PCM.
+
+Rig as above, Bluetooth on, 2.4 GHz channel 11, 45 s runs, a music-like test
+signal playing on the Mac. `audio dropped` = late + overflow + network-lost
+packets as logged by `AudioPlayer`; `akbps` = codec payload (Opus bytes or PCM).
+
+| Run | Audio path | akbps p50 | audio dropped | repairs |
+| --- | --- | --- | --- | --- |
+| Old host + old APK | PCM, TLS/TCP | 1573 | 144 / 2144 (6.7%) | (TCP) |
+| New host + old APK | PCM, TLS/TCP (negotiated `pcm`) | 1558 | 153 / 1953 (7.8%) | (TCP) |
+| New host + new APK | Opus, OPV2 UDP, AES-GCM | 59 | **0 / 2000 (0%)**, 0 lost | 335 of 1981 frames NACK-repaired, 62 NACKs |
+| New host + new APK, `--ez udp false` | Opus, TLS/TCP | 59 | 0 / 1800 (0%) | (TCP) |
+| New host `--audio-redundancy 1` + new APK | Opus, OPV2 UDP | 59 | 0 / 2000 (0%) | 206 repaired |
+
+The host log reports 57-59 kbps of Opus for this signal (VBR under the 96 kbps
+target); with OPV2 and AES-GCM headers that is about 100 kbit/s on the wire,
+against ~1.6 Mbit/s for PCM. About 17% of frames fall inside a Bluetooth
+coexistence outage; all of them were repaired in time. One frame of redundancy
+removes 40% of the repairs but loss here is bursty, so NACK remains necessary
+and the redundancy default stays 0 (`--audio-redundancy` keeps it available).
+
+Caveat: the Mac's screen was locked during these runs, so the host captured
+the static lock screen (~9 fps, near-zero video bitrate) and the barcode probe
+had nothing to read. The video columns of these runs are therefore not
+comparable with the tables above; the audio results are unaffected (system
+audio capture continues while locked).

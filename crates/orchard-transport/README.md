@@ -22,7 +22,7 @@ the fragment budget accordingly.
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 4 | Magic `OPV2` |
-| 4 | 1 | Packet type: video, parity, hello, helloAck, NACK, feedback, LTR ack, ping, pong |
+| 4 | 1 | Packet type: video, parity, hello, helloAck, NACK, feedback, LTR ack, ping, pong, audio (10) |
 | 5 | 1 | Flags: keyframe, last fragment, retransmit, FEC parity |
 | 6 | 2 | Header length; currently 44 |
 | 8 | 4 | Session id |
@@ -70,6 +70,21 @@ the assembler and enforces a 128-packet replay window. `ThreadedSender` reserves
 retransmissions with fresh counters. Unpaired senders/receivers keep the
 plaintext format.
 
+## Opus audio
+
+`audio` carries negotiated Opus audio on the same socket and key as video:
+packet type 10, one datagram per 20 ms frame (optionally repeating up to three
+previous frames), no FEC. `AudioSendState` numbers frames and keeps a 64-frame
+repair cache; `ThreadedSender::send_audio` sends ahead of the video pacer.
+`Receiver` parses audio datagrams into an inbox, and `AudioJitter` restores
+sequence order, NACKs gaps with `fec_group_id = 0xFFFE` (sequence offsets as
+indices), and declares a frame lost after 320 ms. The payload layout and the
+negotiation are in [`macos-host/PROTOCOL.md`](../../macos-host/PROTOCOL.md).
+
+C ABI: `opv2_sender_send_audio`, `opv2_sender_set_audio_redundancy`,
+`opv2_sender_get_audio_stats`; receiver `opv2_receiver_pop_audio` and
+`opv2_receiver_audio_stats` (Android JNI `nativePopAudio`/`nativeAudioStats`).
+
 ## Modules
 
 | Module | Responsibility |
@@ -82,6 +97,7 @@ plaintext format.
 | `retransmit` | Bounded cache and retransmit-flagged NACK responses |
 | `pacer` | 2.5x-3x microburst token bucket with burst cap |
 | `abr` | Receiver-report bitrate, parity, and resolution-rung controller |
+| `audio` | Opus audio datagram framing, sender repair cache, receiver jitter/NACK buffer |
 | `sender` | Bounded queue and background UDP sender, cache, pacer, and ABR |
 | `receiver` | Datagram receive state, NACK cadence, and frame-id reorderer |
 | `crypto` | HKDF-SHA256 media key, AES-256-GCM datagram seal/open, replay window |

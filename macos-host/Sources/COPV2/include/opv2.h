@@ -72,6 +72,20 @@ int32_t opv2_sender_feedback(Opv2SenderHandle sender,
                              uint16_t playout_queue,
                              Opv2Decision *out_decision);
 
+/* Opus audio (one packet per call) on the media socket; sealed like video. */
+int32_t opv2_sender_send_audio(Opv2SenderHandle sender,
+                               const uint8_t *data,
+                               size_t len,
+                               uint64_t pts_us,
+                               uint32_t sample_rate,
+                               uint8_t channels,
+                               uint32_t frame_duration_us);
+/* Previous frames repeated in each audio datagram, 0-3. */
+int32_t opv2_sender_set_audio_redundancy(Opv2SenderHandle sender, uint8_t frames);
+void opv2_sender_get_audio_stats(Opv2SenderHandle sender,
+                                 uint64_t *out_sent,
+                                 uint64_t *out_retransmits);
+
 int32_t opv2_sender_set_bitrate(Opv2SenderHandle sender, uint32_t bitrate_bps);
 int32_t opv2_sender_set_parity(Opv2SenderHandle sender, uint8_t parity_shards);
 uint16_t opv2_sender_local_port(Opv2SenderHandle sender);

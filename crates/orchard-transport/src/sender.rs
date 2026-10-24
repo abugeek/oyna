@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 use crate::abr::{AbrConfig, AbrController, AbrDecision, AbrError, ReceiverReport};
+use crate::audio::{AudioFormat, AudioSendState, AUDIO_NACK_GROUP};
 use crate::crypto::{CryptoError, MediaCipher, AUTH_OVERHEAD};
 use crate::fec::{FecConfig, FecError};
 use crate::fragment::{FragmentError, Fragmenter, FrameRef};
@@ -52,6 +53,9 @@ const KEYFRAME_MIN_PARITY: u8 = 4;
 /// built up while the client radio was briefly away drains sooner.
 const VIDEO_TOS: u32 = 0x88;
 const MIN_HEARTBEAT_INTERVAL: Duration = Duration::from_millis(50);
+/// Audio datagrams kept for NACK repair: 1.28 s of 20 ms frames covers a
+/// Bluetooth coexistence outage plus several repair round trips.
+const AUDIO_CACHE_FRAMES: usize = 64;
 
 /// Sender setup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +111,10 @@ pub struct SenderStatsSnapshot {
     pub retransmits: u64,
     /// Idle OPV2 ping datagrams sent.
     pub heartbeats_sent: u64,
+    /// Audio datagrams sent, excluding repairs.
+    pub audio_sent: u64,
+    /// Audio datagrams resent in response to an audio NACK.
+    pub audio_retransmits: u64,
     /// UDP send errors.
     pub send_errors: u64,
     /// Whether the OS accepted the AF41 (WMM video) DSCP marking.
@@ -122,6 +130,8 @@ struct SenderStats {
     dropped_packets: AtomicU64,
     retransmits: AtomicU64,
     heartbeats_sent: AtomicU64,
+    audio_sent: AtomicU64,
+    audio_retransmits: AtomicU64,
     send_errors: AtomicU64,
     dscp_marked: std::sync::atomic::AtomicBool,
 }
@@ -136,6 +146,8 @@ impl SenderStats {
             dropped_packets: self.dropped_packets.load(Ordering::Relaxed),
             retransmits: self.retransmits.load(Ordering::Relaxed),
             heartbeats_sent: self.heartbeats_sent.load(Ordering::Relaxed),
+            audio_sent: self.audio_sent.load(Ordering::Relaxed),
+            audio_retransmits: self.audio_retransmits.load(Ordering::Relaxed),
             send_errors: self.send_errors.load(Ordering::Relaxed),
             dscp_marked: self.dscp_marked.load(Ordering::Relaxed),
         }
@@ -350,6 +362,7 @@ impl ThreadedSender {
             ABR_MAX_PARITY,
         )?)?;
 
+        let mut audio = AudioSendState::new(AUDIO_CACHE_FRAMES);
         let session_id = config.session_id;
         let heartbeat_interval = config.heartbeat_interval;
         let queue = Arc::new(CommandQueue::new(config.queue_frames.max(1)));
@@ -366,8 +379,10 @@ impl ThreadedSender {
                     &mut fragmenter,
                     &mut cache,
                     &mut pacer,
+                    &mut audio,
                     &thread_stats,
                     session_id,
+                    datagram_limit,
                     heartbeat_interval,
                     cipher.as_ref(),
                 );
@@ -412,6 +427,42 @@ impl ThreadedSender {
             }
             None => Err(SenderError::Closed),
         }
+    }
+
+    /// Queues one encoded audio frame (an Opus packet).
+    ///
+    /// The sender thread numbers it, adds any configured redundant copies of
+    /// the previous frames, keeps it for NACK repair, and sends it ahead of the
+    /// pacer: audio is ~100 kbit/s and must not wait behind a keyframe burst.
+    /// Like video it is sealed with the pairing key when one is configured.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SenderError::EmptyFrame`] for empty data and
+    /// [`SenderError::Closed`] after shutdown.
+    pub fn send_audio(
+        &self,
+        data: &[u8],
+        pts_us: u64,
+        format: AudioFormat,
+    ) -> Result<(), SenderError> {
+        if data.is_empty() {
+            return Err(SenderError::EmptyFrame);
+        }
+        self.try_command(Command::Audio {
+            pts_us,
+            format,
+            data: data.to_vec(),
+        })
+    }
+
+    /// Sets how many previous audio frames each audio datagram repeats (0-3).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error only when the sender is closed.
+    pub fn set_audio_redundancy(&self, frames: u8) -> Result<(), SenderError> {
+        self.try_command(Command::SetAudioRedundancy(frames))
     }
 
     /// Queues a retransmission request.
@@ -510,9 +561,15 @@ enum Command {
         keyframe: bool,
         data: Vec<u8>,
     },
+    Audio {
+        pts_us: u64,
+        format: AudioFormat,
+        data: Vec<u8>,
+    },
     Nack(NackRequest),
     SetBitrate(u32),
     SetParity(u8),
+    SetAudioRedundancy(u8),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -522,8 +579,10 @@ fn sender_loop(
     fragmenter: &mut Fragmenter,
     cache: &mut RetransmitCache,
     pacer: &mut Pacer,
+    audio: &mut AudioSendState,
     stats: &SenderStats,
     session_id: u32,
+    datagram_limit: usize,
     heartbeat_interval: Duration,
     cipher: Option<&MediaCipher>,
 ) {
@@ -589,6 +648,42 @@ fn sender_loop(
                     }
                     stats.frames_sent.fetch_add(1, Ordering::Relaxed);
                 }
+                Command::Audio {
+                    pts_us,
+                    format,
+                    data,
+                } => match audio.next_datagram(session_id, datagram_limit, format, pts_us, &data) {
+                    Ok(packet) => {
+                        send_once(
+                            socket,
+                            &packet,
+                            stats,
+                            session_id,
+                            cipher,
+                            &mut crypto_counter,
+                        );
+                        stats.audio_sent.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(_) => {
+                        stats.send_errors.fetch_add(1, Ordering::Relaxed);
+                    }
+                },
+                Command::SetAudioRedundancy(frames) => {
+                    audio.set_redundancy(usize::from(frames));
+                }
+                Command::Nack(request) if request.fec_group_id == AUDIO_NACK_GROUP => {
+                    for packet in audio.retransmit(&request) {
+                        send_once(
+                            socket,
+                            &packet,
+                            stats,
+                            session_id,
+                            cipher,
+                            &mut crypto_counter,
+                        );
+                        stats.audio_retransmits.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
                 Command::Nack(request) => {
                     for packet in cache.retransmit(&request) {
                         send_paced(
@@ -641,6 +736,9 @@ fn sender_loop(
             let elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
             let packet = heartbeat_packet(session_id, heartbeat_sequence, elapsed_us);
             heartbeat_sequence = heartbeat_sequence.wrapping_add(1);
+            // Count before sending so a reader that has seen the datagram
+            // also sees the counter.
+            stats.heartbeats_sent.fetch_add(1, Ordering::Relaxed);
             send_once(
                 socket,
                 &packet,
@@ -649,7 +747,6 @@ fn sender_loop(
                 cipher,
                 &mut crypto_counter,
             );
-            stats.heartbeats_sent.fetch_add(1, Ordering::Relaxed);
             next_heartbeat = now + heartbeat_interval;
         }
     }
@@ -990,6 +1087,74 @@ mod tests {
         let mut buffer = [0u8; 128];
         sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let _ = sink.recv_from(&mut buffer).expect("sender still emits");
+    }
+
+    #[test]
+    fn sends_sealed_audio_ahead_of_video_and_repairs_audio_nacks() {
+        use crate::audio::{AudioDatagram, AUDIO_NACK_GROUP};
+        let token = [9u8; 32];
+        let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let sender = ThreadedSender::new_authenticated(
+            SenderConfig {
+                session_id: 21,
+                peer: sink.local_addr().unwrap(),
+                target_bitrate_bps: 8_000_000,
+                data_shards: 4,
+                parity_shards: 1,
+                queue_frames: 8,
+                max_datagram_size: SenderConfig::default_max_datagram_size(),
+                heartbeat_interval: Duration::from_secs(60),
+            },
+            &token,
+        )
+        .unwrap();
+        let format = AudioFormat {
+            sample_rate: 48_000,
+            channels: 2,
+            frame_duration_us: 20_000,
+        };
+        sender.set_audio_redundancy(1).unwrap();
+        sender.send_audio(&[1; 200], 0, format).unwrap();
+        sender.send_audio(&[2; 200], 20_000, format).unwrap();
+        sender
+            .nack(NackRequest {
+                frame_id: 0,
+                pts_us: 0,
+                fec_group_id: AUDIO_NACK_GROUP,
+                indices: vec![0],
+            })
+            .unwrap();
+
+        let cipher = MediaCipher::from_token(&token).unwrap();
+        let mut audio = Vec::new();
+        let mut buffer = [0u8; 2048];
+        while audio.len() < 3 {
+            let (length, _) = sink.recv_from(&mut buffer).unwrap();
+            assert!(
+                PacketHeader::parse(&buffer[..length]).is_err()
+                    || buffer[5] & crate::crypto::AUTHENTICATED_FLAG != 0,
+                "paired audio is never plaintext"
+            );
+            let (_, plain) = cipher.open(21, &buffer[..length]).unwrap();
+            let (header, payload) = PacketHeader::parse(&plain).unwrap();
+            if header.packet_type == PacketType::Audio {
+                audio.push((
+                    header.is_retransmit(),
+                    AudioDatagram::from_packet(&header, payload).unwrap(),
+                ));
+            }
+        }
+        let sequences: Vec<Vec<u32>> = audio
+            .iter()
+            .map(|(_, datagram)| datagram.frames.iter().map(|f| f.sequence).collect())
+            .collect();
+        assert_eq!(sequences, vec![vec![0], vec![1, 0], vec![0]]);
+        assert!(!audio[0].0 && !audio[1].0 && audio[2].0);
+        let stats = sender.stats();
+        assert_eq!(stats.audio_sent, 2);
+        assert_eq!(stats.audio_retransmits, 1);
+        assert!(sender.send_audio(&[], 0, format).is_err());
     }
 
     #[test]

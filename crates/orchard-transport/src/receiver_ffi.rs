@@ -2,7 +2,10 @@
 //! the caller's decoder actor. Returned frame storage lives until the next pop.
 #![allow(unsafe_code, clippy::missing_safety_doc)]
 
-use crate::{encode_feedback, encode_nack, CompletedFrame, FrameReorderer, NackPolicy, Receiver};
+use crate::{
+    encode_feedback, encode_nack, AudioJitter, CompletedFrame, FrameReorderer, NackPolicy,
+    Receiver, ReleasedAudio,
+};
 use std::{
     collections::VecDeque,
     ffi::c_void,
@@ -20,6 +23,8 @@ const MAX_READY_FRAMES: usize = 16;
 /// produce an IDR; asking again before it can arrive only queues more of the
 /// largest, most loss-prone frames.
 const MIN_KEYFRAME_INTERVAL: Duration = Duration::from_millis(250);
+/// Released audio frames waiting for the platform decoder (2 s of 20 ms).
+const MAX_READY_AUDIO: usize = 100;
 
 struct ReceiverHandle {
     receiver: Receiver,
@@ -30,6 +35,17 @@ struct ReceiverHandle {
     current_control: Option<Vec<u8>>,
     keyframe: bool,
     last_keyframe_request: Option<Instant>,
+    audio: AudioJitter,
+    audio_ready: VecDeque<AudioOutput>,
+    current_audio: Option<AudioOutput>,
+}
+
+/// A released audio frame plus the format of the datagram that carried it.
+struct AudioOutput {
+    released: ReleasedAudio,
+    sample_rate: u32,
+    channels: u8,
+    encoding: u8,
 }
 
 impl ReceiverHandle {
@@ -43,6 +59,36 @@ impl ReceiverHandle {
             current_control: None,
             keyframe: false,
             last_keyframe_request: None,
+            audio: AudioJitter::default(),
+            audio_ready: VecDeque::new(),
+            current_audio: None,
+        }
+    }
+
+    /// Moves received audio datagrams through the jitter buffer.
+    fn pump_audio(&mut self, now: Instant) {
+        let mut format = None;
+        while let Some(datagram) = self.receiver.take_audio() {
+            format = Some((datagram.sample_rate, datagram.channels, datagram.encoding));
+            self.audio.push(&datagram.frames, now);
+        }
+        let (sample_rate, channels, encoding) = format
+            .or_else(|| {
+                self.audio_ready
+                    .back()
+                    .map(|last| (last.sample_rate, last.channels, last.encoding))
+            })
+            .unwrap_or((48_000, 2, crate::AUDIO_ENCODING_OPUS));
+        for released in self.audio.pop(now) {
+            if self.audio_ready.len() == MAX_READY_AUDIO {
+                self.audio_ready.pop_front();
+            }
+            self.audio_ready.push_back(AudioOutput {
+                released,
+                sample_rate,
+                channels,
+                encoding,
+            });
         }
     }
 }
@@ -67,6 +113,50 @@ pub struct Opv2ReceivedFrame {
     pub pts_us: u32,
     pub frame_id: u32,
     pub keyframe: u8,
+}
+
+/// One audio frame in sequence order. `data` is valid until the next
+/// [`opv2_receiver_pop_audio`] call on the same handle.
+#[repr(C)]
+#[derive(Debug)]
+pub struct Opv2ReceivedAudio {
+    pub data: *const u8,
+    pub len: usize,
+    pub pts_us: u64,
+    pub sequence: u32,
+    /// Frames declared lost immediately before this one.
+    pub lost_before: u32,
+    pub sample_rate: u32,
+    pub channels: u8,
+    pub encoding: u8,
+}
+
+impl Default for Opv2ReceivedAudio {
+    fn default() -> Self {
+        Self {
+            data: std::ptr::null(),
+            len: 0,
+            pts_us: 0,
+            sequence: 0,
+            lost_before: 0,
+            sample_rate: 0,
+            channels: 0,
+            encoding: 0,
+        }
+    }
+}
+
+/// Cumulative audio counters, see [`crate::AudioJitterStats`].
+#[repr(C)]
+#[derive(Debug, Default)]
+pub struct Opv2AudioStats {
+    pub received: u64,
+    pub duplicates: u64,
+    pub late: u64,
+    pub recovered: u64,
+    pub lost: u64,
+    pub nacks: u64,
+    pub malformed: u64,
 }
 
 #[no_mangle]
@@ -122,7 +212,9 @@ pub unsafe extern "C" fn opv2_receiver_ingest(
     // SAFETY: The caller guarantees the byte range above.
     let data = unsafe { slice::from_raw_parts(bytes, len) };
     let now = Instant::now();
-    match receiver.receiver.ingest_datagram(data, now) {
+    let result = receiver.receiver.ingest_datagram(data, now);
+    receiver.pump_audio(now);
+    match result {
         Ok(Some(frame)) => {
             let output = receiver.reorderer.push(frame, now);
             receiver.keyframe |= output.needs_keyframe;
@@ -171,6 +263,72 @@ pub unsafe extern "C" fn opv2_receiver_pop(
     1
 }
 
+/// Pops the next audio frame in sequence order. Returns 1 with a frame, 0
+/// when none is ready, -1 for invalid arguments.
+///
+/// # Safety
+/// Handle must be live and exclusively accessed; out must be writable.
+#[no_mangle]
+pub unsafe extern "C" fn opv2_receiver_pop_audio(
+    handle: *mut c_void,
+    out: *mut Opv2ReceivedAudio,
+) -> i32 {
+    if handle.is_null() || out.is_null() {
+        return -1;
+    }
+    // SAFETY: The caller owns the live handle and writable output pointer.
+    let receiver = unsafe { &mut *handle.cast::<ReceiverHandle>() };
+    receiver.current_audio = receiver.audio_ready.pop_front();
+    let Some(audio) = &receiver.current_audio else {
+        return 0;
+    };
+    let frame = &audio.released.frame;
+    // SAFETY: out was validated above; frame storage belongs to this handle.
+    unsafe {
+        *out = Opv2ReceivedAudio {
+            data: frame.data.as_ptr(),
+            len: frame.data.len(),
+            pts_us: frame.pts_us,
+            sequence: frame.sequence,
+            lost_before: audio.released.lost_before,
+            sample_rate: audio.sample_rate,
+            channels: audio.channels,
+            encoding: audio.encoding,
+        };
+    }
+    1
+}
+
+/// Copies the cumulative audio counters.
+///
+/// # Safety
+/// Handle must be live and exclusively accessed; out must be writable.
+#[no_mangle]
+pub unsafe extern "C" fn opv2_receiver_audio_stats(
+    handle: *mut c_void,
+    out: *mut Opv2AudioStats,
+) -> i32 {
+    if handle.is_null() || out.is_null() {
+        return -1;
+    }
+    // SAFETY: The caller owns the live handle exclusively.
+    let receiver = unsafe { &*handle.cast::<ReceiverHandle>() };
+    let stats = receiver.audio.stats();
+    // SAFETY: out was validated above.
+    unsafe {
+        *out = Opv2AudioStats {
+            received: stats.received,
+            duplicates: stats.duplicates,
+            late: stats.late,
+            recovered: stats.recovered,
+            lost: stats.lost,
+            nacks: stats.nacks,
+            malformed: receiver.receiver.malformed_audio(),
+        };
+    }
+    0
+}
+
 /// Poll reorder deadlines and encode NACKs for the caller's TCP control plane.
 /// # Safety
 /// Handle must be live and exclusively accessed.
@@ -191,6 +349,14 @@ pub unsafe extern "C" fn opv2_receiver_poll(handle: *mut c_void) -> u8 {
         .receiver
         .nack_candidates(now, NackPolicy::adaptive(rtt))
     {
+        if receiver.controls.len() < 64 {
+            if let Ok(encoded) = encode_nack(&nack) {
+                receiver.controls.push_back(encoded);
+            }
+        }
+    }
+    receiver.pump_audio(now);
+    if let Some(nack) = receiver.audio.nack(now) {
         if receiver.controls.len() < 64 {
             if let Ok(encoded) = encode_nack(&nack) {
                 receiver.controls.push_back(encoded);
@@ -321,6 +487,69 @@ mod tests {
             let mut report = [0; 28];
             assert_eq!(opv2_receiver_report(handle, report.as_mut_ptr(), 15, 33), 0);
             assert_eq!(crate::decode_feedback(&report).unwrap().rtt_ms, 15);
+            opv2_receiver_free(handle);
+        }
+    }
+
+    fn audio_datagram(sequence: u32) -> Vec<u8> {
+        crate::AudioDatagram {
+            encoding: crate::AUDIO_ENCODING_OPUS,
+            channels: 2,
+            sample_rate: 48_000,
+            frame_duration_us: 20_000,
+            frames: vec![crate::AudioFrame {
+                sequence,
+                pts_us: u64::from(sequence) * 20_000,
+                data: vec![sequence as u8; 7],
+            }],
+        }
+        .encode_datagram(8)
+        .unwrap()
+    }
+
+    #[test]
+    fn mobile_adapter_orders_audio_and_emits_audio_nacks() {
+        let handle = opv2_receiver_new(8);
+        // SAFETY: Test exclusively owns the live handle and output storage.
+        unsafe {
+            for sequence in [0, 2] {
+                let wire = audio_datagram(sequence);
+                assert_eq!(opv2_receiver_ingest(handle, wire.as_ptr(), wire.len()), 0);
+            }
+            let mut audio = Opv2ReceivedAudio::default();
+            assert_eq!(opv2_receiver_pop_audio(handle, &raw mut audio), 1);
+            assert_eq!(audio.sequence, 0);
+            assert_eq!(audio.pts_us, 0);
+            assert_eq!(audio.sample_rate, 48_000);
+            assert_eq!(audio.encoding, crate::AUDIO_ENCODING_OPUS);
+            assert_eq!(slice::from_raw_parts(audio.data, audio.len), [0u8; 7]);
+            assert_eq!(
+                opv2_receiver_pop_audio(handle, &raw mut audio),
+                0,
+                "2 waits for 1"
+            );
+
+            let state = &mut *handle.cast::<ReceiverHandle>();
+            let later = Instant::now() + Duration::from_millis(50);
+            let nack = state.audio.nack(later).unwrap();
+            assert_eq!(nack.fec_group_id, crate::AUDIO_NACK_GROUP);
+            assert_eq!(nack.frame_id, 1);
+
+            let repair = audio_datagram(1);
+            assert_eq!(
+                opv2_receiver_ingest(handle, repair.as_ptr(), repair.len()),
+                0
+            );
+            for expected in [1, 2] {
+                assert_eq!(opv2_receiver_pop_audio(handle, &raw mut audio), 1);
+                assert_eq!(audio.sequence, expected);
+                assert_eq!(audio.lost_before, 0);
+            }
+            let mut counters = Opv2AudioStats::default();
+            assert_eq!(opv2_receiver_audio_stats(handle, &raw mut counters), 0);
+            assert_eq!(counters.received, 3);
+            assert_eq!(counters.recovered, 1);
+            assert_eq!(counters.lost, 0);
             opv2_receiver_free(handle);
         }
     }
