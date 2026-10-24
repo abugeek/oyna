@@ -140,10 +140,52 @@ pub fn packet(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-pub fn capabilities_packet(width: u16, height: u16, audio: bool) -> Vec<u8> {
+/// Audio state chosen by control 21 (PROTOCOL.md "Opus audio negotiation").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioMode {
+    Off = 0,
+    Pcm = 1,
+    Opus = 2,
+}
+
+impl AudioMode {
+    /// Value 2 means Opus only when this host encodes it; any other non-zero
+    /// value (including ones a future client may send) means PCM.
+    pub const fn from_control(value: u32, host_encodes_opus: bool) -> Self {
+        match value {
+            0 => Self::Off,
+            2 if host_encodes_opus => Self::Opus,
+            _ => Self::Pcm,
+        }
+    }
+
+    pub const fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::Pcm,
+            2 => Self::Opus,
+            _ => Self::Off,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Pcm => "pcm",
+            Self::Opus => "opus",
+        }
+    }
+}
+
+pub fn capabilities_packet(width: u16, height: u16, audio: bool, opus: bool) -> Vec<u8> {
+    let codecs: &[&str] = match (audio, opus) {
+        (true, true) => &["pcm", "opus"],
+        (true, false) => &["pcm"],
+        (false, _) => &[],
+    };
     let features = serde_json::json!({
         "version": 1,
         "audio": audio,
+        "audioCodecs": codecs,
         "clipboard": true,
         "displays": [{
             "id": 0,
@@ -166,6 +208,29 @@ pub fn audio_packet(pts_us: u64, sample_rate: u32, channels: u8, pcm: &[u8]) -> 
     payload.push(1);
     payload.extend_from_slice(&0u16.to_be_bytes());
     payload.extend_from_slice(pcm);
+    packet(TYPE_AUDIO, 0, &payload)
+}
+
+/// OPV1 type 13 with encoding 2: the audio header with the samples per
+/// frame in bytes 14-15, then `u16` length-prefixed Opus packets.
+pub fn opus_audio_packet(
+    pts_us: u64,
+    sample_rate: u32,
+    channels: u8,
+    samples_per_frame: u16,
+    frames: &[&[u8]],
+) -> Vec<u8> {
+    let body: usize = frames.iter().map(|frame| 2 + frame.len()).sum();
+    let mut payload = Vec::with_capacity(16 + body);
+    payload.extend_from_slice(&pts_us.to_be_bytes());
+    payload.extend_from_slice(&sample_rate.to_be_bytes());
+    payload.push(channels);
+    payload.push(2);
+    payload.extend_from_slice(&samples_per_frame.to_be_bytes());
+    for frame in frames {
+        payload.extend_from_slice(&u16::try_from(frame.len()).unwrap_or(u16::MAX).to_be_bytes());
+        payload.extend_from_slice(frame);
+    }
     packet(TYPE_AUDIO, 0, &payload)
 }
 
@@ -410,7 +475,7 @@ mod tests {
 
     #[test]
     fn capabilities_advertise_audio_clipboard_and_display() {
-        let packet = capabilities_packet(2560, 1440, true);
+        let packet = capabilities_packet(2560, 1440, true, false);
         assert_eq!(packet[4], TYPE_CAPABILITIES);
         let payload: serde_json::Value = serde_json::from_slice(&packet[HEADER_SIZE..]).unwrap();
         assert_eq!(payload["version"], 1);
@@ -419,6 +484,56 @@ mod tests {
         assert_eq!(payload["heartbeat"], true);
         assert_eq!(payload["displays"][0]["width"], 2560);
         assert_eq!(payload["displays"][0]["height"], 1440);
+    }
+
+    #[test]
+    fn capabilities_list_opus_only_when_the_encoder_exists() {
+        let codecs = |audio, opus| {
+            let packet = capabilities_packet(1920, 1080, audio, opus);
+            let payload: serde_json::Value =
+                serde_json::from_slice(&packet[HEADER_SIZE..]).unwrap();
+            payload["audioCodecs"].clone()
+        };
+        assert_eq!(codecs(true, true), serde_json::json!(["pcm", "opus"]));
+        assert_eq!(codecs(true, false), serde_json::json!(["pcm"]));
+        assert_eq!(codecs(false, true), serde_json::json!([]));
+    }
+
+    #[test]
+    fn audio_control_keeps_older_clients_on_pcm() {
+        assert_eq!(AudioMode::from_control(0, true), AudioMode::Off);
+        assert_eq!(
+            AudioMode::from_control(1, true),
+            AudioMode::Pcm,
+            "older client"
+        );
+        assert_eq!(AudioMode::from_control(2, true), AudioMode::Opus);
+        assert_eq!(
+            AudioMode::from_control(2, false),
+            AudioMode::Pcm,
+            "no encoder"
+        );
+        assert_eq!(
+            AudioMode::from_control(7, true),
+            AudioMode::Pcm,
+            "unknown value"
+        );
+        for mode in [AudioMode::Off, AudioMode::Pcm, AudioMode::Opus] {
+            assert_eq!(AudioMode::from_u8(mode as u8), mode);
+        }
+    }
+
+    #[test]
+    fn opus_audio_packet_matches_the_tcp_layout() {
+        let packet = opus_audio_packet(1_000, 48_000, 2, 960, &[&[0xFC, 1, 2], &[0xFC]]);
+        assert_eq!(packet[4], TYPE_AUDIO);
+        let payload = &packet[HEADER_SIZE..];
+        assert_eq!(&payload[0..8], &1_000u64.to_be_bytes());
+        assert_eq!(&payload[8..12], &48_000u32.to_be_bytes());
+        assert_eq!(payload[12], 2);
+        assert_eq!(payload[13], 2, "encoding byte");
+        assert_eq!(&payload[14..16], &960u16.to_be_bytes());
+        assert_eq!(&payload[16..], &[0, 3, 0xFC, 1, 2, 0, 1, 0xFC]);
     }
 
     #[test]

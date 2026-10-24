@@ -2841,6 +2841,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
+name = "opus-decoder"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15ae32c275dabb0cd2c863460bf349e9abc3568ba2abf0f9eb7b7d2edeeed07e"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "opus-rs"
+version = "0.1.39"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9d1d772e17346cc5d8cf4b2cc088ec26c9708227db4e6f80e1104cd0040052c"
+
+[[package]]
 name = "orchardpane-bonjour-discovery"
 version = "1.0.0"
 dependencies = [
@@ -2990,6 +3005,8 @@ name = "orchardpane-windows-host"
 version = "1.0.0"
 dependencies = [
  "nvenc",
+ "opus-decoder",
+ "opus-rs",
  "orchardpane-bonjour-discovery",
  "orchardpane-input-injector",
  "orchardpane-pairing",

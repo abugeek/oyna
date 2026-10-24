@@ -423,7 +423,8 @@ length-prefixed Opus packets (each 1-1275 bytes), consecutive from the PTS.
 
 1. The host lists `audioCodecs` in capabilities. The macOS host lists
    `["pcm","opus"]` when AudioToolbox can create an Opus encoder and the
-   operator did not pass `--no-opus`; the Windows host lists nothing (PCM).
+   operator did not pass `--no-opus`. The Windows host does the same with a
+   pure-Rust Opus encoder (`opus-rs`, no C toolchain) and `--no-opus`.
 2. A client that can decode Opus and sees `"opus"` sends control 21 with value
    `2`. Every other client sends `1`. Older clients therefore always get PCM, and
    older hosts never see value 2 (if one did, any non-zero value means PCM there).
@@ -435,6 +436,13 @@ length-prefixed Opus packets (each 1-1275 bytes), consecutive from the PTS.
    they are type 13 packets with encoding 2 on the reliable connection.
 
 A client must still check the encoding byte of every type 13 packet.
+
+Clients: Android decodes with MediaCodec, iOS with AVAudioConverter
+(`kAudioFormatOpus`), and the Tauri viewer with WebCodecs `AudioDecoder`. Each
+asks for Opus only after probing its decoder, so a device or webview without
+one keeps sending `1`. The Tauri viewer requests capabilities (command 20)
+after the helloAck and upgrades from `1` to `2` when they arrive. Decoded
+output trails the PTS by the encoder's 6.5 ms lookahead; clients subtract it.
 
 ### OPV2 audio datagrams
 

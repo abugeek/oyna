@@ -21,6 +21,9 @@ orchardpane-bonjour-discovery = { path = "../bonjour-discovery" }
 orchardpane-pairing = { path = "../pairing" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# Pure-Rust libopus port: no cmake or C toolchain, so `cargo test --workspace`
+# keeps building on a plain MSVC Rust install.
+opus-rs = "0.1.39"
 windows-capture = "2.0.1"
 nvenc = "0.1.0"
 windows-sys = { version = "0.59", features = [
@@ -43,6 +46,8 @@ windows = { version = "0.62.2", features = [
 ] }
 
 [dev-dependencies]
+# Independent pure-Rust decoder, used only to check the encoder's output.
+opus-decoder = "0.1.1"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

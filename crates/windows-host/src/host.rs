@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -22,10 +22,11 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
-use crate::audio::AudioCapture;
+use crate::audio::{AudioCapture, AudioOutput};
 use crate::capture::{
     host_monotonic_us, CaptureFlags, FrameSink, WindowsCapture, WindowsCaptureControl,
 };
+use crate::protocol::AudioMode;
 use crate::protocol::{
     self, ControlEvent, FeedbackEvent, Hello, KeyEvent, MouseEvent, NackEvent, ACK_STATUS_BUSY,
     CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME,
@@ -42,6 +43,8 @@ pub struct HostArgs {
     pub monitor: usize,
     pub log_input: bool,
     pub pairing_key_file: Option<String>,
+    /// Offer Opus audio when the encoder is available (`--no-opus` clears it).
+    pub opus: bool,
 }
 
 impl Default for HostArgs {
@@ -54,6 +57,7 @@ impl Default for HostArgs {
             monitor: 1,
             log_input: false,
             pairing_key_file: None,
+            opus: true,
         }
     }
 }
@@ -468,14 +472,18 @@ where
     // The ACK is now queued ahead of every timing/video packet. Arm the gate
     // before capture starts so no early encoded frame can precede the ACK.
     sink.ready.store(true, Ordering::Release);
-    let audio_enabled = Arc::new(AtomicBool::new(false));
+    // Control 21 picks off / PCM / Opus; audio starts off.
+    let audio_mode = Arc::new(AtomicU8::new(AudioMode::Off as u8));
     let audio_stop = Arc::new(AtomicBool::new(false));
     // Audio and video share one session epoch so both PTS streams land on the
     // same client playout clock.
     let epoch_us = Arc::new(AtomicU64::new(host_monotonic_us()));
     let audio_capture = match AudioCapture::start(
-        audio_tx.clone(),
-        Arc::clone(&audio_enabled),
+        AudioOutput {
+            packet_tx: audio_tx.clone(),
+            sender: sender.clone(),
+        },
+        Arc::clone(&audio_mode),
         Arc::clone(&audio_stop),
         Arc::clone(&epoch_us),
     ) {
@@ -486,10 +494,12 @@ where
         }
     };
     let audio_available = audio_capture.is_some();
+    let opus_offered = audio_available && args.opus && crate::opus::available();
     let capabilities = protocol::capabilities_packet(
         u16::try_from(width).unwrap_or(0),
         u16::try_from(height).unwrap_or(0),
         audio_available,
+        opus_offered,
     );
     let _ = packet_tx.send(capabilities).await;
 
@@ -625,12 +635,25 @@ where
                                 u16::try_from(width).unwrap_or(0),
                                 u16::try_from(height).unwrap_or(0),
                                 audio_available,
+                                opus_offered,
                             );
                             let _ = packet_tx.send(capabilities).await;
                         }
                         CONTROL_AUDIO => {
-                            audio_enabled.store(event.value != 0, Ordering::Relaxed);
-                            tracing::info!(enabled = event.value != 0, "client audio state");
+                            let mode = AudioMode::from_control(event.value, opus_offered);
+                            let previous = audio_mode.swap(mode as u8, Ordering::Relaxed);
+                            if previous != mode as u8 {
+                                let route = match (mode, sender.is_some()) {
+                                    (AudioMode::Opus, true) => " over OPV2 UDP",
+                                    (AudioMode::Opus, false) => " over TCP",
+                                    _ => "",
+                                };
+                                tracing::info!(
+                                    value = event.value,
+                                    "client audio: {}{route}",
+                                    mode.name()
+                                );
+                            }
                         }
                         CONTROL_CLIPBOARD_READ => {
                             let text = crate::clipboard::read_text().unwrap_or_default();
@@ -738,7 +761,7 @@ where
     if let Some(control) = capture.take() {
         control.stop();
     }
-    audio_enabled.store(false, Ordering::Relaxed);
+    audio_mode.store(AudioMode::Off as u8, Ordering::Relaxed);
     audio_stop.store(true, Ordering::Relaxed);
     if let Some(audio) = audio_capture {
         audio.stop();
