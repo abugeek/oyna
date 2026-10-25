@@ -212,6 +212,11 @@ final class ClientSession {
             self.metrics.audioDroppedBuffers = self.audio.droppedBuffers
             self.metrics.audioLostFrames = self.audio.lostFrames
             self.metrics.audioDecodeErrors = self.audio.opusErrors
+            self.metrics.audioDropLate = self.audio.droppedLate
+            self.metrics.audioDropEarly = self.audio.droppedEarly
+            self.metrics.audioDropQueueAhead = self.audio.droppedQueueAhead
+            self.metrics.audioSilenceInserts = self.audio.silenceInsertions
+            self.metrics.audioTimelineRestarts = self.audio.timelineRestarts
             self.metrics.reconnectCount = self.reconnectCount
             self.logAudioSync()
             if ProcessInfo.processInfo.arguments.contains("--diagnostics") {

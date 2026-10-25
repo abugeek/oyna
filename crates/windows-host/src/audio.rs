@@ -70,8 +70,17 @@ impl AudioPtsClock {
     }
 
     fn stamp(&mut self, now_us: u64, frames: usize) -> u64 {
+        // `next` is the frame-count extrapolation from the previous chunk.
+        // Accept it only while the render-time anchor stays within one WASAPI
+        // buffer of it. A reconnect can leave the anchor on an older session
+        // timeline, and a one-way check would keep the stale PTS forever.
         let pts = match self.next_pts_us {
-            Some(next) if now_us <= next.saturating_add(MAX_PTS_LEAD_US) => next,
+            Some(next)
+                if now_us <= next.saturating_add(MAX_PTS_LEAD_US)
+                    && next <= now_us.saturating_add(MAX_PTS_LEAD_US) =>
+            {
+                next
+            }
             _ => now_us,
         };
         let advance_us = (frames as u64 * 1_000_000) / u64::from(OUTPUT_RATE);
@@ -356,6 +365,7 @@ fn run_capture(
     // QPC render time of the first frame currently in `pending`.
     let mut pending_anchor_us: Option<u64> = None;
     let mut last_qpc_ok = false;
+    let mut epoch_seen = 0u64;
     while !stop.load(Ordering::Relaxed) {
         let mut packet_frames = match unsafe { capture.GetNextPacketSize() } {
             Ok(frames) => frames,
@@ -384,6 +394,16 @@ fn run_capture(
                 break;
             }
             let current = AudioMode::from_u8(mode.load(Ordering::Relaxed));
+            let session_epoch = epoch_us.load(Ordering::Relaxed);
+            if session_epoch != epoch_seen {
+                // A reconnect reuses this capture thread with a new session
+                // epoch. Audio queued against the previous epoch must not be
+                // sent: the client would place it hundreds of seconds late.
+                clock.reset();
+                pending.clear();
+                pending_anchor_us = None;
+                epoch_seen = session_epoch;
+            }
             if current != last_mode {
                 opus_stream.reset();
                 resampler.reset();
