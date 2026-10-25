@@ -426,11 +426,11 @@ pub struct AudioJitterConfig {
 impl Default for AudioJitterConfig {
     fn default() -> Self {
         Self {
-            nack_grace: Duration::from_millis(25),
-            min_retry: Duration::from_millis(40),
-            max_retry: Duration::from_millis(120),
+            nack_grace: Duration::from_millis(20),
+            min_retry: Duration::from_millis(30),
+            max_retry: Duration::from_millis(60),
             max_nacks: 5,
-            max_hold: Duration::from_millis(320),
+            max_hold: Duration::from_millis(60),
             max_gap: 64,
         }
     }

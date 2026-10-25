@@ -8,9 +8,11 @@
     unsafe_code,
     clippy::undocumented_unsafe_blocks,
     clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::manual_let_else,
     clippy::needless_pass_by_value,
+    clippy::too_many_arguments,
     clippy::uninlined_format_args
 )]
 
@@ -127,13 +129,22 @@ impl AudioCapture {
         mode: Arc<AtomicU8>,
         stop: Arc<AtomicBool>,
         epoch_us: Arc<AtomicU64>,
+        bitrate_bps: i32,
+        redundancy: u8,
     ) -> Result<Self, String> {
+        if let Some(sender) = &output.sender {
+            if redundancy > 0 {
+                if let Err(error) = sender.set_audio_redundancy(redundancy) {
+                    tracing::warn!(%error, "failed to set audio redundancy");
+                }
+            }
+        }
         let (ready_tx, ready_rx) = mpsc::channel();
         let thread_stop = Arc::clone(&stop);
         let join = thread::Builder::new()
             .name("orchardpane-audio".to_string())
             .spawn(move || {
-                capture_thread(output, mode, thread_stop, epoch_us, ready_tx);
+                capture_thread(output, mode, thread_stop, epoch_us, bitrate_bps, ready_tx);
             })
             .map_err(|error| format!("start audio thread: {error}"))?;
         match ready_rx.recv_timeout(Duration::from_secs(3)) {
@@ -179,6 +190,7 @@ fn capture_thread(
     mode: Arc<AtomicU8>,
     stop: Arc<AtomicBool>,
     epoch_us: Arc<AtomicU64>,
+    bitrate_bps: i32,
     ready: mpsc::Sender<Result<(), String>>,
 ) {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -186,7 +198,16 @@ fn capture_thread(
     match initialized {
         Ok((client, capture, format)) => {
             let _ = ready.send(Ok(()));
-            run_capture(client, capture, format, &output, &mode, &stop, &epoch_us);
+            run_capture(
+                client,
+                capture,
+                format,
+                &output,
+                &mode,
+                &stop,
+                &epoch_us,
+                bitrate_bps,
+            );
         }
         Err(error) => {
             let _ = ready.send(Err(error));
@@ -262,22 +283,32 @@ fn initialize_capture() -> Result<(IAudioClient, IAudioCaptureClient, MixFormat)
 }
 
 /// Per-stream Opus state on the capture thread.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct OpusStream {
     encoder: Option<OpusFrameEncoder>,
     /// Encoder creation failed; fall back to PCM for this session.
     failed: bool,
     samples: Vec<i16>,
+    bitrate_bps: i32,
 }
 
 impl OpusStream {
+    fn new(bitrate_bps: i32) -> Self {
+        Self {
+            encoder: None,
+            failed: false,
+            samples: Vec::new(),
+            bitrate_bps,
+        }
+    }
+
     /// Encodes one 20 ms chunk of PCM16 LE bytes; None means "send PCM".
     fn encode(&mut self, pcm: &[u8]) -> Option<Result<Vec<u8>, String>> {
         if self.failed {
             return None;
         }
         if self.encoder.is_none() {
-            match OpusFrameEncoder::new(opus::DEFAULT_BITRATE_BPS) {
+            match OpusFrameEncoder::new(self.bitrate_bps) {
                 Ok(encoder) => self.encoder = Some(encoder),
                 Err(error) => {
                     tracing::error!(%error, "Opus encoder failed; sending PCM");
@@ -309,11 +340,13 @@ fn run_capture(
     mode: &AtomicU8,
     stop: &AtomicBool,
     epoch_us: &AtomicU64,
+    bitrate_bps: i32,
 ) {
     let mut pending: Vec<u8> = Vec::with_capacity(CHUNK_BYTES * 2);
     let mut clock = AudioPtsClock::default();
     let mut dropped = 0u64;
-    let mut opus_stream = OpusStream::default();
+    let mut opus_stream = OpusStream::new(bitrate_bps);
+    let mut resampler = AudioResampler::default();
     let mut opus_errors = 0u64;
     let mut last_mode = AudioMode::Off;
     while !stop.load(Ordering::Relaxed) {
@@ -339,6 +372,7 @@ fn run_capture(
             let current = AudioMode::from_u8(mode.load(Ordering::Relaxed));
             if current != last_mode {
                 opus_stream.reset();
+                resampler.reset();
                 last_mode = current;
             }
             if current == AudioMode::Off {
@@ -347,6 +381,7 @@ fn run_capture(
                 // timestamps from the muted interval.
                 clock.reset();
                 pending.clear();
+                resampler.reset();
             } else if frames > 0 {
                 // SAFETY: GetBuffer returns `frames * block_align` readable
                 // bytes valid until ReleaseBuffer.
@@ -355,7 +390,7 @@ fn run_capture(
                 } else {
                     unsafe { std::slice::from_raw_parts(data, frames as usize * mix.block_align) }
                 };
-                append_resampled(&mut pending, bytes, frames as usize, mix);
+                resampler.append_resampled(&mut pending, bytes, frames as usize, mix);
                 while pending.len() >= CHUNK_BYTES {
                     let pcm: Vec<u8> = pending.drain(..CHUNK_BYTES).collect();
                     let epoch = epoch_us.load(Ordering::Relaxed);
@@ -401,35 +436,164 @@ fn run_capture(
     let _ = unsafe { client.Stop() };
 }
 
-fn append_resampled(output: &mut Vec<u8>, data: &[u8], frames: usize, mix: MixFormat) {
-    if frames == 0 {
-        return;
+/// 32-bit xorshift generator for TPDF (triangular) dither.
+#[derive(Debug, Clone, Copy)]
+struct DitherRng {
+    state: u32,
+}
+
+impl Default for DitherRng {
+    fn default() -> Self {
+        Self { state: 0x9e37_79b9 }
     }
-    let source_rate = mix.sample_rate;
-    let out_frames = if source_rate == OUTPUT_RATE {
-        frames
-    } else {
-        ((frames as u64 * u64::from(OUTPUT_RATE)) / u64::from(source_rate)) as usize
-    };
-    for frame in 0..out_frames {
-        let (left, right) = if source_rate == OUTPUT_RATE {
-            (
-                read_sample(data, frame, 0, mix),
-                read_sample(data, frame, 1, mix),
-            )
+}
+
+impl DitherRng {
+    #[inline]
+    fn next_u32(&mut self) -> u32 {
+        let mut x = self.state;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.state = x;
+        x
+    }
+
+    /// Triangular probability density function dither in [-1.0, 1.0] LSB.
+    #[inline]
+    fn sample_tpdf(&mut self) -> f32 {
+        let u1 = (self.next_u32() & 0xFFFF) as f32 / 65_536.0;
+        let u2 = (self.next_u32() & 0xFFFF) as f32 / 65_536.0;
+        u1 - u2
+    }
+}
+
+/// Continuous-phase cubic Hermite resampler with history across buffer chunks.
+#[derive(Debug, Default)]
+struct AudioResampler {
+    /// Input position of the next output sample, measured from the start of the
+    /// next chunk, in units of 1 / OUTPUT_RATE input frames. Negative when the
+    /// kernel reaches back into the previous chunk.
+    phase_sub: i64,
+    /// Ring history of up to 3 previous stereo samples [s(-3), s(-2), s(-1)].
+    history: [(f32, f32); 3],
+    history_len: usize,
+    dither: DitherRng,
+}
+
+impl AudioResampler {
+    fn reset(&mut self) {
+        self.phase_sub = 0;
+        self.history_len = 0;
+    }
+
+    #[inline]
+    fn dither_sample_i16(&mut self, value: f32) -> i16 {
+        let dither = self.dither.sample_tpdf();
+        let scaled = value.clamp(-1.0, 1.0) * 32_767.0 + dither;
+        scaled.round().clamp(-32_768.0, 32_767.0) as i16
+    }
+
+    /// 4-point, 3rd-order Catmull-Rom / Hermite cubic interpolation.
+    #[inline]
+    fn interpolate_cubic(y_prev: f32, y0: f32, y1: f32, y2: f32, t: f32) -> f32 {
+        let c0 = y0;
+        let c1 = 0.5 * (y1 - y_prev);
+        let c2 = y_prev - 2.5 * y0 + 2.0 * y1 - 0.5 * y2;
+        let c3 = 0.5 * (y2 - y_prev) + 1.5 * (y0 - y1);
+        ((c3 * t + c2) * t + c1) * t + c0
+    }
+
+    fn sample_at(&self, data: &[u8], mix: MixFormat, frames: usize, index: isize) -> (f32, f32) {
+        if index < 0 {
+            if self.history_len > 0 {
+                let offset = (-index) as usize;
+                let hist_idx = self.history_len.saturating_sub(offset);
+                self.history[hist_idx]
+            } else if frames > 0 {
+                (read_sample(data, 0, 0, mix), read_sample(data, 0, 1, mix))
+            } else {
+                (0.0, 0.0)
+            }
         } else {
-            let position = frame as f64 * f64::from(source_rate) / f64::from(OUTPUT_RATE);
-            let first = position.floor() as usize;
-            let second = (first + 1).min(frames - 1);
-            let fraction = (position - first as f64) as f32;
-            let left = read_sample(data, first, 0, mix) * (1.0 - fraction)
-                + read_sample(data, second, 0, mix) * fraction;
-            let right = read_sample(data, first, 1, mix) * (1.0 - fraction)
-                + read_sample(data, second, 1, mix) * fraction;
-            (left, right)
-        };
-        output.extend_from_slice(&to_i16(left).to_le_bytes());
-        output.extend_from_slice(&to_i16(right).to_le_bytes());
+            let idx = (index as usize).min(frames.saturating_sub(1));
+            (
+                read_sample(data, idx, 0, mix),
+                read_sample(data, idx, 1, mix),
+            )
+        }
+    }
+
+    fn append_resampled(
+        &mut self,
+        output: &mut Vec<u8>,
+        data: &[u8],
+        frames: usize,
+        mix: MixFormat,
+    ) {
+        if frames == 0 {
+            return;
+        }
+        let source_rate = mix.sample_rate;
+        if source_rate == OUTPUT_RATE {
+            for frame in 0..frames {
+                let left = read_sample(data, frame, 0, mix);
+                let right = read_sample(data, frame, 1, mix);
+                output.extend_from_slice(&self.dither_sample_i16(left).to_le_bytes());
+                output.extend_from_slice(&self.dither_sample_i16(right).to_le_bytes());
+            }
+            self.update_history(data, mix, frames);
+            self.phase_sub = 0;
+            return;
+        }
+
+        // The kernel reads up to two input frames ahead of each output position.
+        // Positions that need frames not yet received wait for the next chunk
+        // instead of reading clamped samples, which would distort the tail.
+        let out_rate = i64::from(OUTPUT_RATE);
+        let lookahead = 2.min(frames - 1);
+        let limit = (frames - lookahead) as i64 * out_rate;
+        let step = i64::from(source_rate);
+        while self.phase_sub < limit {
+            let base = self.phase_sub.div_euclid(out_rate) as isize;
+            let rem = self.phase_sub.rem_euclid(out_rate);
+            let fraction = rem as f32 / OUTPUT_RATE as f32;
+
+            let (l_prev, r_prev) = self.sample_at(data, mix, frames, base - 1);
+            let (l0, r0) = self.sample_at(data, mix, frames, base);
+            let (l1, r1) = self.sample_at(data, mix, frames, base + 1);
+            let (l2, r2) = self.sample_at(data, mix, frames, base + 2);
+
+            let left = Self::interpolate_cubic(l_prev, l0, l1, l2, fraction);
+            let right = Self::interpolate_cubic(r_prev, r0, r1, r2, fraction);
+
+            output.extend_from_slice(&self.dither_sample_i16(left).to_le_bytes());
+            output.extend_from_slice(&self.dither_sample_i16(right).to_le_bytes());
+
+            self.phase_sub += step;
+        }
+
+        self.update_history(data, mix, frames);
+        self.phase_sub -= frames as i64 * out_rate;
+    }
+
+    fn update_history(&mut self, data: &[u8], mix: MixFormat, frames: usize) {
+        let count = frames.min(3);
+        let start = frames - count;
+        for i in 0..count {
+            let s = (
+                read_sample(data, start + i, 0, mix),
+                read_sample(data, start + i, 1, mix),
+            );
+            if self.history_len < 3 {
+                self.history[self.history_len] = s;
+                self.history_len += 1;
+            } else {
+                self.history[0] = self.history[1];
+                self.history[1] = self.history[2];
+                self.history[2] = s;
+            }
+        }
     }
 }
 
@@ -473,13 +637,121 @@ fn read_sample(data: &[u8], frame: usize, channel: usize, mix: MixFormat) -> f32
     }
 }
 
-fn to_i16(value: f32) -> i16 {
-    (value.clamp(-1.0, 1.0) * 32_767.0) as i16
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{AudioPtsClock, CHUNK_FRAMES};
+    use super::*;
+
+    #[test]
+    fn resampler_preserves_continuous_phase_across_chunks() {
+        let mut resampler = AudioResampler::default();
+        let mix = MixFormat {
+            sample_rate: 44_100,
+            channels: 2,
+            bits_per_sample: 32,
+            block_align: 8,
+            is_float: true,
+        };
+        let mut output = Vec::new();
+        // Feed 10 chunks of 441 samples (100 ms total at 44.1 kHz)
+        for chunk in 0..10 {
+            let mut data = Vec::with_capacity(441 * 8);
+            for i in 0..441 {
+                let sample_idx = chunk * 441 + i;
+                let t = sample_idx as f32 / 44_100.0;
+                let val = (2.0 * std::f32::consts::PI * 1000.0 * t).sin();
+                data.extend_from_slice(&val.to_le_bytes());
+                data.extend_from_slice(&val.to_le_bytes());
+            }
+            resampler.append_resampled(&mut output, &data, 441, mix);
+        }
+        // Two input frames of kernel lookahead are held back until the next chunk
+        // arrives, so 4410 input frames at 44.1 kHz emit the 4798 output frames
+        // whose kernel is complete. Each output frame is 4 bytes (2 x i16).
+        assert_eq!(output.len(), 4_798 * 4);
+    }
+
+    fn stereo_f32_bytes(values: &[f32]) -> Vec<u8> {
+        let mut data = Vec::with_capacity(values.len() * 8);
+        for value in values {
+            data.extend_from_slice(&value.to_le_bytes());
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        data
+    }
+
+    #[test]
+    fn chunked_resampling_matches_one_pass() {
+        let mix = MixFormat {
+            sample_rate: 44_100,
+            channels: 2,
+            bits_per_sample: 32,
+            block_align: 8,
+            is_float: true,
+        };
+        let total = 4_410usize;
+        let samples: Vec<f32> = (0..total)
+            .map(|i| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 44_100.0).sin() * 0.7)
+            .collect();
+        let mut expected = Vec::new();
+        AudioResampler::default().append_resampled(
+            &mut expected,
+            &stereo_f32_bytes(&samples),
+            total,
+            mix,
+        );
+
+        // Chunk sizes of three frames or more; the resampler needs two frames of
+        // lookahead to emit a sample without waiting.
+        for chunk_len in [441, 100, 7, 3] {
+            let mut resampler = AudioResampler::default();
+            let mut output = Vec::new();
+            for chunk in samples.chunks(chunk_len) {
+                resampler.append_resampled(&mut output, &stereo_f32_bytes(chunk), chunk.len(), mix);
+            }
+            assert!(
+                output == expected,
+                "chunk size {chunk_len} changed the resampled output"
+            );
+        }
+    }
+
+    #[test]
+    fn cubic_resampler_high_snr() {
+        let mut resampler = AudioResampler::default();
+        let mix = MixFormat {
+            sample_rate: 44_100,
+            channels: 2,
+            bits_per_sample: 32,
+            block_align: 8,
+            is_float: true,
+        };
+        let mut output = Vec::new();
+        for chunk in 0..20 {
+            let mut data = Vec::with_capacity(441 * 8);
+            for i in 0..441 {
+                let sample_idx = chunk * 441 + i;
+                let t = sample_idx as f32 / 44_100.0;
+                let val = (2.0 * std::f32::consts::PI * 1000.0 * t).sin() * 0.7;
+                data.extend_from_slice(&val.to_le_bytes());
+                data.extend_from_slice(&val.to_le_bytes());
+            }
+            resampler.append_resampled(&mut output, &data, 441, mix);
+        }
+        let (chunks, _) = output.as_chunks::<4>();
+        let mut signal_power: f64 = 0.0;
+        let mut noise_power: f64 = 0.0;
+        // Skip first 100 frames to avoid initial filter warmup
+        for (i, chunk) in chunks.iter().enumerate().skip(100) {
+            let left_i16 = i16::from_le_bytes([chunk[0], chunk[1]]);
+            let actual = f64::from(left_i16) / 32_767.0;
+            let t = i as f64 / 48_000.0;
+            let expected = (2.0 * std::f64::consts::PI * 1000.0 * t).sin() * 0.7;
+            signal_power += expected.powi(2);
+            noise_power += (actual - expected).powi(2);
+        }
+        let snr = 10.0 * (signal_power / noise_power).log10();
+        assert!(snr > 30.0, "Resampler SNR {snr:.1} dB should be > 30 dB");
+    }
 
     #[test]
     fn drain_burst_keeps_20ms_spacing() {

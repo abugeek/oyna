@@ -13,7 +13,7 @@ pub const CHANNELS: u8 = 2;
 pub const FRAME_SAMPLES: usize = 960;
 pub const FRAME_DURATION_US: u32 = 20_000;
 /// Same target as the macOS host.
-pub const DEFAULT_BITRATE_BPS: i32 = 96_000;
+pub const DEFAULT_BITRATE_BPS: i32 = 192_000;
 const MAX_PACKET_BYTES: usize = 1_275;
 
 /// Encodes consecutive 20 ms frames of one stream. A new stream (audio
@@ -38,6 +38,9 @@ impl OpusFrameEncoder {
             opus_rs::OpusEncoder::new(48_000, usize::from(CHANNELS), opus_rs::Application::Audio)
                 .map_err(|error| format!("create Opus encoder: {error}"))?;
         encoder.bitrate_bps = bitrate_bps;
+        // The library defaults to complexity 9. One stereo frame per 20 ms is
+        // cheap enough for the maximum, which spends more effort on analysis.
+        encoder.complexity = 10;
         Ok(Self {
             encoder,
             output: vec![0; MAX_PACKET_BYTES],
@@ -100,7 +103,7 @@ mod tests {
         // TOC 0xFC: CELT fullband 20 ms, stereo, one frame per packet.
         assert!(packets.iter().all(|packet| packet[0] == 0xFC));
         let kbps = packets.iter().map(Vec::len).sum::<usize>() * 8 / 1_000;
-        assert!((60..=140).contains(&kbps), "{kbps} kbps for one second");
+        assert!((140..=240).contains(&kbps), "{kbps} kbps for one second");
         assert!(encoder.encode(&[0; 10]).is_err(), "wrong frame size");
     }
 

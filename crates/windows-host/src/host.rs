@@ -45,6 +45,10 @@ pub struct HostArgs {
     pub pairing_key_file: Option<String>,
     /// Offer Opus audio when the encoder is available (`--no-opus` clears it).
     pub opus: bool,
+    /// Target audio bitrate in kbps (default 192).
+    pub audio_bitrate_kbps: u32,
+    /// Number of previous audio frames copied into each datagram (0-3, default 0).
+    pub audio_redundancy: u8,
 }
 
 impl Default for HostArgs {
@@ -58,6 +62,8 @@ impl Default for HostArgs {
             log_input: false,
             pairing_key_file: None,
             opus: true,
+            audio_bitrate_kbps: 192,
+            audio_redundancy: 0,
         }
     }
 }
@@ -479,6 +485,8 @@ where
     // Audio and video share one session epoch so both PTS streams land on the
     // same client playout clock.
     let epoch_us = Arc::new(AtomicU64::new(host_monotonic_us()));
+    let audio_bitrate_bps = i32::try_from(args.audio_bitrate_kbps.saturating_mul(1_000))
+        .unwrap_or(crate::opus::DEFAULT_BITRATE_BPS);
     let audio_capture = match AudioCapture::start(
         AudioOutput {
             packet_tx: audio_tx.clone(),
@@ -487,6 +495,8 @@ where
         Arc::clone(&audio_mode),
         Arc::clone(&audio_stop),
         Arc::clone(&epoch_us),
+        audio_bitrate_bps,
+        args.audio_redundancy,
     ) {
         Ok(capture) => Some(capture),
         Err(error) => {
