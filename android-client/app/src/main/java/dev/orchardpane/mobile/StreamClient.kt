@@ -988,7 +988,7 @@ class StreamClient(
                             qualityMediaDatagrams++
                         }
                         udpDatagrams++
-                        val result = receiver.ingest(datagram.data.copyOf(datagram.length))
+                        val result = receiver.ingest(buffer, datagram.length)
                         if (result != 0 && ingestErrors++ < 5) {
                             Log.w(TAG, "OPV2 UDP ingest error code=$result")
                         }

@@ -32,8 +32,15 @@ pass. Full transport suite: 97 passed.
   array, removing the per-frame allocation while keeping the same percentile
   behavior.
 - The UDP receive loop allocated a new `DatagramPacket` for every datagram. It
-  now reuses one packet object; only the received frame data is copied into the
-  Rust receiver.
+  now reuses one packet object.
+- JNI ingest is length-aware and zero-copy on the Kotlin side: the loop passes
+  its reusable receive buffer plus the valid length, and JNI pins that array
+  with `ReleaseMode::NoCopyBack` instead of converting it to a new Rust `Vec`.
+  This removes the per-datagram `ByteArray.copyOf` plus JNI array conversion
+  from the 60/90/120 fps receive path.
+- The Android native receiver was rebuilt for x86_64 and arm64-v8a; the new
+  `(J[BI)I` JNI signature was installed and exercised at 1080p60 with no link
+  or ingest errors.
 - Audio now uses a dedicated `THREAD_PRIORITY_AUDIO` playback thread, a
   low-latency `AudioTrack` performance mode, and game usage attributes. Silence
   gap filling reuses one scratch buffer instead of allocating per gap.
@@ -68,6 +75,9 @@ pass. Full transport suite: 97 passed.
 
 - `cargo test -p orchardpane-transport --lib`: 97 passed.
 - Android `:app:assembleDebug`: successful.
+- Android native `cargo ndk` build for x86_64 and arm64-v8a: successful.
+- Android 1080p60 live run after the zero-copy JNI change: 60 arrived / 59-62
+  decoded / 59-62 presented, no ingest or link errors.
 - iOS Simulator build: successful.
 - macOS host release build: successful; signed host restarted and held
   1080p60 at 60 fps / ~1.8 Mbps with no ABR resolution changes in a two-minute
@@ -75,13 +85,15 @@ pass. Full transport suite: 97 passed.
 
 ## Remaining optimization candidates
 
-1. **Android JNI ingest zero-copy.** Kotlin currently copies each datagram into
-   a right-sized byte array before JNI, and JNI converts it into a Rust `Vec`.
-   A direct `ByteBuffer` + length-aware JNI path would remove one or two copies
-   per datagram.
-2. **Android input packet allocation.** Pointer moves create a `ByteBuffer`,
+1. **Android input packet allocation.** Pointer moves create a `ByteBuffer`,
    header, and packet object per event. A reusable outbound buffer with an
-   owned copy at enqueue would reduce GC at 120 Hz.
+   owned copy at enqueue would reduce GC at 120 Hz. At roughly 8 KB/s of input
+   this is a smaller win than the receive path above.
+2. **PlaybackClock quantiles.** The scratch buffer removed allocation, but the
+   shrink path still copies and sorts a 300-sample window once per frame. A
+   bucketed histogram would make the p97/p99 lookups allocation-free and
+   constant-time; validate the 1 ms bucket granularity against the existing
+   adaptive behavior first.
 3. **iOS Annex-B/sample copies.** `AnnexB.split`, `lengthPrefixed`, and
    `CMBlockBufferReplaceDataBytes` copy each access unit. A persistent
    length-prefixed buffer and block-buffer reuse could reduce allocations.

@@ -7,7 +7,7 @@
 use std::ffi::c_void;
 use std::slice;
 
-use jni::objects::{JByteArray, JObject};
+use jni::objects::{JByteArray, JObject, ReleaseMode};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jlongArray};
 use jni::JNIEnv;
 
@@ -49,20 +49,38 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNewAuthent
 
 #[no_mangle]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeIngest(
-    env: JNIEnv<'_>,
+    mut env: JNIEnv<'_>,
     _this: JObject<'_>,
     handle: jlong,
     data: JByteArray<'_>,
+    length: jint,
 ) -> jint {
-    let Ok(bytes) = env.convert_byte_array(data) else {
-        return -1;
-    };
-    if handle == 0 || bytes.is_empty() {
+    if handle == 0 || length <= 0 {
         return -1;
     }
-    // SAFETY: The Kotlin owner guarantees one live handle and the byte array
-    // remains alive for the duration of this call.
-    unsafe { opv2_receiver_ingest(handle as *mut c_void, bytes.as_ptr(), bytes.len()) }
+    let Ok(length) = usize::try_from(length) else {
+        return -1;
+    };
+    if length > crate::MAX_DATAGRAM_SIZE {
+        return -1;
+    }
+    // SAFETY: The Kotlin caller passes a live handle and a readable array. The
+    // JNI array elements are pinned/copied by the VM only for this call; the
+    // receiver copies the bytes it needs before returning.
+    let elements = match unsafe { env.get_array_elements(&data, ReleaseMode::NoCopyBack) } {
+        Ok(elements) => elements,
+        Err(_) => return -1,
+    };
+    if length > elements.len() {
+        return -1;
+    }
+    unsafe {
+        opv2_receiver_ingest(
+            handle as *mut c_void,
+            elements.as_ptr().cast::<u8>(),
+            length,
+        )
+    }
 }
 
 #[no_mangle]
