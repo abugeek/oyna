@@ -940,6 +940,7 @@ class StreamClient(
 
     private suspend fun udpLoop(socket: DatagramSocket, receiver: Opv2Receiver) {
         val buffer = ByteArray(MAX_DATAGRAM_SIZE)
+        val datagram = DatagramPacket(buffer, buffer.size)
         var lastPoll = 0L
         var lastReport = 0L
         var lastAudioLog = System.nanoTime()
@@ -970,7 +971,7 @@ class StreamClient(
             var ingestErrors = 0
             while (currentCoroutineContext().isActive) {
                 try {
-                    val datagram = DatagramPacket(buffer, buffer.size)
+                    datagram.length = buffer.size
                     socket.receive(datagram)
                     if (datagram.length in 1..buffer.size) {
                         val now = System.nanoTime()

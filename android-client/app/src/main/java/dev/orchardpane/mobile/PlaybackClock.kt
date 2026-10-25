@@ -67,6 +67,7 @@ class PlaybackClock(
     private val audio = Baseline()
     private var delayNs = initialDelayNs.coerceIn(minDelayNs, maxDelayNs)
     private val excess = LongArray(EXCESS_WINDOW)
+    private val sortedExcess = LongArray(EXCESS_WINDOW)
     private var excessCount = 0
     private var excessNext = 0
     private var lastDecayNs = 0L
@@ -182,8 +183,9 @@ class PlaybackClock(
 
     private fun percentile(fraction: Double): Long {
         if (excessCount == 0) return 0L
-        val sorted = excess.copyOf(excessCount).also { it.sort() }
-        return sorted[((excessCount - 1) * fraction).toInt()]
+        excess.copyInto(sortedExcess, 0, 0, excessCount)
+        java.util.Arrays.sort(sortedExcess, 0, excessCount)
+        return sortedExcess[((excessCount - 1) * fraction).toInt()]
     }
 
     private companion object {

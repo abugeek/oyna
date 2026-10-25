@@ -58,6 +58,12 @@ const DECODE_QUEUE_CLEAN_MAX: u16 = 8;
 /// is 200 ms and at 120 fps 100 ms of undecoded media. Two consecutive reports
 /// step the resolution ladder down; bitrate also falls on the second report.
 const DECODE_QUEUE_STRESS_MIN: u16 = 12;
+/// A report with fewer video packets than this is usually a static or nearly
+/// static screen, not a congested link. Its arrival-gap tail is meaningless:
+/// a static CQ screen can legitimately emit only a few packets per second.
+/// Keep bitrate/loss adaptation, but do not step the resolution ladder or block
+/// recovery on such a report.
+const MIN_MEDIA_PACKETS_FOR_RESOLUTION: u32 = 50;
 /// Reports whose lowest RTT stands for the path's queueing delay. Clients
 /// report one unsmoothed ping per report; on iPhone Wi-Fi single pings reach
 /// 40-90 ms while the radio dozes, at any bitrate. A queue the sender built
@@ -233,6 +239,7 @@ impl AbrController {
         let total = u64::from(report.received_packets) + u64::from(report.lost_packets);
         let loss_per_mille = per_mille(report.lost_packets, total);
         let nack_per_mille = per_mille(report.nack_requests, total);
+        let has_media = total >= u64::from(MIN_MEDIA_PACKETS_FOR_RESOLUTION);
         if self.recent_rtt_ms.len() == RTT_WINDOW {
             self.recent_rtt_ms.pop_front();
         }
@@ -251,9 +258,9 @@ impl AbrController {
             Some(AbrTrigger::Nack)
         } else if rtt_floor_ms > 40 {
             Some(AbrTrigger::Rtt)
-        } else if report.arrival_gap_p95_ms > 20 {
+        } else if has_media && report.arrival_gap_p95_ms > 20 {
             Some(AbrTrigger::ArrivalGap)
-        } else if report.decode_queue >= DECODE_QUEUE_STRESS_MIN {
+        } else if has_media && report.decode_queue >= DECODE_QUEUE_STRESS_MIN {
             Some(AbrTrigger::DecodeQueue)
         } else {
             None
@@ -264,18 +271,20 @@ impl AbrController {
         self.previous_severe = severe;
         // iPhone Wi-Fi pings sit at 15-25 ms while idle (radio power save), so
         // a 15 ms bound kept the controller from ever climbing back.
-        let clean = loss_per_mille < 2
+        let clean = has_media
+            && loss_per_mille < 2
             && nack_per_mille < 5
             && report.rtt_ms < 30
             && report.arrival_gap_p95_ms < 12
             && report.decode_queue <= DECODE_QUEUE_CLEAN_MAX
             && report.playout_queue <= 4;
 
-        let stress = loss_per_mille >= 50
-            || nack_per_mille >= 100
-            || rtt_floor_ms > 80
-            || report.arrival_gap_p95_ms > 40
-            || report.decode_queue >= DECODE_QUEUE_STRESS_MIN;
+        let stress = has_media
+            && (loss_per_mille >= 50
+                || nack_per_mille >= 100
+                || rtt_floor_ms > 80
+                || report.arrival_gap_p95_ms > 40
+                || report.decode_queue >= DECODE_QUEUE_STRESS_MIN);
 
         let previous_target = self.target_bitrate_bps;
         let previous_parity = self.fec_parity_shards;
@@ -543,6 +552,56 @@ mod tests {
         let decision = controller.update(report, start + Duration::from_millis(600));
         assert_eq!(decision.reason, AbrReason::Increase);
         assert_eq!(decision.target_bitrate_bps, 42_000_000);
+    }
+
+    #[test]
+    fn idle_reports_do_not_step_resolution() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let report = ReceiverReport {
+            received_packets: 0,
+            lost_packets: 0,
+            nack_requests: 0,
+            arrival_gap_p95_ms: 300,
+            ..clean_report()
+        };
+        let start = Instant::now();
+        for index in 0..4 {
+            let decision = controller.update(report, start + Duration::from_millis(index * 100));
+            assert_eq!(decision.resolution_percent, 100);
+            assert_eq!(decision.reason, AbrReason::Hold);
+        }
+    }
+
+    #[test]
+    fn sparse_static_reports_hold_resolution_and_recovery() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let report = ReceiverReport {
+            received_packets: 10,
+            arrival_gap_p95_ms: 100,
+            ..clean_report()
+        };
+        let start = Instant::now();
+        for index in 0..10 {
+            let decision = controller.update(report, start + Duration::from_millis(index * 100));
+            assert_eq!(decision.resolution_percent, 100);
+            assert_eq!(decision.reason, AbrReason::Hold);
+        }
+    }
+
+    #[test]
+    fn arrival_gap_with_real_media_still_steps_down() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let report = ReceiverReport {
+            received_packets: 1000,
+            arrival_gap_p95_ms: 45,
+            ..clean_report()
+        };
+        let start = Instant::now();
+        let first = controller.update(report, start);
+        assert_eq!(first.resolution_percent, 100);
+        let second = controller.update(report, start + Duration::from_millis(100));
+        assert_eq!(second.resolution_percent, 75);
+        assert_eq!(second.trigger, Some(AbrTrigger::ArrivalGap));
     }
 
     #[test]

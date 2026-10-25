@@ -113,10 +113,18 @@ final class VideoDecoder {
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]
         ]
+        let decoderSpecification: [CFString: Any] = [
+            kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true
+        ]
         try check(VTDecompressionSessionCreate(allocator: kCFAllocatorDefault,
-            formatDescription: newFormat, decoderSpecification: nil,
+            formatDescription: newFormat, decoderSpecification: decoderSpecification as CFDictionary,
             imageBufferAttributes: attributes as CFDictionary, outputCallback: nil,
             decompressionSessionOut: &session), "Create VideoToolbox decoder")
+        if let session {
+            // Real-time decode: do not trade latency for a deeper lookahead.
+            VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime,
+                                 value: kCFBooleanTrue)
+        }
         format = newFormat
         parameterSets = sets
         gate.awaitKeyframe()

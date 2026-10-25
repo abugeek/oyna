@@ -159,6 +159,8 @@ phone's H.264 and HEVC decoders reject 1440p and now fall back to 1080p. 90 fps
 was validated with a 90 fps replay after switching the vendor refresh setting
 from Auto to High; 120 fps needs a 120 Hz panel, and this phone is 90 Hz. See
 [`docs/verification/quality-matrix-2026-10-25.md`](docs/verification/quality-matrix-2026-10-25.md).
+Performance hardening details are in
+[`docs/verification/performance-optimizations-2026-10-25.md`](docs/verification/performance-optimizations-2026-10-25.md).
 
 ## How it compares
 

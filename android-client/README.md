@@ -228,6 +228,9 @@ never downgrade to plaintext if the certificate pin or token is wrong.
 
 - Kotlin build: AGP 9.4.1, Gradle 9.7.1, Kotlin 2.4.21, AndroidX activity /
   lifecycle / core, and kotlinx-coroutines.
+- Performance pass: reusable playout percentile scratch buffer, reusable UDP
+  `DatagramPacket`, and a static-content-safe host ABR. See
+  [`docs/verification/performance-optimizations-2026-10-25.md`](../docs/verification/performance-optimizations-2026-10-25.md).
 - HEVC 2560x1440@61 against the Windows NVENC host on a device/emulator whose
   decoder supports that size; MediaCodec configured from VPS+SPS+PPS and decoded
   continuously. H.264 remains a working fallback.

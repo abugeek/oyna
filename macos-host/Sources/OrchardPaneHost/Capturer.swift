@@ -48,6 +48,11 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         // configured size instead of scaling it, which shows only the top-left
         // corner of the Mac's screen. Aspect ratio is preserved by default.
         configuration.scalesToFit = true
+        if #available(macOS 14.0, *) {
+            // Ask WindowServer for the native backing resolution before
+            // scaling, instead of letting it choose a reduced capture size.
+            configuration.captureResolution = .best
+        }
         // Requesting exactly 1/fps lets ScreenCaptureKit quantize the display
         // stream to its internal cadence. At 120 Hz that showed up as a
         // stubborn ~108 fps ceiling even though the source app rendered at
