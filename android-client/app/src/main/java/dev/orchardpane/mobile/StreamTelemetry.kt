@@ -1,0 +1,208 @@
+package dev.orchardpane.mobile
+
+import android.util.Log
+import java.util.Locale
+
+/**
+ * Per-second video pipeline telemetry, logged under the `OrchardStats` tag.
+ *
+ * It answers the questions decoded-frame counts cannot: did frames arrive in
+ * bursts (arrival gaps), did they queue in the network (one-way delay above
+ * the best recent sample), were they dropped before decode (and why), and did
+ * the display show them at an even cadence (present gaps / stutters).
+ *
+ * One-way delay uses host PTS against the local monotonic clock. The clocks
+ * are not synchronized, so only the excess over the minimum of the last
+ * [BASELINE_WINDOWS] seconds is reported; that excess is queueing plus
+ * jitter, which is exactly what makes a stream feel laggy.
+ */
+class StreamTelemetry(
+    private val tag: String = "OrchardStats",
+) {
+    enum class Drop { CHANNEL, INPUT_BUFFER, WAIT_KEYFRAME, STALE }
+
+    private val lock = Any()
+    private var transport = "?"
+    private var fps = 60
+
+    private var arrived = 0
+    private var arrivedKeyframes = 0
+    private var videoBytes = 0L
+    private var audioBytes = 0L
+    private var lastArrivalNs = 0L
+    private var lastPtsUs = Long.MIN_VALUE
+    private val ptsGapsUs = IntSamples()
+    private var hostSkips = 0
+    private val arrivalGapsUs = IntSamples()
+    private val excessDelayUs = IntSamples()
+    private var windowMinDelayUs = Long.MAX_VALUE
+    private val baselineMins = ArrayDeque<Long>()
+
+    private val drops = IntArray(Drop.entries.size)
+    private var fed = 0
+    private var decoded = 0
+    private var lateReleases = 0
+    private val releaseLateUs = IntSamples()
+
+    private var presented = 0
+    private var lastPresentNs = 0L
+    private val presentGapsUs = IntSamples()
+    private var stutters = 0
+
+    private val arrivalByPts = LinkedHashMap<Long, Long>(64, 0.75f, false)
+    private val arrivalToReleaseUs = IntSamples()
+    private val decodeLatencyUs = IntSamples()
+
+    private var extra: () -> String = { "" }
+
+    fun configure(transport: String, fps: Int) = synchronized(lock) {
+        this.transport = transport
+        this.fps = fps.coerceIn(1, 240)
+    }
+
+    /** Appends caller-owned counters (e.g. UDP receiver stats) to each line. */
+    fun setExtra(provider: () -> String) = synchronized(lock) {
+        extra = provider
+    }
+
+    fun onFrameArrived(ptsUs: Long, bytes: Int, keyframe: Boolean, nowNs: Long = System.nanoTime()) =
+        synchronized(lock) {
+            arrived++
+            if (keyframe) arrivedKeyframes++
+            videoBytes += bytes
+            if (lastArrivalNs != 0L) {
+                arrivalGapsUs.add(((nowNs - lastArrivalNs) / 1_000L).toInt())
+            }
+            lastArrivalNs = nowNs
+            if (lastPtsUs != Long.MIN_VALUE && ptsUs > lastPtsUs) {
+                val gapUs = ptsUs - lastPtsUs
+                ptsGapsUs.add(gapUs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                // The host skipped at least one source frame (capture or encode).
+                if (gapUs > 1_500_000L / fps) hostSkips++
+            }
+            lastPtsUs = maxOf(lastPtsUs, ptsUs)
+            val delayUs = nowNs / 1_000L - ptsUs
+            windowMinDelayUs = minOf(windowMinDelayUs, delayUs)
+            val baseline = minOf(windowMinDelayUs, baselineMins.minOrNull() ?: Long.MAX_VALUE)
+            excessDelayUs.add((delayUs - baseline).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt())
+            arrivalByPts[ptsUs] = nowNs
+            if (arrivalByPts.size > 120) {
+                arrivalByPts.remove(arrivalByPts.keys.first())
+            }
+        }
+
+    fun onAudio(bytes: Int) = synchronized(lock) { audioBytes += bytes }
+
+    fun onDrop(reason: Drop) = synchronized(lock) { drops[reason.ordinal]++ }
+
+    fun onFed() = synchronized(lock) { fed++ }
+
+    /** Decoder output released for display at [targetNs] while the clock read [nowNs]. */
+    fun onReleased(ptsUs: Long, targetNs: Long, nowNs: Long) = synchronized(lock) {
+        decoded++
+        if (targetNs < nowNs) {
+            lateReleases++
+            releaseLateUs.add(((nowNs - targetNs) / 1_000L).toInt())
+        }
+        val arrival = arrivalByPts.remove(ptsUs)
+        if (arrival != null) {
+            arrivalToReleaseUs.add(((maxOf(targetNs, nowNs) - arrival) / 1_000L).toInt())
+            decodeLatencyUs.add(((nowNs - arrival) / 1_000L).toInt())
+        }
+    }
+
+    /** A new frame reached the screen (TextureView latch or SurfaceView render callback). */
+    fun onPresented(nowNs: Long = System.nanoTime()) = synchronized(lock) {
+        presented++
+        if (lastPresentNs != 0L) {
+            val gapUs = ((nowNs - lastPresentNs) / 1_000L).toInt()
+            presentGapsUs.add(gapUs)
+            if (gapUs > 1_500_000 / fps) stutters++
+        }
+        lastPresentNs = nowNs
+    }
+
+    /**
+     * Emits one log line and resets the window. Call once per second.
+     * Returns the window's longest gap between frame arrivals in milliseconds,
+     * or -1 when no frames arrived.
+     */
+    fun flush(): Int {
+        var maxGapMs = -1
+        val line = synchronized(lock) {
+            maxGapMs = arrivalGapsUs.maxMs()
+            val line = buildString {
+                append(transport).append(' ')
+                append("arr=").append(arrived).append(" key=").append(arrivedKeyframes)
+                append(" vkbps=").append(videoBytes * 8 / 1000)
+                append(" akbps=").append(audioBytes * 8 / 1000)
+                append(" gap=").append(arrivalGapsUs.summaryMs())
+                append(" ptsgap=").append(ptsGapsUs.summaryMs()).append(" hskip=").append(hostSkips)
+                append(" qdelay=").append(excessDelayUs.summaryMs())
+                append(" fed=").append(fed).append(" dec=").append(decoded)
+                append(" drop=").append(Drop.entries.joinToString("/") { drops[it.ordinal].toString() })
+                append(" late=").append(lateReleases).append(':').append(releaseLateUs.summaryMs())
+                append(" a2r=").append(arrivalToReleaseUs.summaryMs())
+                append(" dlat=").append(decodeLatencyUs.summaryMs())
+                append(" pres=").append(presented).append(" pgap=").append(presentGapsUs.summaryMs())
+                append(" stutter=").append(stutters)
+                val more = extra()
+                if (more.isNotEmpty()) append(' ').append(more)
+            }
+            if (windowMinDelayUs != Long.MAX_VALUE) {
+                baselineMins.addLast(windowMinDelayUs)
+                while (baselineMins.size > BASELINE_WINDOWS) baselineMins.removeFirst()
+            }
+            windowMinDelayUs = Long.MAX_VALUE
+            arrived = 0
+            arrivedKeyframes = 0
+            videoBytes = 0
+            audioBytes = 0
+            arrivalGapsUs.clear()
+            ptsGapsUs.clear()
+            hostSkips = 0
+            excessDelayUs.clear()
+            drops.fill(0)
+            fed = 0
+            decoded = 0
+            lateReleases = 0
+            releaseLateUs.clear()
+            presented = 0
+            presentGapsUs.clear()
+            stutters = 0
+            arrivalToReleaseUs.clear()
+            decodeLatencyUs.clear()
+            line
+        }
+        Log.i(tag, line)
+        return maxGapMs
+    }
+
+    /** Small reusable sample buffer with p50/p95/max in milliseconds. */
+    private class IntSamples {
+        private var values = IntArray(256)
+        private var size = 0
+
+        fun add(value: Int) {
+            if (size == values.size) values = values.copyOf(size * 2)
+            values[size++] = value
+        }
+
+        fun clear() {
+            size = 0
+        }
+
+        fun maxMs(): Int = if (size == 0) -1 else values.copyOf(size).max() / 1000
+
+        fun summaryMs(): String {
+            if (size == 0) return "-"
+            val sorted = values.copyOf(size).also { it.sort() }
+            fun ms(index: Int) = "%.1f".format(Locale.ROOT, sorted[index.coerceIn(0, size - 1)] / 1000.0)
+            return "${ms(size / 2)}/${ms(size * 95 / 100)}/${ms(size - 1)}"
+        }
+    }
+
+    private companion object {
+        const val BASELINE_WINDOWS = 10
+    }
+}

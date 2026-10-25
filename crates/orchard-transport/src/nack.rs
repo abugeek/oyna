@@ -7,6 +7,19 @@
 
 use std::time::Duration;
 
+/// `fec_group_id` value that asks for every data shard of a frame.
+///
+/// A small inter-frame is often only a few datagrams sent back-to-back, so a
+/// single Wi-Fi aggregate loss can remove all of them. The receiver then has
+/// no group state to name, only a frame-id gap. Senders that predate this
+/// marker look up a group that does not exist and send nothing, so the request
+/// is wire-compatible in both directions.
+pub const WHOLE_FRAME_GROUP: u16 = u16::MAX;
+
+/// Placeholder index carried by a whole-frame NACK (the wire format requires
+/// at least one index).
+pub const WHOLE_FRAME_INDEX: u8 = u8::MAX;
+
 /// A request for missing data shards in one FEC group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NackRequest {
@@ -18,6 +31,25 @@ pub struct NackRequest {
     pub fec_group_id: u16,
     /// Data-shard indices to retransmit. The list is bounded by the deficit.
     pub indices: Vec<u8>,
+}
+
+impl NackRequest {
+    /// Builds a request for every data shard of `frame_id`.
+    #[must_use]
+    pub fn whole_frame(frame_id: u32, pts_us: u32) -> Self {
+        Self {
+            frame_id,
+            pts_us,
+            fec_group_id: WHOLE_FRAME_GROUP,
+            indices: vec![WHOLE_FRAME_INDEX],
+        }
+    }
+
+    /// Whether this request asks for the whole frame.
+    #[must_use]
+    pub fn is_whole_frame(&self) -> bool {
+        self.fec_group_id == WHOLE_FRAME_GROUP
+    }
 }
 
 /// Timing and retry bounds for NACK generation.
@@ -45,6 +77,25 @@ impl Default for NackPolicy {
 }
 
 impl NackPolicy {
+    /// Policy for a measured round-trip time on a lossy wireless link.
+    ///
+    /// Detection stays fast (a few milliseconds covers AMPDU reordering), but a
+    /// retry waits for the previous request to have had a chance to come back:
+    /// re-asking every 2 ms on a 20 ms path only multiplies duplicates. Four
+    /// attempts fit inside the mobile reorder grace.
+    #[must_use]
+    pub fn adaptive(rtt: Option<Duration>) -> Self {
+        let rtt = rtt.unwrap_or(Duration::from_millis(20));
+        let retry = (rtt * 3 / 2 + Duration::from_millis(4))
+            .clamp(Duration::from_millis(12), Duration::from_millis(80));
+        Self {
+            reorder_grace: Duration::from_millis(4),
+            tail_grace: Duration::from_millis(4),
+            min_interval: retry,
+            max_requests: 4,
+        }
+    }
+
     /// Creates a policy and rejects a zero retry budget.
     ///
     /// # Errors
@@ -79,6 +130,32 @@ pub enum NackPolicyError {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adaptive_retry_tracks_rtt_within_bounds() {
+        assert_eq!(
+            NackPolicy::adaptive(Some(Duration::from_millis(20))).min_interval,
+            Duration::from_millis(34)
+        );
+        assert_eq!(
+            NackPolicy::adaptive(Some(Duration::from_millis(1))).min_interval,
+            Duration::from_millis(12)
+        );
+        assert_eq!(
+            NackPolicy::adaptive(Some(Duration::from_millis(500))).min_interval,
+            Duration::from_millis(80)
+        );
+        assert_eq!(NackPolicy::adaptive(None).max_requests, 4);
+    }
+
+    #[test]
+    fn whole_frame_request_round_trips_marker() {
+        let request = NackRequest::whole_frame(7, 99);
+        assert!(request.is_whole_frame());
+        let decoded = crate::decode_nack(&crate::encode_nack(&request).unwrap()).unwrap();
+        assert!(decoded.is_whole_frame());
+        assert_eq!(decoded.frame_id, 7);
+    }
 
     #[test]
     fn rejects_zero_retry_budget() {

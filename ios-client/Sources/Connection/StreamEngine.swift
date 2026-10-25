@@ -14,6 +14,7 @@ actor StreamEngine {
     private var allowsReconfigure = false
     private var lastPacket = ProcessInfo.processInfo.systemUptime
     private var lastVideo = ProcessInfo.processInfo.systemUptime
+    private var supportsHeartbeat = false
     private var lastKeyframeRequest: Double = 0
     private var lastReport = ProcessInfo.processInfo.systemUptime
     private var lastFrameCount = 0
@@ -28,7 +29,12 @@ actor StreamEngine {
     private var quality: QualityController
     private var lastPing: UInt64 = 0
     private var audioEnabled: Bool
+    private var hostAudioCodecs: [String]?
     private let mediaToken: Data?
+    /// Second copies of the previous tick's sealed UDP NACKs. Uplink loss is
+    /// bursty, so each goes out twice 5-10 ms apart; the host drops whichever
+    /// copy arrives second as a replay.
+    private var uplinkResends: [Data] = []
 
     init(settings: ConnectionSettings) throws {
         self.settings = settings
@@ -59,7 +65,8 @@ actor StreamEngine {
             try await transport.send([.hello(codec: settings.codec, width: UInt16(settings.width),
                 height: UInt16(settings.height), fps: UInt16(settings.fps), bitrate: UInt32(settings.bitrate),
                 udpPort: udpPort, sessionID: sessionID)])
-            let (events, continuation) = AsyncThrowingStream<IncomingEvent, Error>.makeStream(bufferingPolicy: .bufferingOldest(128))
+            let (events, continuation) = AsyncThrowingStream<IncomingEvent, Error>.makeStream(
+                bufferingPolicy: .bufferingOldest(ReceiveQueue.datagramCapacity + 64))
             let pendingTick = Mutex(false)
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask { [transport] in
@@ -78,7 +85,7 @@ actor StreamEngine {
                     group.addTask {
                         for await data in udp.datagrams {
                             if Task.isCancelled { return }
-                            continuation.yield(.udp(data))
+                            if case .dropped = continuation.yield(.udp(data)) { udp.drops.add() }
                         }
                     }
                 }
@@ -110,9 +117,11 @@ actor StreamEngine {
                             for packet in try framer.append(data) { try await handle(packet, callbacks: callbacks) }
                         case .udp(let data):
                             guard streamDescription?.transport == 1 else { continue }
+                            lastPacket = ProcessInfo.processInfo.systemUptime
                             metrics.receivedBytes += UInt64(data.count)
                             receiver?.ingest(data)
                             for frame in receiver?.frames() ?? [] { try await decode(frame, callbacks: callbacks) }
+                            await deliverUDPAudio(callbacks: callbacks)
                         case .tick:
                             pendingTick.withLock { $0 = false }
                             try await tick(callbacks: callbacks)
@@ -141,7 +150,10 @@ actor StreamEngine {
             allowsReconfigure = false
             let stream = try StreamDescription(ack: packet.payload)
             guard stream.transport == 0 || receiver != nil else { throw WireError.malformed("UDP was not requested") }
-            if reconfiguring, stream.transport == 1 { receiver = try OPV2Receiver(sessionID: udpSessionID, token: mediaToken) }
+            if reconfiguring, stream.transport == 1 {
+                receiver = try OPV2Receiver(sessionID: udpSessionID, token: mediaToken)
+                uplinkResends.removeAll()
+            }
             streamDescription = stream
             metrics.displayID = stream.displayID
             decoder = VideoDecoder(stream: stream)
@@ -172,10 +184,15 @@ actor StreamEngine {
             guard features.version == 1, features.displays.count <= 32 else { throw WireError.malformed("capabilities version") }
             await callbacks.onFeatures(features)
             supportsFrameRateControl = features.frameRateControl == true
+            supportsHeartbeat = features.heartbeat == true
             await applyFrameRateConstraint()
-            if features.audio { try await transport.send([.control(21, value: audioEnabled ? 1 : 0)]) }
+            hostAudioCodecs = features.audioCodecs
+            if features.audio { try await transport.send([.control(21, value: audioControlValue)]) }
         case 13:
-            await callbacks.onAudio(try AudioPacket(payload: packet.payload))
+            for audio in try ReceivedAudio.parse(payload: packet.payload) {
+                if case .opus = audio { metrics.audioCodec = "opus/tcp" } else { metrics.audioCodec = "pcm" }
+                await callbacks.onAudio(audio)
+            }
             metrics.audioBuffers += 1
         case 14:
             guard packet.payload.count <= 65_536, let text = String(data: packet.payload, encoding: .utf8) else { throw WireError.malformed("clipboard text") }
@@ -200,6 +217,7 @@ actor StreamEngine {
         } catch {
             metrics.droppedFrames += 1
             consecutiveErrors += 1
+            metrics.decoderResets += 1
             decoder.reset()
             await callbacks.onNotice("Recovering video…")
             try await requestKeyframe()
@@ -216,20 +234,34 @@ actor StreamEngine {
 
     private func tick(callbacks: StreamCallbacks) async throws {
         let now = ProcessInfo.processInfo.systemUptime
-        if now - lastPacket > 8 { throw ClientError.timeout }
-        if now - lastVideo > 3 { try await requestKeyframe() }
-        if now - lastVideo > 12 { throw ClientError.timeout }
+        // A 2.4 GHz burst normally clears in well under a second. Ask for an
+        // IDR quickly instead of letting a single lost reference freeze the
+        // view for several seconds; only escalate to a reconnect if the path
+        // stays dead through several keyframe attempts. Hosts that send idle
+        // heartbeats can legitimately have no video for a static screen, so use
+        // datagram liveness for those sessions instead of the video watchdog.
+        if now - lastPacket > 5 { throw ClientError.timeout }
+        if !supportsHeartbeat {
+            if now - lastVideo > 1 { try await requestKeyframe() }
+            if now - lastVideo > 6 { throw ClientError.timeout }
+        }
         if let receiver, streamDescription?.transport == 1 {
             let (keyframe, controls) = receiver.poll()
-            if !controls.isEmpty { try await transport.send(controls) }
-            if keyframe { metrics.droppedFrames += 1; decoder?.reset(); try await requestKeyframe() }
+            let tcpControls = await sendUplink(controls, receiver: receiver)
+            if !tcpControls.isEmpty { try await transport.send(tcpControls) }
+            // A lost frame breaks only the reference chain. Keep the
+            // VideoToolbox session and skip to the next IDR.
+            if keyframe { metrics.droppedFrames += 1; decoder?.awaitKeyframe(); try await requestKeyframe() }
             for frame in receiver.frames() { try await decode(frame, callbacks: callbacks) }
+            await deliverUDPAudio(callbacks: callbacks)
         }
         guard now - lastReport >= 1 else { return }
         let elapsed = now - lastReport
         metrics.fps = Double(metrics.frameCount - lastFrameCount) / elapsed
         metrics.megabits = Double(metrics.receivedBytes - lastBytes) * 8 / elapsed / 1_000_000
         metrics.decodeMilliseconds = decodeCount == 0 ? 0 : decodeTotal / Double(decodeCount)
+        if let udp { metrics.udpQueueDrops = udp.drops.value }
+        metrics.skippedFrames = decoder?.skippedFrames ?? metrics.skippedFrames
         if settings.adaptiveQuality, let next = quality.update(rtt: metrics.rttMilliseconds,
             decodeMilliseconds: metrics.decodeMilliseconds, fps: Int(streamDescription?.fps ?? 60),
             dropped: metrics.droppedFrames - previousDrops, constrained: constrained) {
@@ -240,6 +272,10 @@ actor StreamEngine {
         lastBytes = metrics.receivedBytes
         lastReport = now
         decodeTotal = 0; decodeCount = 0
+        if let stats = receiver?.audioStats(), stats.received > 0 {
+            metrics.audioRecoveredFrames = Int(clamping: stats.recovered)
+            metrics.audioNacks = Int(clamping: stats.nacks)
+        }
         await callbacks.onMetrics(metrics)
         lastPing = UInt64(now * 1_000_000)
         var ping = Data(); ping.appendBE(lastPing)
@@ -247,6 +283,45 @@ actor StreamEngine {
         if let receiver, streamDescription?.transport == 1 {
             try await transport.send([receiver.report(rtt: UInt32(clamping: Int(metrics.rttMilliseconds)), fps: streamDescription?.fps ?? 60)])
         }
+    }
+
+    /// Control 21 value: Opus only when this device decodes it and the host
+    /// lists it in capabilities; PCM otherwise (older hosts, older clients).
+    private var audioControlValue: UInt32 {
+        AudioNegotiation.controlValue(enabled: audioEnabled, clientDecodesOpus: OpusSupport.isAvailable,
+                                      hostCodecs: hostAudioCodecs)
+    }
+
+    /// Opus frames released in order by the OPV2 jitter buffer.
+    private func deliverUDPAudio(callbacks: StreamCallbacks) async {
+        guard let receiver, streamDescription?.transport == 1 else { return }
+        for frame in receiver.audio() {
+            metrics.audioCodec = "opus/udp"
+            metrics.audioBuffers += 1
+            await callbacks.onAudio(.opus(frame))
+        }
+    }
+
+    /// Sends NACKs as sealed UDP datagrams when the host advertised the
+    /// uplink and the session is paired, and returns the ones that must still
+    /// go over TCP. Also sends the second copies queued by the previous tick.
+    private func sendUplink(_ controls: [OPV1Packet], receiver: OPV2Receiver) async -> [OPV1Packet] {
+        guard let udp, mediaToken != nil, let stream = streamDescription, stream.supportsUplinkNack else {
+            return controls
+        }
+        let port = stream.udpSourcePort
+        let resends = uplinkResends
+        uplinkResends.removeAll(keepingCapacity: true)
+        for datagram in resends { await udp.send(datagram, toPort: port) }
+        var tcp: [OPV1Packet] = []
+        for control in controls {
+            if let sealed = receiver.sealNack(control.payload), await udp.send(sealed, toPort: port) {
+                uplinkResends.append(sealed)
+            } else {
+                tcp.append(control)
+            }
+        }
+        return tcp
     }
 
     func setConstrained(_ value: Bool) async {
@@ -269,7 +344,7 @@ actor StreamEngine {
 
     func setAudio(_ enabled: Bool) async {
         audioEnabled = enabled
-        do { try await transport.send([.control(21, value: enabled ? 1 : 0)]) }
+        do { try await transport.send([.control(21, value: audioControlValue)]) }
         catch { await close() }
     }
 

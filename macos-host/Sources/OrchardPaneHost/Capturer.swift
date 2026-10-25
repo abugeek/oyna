@@ -12,7 +12,7 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     var onFrame: ((CVPixelBuffer, CMTime) -> Void)?
     var onError: ((String) -> Void)?
-    var onAudio: ((Data) -> Void)?
+    var onAudio: ((AudioSamples) -> Void)?
 
     private(set) var display: SCDisplay?
     private(set) var pointSize: CGSize = .zero
@@ -94,7 +94,7 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         if type == .audio {
-            if let audio = AudioCapture.encode(sampleBuffer) { onAudio?(audio) }
+            if let audio = AudioCapture.samples(sampleBuffer) { onAudio?(audio) }
             return
         }
         guard type == .screen, sampleBuffer.isValid else { return }

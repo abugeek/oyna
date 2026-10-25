@@ -251,11 +251,43 @@ final class ClientSession {
     private var lastHello: HelloRequest?
     private var peerOverride: String?
     private var selectedDisplayID: UInt32 = 0
-    private var audioEnabled = false
+    /// Negotiated audio encoding; nil while the client has audio off.
+    /// Guarded by writeLock.
+    private var audioEncoding: AudioEncoding?
+    /// Opus state is owned by whichever queue produces audio (the capture
+    /// queue, or the replay queue for --mock-stream); only one runs at a time.
+    private var opusEncoder: OpusEncoder?
+    private var opusEncoderGeneration: UInt64 = 0
+    private var audioGeneration: UInt64 = 0
+    private var audioStatsLoggedUs: UInt64 = 0
+    private var opusBytesSinceLog = 0
     private var replayRunning = false
     private var replayGeneration: UInt64 = 0
     private var replayClip: ReplayClip?
     private let replayQueue = DispatchQueue(label: "orchardpane.mock.replay", qos: .userInitiated)
+    /// Current ABR rung and encoder bitrate; kept so a resolution restart uses
+    /// the latest decision instead of the hello defaults.
+    private var activeResolutionPercent = 100
+    private var activeBitrateKbps = 0
+    /// Pointer coordinates remain in the geometry advertised by the last ACK;
+    /// an ABR resolution restart must not change the input mapping.
+    private var inputFrameSize = CGSize.zero
+    private var restartingMedia = false
+    private var lastUplinkLog = Date.distantPast
+
+    /// An authenticated OPV2 sender reads sealed client NACKs from its UDP
+    /// socket, so the client can skip the TCP control stream for repairs.
+    private var udpUplinkFlags: UInt8 {
+        udpSender != nil && mediaToken?.count == 32 ? 0x01 : 0
+    }
+
+    private func logUplinkStats(_ sender: UnsafeMutableRawPointer, final: Bool) {
+        guard mediaToken?.count == 32 else { return }
+        var accepted: UInt64 = 0
+        var rejected: UInt64 = 0
+        opv2_sender_uplink_stats(sender, &accepted, &rejected)
+        log("OPV2 UDP uplink\(final ? " (session end)" : ""): \(accepted) NACKs accepted, \(rejected) datagrams rejected")
+    }
 
     init(fd: Int32, options: HostOptions, mediaToken: Data?) {
         self.fd = fd
@@ -320,7 +352,10 @@ final class ClientSession {
         readLoop()
     }
 
-    private func startStream(hello: HelloRequest) throws {
+    private func startStream(hello: HelloRequest,
+                             resolutionPercent: Int = 100,
+                             bitrateOverride: Int? = nil,
+                             restart: Bool = false) throws {
         lastHello = hello
         if let path = options.mockStream {
             try startReplay(hello: hello, path: path)
@@ -336,7 +371,7 @@ final class ClientSession {
         // A 120 fps capture is only meaningful when the Mac is actually
         // scanning out at 120 Hz. The client opts in with hello flag bit 0;
         // the host operator can still disable the switch with --no-match-refresh.
-        if options.matchRefresh && hello.matchDisplayRefresh {
+        if !restart && options.matchRefresh && hello.matchDisplayRefresh {
             let actualRefresh = matchDisplayRefresh(displayID: display.displayID,
                                                     width: pixelWidth,
                                                     height: pixelHeight,
@@ -367,9 +402,26 @@ final class ClientSession {
         width = max(2, width & ~1)
         height = max(2, height & ~1)
 
+        // The ACK advertises this geometry for absolute and relative pointer
+        // input. Preserve it across ABR restarts; only the capture/encode size
+        // follows the resolution ladder.
+        let negotiatedInputSize = CGSize(width: width, height: height)
+        if !restart {
+            inputFrameSize = negotiatedInputSize
+        }
+
+        // Apply the ABR resolution rung after preserving the source aspect
+        // ratio. A 720p session therefore steps 1280x720 -> 960x540 -> 640x360.
+        let scale = max(50, min(100, resolutionPercent))
+        if scale != 100 {
+            width = max(2, (width * scale / 100) & ~1)
+            height = max(2, (height * scale / 100) & ~1)
+        }
+
         // The viewer negotiates its own rate, but the operator's --bitrate is a
         // hard ceiling so a remote user cannot saturate a constrained link.
-        let bitrate = min(min(max(1000, Int(hello.bitrateKbps)), max(1000, options.bitrateKbps)), 100_000)
+        let bitrate = min(min(max(1000, bitrateOverride ?? Int(hello.bitrateKbps)),
+                              max(1000, options.bitrateKbps)), 100_000)
 
         let codec = VideoCodec(rawValue: hello.codec) ?? .h264
         let qualityFactor = hello.qualityPercent.map { Double($0) / 100.0 } ?? options.qualityFactor
@@ -395,12 +447,21 @@ final class ClientSession {
 
         let injector = InputInjector(
             pointSize: pointBounds.size,
-            frameSize: CGSize(width: width, height: height), origin: pointBounds.origin
+            frameSize: inputFrameSize == .zero ? negotiatedInputSize : inputFrameSize,
+            origin: pointBounds.origin
         )
         self.injector = injector
 
-        let udpSourcePort = startUDPSender(hello: hello, bitrate: bitrate)
+        // A resolution restart keeps the existing connected UDP socket: the
+        // client keeps sending to the port advertised in the original ACK.
+        let udpSourcePort: UInt16? = if restart {
+            udpSender.map { opv2_sender_local_port($0) }
+        } else {
+            startUDPSender(hello: hello, bitrate: bitrate)
+        }
         let udpActive = udpSourcePort != nil
+        activeResolutionPercent = scale
+        activeBitrateKbps = bitrate
 
         capturer.onFrame = { pixelBuffer, time in
             let seconds = CMTimeGetSeconds(time)
@@ -411,12 +472,13 @@ final class ClientSession {
                            ptsMicros: micros,
                            captureHostUs: hostMonotonicMicros())
         }
-        capturer.onAudio = { [weak self] payload in
-            guard let self else { return }
-            self.writeLock.lock()
-            let enabled = self.audioEnabled && self.ready && !self.closed
-            self.writeLock.unlock()
-            if enabled { self.sendPacket(type: .audio, flags: 0, payload: payload) }
+        capturer.onAudio = { [weak self, weak encoder] samples in
+            guard let self, let encoder else { return }
+            // Audio sample buffers carry raw host-clock time while video PTS is
+            // relative to the first encoded frame. Clients schedule both on one
+            // playout clock, so audio must use the video timeline or the clock
+            // keeps re-anchoring between the two and drops audio as late.
+            self.handleAudio(samples) { encoder.streamPts(hostMicros: $0) }
         }
 
         encoder.onFrame = { [weak self] frame in
@@ -445,7 +507,8 @@ final class ClientSession {
             pointWidth: Float(pointBounds.width),
             pointHeight: Float(pointBounds.height),
             transport: udpActive ? 1 : 0,
-            udpSourcePort: udpSourcePort ?? 0
+            udpSourcePort: udpSourcePort ?? 0,
+            uplinkFlags: udpUplinkFlags
         )
 
         do {
@@ -454,6 +517,12 @@ final class ClientSession {
             // The handshake has not been answered yet; `run` reports the
             // failure to the client before closing the socket.
             throw error
+        }
+
+        guard !restart else {
+            // ready stays true across a resolution restart; only the encoder
+            // and capture geometry change.
+            return
         }
 
         // Write the ack and open the video gate under the same lock, otherwise
@@ -521,11 +590,15 @@ final class ClientSession {
                 }
             case .feedback:
                 if let event = FeedbackEvent.parse(payload), let sender = udpSender {
+                    if Date().timeIntervalSince(lastUplinkLog) >= 10 {
+                        lastUplinkLog = Date()
+                        logUplinkStats(sender, final: false)
+                    }
                     var decision = Opv2Decision(target_bitrate_bps: 0,
                                                 fec_parity_shards: 0,
                                                 changed: 0,
                                                 reason: 0,
-                                                reserved: 0)
+                                                resolution_percent: 100)
                     let result = opv2_sender_feedback(sender,
                                                       event.receivedPackets,
                                                       event.lostPackets,
@@ -538,8 +611,22 @@ final class ClientSession {
                                                       &decision)
                     if result == 0, decision.changed != 0 {
                         let kbps = max(1000, Int(decision.target_bitrate_bps / 1000))
+                        activeBitrateKbps = kbps
                         encoder?.setBitrate(kbps: kbps)
-                        log("OPV2 ABR: \(kbps) kbps, parity \(decision.fec_parity_shards)")
+                        log("OPV2 ABR: \(kbps) kbps, parity \(decision.fec_parity_shards), resolution \(decision.resolution_percent)%")
+                        if decision.reason == 1 {
+                            encoder?.requestKeyframe()
+                        }
+                        let targetResolution = Int(decision.resolution_percent)
+                        if (50...100).contains(targetResolution),
+                           targetResolution != activeResolutionPercent {
+                            do {
+                                try reconfigureResolution(percent: targetResolution)
+                            } catch {
+                                sendPacket(type: .notice, flags: 0,
+                                           payload: Data("Resolution change failed: \(error)".utf8))
+                            }
+                        }
                     }
                 }
             case .clipboard:
@@ -563,6 +650,7 @@ final class ClientSession {
             if kbps != requested {
                 log("client requested \(requested) kbps; host ceiling is \(cap) kbps")
             }
+            activeBitrateKbps = kbps
             encoder?.setBitrate(kbps: kbps)
             if let sender = udpSender {
                 _ = opv2_sender_set_bitrate(sender, UInt32(kbps) * 1000)
@@ -575,9 +663,18 @@ final class ClientSession {
         case .capabilities:
             sendCapabilities()
         case .audio:
+            let encoding = AudioNegotiation.hostEncoding(controlValue: event.value,
+                                                         hostEncodesOpus: opusOffered)
             writeLock.lock()
-            audioEnabled = event.value != 0
+            let changed = audioEncoding != encoding
+            audioEncoding = encoding
+            if changed { audioGeneration &+= 1 }
+            let udp = udpSender != nil
             writeLock.unlock()
+            if changed {
+                let route = encoding == .opus ? (udp ? " over OPV2 UDP" : " over TCP") : ""
+                log("client audio: \(encoding.map { $0.capabilityName } ?? "off")\(route)")
+            }
         case .clipboardRead:
             let text = options.mockStream == nil ? HostClipboard.read() : "OrchardPane mock clipboard"
             sendPacket(type: .clipboard, flags: 0, payload: OPV1Packet.clipboard(text).payload)
@@ -590,7 +687,9 @@ final class ClientSession {
                 } else if ![1, 2].contains(event.value) { throw HostError.capture("mock display unavailable") }
                 stopMedia()
                 selectedDisplayID = event.value
-                try startStream(hello: hello)
+                try startStream(hello: hello,
+                                 resolutionPercent: activeResolutionPercent,
+                                 bitrateOverride: activeBitrateKbps)
             } catch {
                 sendPacket(type: .notice, flags: 0, payload: Data("Display switch failed: \(error)".utf8))
             }
@@ -639,7 +738,9 @@ final class ClientSession {
 
     private func sendCapabilities() {
         do {
-            let features = HostFeatures(audio: true, clipboard: true, displays: try availableDisplayList(), frameRateControl: options.mockStream == nil)
+            let features = HostFeatures(audio: true, clipboard: true, displays: try availableDisplayList(),
+                                        frameRateControl: options.mockStream == nil, heartbeat: true,
+                                        audioCodecs: opusOffered ? ["pcm", "opus"] : ["pcm"])
             sendPacket(type: .capabilities, flags: 0, payload: try JSONEncoder().encode(features))
         } catch { log("capabilities unavailable: \(error)") }
     }
@@ -652,7 +753,8 @@ final class ClientSession {
         let udpActive = udpSourcePort != nil
         let ack = encodeHelloAck(status: .ok, codec: hello.codec, width: 1280, height: 720,
             fps: UInt16(fps), displayID: selectedDisplayID == 0 ? 1 : selectedDisplayID, pointWidth: 1280, pointHeight: 720,
-            transport: udpActive ? 1 : 0, udpSourcePort: udpSourcePort ?? 0)
+            transport: udpActive ? 1 : 0, udpSourcePort: udpSourcePort ?? 0,
+            uplinkFlags: udpUplinkFlags)
         sendPacket(type: .helloAck, flags: 0, payload: ack)
         writeLock.lock()
         ready = true
@@ -667,12 +769,11 @@ final class ClientSession {
             while let self {
                 self.writeLock.lock()
                 let running = self.replayRunning && !self.closed && self.replayGeneration == generation
-                let audio = self.audioEnabled
                 self.writeLock.unlock()
                 guard running else { return }
                 let frame = clip.frames[index % clip.frames.count]
                 self.sendEncoded(VideoFrame(ptsMicros: pts, captureHostUs: hostMonotonicMicros(), keyframe: frame.0, data: frame.1))
-                if audio { self.sendPacket(type: .audio, flags: 0, payload: Self.mockAudio(pts: pts, frames: 48_000 / fps)) }
+                self.handleAudio(Self.mockAudio(pts: pts, frames: 48_000 / fps)) { $0 }
                 pts += UInt64(1_000_000 / fps)
                 index += 1
                 deadline += 1 / Double(fps)
@@ -710,16 +811,119 @@ final class ClientSession {
         return localPort
     }
 
-    private static func mockAudio(pts: UInt64, frames: Int) -> Data {
-        var writer = ByteWriter()
-        writer.u64(pts); writer.u32(48_000); writer.u8(2); writer.u8(1); writer.u16(0)
-        var pcm = Data(capacity: frames * 4)
-        for frame in 0..<frames {
-            var sample = Int16(sin((Double(pts) / 1_000_000 + Double(frame) / 48_000) * 440 * 2 * .pi) * 2000).littleEndian
-            withUnsafeBytes(of: &sample) { pcm.append(contentsOf: $0); pcm.append(contentsOf: $0) }
+    /// Opus is offered when this Mac can encode it and the operator allows it.
+    private var opusOffered: Bool { !options.disableOpus && OpusEncoder.isAvailable }
+
+    /// Sends one captured audio buffer in the negotiated encoding.
+    ///
+    /// `rebase` maps a host-clock PTS onto the video timeline (nil until the
+    /// first video frame sets the base). Opus leaves on the OPV2 sender when
+    /// UDP is active, sealed with the session's AES-GCM key when paired, and
+    /// otherwise as OPV1 type 13 on the reliable connection. Runs on the
+    /// capture (or replay) queue.
+    private func handleAudio(_ samples: AudioSamples, rebase: (UInt64) -> UInt64?) {
+        writeLock.lock()
+        let encoding = (ready && !closed) ? audioEncoding : nil
+        let generation = audioGeneration
+        let sender = udpSender
+        writeLock.unlock()
+        guard let encoding else {
+            opusEncoder = nil
+            return
         }
-        writer.append(pcm)
-        return writer.data
+        switch encoding {
+        case .pcm:
+            if let pts = rebase(samples.ptsMicros) {
+                sendPacket(type: .audio, flags: 0, payload: AudioCapture.pcmPayload(samples, ptsMicros: pts))
+            }
+        case .opus:
+            if opusEncoder == nil || opusEncoderGeneration != generation {
+                opusEncoder = OpusEncoder(bitrate: UInt32(options.audioBitrateKbps * 1000))
+                opusEncoderGeneration = generation
+                if let sender {
+                    _ = opv2_sender_set_audio_redundancy(sender, UInt8(options.audioRedundancy))
+                }
+            }
+            guard let opusEncoder else { return }
+            for (hostPts, packet) in opusEncoder.encode(samples) {
+                guard let pts = rebase(hostPts) else { continue }
+                opusBytesSinceLog += packet.count
+                if let sender {
+                    let result = packet.withUnsafeBytes { raw -> Int32 in
+                        guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+                        return opv2_sender_send_audio(sender, base, packet.count, pts,
+                                                      OpusEncoder.sampleRate, OpusEncoder.channels,
+                                                      UInt32(OpusEncoder.frameMicros))
+                    }
+                    if result != 0 { log("OPV2 audio send failed (code \(result))") }
+                } else {
+                    sendPacket(type: .audio, flags: 0,
+                               payload: OpusAudioPacket(ptsMicroseconds: pts, frames: [packet]).payload)
+                }
+            }
+            logAudioStats(sender: sender)
+        }
+    }
+
+    private func logAudioStats(sender: UnsafeMutableRawPointer?) {
+        let now = hostMonotonicMicros()
+        if audioStatsLoggedUs == 0 { audioStatsLoggedUs = now; return }
+        let elapsed = now &- audioStatsLoggedUs
+        guard elapsed >= 10_000_000 else { return }
+        var sent: UInt64 = 0
+        var repaired: UInt64 = 0
+        if let sender { opv2_sender_get_audio_stats(sender, &sent, &repaired) }
+        log("opus audio \(opusBytesSinceLog * 8 / Int(max(1, elapsed / 1_000))) kbps"
+            + (sender == nil ? " (TCP)" : ", udp datagrams=\(sent) repairs=\(repaired)"))
+        opusBytesSinceLog = 0
+        audioStatsLoggedUs = now
+    }
+
+    private static func mockAudio(pts: UInt64, frames: Int) -> AudioSamples {
+        var interleaved = [Float](repeating: 0, count: frames * 2)
+        for frame in 0..<frames {
+            let value = Float(sin((Double(pts) / 1_000_000 + Double(frame) / 48_000) * 440 * 2 * .pi) * 2000 / 32767)
+            interleaved[frame * 2] = value
+            interleaved[frame * 2 + 1] = value
+        }
+        return AudioSamples(ptsMicros: pts, interleaved: interleaved)
+    }
+
+    /// Tears down capture/encode/input while preserving the control and UDP
+    /// sockets. Used by the ABR resolution ladder.
+    private func stopVideoOnly() {
+        capturer?.onFrame = nil
+        capturer?.onAudio = nil
+        capturer?.onError = nil
+        if let capturer { stopCaptureSync(capturer) }
+        capturer = nil
+        encoder?.onFrame = nil
+        encoder?.invalidate()
+        encoder = nil
+        injector?.releaseAll()
+        injector = nil
+    }
+
+    private func reconfigureResolution(percent: Int) throws {
+        guard options.mockStream == nil, !restartingMedia, let hello = lastHello else { return }
+        let target = max(50, min(100, percent))
+        guard target != activeResolutionPercent else { return }
+        restartingMedia = true
+        defer { restartingMedia = false }
+        let previous = activeResolutionPercent
+        log("ABR resolution \(previous)% -> \(target)%")
+        stopVideoOnly()
+        do {
+            try startStream(hello: hello, resolutionPercent: target,
+                            bitrateOverride: activeBitrateKbps, restart: true)
+            encoder?.requestKeyframe()
+        } catch {
+            log("resolution restart failed: \(error); restoring \(previous)%")
+            try? startStream(hello: hello, resolutionPercent: previous,
+                             bitrateOverride: activeBitrateKbps, restart: true)
+            encoder?.requestKeyframe()
+            throw error
+        }
     }
 
     private func stopMedia() {
@@ -740,7 +944,11 @@ final class ClientSession {
         encoder = nil
         injector?.releaseAll()
         injector = nil
-        if let sender = udpSender { opv2_sender_free(sender); udpSender = nil }
+        if let sender = udpSender {
+            logUplinkStats(sender, final: true)
+            opv2_sender_free(sender)
+            udpSender = nil
+        }
     }
 
     @discardableResult
@@ -847,6 +1055,7 @@ final class ClientSession {
         injector?.releaseAll()
 
         if let sender = udpSender {
+            logUplinkStats(sender, final: true)
             opv2_sender_free(sender)
             udpSender = nil
         }

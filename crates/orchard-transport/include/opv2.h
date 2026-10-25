@@ -27,7 +27,7 @@ typedef struct Opv2Decision {
     uint8_t fec_parity_shards;
     uint8_t changed;
     uint8_t reason; /* 0 hold, 1 decrease, 2 increase */
-    uint8_t reserved;
+    uint8_t resolution_percent; /* encoder scale, 100/75/50 */
 } Opv2Decision;
 
 Opv2SenderHandle opv2_sender_new(uint32_t session_id,
@@ -37,6 +37,17 @@ Opv2SenderHandle opv2_sender_new(uint32_t session_id,
                                  uint8_t data_shards,
                                  uint8_t parity_shards,
                                  uint32_t queue_frames);
+
+/* Authenticated/encrypted OPV2 sender keyed by the 32-byte pairing token. */
+Opv2SenderHandle opv2_sender_new_authenticated(uint32_t session_id,
+                                               const char *peer_ip,
+                                               uint16_t peer_port,
+                                               uint32_t bitrate_bps,
+                                               uint8_t data_shards,
+                                               uint8_t parity_shards,
+                                               uint32_t queue_frames,
+                                               const uint8_t *token,
+                                               size_t token_len);
 
 int32_t opv2_sender_send_frame(Opv2SenderHandle sender,
                                const uint8_t *data,
@@ -61,9 +72,30 @@ int32_t opv2_sender_feedback(Opv2SenderHandle sender,
                              uint16_t playout_queue,
                              Opv2Decision *out_decision);
 
+/* Opus audio (one packet per call) on the media socket; sealed like video. */
+int32_t opv2_sender_send_audio(Opv2SenderHandle sender,
+                               const uint8_t *data,
+                               size_t len,
+                               uint64_t pts_us,
+                               uint32_t sample_rate,
+                               uint8_t channels,
+                               uint32_t frame_duration_us);
+/* Previous frames repeated in each audio datagram, 0-3. */
+int32_t opv2_sender_set_audio_redundancy(Opv2SenderHandle sender, uint8_t frames);
+void opv2_sender_get_audio_stats(Opv2SenderHandle sender,
+                                 uint64_t *out_sent,
+                                 uint64_t *out_retransmits);
+
 int32_t opv2_sender_set_bitrate(Opv2SenderHandle sender, uint32_t bitrate_bps);
 int32_t opv2_sender_set_parity(Opv2SenderHandle sender, uint8_t parity_shards);
+uint16_t opv2_sender_local_port(Opv2SenderHandle sender);
 void opv2_sender_get_stats(Opv2SenderHandle sender, Opv2SenderStats *out_stats);
+
+/* UDP uplink counters for an authenticated sender: sealed client NACKs
+ * accepted, and datagrams on the sender socket that were rejected. */
+void opv2_sender_uplink_stats(Opv2SenderHandle sender,
+                              uint64_t *out_accepted,
+                              uint64_t *out_rejected);
 void opv2_sender_free(Opv2SenderHandle sender);
 
 #ifdef __cplusplus

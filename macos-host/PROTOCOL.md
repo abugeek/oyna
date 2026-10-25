@@ -81,7 +81,7 @@ rounds both dimensions down to even numbers, and reports the result in
 `helloAck`. It never upscales: a 1080p desktop stays 1080p even if the client
 asks for 1440p.
 
-## helloAck (type 2, payload 21)
+## helloAck (type 2, payload 25)
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -94,10 +94,17 @@ asks for 1440p.
 | 12 | 4 | display width in points (float32) |
 | 16 | 4 | display height in points (float32) |
 | 20 | 1 | transport: 0 = OPV1 TCP video, 1 = OPV2 UDP video |
+| 21 | 1 | input space: 0 = video pixels, 1 = display points |
+| 22 | 2 | sender UDP source port (0 when TCP video) |
+| 24 | 1 | UDP uplink flags: bit 0 = host accepts sealed NACK datagrams |
 
-The point size lets the client map framebuffer pixels to CGEvent coordinates
-for remote input. On a 2× Retina display the point size is half the pixel
-size.
+The point size and input-space byte tell the client which coordinate space
+absolute mouse packets use. macOS reports `input_space=0`, so input coordinates
+are encoded video pixels even when the stream is smaller than the desktop.
+Windows reports `input_space=1`, so input coordinates are desktop points. On a
+2× Retina display the point size is half the pixel size. Older 21-byte ACKs are
+treated as video-pixel input. Older 24-byte ACKs have no uplink flags; every
+client parser ignores bytes past the ones it knows.
 
 The codec byte is the codec the host actually started, which may differ from
 the request during fallback. A host pinned with `--codec h264` answers an HEVC
@@ -163,6 +170,30 @@ The host retransmits cached datagrams with the OPV2 `RETRANSMIT` flag. A NACK is
 only advisory: the receiver's retry budget and the sender's cache bounds decide
 whether a packet can be recovered.
 
+### UDP uplink NACKs
+
+A TCP NACK queued behind a stalled segment waits for TCP's retransmission
+timer; on a 2.4 GHz phone whose radio leaves for Bluetooth every ~0.6 s that
+head-of-line delay hit every repair. When `helloAck` byte 24 has bit 0 set and
+the session is paired, the client instead sends each NACK as an OPV2 datagram
+from its media UDP socket to the sender UDP source port:
+
+- OPV2 header type `5` (nack), the client's session id, `frame_id` and
+  `fec_group_id` of the request, payload = the type-9 layout above.
+- Sealed exactly like media (`AUTHENTICATED` flag, 8-byte counter, AES-256-GCM,
+  header + counter as AAD) but with a separate key: HKDF-SHA256 over the
+  pairing token with salt `orchardpane-opv2-v1` and info
+  `opv2-udp-uplink-aes256gcm`. The client counter starts at 0 per session and
+  never shares the host's nonce space.
+- The host drops datagrams that are plaintext, fail authentication, name
+  another session, replay a counter (128-entry window), or exceed 512 NACKs per
+  second. Answers come only from the bounded retransmit cache, so a NACK cannot
+  make the host send anything it has not already sent.
+- The client sends each sealed datagram twice, 5-10 ms apart; the host drops
+  the later copy as a replay. Unpaired sessions, older hosts, and a client
+  whose UDP NACKs see no retransmission for 48 requests over 3 s keep using
+  type-9 TCP NACKs. Receiver reports stay on TCP.
+
 ## feedback (type 10, payload 28)
 
 Six big-endian `u32` values followed by two `u16` values:
@@ -171,8 +202,13 @@ Six big-endian `u32` values followed by two `u16` values:
 `rtt_ms`, `arrival_gap_p95_ms`, `decode_queue`, `playout_queue`.
 
 The host's conservative ABR controller uses this report to lower the encoder
-bitrate and raise FEC parity on sustained loss. It increases only after several
-clean reports and a minimum interval.
+bitrate and raise FEC parity on sustained loss. After two sustained-stress
+reports it also drops one resolution rung (100% -> 75% -> 50% of the negotiated
+size, so 720p becomes 540p and then 360p). Bitrate climbs 5% after clean reports
+and a 250 ms interval; resolution climbs one rung only after ten clean reports
+and ten seconds. Both hosts emit a fresh IDR after an ABR change. The macOS host
+restarts capture/encode at the new size while keeping its TCP control socket and
+connected UDP media socket.
 
 ## mouse (type 4, payload 12)
 
@@ -191,10 +227,11 @@ the host derives the newly pressed button by diffing; for `up` it derives the
 released button the same way. This makes duplicate or dropped packets
 self-correcting.
 
-Action 4 is the pointer-locked game path implemented by the Windows host. `x`
-and `y` are signed int16 pixel deltas (encoded in the two big-endian u16 fields),
-`buttons` is the complete state, and the scroll fields carry signed wheel
-deltas. The Mac host ignores action 4 and keeps using absolute actions 0-3.
+Action 4 is the pointer-locked game path implemented by both hosts. `x` and `y`
+are signed int16 deltas (encoded in the two big-endian u16 fields), `buttons` is
+the complete state, and the scroll fields carry signed wheel deltas. Windows
+injects a coalesced relative move; macOS scales the deltas from video pixels to
+display points and applies button transitions atomically with the move.
 
 Scroll values are in pixels. Positive `scroll y` means "wheel up" (content
 moves down), i.e. the opposite sign of `WheelEvent.deltaY` in the browser.
@@ -268,7 +305,8 @@ excludes Windows compositor and panel scanout.
    transport byte. On status `2` the client may retry once with H.264.
 4. Host starts capture. With transport `0` it streams `video` packets on TCP;
    with transport `1` it streams OPV2 media on UDP and keeps TCP for control.
-5. Input, control, NACK, and feedback packets flow on TCP at any time.
+5. Input, control, NACK, and feedback packets flow on TCP at any time (NACKs
+   move to UDP when negotiated; see "UDP uplink NACKs").
 6. Either side closes the socket. The host stops capture and returns to the
    accept loop.
 
@@ -311,8 +349,10 @@ After TLS reaches ready, before OPV1:
 The host limits simultaneous TLS bridges to eight, stores its identity only in
 its private directory (0700, files 0600), and imports the PKCS#12 identity into
 memory without installing it in the user's keychain. Paired mode needs macOS 15+.
-Paired video/audio/input/clipboard stay on TLS/TCP; OPV2 is rejected for paired
-sessions because its current datagrams are unauthenticated and unencrypted.
+Paired input/clipboard/control stay on TLS/TCP. Paired OPV2 media (video,
+parity, heartbeats, and Opus audio) is sealed with AES-256-GCM under a key
+derived from the pairing token; a paired receiver rejects plaintext datagrams,
+so there is no plaintext downgrade.
 Bonjour TXT `security` is `pinned-tls13` or `legacy`. TXT `features` advertises
 `audio,clipboard,displays`; actual support is negotiated below. Discovery metadata
 is a hint, never a substitute for certificate/token verification.
@@ -326,20 +366,29 @@ feature commands unless the capability is advertised.
 | Type | Direction | Payload |
 | --- | --- | --- |
 | 12 capabilities | host → client | UTF-8 JSON, up to 32 KB |
-| 13 audio | host → client | header below + interleaved PCM |
+| 13 audio | host → client | header below + interleaved PCM, or Opus when negotiated |
 | 14 clipboard | either | up to 65,536 UTF-8 bytes, no split Unicode scalar |
 | 15 notice | host → client | human-readable UTF-8 status |
 
 Capabilities version 1 contains `version:1`, `audio:Bool`, `clipboard:Bool`,
-`displays:[{id:UInt32,name:String,width:Int,height:Int}]`, and optional
-`frameRateControl:Bool`. Clients bound the display list to 32 entries.
+`displays:[{id:UInt32,name:String,width:Int,height:Int}]`, optional
+`frameRateControl:Bool`, optional `heartbeat:Bool`, and optional
+`audioCodecs:[String]` (`"pcm"`, `"opus"`; absent means PCM only). Clients bound the display
+list to 32 entries.
+
+When `heartbeat:true`, the OPV2 sender emits an authenticated (when paired)
+`Ping` datagram about once per second even with no encoded frames. A client
+using UDP should treat any datagram as liveness and re-run the hello with a new
+UDP port after roughly three seconds of silence. Three consecutive recoveries
+may fall back to OPV1/TCP; a default-network change should reset that budget. Do not
+infer liveness from video frames: a static screen legitimately produces none.
 
 Control type 6 adds commands (one command byte plus optional big-endian u32):
 
 | Command | Value | Behavior |
 | --- | --- | --- |
 | 20 | absent | request capability packet |
-| 21 | 0 or 1 | disable/enable host audio, initially off |
+| 21 | 0, 1, or 2 | 0 disables host audio (initially off), 1 enables PCM, 2 enables Opus (see below) |
 | 22 | display ID | release input, stop old media, select display and send a new helloAck |
 | 23 | absent | explicitly fetch clipboard as packet type 14 |
 
@@ -362,9 +411,72 @@ Audio type 13 header (16 bytes):
 | 0 | 8 | PTS in microseconds, big-endian |
 | 8 | 4 | sample rate (24,000 / 44,100 / 48,000), big-endian |
 | 12 | 1 | channels (1 or 2) |
-| 13 | 1 | encoding (1 = signed 16-bit little-endian PCM) |
+| 13 | 1 | encoding (1 = signed 16-bit little-endian PCM, 2 = Opus) |
 | 14 | 2 | reserved zero |
-| 16 | remaining | interleaved PCM, whole frames, maximum 200 ms |
+| 16 | remaining | encoding 1: interleaved PCM, whole frames, maximum 200 ms |
+
+For encoding 2 the reserved `u16` at offset 14 carries the samples per Opus
+frame (960 = 20 ms at 48 kHz), and the body is one or more `u16` big-endian
+length-prefixed Opus packets (each 1-1275 bytes), consecutive from the PTS.
+
+### Opus audio negotiation
+
+1. The host lists `audioCodecs` in capabilities. The macOS host lists
+   `["pcm","opus"]` when AudioToolbox can create an Opus encoder and the
+   operator did not pass `--no-opus`. The Windows host does the same with a
+   pure-Rust Opus encoder (`opus-rs`, no C toolchain) and `--no-opus`.
+2. A client that can decode Opus and sees `"opus"` sends control 21 with value
+   `2`. Every other client sends `1`. Older clients therefore always get PCM, and
+   older hosts never see value 2 (if one did, any non-zero value means PCM there).
+3. The host answers value 2 with Opus (48 kHz stereo, 20 ms frames, 96 kbps
+   target, `--audio-bitrate` to change) and value 1 with PCM. It logs
+   `client audio: opus over OPV2 UDP` (or `over TCP`).
+4. Route: when the session's OPV2 UDP sender is active, Opus frames leave as
+   OPV2 audio datagrams on the same socket and AES-GCM key as video; otherwise
+   they are type 13 packets with encoding 2 on the reliable connection.
+
+A client must still check the encoding byte of every type 13 packet.
+
+Clients: Android decodes with MediaCodec, iOS with AVAudioConverter
+(`kAudioFormatOpus`), and the Tauri viewer with WebCodecs `AudioDecoder`. Each
+asks for Opus only after probing its decoder, so a device or webview without
+one keeps sending `1`. The Tauri viewer requests capabilities (command 20)
+after the helloAck and upgrades from `1` to `2` when they arrive. Decoded
+output trails the PTS by the encoder's 6.5 ms lookahead; clients subtract it.
+
+### OPV2 audio datagrams
+
+OPV2 packet type `10` carries audio. It never enters the video assembler, the
+video loss counters, or the ABR arrival-gap statistics. Header fields:
+`frame_id` = audio sequence number of the newest frame (consecutive per frame,
+restarting at 0 for each sender), `pts_us` = its low 32 PTS bits,
+`frame_size` = payload length, `fragment_count` = 1, FEC fields zero,
+`frame_checksum` = FNV-1a over the payload. Payload:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | encoding, `2` = Opus |
+| 1 | 1 | channels (1 or 2) |
+| 2 | 1 | frame count `n` (1-4), newest first |
+| 3 | 1 | reserved, zero |
+| 4 | 4 | sample rate |
+| 8 | 4 | frame duration in microseconds (20,000) |
+| 12 | 8 | PTS of the newest frame in microseconds, video timeline |
+| 20 | ... | `n` x (`u16` length, Opus packet) |
+
+Frame `i` has sequence `frame_id - i` and PTS `pts - i * duration`. With
+`--audio-redundancy N` (default 0) each datagram repeats the previous `N`
+frames, which repairs isolated losses without a round trip.
+
+Burst loss is repaired by NACK. The receiver releases frames strictly in
+sequence; a gap holds later frames, and after 25 ms (reordering/redundancy
+grace) the client sends an ordinary type 9 NACK with `fec_group_id = 0xFFFE`,
+`frame_id` = first missing sequence, and the indices = offsets of the missing
+sequences from it. Retries follow the measured repair time (40-120 ms, at most
+five). The host keeps the last 64 frames (1.28 s) and resends the named frames
+with the OPV2 `RETRANSMIT` flag. A frame still missing after 320 ms is declared
+lost and skipped (the player fills the PTS gap with silence); gaps longer than
+64 frames are skipped at once. Senders without audio ignore group `0xFFFE`.
 
 The macOS host captures 48 kHz stereo system audio, excluding its own process.
 Audio starts only after command 21. Clipboard transfers are explicit text actions;

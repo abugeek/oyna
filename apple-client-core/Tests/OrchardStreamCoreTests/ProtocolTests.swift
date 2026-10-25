@@ -61,6 +61,72 @@ import Testing
     #expect(throws: WireError.self) { try StreamDescription(ack: Data()) }
 }
 
+@Test func helloAckSeparatesVideoAndInputSpaces() throws {
+    var ack = Data([0,1,5,0,2,208,0,30])
+    ack.appendBE(UInt32(7))
+    ack.appendBE(Float(3840).bitPattern)
+    ack.appendBE(Float(2160).bitPattern)
+    ack.append(contentsOf: [0, 1]) // TCP video, desktop-point input
+    ack.appendBE(UInt16(42000))
+    let stream = try StreamDescription(ack: ack)
+    #expect(stream.width == 1280 && stream.height == 720)
+    #expect(stream.inputSpace == 1)
+    #expect(stream.udpSourcePort == 42000)
+    #expect(stream.inputWidth == 3840 && stream.inputHeight == 2160)
+    let point = VideoGeometry.remotePoint(CGPoint(x: 200, y: 300), in: CGSize(width: 400, height: 600),
+        width: 1280, height: 720, inputWidth: stream.inputWidth, inputHeight: stream.inputHeight)
+    #expect(point?.0 == 1920 && point?.1 == 1080)
+
+    // macOS reports desktop points but asks for video-pixel input.
+    ack[20] = 0
+    ack[21] = 0
+    let videoPixels = try StreamDescription(ack: ack)
+    #expect(videoPixels.inputWidth == 1280 && videoPixels.inputHeight == 720)
+}
+
+@Test func helloAckParsesTheUplinkNackFlag() throws {
+    var ack = Data([0,1,5,0,2,208,0,30])
+    ack.appendBE(UInt32(1))
+    ack.appendBE(Float(1280).bitPattern)
+    ack.appendBE(Float(720).bitPattern)
+    ack.append(contentsOf: [1, 0]) // UDP video
+    ack.appendBE(UInt16(42000))
+    // Older hosts send 24 bytes: NACKs stay on TCP.
+    #expect(try StreamDescription(ack: ack).supportsUplinkNack == false)
+    #expect(StreamDescription.uplinkFlagsOffset == ack.count)
+    ack.append(StreamDescription.uplinkNack)
+    #expect(try StreamDescription(ack: ack).supportsUplinkNack)
+    // Other flag bits alone do not enable it.
+    ack[24] = 0xFE
+    #expect(try StreamDescription(ack: ack).supportsUplinkNack == false)
+    // TCP video, or no sender port, never uses the uplink.
+    ack[24] = 0x01
+    ack[20] = 0
+    #expect(try StreamDescription(ack: ack).supportsUplinkNack == false)
+    ack[20] = 1
+    ack[22] = 0
+    ack[23] = 0
+    #expect(try StreamDescription(ack: ack).supportsUplinkNack == false)
+}
+
+@Test func inputCoalescerKeepsLatestMoveAndOrderedActions() {
+    var queue = InputCoalescer()
+    queue.append(contentsOf: [
+        .mouse(x: 10, y: 10, buttons: 0, action: 0),
+        .mouse(x: 20, y: 20, buttons: 0, action: 0),
+        .mouse(x: 30, y: 30, buttons: 1, action: 1),
+        .mouse(x: 40, y: 40, buttons: 1, action: 0),
+        .key(down: true, keysym: 97),
+    ])
+    #expect(queue.count == 3)
+    let batch = queue.takeBatch()
+    #expect(batch.count == 3)
+    #expect(batch[0].mouseAction == 1)
+    #expect(batch[1].mouseAction == 0)
+    #expect(Data(batch[1].payload[0..<4]) == Data([0, 40, 0, 40]))
+    #expect(batch[2].kind == 5)
+}
+
 @Test func videoTimestampAndKeyframeFlags() throws {
     var payload = Data()
     payload.appendBE(UInt64(123456))

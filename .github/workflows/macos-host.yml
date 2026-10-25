@@ -5,16 +5,40 @@ on:
   push:
     paths:
       - "macos-host/**"
+      - "apple-client-core/**"
+      - "crates/orchard-transport/**"
+      - "Cargo.lock"
+      - ".github/workflows/macos-host.yml"
+  pull_request:
+    paths:
+      - "macos-host/**"
+      - "apple-client-core/**"
+      - "crates/orchard-transport/**"
+      - "Cargo.lock"
       - ".github/workflows/macos-host.yml"
 
 jobs:
   build:
-    runs-on: macos-14
+    # apple-client-core declares swift-tools-version 6.4, which needs a
+    # current Xcode; the macos-14 image only ships Swift 5.10.
+    runs-on: macos-latest
     defaults:
       run:
         working-directory: macos-host
     steps:
       - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Package.swift links liborchardpane_transport from the Cargo release
+      # output (build.sh does the same locally).
+      - name: Build the Rust transport library
+        working-directory: .
+        run: cargo build -p orchardpane-transport --release
 
       - name: Toolchain
         run: swift --version

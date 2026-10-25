@@ -9,13 +9,26 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::abr::ReceiverReport;
+use crate::audio::AudioDatagram;
 use crate::crypto::{CryptoError, MediaCipher, ReplayWindow, AUTHENTICATED_FLAG};
 use crate::nack::{NackPolicy, NackRequest};
-use crate::packet::PacketHeader;
+use crate::packet::{PacketHeader, PacketType};
 use crate::reassembler::{CompletedFrame, FrameAssembler, Ingest, ReassemblyError};
+use crate::uplink::UplinkSealer;
 
 /// Keep enough inter-arrival samples for a stable p95 without unbounded growth.
 const GAP_WINDOW: usize = 256;
+/// Audio datagrams waiting for [`Receiver::take_audio`]. One second of 20 ms
+/// frames; the caller drains after every ingest.
+const AUDIO_INBOX: usize = 50;
+/// Consecutive UDP NACKs without any retransmission arriving, and the time
+/// they must span, before the receiver stops offering the UDP uplink. A host
+/// firewall that drops inbound datagrams would otherwise silently starve every
+/// repair; falling back to TCP NACKs restores the previous behaviour. Both
+/// bounds are generous because NACKs for frames the host already evicted are
+/// legitimately unanswered.
+const UPLINK_GIVE_UP_NACKS: u32 = 48;
+const UPLINK_GIVE_UP_AFTER: Duration = Duration::from_secs(3);
 
 /// Runtime receive state for one OPV2 session.
 #[derive(Debug)]
@@ -29,6 +42,11 @@ pub struct Receiver {
     received_packets: u32,
     lost_packets: u32,
     nack_requests: u32,
+    audio: VecDeque<AudioDatagram>,
+    malformed_audio: u64,
+    uplink: Option<UplinkSealer>,
+    uplink_unanswered: u32,
+    uplink_unanswered_since: Option<Instant>,
 }
 
 impl Receiver {
@@ -74,6 +92,9 @@ impl Receiver {
         token: Option<&[u8; 32]>,
     ) -> Result<Self, CryptoError> {
         let cipher = token.map(MediaCipher::from_token).transpose()?;
+        let uplink = token
+            .map(|token| UplinkSealer::from_token(session_id, token))
+            .transpose()?;
         Ok(Self {
             session_id,
             assembler: FrameAssembler::with_limits(session_id, max_frames, max_frame_size),
@@ -84,6 +105,11 @@ impl Receiver {
             received_packets: 0,
             lost_packets: 0,
             nack_requests: 0,
+            audio: VecDeque::new(),
+            malformed_audio: 0,
+            uplink,
+            uplink_unanswered: 0,
+            uplink_unanswered_since: None,
         })
     }
 
@@ -98,6 +124,11 @@ impl Receiver {
             received_packets: 0,
             lost_packets: 0,
             nack_requests: 0,
+            audio: VecDeque::new(),
+            malformed_audio: 0,
+            uplink: None,
+            uplink_unanswered: 0,
+            uplink_unanswered_since: None,
         }
     }
 
@@ -142,6 +173,15 @@ impl Receiver {
         payload: &[u8],
         now: Instant,
     ) -> Result<Option<CompletedFrame>, ReassemblyError> {
+        if header.is_retransmit() {
+            // Any repair (video or audio) proves the UDP uplink is answered.
+            self.uplink_unanswered = 0;
+            self.uplink_unanswered_since = None;
+        }
+        if header.packet_type == PacketType::Audio {
+            self.ingest_audio(&header, payload);
+            return Ok(None);
+        }
         if !header.packet_type.is_media() {
             return Ok(None);
         }
@@ -151,6 +191,41 @@ impl Receiver {
             Ingest::Frame(frame) => Ok(Some(frame)),
             Ingest::Incomplete | Ingest::Duplicate | Ingest::Ignored => Ok(None),
         }
+    }
+
+    /// Audio datagrams are kept apart from video: they never touch the
+    /// assembler, the packet-loss counters, or the arrival-gap histogram that
+    /// drive the video ABR.
+    fn ingest_audio(&mut self, header: &PacketHeader, payload: &[u8]) {
+        if header.session_id != self.session_id {
+            return;
+        }
+        match AudioDatagram::from_packet(header, payload) {
+            Ok(datagram) => {
+                if self.audio.len() == AUDIO_INBOX {
+                    self.audio.pop_front();
+                }
+                self.audio.push_back(datagram);
+            }
+            Err(_) => self.malformed_audio += 1,
+        }
+    }
+
+    /// Returns the oldest received audio datagram, if any.
+    pub fn take_audio(&mut self) -> Option<AudioDatagram> {
+        self.audio.pop_front()
+    }
+
+    /// Audio datagrams rejected for a bad checksum or payload.
+    #[must_use]
+    pub const fn malformed_audio(&self) -> u64 {
+        self.malformed_audio
+    }
+
+    /// Smoothed NACK-to-repair round-trip time, once measured.
+    #[must_use]
+    pub const fn rtt(&self) -> Option<Duration> {
+        self.assembler.srtt()
     }
 
     /// Returns NACKs whose grace period has expired.
@@ -165,6 +240,30 @@ impl Receiver {
         requests
     }
 
+    /// Seals an encoded NACK (as returned for the TCP control path) into a
+    /// datagram for the host's UDP sender port.
+    ///
+    /// Returns `None` when the NACK must go over TCP instead: the session is
+    /// not paired (uplink datagrams are never sent in plaintext), the payload
+    /// is malformed, or many UDP NACKs in a row have gone unanswered. The
+    /// caller should send the returned bytes twice a few milliseconds apart;
+    /// the host drops whichever copy arrives second.
+    pub fn seal_uplink_nack(&mut self, encoded: &[u8], now: Instant) -> Option<Vec<u8>> {
+        let sealer = self.uplink.as_mut()?;
+        if self.uplink_unanswered >= UPLINK_GIVE_UP_NACKS
+            && self
+                .uplink_unanswered_since
+                .is_some_and(|since| now.saturating_duration_since(since) >= UPLINK_GIVE_UP_AFTER)
+        {
+            self.uplink = None;
+            return None;
+        }
+        let datagram = sealer.seal_encoded_nack(encoded).ok()?;
+        self.uplink_unanswered = self.uplink_unanswered.saturating_add(1);
+        self.uplink_unanswered_since.get_or_insert(now);
+        Some(datagram)
+    }
+
     /// Builds a receiver report for the interval since the previous report.
     ///
     /// `decode_queue` and `playout_queue` are left at zero because the Rust
@@ -176,6 +275,10 @@ impl Receiver {
             lost_packets: self.lost_packets,
             nack_requests: self.nack_requests,
             fec_recovered_packets: 0,
+            // The NACK repair time is not reported here: it includes any time
+            // the client radio was unavailable (e.g. Bluetooth coexistence),
+            // and the ABR treats RTT as congestion and would cut quality for
+            // an outage that a lower bitrate cannot fix.
             rtt_ms: 0,
             arrival_gap_p95_ms: self.arrival_gap_p95_ms(),
             decode_queue: 0,
@@ -255,6 +358,12 @@ impl FrameReorderer {
             grace,
             ..Self::default()
         }
+    }
+
+    /// Changes how long a gap may stall later frames before the reorderer
+    /// gives up on it and skips to the next keyframe.
+    pub fn set_grace(&mut self, grace: Duration) {
+        self.grace = grace;
     }
 
     /// Inserts one completed frame and returns every frame now ready.
@@ -341,7 +450,9 @@ impl FrameReorderer {
         }
         if self.pending.is_empty() {
             self.pending_since = None;
-        } else if self.pending_since.is_none() {
+        } else if self.pending_since.is_none() || !frames.is_empty() {
+            // Progress resets the clock: a later gap gets its own full grace
+            // instead of inheriting the time already spent on a repaired one.
             self.pending_since = Some(now);
         }
         ReorderOutput {
@@ -395,6 +506,137 @@ mod tests {
         let sealed = cipher.seal(9, 0, &packets[0]).expect("seal");
         assert!(receiver.ingest_datagram(&sealed, now).is_ok());
         assert!(receiver.ingest_datagram(&sealed, now).is_ok());
+    }
+
+    fn audio_wire(session: u32, sequence: u32) -> Vec<u8> {
+        crate::audio::AudioDatagram {
+            encoding: crate::audio::AUDIO_ENCODING_OPUS,
+            channels: 2,
+            sample_rate: 48_000,
+            frame_duration_us: 20_000,
+            frames: vec![crate::audio::AudioFrame {
+                sequence,
+                pts_us: u64::from(sequence) * 20_000,
+                data: vec![0xFC, 1, 2, 3],
+            }],
+        }
+        .encode_datagram(session)
+        .expect("audio datagram")
+    }
+
+    #[test]
+    fn audio_datagrams_are_sealed_kept_apart_from_video_and_session_checked() {
+        let token = [3u8; 32];
+        let mut receiver = Receiver::with_token(11, &token).expect("receiver");
+        let now = Instant::now();
+        let plaintext = audio_wire(11, 4);
+        assert!(
+            receiver.ingest_datagram(&plaintext, now).is_err(),
+            "paired audio must never be accepted in plaintext"
+        );
+        let cipher = MediaCipher::from_token(&token).expect("cipher");
+        let sealed = cipher.seal(11, 0, &plaintext).expect("seal");
+        assert!(receiver
+            .ingest_datagram(&sealed, now)
+            .expect("ingest")
+            .is_none());
+        let audio = receiver.take_audio().expect("audio datagram");
+        assert_eq!(audio.frames[0].sequence, 4);
+        assert!(receiver.take_audio().is_none());
+
+        let foreign = cipher.seal(11, 1, &audio_wire(12, 5)).expect("seal");
+        assert!(receiver.ingest_datagram(&foreign, now).is_ok());
+        assert!(
+            receiver.take_audio().is_none(),
+            "other session ids are ignored"
+        );
+
+        let report = receiver.report(now);
+        assert_eq!(report.received_packets, 0, "audio is not video ABR input");
+    }
+
+    #[test]
+    fn uplink_nacks_are_sealed_only_for_paired_sessions() {
+        let encoded = crate::encode_nack(&NackRequest::whole_frame(4, 0)).unwrap();
+        let now = Instant::now();
+        // Unpaired: no plaintext uplink, the caller keeps using TCP.
+        let mut plain = Receiver::new(9);
+        assert!(plain.seal_uplink_nack(&encoded, now).is_none());
+
+        let token = [7u8; 32];
+        let mut receiver = Receiver::with_token(9, &token).unwrap();
+        assert!(receiver.seal_uplink_nack(&[1, 2], now).is_none());
+        let sealed = receiver.seal_uplink_nack(&encoded, now).unwrap();
+        let mut opener = crate::uplink::UplinkOpener::from_token(9, &token).unwrap();
+        let request = opener.open(&sealed, now).unwrap();
+        assert!(request.is_whole_frame());
+        assert_eq!(request.frame_id, 4);
+    }
+
+    #[test]
+    fn unanswered_uplink_falls_back_to_tcp_unless_repairs_arrive() {
+        let token = [7u8; 32];
+        let encoded = crate::encode_nack(&NackRequest::whole_frame(4, 0)).unwrap();
+        let start = Instant::now();
+        let mut receiver = Receiver::with_token(9, &token).unwrap();
+        for _ in 0..UPLINK_GIVE_UP_NACKS {
+            assert!(receiver.seal_uplink_nack(&encoded, start).is_some());
+        }
+        // Many unanswered NACKs in a burst are not enough on their own.
+        assert!(receiver.seal_uplink_nack(&encoded, start).is_some());
+
+        // A retransmission arriving proves the uplink works and resets it.
+        let cipher = MediaCipher::from_token(&token).unwrap();
+        let mut repair = packets(9, 1, b"frame").remove(0);
+        repair[5] |= crate::packet::PacketFlags::RETRANSMIT;
+        let sealed = cipher.seal(9, 0, &repair).unwrap();
+        receiver.ingest_datagram(&sealed, start).unwrap();
+        let later = start + UPLINK_GIVE_UP_AFTER;
+        assert!(receiver.seal_uplink_nack(&encoded, later).is_some());
+
+        // Sustained silence: give up and stay on TCP for the session.
+        for _ in 0..UPLINK_GIVE_UP_NACKS {
+            receiver.seal_uplink_nack(&encoded, later);
+        }
+        let much_later = later + UPLINK_GIVE_UP_AFTER;
+        assert!(receiver.seal_uplink_nack(&encoded, much_later).is_none());
+        receiver
+            .ingest_datagram(&cipher.seal(9, 1, &repair).unwrap(), much_later)
+            .unwrap();
+        assert!(receiver.seal_uplink_nack(&encoded, much_later).is_none());
+    }
+
+    #[test]
+    fn audio_nacks_use_the_uplink_and_audio_repairs_keep_it_alive() {
+        let token = [7u8; 32];
+        let audio_nack = crate::encode_nack(&NackRequest {
+            frame_id: 40,
+            pts_us: 0,
+            fec_group_id: crate::audio::AUDIO_NACK_GROUP,
+            indices: vec![0, 1, 2],
+        })
+        .unwrap();
+        let start = Instant::now();
+        let mut receiver = Receiver::with_token(9, &token).unwrap();
+        let sealed = receiver.seal_uplink_nack(&audio_nack, start).unwrap();
+        let mut opener = crate::uplink::UplinkOpener::from_token(9, &token).unwrap();
+        let request = opener.open(&sealed, start).unwrap();
+        assert_eq!(request.fec_group_id, crate::audio::AUDIO_NACK_GROUP);
+        assert_eq!(request.indices, vec![0, 1, 2]);
+
+        for _ in 1..UPLINK_GIVE_UP_NACKS {
+            receiver.seal_uplink_nack(&audio_nack, start);
+        }
+        // An audio repair (no video retransmit at all) answers the uplink.
+        let cipher = MediaCipher::from_token(&token).unwrap();
+        let mut repair = audio_wire(9, 40);
+        repair[5] |= crate::packet::PacketFlags::RETRANSMIT;
+        receiver
+            .ingest_datagram(&cipher.seal(9, 0, &repair).unwrap(), start)
+            .unwrap();
+        assert!(receiver.take_audio().is_some());
+        let later = start + UPLINK_GIVE_UP_AFTER;
+        assert!(receiver.seal_uplink_nack(&audio_nack, later).is_some());
     }
 
     #[test]

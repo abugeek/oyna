@@ -21,6 +21,15 @@ cargo build -p orchardpane-transport --release --manifest-path ../Cargo.toml
 swift build -c release
 
 BIN="$(pwd)/.build/release/orchardpane-host"
+
+# macOS keys Screen Recording permission to the binary's code signature. An
+# ad-hoc signature changes on every build, so each rebuild silently loses the
+# grant (SCStreamErrorDomain -3801). Signing with a stable identity, e.g.
+#   ORCHARD_CODESIGN_IDENTITY="Apple Development: you@example.com (TEAMID)"
+# keeps one grant valid across rebuilds.
+if [ -n "${ORCHARD_CODESIGN_IDENTITY:-}" ]; then
+  codesign --force --sign "$ORCHARD_CODESIGN_IDENTITY" --identifier dev.orchardpane.host "$BIN"
+fi
 echo
 echo "built: $BIN"
 echo

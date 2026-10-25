@@ -45,6 +45,23 @@ final class OPV2Receiver {
         return frames
     }
 
+    /// Opus frames released in sequence order by the shared jitter buffer.
+    func audio() -> [OpusFrame] {
+        var frames: [OpusFrame] = []
+        var raw = Opv2ReceivedAudio()
+        while frames.count < 64, opv2_receiver_pop_audio(handle, &raw) == 1, let data = raw.data {
+            guard raw.encoding == AudioEncoding.opus.rawValue, [1, 2].contains(raw.channels) else { continue }
+            frames.append(OpusFrame(ptsMicroseconds: raw.pts_us, sampleRate: raw.sample_rate, channels: raw.channels,
+                data: Data(bytes: data, count: raw.len), lostBefore: raw.lost_before))
+        }
+        return frames
+    }
+
+    func audioStats() -> Opv2AudioStats? {
+        var stats = Opv2AudioStats()
+        return opv2_receiver_audio_stats(handle, &stats) == 0 ? stats : nil
+    }
+
     func poll() -> (Bool, [OPV1Packet]) {
         let keyframe = opv2_receiver_poll(handle) != 0
         var controls: [OPV1Packet] = []
@@ -54,6 +71,19 @@ final class OPV2Receiver {
             controls.append(OPV1Packet(kind: 9, payload: Data(bytes: pointer, count: length)))
         }
         return (keyframe, controls)
+    }
+
+    /// Seals an encoded NACK (a kind-9 payload from `poll`) for the host's UDP
+    /// sender port. Returns nil when it must go over TCP: the session is
+    /// unpaired or the UDP uplink stopped getting answers.
+    func sealNack(_ control: Data) -> Data? {
+        var out = [UInt8](repeating: 0, count: 1500)
+        let length = control.withUnsafeBytes { bytes -> Int in
+            guard let base = bytes.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+            return opv2_receiver_seal_nack(handle, base, bytes.count, &out, out.count)
+        }
+        guard length > 0 else { return nil }
+        return Data(out.prefix(length))
     }
 
     func report(rtt: UInt32, fps: UInt16) -> OPV1Packet {

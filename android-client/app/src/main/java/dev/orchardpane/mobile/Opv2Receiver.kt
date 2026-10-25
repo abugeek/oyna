@@ -27,6 +27,22 @@ class Opv2Receiver(sessionId: Int, token: ByteArray? = null) : AutoCloseable {
         return if (current == 0L) null else nativePop(current)
     }
 
+    /**
+     * Returns the next Opus frame in sequence order, or null:
+     * [u64 pts][u32 sequence][u32 lostBefore][u32 sampleRate][u8 channels]
+     * [u8 encoding][2 reserved][Opus packet].
+     */
+    fun popAudio(): ByteArray? {
+        val current = handle
+        return if (current == 0L) null else nativePopAudio(current)
+    }
+
+    /** received, duplicates, late, recovered, lost, nacks, malformed. */
+    fun audioStats(): LongArray? {
+        val current = handle
+        return if (current == 0L) null else nativeAudioStats(current)
+    }
+
     /** Polls reorder deadlines and returns whether an IDR should be requested. */
     fun poll(): Boolean {
         val current = handle
@@ -36,6 +52,22 @@ class Opv2Receiver(sessionId: Int, token: ByteArray? = null) : AutoCloseable {
     fun control(): ByteArray? {
         val current = handle
         return if (current == 0L) null else nativeControl(current)
+    }
+
+    /**
+     * Seals an encoded NACK from [control] for the host's UDP sender port.
+     * Returns null when the NACK must go over TCP: the session is unpaired or
+     * the UDP uplink stopped getting answers.
+     */
+    fun sealNack(control: ByteArray): ByteArray? {
+        val current = handle
+        return if (current == 0L) null else nativeSealNack(current, control)
+    }
+
+    /** Smoothed NACK-to-repair round trip in microseconds; 0 before the first repair. */
+    fun repairRttUs(): Int {
+        val current = handle
+        return if (current == 0L) 0 else nativeRepairRttUs(current)
     }
 
     fun report(rttMs: Int, frameIntervalMs: Int): ByteArray? {
@@ -55,8 +87,12 @@ class Opv2Receiver(sessionId: Int, token: ByteArray? = null) : AutoCloseable {
     private external fun nativeNewAuthenticated(sessionId: Int, token: ByteArray): Long
     private external fun nativeIngest(handle: Long, data: ByteArray): Int
     private external fun nativePop(handle: Long): ByteArray?
+    private external fun nativePopAudio(handle: Long): ByteArray?
+    private external fun nativeAudioStats(handle: Long): LongArray?
     private external fun nativePoll(handle: Long): Boolean
     private external fun nativeControl(handle: Long): ByteArray?
+    private external fun nativeRepairRttUs(handle: Long): Int
+    private external fun nativeSealNack(handle: Long, control: ByteArray): ByteArray?
     private external fun nativeReport(handle: Long, rttMs: Int, frameIntervalMs: Int): ByteArray?
     private external fun nativeFree(handle: Long)
 

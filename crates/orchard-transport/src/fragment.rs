@@ -73,6 +73,12 @@ impl Fragmenter {
         self.payload_size
     }
 
+    /// Parity shards per group for subsequent frames.
+    #[must_use]
+    pub const fn parity_shards(&self) -> u8 {
+        self.config.parity_shards
+    }
+
     /// Changes the parity shard count for subsequent frames.
     ///
     /// The data-shard count and sequence/group counters are preserved. Live

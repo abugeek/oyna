@@ -277,7 +277,9 @@ channel and not complicate the media path.
    `clumsy`; report p50/p95 frame latency, dropped frames and recovery time.
 4. **Congestion:** competing download on the same 5 GHz AP; confirm the
    controller lowers bitrate instead of growing latency.
-5. **Latency:** glass-to-glass with a high-speed camera or a timestamp HUD.
+5. **Latency:** glass-to-glass with a high-speed camera or a timestamp HUD;
+   use `scripts/latency-flash.ps1` and `scripts/measure-latency.py` per
+   `docs/verification/latency-and-fuzz.md` to record p50/p95/max and A/V skew.
 6. **Power/CPU:** host CPU and energy per hour at 1440p60 CQ and 1440p120.
 
 ## Decisions

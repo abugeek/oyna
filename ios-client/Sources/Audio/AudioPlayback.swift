@@ -22,41 +22,84 @@ final class AudioPlayback {
         engine.attach(player)
     }
 
-    func play(_ packet: AudioPacket) async throws {
+    /// Opus frames lost on the network (`lostBefore`); included in `droppedBuffers`.
+    private(set) var lostFrames = 0
+    private let opus = OpusDecoder()
+    var opusDecoded: Int { opus.decoded }
+    var opusErrors: Int { opus.errors }
+
+    func play(_ audio: ReceivedAudio) async throws {
         guard enabled else { return }
-        if !engine.isRunning || format?.sampleRate != Double(packet.sampleRate) || format?.channelCount != UInt32(packet.channels) {
-            stop()
-            let id = UUID()
-            let playbackGeneration = generation
-            lease = id
-            let activation = Task { @concurrent in try await AudioSessionController.shared.acquire(id) }
-            self.activation = activation
-            try await activation.value
-            guard generation == playbackGeneration, enabled else { return }
-            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(packet.sampleRate),
-                channels: UInt32(packet.channels), interleaved: false) else { throw ClientError.message("Unsupported audio output format.") }
-            self.format = format
-            try engine.connectNode(player, to: engine.mainMixerNode, format: format)
-            try engine.start()
-            try player.playAudio()
-            writeEndLocal = nil
-        }
-        guard let format, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(packet.frameCount)),
-              let planes = buffer.floatChannelData else { throw ClientError.message("Could not allocate audio output.") }
-        buffer.frameLength = UInt32(packet.frameCount)
-        packet.pcm.withUnsafeBytes { raw in
-            let bytes = raw.bindMemory(to: UInt8.self)
-            for frame in 0..<packet.frameCount {
-                for channel in 0..<Int(packet.channels) {
-                    let offset = (frame * Int(packet.channels) + channel) * 2
-                    let sample = Int16(bitPattern: UInt16(bytes[offset]) | UInt16(bytes[offset + 1]) << 8)
-                    planes[channel][frame] = Float(sample) / 32768
+        switch audio {
+        case .pcm(let packet):
+            guard let format = try await prepare(sampleRate: packet.sampleRate, channels: packet.channels) else { return }
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(packet.frameCount)),
+                  let planes = buffer.floatChannelData else { throw ClientError.message("Could not allocate audio output.") }
+            buffer.frameLength = UInt32(packet.frameCount)
+            packet.pcm.withUnsafeBytes { raw in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                for frame in 0..<packet.frameCount {
+                    for channel in 0..<Int(packet.channels) {
+                        let offset = (frame * Int(packet.channels) + channel) * 2
+                        let sample = Int16(bitPattern: UInt16(bytes[offset]) | UInt16(bytes[offset + 1]) << 8)
+                        planes[channel][frame] = Float(sample) / 32768
+                    }
                 }
             }
+            try schedule(buffer, ptsMicroseconds: packet.ptsMicroseconds, format: format)
+        case .opus(let frame):
+            if frame.lostBefore > 0 {
+                lostFrames += Int(frame.lostBefore)
+                droppedBuffers += Int(frame.lostBefore)
+            }
+            guard let format = try await prepare(sampleRate: frame.sampleRate, channels: frame.channels) else { return }
+            let buffer: AVAudioPCMBuffer
+            do {
+                guard let decoded = try opus.decode(frame, into: format) else { return }
+                buffer = decoded
+            } catch {
+                // One bad packet is a gap, not a reason to stop audio.
+                droppedBuffers += 1
+                return
+            }
+            // Decoding keeps the encoder's lookahead, so output trails the
+            // input by 6.5 ms; shift it back onto the video timeline.
+            let pts = frame.ptsMicroseconds > Self.opusLookaheadMicroseconds
+                ? frame.ptsMicroseconds - Self.opusLookaheadMicroseconds : 0
+            try schedule(buffer, ptsMicroseconds: pts, format: format)
         }
-        let target = clock.targetLocalSeconds(packet.ptsMicroseconds)
+    }
+
+    /// Starts the engine for this format. Returns nil when playback was
+    /// stopped or disabled while the audio session was activating.
+    private func prepare(sampleRate: UInt32, channels: UInt8) async throws -> AVAudioFormat? {
+        if engine.isRunning, let format, format.sampleRate == Double(sampleRate), format.channelCount == UInt32(channels) {
+            return format
+        }
+        stop()
+        let id = UUID()
+        let playbackGeneration = generation
+        lease = id
+        let activation = Task { @concurrent in try await AudioSessionController.shared.acquire(id) }
+        self.activation = activation
+        try await activation.value
+        guard generation == playbackGeneration, enabled else { return nil }
+        guard let format = OpusDecoder.outputFormat(sampleRate: sampleRate, channels: channels) else {
+            throw ClientError.message("Unsupported audio output format.")
+        }
+        self.format = format
+        opus.reset()
+        try engine.connectNode(player, to: engine.mainMixerNode, format: format)
+        try engine.start()
+        try player.playAudio()
+        writeEndLocal = nil
+        return format
+    }
+
+    private func schedule(_ buffer: AVAudioPCMBuffer, ptsMicroseconds: UInt64, format: AVAudioFormat) throws {
+        let target = clock.targetLocalSeconds(ptsMicroseconds)
         let now = CACurrentMediaTime()
-        let duration = Double(packet.frameCount) / Double(packet.sampleRate)
+        let duration = Double(buffer.frameLength) / format.sampleRate
         if target < now - 0.080 || target - now > 0.300 {
             droppedBuffers += 1
             return
@@ -139,4 +182,5 @@ final class AudioPlayback {
     }
 
     private static let outputLatency: TimeInterval = 0.020
+    private static let opusLookaheadMicroseconds: UInt64 = 6_500
 }

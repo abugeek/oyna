@@ -12,6 +12,7 @@
 pub mod abr;
 #[cfg(feature = "android-jni")]
 mod android_jni;
+pub mod audio;
 pub mod control;
 pub mod crypto;
 pub mod fec;
@@ -25,17 +26,26 @@ pub mod receiver;
 pub mod receiver_ffi;
 pub mod retransmit;
 pub mod sender;
+pub mod uplink;
 
-pub use abr::{AbrConfig, AbrController, AbrDecision, AbrError, AbrReason, ReceiverReport};
+pub use abr::{
+    AbrConfig, AbrController, AbrDecision, AbrError, AbrReason, AbrTrigger, ReceiverReport,
+};
+pub use audio::{
+    AudioDatagram, AudioError, AudioFormat, AudioFrame, AudioJitter, AudioJitterConfig,
+    AudioJitterStats, AudioSendState, ReleasedAudio, AUDIO_ENCODING_OPUS, AUDIO_ENCODING_PCM,
+    AUDIO_NACK_GROUP,
+};
 pub use control::{
     decode_feedback, decode_nack, encode_feedback, encode_nack, ControlError, MAX_NACK_INDICES,
 };
 pub use crypto::{
-    derive_media_key, CryptoError, MediaCipher, ReplayWindow, AUTHENTICATED_FLAG, AUTH_OVERHEAD,
+    derive_media_key, derive_uplink_key, CryptoError, MediaCipher, ReplayWindow,
+    AUTHENTICATED_FLAG, AUTH_OVERHEAD,
 };
 pub use fec::{FecConfig, FecDecoder, FecEncoder, FecError};
 pub use fragment::{FragmentError, Fragmenter, FrameRef};
-pub use nack::{NackPolicy, NackPolicyError, NackRequest};
+pub use nack::{NackPolicy, NackPolicyError, NackRequest, WHOLE_FRAME_GROUP, WHOLE_FRAME_INDEX};
 pub use pacer::{Pacer, PacerConfig, PacerError};
 pub use packet::{
     PacketError, PacketFlags, PacketHeader, PacketType, HEADER_SIZE, MAGIC, MAX_DATAGRAM_SIZE,
@@ -44,3 +54,4 @@ pub use reassembler::{CompletedFrame, FrameAssembler, Ingest, ReassemblyError};
 pub use receiver::{FrameReorderer, Receiver, ReorderOutput};
 pub use retransmit::{RetransmitCache, RetransmitError};
 pub use sender::{SenderConfig, SenderError, SenderStatsSnapshot, ThreadedSender};
+pub use uplink::{UplinkError, UplinkOpener, UplinkSealer, HELLO_ACK_UPLINK_OFFSET, UPLINK_NACK};

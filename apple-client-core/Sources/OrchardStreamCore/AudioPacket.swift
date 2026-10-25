@@ -2,7 +2,7 @@ import Foundation
 
 /// OPV1 type 13: u64 host PTS, u32 sample rate, u8 channels, u8 format (1),
 /// u16 reserved, followed by interleaved little-endian signed 16-bit PCM.
-public struct AudioPacket: Sendable {
+public struct AudioPacket: Equatable, Sendable {
     public let ptsMicroseconds: UInt64
     public let sampleRate: UInt32
     public let channels: UInt8

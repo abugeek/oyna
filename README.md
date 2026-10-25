@@ -31,10 +31,14 @@ npm run tauri:build
 
 A native Android client for the OrchardStream host. It negotiates HEVC (with
 H.264 fallback), decodes with `MediaCodec` into a `TextureView`, and supports
-OPV1/TCP plus OPV2/UDP media through the shared Rust FEC/reorder receiver. It
-also supports optional pinned TLS 1.3 pairing, host capabilities, 48 kHz PCM
-audio, bidirectional text clipboard, display switching, physical mouse/wheel,
-gamepad sticks/buttons, IME/hardware keyboard, and relative game mode.
+OPV1/TCP plus OPV2/UDP media through the shared Rust FEC/reorder receiver. UDP
+sessions use a one-second host heartbeat and renegotiate after three seconds of
+silence or a default-network change; three failed recoveries fall back to TCP.
+Pointer moves are coalesced while gamepad/wheel deltas accumulate, so a TCP
+retransmission burst cannot replay stale input. It also supports optional pinned
+TLS 1.3 pairing, host capabilities, 48 kHz PCM audio, bidirectional text
+clipboard, display switching, physical mouse/wheel, gamepad sticks/buttons,
+IME/hardware keyboard, and relative game mode.
 
 ```bash
 # Build the optional OPV2 native library first (Rust + NDK + cargo-ndk):
@@ -72,6 +76,9 @@ supports:
 - HEVC parameter-set caching across reconnects, so a second session gets
   VPS/SPS/PPS even when NVENC omits them from a new IDR;
 - OPV2/UDP media and the existing Windows absolute/relative input;
+- receiver-report ABR with a 100/75/50% resolution ladder. Because the NVENC
+  wrapper has no live reconfigure call, the capture thread rebuilds the encoder
+  session when bitrate or rung changes and reuses the last captured texture;
 - opt-in pinned TLS 1.3 + `OPA1` pairing via `--pairing-key-file`.
 
 The Windows viewer consumes that audio with Web Audio scheduled on the video
@@ -113,6 +120,13 @@ duplicated 60 Hz frames. If the panel cannot reach the requested rate, the host
 keeps the closest supported mode, clamps the stream, and reports the actual fps
 in the handshake. Settings persist across launches. See `macos-host/README.md`
 for permissions and `macos-host/PROTOCOL.md` for the wire format.
+
+The viewer's **P95 HUD** reports p95 host-capture-to-draw latency, p95
+receive-to-draw, aggregate/p95 packet loss, RTT, transit, and encode time.
+Those are software-path numbers. Use
+[`docs/verification/latency-and-fuzz.md`](docs/verification/latency-and-fuzz.md)
+for the external-camera glass-to-glass and A/V measurement procedure, the OPV2
+fuzz targets, and the real Android/iPhone smoke scripts.
 
 Requirements: macOS 13+, Screen Recording and Accessibility permissions.
 Constant-quality mode needs macOS 27; older systems automatically use VBR. The

@@ -14,6 +14,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
@@ -29,8 +30,12 @@ class AudioPlayer(
     private val clock: PlaybackClock,
 ) {
     private val packets = Channel<StreamClient.AudioPacket>(
-        capacity = 32,
+        // 96 x 20 ms absorbs a Wi-Fi burst without making the playout queue
+        // unbounded. The host heartbeat and sample-count PTS keep this queue
+        // near the live edge; the extra depth is only a transient cushion.
+        capacity = 96,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        onUndeliveredElement = { packetsOverflowed += 1 },
     )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
@@ -43,8 +48,12 @@ class AudioPlayer(
     private var channels = 0
     private var latencyNs = 0L
     private var writeEndNs = 0L
-    private var packetsPlayed = 0L
-    private var packetsDropped = 0L
+    @Volatile private var packetsReceived = 0L
+    @Volatile private var packetsPlayed = 0L
+    @Volatile private var packetsDropped = 0L
+    @Volatile private var packetsOverflowed = 0L
+    /** Frames the network lost and never repaired (Opus over UDP). */
+    @Volatile private var packetsLost = 0L
 
     fun start() {
         if (job != null) {
@@ -62,9 +71,14 @@ class AudioPlayer(
     }
 
     fun submit(packet: StreamClient.AudioPacket) {
-        if (enabled) {
-            packets.trySend(packet)
+        if (!enabled) {
+            return
         }
+        packetsReceived += 1
+        packetsLost += packet.lostBefore
+        // DROP_OLDEST evictions are counted by the channel's
+        // onUndeliveredElement callback.
+        packets.trySend(packet)
     }
 
     fun setEnabled(value: Boolean) {
@@ -97,7 +111,7 @@ class AudioPlayer(
         if (durationNs <= 0) {
             return
         }
-        val initialTarget = clock.targetNanos(packet.ptsUs)
+        val initialTarget = clock.audioTargetNanos(packet.ptsUs, packet.receivedNs)
         val waitNs = initialTarget - System.nanoTime() - WRITE_LEAD_NS
         if (waitNs > 0) {
             delay((waitNs + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI)
@@ -106,7 +120,7 @@ class AudioPlayer(
             return
         }
         val current = ensureTrack(packet.sampleRate, packet.channels) ?: return
-        val target = clock.targetNanos(packet.ptsUs)
+        val target = clock.audioTargetNanos(packet.ptsUs, packet.receivedNs)
         val now = System.nanoTime()
         if (writeEndNs == 0L || writeEndNs < now - UNDERRUN_NS) {
             // The track underran or was just created; restart its playhead
@@ -140,9 +154,14 @@ class AudioPlayer(
             writeEndNs = max(writeEndNs, target) + durationNs
             packetsPlayed += 1
             if (packetsPlayed == 1L || packetsPlayed % 200L == 0L) {
+                val dropped = packetsDropped + packetsOverflowed + packetsLost
+                val total = (packetsReceived + packetsLost).coerceAtLeast(packetsPlayed + dropped)
+                val percent = if (total == 0L) 0.0 else dropped * 100.0 / total
                 Log.i(
                     TAG,
-                    "audio played=$packetsPlayed dropped=$packetsDropped " +
+                    "audio played=$packetsPlayed dropped=$dropped " +
+                        "(${String.format(Locale.US, "%.2f", percent)}%) " +
+                        "late=$packetsDropped overflow=$packetsOverflowed lost=$packetsLost " +
                         "queue=${(writeEndNs - now) / NANOS_PER_MILLI}ms",
                 )
             }
@@ -267,7 +286,14 @@ class AudioPlayer(
         private const val WRITE_LEAD_NS = 120 * NANOS_PER_MILLI
         private const val MAX_GAP_NS = 5 * NANOS_PER_MILLI
         private const val MAX_SILENCE_NS = 200 * NANOS_PER_MILLI
-        private const val LATE_DROP_NS = 80 * NANOS_PER_MILLI
+
+        /**
+         * WRITE_LEAD_NS already buffers about 120 ms ahead of the clock, so the
+         * old 80 ms threshold rejected buffers after only ~40 ms of jitter.
+         * 250 ms drops only audio that is genuinely stale, while the play
+         * loop lets a moderately late packet catch up instead of discarding it.
+         */
+        private const val LATE_DROP_NS = 250 * NANOS_PER_MILLI
         private const val UNDERRUN_NS = 500 * NANOS_PER_MILLI
         private const val MIN_LATENCY_MS = 20
         private const val SILENCE_CHUNK_FRAMES = 4_800

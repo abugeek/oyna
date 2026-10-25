@@ -17,6 +17,16 @@ without helping the video/IME path.
   HEVC or its decoder cannot configure the stream.
 - OPV2/UDP media through the shared Rust FEC/reorder receiver (JNI), with
   automatic fallback to OPV1/TCP when host-initiated UDP is unreachable.
+- UDP liveness recovery: the host sends an idle OPV2 heartbeat, and the client
+  re-runs the handshake after three seconds without any datagram. Three
+  consecutive failures fall back to TCP; a default-network change (Wi-Fi to
+  cellular, VPN, or a new access point) re-enables UDP and renegotiates.
+- Pointer moves coalesce to the newest position, while left-stick motion and
+  right-stick wheel deltas accumulate. A TCP retransmission burst therefore
+  cannot replay minutes of stale input after the link recovers.
+- Audio is polled ahead of video/control on the host writer queue. Windows host
+  audio PTS advances by captured sample count rather than drain time, so a
+  multi-buffer wake does not collapse timestamps and trigger client-side drops.
 - Optional pinned TLS 1.3 pairing (`TLS` / `TLS ON`): certificate pin plus
   `OPA1` token, with AES-256-GCM authenticated OPV2 when the host supports it.
 - Host capabilities (`HostFeatures` JSON): audio, clipboard, displays, and
@@ -96,6 +106,34 @@ The host defaults to `192.168.1.5:5901`. Optional extras:
 
 The app retries automatically if the host disconnects.
 
+### UDP liveness and recovery
+
+A current host advertises `"heartbeat": true` in its capabilities packet and
+sends an OPV2 ping every second, even when the screen is static. The client
+treats **any** datagram as liveness and schedules recovery after three seconds
+of silence:
+
+1. attempts 1-2: close the session and re-run the hello with a fresh UDP port
+   and session id, so the host rebuilds its sender and NAT mapping;
+2. attempt 3: keep working over OPV1/TCP instead of reconnecting forever;
+3. a `ConnectivityManager` default-network change resets the budget and tries
+   UDP again.
+
+For the Wi-Fi and access-point tests, run with logcat filtered to
+`OrchardMobile` and watch for `UDP stalled`, `renegotiating`, and
+`fallback=true`. Older hosts that do not advertise a heartbeat keep the
+previous three-second "no datagram at all" probe and never trip this timeout
+while video is flowing.
+
+### Audio under load
+
+The Android log reports `played`, `late`, `overflow`, and the rolling drop
+percentage once per 200 buffers. During motion the target is under 1% dropped
+audio. The 250 ms late-drop threshold exists because `WRITE_LEAD_NS` already
+buffers 120 ms ahead; the previous 80 ms threshold left only about 40 ms of
+jitter headroom. The Windows host also prioritizes its audio writer queue over
+video/control packets on TCP.
+
 For a paired session, pass the code without saving it to the device:
 
 ```bash
@@ -143,6 +181,11 @@ never downgrade to plaintext if the certificate pin or token is wrong.
 - Windows host: UTF-8 clipboard round-trip both directions (`win-clip-123`),
   gamepad A/B arriving as host left/right clicks, and system speech audio
   initializing 48 kHz stereo playback on the device.
+- Wi-Fi UDP + controller: relative left-stick motion and right-stick wheel
+  deltas now accumulate in the outbound queue while absolute pointer moves
+  coalesce, so a retransmission burst cannot replay stale input. The physical
+  left-stick-hold and right-stick-scroll pass over the 2.4 GHz phone link still
+  needs to be repeated on hardware after installing this build.
 - Windows pinned TLS host: the Pixel_10a emulator logged
   `OPA1 pairing authenticated`, displayed `TLS ON`, decoded H.264 2560x1440@60
   continuously, and received audio/clipboard capabilities. With `udp=true` it
@@ -191,9 +234,16 @@ adb shell am start -n dev.orchardpane.mobile/.MainActivity --es host 10.0.2.2
   to TLS/TCP; real-device UDP remains the hardware validation item.
 - Android audio now shares a PTS playout clock with video in `AudioPlayer` and
   `VideoDecoder`, with silence fill and late-packet dropping.
+- Audio is still 48 kHz stereo PCM over the TCP control connection. The
+  prioritization/PTS fixes remove the observed drop spike, but Opus/AAC and a
+  separate jitter-buffered UDP audio stream remain the next bandwidth and
+  head-of-line-blocking step.
 - `TLS ON` paired sessions use a 50 ms startup playout lead for A/V alignment.
 - External-camera glass-to-glass latency measurement requires physical camera
-  positioning; only capture-to-present software timing is automated.
+  positioning; only capture-to-present software timing is automated. Run
+  `scripts/smoke-real-device.ps1` for the handshake/UDP/decode smoke check, then
+  `scripts/latency-flash.ps1` plus `scripts/measure-latency.py` for the objective
+  camera and A/V measurement described in `docs/verification/latency-and-fuzz.md`.
 - Physical mouse and gamepad paths exist, but this pairing pass used the
   emulator for TLS/video/audio checks rather than re-testing real hardware.
 - When moving targetSdk to Android 17 (37), add ACCESS_LOCAL_NETWORK and request

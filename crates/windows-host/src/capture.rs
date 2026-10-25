@@ -11,8 +11,11 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use std::error::Error;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::io::{self, BufRead, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -23,22 +26,24 @@ use nvenc::sys::enums::{
     NVencBufferFormat, NVencParamsRcMode, NVencPicStruct, NVencPicType, NVencTuningInfo,
 };
 use nvenc::sys::guids::{NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_PRESET_P3_GUID};
+use nvenc::sys::structs::NVencRcParams;
 use windows::core::PCSTR;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{ID3DBlob, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST};
 use windows::Win32::Graphics::Direct3D11::{
-    ID3D11Device, ID3D11PixelShader, ID3D11RasterizerState, ID3D11RenderTargetView,
-    ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader,
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_COMPARISON_NEVER,
-    D3D11_CPU_ACCESS_READ, D3D11_CULL_NONE, D3D11_FILL_SOLID, D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-    D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_RASTERIZER_DESC, D3D11_SAMPLER_DESC,
-    D3D11_TEXTURE2D_DESC, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
-    D3D11_VIEWPORT,
+    ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader, ID3D11RasterizerState,
+    ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D,
+    ID3D11VertexShader, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX,
+    D3D11_COMPARISON_NEVER, D3D11_CPU_ACCESS_READ, D3D11_CULL_NONE, D3D11_FILL_SOLID,
+    D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
+    D3D11_RASTERIZER_DESC, D3D11_SAMPLER_DESC, D3D11_TEXTURE2D_DESC, D3D11_TEXTURE_ADDRESS_CLAMP,
+    D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11_VIEWPORT,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
 };
-use windows_capture::capture::{CaptureControl, Context, GraphicsCaptureApiHandler};
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows_capture::capture::{Context, GraphicsCaptureApiHandler};
 use windows_capture::dxgi_duplication_api::{DxgiDuplicationApi, DxgiDuplicationFormat};
 use windows_capture::frame::Frame;
 use windows_capture::graphics_capture_api::InternalCaptureControl;
@@ -60,12 +65,122 @@ pub trait FrameSink: Send + Sync {
     );
 }
 
-/// WGC's WinRT teardown can fault when a second capture session starts in the
-/// same process. It remains available for a single compatibility session; every
-/// later session in this process uses DXGI.
-static WGC_USED: AtomicBool = AtomicBool::new(false);
+/// WGC runs in a short-lived child process. WinRT's capture teardown can fault
+/// when a second session starts in the same process, so each WGC session owns a
+/// fresh process and exits it after the client disconnects. The parent side of
+/// the pipe is deliberately simple: fixed-size little-endian records carrying
+/// one encoded access unit plus its host timestamps.
+const WGC_FRAME_MAGIC: [u8; 4] = *b"OWF1";
+const WGC_RECORD_FRAME: u8 = 1;
+const MAX_WGC_FRAME_BYTES: usize = 64 * 1024 * 1024;
+/// magic + record kind + keyframe byte + two reserved bytes + three u64
+/// timestamps + u32 payload length.
+const WGC_RECORD_HEADER: usize = 4 + 1 + 1 + 2 + 8 + 8 + 8 + 4;
 
-#[derive(Clone)]
+#[derive(Debug)]
+struct WgcFrameRecord<'a> {
+    keyframe: bool,
+    pts_us: u64,
+    capture_host_us: u64,
+    send_host_us: u64,
+    data: &'a [u8],
+}
+
+fn write_frame_record(
+    writer: &mut impl Write,
+    data: &[u8],
+    keyframe: bool,
+    pts_us: u64,
+    capture_host_us: u64,
+    send_host_us: u64,
+) -> io::Result<()> {
+    let data_len = u32::try_from(data.len()).unwrap_or(u32::MAX);
+    let mut header = [0u8; WGC_RECORD_HEADER];
+    header[0..4].copy_from_slice(&WGC_FRAME_MAGIC);
+    header[4] = WGC_RECORD_FRAME;
+    header[5] = u8::from(keyframe);
+    header[8..16].copy_from_slice(&pts_us.to_be_bytes());
+    header[16..24].copy_from_slice(&capture_host_us.to_be_bytes());
+    header[24..32].copy_from_slice(&send_host_us.to_be_bytes());
+    header[32..36].copy_from_slice(&data_len.to_be_bytes());
+    writer.write_all(&header)?;
+    writer.write_all(data)?;
+    writer.flush()
+}
+
+/// Reads exactly `buffer.len()` bytes, returning `false` on a clean EOF before
+/// any byte was read. A partial record is an error.
+fn read_exact_or_eof(reader: &mut impl Read, buffer: &mut [u8]) -> io::Result<bool> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match reader.read(&mut buffer[filled..]) {
+            Ok(0) if filled == 0 => return Ok(false),
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "truncated WGC worker record",
+                ));
+            }
+            Ok(count) => filled += count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(true)
+}
+
+fn read_frame_record<'a>(
+    reader: &mut impl Read,
+    buffer: &'a mut Vec<u8>,
+) -> io::Result<Option<WgcFrameRecord<'a>>> {
+    let mut header = [0u8; WGC_RECORD_HEADER];
+    if !read_exact_or_eof(reader, &mut header)? {
+        return Ok(None);
+    }
+    if header[0..4] != WGC_FRAME_MAGIC {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid WGC worker record magic",
+        ));
+    }
+    if header[4] != WGC_RECORD_FRAME {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("unknown WGC worker record kind {}", header[4]),
+        ));
+    }
+    let length = u32::from_be_bytes(
+        header[32..36]
+            .try_into()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "record length"))?,
+    ) as usize;
+    if length > MAX_WGC_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("WGC worker frame is too large ({length} bytes)"),
+        ));
+    }
+    buffer.resize(length, 0);
+    if !read_exact_or_eof(reader, buffer)? {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "missing WGC worker frame payload",
+        ));
+    }
+    let value = |range: std::ops::Range<usize>| -> u64 {
+        let mut bytes = [0u8; 8];
+        bytes.copy_from_slice(&header[range]);
+        u64::from_be_bytes(bytes)
+    };
+    Ok(Some(WgcFrameRecord {
+        keyframe: header[5] != 0,
+        pts_us: value(8..16),
+        capture_host_us: value(16..24),
+        send_host_us: value(24..32),
+        data: buffer,
+    }))
+}
+
 pub struct CaptureFlags {
     pub stop: Arc<AtomicBool>,
     pub force_keyframe: Arc<AtomicBool>,
@@ -73,14 +188,16 @@ pub struct CaptureFlags {
     pub epoch_us: Arc<AtomicU64>,
     pub sink: Arc<dyn FrameSink>,
     pub fps: u32,
-    pub target_width: u32,
-    pub target_height: u32,
     pub bitrate_bps: u32,
+    /// Live ABR target. The capture thread rebuilds the NVENC session when
+    /// these differ from the current encoder state.
+    pub desired_width: AtomicU32,
+    pub desired_height: AtomicU32,
+    pub desired_bitrate_bps: AtomicU32,
     pub codec: u8,
 }
 
 type WgcError = Box<dyn Error + Send + Sync>;
-type WgcControl = CaptureControl<WgcCapture, WgcError>;
 
 fn session_epoch(flags: &CaptureFlags, capture_host_us: u64) -> u64 {
     let mut current = flags.epoch_us.load(Ordering::Relaxed);
@@ -96,33 +213,73 @@ fn session_epoch(flags: &CaptureFlags, capture_host_us: u64) -> u64 {
     current
 }
 
+enum CaptureBackend {
+    Dxgi {
+        join: JoinHandle<()>,
+    },
+    WgcWorker {
+        child: Child,
+        stdin: Arc<Mutex<ChildStdin>>,
+        reader: JoinHandle<()>,
+        controller: JoinHandle<()>,
+    },
+}
+
 pub struct WindowsCaptureControl {
     flags: Arc<CaptureFlags>,
-    join: Option<JoinHandle<()>>,
-    wgc: Option<WgcControl>,
+    backend: Option<CaptureBackend>,
 }
 
 impl WindowsCaptureControl {
     pub fn stop(mut self) {
+        self.stop_inner();
+    }
+
+    fn stop_inner(&mut self) {
         self.flags.stop.store(true, Ordering::Relaxed);
-        if let Some(join) = self.join.take() {
-            let _ = join.join();
-        }
-        if let Some(control) = self.wgc.take() {
-            let _ = control.stop();
+        let Some(backend) = self.backend.take() else {
+            return;
+        };
+        match backend {
+            CaptureBackend::Dxgi { join } => {
+                let _ = join.join();
+            }
+            CaptureBackend::WgcWorker {
+                mut child,
+                stdin,
+                reader,
+                controller,
+            } => {
+                if let Ok(mut stdin) = stdin.lock() {
+                    let _ = stdin.write_all(b"Q\n");
+                    let _ = stdin.flush();
+                }
+                let deadline = Instant::now() + Duration::from_secs(2);
+                let mut exited = false;
+                while Instant::now() < deadline {
+                    match child.try_wait() {
+                        Ok(Some(_)) => {
+                            exited = true;
+                            break;
+                        }
+                        Ok(None) => thread::sleep(Duration::from_millis(25)),
+                        Err(_) => break,
+                    }
+                }
+                if !exited {
+                    let _ = child.kill();
+                }
+                let _ = child.wait();
+                let _ = reader.join();
+                let _ = controller.join();
+            }
         }
     }
 }
 
 impl Drop for WindowsCaptureControl {
     fn drop(&mut self) {
-        self.flags.stop.store(true, Ordering::Relaxed);
-        if let Some(join) = self.join.take() {
-            let _ = join.join();
-        }
-        if let Some(control) = self.wgc.take() {
-            let _ = control.stop();
-        }
+        self.stop_inner();
     }
 }
 
@@ -134,49 +291,326 @@ impl WindowsCapture {
         flags: Arc<CaptureFlags>,
     ) -> Result<WindowsCaptureControl, String> {
         // DXGI Desktop Duplication is the default at every rate. The optional
-        // WGC backend is still available for a single compatibility session,
-        // but WGC's WinRT teardown can fault when a second session starts in
-        // the same process, so subsequent sessions fall back to DXGI.
+        // WGC backend is isolated in a child process because WinRT's capture
+        // teardown can fault on a second in-process session. Each new client
+        // therefore gets a clean WGC process instead of falling back to DXGI.
         if std::env::var("ORCHARD_WGC_CAPTURE").is_ok_and(|value| value == "1") {
-            if !WGC_USED.swap(true, Ordering::AcqRel) {
-                return start_wgc(monitor, flags);
-            }
-            tracing::warn!(
-                "WGC is one-shot per process because of a WinRT teardown fault; using DXGI for this session"
-            );
-        }
-        let thread_flags = Arc::clone(&flags);
-        let join = thread::Builder::new()
-            .name("opv2-win-capture".to_string())
-            .spawn(move || {
-                while !thread_flags.stop.load(Ordering::Relaxed) {
-                    match capture_loop(monitor, &thread_flags) {
-                        Ok(()) => break,
-                        Err(error) => {
-                            tracing::error!(
-                                %error,
-                                "capture lost; retrying (unlock the desktop / restore the display)"
-                            );
-                            thread_flags.force_keyframe.store(true, Ordering::Relaxed);
-                            let mut waited_ms = 0;
-                            while waited_ms < 1_000 && !thread_flags.stop.load(Ordering::Relaxed) {
-                                thread::sleep(Duration::from_millis(100));
-                                waited_ms += 100;
-                            }
-                        }
-                    }
+            match start_wgc_worker(monitor, Arc::clone(&flags)) {
+                Ok(control) => return Ok(control),
+                Err(error) => {
+                    tracing::warn!(%error, "WGC worker failed to start; using DXGI for this session");
                 }
-            })
-            .map_err(|error| format!("spawn capture thread: {error}"))?;
-        Ok(WindowsCaptureControl {
-            flags,
-            join: Some(join),
-            wgc: None,
-        })
+            }
+        }
+        start_dxgi(monitor, flags)
     }
 }
 
-fn start_wgc(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WindowsCaptureControl, String> {
+fn start_dxgi(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WindowsCaptureControl, String> {
+    let thread_flags = Arc::clone(&flags);
+    let join = thread::Builder::new()
+        .name("opv2-win-capture".to_string())
+        .spawn(move || {
+            while !thread_flags.stop.load(Ordering::Relaxed) {
+                match capture_loop(monitor, &thread_flags) {
+                    Ok(()) => break,
+                    Err(error) => {
+                        tracing::error!(
+                            %error,
+                            "capture lost; retrying (unlock the desktop / restore the display)"
+                        );
+                        thread_flags.force_keyframe.store(true, Ordering::Relaxed);
+                        let mut waited_ms = 0;
+                        while waited_ms < 1_000 && !thread_flags.stop.load(Ordering::Relaxed) {
+                            thread::sleep(Duration::from_millis(100));
+                            waited_ms += 100;
+                        }
+                    }
+                }
+            }
+        })
+        .map_err(|error| format!("spawn capture thread: {error}"))?;
+    Ok(WindowsCaptureControl {
+        flags,
+        backend: Some(CaptureBackend::Dxgi { join }),
+    })
+}
+
+fn start_wgc_worker(
+    monitor: Monitor,
+    flags: Arc<CaptureFlags>,
+) -> Result<WindowsCaptureControl, String> {
+    let monitor_index = monitor
+        .index()
+        .map_err(|error| format!("read monitor index for WGC worker: {error}"))?;
+    let epoch_us = session_epoch(&flags, host_monotonic_us());
+    // The worker channel is a loopback TCP stream, not stdout. The NVENC
+    // wrapper prints lifecycle messages to stdout on drop, which would corrupt
+    // a shared stdout frame pipe; sending those to NUL keeps the channel clean
+    // and prevents a panic when the parent closes it.
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|error| format!("bind WGC worker channel: {error}"))?;
+    let worker_port = listener
+        .local_addr()
+        .map_err(|error| format!("read WGC worker channel port: {error}"))?
+        .port();
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("locate the host executable for WGC worker: {error}"))?;
+    let mut child = Command::new(executable)
+        .arg("--wgc-worker")
+        .arg("--monitor")
+        .arg(monitor_index.to_string())
+        .arg("--fps")
+        .arg(flags.fps.max(1).to_string())
+        .arg("--codec")
+        .arg(flags.codec.to_string())
+        .arg("--bitrate-bps")
+        .arg(flags.bitrate_bps.max(1).to_string())
+        .arg("--width")
+        .arg(flags.desired_width.load(Ordering::Relaxed).to_string())
+        .arg("--height")
+        .arg(flags.desired_height.load(Ordering::Relaxed).to_string())
+        .arg("--epoch-us")
+        .arg(epoch_us.to_string())
+        .arg("--worker-port")
+        .arg(worker_port.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|error| format!("spawn WGC worker: {error}"))?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "WGC worker stdin was not piped".to_string())?;
+
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| format!("configure WGC worker channel: {error}"))?;
+    let accept_deadline = Instant::now() + Duration::from_secs(5);
+    let worker_stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= accept_deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("WGC worker did not connect to its channel".to_string());
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("accept WGC worker channel: {error}"));
+            }
+        }
+    };
+    let _ = worker_stream.set_nodelay(true);
+    // On Windows the accepted socket inherits the listener's non-blocking
+    // mode. The reader wants a normal blocking stream.
+    if let Err(error) = worker_stream.set_nonblocking(false) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("configure WGC worker socket: {error}"));
+    }
+
+    let sink = Arc::clone(&flags.sink);
+    let reader_flags = Arc::clone(&flags);
+    let reader = thread::Builder::new()
+        .name("opv2-wgc-worker-reader".to_string())
+        .spawn(move || {
+            let mut worker_stream = io::BufReader::new(worker_stream);
+            let mut buffer = Vec::new();
+            loop {
+                match read_frame_record(&mut worker_stream, &mut buffer) {
+                    Ok(Some(record)) => sink.deliver(
+                        record.data,
+                        record.keyframe,
+                        record.pts_us,
+                        record.capture_host_us,
+                        record.send_host_us,
+                    ),
+                    Ok(None) => break,
+                    Err(error) => {
+                        if !reader_flags.stop.load(Ordering::Relaxed) {
+                            tracing::error!(%error, "WGC worker pipe failed");
+                        }
+                        reader_flags.stop.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                }
+            }
+        });
+    let reader = match reader {
+        Ok(reader) => reader,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("spawn WGC worker reader: {error}"));
+        }
+    };
+
+    let stdin = Arc::new(Mutex::new(stdin));
+    let controller_stdin = Arc::clone(&stdin);
+    let controller_flags = Arc::clone(&flags);
+    let controller = thread::Builder::new()
+        .name("opv2-wgc-worker-control".to_string())
+        .spawn(move || {
+            let mut last_width = controller_flags.desired_width.load(Ordering::Relaxed);
+            let mut last_height = controller_flags.desired_height.load(Ordering::Relaxed);
+            let mut last_bitrate = controller_flags.desired_bitrate_bps.load(Ordering::Relaxed);
+            while !controller_flags.stop.load(Ordering::Relaxed) {
+                if controller_flags
+                    .force_keyframe
+                    .swap(false, Ordering::Relaxed)
+                {
+                    if let Ok(mut stdin) = controller_stdin.lock() {
+                        let _ = stdin.write_all(b"K\n");
+                        let _ = stdin.flush();
+                    }
+                }
+                let width = controller_flags.desired_width.load(Ordering::Relaxed);
+                let height = controller_flags.desired_height.load(Ordering::Relaxed);
+                let bitrate = controller_flags.desired_bitrate_bps.load(Ordering::Relaxed);
+                if (width, height, bitrate) != (last_width, last_height, last_bitrate) {
+                    if let Ok(mut stdin) = controller_stdin.lock() {
+                        let _ = writeln!(stdin, "R {width} {height} {bitrate}");
+                        let _ = stdin.flush();
+                    }
+                    last_width = width;
+                    last_height = height;
+                    last_bitrate = bitrate;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+    let controller = match controller {
+        Ok(controller) => controller,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return Err(format!("spawn WGC worker controller: {error}"));
+        }
+    };
+
+    tracing::info!(
+        monitor = monitor_index,
+        fps = flags.fps,
+        width = flags.desired_width.load(Ordering::Relaxed),
+        height = flags.desired_height.load(Ordering::Relaxed),
+        "using Windows Graphics Capture in a restartable worker process"
+    );
+    Ok(WindowsCaptureControl {
+        flags,
+        backend: Some(CaptureBackend::WgcWorker {
+            child,
+            stdin,
+            reader,
+            controller,
+        }),
+    })
+}
+
+struct WgcCaptureControl {
+    flags: Arc<CaptureFlags>,
+    join: JoinHandle<()>,
+}
+
+impl WgcCaptureControl {
+    fn stop(self) {
+        self.flags.stop.store(true, Ordering::Relaxed);
+        let _ = self.join.join();
+    }
+}
+
+/// Runs the WGC capture side of the worker pipe. The parent starts one child
+/// per session, so even a WinRT teardown fault cannot poison the next stream.
+#[allow(clippy::too_many_arguments)]
+pub fn run_wgc_worker(
+    monitor_index: usize,
+    fps: u32,
+    codec: u8,
+    bitrate_bps: u32,
+    width: u32,
+    height: u32,
+    epoch_us: u64,
+    worker_port: u16,
+) -> Result<(), String> {
+    if worker_port == 0 {
+        return Err("WGC worker requires --worker-port".to_string());
+    }
+    let monitor = windows_capture::monitor::Monitor::from_index(monitor_index)
+        .map_err(|error| format!("monitor {monitor_index}: {error:?}"))?;
+    let stream = TcpStream::connect(("127.0.0.1", worker_port))
+        .map_err(|error| format!("connect to WGC parent on port {worker_port}: {error}"))?;
+    let _ = stream.set_nodelay(true);
+    let flags = Arc::new(CaptureFlags {
+        stop: Arc::new(AtomicBool::new(false)),
+        force_keyframe: Arc::new(AtomicBool::new(false)),
+        wgc_closed: Arc::new(AtomicBool::new(false)),
+        epoch_us: Arc::new(AtomicU64::new(epoch_us)),
+        sink: Arc::new(WgcWorkerSink {
+            stream: Mutex::new(io::BufWriter::new(stream)),
+        }),
+        fps: fps.max(1),
+        bitrate_bps: bitrate_bps.max(1),
+        desired_width: AtomicU32::new(width),
+        desired_height: AtomicU32::new(height),
+        desired_bitrate_bps: AtomicU32::new(bitrate_bps.max(1)),
+        codec,
+    });
+    let control = start_wgc(monitor, Arc::clone(&flags))?;
+    for line in io::stdin().lock().lines() {
+        let line = line.map_err(|error| format!("read WGC worker command: {error}"))?;
+        match line.trim() {
+            "Q" | "q" => break,
+            "K" | "k" => flags.force_keyframe.store(true, Ordering::Relaxed),
+            other if other.starts_with('R') => {
+                // WGC's encoder is rebuilt only between sessions in this
+                // compatibility path. Keep the live session's geometry; a new
+                // client session starts a fresh worker with the new values.
+                tracing::info!(command = other, "WGC worker keeps its initial encoder");
+            }
+            "" => {}
+            other => tracing::warn!(command = other, "unknown WGC worker command"),
+        }
+    }
+    control.stop();
+    Ok(())
+}
+
+struct WgcWorkerSink {
+    stream: Mutex<io::BufWriter<TcpStream>>,
+}
+
+impl FrameSink for WgcWorkerSink {
+    fn deliver(
+        &self,
+        data: &[u8],
+        keyframe: bool,
+        pts_us: u64,
+        capture_host_us: u64,
+        send_host_us: u64,
+    ) {
+        let Ok(mut stream) = self.stream.lock() else {
+            return;
+        };
+        if let Err(error) = write_frame_record(
+            &mut *stream,
+            data,
+            keyframe,
+            pts_us,
+            capture_host_us,
+            send_host_us,
+        ) {
+            tracing::error!(%error, "write WGC worker frame");
+        }
+    }
+}
+
+fn start_wgc(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WgcCaptureControl, String> {
     let thread_flags = Arc::clone(&flags);
     let join = thread::Builder::new()
         .name("opv2-win-capture-wgc".to_string())
@@ -222,11 +656,7 @@ fn start_wgc(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WindowsCaptur
             }
         })
         .map_err(|error| format!("spawn WGC capture thread: {error}"))?;
-    Ok(WindowsCaptureControl {
-        flags,
-        join: Some(join),
-        wgc: None,
-    })
+    Ok(WgcCaptureControl { flags, join })
 }
 
 struct WgcCapture {
@@ -343,8 +773,7 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
     let fps = flags.fps.max(1);
     config.preset_cfg.gop_len = fps.saturating_mul(2);
     config.preset_cfg.frame_interval_p = 1;
-    config.preset_cfg.rc_params.rate_control_mode = NVencParamsRcMode::CBR;
-    config.preset_cfg.rc_params.average_bit_rate = flags.bitrate_bps;
+    configure_rate_control(&mut config.preset_cfg.rc_params, flags.bitrate_bps, fps);
     let init = InitParams {
         encode_guid: codec_guid,
         preset_guid: NV_ENC_PRESET_P3_GUID,
@@ -386,6 +815,45 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
     }
 }
 
+/// Frame budgets the NVENC VBV may hold. Without an explicit VBV, NVENC's
+/// default buffer let the first frames after an encoder (re)start reach
+/// 180-300 KB at 720p and 5-7 Mbps, about ten frame budgets. That burst
+/// overflowed the iOS client's receive queues; the reported loss made ABR
+/// restart NVENC again, which sent another burst. Two frame budgets keep an
+/// IDR to about 70 paced datagrams while still giving it more than a P frame.
+const VBV_FRAMES: u32 = 2;
+
+/// VBV size in bits for a CBR stream.
+fn vbv_buffer_bits(bitrate_bps: u32, fps: u32) -> u32 {
+    (bitrate_bps / fps.max(1)).saturating_mul(VBV_FRAMES).max(1)
+}
+
+// nvenc 0.1.0 keeps `vbv_buffer_size` and `vbv_initial_delay` private. They
+// are written by position in the `#[repr(C)]` NV_ENC_RC_PARAMS layout:
+// version, rateControlMode (C enum), constQP (3 x u32), averageBitRate,
+// maxBitRate, vbvBufferSize, vbvInitialDelay. These checks pin that layout at
+// compile time against the public fields on either side.
+const RC_AVERAGE_BIT_RATE_INDEX: usize = 5;
+const RC_VBV_BUFFER_SIZE_INDEX: usize = 7;
+const RC_VBV_INITIAL_DELAY_INDEX: usize = 8;
+const _: () =
+    assert!(std::mem::offset_of!(NVencRcParams, average_bit_rate) == RC_AVERAGE_BIT_RATE_INDEX * 4);
+const _: () = assert!(std::mem::offset_of!(NVencRcParams, look_ahead_depth) == 90);
+
+/// CBR at `bitrate_bps` with a VBV of [`VBV_FRAMES`] frame budgets.
+fn configure_rate_control(rc: &mut NVencRcParams, bitrate_bps: u32, fps: u32) {
+    rc.rate_control_mode = NVencParamsRcMode::CBR;
+    rc.average_bit_rate = bitrate_bps;
+    let vbv = vbv_buffer_bits(bitrate_bps, fps);
+    let fields = std::ptr::from_mut(rc).cast::<u32>();
+    // SAFETY: `rc` is a live, exclusive NV_ENC_RC_PARAMS. The const asserts
+    // above pin the u32 slots, and both indices lie inside the struct.
+    unsafe {
+        fields.add(RC_VBV_BUFFER_SIZE_INDEX).write(vbv);
+        fields.add(RC_VBV_INITIAL_DELAY_INDEX).write(vbv);
+    }
+}
+
 fn wgc_nvenc_error(error: nvenc::sys::result::NVencError) -> WgcError {
     format!("NVENC: {error:?}").into()
 }
@@ -410,6 +878,9 @@ struct EncoderState {
     registered: RegisteredResource,
     bitstream: BitStream,
     converter: Converter,
+    width: u32,
+    height: u32,
+    bitrate_bps: u32,
     frame_count: u64,
     gop: u64,
     last_encoded_capture_us: Option<u64>,
@@ -424,11 +895,14 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
     let mut dup = DxgiDuplicationApi::new_options(monitor, &[DxgiDuplicationFormat::Bgra8])
         .map_err(|error| -> Box<dyn Error> { format!("DXGI duplication: {error:?}").into() })?;
     let mut state: Option<EncoderState> = None;
+    let mut source_device: Option<ID3D11Device> = None;
+    let mut source_desc: Option<D3D11_TEXTURE2D_DESC> = None;
     let frame_interval_us = 1_000_000 / u64::from(flags.fps.max(1));
     let mut timeouts_since_log = 0u64;
     let mut acquired_since_log = 0u64;
     let mut last_acquire_log = Instant::now();
     let mut previous_acquisition_us: Option<u64> = None;
+    let mut last_restart_attempt: Option<Instant> = None;
 
     while !flags.stop.load(Ordering::Relaxed) {
         // Wake before the frame deadline so a static desktop can be refreshed
@@ -448,6 +922,63 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
         };
 
         let capture_host_us = host_monotonic_us();
+
+        // ABR updates these atomics from the TCP reader thread. Rebuilding the
+        // NVENC session is the only way the current nvenc wrapper can change
+        // bitrate or resolution on Windows. Keep the previously converted
+        // source texture so a static desktop continues streaming immediately
+        // instead of going black until the next desktop update.
+        let desired_width = flags.desired_width.load(Ordering::Relaxed).max(2) & !1;
+        let desired_height = flags.desired_height.load(Ordering::Relaxed).max(2) & !1;
+        let desired_bitrate = flags.desired_bitrate_bps.load(Ordering::Relaxed);
+        if let Some(current) = state.as_ref() {
+            let changed = current.width != desired_width
+                || current.height != desired_height
+                || current.bitrate_bps != desired_bitrate;
+            if changed
+                && last_restart_attempt
+                    .is_none_or(|last| last.elapsed() >= Duration::from_millis(500))
+            {
+                last_restart_attempt = Some(Instant::now());
+                if let (Some(device), Some(desc)) = (source_device.as_ref(), source_desc.as_ref()) {
+                    let reused_source = if current.converter.direct_copy {
+                        current.converter.encoder_texture.clone()
+                    } else {
+                        current.converter.source.clone()
+                    };
+                    match initialize_encoder(
+                        device,
+                        desc,
+                        flags.fps,
+                        flags.codec,
+                        desired_width,
+                        desired_height,
+                        desired_bitrate,
+                        Some(&reused_source),
+                    ) {
+                        Ok(mut next) => {
+                            if let Ok(context) = unsafe { device.GetImmediateContext() } {
+                                render_converter(&next.converter, &context);
+                                sync_encoder_texture(&next.converter, &context);
+                            }
+                            next.last_encoded_capture_us = Some(capture_host_us);
+                            next.last_copied_capture_us = Some(capture_host_us);
+                            flags.force_keyframe.store(true, Ordering::Relaxed);
+                            tracing::info!(
+                                width = next.width,
+                                height = next.height,
+                                bitrate_bps = next.bitrate_bps,
+                                "NVENC reconfigured by ABR"
+                            );
+                            state = Some(next);
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "NVENC reconfigure failed; keeping current encoder");
+                        }
+                    }
+                }
+            }
+        }
 
         let Some(frame) = acquired else {
             // Desktop Duplication only produces a frame when the desktop
@@ -486,8 +1017,24 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
             last_acquire_log = Instant::now();
         }
 
+        if source_device.is_none() {
+            source_device = Some(frame.device().clone());
+            source_desc = Some(*frame.texture_desc());
+        }
         if state.is_none() {
-            state = Some(initialize_encoder(&frame, flags)?);
+            let (Some(device), Some(desc)) = (source_device.as_ref(), source_desc.as_ref()) else {
+                continue;
+            };
+            state = Some(initialize_encoder(
+                device,
+                desc,
+                flags.fps,
+                flags.codec,
+                desired_width,
+                desired_height,
+                desired_bitrate,
+                None,
+            )?);
         }
         let Some(state) = state.as_mut() else {
             continue;
@@ -549,33 +1096,42 @@ fn copy_frame_to_encoder(
             context.CopyResource(&state.converter.encoder_texture, frame.texture());
         } else {
             context.CopyResource(&state.converter.source, frame.texture());
-            context.OMSetRenderTargets(
-                Some(std::slice::from_ref(&Some(
-                    state.converter.target_view.clone(),
-                ))),
-                None,
-            );
-            context.RSSetViewports(Some(std::slice::from_ref(&state.converter.viewport)));
-            context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            context.RSSetState(Some(&state.converter.rasterizer));
-            context.VSSetShader(&state.converter.vertex, None);
-            context.PSSetShader(&state.converter.pixel, None);
-            context.PSSetShaderResources(
-                0,
-                Some(std::slice::from_ref(&Some(
-                    state.converter.source_view.clone(),
-                ))),
-            );
-            context.PSSetSamplers(
-                0,
-                Some(std::slice::from_ref(&Some(state.converter.sampler.clone()))),
-            );
-            context.Draw(3, 0);
-            context.CopyResource(&state.converter.encoder_texture, &state.converter.target);
+            render_converter(&state.converter, context);
         }
-        // The duplication frame is released immediately after this function
-        // returns. Flush so the GPU copy is submitted before the source texture
-        // can be recycled; without this the encoder can read a black frame.
+        sync_encoder_texture(&state.converter, context);
+    }
+}
+
+/// Scales the converter's source texture into its encoder texture.
+fn render_converter(converter: &Converter, context: &ID3D11DeviceContext) {
+    unsafe {
+        context.OMSetRenderTargets(
+            Some(std::slice::from_ref(&Some(converter.target_view.clone()))),
+            None,
+        );
+        context.RSSetViewports(Some(std::slice::from_ref(&converter.viewport)));
+        context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context.RSSetState(Some(&converter.rasterizer));
+        context.VSSetShader(&converter.vertex, None);
+        context.PSSetShader(&converter.pixel, None);
+        context.PSSetShaderResources(
+            0,
+            Some(std::slice::from_ref(&Some(converter.source_view.clone()))),
+        );
+        context.PSSetSamplers(
+            0,
+            Some(std::slice::from_ref(&Some(converter.sampler.clone()))),
+        );
+        context.Draw(3, 0);
+        context.CopyResource(&converter.encoder_texture, &converter.target);
+    }
+}
+
+/// Submits the GPU work and waits until the encoder texture is readable.
+fn sync_encoder_texture(converter: &Converter, context: &ID3D11DeviceContext) {
+    unsafe {
+        // Flush so the GPU copy is submitted before the duplication frame is
+        // recycled; without this the encoder can read a black frame.
         context.Flush();
         // Flush only submits the copy. Wait for it to finish before NVENC reads
         // the registered texture, otherwise keyframes can be captured while the
@@ -589,19 +1145,19 @@ fn copy_frame_to_encoder(
             back: 1,
         };
         context.CopySubresourceRegion(
-            &state.converter.sync_staging,
+            &converter.sync_staging,
             0,
             0,
             0,
             0,
-            &state.converter.encoder_texture,
+            &converter.encoder_texture,
             0,
             Some(&sync_box),
         );
         let mut sync_mapped = D3D11_MAPPED_SUBRESOURCE::default();
         if context
             .Map(
-                &state.converter.sync_staging,
+                &converter.sync_staging,
                 0,
                 D3D11_MAP_READ,
                 0,
@@ -609,7 +1165,7 @@ fn copy_frame_to_encoder(
             )
             .is_ok()
         {
-            context.Unmap(&state.converter.sync_staging, 0);
+            context.Unmap(&converter.sync_staging, 0);
         }
     }
 }
@@ -670,19 +1226,26 @@ fn encode_and_send(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn initialize_encoder(
-    frame: &windows_capture::dxgi_duplication_api::DxgiDuplicationFrame<'_>,
-    flags: &CaptureFlags,
+    device: &ID3D11Device,
+    source_desc: &D3D11_TEXTURE2D_DESC,
+    fps: u32,
+    codec: u8,
+    width: u32,
+    height: u32,
+    bitrate_bps: u32,
+    reuse_source: Option<&ID3D11Texture2D>,
 ) -> Result<EncoderState, Box<dyn Error>> {
-    let width = flags.target_width.max(2) & !1;
-    let height = flags.target_height.max(2) & !1;
-    let codec_guid = if flags.codec == 2 {
+    let width = width.max(2) & !1;
+    let height = height.max(2) & !1;
+    let codec_guid = if codec == 2 {
         NV_ENC_CODEC_HEVC_GUID
     } else {
         NV_ENC_CODEC_H264_GUID
     };
     let session: Session<nvenc::session::NeedsConfig> =
-        Session::open_dx(frame.device()).map_err(nvenc_error)?;
+        Session::open_dx(device).map_err(nvenc_error)?;
     let (session, mut config) = session
         .get_encode_preset_config_ex(
             codec_guid.clone(),
@@ -690,11 +1253,10 @@ fn initialize_encoder(
             NVencTuningInfo::LowLatency,
         )
         .map_err(nvenc_error)?;
-    let fps = flags.fps.max(1);
+    let fps = fps.max(1);
     config.preset_cfg.gop_len = fps.saturating_mul(2);
     config.preset_cfg.frame_interval_p = 1;
-    config.preset_cfg.rc_params.rate_control_mode = NVencParamsRcMode::CBR;
-    config.preset_cfg.rc_params.average_bit_rate = flags.bitrate_bps;
+    configure_rate_control(&mut config.preset_cfg.rc_params, bitrate_bps, fps);
     let init = InitParams {
         encode_guid: codec_guid,
         preset_guid: NV_ENC_PRESET_P3_GUID,
@@ -709,7 +1271,7 @@ fn initialize_encoder(
     };
     let encoder = session.init_encoder(init).map_err(nvenc_error)?;
 
-    let converter = create_converter(frame.device(), frame.texture_desc(), width, height)?;
+    let converter = create_converter(device, source_desc, width, height, reuse_source)?;
     let registered = encoder
         .register_resource_dx11(&converter.encoder_texture, NVencBufferFormat::ABGR, 0)
         .map_err(nvenc_error)?;
@@ -719,6 +1281,9 @@ fn initialize_encoder(
         registered,
         bitstream,
         converter,
+        width,
+        height,
+        bitrate_bps,
         frame_count: 0,
         gop: u64::from(fps.saturating_mul(2)),
         last_encoded_capture_us: None,
@@ -735,6 +1300,7 @@ fn create_converter(
     source_desc: &D3D11_TEXTURE2D_DESC,
     width: u32,
     height: u32,
+    reuse_source: Option<&ID3D11Texture2D>,
 ) -> Result<Converter, Box<dyn Error>> {
     if source_desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT
         && source_desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
@@ -754,23 +1320,29 @@ fn create_converter(
     let mut sampler = None;
     let mut rasterizer = None;
     unsafe {
-        let mut source_create = *source_desc;
-        source_create.BindFlags = D3D11_BIND_SHADER_RESOURCE.0 as u32;
-        source_create.Usage = D3D11_USAGE_DEFAULT;
-        source_create.CPUAccessFlags = 0;
-        source_create.MiscFlags = 0;
-        device
-            .CreateTexture2D(
-                &raw const source_create,
-                None,
-                Some(&raw mut source_texture),
-            )
-            .map_err(|error| -> Box<dyn Error> { format!("create FP16 source: {error}").into() })?;
-        let source_texture = source_texture.ok_or_else(|| -> Box<dyn Error> {
-            "D3D11 did not create the conversion source"
-                .to_string()
-                .into()
-        })?;
+        let source_texture = if let Some(reused) = reuse_source {
+            reused.clone()
+        } else {
+            let mut source_create = *source_desc;
+            source_create.BindFlags = D3D11_BIND_SHADER_RESOURCE.0 as u32;
+            source_create.Usage = D3D11_USAGE_DEFAULT;
+            source_create.CPUAccessFlags = 0;
+            source_create.MiscFlags = 0;
+            device
+                .CreateTexture2D(
+                    &raw const source_create,
+                    None,
+                    Some(&raw mut source_texture),
+                )
+                .map_err(|error| -> Box<dyn Error> {
+                    format!("create FP16 source: {error}").into()
+                })?;
+            source_texture.ok_or_else(|| -> Box<dyn Error> {
+                "D3D11 did not create the conversion source"
+                    .to_string()
+                    .into()
+            })?
+        };
         device
             .CreateShaderResourceView(&source_texture, None, Some(&raw mut source_shader_view))
             .map_err(|error| -> Box<dyn Error> { format!("create source SRV: {error}").into() })?;
@@ -999,8 +1571,104 @@ fn nvenc_error(error: nvenc::sys::result::NVencError) -> Box<dyn Error> {
     format!("NVENC: {error:?}").into()
 }
 
+/// Returns a system-wide microsecond clock.
+///
+/// `Instant::now()` has an arbitrary process-local origin, so a WGC worker in
+/// another process cannot share PTS or host timing values with its parent.
+/// QPC is monotonic and has the same origin (boot) in every process on the
+/// machine, which lets the parent and worker exchange capture/send stamps
+/// directly and keeps audio and video on one session timeline.
 pub fn host_monotonic_us() -> u64 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    let start = START.get_or_init(Instant::now);
-    u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX)
+    static FREQUENCY: OnceLock<i64> = OnceLock::new();
+    let frequency = *FREQUENCY.get_or_init(|| {
+        let mut value = 0i64;
+        if unsafe { QueryPerformanceFrequency(&mut value) }.is_err() || value <= 0 {
+            1
+        } else {
+            value
+        }
+    });
+    let mut counter = 0i64;
+    if unsafe { QueryPerformanceCounter(&mut counter) }.is_err() || counter < 0 {
+        return 0;
+    }
+    let micros =
+        u128::try_from(counter).unwrap_or(0) * 1_000_000 / u128::try_from(frequency).unwrap_or(1);
+    u64::try_from(micros).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn vbv_holds_two_frame_budgets() {
+        assert_eq!(vbv_buffer_bits(8_000_000, 30), 533_332);
+        assert_eq!(vbv_buffer_bits(80_000_000, 120), 1_333_332);
+        assert_eq!(vbv_buffer_bits(1_000_000, 0), 2_000_000);
+    }
+
+    #[test]
+    fn rate_control_writes_cbr_and_vbv_slots() {
+        // SAFETY: every NV_ENC_RC_PARAMS field is an integer, an integer array
+        // or a C enum with a zero variant, so all-zero bytes are a valid value.
+        let mut rc: NVencRcParams = unsafe { std::mem::MaybeUninit::zeroed().assume_init() };
+        configure_rate_control(&mut rc, 6_800_000, 30);
+        let fields = std::ptr::from_ref(&rc).cast::<u32>();
+        // SAFETY: the struct is at least nine u32 slots long (see the const asserts).
+        let slots: Vec<u32> = (0..9)
+            .map(|index| unsafe { fields.add(index).read() })
+            .collect();
+        assert_eq!(slots[1], NVencParamsRcMode::CBR as u32);
+        assert_eq!(slots[RC_AVERAGE_BIT_RATE_INDEX], 6_800_000);
+        assert_eq!(slots[6], 0, "maxBitRate stays unset for CBR");
+        assert_eq!(slots[RC_VBV_BUFFER_SIZE_INDEX], 453_332);
+        assert_eq!(slots[RC_VBV_INITIAL_DELAY_INDEX], 453_332);
+    }
+
+    #[test]
+    fn wgc_worker_frame_record_roundtrips() {
+        let mut bytes = Vec::new();
+        write_frame_record(&mut bytes, &[1, 2, 3, 4], true, 42, 100, 250).unwrap();
+        assert_eq!(bytes.len(), WGC_RECORD_HEADER + 4);
+        let mut cursor = Cursor::new(bytes);
+        let mut buffer = Vec::new();
+        let record = read_frame_record(&mut cursor, &mut buffer)
+            .unwrap()
+            .expect("frame record");
+        assert!(record.keyframe);
+        assert_eq!(record.pts_us, 42);
+        assert_eq!(record.capture_host_us, 100);
+        assert_eq!(record.send_host_us, 250);
+        assert_eq!(record.data, [1, 2, 3, 4]);
+        assert!(read_frame_record(&mut cursor, &mut buffer)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn wgc_worker_rejects_bad_magic_and_truncated_records() {
+        let mut bytes = Vec::new();
+        write_frame_record(&mut bytes, &[9], false, 1, 2, 3).unwrap();
+        bytes[0] = b'X';
+        let error = read_frame_record(&mut Cursor::new(bytes), &mut Vec::new()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+        let mut bytes = Vec::new();
+        write_frame_record(&mut bytes, &[9], false, 1, 2, 3).unwrap();
+        bytes.truncate(WGC_RECORD_HEADER);
+        let error = read_frame_record(&mut Cursor::new(bytes), &mut Vec::new()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn host_clock_is_monotonic_and_microsecond_scale() {
+        let first = host_monotonic_us();
+        thread::sleep(Duration::from_millis(2));
+        let second = host_monotonic_us();
+        assert!(second > first);
+        assert!(second - first >= 1_000);
+    }
 }

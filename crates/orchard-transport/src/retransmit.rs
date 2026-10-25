@@ -100,16 +100,37 @@ impl RetransmitCache {
     ///
     /// Missing shards are omitted. The caller should re-run the normal pacer
     /// before sending the returned datagrams.
+    ///
+    /// A whole-frame request ([`NackRequest::is_whole_frame`]) returns every
+    /// cached data shard of the frame in fragment order; parity is omitted
+    /// because the data alone completes every group.
     #[must_use]
     pub fn retransmit(&self, request: &NackRequest) -> Vec<Vec<u8>> {
         let Some(frame) = self.frames.get(&request.frame_id) else {
             return Vec::new();
         };
 
-        request
-            .indices
-            .iter()
-            .filter_map(|index| frame.packets.get(&(request.fec_group_id, *index)))
+        let selected: Vec<&Vec<u8>> = if request.is_whole_frame() {
+            let mut data: Vec<(&(u16, u8), &Vec<u8>)> = frame
+                .packets
+                .iter()
+                .filter(|(_, datagram)| {
+                    datagram
+                        .get(5)
+                        .is_some_and(|flags| flags & PacketFlags::FEC_PARITY == 0)
+                })
+                .collect();
+            data.sort_by_key(|(key, _)| **key);
+            data.into_iter().map(|(_, datagram)| datagram).collect()
+        } else {
+            request
+                .indices
+                .iter()
+                .filter_map(|index| frame.packets.get(&(request.fec_group_id, *index)))
+                .collect()
+        };
+        selected
+            .into_iter()
             .map(|datagram| {
                 let mut copy = datagram.clone();
                 if let Some(flags) = copy.get_mut(5) {
@@ -205,6 +226,38 @@ mod tests {
         assert!(retransmit_header.is_retransmit());
         assert_eq!(retransmit_header.fec_index, original_header.fec_index);
         assert_eq!(retransmit_payload, original_payload);
+    }
+
+    #[test]
+    fn whole_frame_request_returns_every_data_shard_in_order() {
+        let packets = packets();
+        let mut cache = RetransmitCache::new(64 * 1024, 4).unwrap();
+        cache.insert_batch(&packets).unwrap();
+
+        let response = cache.retransmit(&NackRequest::whole_frame(9, 77));
+        let headers: Vec<PacketHeader> = response
+            .iter()
+            .map(|datagram| PacketHeader::parse(datagram).unwrap().0)
+            .collect();
+        let data_packets = packets
+            .iter()
+            .filter(|datagram| {
+                PacketHeader::parse(datagram).unwrap().0.packet_type == PacketType::Video
+            })
+            .count();
+        assert_eq!(headers.len(), data_packets);
+        assert!(headers
+            .iter()
+            .all(|header| header.packet_type == PacketType::Video));
+        assert!(headers.iter().all(|header| header.is_retransmit()));
+        let fragments: Vec<u16> = headers.iter().map(|header| header.fragment_index).collect();
+        let mut sorted = fragments.clone();
+        sorted.sort_unstable();
+        assert_eq!(fragments, sorted);
+        assert_eq!(
+            cache.retransmit(&NackRequest::whole_frame(10, 0)),
+            Vec::<Vec<u8>>::new()
+        );
     }
 
     #[test]

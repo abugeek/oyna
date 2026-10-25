@@ -1,15 +1,20 @@
 //! WASAPI loopback capture for system audio.
 //!
 //! Captures the default render endpoint in shared mode, converts the mix
-//! format to 48 kHz stereo signed 16-bit PCM, and emits 20 ms OPV1 audio
-//! packets through the session's writer channel.
+//! format to 48 kHz stereo signed 16-bit PCM, and emits 20 ms frames: PCM as
+//! OPV1 type 13 on the writer channel, or (when the client negotiated it)
+//! Opus as OPV2 audio datagrams when UDP is active, else type 13 encoding 2.
 #![allow(
     unsafe_code,
     clippy::undocumented_unsafe_blocks,
-    clippy::cast_possible_truncation
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::manual_let_else,
+    clippy::needless_pass_by_value,
+    clippy::uninlined_format_args
 )]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -18,6 +23,9 @@ use std::time::Duration;
 use tokio::sync::mpsc as tokio_mpsc;
 
 use crate::capture::host_monotonic_us;
+use crate::opus::{self, OpusFrameEncoder};
+use crate::protocol::AudioMode;
+use orchardpane_transport::{AudioFormat, ThreadedSender};
 
 use windows::core::IUnknown;
 use windows::Win32::Media::Audio::{
@@ -34,6 +42,78 @@ const OUTPUT_RATE: u32 = 48_000;
 const OUTPUT_CHANNELS: u16 = 2;
 const CHUNK_FRAMES: usize = 960; // 20 ms
 const CHUNK_BYTES: usize = CHUNK_FRAMES * OUTPUT_CHANNELS as usize * 2;
+/// If the capture thread wakes after a long stall, re-anchor instead of
+/// emitting a burst of stale timestamps that the client would drop.
+const MAX_PTS_LEAD_US: u64 = 500_000;
+
+/// Advances audio presentation time by the number of captured frames rather
+/// than by the wall clock at drain time.
+///
+/// WASAPI can deliver several loopback buffers in one wake. Stamping every
+/// 20 ms chunk with "now" collapses their PTS spacing to nearly zero, so the
+/// client sees the following chunks as late and discards them. Sample-count
+/// continuity keeps the client playout queue stable under exactly the load
+/// that causes capture-thread delays.
+#[derive(Debug, Default)]
+struct AudioPtsClock {
+    next_pts_us: Option<u64>,
+}
+
+impl AudioPtsClock {
+    fn reset(&mut self) {
+        self.next_pts_us = None;
+    }
+
+    fn stamp(&mut self, now_us: u64, frames: usize) -> u64 {
+        let pts = match self.next_pts_us {
+            Some(next) if now_us <= next.saturating_add(MAX_PTS_LEAD_US) => next,
+            _ => now_us,
+        };
+        let advance_us = (frames as u64 * 1_000_000) / u64::from(OUTPUT_RATE);
+        self.next_pts_us = Some(pts.saturating_add(advance_us));
+        pts
+    }
+}
+
+/// Where encoded audio leaves the host.
+pub struct AudioOutput {
+    /// Reliable connection (PCM, and Opus when UDP is not active).
+    pub packet_tx: tokio_mpsc::Sender<Vec<u8>>,
+    /// The session's OPV2 sender; Opus uses it (sealed when paired).
+    pub sender: Option<Arc<ThreadedSender>>,
+}
+
+impl AudioOutput {
+    /// Sends one Opus frame. Returns false when it was dropped.
+    fn send_opus(&self, pts_us: u64, packet: &[u8]) -> bool {
+        if let Some(sender) = &self.sender {
+            let format = AudioFormat {
+                sample_rate: opus::SAMPLE_RATE,
+                channels: opus::CHANNELS,
+                frame_duration_us: opus::FRAME_DURATION_US,
+            };
+            return sender.send_audio(packet, pts_us, format).is_ok();
+        }
+        self.packet_tx
+            .try_send(protocol::opus_audio_packet(
+                pts_us,
+                opus::SAMPLE_RATE,
+                opus::CHANNELS,
+                u16::try_from(opus::FRAME_SAMPLES).unwrap_or(960),
+                &[packet],
+            ))
+            .is_ok()
+    }
+}
+
+impl std::fmt::Debug for AudioOutput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AudioOutput")
+            .field("udp", &self.sender.is_some())
+            .finish_non_exhaustive()
+    }
+}
 
 pub struct AudioCapture {
     stop: Arc<AtomicBool>,
@@ -41,19 +121,19 @@ pub struct AudioCapture {
 }
 
 impl AudioCapture {
+    /// `mode` holds an [`AudioMode`] as `u8`, updated by control 21.
     pub fn start(
-        packet_tx: tokio_mpsc::Sender<Vec<u8>>,
-        enabled: Arc<AtomicBool>,
+        output: AudioOutput,
+        mode: Arc<AtomicU8>,
         stop: Arc<AtomicBool>,
         epoch_us: Arc<AtomicU64>,
     ) -> Result<Self, String> {
         let (ready_tx, ready_rx) = mpsc::channel();
         let thread_stop = Arc::clone(&stop);
-        let thread_enabled = Arc::clone(&enabled);
         let join = thread::Builder::new()
             .name("orchardpane-audio".to_string())
             .spawn(move || {
-                capture_thread(packet_tx, thread_enabled, thread_stop, epoch_us, ready_tx)
+                capture_thread(output, mode, thread_stop, epoch_us, ready_tx);
             })
             .map_err(|error| format!("start audio thread: {error}"))?;
         match ready_rx.recv_timeout(Duration::from_secs(3)) {
@@ -95,8 +175,8 @@ impl Drop for AudioCapture {
 }
 
 fn capture_thread(
-    packet_tx: tokio_mpsc::Sender<Vec<u8>>,
-    enabled: Arc<AtomicBool>,
+    output: AudioOutput,
+    mode: Arc<AtomicU8>,
     stop: Arc<AtomicBool>,
     epoch_us: Arc<AtomicU64>,
     ready: mpsc::Sender<Result<(), String>>,
@@ -106,7 +186,7 @@ fn capture_thread(
     match initialized {
         Ok((client, capture, format)) => {
             let _ = ready.send(Ok(()));
-            run_capture(client, capture, format, packet_tx, enabled, stop, epoch_us);
+            run_capture(client, capture, format, &output, &mode, &stop, &epoch_us);
         }
         Err(error) => {
             let _ = ready.send(Err(error));
@@ -181,16 +261,61 @@ fn initialize_capture() -> Result<(IAudioClient, IAudioCaptureClient, MixFormat)
     }
 }
 
+/// Per-stream Opus state on the capture thread.
+#[derive(Debug, Default)]
+struct OpusStream {
+    encoder: Option<OpusFrameEncoder>,
+    /// Encoder creation failed; fall back to PCM for this session.
+    failed: bool,
+    samples: Vec<i16>,
+}
+
+impl OpusStream {
+    /// Encodes one 20 ms chunk of PCM16 LE bytes; None means "send PCM".
+    fn encode(&mut self, pcm: &[u8]) -> Option<Result<Vec<u8>, String>> {
+        if self.failed {
+            return None;
+        }
+        if self.encoder.is_none() {
+            match OpusFrameEncoder::new(opus::DEFAULT_BITRATE_BPS) {
+                Ok(encoder) => self.encoder = Some(encoder),
+                Err(error) => {
+                    tracing::error!(%error, "Opus encoder failed; sending PCM");
+                    self.failed = true;
+                    return None;
+                }
+            }
+        }
+        self.samples.clear();
+        let (pairs, _) = pcm.as_chunks::<2>();
+        self.samples
+            .extend(pairs.iter().map(|bytes| i16::from_le_bytes(*bytes)));
+        self.encoder
+            .as_mut()
+            .map(|encoder| encoder.encode(&self.samples))
+    }
+
+    /// A new stream starts from fresh encoder state.
+    fn reset(&mut self) {
+        self.encoder = None;
+    }
+}
+
 fn run_capture(
     client: IAudioClient,
     capture: IAudioCaptureClient,
     mix: MixFormat,
-    packet_tx: tokio_mpsc::Sender<Vec<u8>>,
-    enabled: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-    epoch_us: Arc<AtomicU64>,
+    output: &AudioOutput,
+    mode: &AtomicU8,
+    stop: &AtomicBool,
+    epoch_us: &AtomicU64,
 ) {
     let mut pending: Vec<u8> = Vec::with_capacity(CHUNK_BYTES * 2);
+    let mut clock = AudioPtsClock::default();
+    let mut dropped = 0u64;
+    let mut opus_stream = OpusStream::default();
+    let mut opus_errors = 0u64;
+    let mut last_mode = AudioMode::Off;
     while !stop.load(Ordering::Relaxed) {
         let mut packet_frames = match unsafe { capture.GetNextPacketSize() } {
             Ok(frames) => frames,
@@ -211,7 +336,18 @@ fn run_capture(
             {
                 break;
             }
-            if frames > 0 && enabled.load(Ordering::Relaxed) {
+            let current = AudioMode::from_u8(mode.load(Ordering::Relaxed));
+            if current != last_mode {
+                opus_stream.reset();
+                last_mode = current;
+            }
+            if current == AudioMode::Off {
+                // Muting discards audio; re-anchor so the first chunk after
+                // unmuting is scheduled at the live edge instead of replaying
+                // timestamps from the muted interval.
+                clock.reset();
+                pending.clear();
+            } else if frames > 0 {
                 // SAFETY: GetBuffer returns `frames * block_align` readable
                 // bytes valid until ReleaseBuffer.
                 let bytes = if data.is_null() {
@@ -223,13 +359,39 @@ fn run_capture(
                 while pending.len() >= CHUNK_BYTES {
                     let pcm: Vec<u8> = pending.drain(..CHUNK_BYTES).collect();
                     let epoch = epoch_us.load(Ordering::Relaxed);
-                    let pts = host_monotonic_us().saturating_sub(epoch);
-                    let _ = packet_tx.try_send(protocol::audio_packet(
-                        pts,
-                        OUTPUT_RATE,
-                        u8::try_from(OUTPUT_CHANNELS).unwrap_or(2),
-                        &pcm,
-                    ));
+                    let now = host_monotonic_us().saturating_sub(epoch);
+                    let pts = clock.stamp(now, CHUNK_FRAMES);
+                    let encoded = if current == AudioMode::Opus {
+                        opus_stream.encode(&pcm)
+                    } else {
+                        None
+                    };
+                    let sent = match encoded {
+                        Some(Ok(packet)) => output.send_opus(pts, &packet),
+                        Some(Err(error)) => {
+                            opus_errors = opus_errors.saturating_add(1);
+                            if opus_errors == 1 || opus_errors.is_multiple_of(100) {
+                                tracing::warn!(%error, opus_errors, "Opus frame dropped");
+                            }
+                            opus_stream.reset();
+                            true
+                        }
+                        None => output
+                            .packet_tx
+                            .try_send(protocol::audio_packet(
+                                pts,
+                                OUTPUT_RATE,
+                                u8::try_from(OUTPUT_CHANNELS).unwrap_or(2),
+                                &pcm,
+                            ))
+                            .is_ok(),
+                    };
+                    if !sent {
+                        dropped = dropped.saturating_add(1);
+                        if dropped == 1 || dropped.is_multiple_of(100) {
+                            tracing::warn!(dropped, "audio packets dropped by writer queue");
+                        }
+                    }
                 }
             }
             let _ = unsafe { capture.ReleaseBuffer(frames) };
@@ -313,4 +475,35 @@ fn read_sample(data: &[u8], frame: usize, channel: usize, mix: MixFormat) -> f32
 
 fn to_i16(value: f32) -> i16 {
     (value.clamp(-1.0, 1.0) * 32_767.0) as i16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AudioPtsClock, CHUNK_FRAMES};
+
+    #[test]
+    fn drain_burst_keeps_20ms_spacing() {
+        let mut clock = AudioPtsClock::default();
+        let first = clock.stamp(1_000_000, CHUNK_FRAMES);
+        let second = clock.stamp(1_000_000, CHUNK_FRAMES);
+        let third = clock.stamp(1_000_000, CHUNK_FRAMES);
+        assert_eq!(first, 1_000_000);
+        assert_eq!(second, 1_020_000);
+        assert_eq!(third, 1_040_000);
+    }
+
+    #[test]
+    fn mute_resets_to_the_live_edge() {
+        let mut clock = AudioPtsClock::default();
+        assert_eq!(clock.stamp(5_000_000, CHUNK_FRAMES), 5_000_000);
+        clock.reset();
+        assert_eq!(clock.stamp(9_000_000, CHUNK_FRAMES), 9_000_000);
+    }
+
+    #[test]
+    fn long_capture_stall_reanchors_instead_of_replaying_stale_audio() {
+        let mut clock = AudioPtsClock::default();
+        assert_eq!(clock.stamp(1_000_000, CHUNK_FRAMES), 1_000_000);
+        assert_eq!(clock.stamp(2_000_000, CHUNK_FRAMES), 2_000_000);
+    }
 }

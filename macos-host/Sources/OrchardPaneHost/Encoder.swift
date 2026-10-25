@@ -89,6 +89,7 @@ final class VideoEncoder {
     private let keyframeLock = NSLock()
     private var forceKeyframeFlag = false
     private var basePtsMicros: UInt64?
+    private let baseLock = NSLock()
     private let captureHostLock = NSLock()
     private var captureHostByPts: [UInt64: UInt64] = [:]
 
@@ -444,10 +445,13 @@ final class VideoEncoder {
             : 0
         let captureHostUs = takeCaptureHost(ptsMicros: rawPtsMicros) ?? hostMonotonicMicros()
         var ptsMicros = rawPtsMicros
+        baseLock.lock()
         if basePtsMicros == nil {
             basePtsMicros = ptsMicros
         }
-        if let base = basePtsMicros, ptsMicros >= base {
+        let streamBase = basePtsMicros
+        baseLock.unlock()
+        if let base = streamBase, ptsMicros >= base {
             ptsMicros -= base
         }
 
@@ -455,6 +459,16 @@ final class VideoEncoder {
                             captureHostUs: captureHostUs,
                             keyframe: isKeyframe,
                             data: annexB))
+    }
+
+    /// Maps a host-clock timestamp (microseconds, same clock as the capture
+    /// sample buffers) onto the stream timeline used for video PTS. Returns nil
+    /// before the first frame is encoded or for samples older than it.
+    func streamPts(hostMicros: UInt64) -> UInt64? {
+        baseLock.lock()
+        defer { baseLock.unlock() }
+        guard let base = basePtsMicros, hostMicros >= base else { return nil }
+        return hostMicros - base
     }
 
     private func appendParameterSets(format: CMFormatDescription, to data: inout Data) -> Bool {

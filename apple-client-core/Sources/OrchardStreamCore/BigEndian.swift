@@ -9,6 +9,12 @@ public extension Data {
         }
     }
 
+    func floatBE(_ offset: Int) -> Float? {
+        guard let bits: UInt32 = unsignedBE(offset) else { return nil }
+        let value = Float(bitPattern: bits)
+        return value.isFinite ? value : nil
+    }
+
     mutating func appendBE<T: FixedWidthInteger>(_ value: T) {
         var bigEndian = value.bigEndian
         Swift.withUnsafeBytes(of: &bigEndian) { append(contentsOf: $0) }

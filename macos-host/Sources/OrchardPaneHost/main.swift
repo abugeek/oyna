@@ -39,6 +39,12 @@ struct HostOptions {
     /// resolution, and is skipped when the current rate already matches.
     var matchRefresh: Bool = true
     var showCursor: Bool = false
+    /// Opus target bitrate in kbps for clients that negotiate Opus.
+    var audioBitrateKbps: Int = 96
+    /// Previous Opus frames repeated in each UDP audio datagram (0-3).
+    var audioRedundancy: Int = 0
+    /// Offer only PCM audio, even to clients that can decode Opus.
+    var disableOpus: Bool = false
     var selftest: Bool = false
     var encodeTest: Bool = false
     var seconds: Double = 5
@@ -68,6 +74,9 @@ struct HostOptions {
       --match-refresh     let clients switch the display refresh rate (default)
       --no-match-refresh  never change the display refresh rate
       --show-cursor       draw the pointer into the captured frames
+      --audio-bitrate N   Opus bitrate in kbps for clients that negotiate it (default 96)
+      --audio-redundancy N  repeat the previous N Opus frames in each UDP audio datagram, 0-3 (default 0)
+      --no-opus           offer only PCM audio
       --hide-cursor       do not capture the pointer (default)
       --list-displays     print available displays and exit
       --pairing-key-file PATH  enable TLS 1.3 pairing; create a private key file if absent
@@ -165,6 +174,20 @@ struct HostOptions {
                 options.matchRefresh = true
             case "--no-match-refresh":
                 options.matchRefresh = false
+            case "--audio-bitrate":
+                let value = try nextValue(argument)
+                guard let kbps = Int(value), (16...256).contains(kbps) else {
+                    throw HostError.unsupported("invalid audio bitrate: \(value)")
+                }
+                options.audioBitrateKbps = kbps
+            case "--audio-redundancy":
+                let value = try nextValue(argument)
+                guard let frames = Int(value), (0...3).contains(frames) else {
+                    throw HostError.unsupported("invalid audio redundancy: \(value)")
+                }
+                options.audioRedundancy = frames
+            case "--no-opus":
+                options.disableOpus = true
             case "--show-cursor":
                 options.showCursor = true
             case "--hide-cursor":

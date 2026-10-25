@@ -213,3 +213,10 @@ export interface StreamingMetrics {
   total_lossless_tiles: number;
   multicast_enabled: boolean;
 }
+
+/** Arguments of the `set_orchard_audio` command. */
+export type SetOrchardAudioArgs = {
+  enabled: boolean;
+  /** WebCodecs can decode Opus here; the host is asked for Opus only if it lists it too. */
+  opus: boolean;
+};

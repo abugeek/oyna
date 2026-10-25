@@ -2,8 +2,17 @@ import AudioToolbox
 import CoreMedia
 import Foundation
 
+/// 48 kHz stereo float samples from one ScreenCaptureKit audio buffer.
+struct AudioSamples {
+    /// Host-clock PTS of the first sample, in microseconds.
+    let ptsMicros: UInt64
+    /// Interleaved L/R samples in [-1, 1].
+    let interleaved: [Float]
+    var frames: Int { interleaved.count / 2 }
+}
+
 enum AudioCapture {
-    static func encode(_ sample: CMSampleBuffer) -> Data? {
+    static func samples(_ sample: CMSampleBuffer) -> AudioSamples? {
         guard let description = CMSampleBufferGetFormatDescription(sample),
               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
               asbd.mFormatID == kAudioFormatLinearPCM, asbd.mBitsPerChannel == 32,
@@ -22,24 +31,33 @@ enum AudioCapture {
         guard status == noErr else { return nil }
         let planar = asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
         guard buffers.count >= (planar ? 2 : 1) else { return nil }
-        var pcm = Data(capacity: frames * 4)
+        var interleaved = [Float](repeating: 0, count: frames * 2)
         for frame in 0..<frames {
             for channel in 0..<2 {
                 let buffer = buffers[planar ? channel : 0]
                 let index = planar ? frame : frame * 2 + channel
                 guard let pointer = buffer.mData?.assumingMemoryBound(to: Float.self), (index + 1) * 4 <= buffer.mDataByteSize else { return nil }
-                let value = pointer[index].isFinite ? min(1, max(-1, pointer[index])) : 0
-                var sample = Int16(value * 32767).littleEndian
-                withUnsafeBytes(of: &sample) { pcm.append(contentsOf: $0) }
+                interleaved[frame * 2 + channel] = pointer[index].isFinite ? min(1, max(-1, pointer[index])) : 0
             }
         }
-        var writer = ByteWriter()
         let seconds = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
-        writer.u64(seconds.isFinite && seconds >= 0 ? UInt64(seconds * 1_000_000) : 0)
+        return AudioSamples(ptsMicros: seconds.isFinite && seconds >= 0 ? UInt64(seconds * 1_000_000) : 0,
+                            interleaved: interleaved)
+    }
+
+    /// OPV1 type 13 PCM payload (encoding 1).
+    static func pcmPayload(_ samples: AudioSamples, ptsMicros: UInt64) -> Data {
+        var writer = ByteWriter()
+        writer.u64(ptsMicros)
         writer.u32(48_000)
         writer.u8(2)
         writer.u8(1)
         writer.u16(0)
+        var pcm = Data(capacity: samples.interleaved.count * 2)
+        for value in samples.interleaved {
+            var sample = Int16(value * 32767).littleEndian
+            withUnsafeBytes(of: &sample) { pcm.append(contentsOf: $0) }
+        }
         writer.append(pcm)
         return writer.data
     }

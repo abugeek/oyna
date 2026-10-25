@@ -5,7 +5,8 @@
 //!
 //! Wire format: see `macos-host/PROTOCOL.md`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::net::SocketAddr;
 use std::process::Child;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -13,7 +14,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use orchardpane_mac_input_bridge::MacInputBridge;
 use orchardpane_pairing::{open_paired, PairingKey};
 use orchardpane_transport::{
-    encode_feedback, encode_nack, CompletedFrame, FrameReorderer, NackPolicy, Receiver,
+    encode_feedback, encode_nack, AudioDatagram, AudioJitter, CompletedFrame, FrameReorderer,
+    NackPolicy, Receiver, ReleasedAudio, AUDIO_ENCODING_OPUS, HELLO_ACK_UPLINK_OFFSET, UPLINK_NACK,
 };
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -43,6 +45,7 @@ const TYPE_AUDIO: u8 = 13;
 const TYPE_CLIPBOARD: u8 = 14;
 const TYPE_NOTICE: u8 = 15;
 
+const CONTROL_CAPABILITIES: u8 = 20;
 const CONTROL_AUDIO: u8 = 21;
 const CONTROL_CLIPBOARD_READ: u8 = 23;
 const CLIPBOARD_LIMIT: usize = 65_536;
@@ -57,6 +60,10 @@ const UDP_LOSS_ENV: &str = "ORCHARDSTREAM_UDP_LOSS_PERCENT";
 const NACK_TICK: Duration = Duration::from_millis(2);
 const FEEDBACK_TICK: Duration = Duration::from_millis(100);
 const UDP_REORDER_GRACE: Duration = Duration::from_millis(12);
+/// Delay before the second copy of a sealed UDP NACK. Uplink loss is bursty,
+/// so each NACK goes out twice 5-10 ms apart; the host drops whichever copy
+/// arrives second as a replay.
+const UPLINK_RESEND_DELAY: Duration = Duration::from_millis(6);
 
 /// Messages handed to the webview share a one-byte kind tag.
 ///
@@ -65,11 +72,120 @@ const UDP_REORDER_GRACE: Duration = Duration::from_millis(12);
 /// Clipboard: `[3][0][0][0]` followed by UTF-8.
 /// Notice: `[4][0][0][0]` followed by UTF-8.
 /// Capabilities: `[5][0][0][0]` followed by host-feature JSON.
+/// OPV2 Opus frame: `[6][channels][0][0][pts_us u64][lost_before u32]
+/// [sample_rate u32]` followed by one Opus packet, in sequence order.
 const VIDEO_MESSAGE_KIND: u8 = 1;
 const AUDIO_MESSAGE_KIND: u8 = 2;
 const CLIPBOARD_MESSAGE_KIND: u8 = 3;
 const NOTICE_MESSAGE_KIND: u8 = 4;
 const CAPABILITIES_MESSAGE_KIND: u8 = 5;
+const OPUS_FRAME_MESSAGE_KIND: u8 = 6;
+const OPUS_FRAME_HEADER: usize = 20;
+
+/// Control 21 values (see PROTOCOL.md "Opus audio negotiation").
+const AUDIO_OFF: u32 = 0;
+const AUDIO_PCM: u32 = 1;
+const AUDIO_OPUS: u32 = 2;
+
+/// Audio negotiation for one connection.
+///
+/// The webview says whether audio is on and whether WebCodecs decodes Opus;
+/// the host says (in capabilities) whether it encodes Opus. Opus is asked for
+/// only when both are true, so older hosts and older webviews keep PCM.
+#[derive(Debug, Default)]
+struct AudioNegotiation {
+    enabled: bool,
+    client_opus: bool,
+    host_opus: bool,
+    /// Last control 21 value sent, so repeated calls do not resend it.
+    sent: Option<u32>,
+}
+
+impl AudioNegotiation {
+    const fn value(&self) -> u32 {
+        audio_control_value(self.enabled, self.client_opus, self.host_opus)
+    }
+
+    /// The value to send now, if it differs from the last one sent.
+    fn pending(&mut self) -> Option<u32> {
+        let value = self.value();
+        if self.sent == Some(value) {
+            return None;
+        }
+        self.sent = Some(value);
+        Some(value)
+    }
+}
+
+type AudioHandle = Arc<StdMutex<AudioNegotiation>>;
+
+const fn audio_control_value(enabled: bool, client_opus: bool, host_opus: bool) -> u32 {
+    if !enabled {
+        AUDIO_OFF
+    } else if client_opus && host_opus {
+        AUDIO_OPUS
+    } else {
+        AUDIO_PCM
+    }
+}
+
+/// Whether capabilities JSON lists `"opus"` in `audioCodecs`. Absent or
+/// malformed lists mean PCM only.
+fn host_lists_opus(capabilities: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(capabilities)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("audioCodecs")?
+                .as_array()
+                .map(|codecs| codecs.iter().any(|codec| codec.as_str() == Some("opus")))
+        })
+        .unwrap_or(false)
+}
+
+/// Packs a frame released by the audio jitter buffer for the webview.
+fn opus_frame_message(released: &ReleasedAudio, sample_rate: u32, channels: u8) -> Vec<u8> {
+    let frame = &released.frame;
+    let mut message = Vec::with_capacity(OPUS_FRAME_HEADER + frame.data.len());
+    message.extend_from_slice(&[OPUS_FRAME_MESSAGE_KIND, channels, 0, 0]);
+    message.extend_from_slice(&frame.pts_us.to_be_bytes());
+    message.extend_from_slice(&released.lost_before.to_be_bytes());
+    message.extend_from_slice(&sample_rate.to_be_bytes());
+    message.extend_from_slice(&frame.data);
+    message
+}
+
+/// OPV2 audio datagrams in, sequence-ordered Opus frames out.
+#[derive(Debug, Default)]
+struct UdpAudio {
+    jitter: AudioJitter,
+    sample_rate: u32,
+    channels: u8,
+}
+
+impl UdpAudio {
+    fn push(&mut self, datagram: &AudioDatagram, now: Instant) {
+        if datagram.encoding != AUDIO_ENCODING_OPUS {
+            return;
+        }
+        self.sample_rate = datagram.sample_rate;
+        self.channels = datagram.channels;
+        self.jitter.push(&datagram.frames, now);
+    }
+
+    fn messages(&mut self, now: Instant) -> Vec<Vec<u8>> {
+        let (rate, channels) = if self.sample_rate == 0 {
+            (48_000, 2)
+        } else {
+            (self.sample_rate, self.channels)
+        };
+        self.jitter
+            .pop(now)
+            .iter()
+            .map(|released| opus_frame_message(released, rate, channels))
+            .collect()
+    }
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,6 +208,15 @@ pub(crate) struct StreamMetricsSnapshot {
     pub encode_ms: f64,
     pub transit_ms: f64,
     pub capture_age_ms: f64,
+    pub rtt_p95_ms: f64,
+    pub encode_p95_ms: f64,
+    pub transit_p95_ms: f64,
+    pub capture_age_p95_ms: f64,
+    /// Aggregate packet loss since this session opened, in percent.
+    pub packet_loss_pct: f64,
+    /// p95 of the per-report loss percentages, in percent. This exposes short
+    /// bursts that an aggregate average would hide.
+    pub packet_loss_p95_pct: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -101,6 +226,9 @@ struct TimingSample {
     capture_host_us: u64,
     send_host_us: u64,
 }
+
+const METRIC_WINDOW: usize = 256;
+const LOSS_WINDOW: usize = 64;
 
 #[derive(Debug, Default)]
 struct StreamMetricsState {
@@ -112,6 +240,29 @@ struct StreamMetricsState {
     capture_age_us: u32,
     pending: HashMap<u32, TimingSample>,
     recent_receipts: HashMap<u32, u64>,
+    rtt_samples: VecDeque<u32>,
+    encode_samples: VecDeque<u32>,
+    transit_samples: VecDeque<u32>,
+    capture_age_samples: VecDeque<u32>,
+    received_packets: u64,
+    lost_packets: u64,
+    loss_samples_centipercent: VecDeque<u32>,
+}
+
+fn push_metric(window: &mut VecDeque<u32>, value: u32) {
+    if window.len() == METRIC_WINDOW {
+        window.pop_front();
+    }
+    window.push_back(value);
+}
+
+fn p95_of(values: &VecDeque<u32>) -> u32 {
+    if values.is_empty() {
+        return 0;
+    }
+    let mut sorted: Vec<u32> = values.iter().copied().collect();
+    sorted.sort_unstable();
+    sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)]
 }
 
 impl StreamMetricsState {
@@ -124,6 +275,10 @@ impl StreamMetricsState {
     ) {
         let rtt_us = client_recv_us.saturating_sub(client_send_us);
         self.rtt_us = rtt_us;
+        push_metric(
+            &mut self.rtt_samples,
+            u32::try_from(rtt_us).unwrap_or(u32::MAX),
+        );
         if self.best_rtt_us == 0 || rtt_us <= self.best_rtt_us {
             self.best_rtt_us = rtt_us;
             let host_span = i128::from(host_recv_us) - i128::from(client_send_us);
@@ -131,6 +286,24 @@ impl StreamMetricsState {
             let offset = i128::midpoint(host_span, client_span);
             self.offset_us = i64::try_from(offset).unwrap_or(0);
         }
+    }
+
+    /// Records one receiver interval. The transport report resets per call, so
+    /// the aggregate loss ratio is accumulated here for the overlay.
+    fn record_receiver_report(&mut self, received_packets: u32, lost_packets: u32) {
+        let received = u64::from(received_packets);
+        let lost = u64::from(lost_packets);
+        self.received_packets = self.received_packets.saturating_add(received);
+        self.lost_packets = self.lost_packets.saturating_add(lost);
+        let total = received.saturating_add(lost);
+        let centipercent = lost
+            .saturating_mul(10_000)
+            .checked_div(total)
+            .map_or(0, |value| u32::try_from(value).unwrap_or(u32::MAX));
+        if self.loss_samples_centipercent.len() == LOSS_WINDOW {
+            self.loss_samples_centipercent.pop_front();
+        }
+        self.loss_samples_centipercent.push_back(centipercent);
     }
 
     fn record_timing(&mut self, sample: TimingSample) {
@@ -173,15 +346,31 @@ impl StreamMetricsState {
             u32::try_from((receipt - capture_client_us).max(0)).unwrap_or(u32::MAX);
         self.encode_us = u32::try_from(sample.send_host_us.saturating_sub(sample.capture_host_us))
             .unwrap_or(u32::MAX);
+        push_metric(&mut self.transit_samples, self.transit_us);
+        push_metric(&mut self.capture_age_samples, self.capture_age_us);
+        push_metric(&mut self.encode_samples, self.encode_us);
     }
 
     #[allow(clippy::cast_precision_loss)]
     fn snapshot(&self) -> StreamMetricsSnapshot {
+        let total_packets = self.received_packets.saturating_add(self.lost_packets);
+        let packet_loss_pct = if total_packets == 0 {
+            0.0
+        } else {
+            self.lost_packets as f64 * 100.0 / total_packets as f64
+        };
+        let packet_loss_p95_pct = f64::from(p95_of(&self.loss_samples_centipercent)) / 100.0;
         StreamMetricsSnapshot {
             rtt_ms: self.rtt_us as f64 / 1_000.0,
             encode_ms: f64::from(self.encode_us) / 1_000.0,
             transit_ms: f64::from(self.transit_us) / 1_000.0,
             capture_age_ms: f64::from(self.capture_age_us) / 1_000.0,
+            rtt_p95_ms: f64::from(p95_of(&self.rtt_samples)) / 1_000.0,
+            encode_p95_ms: f64::from(p95_of(&self.encode_samples)) / 1_000.0,
+            transit_p95_ms: f64::from(p95_of(&self.transit_samples)) / 1_000.0,
+            capture_age_p95_ms: f64::from(p95_of(&self.capture_age_samples)) / 1_000.0,
+            packet_loss_pct,
+            packet_loss_p95_pct,
         }
     }
 }
@@ -198,6 +387,7 @@ type BoxedWriteHalf = WriteHalf<BoxedStream>;
 
 struct Connection {
     tx: mpsc::Sender<Vec<u8>>,
+    audio: AudioHandle,
     reader: JoinHandle<()>,
     udp_reader: Option<JoinHandle<()>>,
     clock_reader: JoinHandle<()>,
@@ -338,6 +528,12 @@ fn handle_metrics_packet(metrics: &MetricsHandle, kind: u8, payload: &[u8]) -> b
 struct ParsedAck {
     info: StreamInfo,
     udp: bool,
+    /// UDP source port of the host sender. The client punches this port from
+    /// the same socket that carries media so NAT/AP return state is opened.
+    udp_source_port: u16,
+    /// The host reads sealed NACK datagrams on `udp_source_port`
+    /// (hello-ack byte 24 bit 0). Older hosts send a 24-byte ACK.
+    uplink_nack: bool,
 }
 
 fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
@@ -360,6 +556,15 @@ fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
     let point_width = f32::from_be_bytes([payload[12], payload[13], payload[14], payload[15]]);
     let point_height = f32::from_be_bytes([payload[16], payload[17], payload[18], payload[19]]);
     let udp = payload.get(20).copied() == Some(1);
+    let udp_source_port = if udp && payload.len() >= 24 {
+        u16::from_be_bytes([payload[22], payload[23]])
+    } else {
+        0
+    };
+    let uplink_nack = udp_source_port != 0
+        && payload
+            .get(HELLO_ACK_UPLINK_OFFSET)
+            .is_some_and(|flags| flags & UPLINK_NACK != 0);
 
     Ok(ParsedAck {
         info: StreamInfo {
@@ -373,7 +578,24 @@ fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
             transport: if udp { "udp" } else { "tcp" }.to_string(),
         },
         udp,
+        udp_source_port,
+        uplink_nack,
     })
+}
+
+/// Sends a one-byte punch from the client's media socket to the host sender.
+///
+/// Without this, some NATs and wireless APs drop the first unsolicited
+/// host-to-client datagram. Sending before the host starts streaming makes the
+/// return path look like a reply to an existing flow.
+async fn send_udp_punch(socket: &UdpSocket, host: SocketAddr) -> Result<(), String> {
+    for _ in 0..3 {
+        socket
+            .send_to(&[0u8], host)
+            .await
+            .map_err(|error| format!("UDP punch to {host}: {error}"))?;
+    }
+    Ok(())
 }
 
 async fn read_packet<R: AsyncRead + Unpin>(reader: &mut R) -> Result<(u8, Vec<u8>), String> {
@@ -437,6 +659,65 @@ struct UdpSession {
     socket: UdpSocket,
     session_id: u32,
     media_token: Option<[u8; 32]>,
+    /// Host sender address for sealed NACK datagrams. Set only for paired
+    /// sessions whose host advertised the uplink; otherwise NACKs use TCP.
+    uplink_target: Option<SocketAddr>,
+}
+
+/// Sends sealed NACKs from the media socket, each twice.
+struct UplinkNacks {
+    target: SocketAddr,
+    resends: VecDeque<(Instant, Vec<u8>)>,
+}
+
+impl UplinkNacks {
+    fn new(target: SocketAddr) -> Self {
+        Self {
+            target,
+            resends: VecDeque::new(),
+        }
+    }
+
+    /// Seals and sends one encoded NACK. Returns false when it must go over
+    /// TCP instead: the receiver declined to seal it (unpaired, or the
+    /// uplink stopped getting answers) or the socket refused the datagram.
+    async fn send(
+        &mut self,
+        socket: &UdpSocket,
+        receiver: &mut Receiver,
+        encoded: &[u8],
+        now: Instant,
+    ) -> bool {
+        let Some(sealed) = receiver.seal_uplink_nack(encoded, now) else {
+            return false;
+        };
+        if !self.send_datagram(socket, &sealed).await {
+            return false;
+        }
+        if self.resends.len() < 128 {
+            self.resends.push_back((now + UPLINK_RESEND_DELAY, sealed));
+        }
+        true
+    }
+
+    /// Sends the second copies that are due.
+    async fn flush(&mut self, socket: &UdpSocket, now: Instant) {
+        while self.resends.front().is_some_and(|(due, _)| *due <= now) {
+            if let Some((_, datagram)) = self.resends.pop_front() {
+                self.send_datagram(socket, &datagram).await;
+            }
+        }
+    }
+
+    async fn send_datagram(&self, socket: &UdpSocket, datagram: &[u8]) -> bool {
+        match socket.send_to(datagram, self.target).await {
+            Ok(_) => true,
+            Err(error) => {
+                tracing::warn!(%error, target = %self.target, "OPV2 UDP NACK send failed; using TCP");
+                false
+            }
+        }
+    }
 }
 
 struct OpenedSession {
@@ -483,9 +764,12 @@ async fn open_session(
     stream
         .set_nodelay(true)
         .map_err(|e| OpenFailure::Message(format!("set TCP_NODELAY: {e}")))?;
+    // Keep the peer address before TLS/split; it is the destination for the
+    // UDP punch when the host advertises its sender source port.
+    let udp_peer_ip = stream.peer_addr().ok().map(|peer| peer.ip());
 
-    // Pinned TLS is authenticated before the first OPV1 byte. Paired media
-    // deliberately stays on TCP because OPV2 datagrams are not authenticated.
+    // Pinned TLS is authenticated before the first OPV1 byte. Paired OPV2
+    // datagrams are sealed with a key derived from the pairing token.
     let stream: BoxedStream = if let Some(key) = pairing_key {
         let tls = tokio::time::timeout(Duration::from_secs(15), open_paired(stream, key))
             .await
@@ -548,10 +832,34 @@ async fn open_session(
     }
     let parsed = parse_ack(&payload).map_err(OpenFailure::Message)?;
     let udp = if parsed.udp {
+        if let (Some(socket), Some(peer_ip), Some(source_port)) = (
+            udp_socket.as_ref(),
+            udp_peer_ip,
+            (parsed.udp_source_port != 0).then_some(parsed.udp_source_port),
+        ) {
+            let target = SocketAddr::new(peer_ip, source_port);
+            if let Err(error) = send_udp_punch(socket, target).await {
+                // The media path can still work when the host is local or the
+                // punch is unnecessary; keep the session and let UDP decide.
+                tracing::warn!(%error, "UDP punch failed");
+            } else {
+                tracing::info!(%target, "UDP punch sent from the media socket");
+            }
+        }
+        let media_token = pairing_key.map(|key| *key.token());
+        // Uplink datagrams are always sealed, so only paired sessions use it.
+        let uplink_target = match (media_token.is_some() && parsed.uplink_nack, udp_peer_ip) {
+            (true, Some(peer_ip)) => Some(SocketAddr::new(peer_ip, parsed.udp_source_port)),
+            _ => None,
+        };
+        if let Some(target) = uplink_target {
+            tracing::info!(%target, "OPV2 NACKs use the authenticated UDP uplink");
+        }
         udp_socket.map(|socket| UdpSession {
             socket,
             session_id: udp_session_id,
-            media_token: pairing_key.map(|key| *key.token()),
+            media_token,
+            uplink_target,
         })
     } else {
         None
@@ -658,11 +966,37 @@ fn request_keyframe(tx: &mpsc::Sender<Vec<u8>>) {
     let _ = tx.try_send(control_packet(1, 0));
 }
 
+/// Records the host's audio codecs and renegotiates if Opus became possible.
+fn note_capabilities(audio: &AudioHandle, tx: &mpsc::Sender<Vec<u8>>, payload: &[u8]) {
+    let host_opus = host_lists_opus(payload);
+    let pending = {
+        let mut state = audio
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.host_opus = host_opus;
+        // Only renegotiate once the webview has chosen; its first
+        // set_orchard_audio call sends the initial value.
+        if state.sent.is_some() {
+            state.pending()
+        } else {
+            None
+        }
+    };
+    if let Some(value) = pending {
+        tracing::info!(value, host_opus, "renegotiating host audio");
+        if let Err(error) = tx.try_send(control_packet(CONTROL_AUDIO, value)) {
+            tracing::warn!(%error, "could not queue the audio control");
+        }
+    }
+}
+
 fn spawn_tcp_reader(
     app: AppHandle,
     mut read_half: BoxedReadHalf,
     on_frame: Option<Channel<InvokeResponseBody>>,
     metrics: MetricsHandle,
+    audio: AudioHandle,
+    tx: mpsc::Sender<Vec<u8>>,
     video_over_tcp: bool,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -734,10 +1068,14 @@ fn spawn_tcp_reader(
                 );
                 continue;
             }
+            if kind == TYPE_CAPABILITIES {
+                note_capabilities(&audio, &tx, &payload);
+            }
             if kind == TYPE_AUDIO && !logged_audio {
                 let rate = read_u32(&payload, 8).unwrap_or(0);
+                let encoding = payload.get(13).copied().unwrap_or(0);
                 crate::app_log::append(&format!(
-                    "tcp reader first audio len={} rate={rate}",
+                    "tcp reader first audio len={} rate={rate} encoding={encoding}",
                     payload.len()
                 ));
                 logged_audio = true;
@@ -817,6 +1155,9 @@ fn spawn_udp_reader(
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut feedback_tick = tokio::time::interval(FEEDBACK_TICK);
         feedback_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let mut audio = UdpAudio::default();
+        let mut audio_logged_at = Instant::now();
+        let mut uplink = udp.uplink_target.map(UplinkNacks::new);
 
         loop {
             tokio::select! {
@@ -828,7 +1169,14 @@ fn spawn_udp_reader(
                         continue;
                     }
                     let now = Instant::now();
-                    match receiver.ingest_datagram(&buffer[..length], now) {
+                    let result = receiver.ingest_datagram(&buffer[..length], now);
+                    while let Some(datagram) = receiver.take_audio() {
+                        audio.push(&datagram, now);
+                    }
+                    if !send_audio(&on_frame, audio.messages(now)) {
+                        break;
+                    }
+                    match result {
                         Ok(Some(frame)) => {
                             metrics
                                 .lock()
@@ -857,9 +1205,21 @@ fn spawn_udp_reader(
                 }
                 _ = tick.tick() => {
                     let now = Instant::now();
+                    if let Some(uplink) = uplink.as_mut() {
+                        uplink.flush(&udp.socket, now).await;
+                    }
                     for request in receiver.nack_candidates(now, policy) {
-                        if let Ok(payload) = encode_nack(&request) {
-                            let _ = tx.try_send(packet(TYPE_NACK, 0, &payload));
+                        let Ok(payload) = encode_nack(&request) else {
+                            continue;
+                        };
+                        let sent = match uplink.as_mut() {
+                            Some(uplink) => uplink.send(&udp.socket, &mut receiver, &payload, now).await,
+                            None => false,
+                        };
+                        if !sent {
+                            if let Err(error) = tx.try_send(packet(TYPE_NACK, 0, &payload)) {
+                                tracing::debug!(%error, "TCP NACK dropped");
+                            }
                         }
                     }
                     let output = reorderer.flush(now);
@@ -867,16 +1227,58 @@ fn spawn_udp_reader(
                     if output.needs_keyframe {
                         request_keyframe(&tx);
                     }
+                    if !send_audio(&on_frame, audio.messages(now)) {
+                        break;
+                    }
+                    if let Some(request) = audio.jitter.nack(now) {
+                        match encode_nack(&request) {
+                            Ok(payload) => {
+                                if let Err(error) = tx.try_send(packet(TYPE_NACK, 0, &payload)) {
+                                    tracing::debug!(%error, "audio NACK dropped");
+                                }
+                            }
+                            Err(error) => tracing::warn!(?error, "audio NACK encode failed"),
+                        }
+                    }
                 }
                 _ = feedback_tick.tick() => {
                     let report = receiver.report(Instant::now());
+                    metrics
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .record_receiver_report(report.received_packets, report.lost_packets);
                     let payload = encode_feedback(&report);
                     let _ = tx.try_send(packet(TYPE_FEEDBACK, 0, &payload));
+                    let stats = audio.jitter.stats();
+                    if stats.received > 0 && audio_logged_at.elapsed() >= Duration::from_secs(10) {
+                        audio_logged_at = Instant::now();
+                        tracing::info!(
+                            received = stats.received,
+                            duplicates = stats.duplicates,
+                            late = stats.late,
+                            recovered = stats.recovered,
+                            lost = stats.lost,
+                            nacks = stats.nacks,
+                            malformed = receiver.malformed_audio(),
+                            "opus udp audio"
+                        );
+                    }
                 }
             }
         }
         let _ = app.emit("orchard-stream-closed", ());
     })
+}
+
+/// Forwards Opus frames to the webview. Returns false once the channel closed.
+fn send_audio(on_frame: &Channel<InvokeResponseBody>, messages: Vec<Vec<u8>>) -> bool {
+    for message in messages {
+        if let Err(error) = on_frame.send(InvokeResponseBody::Raw(message)) {
+            crate::app_log::append(&format!("udp reader audio channel closed: {error}"));
+            return false;
+        }
+    }
+    true
 }
 
 fn spawn_clock(tx: mpsc::Sender<Vec<u8>>) -> JoinHandle<()> {
@@ -973,6 +1375,7 @@ pub(crate) async fn connect_orchard_stream(
     });
 
     let metrics: MetricsHandle = Arc::new(StdMutex::new(StreamMetricsState::default()));
+    let audio: AudioHandle = Arc::new(StdMutex::new(AudioNegotiation::default()));
     let (reader, udp_reader) = if let Some(udp) = udp {
         // Even when video bypasses TCP via OPV2, the TCP reader must stay
         // alive for audio, clipboard, notices, and capability updates.
@@ -981,20 +1384,36 @@ pub(crate) async fn connect_orchard_stream(
             read_half,
             Some(on_frame.clone()),
             Arc::clone(&metrics),
+            Arc::clone(&audio),
+            tx.clone(),
             false,
         );
         let udp_reader = spawn_udp_reader(app, udp, tx.clone(), on_frame, Arc::clone(&metrics));
         (tcp_reader, Some(udp_reader))
     } else {
         (
-            spawn_tcp_reader(app, read_half, Some(on_frame), Arc::clone(&metrics), true),
+            spawn_tcp_reader(
+                app,
+                read_half,
+                Some(on_frame),
+                Arc::clone(&metrics),
+                Arc::clone(&audio),
+                tx.clone(),
+                true,
+            ),
             None,
         )
     };
     let clock_reader = spawn_clock(tx.clone());
+    // The macOS host sends capabilities (and its audio codecs) only on
+    // request; the Windows host also sends them unprompted.
+    if let Err(error) = tx.try_send(control_packet(CONTROL_CAPABILITIES, 0)) {
+        tracing::warn!(%error, "could not request host capabilities");
+    }
 
     if let Some(previous) = state.inner.lock().await.replace(Connection {
         tx,
+        audio,
         reader,
         udp_reader,
         clock_reader,
@@ -1029,8 +1448,25 @@ pub(crate) async fn disconnect_orchard_stream(
 pub(crate) async fn set_orchard_audio(
     state: tauri::State<'_, StreamManager>,
     enabled: bool,
+    opus: Option<bool>,
 ) -> Result<(), String> {
-    enqueue(&state, control_packet(CONTROL_AUDIO, u32::from(enabled))).await;
+    let pending = {
+        let guard = state.inner.lock().await;
+        let Some(connection) = guard.as_ref() else {
+            return Ok(());
+        };
+        let mut audio = connection
+            .audio
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        audio.enabled = enabled;
+        audio.client_opus = opus.unwrap_or(false);
+        audio.pending()
+    };
+    if let Some(value) = pending {
+        tracing::info!(value, "host audio control");
+        enqueue(&state, control_packet(CONTROL_AUDIO, value)).await;
+    }
     Ok(())
 }
 
@@ -1298,6 +1734,100 @@ pub(crate) async fn set_orchard_bitrate(
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use orchardpane_transport::AudioFrame;
+
+    #[test]
+    fn opus_is_requested_only_when_both_sides_support_it() {
+        assert_eq!(audio_control_value(false, true, true), AUDIO_OFF);
+        assert_eq!(audio_control_value(true, true, true), AUDIO_OPUS);
+        assert_eq!(
+            audio_control_value(true, false, true),
+            AUDIO_PCM,
+            "no WebCodecs Opus"
+        );
+        assert_eq!(
+            audio_control_value(true, true, false),
+            AUDIO_PCM,
+            "PCM-only host"
+        );
+
+        assert!(host_lists_opus(
+            br#"{"version":1,"audioCodecs":["pcm","opus"]}"#
+        ));
+        assert!(!host_lists_opus(br#"{"version":1,"audioCodecs":["pcm"]}"#));
+        assert!(
+            !host_lists_opus(br#"{"version":1,"audio":true}"#),
+            "older host"
+        );
+        assert!(!host_lists_opus(br#"{"audioCodecs":"opus"}"#));
+        assert!(!host_lists_opus(b"not json"));
+    }
+
+    #[test]
+    fn negotiation_sends_each_value_once_and_upgrades_after_capabilities() {
+        let mut state = AudioNegotiation {
+            enabled: true,
+            client_opus: true,
+            ..AudioNegotiation::default()
+        };
+        // Before capabilities arrive the host is assumed PCM-only.
+        assert_eq!(state.pending(), Some(AUDIO_PCM));
+        assert_eq!(state.pending(), None);
+        state.host_opus = true;
+        assert_eq!(state.pending(), Some(AUDIO_OPUS));
+        state.enabled = false;
+        assert_eq!(state.pending(), Some(AUDIO_OFF));
+    }
+
+    #[test]
+    fn released_opus_frames_carry_pts_loss_and_format() {
+        let released = ReleasedAudio {
+            frame: AudioFrame {
+                sequence: 7,
+                pts_us: 0x0102_0304_0506_0708,
+                data: vec![0xFC, 1, 2],
+            },
+            lost_before: 3,
+        };
+        let message = opus_frame_message(&released, 48_000, 2);
+        assert_eq!(&message[..4], &[OPUS_FRAME_MESSAGE_KIND, 2, 0, 0]);
+        assert_eq!(read_u64(&message, 4), Some(0x0102_0304_0506_0708));
+        assert_eq!(read_u32(&message, 12), Some(3));
+        assert_eq!(read_u32(&message, 16), Some(48_000));
+        assert_eq!(&message[OPUS_FRAME_HEADER..], &[0xFC, 1, 2]);
+    }
+
+    #[test]
+    fn udp_audio_releases_frames_in_sequence_order() {
+        let now = Instant::now();
+        let datagram = |sequence: u32| AudioDatagram {
+            encoding: AUDIO_ENCODING_OPUS,
+            channels: 2,
+            sample_rate: 48_000,
+            frame_duration_us: 20_000,
+            frames: vec![AudioFrame {
+                sequence,
+                pts_us: u64::from(sequence) * 20_000,
+                data: vec![0xFC, u8::try_from(sequence).expect("small")],
+            }],
+        };
+        let mut audio = UdpAudio::default();
+        audio.push(&datagram(0), now);
+        assert_eq!(audio.messages(now).len(), 1);
+        // Sequence 2 waits for 1.
+        audio.push(&datagram(2), now);
+        assert_eq!(audio.messages(now), Vec::<Vec<u8>>::new());
+        audio.push(&datagram(1), now);
+        let released = audio.messages(now);
+        assert_eq!(released.len(), 2);
+        assert_eq!(read_u64(&released[0], 4), Some(20_000));
+        assert_eq!(read_u64(&released[1], 4), Some(40_000));
+        // Other encodings never reach the webview.
+        let mut pcm = datagram(3);
+        pcm.encoding = 1;
+        audio.push(&pcm, now);
+        assert_eq!(audio.messages(now), Vec::<Vec<u8>>::new());
+    }
 
     #[test]
     fn hello_matches_the_wire_format() {
@@ -1346,9 +1876,12 @@ mod tests {
         payload.extend_from_slice(&1920.0f32.to_be_bytes());
         payload.extend_from_slice(&1080.0f32.to_be_bytes());
         payload.push(1); // UDP accepted
+        payload.push(1); // Windows input space: desktop points
+        payload.extend_from_slice(&42000u16.to_be_bytes());
 
         let parsed = parse_ack(&payload).expect("ack should parse");
         assert!(parsed.udp);
+        assert_eq!(parsed.udp_source_port, 42000);
         let info = parsed.info;
         assert_eq!(info.width, 1920);
         assert_eq!(info.height, 1080);
@@ -1361,11 +1894,175 @@ mod tests {
     }
 
     #[test]
+    fn ack_source_port_is_optional_and_ignored_for_tcp() {
+        let mut payload = vec![0u8; 24];
+        payload[1] = 1;
+        payload[2..4].copy_from_slice(&1280u16.to_be_bytes());
+        payload[4..6].copy_from_slice(&720u16.to_be_bytes());
+        payload[6..8].copy_from_slice(&60u16.to_be_bytes());
+        payload[20] = 0;
+        payload[22..24].copy_from_slice(&42000u16.to_be_bytes());
+        let parsed = parse_ack(&payload).expect("legacy ACK");
+        assert!(!parsed.udp);
+        assert_eq!(parsed.udp_source_port, 0);
+
+        payload.truncate(22);
+        payload[20] = 1;
+        let parsed = parse_ack(&payload).expect("ACK without source port");
+        assert!(parsed.udp);
+        assert_eq!(parsed.udp_source_port, 0);
+    }
+
+    fn udp_ack(source_port: u16) -> Vec<u8> {
+        let mut payload = vec![0u8; 24];
+        payload[1] = 1;
+        payload[2..4].copy_from_slice(&1280u16.to_be_bytes());
+        payload[4..6].copy_from_slice(&720u16.to_be_bytes());
+        payload[6..8].copy_from_slice(&60u16.to_be_bytes());
+        payload[20] = 1;
+        payload[22..24].copy_from_slice(&source_port.to_be_bytes());
+        payload
+    }
+
+    #[test]
+    fn ack_parses_the_uplink_nack_flag() {
+        // Older hosts send 24 bytes: NACKs stay on TCP.
+        let mut payload = udp_ack(42000);
+        assert!(!parse_ack(&payload).expect("legacy ACK").uplink_nack);
+
+        payload.push(UPLINK_NACK);
+        assert_eq!(HELLO_ACK_UPLINK_OFFSET, 24);
+        assert!(parse_ack(&payload).expect("uplink ACK").uplink_nack);
+
+        // Unknown flag bits alone do not enable it.
+        payload[HELLO_ACK_UPLINK_OFFSET] = 0xFE;
+        assert!(!parse_ack(&payload).expect("other flags").uplink_nack);
+
+        // Without a sender port there is nowhere to send it.
+        let mut no_port = udp_ack(0);
+        no_port.push(UPLINK_NACK);
+        assert!(!parse_ack(&no_port).expect("no port").uplink_nack);
+
+        // TCP video never uses the uplink.
+        payload[HELLO_ACK_UPLINK_OFFSET] = UPLINK_NACK;
+        payload[20] = 0;
+        assert!(!parse_ack(&payload).expect("TCP ACK").uplink_nack);
+    }
+
+    #[tokio::test]
+    async fn uplink_sends_each_sealed_nack_twice_from_the_media_socket() {
+        let token = [7u8; 32];
+        let host = UdpSocket::bind(("127.0.0.1", 0)).await.expect("host");
+        let media = UdpSocket::bind(("127.0.0.1", 0)).await.expect("media");
+        let mut receiver = Receiver::with_token(21, &token).expect("receiver");
+        let mut uplink = UplinkNacks::new(host.local_addr().expect("host address"));
+        let request = orchardpane_transport::NackRequest::whole_frame(5, 0);
+        let encoded = encode_nack(&request).expect("encode");
+
+        let start = Instant::now();
+        assert!(uplink.send(&media, &mut receiver, &encoded, start).await);
+        uplink.flush(&media, start).await;
+        assert_eq!(uplink.resends.len(), 1, "second copy waits");
+        uplink.flush(&media, start + UPLINK_RESEND_DELAY).await;
+        assert!(uplink.resends.is_empty());
+
+        let mut opener =
+            orchardpane_transport::UplinkOpener::from_token(21, &token).expect("opener");
+        let media_port = media.local_addr().expect("media address").port();
+        let mut buffer = [0u8; UDP_RECEIVE_BUFFER];
+        let mut copies = Vec::new();
+        for _ in 0..2 {
+            let (length, source) =
+                tokio::time::timeout(Duration::from_secs(1), host.recv_from(&mut buffer))
+                    .await
+                    .expect("uplink timeout")
+                    .expect("uplink datagram");
+            assert_eq!(source.port(), media_port);
+            copies.push(buffer[..length].to_vec());
+        }
+        assert_eq!(copies[0], copies[1]);
+        let nack = opener.open(&copies[0], start).expect("sealed NACK");
+        assert_eq!(nack.frame_id, 5);
+        assert!(opener.open(&copies[1], start).is_err(), "copy is a replay");
+
+        // An unpaired receiver never seals: the caller falls back to TCP.
+        let mut plain = Receiver::new(21);
+        assert!(!uplink.send(&media, &mut plain, &encoded, start).await);
+        assert!(uplink.resends.is_empty());
+    }
+
+    #[test]
     fn ack_reports_busy_and_short_payloads() {
         let mut busy = vec![1u8; 20];
         busy[0] = 1;
         assert!(parse_ack(&busy).is_err());
         assert!(parse_ack(&[0u8; 19]).is_err());
+    }
+
+    #[tokio::test]
+    async fn udp_punch_uses_the_media_socket() {
+        let receiver = UdpSocket::bind(("127.0.0.1", 0)).await.expect("receiver");
+        let target = receiver.local_addr().expect("receiver address");
+        let media = UdpSocket::bind(("127.0.0.1", 0)).await.expect("media");
+        send_udp_punch(&media, target).await.expect("punch");
+        let mut buffer = [1u8; 8];
+        let (length, source) =
+            tokio::time::timeout(Duration::from_secs(1), receiver.recv_from(&mut buffer))
+                .await
+                .expect("punch timeout")
+                .expect("punch datagram");
+        assert_eq!(length, 1);
+        assert_eq!(buffer[0], 0);
+        assert_eq!(
+            source.port(),
+            media.local_addr().expect("media address").port()
+        );
+    }
+
+    #[test]
+    fn metrics_expose_p95_latency_and_loss() {
+        let mut state = StreamMetricsState {
+            best_rtt_us: 1_000,
+            ..StreamMetricsState::default()
+        };
+        for index in 1..=100u64 {
+            state.compute(
+                TimingSample {
+                    pts_us: u32::try_from(index).expect("pts"),
+                    capture_host_us: 0,
+                    send_host_us: index * 1_000,
+                },
+                index * 1_000 + 2_000,
+            );
+            state.record_receiver_report(1_000, u32::try_from(index % 5).expect("loss"));
+        }
+        state.record_pong(0, 1_000, 1_000, 4_000);
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.transit_ms, 2.0);
+        assert_eq!(snapshot.rtt_ms, 4.0);
+        assert_eq!(snapshot.rtt_p95_ms, 4.0);
+        assert!(snapshot.capture_age_p95_ms >= 95.0);
+        assert!(snapshot.packet_loss_pct > 0.0);
+        assert!(snapshot.packet_loss_p95_pct > 0.0);
+    }
+
+    #[test]
+    fn metrics_serialize_the_camel_case_contract() {
+        let json = serde_json::to_value(StreamMetricsSnapshot::default()).expect("serialize");
+        for key in [
+            "rttMs",
+            "encodeMs",
+            "transitMs",
+            "captureAgeMs",
+            "rttP95Ms",
+            "encodeP95Ms",
+            "transitP95Ms",
+            "captureAgeP95Ms",
+            "packetLossPct",
+            "packetLossP95Pct",
+        ] {
+            assert!(json.get(key).is_some(), "missing {key} in {json}");
+        }
     }
 
     #[test]
