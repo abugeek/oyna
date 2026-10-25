@@ -11,6 +11,12 @@ final class AudioPlayback {
     private var generation = 0
     private(set) var playedBuffers = 0
     private(set) var droppedBuffers = 0
+    /// Why buffers were dropped; exposed for diagnostics.
+    private(set) var droppedLate = 0
+    private(set) var droppedEarly = 0
+    private(set) var droppedQueueAhead = 0
+    private(set) var silenceInsertions = 0
+    private(set) var timelineRestarts = 0
     private var format: AVAudioFormat?
     private var lease: UUID?
     private var activation: Task<Void, Error>?
@@ -62,7 +68,7 @@ final class AudioPlayback {
         let session = AVAudioSession.sharedInstance()
         let hardwareLatency = max(engine.outputNode.presentationLatency, session.outputLatency)
         let audibleSample = Double(playerTime.sampleTime) - hardwareLatency * rate
-        guard audibleSample >= 0,
+        guard audibleSample >= 0, audibleSample < Double(nextFrame),
               let mark = marks.last(where: { Double($0.startFrame) <= audibleSample }),
               let pts = mark.ptsMicroseconds else { return nil }
         let framesIn = max(0, audibleSample - Double(mark.startFrame))
@@ -161,7 +167,13 @@ final class AudioPlayback {
         let now = CACurrentMediaTime()
         let duration = Double(buffer.frameLength) / format.sampleRate
 
-        if target < now - 0.080 || target - now > 0.300 {
+        if target < now - 0.080 {
+            droppedLate += 1
+            droppedBuffers += 1
+            return
+        }
+        if target - now > 0.300 {
+            droppedEarly += 1
             droppedBuffers += 1
             return
         }
@@ -170,10 +182,12 @@ final class AudioPlayback {
             // Playout queue has accumulated excess latency ahead of the presentation timeline.
             // Drop this buffer so playout catches back up to target.
             if current > target + 0.035 {
+                droppedQueueAhead += 1
                 droppedBuffers += 1
                 return
             }
             if target < current - 0.080 {
+                droppedLate += 1
                 droppedBuffers += 1
                 return
             }
@@ -183,6 +197,7 @@ final class AudioPlayback {
                 if target - current > 0.500 {
                     // Timeline moved significantly; restart the player node cleanly.
                     generation += 1
+                    timelineRestarts += 1
                     player.stop()
                     marks.removeAll(keepingCapacity: true)
                     nextFrame = 0
@@ -193,6 +208,7 @@ final class AudioPlayback {
                     }
                     end = max(target, start)
                 } else {
+                    silenceInsertions += 1
                     _ = scheduleSilence(target - current, format: format)
                     end = target
                 }
@@ -207,6 +223,7 @@ final class AudioPlayback {
             // behind video by the full Bluetooth latency.
             let start = now + Self.schedulingMargin
             if target > start + 0.025 {
+                silenceInsertions += 1
                 _ = scheduleSilence(target - start, format: format)
                 end = target
             } else {
@@ -214,6 +231,7 @@ final class AudioPlayback {
             }
         }
         if end - now > 0.300 {
+            droppedEarly += 1
             droppedBuffers += 1
             return
         }

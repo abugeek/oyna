@@ -25,6 +25,12 @@ struct StreamMetrics: Sendable, Equatable, Codable {
     var audioRecoveredFrames = 0
     var audioNacks = 0
     var audioDecodeErrors = 0
+    /// iOS drop reasons: late slot, too far ahead, queue ahead, restarts.
+    var audioDropLate = 0
+    var audioDropEarly = 0
+    var audioDropQueueAhead = 0
+    var audioSilenceInserts = 0
+    var audioTimelineRestarts = 0
     /// Host PTS audible at the hardware output when the A/V sample was taken.
     var audioPtsUs: UInt64 = 0
     /// Host PTS of the frame the display timeline says is on screen then.
