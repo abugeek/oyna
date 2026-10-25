@@ -22,6 +22,8 @@ pub mod nack;
 pub mod pacer;
 pub mod packet;
 pub mod policy_ffi;
+#[cfg(feature = "android-jni")]
+mod policy_jni;
 pub mod reassembler;
 pub mod receiver;
 pub mod receiver_ffi;

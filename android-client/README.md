@@ -5,11 +5,13 @@ into a `SurfaceView` (or an optional `TextureView` for A/B testing), and
 supports OPV1/TCP with automatic OPV2/UDP media when the host and network allow
 it. Hosts that expose a pairing code can be connected with pinned TLS 1.3.
 
-H.264 is the default codec: many phone HEVC decoders are slower or expose a
-smaller maximum size than their H.264 decoder. HEVC remains available in
-**Stream quality** or with `--ez h264 false`. Fresh installs start at
-**1080p60, H.264, CQ 84, 8 Mbps ceiling**; the host spends only the bits the
-scene needs, and the lower presets remain one tap away for constrained links.
+Fresh installs use **automatic quality**. The shared Rust policy chooses
+resolution, frame rate, codec, and bitrate from runtime MediaCodec, display,
+thermal, and presentation measurements. On the Honor test device, `Balanced`
+starts at **1080p60, H.264, CQ 84, 8 Mbps ceiling**; the host spends only the
+bits the scene needs. H.264 remains the automatic codec because the measured
+matrix found it the best quality-per-bit default; HEVC is still available in
+**Stream quality** or with `--ez h264 false` when manual quality is enabled.
 
 The client is Kotlin 2.4.21 with coroutines/Flow and AndroidX. It uses classic
 Views rather than Compose because the screen is a single full-screen
@@ -18,11 +20,18 @@ would add a composition layer without helping the video/IME path.
 
 ## Features
 
-- HEVC and H.264 decoding. H.264 is the default at high resolution; HEVC is
-  optional. A rejected 1440p decoder automatically steps down to 1080p and then
-  720p instead of retrying keyframes on a black screen.
-- Stream quality dialog: 540p/720p/1080p/1440p filtered by the hardware
-  decoder's supported size, frame rates derived from the active display's
+- HEVC and H.264 decoding. H.264 is the automatic default at high resolution;
+  HEVC is optional. A rejected 1440p decoder automatically steps down to 1080p
+  and then 720p instead of retrying keyframes on a black screen.
+- Automatic quality through the same `orchardpane-policy` Rust crate as iOS:
+  `Saver / Balanced / Quality / Latency`, runtime MediaCodec and display
+  capabilities, presentation/drop/queue/thermal feedback, live fps and bitrate
+  changes, and a controlled session restart for resolution or codec changes.
+  Manual resolution, frame rate, CQ, codec, bitrate, and playout controls remain
+  available when Automatic quality is off.
+- Stream quality dialog: an Automatic switch and profile picker at the top,
+  then the manual 540p/720p/1080p/1440p controls (filtered by the hardware
+  decoder's supported size), frame rates derived from the active display's
   native modes (30/60 on a 60 Hz panel, up to the panel maximum, 240 fps
   ceiling), bitrate ceiling, CQ 60/72/84/92, codec, and a latency vs.
   smoothness playout profile (70/150/300 ms). Choices are persisted; intent
@@ -130,8 +139,10 @@ The host defaults to `192.168.1.5:5901`. Optional extras:
 | `host` | string | `192.168.1.5` | Host address |
 | `port` | int | `5901` | Host TCP port |
 | `udp` | boolean | `true` on devices, `false` on emulators | Request OPV2/UDP |
-| `h264` | boolean | `true` | Force H.264; pass `false` for HEVC |
-| `width` / `height` | int | `1920` / `1080` | Requested capture size; one alone keeps 16:9 |
+| `h264` | boolean | `true` | Manual-mode codec; pass `false` for HEVC |
+| `automaticQuality` | boolean | `true` | Let the shared policy choose the mode |
+| `intent` | string | `balanced` | `saver`, `balanced`, `quality`, or `latency`; keeps automatic quality on |
+| `width` / `height` | int | `1920` / `1080` | Manual requested capture size; one alone keeps 16:9 |
 | `fps` | int | `60` | Requested maximum frame rate (1..240; normal UI is capped to the active display) |
 | `bitrate` | int | `8000` | Bitrate ceiling in kbps |
 | `quality` | int | `84` | Constant-quality target (50..95) |
@@ -143,12 +154,20 @@ The app retries automatically if the host disconnects.
 
 ### Stream quality
 
-The `1080p` toolbar button opens the quality dialog. The bitrate is a ceiling,
-not a target: a mostly black or static screen uses far less, while motion can
-spend up to the ceiling. CQ is the main perceptual-quality control; CQ 84 was
-the best balance on the 2.4 GHz Honor test, using about 2.6 Mbps at 1080p60.
-The host also uses receiver reports to lower bitrate and resolution when a link
-degrades. Use 720p or 540p and a 2-4 Mbps ceiling on a congested 2.4 GHz link.
+The toolbar button opens the quality dialog. **Automatic quality** is on by
+default and exposes four profiles: `Saver` minimizes data, `Balanced` keeps text
+sharp, `Quality` spends more on detail, and `Latency` keeps frame rate over
+resolution. The shared policy starts at the profile's safe mode, applies fps and
+bitrate changes live through host controls 2 and 3, and restarts the session at
+the chosen mode when resolution or codec changes.
+
+Manual controls are enabled only when Automatic quality is off. The bitrate is a
+ceiling, not a target: a mostly black or static screen uses far less, while
+motion can spend up to the ceiling. CQ is the main perceptual-quality control;
+CQ 84 was the best balance on the 2.4 GHz Honor test, using about 2.6 Mbps at
+1080p60. The host also uses receiver reports to lower bitrate and resolution when
+a link degrades. Use 720p or 540p and a 2-4 Mbps ceiling on a congested 2.4 GHz
+link.
 
 The latency profile controls the adaptive playout buffer, not the encoder. On a
 clean link **Low latency (70 ms)** starts near 20 ms of playout delay and gives
@@ -259,10 +278,40 @@ never downgrade to plaintext if the certificate pin or token is wrong.
   map to left/right/middle clicks, and D-pad/key events use the keyboard path.
 - Back/volume keys are left to Android.
 
+## Trace replay
+
+The policy crate ships a replay tool and cross-platform traces. It reads a JSON
+sequence of capabilities and one-second measurements, then prints every mode
+change with its reason. Apple and Android traces run through the same decision
+code; the Android trace supplies the platform's asynchronous measurements
+(decode percentiles at zero, presentation cadence and queue depth as pressure),
+while the Apple trace supplies synchronous VideoToolbox decode percentiles.
+
+```sh
+# Both platforms hold 1080p60 with clean measurements.
+cargo run -p orchardpane-policy --example replay -- \
+  crates/stream-policy/traces/balanced-1080p60.json
+
+# Both platforms halve the frame rate on sustained presentation lag.
+cargo run -p orchardpane-policy --example replay -- \
+  crates/stream-policy/traces/lag-1080p60.json
+```
+
+The traces live under `crates/stream-policy/traces/`; replace the samples with
+a recorded `stream-metrics.json` sequence to replay a real session.
+
 ## Verification
 
 - Kotlin build: AGP 9.4.1, Gradle 9.7.1, Kotlin 2.4.21, AndroidX activity /
   lifecycle / core, and kotlinx-coroutines.
+- Real Honor TFY-LX1, automatic `Balanced`, Windows NVENC host, 26 October 2026:
+  policy start `1920x1080@60 H.264 CQ84 8000kbps`; 60 arrived / 60 presented
+  fps, 0 stutters, 0 drops, 1 queued decoder frame, `policy ... · hold`.
+  The HUD's `dlat` is now MediaCodec feed-to-output time; the playout delay is
+  reported separately as `a2r`.
+- Cross-platform trace replay: the Balanced trace holds 1080p60 on both the
+  iPad (HEVC, synchronous VideoToolbox) and Honor (H.264, pipelined MediaCodec);
+  the lag trace steps both to 1080p30 at the same 3-second threshold.
 - Performance pass: reusable playout percentile scratch buffer, reusable UDP
   `DatagramPacket`, and a static-content-safe host ABR. See
   [`docs/verification/performance-optimizations-2026-10-25.md`](../docs/verification/performance-optimizations-2026-10-25.md).

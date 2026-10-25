@@ -257,7 +257,7 @@ class VideoDecoder(
         buffer.put(frame.data)
         decoder.queueInputBuffer(index, 0, frame.data.size, frame.ptsUs, 0)
         inFlight.incrementAndGet()
-        telemetry?.onFed()
+        telemetry?.onFed(frame.ptsUs)
         return true
     }
 

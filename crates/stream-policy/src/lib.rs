@@ -544,7 +544,15 @@ impl Policy {
         // and the mode is not sustainable.
         let presentation_lagging = measurements.presented_fps > 0
             && u32::from(measurements.presented_fps) * 100 < u32::from(self.current.fps) * 95;
-        let decode_stressed = (presentation_lagging || p50_slow) && p95_slow;
+        // Asynchronous platform decoders (MediaCodec) pipeline frames: a
+        // 20 ms feed-to-output latency can still sustain 60 fps. Such adapters
+        // leave both decode percentiles at zero and let presentation cadence,
+        // drops, and queue depth drive pressure.
+        let decode_stressed = if measurements.decode_p95_ms == 0 {
+            presentation_lagging
+        } else {
+            (presentation_lagging || p50_slow) && p95_slow
+        };
         let queue_stressed = measurements.decode_queue > MAX_DECODE_QUEUE;
         let drops_stressed = measurements.dropped_frames > MAX_DROPPED_PER_INTERVAL
             || measurements.late_frames > MAX_LATE_PER_INTERVAL;
@@ -782,6 +790,23 @@ mod tests {
                 "{intent:?} ladder is not cost-monotonic: {costs:?}"
             );
         }
+    }
+
+    #[test]
+    fn asynchronous_decoder_uses_presentation_lag_not_latency() {
+        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let lagging = Measurements {
+            decode_p50_ms: 0,
+            decode_p95_ms: 0,
+            presented_fps: 40,
+            ..good()
+        };
+        assert!(!policy.update(&lagging, 1_000).changed);
+        assert!(!policy.update(&lagging, 2_000).changed);
+        let decision = policy.update(&lagging, 3_000);
+        assert!(decision.changed);
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().fps, 30);
     }
 
     #[test]

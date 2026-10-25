@@ -15,6 +15,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.text.InputType
 import android.util.Log
 import android.view.Display
@@ -33,6 +34,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -103,6 +105,11 @@ class MainActivity : ComponentActivity() {
     private var playbackClock: PlaybackClock? = null
     private var lastVideoSize: StreamClient.VideoSize? = null
     private var currentHostFps = 0
+    private var policy: StreamPolicy? = null
+    private var policyStartMode: PolicyMode? = null
+    private var policyTargetFps = 0
+    private var policyTargetBitrateKbps = 0
+    private var policyHud = ""
     private var vsyncAligner: VsyncAligner? = null
     private var latencyProbe: LatencyProbe? = null
     private var client: StreamClient? = null
@@ -540,6 +547,7 @@ class MainActivity : ComponentActivity() {
         acquireWifiLock()
         val stats = StreamTelemetry()
         telemetry = stats
+        applyPolicyInitialMode()
         val stream = StreamClient(
             host = host,
             port = port,
@@ -672,11 +680,13 @@ class MainActivity : ComponentActivity() {
                 while (isActive) {
                     delay(1_000)
                     val report = stats.flush()
+                    updatePolicy(report)
                     if (report.sourceFps > 0) {
                         playbackClock?.setSourceFrameRate(report.sourceFps)
                     }
                     if (statsView.visibility == View.VISIBLE) {
-                        runOnUiThread { statsView.text = report.hud }
+                        val policyLine = policyHud
+                        runOnUiThread { statsView.text = report.hud + policyLine }
                     }
                     val maxGapMs = report.maxGapMs
                     if (maxGapMs < 0) continue
@@ -694,6 +704,7 @@ class MainActivity : ComponentActivity() {
                 val power = getSystemService(PowerManager::class.java)
                 while (isActive) {
                     delay(5_000)
+                    if (policy != null) continue
                     val thermal = power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
                     val networkPressure = client?.networkConstrained() == true
                     val constrained = power?.isPowerSaveMode == true ||
@@ -771,6 +782,113 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun applyPolicyInitialMode() {
+        if (!quality.automaticQuality) {
+            policy?.close()
+            policy = null
+            policyStartMode = null
+            return
+        }
+        val next = StreamPolicy.create(
+            PolicyCapabilities.current(this),
+            quality.intent,
+            policyStartMode,
+        )
+        if (next == null) {
+            policy?.close()
+            policy = null
+            Log.w("OrchardMobile", "stream policy unavailable; keeping manual quality")
+            return
+        }
+        policy?.close()
+        policy = next
+        val mode = next.mode ?: return
+        quality = quality.copy(
+            width = mode.width,
+            height = mode.height,
+            fps = mode.fps,
+            bitrateKbps = mode.bitrateCapBps / 1_000,
+            qualityPercent = mode.cq,
+            forceH264 = mode.forceH264,
+        ).normalized()
+        policyTargetFps = mode.fps
+        policyTargetBitrateKbps = mode.bitrateCapBps / 1_000
+        policyHud = ""
+        StreamQuality.save(this, quality)
+        updateQualityButton()
+        Log.i("OrchardMobile", "policy start ${mode.summary}")
+    }
+
+    private fun updatePolicy(report: StreamTelemetry.Report) {
+        val current = policy
+        if (current == null) {
+            policyHud = ""
+            return
+        }
+        val power = getSystemService(PowerManager::class.java)
+        val thermalCode = when (power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE) {
+            PowerManager.THERMAL_STATUS_LIGHT -> 1
+            PowerManager.THERMAL_STATUS_MODERATE -> 2
+            PowerManager.THERMAL_STATUS_SEVERE,
+            PowerManager.THERMAL_STATUS_CRITICAL,
+            PowerManager.THERMAL_STATUS_EMERGENCY,
+            PowerManager.THERMAL_STATUS_SHUTDOWN -> 3
+            else -> 0
+        }
+        val decision = current.update(
+            PolicyMeasurements(
+                // MediaCodec is pipelined; feed-to-output latency is not a
+                // throughput budget. Presentation cadence, drops, and queue
+                // depth decide pressure on this platform.
+                decodeP50Ms = 0,
+                decodeP95Ms = 0,
+                arrivedFps = report.arrivedFps,
+                presentedFps = report.presentedFps,
+                droppedFrames = report.droppedFrames,
+                lateFrames = 0,
+                decodeQueue = decoder?.queueDepth ?: 0,
+                rttMs = client?.policyRttMs() ?: 0,
+                lossPpm = 0,
+                nackPpm = 0,
+                arrivalGapP95Ms = report.maxGapMs.coerceAtLeast(0),
+                thermal = thermalCode,
+                lowPower = power?.isPowerSaveMode == true,
+            ),
+        ) ?: return
+        policyHud = "\npolicy ${decision.mode.summary} · ${decision.reason}"
+        if (!decision.changed) {
+            return
+        }
+        Log.i("OrchardMobile", "policy ${decision.reason} ${decision.mode.summary}")
+        val geometryChanged = decision.mode.width != quality.width ||
+            decision.mode.height != quality.height ||
+            decision.mode.forceH264 != quality.forceH264
+        if (geometryChanged) {
+            quality = quality.copy(
+                width = decision.mode.width,
+                height = decision.mode.height,
+                fps = decision.mode.fps,
+                bitrateKbps = decision.mode.bitrateCapBps / 1_000,
+                qualityPercent = decision.mode.cq,
+                forceH264 = decision.mode.forceH264,
+            ).normalized()
+            policyStartMode = decision.mode
+            StreamQuality.save(this, quality)
+            updateQualityButton()
+            runOnUiThread { restartSession() }
+            return
+        }
+        if (decision.mode.fps != currentHostFps &&
+            client?.setHostFrameRate(decision.mode.fps) == true
+        ) {
+            applyLiveFps(decision.mode.fps)
+        }
+        val kbps = decision.mode.bitrateCapBps / 1_000
+        if (kbps < policyTargetBitrateKbps && client?.setHostBitrate(kbps) == true) {
+            policyTargetBitrateKbps = kbps
+        }
+    }
+
     private fun stopSession() {
         sessionStarted = false
         vsyncAligner?.stop()
@@ -787,6 +905,9 @@ class MainActivity : ComponentActivity() {
         sessionJob = null
         client?.stop()
         client = null
+        policy?.close()
+        policy = null
+        policyHud = ""
         decoder?.stop()
         decoder = null
         audioPlayer?.stop()
@@ -816,7 +937,11 @@ class MainActivity : ComponentActivity() {
         if (!::qualityButton.isInitialized) {
             return
         }
-        qualityButton.text = getString(R.string.quality_button, quality.height)
+        qualityButton.text = if (quality.automaticQuality) {
+            getString(R.string.quality_auto_button, quality.intent.label)
+        } else {
+            getString(R.string.quality_button, quality.height)
+        }
         qualityButton.contentDescription = getString(R.string.quality_description, quality.summary)
     }
 
@@ -899,12 +1024,17 @@ class MainActivity : ComponentActivity() {
             return
         }
         val rejected = quality.summary
-        quality = fallback
-        StreamQuality.save(this, fallback)
+        // A decoder that rejected the size is stronger evidence than any
+        // capability claim. Keep the manual fallback instead of letting the
+        // policy choose the same unsupported mode again.
+        val nextQuality = fallback.copy(automaticQuality = false)
+        policyStartMode = null
+        quality = nextQuality
+        StreamQuality.save(this, nextQuality)
         updateQualityButton()
         Toast.makeText(
             this,
-            getString(R.string.decoder_fallback, rejected, fallback.summary),
+            getString(R.string.decoder_fallback, rejected, nextQuality.summary),
             Toast.LENGTH_LONG,
         ).show()
         if (sessionStarted) {
@@ -997,6 +1127,19 @@ class MainActivity : ComponentActivity() {
             setSelection(selected.coerceIn(0, labels.lastIndex))
         }
 
+        val automatic = CheckBox(this).apply {
+            isChecked = quality.automaticQuality
+            text = getString(R.string.quality_automatic)
+        }
+        addRow(automatic)
+        addLabel(getString(R.string.quality_profile))
+        val intentValues = StreamIntent.entries
+        val profileSpinner = spinner(
+            intentValues.map { it.label },
+            intentValues.indexOf(quality.intent),
+        )
+        addRow(profileSpinner)
+
         addLabel(getString(R.string.quality_resolution))
         val resolutionSpinner = spinner(resolutionLabels, resolutionIndex)
         addRow(resolutionSpinner)
@@ -1031,6 +1174,16 @@ class MainActivity : ComponentActivity() {
         addLabel(getString(R.string.quality_codec))
         val codecSpinner = spinner(codecLabels, if (quality.forceH264) 0 else 1)
         addRow(codecSpinner)
+        fun setManualEnabled(enabled: Boolean) {
+            resolutionSpinner.isEnabled = enabled
+            fpsSpinner.isEnabled = enabled
+            bitrateField.isEnabled = enabled
+            qualitySpinner.isEnabled = enabled
+            codecSpinner.isEnabled = enabled
+            profileSpinner.isEnabled = !enabled
+        }
+        setManualEnabled(!automatic.isChecked)
+        automatic.setOnCheckedChangeListener { _, checked -> setManualEnabled(!checked) }
         addLabel(getString(R.string.quality_help))
         addRow(
             TextView(this).apply {
@@ -1051,9 +1204,12 @@ class MainActivity : ComponentActivity() {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val automaticMode = automatic.isChecked
+                val selectedIntent = intentValues[profileSpinner.selectedItemPosition]
                 val bitrate = bitrateField.text.toString().toIntOrNull()
-                if (bitrate == null ||
-                    bitrate !in StreamQuality.MIN_BITRATE_KBPS..StreamQuality.MAX_BITRATE_KBPS
+                if (!automaticMode &&
+                    (bitrate == null ||
+                        bitrate !in StreamQuality.MIN_BITRATE_KBPS..StreamQuality.MAX_BITRATE_KBPS)
                 ) {
                     bitrateField.error = getString(
                         R.string.quality_invalid_bitrate,
@@ -1063,45 +1219,63 @@ class MainActivity : ComponentActivity() {
                     return@setOnClickListener
                 }
                 val resolution = resolutions[resolutionSpinner.selectedItemPosition]
-                val updated = StreamQuality(
-                    width = resolution.width,
-                    height = resolution.height,
-                    fps = fpsValues[fpsSpinner.selectedItemPosition],
-                    bitrateKbps = bitrate,
-                    qualityPercent = qualityValues[qualitySpinner.selectedItemPosition],
-                    forceH264 = codecSpinner.selectedItemPosition == 0,
-                    maxJitterMs = jitterValues[jitterSpinner.selectedItemPosition],
-                ).normalized()
+                val updated = if (automaticMode) {
+                    quality.copy(automaticQuality = true, intent = selectedIntent)
+                } else {
+                    StreamQuality(
+                        width = resolution.width,
+                        height = resolution.height,
+                        fps = fpsValues[fpsSpinner.selectedItemPosition],
+                        bitrateKbps = bitrate ?: quality.bitrateKbps,
+                        qualityPercent = qualityValues[qualitySpinner.selectedItemPosition],
+                        forceH264 = codecSpinner.selectedItemPosition == 0,
+                        maxJitterMs = jitterValues[jitterSpinner.selectedItemPosition],
+                        automaticQuality = false,
+                        intent = selectedIntent,
+                    ).normalized()
+                }
                 val previous = quality
-                val liveFieldsOnly = updated.copy(
-                    fps = previous.fps,
-                    bitrateKbps = previous.bitrateKbps,
-                ) == previous
+                val modeChanged = updated.automaticQuality != previous.automaticQuality ||
+                    updated.intent != previous.intent
                 quality = updated
                 StreamQuality.save(this@MainActivity, updated)
                 updateQualityButton()
                 dialog.dismiss()
                 if (sessionStarted) {
-                    val live = liveFieldsOnly &&
-                        (updated.fps == previous.fps ||
-                            client?.setHostFrameRate(updated.fps) == true) &&
-                        (updated.bitrateKbps == previous.bitrateKbps ||
-                            client?.setHostBitrate(updated.bitrateKbps) == true)
-                    if (live) {
-                        if (updated.fps != previous.fps) {
-                            applyLiveFps(updated.fps)
+                    if (automaticMode) {
+                        if (modeChanged) {
+                            policyStartMode = null
+                            restartSession()
                         }
-                        Toast.makeText(
-                            this@MainActivity,
-                            if (updated.fps != previous.fps) {
-                                getString(R.string.frame_rate_applied, updated.fps)
-                            } else {
-                                getString(R.string.settings_applied)
-                            },
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    } else {
+                    } else if (modeChanged) {
+                        policyStartMode = null
                         restartSession()
+                    } else {
+                        val liveFieldsOnly = updated.copy(
+                            fps = previous.fps,
+                            bitrateKbps = previous.bitrateKbps,
+                        ) == previous
+                        val live = liveFieldsOnly &&
+                            (updated.fps == previous.fps ||
+                                client?.setHostFrameRate(updated.fps) == true) &&
+                            (updated.bitrateKbps == previous.bitrateKbps ||
+                                client?.setHostBitrate(updated.bitrateKbps) == true)
+                        if (live) {
+                            if (updated.fps != previous.fps) {
+                                applyLiveFps(updated.fps)
+                            }
+                            Toast.makeText(
+                                this@MainActivity,
+                                if (updated.fps != previous.fps) {
+                                    getString(R.string.frame_rate_applied, updated.fps)
+                                } else {
+                                    getString(R.string.settings_applied)
+                                },
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        } else {
+                            restartSession()
+                        }
                     }
                 }
             }

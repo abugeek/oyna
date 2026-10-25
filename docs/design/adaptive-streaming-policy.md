@@ -289,6 +289,23 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
     settings and reconnects, and `Policy::resume_at` restarts the policy at the
     chosen mode with better modes blocked for the backoff. This prevents the
     reconnect itself from resetting the policy to its optimistic start.
+  - Android uses the same C ABI through a JNI adapter; a geometry change calls
+    the existing session restart path and resumes at the new mode.
+- Android parity:
+  - `DecoderCapabilities.limits` supplies MediaCodec hardware ranges,
+    `PolicyCapabilities.current` supplies display/thermal/low-power state, and
+    the Stream quality dialog exposes the same four intents. Manual controls are
+    disabled while Automatic quality is on.
+  - Automatic Android mode starts on H.264 because the measured quality matrix
+    found it the best 1080p60 default; the manual codec picker still exposes
+    HEVC.
+  - MediaCodec is pipelined: feed-to-output latency is not a throughput budget.
+    The Android adapter leaves decode percentiles at zero and lets presented
+    fps, drops, and queue depth drive pressure instead.
+- Trace replay: `cargo run -p orchardpane-policy --example replay -- <trace>`
+  prints every mode change. `crates/stream-policy/traces/` contains paired
+  Apple/Android traces for a clean 1080p60 session and a lagging session. Both
+  platforms hold 1080p60 when clean and step to 1080p30 at the same threshold.
 - The Windows host completes a keyframe's parameter sets from its cache
   instead of sending a partial set, which could leave a client waiting forever
   for a decodable IDR.
@@ -300,6 +317,11 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
     1080p60 after the measured decode budget was exceeded. The two geometry
     changes were controlled reconnects; the final run held 57 fps, decode
     p50 7.0 / p95 20.0 ms, zero dropped frames.
+  - Honor TFY-LX1, Android `Balanced`, Windows NVENC host: policy start
+    `1920x1080@60 H.264 CQ84 8 Mbps`; 60 arrived / 60 presented fps, 0
+    stutters, 0 drops, 1 queued decoder frame, `hold`. The same policy stepped
+    the earlier HEVC and synthetic-latency runs to 1080p30, which showed the
+    live fps and geometry paths working.
 - Shadow tuning: p95 alone is scheduler jitter. The policy now steps down when
   decode p50 is above 80% of the budget and p95 exceeds it, or when p95 exceeds
   the budget and presented fps is below 95% of target. A 10 ms median with a

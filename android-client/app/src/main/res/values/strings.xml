@@ -40,8 +40,11 @@
     <string name="notice_bluetooth_coexistence">Bluetooth is pausing Wi-Fi about every half second, which causes stutter. If no controller is in use, turn Bluetooth off. Otherwise turn off nearby-device scanning (Google &gt; Devices &amp; sharing &gt; Devices).</string>
     <string name="notice_wifi_stalls">Wi-Fi keeps pausing for 150 ms or more. Move closer to the router or reduce other 2.4 GHz traffic.</string>
     <string name="quality_button">%1$dp</string>
+    <string name="quality_auto_button">Auto %1$s</string>
     <string name="quality_description">Stream quality: %1$s</string>
     <string name="quality_title">Stream quality</string>
+    <string name="quality_automatic">Automatic quality</string>
+    <string name="quality_profile">Profile</string>
     <string name="quality_resolution">Resolution</string>
     <string name="quality_fps">Maximum frame rate</string>
     <string name="quality_fps_display">Display: %1$d Hz</string>
@@ -66,7 +69,7 @@
     <string name="quality_custom">Custom</string>
     <string name="quality_unsupported">Unsupported</string>
     <string name="quality_help">Notes</string>
-    <string name="quality_note">Higher resolution and frame rate need more bandwidth. On a constrained 2.4 GHz link prefer 720p or 1080p, H.264, and a 4–6 Mbps ceiling. Low latency starts with a smaller playout buffer; Smooth absorbs longer Wi-Fi stalls. The host reduces bitrate and then resolution when receiver reports show sustained loss or decoder backlog.</string>
+    <string name="quality_note">Automatic quality lets the client and host choose resolution, frame rate, codec, and bitrate from the device and link. Saver minimizes data; Balanced keeps text sharp; Quality spends more on detail; Latency keeps frame rate over resolution. Manual controls are used only when Automatic quality is off. The host also lowers bitrate and resolution when receiver reports show sustained loss or decoder backlog.</string>
     <string name="quality_invalid_bitrate">Enter a bitrate from %1$d to %2$d kbps</string>
     <string name="quality_apply">Apply</string>
     <string name="decoder_fallback">Decoder rejected %1$s; using %2$s instead.</string>

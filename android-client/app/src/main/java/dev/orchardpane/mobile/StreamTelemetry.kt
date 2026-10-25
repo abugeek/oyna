@@ -27,6 +27,12 @@ class StreamTelemetry(
         val hud: String,
         /** Measured source cadence for the last window, or 0 when unknown. */
         val sourceFps: Int,
+        val arrivedFps: Int,
+        val presentedFps: Int,
+        val decodeP50Ms: Int,
+        val decodeP95Ms: Int,
+        val droppedFrames: Int,
+        val stutters: Int,
     )
 
     enum class Drop { CHANNEL, INPUT_BUFFER, WAIT_KEYFRAME, STALE }
@@ -65,8 +71,10 @@ class StreamTelemetry(
     private var stutters = 0
 
     private val arrivalByPts = LinkedHashMap<Long, Long>(64, 0.75f, false)
+    private val fedByPts = LinkedHashMap<Long, Long>(64, 0.75f, false)
     private val arrivalToReleaseUs = IntSamples()
-    private val decodeLatencyUs = IntSamples()
+    /** MediaCodec feed to output-ready time, excluding the playout delay. */
+    private val decodeDurationUs = IntSamples()
 
     private var extra: () -> String = { "" }
 
@@ -103,6 +111,7 @@ class StreamTelemetry(
                 ptsGapsUs.clear()
                 excessDelayUs.clear()
                 arrivalByPts.clear()
+                fedByPts.clear()
                 hostSkips = 0
             }
             arrived++
@@ -136,7 +145,11 @@ class StreamTelemetry(
 
     fun onDrop(reason: Drop) = synchronized(lock) { drops[reason.ordinal]++ }
 
-    fun onFed() = synchronized(lock) { fed++ }
+    fun onFed(ptsUs: Long, nowNs: Long = System.nanoTime()) = synchronized(lock) {
+        fed++
+        fedByPts[ptsUs] = nowNs
+        if (fedByPts.size > 120) fedByPts.remove(fedByPts.keys.first())
+    }
 
     /** Decoder output released for display at [targetNs] while the clock read [nowNs]. */
     fun onReleased(ptsUs: Long, targetNs: Long, nowNs: Long) = synchronized(lock) {
@@ -148,7 +161,10 @@ class StreamTelemetry(
         val arrival = arrivalByPts.remove(ptsUs)
         if (arrival != null) {
             arrivalToReleaseUs.add(((maxOf(targetNs, nowNs) - arrival) / 1_000L).toInt())
-            decodeLatencyUs.add(((nowNs - arrival) / 1_000L).toInt())
+        }
+        val fedAt = fedByPts.remove(ptsUs)
+        if (fedAt != null) {
+            decodeDurationUs.add(((nowNs - fedAt) / 1_000L).toInt())
         }
     }
 
@@ -180,6 +196,12 @@ class StreamTelemetry(
         var maxGapMs = -1
         var hud = ""
         var sourceFps = 0
+        var arrivedFps = 0
+        var presentedFps = 0
+        var decodeP50Ms = 0
+        var decodeP95Ms = 0
+        var droppedFrames = 0
+        var stuttersCount = 0
         val line = synchronized(lock) {
             maxGapMs = arrivalGapsUs.maxMs()
             sourceFps = if (windowPtsFrames > 1 && windowLastPtsUs > windowFirstPtsUs) {
@@ -202,7 +224,7 @@ class StreamTelemetry(
                 append(" drop=").append(Drop.entries.joinToString("/") { drops[it.ordinal].toString() })
                 append(" late=").append(lateReleases).append(':').append(releaseLateUs.summaryMs())
                 append(" a2r=").append(arrivalToReleaseUs.summaryMs())
-                append(" dlat=").append(decodeLatencyUs.summaryMs())
+                append(" dlat=").append(decodeDurationUs.summaryMs())
                 append(" pres=").append(presented).append(" pgap=").append(presentGapsUs.summaryMs())
                 append(" stutter=").append(stutters)
                 if (more.isNotEmpty()) append(' ').append(more)
@@ -216,9 +238,15 @@ class StreamTelemetry(
                 append(drops.sum()).append('\n')
                 append("gap ").append(arrivalGapsUs.summaryMs())
                 append("  q ").append(excessDelayUs.summaryMs())
-                append("  dlat ").append(decodeLatencyUs.summaryMs())
+                append("  dlat ").append(decodeDurationUs.summaryMs())
                 if (more.isNotEmpty()) append('\n').append(more)
             }
+            arrivedFps = arrived
+            presentedFps = presented
+            decodeP50Ms = decodeDurationUs.p50Ms()
+            decodeP95Ms = decodeDurationUs.p95Ms()
+            droppedFrames = drops.sum()
+            stuttersCount = stutters
             if (windowMinDelayUs != Long.MAX_VALUE) {
                 baselineMins.addLast(windowMinDelayUs)
                 while (baselineMins.size > BASELINE_WINDOWS) baselineMins.removeFirst()
@@ -244,11 +272,22 @@ class StreamTelemetry(
             presentGapsUs.clear()
             stutters = 0
             arrivalToReleaseUs.clear()
-            decodeLatencyUs.clear()
+            decodeDurationUs.clear()
             line
         }
         Log.i(tag, line)
-        return Report(maxGapMs, line, hud, sourceFps)
+        return Report(
+            maxGapMs = maxGapMs,
+            logLine = line,
+            hud = hud,
+            sourceFps = sourceFps,
+            arrivedFps = arrivedFps,
+            presentedFps = presentedFps,
+            decodeP50Ms = decodeP50Ms,
+            decodeP95Ms = decodeP95Ms,
+            droppedFrames = droppedFrames,
+            stutters = stuttersCount,
+        )
     }
 
     /** Small reusable sample buffer with p50/p95/max in milliseconds. */
@@ -266,6 +305,16 @@ class StreamTelemetry(
         }
 
         fun maxMs(): Int = if (size == 0) -1 else values.copyOf(size).max() / 1000
+
+        fun p50Ms(): Int = percentileMs(50)
+
+        fun p95Ms(): Int = percentileMs(95)
+
+        private fun percentileMs(percent: Int): Int {
+            if (size == 0) return 0
+            val sorted = values.copyOf(size).also { it.sort() }
+            return sorted[(size * percent / 100).coerceIn(0, size - 1)] / 1000
+        }
 
         fun summaryMs(): String {
             if (size == 0) return "-"
