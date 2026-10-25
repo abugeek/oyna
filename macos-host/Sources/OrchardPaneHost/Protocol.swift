@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 
 // OrchardStream Video v1 — wire format shared with the Rust client
@@ -301,12 +302,76 @@ func encodeHelloAck(status: AckStatus,
     return writer.data
 }
 
+/// A retained VideoToolbox-adjacent staging buffer. The block owns its bytes;
+/// keeping this object alive is the Swift side of the sender handoff.
+final class RetainedFrameBlock {
+    let block: CMBlockBuffer
+    let length: Int
+    let pointer: UnsafeRawPointer
+
+    init?(block: CMBlockBuffer) {
+        var length = 0
+        var lengthAtOffset = 0
+        var pointer: UnsafeMutablePointer<Int8>?
+        let status = CMBlockBufferGetDataPointer(
+            block,
+            atOffset: 0,
+            lengthAtOffsetOut: &lengthAtOffset,
+            totalLengthOut: &length,
+            dataPointerOut: &pointer
+        )
+        guard status == kCMBlockBufferNoErr, let pointer, length > 0 else { return nil }
+        self.block = block
+        self.length = length
+        self.pointer = UnsafeRawPointer(pointer)
+    }
+}
+
+enum FrameBuffer {
+    case data(Data)
+    case block(RetainedFrameBlock)
+
+    var count: Int {
+        switch self {
+        case .data(let data): data.count
+        case .block(let block): block.length
+        }
+    }
+
+    var data: Data {
+        switch self {
+        case .data(let data): data
+        case .block(let block): Data(bytes: block.pointer, count: block.length)
+        }
+    }
+
+    var block: RetainedFrameBlock? {
+        if case .block(let block) = self { return block }
+        return nil
+    }
+}
+
 struct VideoFrame {
     let ptsMicros: UInt64
     /// Host monotonic capture time in microseconds (DispatchTime base).
     let captureHostUs: UInt64
     let keyframe: Bool
-    let data: Data
+    let buffer: FrameBuffer
+
+    init(ptsMicros: UInt64, captureHostUs: UInt64, keyframe: Bool, buffer: FrameBuffer) {
+        self.ptsMicros = ptsMicros
+        self.captureHostUs = captureHostUs
+        self.keyframe = keyframe
+        self.buffer = buffer
+    }
+
+    init(ptsMicros: UInt64, captureHostUs: UInt64, keyframe: Bool, data: Data) {
+        self.init(ptsMicros: ptsMicros, captureHostUs: captureHostUs,
+                  keyframe: keyframe, buffer: .data(data))
+    }
+
+    var data: Data { buffer.data }
+    var count: Int { buffer.count }
 
     func encode(type: PacketType, seq: UInt32) -> Data {
         var writer = ByteWriter()

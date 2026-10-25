@@ -8,20 +8,28 @@ import COPV2
 import OrchardStreamCore
 import ScreenCaptureKit
 
-/// Retains an immutable encoded access unit across the Rust sender-triggered
-/// lifetime. The Rust frame owns exactly one Unmanaged strong reference until
-/// it calls the release callback.
-private final class RetainedFrameData {
-    let data: Data
+/// Retains an encoded access unit across the Rust sender-triggered lifetime.
+/// The Rust frame owns exactly one Unmanaged strong reference until it calls
+/// the release callback.
+private final class RetainedFramePayload {
+    let data: Data?
+    let block: RetainedFrameBlock?
 
-    init(_ data: Data) {
-        self.data = data
+    init(_ buffer: FrameBuffer) {
+        switch buffer {
+        case .data(let data):
+            self.data = data
+            block = nil
+        case .block(let block):
+            data = nil
+            self.block = block
+        }
     }
 }
 
-private let releaseRetainedFrameData: @convention(c) (UnsafeMutableRawPointer?) -> Void = { context in
+private let releaseRetainedFramePayload: @convention(c) (UnsafeMutableRawPointer?) -> Void = { context in
     guard let context else { return }
-    Unmanaged<RetainedFrameData>.fromOpaque(context).release()
+    Unmanaged<RetainedFramePayload>.fromOpaque(context).release()
 }
 
 final class StreamStats {
@@ -259,6 +267,7 @@ final class ClientSession {
     private var ready = false
     private var capturer: ScreenCapturer?
     private var encoder: VideoEncoder?
+    private var framePacer: FramePacer?
     private var injector: InputInjector?
     private var udpSender: UnsafeMutableRawPointer?
     private let timingLock = NSLock()
@@ -479,7 +488,24 @@ final class ClientSession {
         activeResolutionPercent = scale
         activeBitrateKbps = bitrate
 
-        capturer.onFrame = { pixelBuffer, time in
+        if options.steadyCadence && fps <= 60 {
+            let pacer = FramePacer(fps: fps) { [weak encoder] pixelBuffer, ptsMicros in
+                encoder?.encode(pixelBuffer: pixelBuffer,
+                                ptsMicros: ptsMicros,
+                                captureHostUs: hostMonotonicMicros())
+            }
+            framePacer = pacer
+            pacer.start()
+        } else {
+            framePacer = nil
+        }
+        capturer.onFrame = { [weak self, weak encoder] pixelBuffer, time in
+            guard let self else { return }
+            if let pacer = self.framePacer {
+                pacer.submit(pixelBuffer)
+                return
+            }
+            guard let encoder else { return }
             let seconds = CMTimeGetSeconds(time)
             let micros: UInt64 = seconds.isFinite && seconds >= 0
                 ? UInt64(seconds * 1_000_000)
@@ -499,8 +525,9 @@ final class ClientSession {
 
         encoder.onFrame = { [weak self] frame in
             guard let self = self else { return }
+            self.framePacer?.noteEncoded()
             if self.sendEncoded(frame) {
-                self.stats.record(bytes: frame.data.count, keyframe: frame.keyframe)
+                self.stats.record(bytes: frame.count, keyframe: frame.keyframe)
             }
         }
 
@@ -672,9 +699,16 @@ final class ClientSession {
                 _ = opv2_sender_set_bitrate(sender, UInt32(kbps) * 1000)
             }
         case .setFps:
+            let requested = min(max(1, Int(event.value)), options.fps)
             if let capturer {
-                do { try updateCaptureFpsSync(capturer, fps: min(max(1, Int(event.value)), options.fps)) }
+                do { try updateCaptureFpsSync(capturer, fps: requested) }
                 catch { sendPacket(type: .notice, flags: 0, payload: Data("Frame rate update failed: \(error)".utf8)) }
+            }
+            if requested > 60 {
+                framePacer?.stop()
+                framePacer = nil
+            } else {
+                framePacer?.setFrameRate(requested)
             }
         case .capabilities:
             sendCapabilities()
@@ -908,6 +942,8 @@ final class ClientSession {
     /// Tears down capture/encode/input while preserving the control and UDP
     /// sockets. Used by the ABR resolution ladder.
     private func stopVideoOnly() {
+        framePacer?.stop()
+        framePacer = nil
         capturer?.onFrame = nil
         capturer?.onAudio = nil
         capturer?.onError = nil
@@ -950,6 +986,8 @@ final class ClientSession {
         writeLock.unlock()
         // Drain the old replay worker before releasing its Rust sender.
         replayQueue.sync {}
+        framePacer?.stop()
+        framePacer = nil
         capturer?.onFrame = nil
         capturer?.onAudio = nil
         capturer?.onError = nil
@@ -974,20 +1012,34 @@ final class ClientSession {
         }
         let pts = UInt32(truncatingIfNeeded: frame.ptsMicros)
         let sendHostUs = hostMonotonicMicros()
-        let retained = RetainedFrameData(frame.data)
+        let retained = RetainedFramePayload(frame.buffer)
         let context = Unmanaged.passRetained(retained).toOpaque()
-        let result = retained.data.withUnsafeBytes { raw -> Int32 in
-            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else {
-                releaseRetainedFrameData(context)
-                return -1
+        let result: Int32
+        if let block = retained.block {
+            result = opv2_sender_send_frame_borrowed(sender,
+                                                     block.pointer,
+                                                     block.length,
+                                                     pts,
+                                                     frame.keyframe ? 1 : 0,
+                                                     context,
+                                                     releaseRetainedFramePayload)
+        } else if let data = retained.data {
+            result = data.withUnsafeBytes { raw -> Int32 in
+                guard let base = raw.bindMemory(to: UInt8.self).baseAddress else {
+                    releaseRetainedFramePayload(context)
+                    return -1
+                }
+                return opv2_sender_send_frame_borrowed(sender,
+                                                       base,
+                                                       data.count,
+                                                       pts,
+                                                       frame.keyframe ? 1 : 0,
+                                                       context,
+                                                       releaseRetainedFramePayload)
             }
-            return opv2_sender_send_frame_borrowed(sender,
-                                                   base,
-                                                   retained.data.count,
-                                                   pts,
-                                                   frame.keyframe ? 1 : 0,
-                                                   context,
-                                                   releaseRetainedFrameData)
+        } else {
+            releaseRetainedFramePayload(context)
+            return false
         }
         if result == 1 {
             // The bounded transport queue is full. Dropping the newest frame

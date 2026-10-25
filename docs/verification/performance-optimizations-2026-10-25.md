@@ -189,12 +189,12 @@ client buffer blindly.
 
 ## Host sender retained-buffer handoff
 
-The macOS sender path no longer copies the encoded access unit into a Rust
-`Vec`. The Swift encoder retains an immutable `Data` box and passes its bytes
-plus a release callback through the new
-`opv2_sender_send_frame_borrowed` ABI. Rust's command queue owns that one
-strong reference and invokes the callback exactly once when the frame is sent,
-evicted by the bounded queue, or dropped on close.
+The macOS sender path no longer allocates an encoded-frame `Data` or copies it
+into a Rust `Vec`. The encoder writes parameter sets, start codes, and NAL
+payloads directly into a retained `CMBlockBuffer`. `Server` passes that block's
+pointer and a release callback through `opv2_sender_send_frame_borrowed`;
+Rust's command queue owns one strong reference and invokes the callback exactly
+once when the frame is sent, evicted by the bounded queue, or dropped on close.
 
 The contract and its failure paths are covered by tests:
 
@@ -204,9 +204,37 @@ The contract and its failure paths are covered by tests:
 - full transport suite: 98 tests passed
 
 Live macOS host run: 1080p60 session, 20+ seconds of 50-58 fps source frames,
-no crash, and host RSS stayed at ~47.7 MB over 1:24 (no retained-frame leak).
-The remaining copy is the encoder's Annex-B `Data` construction inside
-VideoToolbox's output path; the FFI/sender-queue copy is gone.
+no crash, and host RSS stayed at ~47.3-47.7 MB (no retained-frame leak). The
+remaining copy is the required AVCC→Annex-B staging write from VideoToolbox
+output into the block buffer; there is no Data allocation or Rust queue copy.
+
+## Opt-in host cadence pacer
+
+The opt-in `--steady-cadence` path now has a second implementation that passes
+a live encoded-FPS invariant:
+
+- ScreenCaptureKit submits the newest frame to a dedicated pacer queue.
+- A strict `DispatchSourceTimer` (zero leeway, `.strict`) marks the target
+  cadence. The earlier timer was being coalesced to 8-16 ticks/s.
+- Encoding runs on a second dedicated queue, so encoder latency cannot starve
+  the timer.
+- Repeated frames are copied into a `CVPixelBufferPool`; VideoToolbox never
+  receives the same pixel buffer concurrently.
+- `emitted - encoded < 4` bounds the encoder backlog.
+- A `ProcessInfo` latency-critical activity prevents App Nap timer throttling.
+- The pacer stops after four intervals without a real frame, so a static screen
+  does not encode forever.
+
+Live proof at 1080p60 Expo/UDP:
+
+- 60 fps target: `pacer ticks=60-61 emitted=... encoded=... fps=60`, host
+  stream 59.8-60.1 fps.
+- Live quality change to 30 fps: `fps=30`, ticks 30-31, encoded 30.0 fps.
+- Live change back to 60: ticks 60-61, encoded 60.0 fps.
+- `emitted` and `encoded` stayed equal; no ABR step-down or TCP fallback.
+- The feature remains opt-in because copying duplicates costs host CPU and the
+  client's presented-frame count on a static desktop did not improve beyond the
+  source-aware path. The direct/source-aware mode remains the default.
 
 ## Windows host parity
 
@@ -276,7 +304,10 @@ default DXGI path is the live-reconfigure target.
   1080p60 at 60 fps / ~1.8 Mbps with no ABR resolution changes in a two-minute
   live run.
 - Retained-buffer sender handoff: 98 transport tests passed; live 1080p60
-  macOS run had no crash and host RSS stayed ~47.7 MB from 33 s to 1:24.
+  macOS run had no crash and host RSS stayed ~47.3-47.7 MB from 33 s to 1:24.
+- Opt-in pacer live validation: 60 fps target emitted/encoded 59-60 fps;
+  live 60→30→60 quality changes produced 30.0 and 60.0 encoded fps with
+  `emitted == encoded` and no ABR step-down.
 
 ## Remaining optimization candidates
 
@@ -284,20 +315,12 @@ default DXGI path is the live-reconfigure target.
    header, and packet object per event. A reusable outbound buffer with an
    owned copy at enqueue would reduce GC at 120 Hz. At roughly 8 KB/s of input
    this is a smaller win than the receive path above.
-2. **Encoder-side Annex-B staging.** The retained-buffer handoff removes the
-   Rust queue copy, but VideoToolbox output still becomes an Annex-B `Data`
-   before submission. A future encoder path could write parameter sets and
-   start codes into a retained CMBlockBuffer-backed staging buffer.
-3. **Host-side repeat/pacing.** The first idle/timer experiments regressed.
-   A second attempt used a dedicated `FramePacer` queue, a fixed target timer,
-   a bounded `emitted - encoded` invariant (tested at 1, 3, and 8 in flight),
-   and repeated the last `CVPixelBuffer` for at most four intervals. It still
-   encoded only **11-30 fps** against a 60 fps target, causing ABR to cut
-   bitrate and the client to fall back to TCP. The likely cause is reusing the
-   same CVPixelBuffer across VideoToolbox calls; a future pacer needs a
-   pixel-buffer pool or a separate duplicate buffer per repeat. The experiment
-   was reverted and is not shipped.
-4. **Dynamic stream frame-rate profile.** Controls 2/3 are now live on Android
+2. **Pacer cost/presentation.** The opt-in pacer now meets its encoded-FPS
+   invariant, but duplicate-buffer copies cost host CPU and the static-desktop
+   presented count still reflects SurfaceFlinger's handling of identical
+   frames. Decide whether to enable it by default only when the source is
+   actively changing, or keep it diagnostic.
+3. **Dynamic stream frame-rate profile.** Controls 2/3 are now live on Android
    and Windows, with automatic thermal/power/repair-pressure shedding on
    Android. A fully automatic interaction-aware 60/90/120 policy still depends
    on OEM refresh behavior (this Honor stays at 60 in Auto).

@@ -102,6 +102,11 @@ Then start the server:
 caffeinate -d -i -m .build/release/orchardpane-host --port 5901 --fps 144 --bitrate 80000
 ```
 
+`--steady-cadence` is opt-in. It paces capture at the negotiated rate (up to
+60 fps) on a dedicated timer/encode queue, copying the newest frame into a
+CVPixelBuffer pool when a short gap needs a repeat. It is useful for testing a
+source-limited desktop; the default source-aware path uses less host CPU.
+
 `--bitrate` is a ceiling. The OrchardStream viewer sends its own ceiling
 (default 20 Mbps, selectable up to 80 Mbps in the overlay) and the host uses
 the lower of the two, so a remote viewer cannot flood a constrained Wi-Fi link.
@@ -175,6 +180,7 @@ orchardpane-host [options]
   --max-height N        clamp streamed height (default: native display)
   --match-refresh       let clients switch the display refresh rate (default)
   --no-match-refresh    never change the display refresh rate
+  --steady-cadence      opt-in <=60 fps pacer with duplicate pixel-buffer copies
   --show-cursor         draw the pointer into the captured frames
   --hide-cursor         do not capture the pointer (default)
   --list-displays       list displays and exit

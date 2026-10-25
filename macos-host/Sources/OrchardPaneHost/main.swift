@@ -38,6 +38,9 @@ struct HostOptions {
     /// the requested refresh rate. The switch is persistent, like the display
     /// resolution, and is skipped when the current rate already matches.
     var matchRefresh: Bool = true
+    /// Pace <=60 fps capture on a dedicated queue with copied duplicate
+    /// buffers. Experimental until it passes a live encoded-FPS check.
+    var steadyCadence: Bool = false
     var showCursor: Bool = false
     /// Opus target bitrate in kbps for clients that negotiate Opus.
     var audioBitrateKbps: Int = 96
@@ -73,6 +76,7 @@ struct HostOptions {
       --max-height N      clamp the streamed height (default: native display)
       --match-refresh     let clients switch the display refresh rate (default)
       --no-match-refresh  never change the display refresh rate
+      --steady-cadence    pace <=60 fps capture on a dedicated encode queue
       --show-cursor       draw the pointer into the captured frames
       --audio-bitrate N   Opus bitrate in kbps for clients that negotiate it (default 96)
       --audio-redundancy N  repeat the previous N Opus frames in each UDP audio datagram, 0-3 (default 0)
@@ -174,6 +178,8 @@ struct HostOptions {
                 options.matchRefresh = true
             case "--no-match-refresh":
                 options.matchRefresh = false
+            case "--steady-cadence":
+                options.steadyCadence = true
             case "--audio-bitrate":
                 let value = try nextValue(argument)
                 guard let kbps = Int(value), (16...256).contains(kbps) else {
@@ -342,7 +348,7 @@ func runSelfTest(_ options: HostOptions) throws {
     let stats = SelfTestStats()
     encoder.onFrame = { frame in
         handle.write(frame.data)
-        stats.record(bytes: frame.data.count, keyframe: frame.keyframe)
+        stats.record(bytes: frame.count, keyframe: frame.keyframe)
     }
     capturer.onFrame = { buffer, time in
         let seconds = CMTimeGetSeconds(time)
@@ -405,7 +411,7 @@ func runEncodeTest(_ options: HostOptions) throws {
         // [u32 length][u8 keyframe][annex-b] — enough for a mock host to replay
         // the stream as real access units.
         var record = Data()
-        var length = UInt32(frame.data.count + 1).bigEndian
+        var length = UInt32(frame.count + 1).bigEndian
         let lengthBytes = withUnsafeBytes(of: &length) { Array($0) }
         record.append(contentsOf: lengthBytes)
         record.append(frame.keyframe ? 1 : 0)
@@ -413,7 +419,7 @@ func runEncodeTest(_ options: HostOptions) throws {
         writeLock.lock()
         handle.write(record)
         writeLock.unlock()
-        stats.record(bytes: frame.data.count, keyframe: frame.keyframe)
+        stats.record(bytes: frame.count, keyframe: frame.keyframe)
     }
 
     let total = max(1, Int(options.seconds * Double(options.fps)))

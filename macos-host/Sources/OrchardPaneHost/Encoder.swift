@@ -382,10 +382,9 @@ final class VideoEncoder {
             isKeyframe = !notSync
         }
 
-        var annexB = Data()
-        if isKeyframe {
-            guard appendParameterSets(format: format, to: &annexB) else { return }
-        }
+        guard let layout = parameterSetLayout(format: format) else { return }
+        let parameterSets = isKeyframe ? layout.sets : []
+        let lengthSize = max(1, min(4, Int(layout.headerLength)))
 
         var totalLength = 0
         var dataPointer: UnsafeMutablePointer<Int8>?
@@ -399,44 +398,43 @@ final class VideoEncoder {
         guard blockStatus == kCMBlockBufferNoErr, let base = dataPointer, totalLength > 0 else { return }
 
         let bytes = UnsafeRawPointer(base).assumingMemoryBound(to: UInt8.self)
-        let startCode: [UInt8] = [0, 0, 0, 1]
-        var offset = 0
-
-        var nalHeaderLength: Int32 = 4
-        if codec == .hevc {
-            CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
-                format,
-                parameterSetIndex: 0,
-                parameterSetPointerOut: nil,
-                parameterSetSizeOut: nil,
-                parameterSetCountOut: nil,
-                nalUnitHeaderLengthOut: &nalHeaderLength
-            )
-        } else {
-            CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-                format,
-                parameterSetIndex: 0,
-                parameterSetPointerOut: nil,
-                parameterSetSizeOut: nil,
-                parameterSetCountOut: nil,
-                nalUnitHeaderLengthOut: &nalHeaderLength
-            )
-        }
-        let lengthSize = max(1, min(4, Int(nalHeaderLength)))
-
-        while offset + lengthSize <= totalLength {
+        var nalRanges: [(offset: Int, length: Int)] = []
+        var avccOffset = 0
+        var total = parameterSets.reduce(0) { $0 + 4 + $1.1 }
+        while avccOffset + lengthSize <= totalLength {
             var length = 0
             for index in 0..<lengthSize {
-                length = (length << 8) | Int(bytes[offset + index])
+                length = (length << 8) | Int(bytes[avccOffset + index])
             }
-            offset += lengthSize
-            guard length > 0, offset + length <= totalLength else { break }
-            annexB.append(contentsOf: startCode)
-            annexB.append(bytes.advanced(by: offset), count: length)
-            offset += length
+            avccOffset += lengthSize
+            guard length > 0, avccOffset + length <= totalLength else { break }
+            nalRanges.append((avccOffset, length))
+            total += 4 + length
+            avccOffset += length
+        }
+        guard total > 0, let (staging, destination) = makeStagingBlock(length: total) else {
+            return
         }
 
-        guard !annexB.isEmpty else { return }
+        var writeOffset = 0
+        for (pointer, size) in parameterSets {
+            destination.advanced(by: writeOffset)
+                .storeBytes(of: UInt32(1).bigEndian, as: UInt32.self)
+            writeOffset += 4
+            destination.advanced(by: writeOffset).copyMemory(from: pointer, byteCount: size)
+            writeOffset += size
+        }
+        for range in nalRanges {
+            destination.advanced(by: writeOffset)
+                .storeBytes(of: UInt32(1).bigEndian, as: UInt32.self)
+            writeOffset += 4
+            destination.advanced(by: writeOffset)
+                .copyMemory(from: bytes.advanced(by: range.offset), byteCount: range.length)
+            writeOffset += range.length
+        }
+        guard writeOffset == total, let buffer = RetainedFrameBlock(block: staging) else {
+            return
+        }
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         let seconds = CMTimeGetSeconds(pts)
@@ -458,7 +456,7 @@ final class VideoEncoder {
         onFrame?(VideoFrame(ptsMicros: ptsMicros,
                             captureHostUs: captureHostUs,
                             keyframe: isKeyframe,
-                            data: annexB))
+                            buffer: .block(buffer)))
     }
 
     /// Maps a host-clock timestamp (microseconds, same clock as the capture
@@ -471,9 +469,11 @@ final class VideoEncoder {
         return hostMicros - base
     }
 
-    private func appendParameterSets(format: CMFormatDescription, to data: inout Data) -> Bool {
+    private func parameterSetLayout(
+        format: CMFormatDescription
+    ) -> (sets: [(UnsafePointer<UInt8>, Int)], headerLength: Int32)? {
         var count = 0
-        var nalHeaderLength: Int32 = 0
+        var nalHeaderLength: Int32 = 4
         let first: OSStatus
         if codec == .hevc {
             first = CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
@@ -494,8 +494,10 @@ final class VideoEncoder {
                 nalUnitHeaderLengthOut: &nalHeaderLength
             )
         }
-        guard first == noErr, count > 0 else { return false }
+        guard first == noErr else { return nil }
 
+        var sets: [(UnsafePointer<UInt8>, Int)] = []
+        sets.reserveCapacity(count)
         for index in 0..<count {
             var pointer: UnsafePointer<UInt8>?
             var size = 0
@@ -519,11 +521,40 @@ final class VideoEncoder {
                     nalUnitHeaderLengthOut: nil
                 )
             }
-            guard status == noErr, let parameterSet = pointer, size > 0 else { return false }
-            data.append(contentsOf: [0, 0, 0, 1])
-            data.append(parameterSet, count: size)
+            guard status == noErr, let parameterSet = pointer, size > 0 else { return nil }
+            sets.append((parameterSet, size))
         }
-        return true
+        return (sets, nalHeaderLength)
+    }
+
+    private func makeStagingBlock(length: Int) -> (CMBlockBuffer, UnsafeMutableRawPointer)? {
+        var block: CMBlockBuffer?
+        let createStatus = CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault,
+            memoryBlock: nil,
+            blockLength: length,
+            blockAllocator: kCFAllocatorDefault,
+            customBlockSource: nil,
+            offsetToData: 0,
+            dataLength: length,
+            flags: kCMBlockBufferAssureMemoryNowFlag,
+            blockBufferOut: &block
+        )
+        guard createStatus == kCMBlockBufferNoErr, let block else { return nil }
+        var lengthAtOffset = 0
+        var totalLength = 0
+        var pointer: UnsafeMutablePointer<Int8>?
+        let pointerStatus = CMBlockBufferGetDataPointer(
+            block,
+            atOffset: 0,
+            lengthAtOffsetOut: &lengthAtOffset,
+            totalLengthOut: &totalLength,
+            dataPointerOut: &pointer
+        )
+        guard pointerStatus == kCMBlockBufferNoErr, let pointer, totalLength == length else {
+            return nil
+        }
+        return (block, UnsafeMutableRawPointer(pointer))
     }
 
     func invalidate() {
