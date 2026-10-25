@@ -382,6 +382,14 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
   12-15 Mbps, with 11% retransmits and two VideoToolbox resets per minute;
   1080p60 HEVC at 12 Mbps held 59.9 fps with zero resets, drops, or reconnects
   (RTT 19 ms). The link, not the decoder, is the limit for 1440p here.
+- Encoder quality profile (Windows host, `--encode-quality`): the default
+  profile is latency-first NVENC P3 with low-latency tuning and CBR under a
+  two-frame VBV. That is the wrong trade for desktop text, and the CQ value a
+  client requests is not used by the Windows host at all. The quality profile
+  selects P6 with high-quality tuning and VBR (average at the negotiated
+  bitrate, 1.5x peak, six-frame VBV). Encode time rises from ~2.4 ms to
+  ~9.5 ms, still inside one 60 fps frame. Use it when text legibility matters
+  more than the last few milliseconds.
 - Shadow tuning: p95 alone is scheduler jitter. The policy now steps down when
   decode p50 is above 80% of the budget and p95 exceeds it, or when p95 exceeds
   the budget and presented fps is below 95% of target. A 10 ms median with a
