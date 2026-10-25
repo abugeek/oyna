@@ -26,6 +26,12 @@ APP_ARGS=(--host "$HOST_ADDRESS" --port "$HOST_PORT" \
 if [[ "${ORCHARD_UDP:-0}" == "1" ]]; then
   APP_ARGS+=(--udp)
 fi
+if [[ -n "${ORCHARD_INTENT:-}" ]]; then
+  APP_ARGS+=(--intent "$ORCHARD_INTENT")
+fi
+if [[ "${ORCHARD_LEGACY_QUALITY:-0}" == "1" ]]; then
+  APP_ARGS+=(--legacy-quality)
+fi
 case "${ORCHARD_POLICY:-}" in
   shadow) APP_ARGS+=(--policy-shadow) ;;
   active) APP_ARGS+=(--policy-active --policy-shadow) ;;

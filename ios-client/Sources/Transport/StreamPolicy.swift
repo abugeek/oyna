@@ -6,7 +6,7 @@ import UIKit
 import VideoToolbox
 
 /// User-facing intent. The Rust policy resolves these to concrete modes.
-enum StreamIntent: UInt8, CaseIterable, Identifiable, Sendable {
+enum StreamIntent: UInt8, CaseIterable, Identifiable, Sendable, Codable {
     case saver = 0
     case balanced = 1
     case quality = 2
@@ -98,6 +98,23 @@ struct PolicyMode: Equatable, Sendable {
     var summary: String {
         "\(width)x\(height)@\(fps) \(videoCodec.name) CQ\(cq) \(bitrateCapBPS / 1_000)kbps"
     }
+
+    var cValue: OpPolicyMode {
+        var value = OpPolicyMode()
+        value.width = UInt16(clamping: width)
+        value.height = UInt16(clamping: height)
+        value.fps = UInt16(clamping: fps)
+        value.codec = codecRaw
+        value.cq = UInt8(clamping: cq)
+        value.bitrate_cap_bps = UInt32(clamping: bitrateCapBPS)
+        return value
+    }
+}
+
+/// Raised when a live policy decision requires a new encoded geometry. The
+/// session applies the mode and reconnects; fps-only changes stay in-session.
+struct PolicyReconnect: Error, Sendable {
+    let mode: PolicyMode
 }
 
 struct PolicyDecision: Equatable, Sendable {
@@ -187,9 +204,16 @@ struct PolicyMeasurements: Sendable {
 final class StreamPolicyBridge {
     private var handle: UnsafeMutableRawPointer?
 
-    init?(capabilities: PolicyCapabilities, intent: StreamIntent) {
+    init?(capabilities: PolicyCapabilities, intent: StreamIntent,
+          startMode: PolicyMode? = nil, nowMS: UInt64 = 0) {
         var status: Int32 = -1
-        let handle = op_policy_new(capabilities.cValue, intent.rawValue, &status)
+        let handle: UnsafeMutableRawPointer?
+        if let startMode {
+            handle = op_policy_new_at(capabilities.cValue, intent.rawValue,
+                                      startMode.cValue, nowMS, &status)
+        } else {
+            handle = op_policy_new(capabilities.cValue, intent.rawValue, &status)
+        }
         guard status == 0, let handle else { return nil }
         self.handle = handle
     }

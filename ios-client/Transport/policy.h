@@ -64,6 +64,11 @@ typedef struct OpPolicyDecision {
  * invalid. status is zero on success and negative on failure. */
 void *op_policy_new(OpPolicyCapabilities capabilities, uint8_t intent, int32_t *status);
 
+/* Creates a policy resumed at a specific mode, usually after a
+ * resolution-changing reconnect. Better modes stay blocked for the backoff. */
+void *op_policy_new_at(OpPolicyCapabilities capabilities, uint8_t intent,
+                       OpPolicyMode mode, uint64_t now_ms, int32_t *status);
+
 /* Releases a policy handle. Null is ignored. */
 void op_policy_free(void *handle);
 

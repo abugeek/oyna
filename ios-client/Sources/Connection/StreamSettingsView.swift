@@ -16,31 +16,46 @@ struct StreamSettingsView: View {
 
     var body: some View {
         Section("Stream quality") {
-            Picker("Resolution", selection: $session.settings.width) {
-                Text("720p").tag(1280)
-                Text("1080p").tag(1920)
-                Text("1440p").tag(2560)
-            }
-            .onChange(of: session.settings.width) {
-                session.settings.height = session.settings.width * 9 / 16
-            }
-            Picker("Maximum frame rate", selection: $session.settings.fps) {
-                ForEach(frameRates, id: \.self) { rate in
-                    Text("\(rate) fps").tag(rate)
+            Toggle("Automatic quality", isOn: $session.settings.automaticQuality)
+            if session.settings.automaticQuality {
+                Picker("Profile", selection: $session.settings.intent) {
+                    ForEach(StreamIntent.allCases) { intent in
+                        Text(intent.name).tag(intent)
+                    }
+                }
+                Text("The client and host choose resolution, frame rate, codec, and bitrate from the device and network. Saver minimizes data; Balanced keeps text sharp; Quality spends more on detail; Latency keeps frame rate over resolution.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                DisclosureGroup("Advanced") {
+                    Picker("Resolution", selection: $session.settings.width) {
+                        Text("720p").tag(1280)
+                        Text("1080p").tag(1920)
+                        Text("1440p").tag(2560)
+                    }
+                    .onChange(of: session.settings.width) {
+                        session.settings.height = session.settings.width * 9 / 16
+                    }
+                    Picker("Maximum frame rate", selection: $session.settings.fps) {
+                        ForEach(frameRates, id: \.self) { rate in
+                            Text("\(rate) fps").tag(rate)
+                        }
+                    }
+                    Picker("Encoder quality", selection: $session.settings.quality) {
+                        Text("Efficient (CQ 60)").tag(60)
+                        Text("Balanced (CQ 72)").tag(72)
+                        Text("Sharp (CQ 84)").tag(84)
+                        Text("Maximum (CQ 92)").tag(92)
+                    }
+                    TextField("Bitrate ceiling (kbps)", value: $session.settings.bitrate,
+                              format: .number.grouping(.never))
+                        .keyboardType(.numberPad)
+                    Text("The bitrate is a ceiling. Higher encoder quality spends it on detail; the host also lowers bitrate and resolution when receiver reports show sustained loss or decoder backlog.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Toggle("Adapt bitrate to local decode and thermal load", isOn: $session.settings.adaptiveQuality)
                 }
             }
-            Picker("Encoder quality", selection: $session.settings.quality) {
-                Text("Efficient (CQ 60)").tag(60)
-                Text("Balanced (CQ 72)").tag(72)
-                Text("Sharp (CQ 84)").tag(84)
-                Text("Maximum (CQ 92)").tag(92)
-            }
-            TextField("Bitrate ceiling (kbps)", value: $session.settings.bitrate, format: .number.grouping(.never))
-                .keyboardType(.numberPad)
-            Text("The bitrate is a ceiling. Higher encoder quality spends it on detail; the host also lowers bitrate and resolution when receiver reports show sustained loss or decoder backlog.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Toggle("Adapt bitrate to local decode and thermal load", isOn: $session.settings.adaptiveQuality)
             Toggle("Play host audio", isOn: $session.settings.audio)
             Toggle("Reconnect automatically", isOn: $session.settings.automaticReconnect)
         }

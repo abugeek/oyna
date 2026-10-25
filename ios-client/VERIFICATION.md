@@ -97,6 +97,24 @@ lost audio buffers; decoder recovery counts do not count every network loss.
 - Metrics now report video payload and total ingress separately, plus decode
   p50/p95. This makes the iOS HUD directly comparable with Android's
   video-only HUD and exposed the earlier cross-platform mismatch.
+- Automatic quality is now the default. The connection form shows an
+  `Automatic quality` toggle and a `Saver / Balanced / Quality / Latency`
+  profile picker; manual resolution, frame rate, CQ, and bitrate moved under
+  Advanced. With Automatic on, the policy selects the initial mode and applies
+  fps changes through the host control channel. A geometry or codec change
+  performs a controlled reconnect and resumes the policy at the chosen mode.
+- `Balanced` on the same iPad held 1080p60 HEVC CQ84 8 Mbps at 60.5 fps,
+  decode p50 6.9 / p95 11.0 ms, 0 dropped frames, 0 reconnects.
+- `Quality` exercised the live path: 1080p60 start, climb to 1440p60, then a
+  fallback to 1080p60 when the measured decode budget was exceeded. Both
+  geometry changes were controlled reconnects (2 total). The final 1080p60 run
+  held 57 fps, decode p50 7.0 / p95 20.0 ms, video 4.2 / total 6.9 Mbps, and
+  0 dropped frames. Audio played 344 buffers with 118 dropped during the two
+  reconnects.
+- The ladder is now sorted by pixel rate. Before the fix, a nominal down-step
+  from 1440p30 to 1080p60 increased decode cost and the same client could
+  backslide into 720p60. The cost-monotonic ladder and the presented-fps
+  signal keep down-steps genuinely cheaper.
 
 ## Remaining manual/release checks
 

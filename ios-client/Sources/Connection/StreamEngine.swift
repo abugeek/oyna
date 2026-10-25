@@ -38,22 +38,36 @@ actor StreamEngine {
     /// bursty, so each goes out twice 5-10 ms apart; the host drops whichever
     /// copy arrives second as a replay.
     private var uplinkResends: [Data] = []
-    private var policyShadow: StreamPolicyBridge?
+    private var policy: StreamPolicyBridge?
+    private var policyActive = false
     private var lastPolicyDropped = 0
+    private var policyTargetFPS: Int
+    private var policyTargetBitrateKbps: Int
     private let policyLogger = Logger(subsystem: "dev.orchardpane.mobile", category: "policy")
 
-    init(settings: ConnectionSettings, policyCapabilities: PolicyCapabilities? = nil) throws {
+    init(settings: ConnectionSettings, policyCapabilities: PolicyCapabilities? = nil,
+         policyIntent: StreamIntent = .balanced, policyActive: Bool = false,
+         policyStartMode: PolicyMode? = nil) throws {
         self.settings = settings
         transport = try HostTransport(settings: settings)
         quality = QualityController(bitrate: settings.bitrate)
         audioEnabled = settings.audio
+        policyTargetFPS = settings.fps
+        policyTargetBitrateKbps = settings.bitrate
         if settings.paired, let credential = PairingStore.load(id: settings.id), credential.count == 64 {
             mediaToken = Data(credential.suffix(32))
         } else {
             mediaToken = nil
         }
-        if ProcessInfo.processInfo.arguments.contains("--policy-shadow"), let policyCapabilities {
-            policyShadow = StreamPolicyBridge(capabilities: policyCapabilities, intent: .balanced)
+        if let policyCapabilities,
+           policyActive || ProcessInfo.processInfo.arguments.contains("--policy-shadow"),
+           let bridge = StreamPolicyBridge(
+               capabilities: policyCapabilities,
+               intent: policyIntent,
+               startMode: policyStartMode,
+               nowMS: UInt64(ProcessInfo.processInfo.systemUptime * 1000)) {
+            policy = bridge
+            self.policyActive = policyActive
         }
     }
 
@@ -302,7 +316,7 @@ actor StreamEngine {
         }
         if let udp { metrics.udpQueueDrops = udp.drops.value }
         metrics.skippedFrames = decoder?.skippedFrames ?? metrics.skippedFrames
-        if settings.adaptiveQuality, let next = quality.update(
+        if settings.adaptiveQuality, !policyActive, let next = quality.update(
             decodeMilliseconds: metrics.decodeMilliseconds,
             fps: Int(streamDescription?.fps ?? 60),
             constrained: constrained) {
@@ -317,18 +331,39 @@ actor StreamEngine {
             metrics.audioRecoveredFrames = Int(clamping: stats.recovered)
             metrics.audioNacks = Int(clamping: stats.nacks)
         }
-        if let policyShadow {
+        if let policy {
             let delta = metrics.droppedFrames >= lastPolicyDropped
                 ? metrics.droppedFrames - lastPolicyDropped : 0
             lastPolicyDropped = metrics.droppedFrames
             let measurements = PolicyMeasurements.current(
                 metrics: metrics, droppedDelta: UInt32(clamping: delta))
-            if let decision = policyShadow.update(measurements: measurements,
-                                                  nowMS: UInt64(now * 1000)) {
+            if let decision = policy.update(measurements: measurements,
+                                            nowMS: UInt64(now * 1000)) {
+                let currentWidth = Int(streamDescription?.width ?? 0)
+                let currentHeight = Int(streamDescription?.height ?? 0)
+                let geometryChanged = policyActive
+                    && (decision.mode.width != currentWidth
+                        || decision.mode.height != currentHeight
+                        || decision.mode.videoCodec != streamDescription?.codec)
                 metrics.policyMode = decision.mode.summary
-                metrics.policyReason = decision.reason
+                metrics.policyReason = geometryChanged
+                    ? "\(decision.reason)-reconnect" : decision.reason
+                if policyActive {
+                    if geometryChanged {
+                        throw PolicyReconnect(mode: decision.mode)
+                    }
+                    if decision.mode.fps != policyTargetFPS {
+                        policyTargetFPS = decision.mode.fps
+                        await applyFrameRateConstraint()
+                    }
+                    let kbps = decision.mode.bitrateCapBPS / 1_000
+                    if kbps < policyTargetBitrateKbps {
+                        policyTargetBitrateKbps = kbps
+                        try await transport.send([.control(2, value: UInt32(kbps))])
+                    }
+                }
                 if decision.changed {
-                    policyLogger.info("shadow \(decision.reason, privacy: .public) \(decision.mode.summary, privacy: .public)")
+                    policyLogger.info("policy \(decision.reason, privacy: .public) \(decision.mode.summary, privacy: .public)")
                 }
             }
         }
@@ -388,7 +423,7 @@ actor StreamEngine {
 
     private func applyFrameRateConstraint() async {
         guard supportsFrameRateControl else { return }
-        let fps = constrained ? min(30, settings.fps) : settings.fps
+        let fps = constrained ? min(30, policyTargetFPS) : policyTargetFPS
         do { try await transport.send([.control(3, value: UInt32(fps))]) }
         catch { await close() }
     }

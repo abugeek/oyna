@@ -129,10 +129,17 @@ scene needs; a static desktop stays far below it.
 
 The policy builds a small ladder from capabilities and intent. A typical set:
 
-- `Quality`, 60 Hz: 1440p60, 1440p30, 1080p60, 1080p30, 720p60, 720p30
-- `Balanced`, 60 Hz: 1080p60, 1080p30, 720p60, 720p30, 540p60, 540p30
-- `Latency`, 120 Hz: 1080p120, 1080p60, 720p120, 720p60, 1080p30, 720p30, 540p60
+- `Quality`, 60 Hz: 1440p60, 1080p60, 1440p30, 1080p30, 720p60, 720p30
+- `Balanced`, 60 Hz: 1080p60, 1080p30, 720p60, 540p60, 720p30, 540p30
+- `Latency`, 120 Hz: 1080p120, 720p120, 1080p60, 720p60, 540p60, 720p30, 540p30
 - `Saver`, 60 Hz: 720p60, 540p60, 720p30, 540p30
+
+The ladder is sorted by pixel rate (pixels times frames per second), not by
+resolution alone. A 1D ladder that puts 1440p30 before 1080p60 can step from
+1440p30 to 1080p60 and increase decode work by 13%; the measured client then
+backslides instead of recovering. Cost ordering makes every down-step cheaper.
+Intent still chooses the mode set, CQ, ceiling, safe start, and equal-cost
+tie-break (resolution for desktop, frame rate for Latency).
 
 Every entry is filtered by decoder support and by display refresh. A 30 Hz
 display removes 60/120 fps entries. A decoder that cannot do 1440p removes
@@ -153,7 +160,9 @@ The policy starts at a safe point and moves one rung at a time:
 1. **Start** at 1080p60 for `Balanced`, `Quality`, and `Latency`; 720p60 for
    `Saver`. If that is unsupported, choose the nearest supported mode.
 2. **Evaluate** once per second:
-   - Decode p95 above 90% of the frame budget.
+   - Decode p50 above 80% of the frame budget **and** p95 above the budget, or
+     p95 above the budget with presented fps below 95% of the target. p95
+     alone is usually scheduler jitter.
    - Decoder queue above 12 frames.
    - More than 3 dropped or 5 late frames in the interval.
    - Thermal state `Serious` or `Critical`, or low-power mode.
@@ -263,7 +272,7 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
 ## Implementation status (2026-10-26)
 
 - `crates/stream-policy` (`orchardpane-policy`) implements capabilities,
-  intent, the bounded ladder, the controller, failed-mode backoff, and 18
+  intent, a cost-monotonic ladder, the controller, failed-mode backoff, and 21
   simulated tests. Workspace tests pass.
 - The iOS client reports video-only and total ingress Mbps, decode p50/p95,
   presented fps, decoder queue, and the policy decision in its existing
@@ -271,27 +280,39 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
 - `crates/orchard-transport/src/policy_ffi.rs` exposes the policy through a
   narrow C ABI. `ios-client/Sources/Transport/StreamPolicy.swift` maps
   VideoToolbox display/codec capabilities and measurements across the boundary.
-- iOS runs the policy in shadow mode with `--policy-shadow` and applies the
-  policy-chosen **initial** mode with `--policy-active`. Live in-session mode
-  changes and the intent-only UI are the remaining client work.
-- The Windows host now completes a keyframe's parameter sets from its cache
+- Automatic quality is the iOS default. The form exposes `Saver / Balanced /
+  Quality / Latency`; manual resolution/fps/CQ/bitrate moved under Advanced.
+  Launch-argument tests keep manual settings by default.
+- Live apply:
+  - fps changes go through host control 3 and do not reconnect;
+  - a geometry or codec change raises `PolicyReconnect`, the session updates
+    settings and reconnects, and `Policy::resume_at` restarts the policy at the
+    chosen mode with better modes blocked for the backoff. This prevents the
+    reconnect itself from resetting the policy to its optimistic start.
+- The Windows host completes a keyframe's parameter sets from its cache
   instead of sending a partial set, which could leave a client waiting forever
   for a decodable IDR.
-- Measured on an iPad Air 11-inch (M3), iPadOS 27.0.1, 1080p60 HEVC over Wi-Fi:
-  the shadow policy held `1920x1080@60 HEVC CQ84 8 Mbps`, 60.46 fps, decode
-  p50 6.9 ms / p95 11.0 ms, video 3.5 / total 6.1 Mbps, zero drops, zero
-  reconnects. The active initial mode sent `1920x1080, 8000 kbps, CQ84` in
-  hello.
-- Shadow tuning: p95 alone is scheduler jitter. The policy now steps down only
-  when the decode p50 is above 80% of the frame budget **and** p95 exceeds the
-  budget, or when the decoder queue/drop counters show a backlog. A 10 ms
-  median with a 21 ms p95 and none of the frame budget missing should not
-  halve the frame rate.
+- Measured on an iPad Air 11-inch (M3), iPadOS 27.0.1, over Wi-Fi:
+  - `Balanced` held `1920x1080@60 HEVC CQ84 8 Mbps`, 60.5 fps, decode
+    p50 6.9 ms / p95 11.0 ms, video 3.5 / total 6.1 Mbps, zero drops and
+    reconnects.
+  - `Quality` started at 1080p60, climbed to 1440p60, then fell back to
+    1080p60 after the measured decode budget was exceeded. The two geometry
+    changes were controlled reconnects; the final run held 57 fps, decode
+    p50 7.0 / p95 20.0 ms, zero dropped frames.
+- Shadow tuning: p95 alone is scheduler jitter. The policy now steps down when
+  decode p50 is above 80% of the budget and p95 exceeds it, or when p95 exceeds
+  the budget and presented fps is below 95% of target. A 10 ms median with a
+  21 ms p95 and every frame presented should not halve the frame rate.
 
 ## Decision log
 
 - 2026-10-25: Proposed. Shared Rust policy crate, four intents, runtime
   capability probing, measurement-driven ladder, unified metrics, shadow mode
   before enabling.
-- 2026-10-26: Accepted for initial implementation. iOS active start plus shadow
-  decisions; host parameter-set completion; live apply and intent UI remain.
+- 2026-10-26: Accepted for initial implementation. iOS automatic quality,
+  intent-only UI, live fps/bitrate controls, controlled geometry reconnects,
+  host parameter-set completion, and cost-monotonic ladders.
+- 2026-10-26: Ladder ordering changed to pixel-rate cost. The previous
+  resolution-major order could step from 1440p30 to 1080p60 and increase
+  decode work while claiming to recover.

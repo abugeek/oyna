@@ -127,10 +127,19 @@ bash ios-client/run-device.sh DEVICE_ID 192.168.1.5 5901 hevc
 ```
 
 The helper uses Compatibility mode when `PAIRING_FILE` is absent. The connection
-form itself defaults to paired mode. Launch flags for diagnostics/testing are
-`--host`, `--port`, `--codec h264|hevc`, `--autoconnect`, `--legacy`, `--udp`,
-`--no-reconnect`, `--pairing-document NAME`, `--diagnostics`, `--policy-shadow`,
-and `--policy-active`. `--diagnostics` writes non-secret metrics to
+form itself defaults to paired mode. Connections default to **automatic
+quality**: the shared policy chooses resolution, frame rate, codec, and
+bitrate from the device and network, and the form exposes
+`Saver / Balanced / Quality / Latency` instead of raw knobs. Manual controls
+live under Advanced when Automatic quality is off.
+
+Launch flags for diagnostics/testing are `--host`, `--port`,
+`--codec h264|hevc`, `--autoconnect`, `--legacy`, `--udp`, `--no-reconnect`,
+`--pairing-document NAME`, `--diagnostics`, `--intent saver|balanced|quality|latency`,
+`--policy-shadow`, `--policy-active`, and `--legacy-quality`. Any explicit
+`--width`, `--height`, `--fps`, `--bitrate`, or `--quality` argument also keeps
+manual settings, so existing test harnesses are unchanged. `--diagnostics`
+writes non-secret metrics to
 `Documents/stream-metrics.json` once per second and the last connection error to
 `Documents/stream-error.txt`. `--policy-shadow` logs the shared policy's
 decisions without applying them; `--policy-active` applies the policy-chosen

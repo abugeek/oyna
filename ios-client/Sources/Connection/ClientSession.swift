@@ -80,6 +80,7 @@ final class ClientSession {
             var attempt = settings
             var retries = 0
             var usedFallback = false
+            var policyStartMode: PolicyMode?
             while !Task.isCancelled && generation == id && wantsConnection {
                 attemptID = UUID()
                 let sessionAttempt = attemptID
@@ -88,11 +89,15 @@ final class ClientSession {
                     attempt.audio = settings.audio
                     status = retries == 0 ? "Connecting…" : "Reconnecting…"
                     let arguments = ProcessInfo.processInfo.arguments
-                    let policyRequested = arguments.contains("--policy-shadow")
-                        || arguments.contains("--policy-active")
+                    let automatic = settings.automaticQuality
+                    let policyRequested = automatic || arguments.contains("--policy-shadow")
                     let policyCapabilities = policyRequested ? PolicyCapabilities.current() : nil
-                    if arguments.contains("--policy-active"), let policyCapabilities,
-                       let policy = StreamPolicyBridge(capabilities: policyCapabilities, intent: .balanced),
+                    if automatic, let policyCapabilities,
+                       let policy = StreamPolicyBridge(
+                           capabilities: policyCapabilities,
+                           intent: settings.intent,
+                           startMode: policyStartMode,
+                           nowMS: UInt64(ProcessInfo.processInfo.systemUptime * 1000)),
                        let mode = policy.mode {
                         settings.width = mode.width
                         settings.height = mode.height
@@ -102,10 +107,29 @@ final class ClientSession {
                         settings.codec = mode.videoCodec
                         attempt = settings
                     }
-                    let engine = try StreamEngine(settings: attempt, policyCapabilities: policyCapabilities)
+                    let engine = try StreamEngine(settings: attempt,
+                                                  policyCapabilities: policyCapabilities,
+                                                  policyIntent: settings.intent,
+                                                  policyActive: automatic,
+                                                  policyStartMode: policyStartMode)
                     self.engine = engine
                     try await engine.run(callbacks: callbacks(engine: engine, generation: id, attempt: sessionAttempt))
                     throw ClientError.message("The stream ended.")
+                } catch let reconnect as PolicyReconnect {
+                    guard generation == id, !Task.isCancelled else { return }
+                    endAttempt()
+                    settings.width = reconnect.mode.width
+                    settings.height = reconnect.mode.height
+                    settings.fps = reconnect.mode.fps
+                    settings.bitrate = reconnect.mode.bitrateCapBPS / 1_000
+                    settings.quality = reconnect.mode.cq
+                    settings.codec = reconnect.mode.videoCodec
+                    policyStartMode = reconnect.mode
+                    attempt = settings
+                    isConnecting = true
+                    status = "Applying \(reconnect.mode.summary)…"
+                    reconnectCount += 1
+                    continue
                 } catch {
                     guard generation == id, !Task.isCancelled else { return }
                     endAttempt()
@@ -221,7 +245,9 @@ final class ClientSession {
         inputCoalescer.removeAll()
         inputGeneration = UUID()
         inputDraining = false
+        let oldEngine = engine
         engine = nil
+        if let oldEngine { Task { @concurrent in await oldEngine.close() } }
         isConnected = false
         stream = nil
         features = HostFeatures()

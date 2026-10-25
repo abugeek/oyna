@@ -133,6 +133,40 @@ pub unsafe extern "C" fn op_policy_new(
     handle
 }
 
+/// Creates a policy resumed at a specific mode. Returns null when the mode is
+/// not supported or the intent is invalid. `status` is zero on success.
+#[no_mangle]
+pub unsafe extern "C" fn op_policy_new_at(
+    capabilities: OpPolicyCapabilities,
+    intent: u8,
+    mode: OpPolicyMode,
+    now_ms: u64,
+    status: *mut i32,
+) -> *mut c_void {
+    let mut result = -1;
+    let handle = if let Some(intent) = intent_from_u8(intent) {
+        match Policy::resume_at(
+            capabilities_from_c(capabilities),
+            intent,
+            mode_from_c(mode),
+            now_ms,
+        ) {
+            Ok(policy) => {
+                result = 0;
+                Box::into_raw(Box::new(policy)).cast::<c_void>()
+            }
+            Err(_) => ptr::null_mut(),
+        }
+    } else {
+        ptr::null_mut()
+    };
+    // SAFETY: `status` is either null or a writable caller-owned i32.
+    if let Some(status) = unsafe { status.as_mut() } {
+        *status = result;
+    }
+    handle
+}
+
 /// Releases a policy handle. Null is ignored.
 #[no_mangle]
 pub unsafe extern "C" fn op_policy_free(handle: *mut c_void) {
@@ -253,6 +287,21 @@ fn measurements_from_c(measurements: OpPolicyMeasurements) -> Measurements {
         arrival_gap_p95_ms: measurements.arrival_gap_p95_ms,
         thermal: thermal_from_u8(measurements.thermal),
         low_power: measurements.low_power != 0,
+    }
+}
+
+fn mode_from_c(mode: OpPolicyMode) -> Mode {
+    Mode {
+        width: mode.width,
+        height: mode.height,
+        fps: mode.fps,
+        codec: if mode.codec == 2 {
+            Codec::Hevc
+        } else {
+            Codec::H264
+        },
+        cq: mode.cq,
+        bitrate_cap_bps: mode.bitrate_cap_bps,
     }
 }
 
