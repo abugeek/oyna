@@ -757,8 +757,8 @@ impl Drop for BorrowedFrame {
     }
 }
 
-// The pointer is only dereferenced by the sender thread, and the platform
-// release callback keeps the backing allocation alive until Drop.
+// SAFETY: The pointer is only dereferenced by the sender thread, and the
+// platform release callback keeps the backing allocation alive until Drop.
 unsafe impl Send for BorrowedFrame {}
 
 #[derive(Debug)]
@@ -1262,7 +1262,9 @@ mod tests {
     fn borrowed_frame_releases_once_on_eviction_and_close() {
         let released = Arc::new(AtomicUsize::new(0));
         let mut bytes = [1u8, 2, 3];
-        let context = Arc::into_raw(Arc::clone(&released)).cast::<c_void>() as *mut c_void;
+        let context = Arc::into_raw(Arc::clone(&released))
+            .cast::<c_void>()
+            .cast_mut();
         let stats = SenderStats::default();
         let queue = CommandQueue::new(1);
         queue
@@ -1296,7 +1298,9 @@ mod tests {
         drop(queue);
 
         let mut bytes = [5u8, 6];
-        let context = Arc::into_raw(Arc::clone(&released)).cast::<c_void>() as *mut c_void;
+        let context = Arc::into_raw(Arc::clone(&released))
+            .cast::<c_void>()
+            .cast_mut();
         let queue = CommandQueue::new(1);
         queue
             .push_frame(

@@ -13,7 +13,7 @@ pub const CHANNELS: u8 = 2;
 pub const FRAME_SAMPLES: usize = 960;
 pub const FRAME_DURATION_US: u32 = 20_000;
 /// Same target as the macOS host.
-pub const DEFAULT_BITRATE_BPS: i32 = 96_000;
+pub const DEFAULT_BITRATE_BPS: i32 = 192_000;
 const MAX_PACKET_BYTES: usize = 1_275;
 
 /// Encodes consecutive 20 ms frames of one stream. A new stream (audio
@@ -100,7 +100,7 @@ mod tests {
         // TOC 0xFC: CELT fullband 20 ms, stereo, one frame per packet.
         assert!(packets.iter().all(|packet| packet[0] == 0xFC));
         let kbps = packets.iter().map(Vec::len).sum::<usize>() * 8 / 1_000;
-        assert!((60..=140).contains(&kbps), "{kbps} kbps for one second");
+        assert!((140..=240).contains(&kbps), "{kbps} kbps for one second");
         assert!(encoder.encode(&[0; 10]).is_err(), "wrong frame size");
     }
 

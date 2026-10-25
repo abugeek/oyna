@@ -55,7 +55,9 @@ enum AudioCapture {
         writer.u16(0)
         var pcm = Data(capacity: samples.interleaved.count * 2)
         for value in samples.interleaved {
-            var sample = Int16(value * 32767).littleEndian
+            let clamped = min(1.0, max(-1.0, value))
+            let scaled = (clamped * 32767.0).rounded()
+            var sample = Int16(clamped < 0 ? max(-32768.0, scaled) : min(32767.0, scaled)).littleEndian
             withUnsafeBytes(of: &sample) { pcm.append(contentsOf: $0) }
         }
         writer.append(pcm)
