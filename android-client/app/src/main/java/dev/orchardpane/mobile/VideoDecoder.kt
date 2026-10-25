@@ -170,7 +170,10 @@ class VideoDecoder(
             applyVendorLowLatency(decoder.name, format)
             decoder.configure(format, surface, null, 0)
             if (reportRenders) {
-                val thread = HandlerThread("orchard-render").also { it.start() }
+                val thread = HandlerThread(
+                    "orchard-render",
+                    android.os.Process.THREAD_PRIORITY_DISPLAY,
+                ).also { it.start() }
                 renderThread = thread
                 decoder.setOnFrameRenderedListener(
                     { _, _, nanoTime -> telemetry?.onPresented(nanoTime) },

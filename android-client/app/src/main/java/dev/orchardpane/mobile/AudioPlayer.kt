@@ -5,9 +5,9 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -15,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
 
@@ -37,7 +38,13 @@ class AudioPlayer(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
         onUndeliveredElement = { packetsOverflowed += 1 },
     )
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val executor = Executors.newSingleThreadExecutor { runnable ->
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
+            runnable.run()
+        }, "orchard-audio").apply { isDaemon = true }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
     private var job: Job? = null
 
     @Volatile
@@ -48,6 +55,7 @@ class AudioPlayer(
     private var channels = 0
     private var latencyNs = 0L
     private var writeEndNs = 0L
+    private var silenceBuffer = ByteArray(0)
     @Volatile private var packetsReceived = 0L
     @Volatile private var packetsPlayed = 0L
     @Volatile private var packetsDropped = 0L
@@ -100,6 +108,7 @@ class AudioPlayer(
         }
         releaseTrack()
         scope.cancel()
+        executor.shutdown()
     }
 
     private suspend fun play(packet: StreamClient.AudioPacket) {
@@ -182,7 +191,11 @@ class AudioPlayer(
         if (frames <= 0) {
             return true
         }
-        val silence = ByteArray(min(frames, SILENCE_CHUNK_FRAMES) * bytesPerFrame)
+        val needed = min(frames, SILENCE_CHUNK_FRAMES) * bytesPerFrame
+        if (silenceBuffer.size < needed) {
+            silenceBuffer = ByteArray(needed)
+        }
+        val silence = silenceBuffer
         while (frames > 0) {
             val chunkFrames = min(frames, SILENCE_CHUNK_FRAMES)
             val written = current.write(silence, 0, chunkFrames * bytesPerFrame)
@@ -227,7 +240,7 @@ class AudioPlayer(
             val created = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setUsage(AudioAttributes.USAGE_GAME)
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                         .build(),
                 )
@@ -239,6 +252,7 @@ class AudioPlayer(
                         .build(),
                 )
                 .setTransferMode(AudioTrack.MODE_STREAM)
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .setBufferSizeInBytes(bufferSize * 2)
                 .build()
             created.play()

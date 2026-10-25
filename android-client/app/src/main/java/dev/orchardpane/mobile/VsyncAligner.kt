@@ -23,7 +23,10 @@ import android.view.Choreographer
  * target is more than [HYSTERESIS_PERCENT] of a refresh away from it.
  */
 class VsyncAligner(refreshRateHz: Float) {
-    private val thread = HandlerThread("orchard-vsync").also { it.start() }
+    private val thread = HandlerThread(
+        "orchard-vsync",
+        android.os.Process.THREAD_PRIORITY_DISPLAY,
+    ).also { it.start() }
 
     @Volatile
     private var vsyncNs = 0L

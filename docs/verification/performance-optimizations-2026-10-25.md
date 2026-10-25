@@ -34,6 +34,12 @@ pass. Full transport suite: 97 passed.
 - The UDP receive loop allocated a new `DatagramPacket` for every datagram. It
   now reuses one packet object; only the received frame data is copied into the
   Rust receiver.
+- Audio now uses a dedicated `THREAD_PRIORITY_AUDIO` playback thread, a
+  low-latency `AudioTrack` performance mode, and game usage attributes. Silence
+  gap filling reuses one scratch buffer instead of allocating per gap.
+- The vsync aligner and MediaCodec render callback thread now run at
+  `THREAD_PRIORITY_DISPLAY`; the decoder output thread was already maximum
+  priority.
 - The playout clock still uses a sorting percentile. A histogram/quantile ring
   is the next step if profiling shows it matters relative to decode/render.
 

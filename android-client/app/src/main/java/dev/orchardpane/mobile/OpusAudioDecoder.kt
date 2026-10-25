@@ -39,7 +39,10 @@ class OpusAudioDecoder(
     )
 
     private val executor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "opus-decoder").apply { isDaemon = true }
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
+            runnable.run()
+        }, "opus-decoder").apply { isDaemon = true }
     }
     private val scope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
     private val inputs = Channel<Input>(
