@@ -25,8 +25,10 @@ use nvenc::session::{InitParams, Session};
 use nvenc::sys::enums::{
     NVencBufferFormat, NVencParamsRcMode, NVencPicStruct, NVencPicType, NVencTuningInfo,
 };
-use nvenc::sys::guids::{NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_PRESET_P3_GUID};
-use nvenc::sys::structs::NVencRcParams;
+use nvenc::sys::guids::{
+    NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_PRESET_P3_GUID, NV_ENC_PRESET_P6_GUID,
+};
+use nvenc::sys::structs::{Guid, NVencRcParams};
 use windows::core::PCSTR;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{ID3DBlob, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST};
@@ -196,6 +198,9 @@ pub struct CaptureFlags {
     pub desired_bitrate_bps: AtomicU32,
     pub desired_fps: AtomicU32,
     pub codec: u8,
+    /// Use a quality-oriented NVENC preset and VBR instead of latency-first
+    /// P3 + CBR. Costs a few milliseconds of encode time.
+    pub encode_quality: bool,
 }
 
 type WgcError = Box<dyn Error + Send + Sync>;
@@ -373,6 +378,11 @@ fn start_wgc_worker(
         .arg(flags.desired_height.load(Ordering::Relaxed).to_string())
         .arg("--epoch-us")
         .arg(epoch_us.to_string())
+        .arg(if flags.encode_quality {
+            "--encode-quality"
+        } else {
+            "--no-encode-quality"
+        })
         .arg("--worker-port")
         .arg(worker_port.to_string())
         .stdin(Stdio::piped())
@@ -538,6 +548,7 @@ pub fn run_wgc_worker(
     height: u32,
     epoch_us: u64,
     worker_port: u16,
+    encode_quality: bool,
 ) -> Result<(), String> {
     if worker_port == 0 {
         return Err("WGC worker requires --worker-port".to_string());
@@ -562,6 +573,7 @@ pub fn run_wgc_worker(
         desired_bitrate_bps: AtomicU32::new(bitrate_bps.max(1)),
         desired_fps: AtomicU32::new(fps.max(1)),
         codec,
+        encode_quality,
     });
     let control = start_wgc(monitor, Arc::clone(&flags))?;
     for line in io::stdin().lock().lines() {
@@ -765,24 +777,27 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
     };
     let session: Session<nvenc::session::NeedsConfig> =
         Session::open_dx(frame.device()).map_err(wgc_nvenc_error)?;
+    let (preset_guid, tuning) = encoder_profile(flags.encode_quality);
     let (session, mut config) = session
-        .get_encode_preset_config_ex(
-            codec_guid.clone(),
-            NV_ENC_PRESET_P3_GUID,
-            NVencTuningInfo::LowLatency,
-        )
+        .get_encode_preset_config_ex(codec_guid.clone(), preset_guid, tuning)
         .map_err(wgc_nvenc_error)?;
     let fps = flags.fps.max(1);
     config.preset_cfg.gop_len = fps.saturating_mul(2);
     config.preset_cfg.frame_interval_p = 1;
-    configure_rate_control(&mut config.preset_cfg.rc_params, flags.bitrate_bps, fps);
+    configure_rate_control(
+        &mut config.preset_cfg.rc_params,
+        flags.bitrate_bps,
+        fps,
+        flags.encode_quality,
+    );
+    let (preset_guid, tuning) = encoder_profile(flags.encode_quality);
     let init = InitParams {
         encode_guid: codec_guid,
-        preset_guid: NV_ENC_PRESET_P3_GUID,
+        preset_guid,
         resolution: [width, height],
         aspect_ratio: [width, height],
         frame_rate: [fps, 1],
-        tuning_info: NVencTuningInfo::LowLatency,
+        tuning_info: tuning,
         buffer_format: NVencBufferFormat::ABGR,
         encode_config: &mut config.preset_cfg,
         enable_ptd: true,
@@ -836,20 +851,46 @@ fn vbv_buffer_bits(bitrate_bps: u32, fps: u32) -> u32 {
 // maxBitRate, vbvBufferSize, vbvInitialDelay. These checks pin that layout at
 // compile time against the public fields on either side.
 const RC_AVERAGE_BIT_RATE_INDEX: usize = 5;
+const RC_MAX_BIT_RATE_INDEX: usize = 6;
 const RC_VBV_BUFFER_SIZE_INDEX: usize = 7;
 const RC_VBV_INITIAL_DELAY_INDEX: usize = 8;
 const _: () =
     assert!(std::mem::offset_of!(NVencRcParams, average_bit_rate) == RC_AVERAGE_BIT_RATE_INDEX * 4);
 const _: () = assert!(std::mem::offset_of!(NVencRcParams, look_ahead_depth) == 90);
 
-/// CBR at `bitrate_bps` with a VBV of [`VBV_FRAMES`] frame budgets.
-fn configure_rate_control(rc: &mut NVencRcParams, bitrate_bps: u32, fps: u32) {
-    rc.rate_control_mode = NVencParamsRcMode::CBR;
+/// Preset and tuning for the two encoder profiles.
+fn encoder_profile(quality: bool) -> (Guid, NVencTuningInfo) {
+    if quality {
+        (NV_ENC_PRESET_P6_GUID, NVencTuningInfo::HighQuality)
+    } else {
+        (NV_ENC_PRESET_P3_GUID, NVencTuningInfo::LowLatency)
+    }
+}
+
+/// Latency mode is CBR with a two-frame VBV. Quality mode uses VBR: the
+/// average stays at the negotiated bitrate, but a complex frame may spend
+/// 1.5x it and the VBV holds six frame budgets, so text and I-frames are not
+/// quantised flat by a two-frame hard cap.
+fn configure_rate_control(rc: &mut NVencRcParams, bitrate_bps: u32, fps: u32, quality: bool) {
     rc.average_bit_rate = bitrate_bps;
-    let vbv = vbv_buffer_bits(bitrate_bps, fps);
     let fields = std::ptr::from_mut(rc).cast::<u32>();
-    // SAFETY: `rc` is a live, exclusive NV_ENC_RC_PARAMS. The const asserts
-    // above pin the u32 slots, and both indices lie inside the struct.
+    if quality {
+        rc.rate_control_mode = NVencParamsRcMode::VBR;
+        let vbv = vbv_buffer_bits(bitrate_bps, fps).saturating_mul(3);
+        // SAFETY: `rc` is a live, exclusive NV_ENC_RC_PARAMS. The const asserts
+        // above pin the u32 slots, and every index lies inside the struct.
+        unsafe {
+            fields
+                .add(RC_MAX_BIT_RATE_INDEX)
+                .write((bitrate_bps / 2).saturating_mul(3).max(bitrate_bps));
+            fields.add(RC_VBV_BUFFER_SIZE_INDEX).write(vbv);
+            fields.add(RC_VBV_INITIAL_DELAY_INDEX).write(vbv);
+        }
+        return;
+    }
+    rc.rate_control_mode = NVencParamsRcMode::CBR;
+    let vbv = vbv_buffer_bits(bitrate_bps, fps);
+    // SAFETY: as above.
     unsafe {
         fields.add(RC_VBV_BUFFER_SIZE_INDEX).write(vbv);
         fields.add(RC_VBV_INITIAL_DELAY_INDEX).write(vbv);
@@ -961,6 +1002,7 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
                         desired_height,
                         desired_bitrate,
                         Some(&reused_source),
+                        flags.encode_quality,
                     ) {
                         Ok(mut next) => {
                             if let Ok(context) = unsafe { device.GetImmediateContext() } {
@@ -1041,6 +1083,7 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
                 desired_height,
                 desired_bitrate,
                 None,
+                flags.encode_quality,
             )?);
         }
         let Some(state) = state.as_mut() else {
@@ -1243,6 +1286,7 @@ fn initialize_encoder(
     height: u32,
     bitrate_bps: u32,
     reuse_source: Option<&ID3D11Texture2D>,
+    encode_quality: bool,
 ) -> Result<EncoderState, Box<dyn Error>> {
     let width = width.max(2) & !1;
     let height = height.max(2) & !1;
@@ -1253,24 +1297,27 @@ fn initialize_encoder(
     };
     let session: Session<nvenc::session::NeedsConfig> =
         Session::open_dx(device).map_err(nvenc_error)?;
+    let (preset_guid, tuning) = encoder_profile(encode_quality);
     let (session, mut config) = session
-        .get_encode_preset_config_ex(
-            codec_guid.clone(),
-            NV_ENC_PRESET_P3_GUID,
-            NVencTuningInfo::LowLatency,
-        )
+        .get_encode_preset_config_ex(codec_guid.clone(), preset_guid, tuning)
         .map_err(nvenc_error)?;
+    let (preset_guid, tuning) = encoder_profile(encode_quality);
     let fps = fps.max(1);
     config.preset_cfg.gop_len = fps.saturating_mul(2);
     config.preset_cfg.frame_interval_p = 1;
-    configure_rate_control(&mut config.preset_cfg.rc_params, bitrate_bps, fps);
+    configure_rate_control(
+        &mut config.preset_cfg.rc_params,
+        bitrate_bps,
+        fps,
+        encode_quality,
+    );
     let init = InitParams {
         encode_guid: codec_guid,
-        preset_guid: NV_ENC_PRESET_P3_GUID,
+        preset_guid,
         resolution: [width, height],
         aspect_ratio: [width, height],
         frame_rate: [fps, 1],
-        tuning_info: NVencTuningInfo::LowLatency,
+        tuning_info: tuning,
         buffer_format: NVencBufferFormat::ABGR,
         encode_config: &mut config.preset_cfg,
         enable_ptd: true,
@@ -1638,7 +1685,7 @@ mod tests {
         // SAFETY: every NV_ENC_RC_PARAMS field is an integer, an integer array
         // or a C enum with a zero variant, so all-zero bytes are a valid value.
         let mut rc: NVencRcParams = unsafe { std::mem::MaybeUninit::zeroed().assume_init() };
-        configure_rate_control(&mut rc, 6_800_000, 30);
+        configure_rate_control(&mut rc, 6_800_000, 30, false);
         let fields = std::ptr::from_ref(&rc).cast::<u32>();
         // SAFETY: the struct is at least nine u32 slots long (see the const asserts).
         let slots: Vec<u32> = (0..9)
@@ -1649,6 +1696,26 @@ mod tests {
         assert_eq!(slots[6], 0, "maxBitRate stays unset for CBR");
         assert_eq!(slots[RC_VBV_BUFFER_SIZE_INDEX], 453_332);
         assert_eq!(slots[RC_VBV_INITIAL_DELAY_INDEX], 453_332);
+    }
+
+    #[test]
+    fn quality_rate_control_uses_vbr_headroom() {
+        // SAFETY: every NV_ENC_RC_PARAMS field is an integer, an integer array
+        // or a C enum with a zero variant, so all-zero bytes are a valid value.
+        let mut rc: NVencRcParams = unsafe { std::mem::MaybeUninit::zeroed().assume_init() };
+        configure_rate_control(&mut rc, 8_000_000, 60, true);
+        let fields = std::ptr::from_ref(&rc).cast::<u32>();
+        // SAFETY: the struct spans at least nine u32 slots (see the const asserts).
+        let slots: Vec<u32> = (0..9)
+            .map(|index| unsafe { fields.add(index).read() })
+            .collect();
+        assert_eq!(slots[1], NVencParamsRcMode::VBR as u32);
+        assert_eq!(slots[RC_AVERAGE_BIT_RATE_INDEX], 8_000_000);
+        assert_eq!(slots[RC_MAX_BIT_RATE_INDEX], 12_000_000);
+        assert_eq!(
+            slots[RC_VBV_BUFFER_SIZE_INDEX],
+            vbv_buffer_bits(8_000_000, 60) * 3
+        );
     }
 
     #[test]

@@ -47,6 +47,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 args.height,
                 args.epoch_us,
                 args.worker_port,
+                args.encode_quality,
             )
             .map_err(std::io::Error::other)?;
             return Ok(());
@@ -67,6 +68,7 @@ struct WgcWorkerArgs {
     height: u32,
     epoch_us: u64,
     worker_port: u16,
+    encode_quality: bool,
 }
 
 /// The WGC backend is started as `orchardpane-win-host --wgc-worker ...`.
@@ -87,6 +89,7 @@ fn parse_wgc_worker_args() -> Option<WgcWorkerArgs> {
         height: 1080,
         epoch_us: 0,
         worker_port: 0,
+        encode_quality: false,
     };
     let mut iter = arguments.into_iter();
     while let Some(argument) = iter.next() {
@@ -132,6 +135,8 @@ fn parse_wgc_worker_args() -> Option<WgcWorkerArgs> {
                     args.worker_port = parsed;
                 }
             }
+            "--encode-quality" => args.encode_quality = true,
+            "--no-encode-quality" => args.encode_quality = false,
             _ => {}
         }
     }
@@ -180,6 +185,9 @@ fn parse_args() -> HostArgs {
             "--log-input" => {
                 args.log_input = true;
             }
+            "--encode-quality" => {
+                args.encode_quality = true;
+            }
             "--bind" => {
                 if let Some(value) = iter.next() {
                     args.bind = value;
@@ -192,7 +200,7 @@ fn parse_args() -> HostArgs {
             }
             "--help" | "-h" => {
                 println!(
-                    "orchardpane-win-host\n  --port <port>       default 5901\n  --fps <fps>         default 120\n  --bitrate <kbps>    default 80000\n  --monitor <index>   default 1 (primary)\n  --bind <addr>       default 0.0.0.0\n  --pairing-key-file <path>\n                      enable pinned TLS 1.3 + OPA1 pairing;\n                      create the private identity beside this file if absent\n  --no-opus           offer only PCM audio\n  --audio-bitrate <kbps>\n                      Opus bitrate in kbps (default 192)\n  --audio-redundancy <count>\n                      copies of previous frames per audio datagram (default 0)\n  --log-input         log injected input for diagnostics"
+                    "orchardpane-win-host\n  --port <port>       default 5901\n  --fps <fps>         default 120\n  --bitrate <kbps>    default 80000\n  --monitor <index>   default 1 (primary)\n  --bind <addr>       default 0.0.0.0\n  --pairing-key-file <path>\n                      enable pinned TLS 1.3 + OPA1 pairing;\n                      create the private identity beside this file if absent\n  --no-opus           offer only PCM audio\n  --audio-bitrate <kbps>\n                      Opus bitrate in kbps (default 192)\n  --audio-redundancy <count>\n                      copies of previous frames per audio datagram (default 0)\n  --log-input         log injected input for diagnostics\n  --encode-quality    P6 + high-quality tuning, VBR (better text detail)"
                 );
                 std::process::exit(0);
             }

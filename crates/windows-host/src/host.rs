@@ -49,6 +49,8 @@ pub struct HostArgs {
     pub audio_bitrate_kbps: u32,
     /// Number of previous audio frames copied into each datagram (0-3, default 0).
     pub audio_redundancy: u8,
+    /// Use P6 + high-quality tuning and VBR instead of latency-first P3 + CBR.
+    pub encode_quality: bool,
 }
 
 impl Default for HostArgs {
@@ -64,6 +66,7 @@ impl Default for HostArgs {
             opus: true,
             audio_bitrate_kbps: 192,
             audio_redundancy: 0,
+            encode_quality: false,
         }
     }
 }
@@ -527,6 +530,7 @@ where
         desired_bitrate_bps: std::sync::atomic::AtomicU32::new(target_bitrate_bps),
         desired_fps: std::sync::atomic::AtomicU32::new(fps),
         codec,
+        encode_quality: args.encode_quality,
     });
     let mut capture: Option<WindowsCaptureControl> =
         match WindowsCapture::start(monitor, flags.clone()) {
@@ -1071,6 +1075,7 @@ mod tests {
             desired_bitrate_bps: std::sync::atomic::AtomicU32::new(8_000_000),
             desired_fps: std::sync::atomic::AtomicU32::new(30),
             codec: 1,
+            encode_quality: false,
         };
         assert!(!store_encoder_target(&flags, 1280, 720, 8_000_000));
         assert!(store_encoder_target(&flags, 1280, 720, 6_800_000));
