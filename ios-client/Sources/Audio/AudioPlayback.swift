@@ -100,7 +100,6 @@ final class AudioPlayback {
         let target = clock.targetLocalSeconds(ptsMicroseconds)
         let now = CACurrentMediaTime()
         let duration = Double(buffer.frameLength) / format.sampleRate
-        let hwLatency = max(0.010, AVAudioSession.sharedInstance().outputLatency)
 
         if target < now - 0.080 || target - now > 0.300 {
             droppedBuffers += 1
@@ -126,7 +125,7 @@ final class AudioPlayback {
                     generation += 1
                     player.stop()
                     try player.playAudio()
-                    let start = now + hwLatency
+                    let start = now + Self.schedulingMargin
                     if target > start {
                         _ = scheduleSilence(target - start, format: format)
                     }
@@ -140,8 +139,11 @@ final class AudioPlayback {
             }
         } else {
             // First buffer, or the player underran (current < now).
-            // Resume at the live edge plus actual hardware output latency.
-            let start = now + hwLatency
+            // Resume at the live edge plus a scheduling margin. Hardware output
+            // latency is not added: the player renders at the scheduled time and
+            // the device delays it afterwards, so adding it here would push audio
+            // behind video by the full Bluetooth latency.
+            let start = now + Self.schedulingMargin
             if target > start + 0.025 {
                 _ = scheduleSilence(target - start, format: format)
                 end = target
@@ -192,6 +194,7 @@ final class AudioPlayback {
         }
     }
 
-    private static let outputLatency: TimeInterval = 0.020
+    /// Earliest render time ahead of now that a newly started buffer can use.
+    private static let schedulingMargin: TimeInterval = 0.020
     private static let opusLookaheadMicroseconds: UInt64 = 6_500
 }

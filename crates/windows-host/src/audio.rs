@@ -471,8 +471,10 @@ impl DitherRng {
 /// Continuous-phase cubic Hermite resampler with history across buffer chunks.
 #[derive(Debug, Default)]
 struct AudioResampler {
-    /// Fractional input sample offset into the current chunk, in units of 1 / OUTPUT_RATE.
-    phase_sub: u64,
+    /// Input position of the next output sample, measured from the start of the
+    /// next chunk, in units of 1 / OUTPUT_RATE input frames. Negative when the
+    /// kernel reaches back into the previous chunk.
+    phase_sub: i64,
     /// Ring history of up to 3 previous stereo samples [s(-3), s(-2), s(-1)].
     history: [(f32, f32); 3],
     history_len: usize,
@@ -545,11 +547,16 @@ impl AudioResampler {
             return;
         }
 
-        let max_sub = frames as u64 * u64::from(OUTPUT_RATE);
-        let step = u64::from(source_rate);
-        while self.phase_sub < max_sub {
-            let base = (self.phase_sub / u64::from(OUTPUT_RATE)) as isize;
-            let rem = self.phase_sub % u64::from(OUTPUT_RATE);
+        // The kernel reads up to two input frames ahead of each output position.
+        // Positions that need frames not yet received wait for the next chunk
+        // instead of reading clamped samples, which would distort the tail.
+        let out_rate = i64::from(OUTPUT_RATE);
+        let lookahead = 2.min(frames - 1);
+        let limit = (frames - lookahead) as i64 * out_rate;
+        let step = i64::from(source_rate);
+        while self.phase_sub < limit {
+            let base = self.phase_sub.div_euclid(out_rate) as isize;
+            let rem = self.phase_sub.rem_euclid(out_rate);
             let fraction = rem as f32 / OUTPUT_RATE as f32;
 
             let (l_prev, r_prev) = self.sample_at(data, mix, frames, base - 1);
@@ -563,11 +570,11 @@ impl AudioResampler {
             output.extend_from_slice(&self.dither_sample_i16(left).to_le_bytes());
             output.extend_from_slice(&self.dither_sample_i16(right).to_le_bytes());
 
-            self.phase_sub = self.phase_sub.saturating_add(step);
+            self.phase_sub += step;
         }
 
         self.update_history(data, mix, frames);
-        self.phase_sub = self.phase_sub.saturating_sub(max_sub);
+        self.phase_sub -= frames as i64 * out_rate;
     }
 
     fn update_history(&mut self, data: &[u8], mix: MixFormat, frames: usize) {
@@ -657,9 +664,55 @@ mod tests {
             }
             resampler.append_resampled(&mut output, &data, 441, mix);
         }
-        // 4410 input frames at 44.1 kHz = exactly 0.1 s = exactly 4800 output frames.
-        // Each output frame is 4 bytes (2 channels * 2 bytes).
-        assert_eq!(output.len(), 4_800 * 4);
+        // Two input frames of kernel lookahead are held back until the next chunk
+        // arrives, so 4410 input frames at 44.1 kHz emit the 4798 output frames
+        // whose kernel is complete. Each output frame is 4 bytes (2 x i16).
+        assert_eq!(output.len(), 4_798 * 4);
+    }
+
+    fn stereo_f32_bytes(values: &[f32]) -> Vec<u8> {
+        let mut data = Vec::with_capacity(values.len() * 8);
+        for value in values {
+            data.extend_from_slice(&value.to_le_bytes());
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        data
+    }
+
+    #[test]
+    fn chunked_resampling_matches_one_pass() {
+        let mix = MixFormat {
+            sample_rate: 44_100,
+            channels: 2,
+            bits_per_sample: 32,
+            block_align: 8,
+            is_float: true,
+        };
+        let total = 4_410usize;
+        let samples: Vec<f32> = (0..total)
+            .map(|i| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 44_100.0).sin() * 0.7)
+            .collect();
+        let mut expected = Vec::new();
+        AudioResampler::default().append_resampled(
+            &mut expected,
+            &stereo_f32_bytes(&samples),
+            total,
+            mix,
+        );
+
+        // Chunk sizes of three frames or more; the resampler needs two frames of
+        // lookahead to emit a sample without waiting.
+        for chunk_len in [441, 100, 7, 3] {
+            let mut resampler = AudioResampler::default();
+            let mut output = Vec::new();
+            for chunk in samples.chunks(chunk_len) {
+                resampler.append_resampled(&mut output, &stereo_f32_bytes(chunk), chunk.len(), mix);
+            }
+            assert!(
+                output == expected,
+                "chunk size {chunk_len} changed the resampled output"
+            );
+        }
     }
 
     #[test]
