@@ -33,9 +33,11 @@ A native Android client for the OrchardStream host. It negotiates H.264 by
 default (HEVC is opt-in) and decodes with `MediaCodec` into a `SurfaceView`, and
 supports OPV1/TCP plus OPV2/UDP media through the shared Rust FEC/reorder
 receiver. Fresh installs start at 1080p60, CQ 84, with an 8 Mbps ceiling; a
-Stream quality dialog offers 540p/720p/1080p/1440p, 30/60/90/120 fps, CQ
-60/72/84/92, and codec. 1440p automatically steps down when a phone decoder
-rejects it. UDP sessions use a one-second host heartbeat and renegotiate after
+Stream quality dialog offers resolution presets filtered by the hardware
+decoder, frame rates derived from the active display (30/60 on a 60 Hz phone,
+up to the panel maximum), CQ 60/72/84/92, and codec. A 1440p profile that the
+phone cannot decode automatically steps down to 1080p; unsupported presets are
+not offered. UDP sessions use a one-second host heartbeat and renegotiate after
 three seconds of silence or a default-network change; three failed recoveries
 fall back to TCP. Source-limited frame rates no longer trigger that fallback
 unless the receiver also saw real packet loss.

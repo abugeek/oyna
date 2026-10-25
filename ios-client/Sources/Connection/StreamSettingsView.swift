@@ -5,9 +5,13 @@ struct StreamSettingsView: View {
     @Bindable var session: ClientSession
 
     private var frameRates: [Int] {
-        let maximum = UIScreen.main.maximumFramesPerSecond
-        let supported = [30, 60, 90, 120].filter { $0 <= maximum }
-        return supported.contains(session.settings.fps) ? supported : supported + [session.settings.fps]
+        let maximum = max(30, UIScreen.main.maximumFramesPerSecond)
+        var rates = [30]
+        if maximum >= 60 { rates.append(60) }
+        if maximum >= 90 { rates.append(90) }
+        rates.append(maximum)
+        if session.settings.fps <= maximum { rates.append(session.settings.fps) }
+        return Array(Set(rates)).sorted()
     }
 
     var body: some View {
@@ -39,6 +43,12 @@ struct StreamSettingsView: View {
             Toggle("Adapt bitrate to local decode and thermal load", isOn: $session.settings.adaptiveQuality)
             Toggle("Play host audio", isOn: $session.settings.audio)
             Toggle("Reconnect automatically", isOn: $session.settings.automaticReconnect)
+        }
+        .onAppear {
+            let maximum = max(30, UIScreen.main.maximumFramesPerSecond)
+            if session.settings.fps > maximum {
+                session.settings.fps = maximum
+            }
         }
     }
 }

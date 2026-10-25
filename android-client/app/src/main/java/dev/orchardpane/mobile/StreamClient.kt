@@ -1223,7 +1223,7 @@ class StreamClient(
         val hasUdp = udpPort != 0 && udpSessionId != 0
         val width = requestedWidth.coerceIn(2, 7680).and(-2)
         val height = requestedHeight.coerceIn(2, 4320).and(-2)
-        val fps = requestedFps.coerceIn(1, 120)
+        val fps = requestedFps.coerceIn(1, 240)
         val bitrateKbps = requestedBitrateKbps.coerceIn(1_000, 100_000)
         val quality = requestedQualityPercent.coerceIn(50, 95)
         Log.i(

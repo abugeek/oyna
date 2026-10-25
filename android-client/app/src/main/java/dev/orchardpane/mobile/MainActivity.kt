@@ -6,6 +6,7 @@ import android.content.Context
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.SurfaceTexture
+import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -14,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.util.Log
+import android.view.Display
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -186,6 +188,12 @@ class MainActivity : ComponentActivity() {
         // available in Stream quality or with --ez h264 false for devices
         // that decode it well.
         quality = StreamQuality.fromIntent(intent, StreamQuality.load(this))
+        // Intent extras are diagnostic overrides and may exceed the panel's
+        // active rate. Persisted/normal launches are capped to the display so a
+        // 60 Hz phone never keeps requesting 90/120 fps from an old profile.
+        if (!intent.hasExtra("fps")) {
+            quality = quality.copy(fps = quality.fps.coerceAtMost(currentDisplayHz())).normalized()
+        }
         StreamQuality.save(this, quality)
         pairingCode = (intent.getStringExtra("pairing") ?: intent.getStringExtra("pairingCode"))
             ?.trim()
@@ -717,6 +725,32 @@ class MainActivity : ComponentActivity() {
         qualityButton.contentDescription = getString(R.string.quality_description, quality.summary)
     }
 
+    /** Active panel rate; this is the hard upper bound for a stream. */
+    private fun currentDisplayHz(): Int {
+        val rate = display?.refreshRate
+            ?: getSystemService(DisplayManager::class.java)
+                ?.getDisplay(Display.DEFAULT_DISPLAY)
+                ?.refreshRate
+            ?: 60f
+        return rate.roundToInt().coerceIn(30, 240)
+    }
+
+    /**
+     * Device-driven frame-rate choices: 30/60 plus every native display mode
+     * up to the active refresh rate. A 60 Hz phone gets 30/60, a 90 Hz phone
+     * gets 90, and a 144 Hz phone gets 144 instead of a fixed 120 ceiling.
+     */
+    private fun displayFrameRates(): List<Int> {
+        val cap = currentDisplayHz()
+        val native = runCatching {
+            display?.supportedModes?.map { it.refreshRate.roundToInt() }.orEmpty()
+        }.getOrDefault(emptyList())
+        return (listOf(30, 60) + native + cap + quality.fps)
+            .filter { it in 30..cap }
+            .distinct()
+            .sorted()
+    }
+
     /**
      * A decoder can reject a size the host is happy to encode. Retry once at
      * the largest size Android decoders reliably support here instead of
@@ -749,15 +783,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showQuality() {
-        val resolutions = StreamQuality.resolutions.toMutableList()
-        if (resolutions.none { it.width == quality.width && it.height == quality.height }) {
-            resolutions.add(
-                0,
-                StreamQuality.Resolution(
-                    getString(R.string.quality_custom),
+        val hevc = !quality.forceH264
+        val hardwareResolutions = StreamQuality.resolutions.filter {
+            DecoderCapabilities.hardwareSupports(hevc, it.width, it.height)
+        }.ifEmpty { StreamQuality.resolutions }
+        val resolutions = hardwareResolutions.toMutableList()
+        val currentSupported = resolutions.any {
+            it.width == quality.width && it.height == quality.height
+        }
+        if (!currentSupported) {
+            val label = if (DecoderCapabilities.hardwareSupports(
+                    hevc,
                     quality.width,
                     quality.height,
-                ),
+                )
+            ) {
+                getString(R.string.quality_custom)
+            } else {
+                getString(R.string.quality_unsupported)
+            }
+            resolutions.add(
+                0,
+                StreamQuality.Resolution(label, quality.width, quality.height),
             )
         }
         val resolutionIndex = resolutions.indexOfFirst {
@@ -765,9 +812,9 @@ class MainActivity : ComponentActivity() {
         }.coerceAtLeast(0)
         val resolutionLabels = resolutions.map { "${it.label} (${it.width}x${it.height})" }
 
-        val fpsValues = (listOf(30, 60, 90, 120).filter {
-            it <= (display?.refreshRate ?: 60f).roundToInt()
-        } + quality.fps).distinct().sorted()
+        // Offer the panel's actual modes, not a fixed 90/120/144 list.
+        val fpsValues = displayFrameRates()
+        val selectedFps = fpsValues.lastOrNull { it <= quality.fps } ?: fpsValues.first()
         val fpsLabels = fpsValues.map { "$it fps" }
         val qualityValues = (listOf(60, 72, 84, 92) + quality.qualityPercent).distinct().sorted()
         fun qualityLabel(value: Int): String = when (value) {
@@ -823,8 +870,8 @@ class MainActivity : ComponentActivity() {
         addLabel(getString(R.string.quality_resolution))
         val resolutionSpinner = spinner(resolutionLabels, resolutionIndex)
         addRow(resolutionSpinner)
-        addLabel(getString(R.string.quality_fps_display, (display?.refreshRate ?: 60f).roundToInt()))
-        val fpsSpinner = spinner(fpsLabels, fpsValues.indexOf(quality.fps))
+        addLabel(getString(R.string.quality_fps_display, currentDisplayHz()))
+        val fpsSpinner = spinner(fpsLabels, fpsValues.indexOf(selectedFps))
         addRow(fpsSpinner)
         addLabel(getString(R.string.quality_bitrate))
         val bitrateField = EditText(this).apply {

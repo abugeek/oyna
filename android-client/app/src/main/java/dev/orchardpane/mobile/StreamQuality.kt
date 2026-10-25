@@ -26,7 +26,7 @@ data class StreamQuality(
         return copy(
             width = cleanWidth,
             height = cleanHeight,
-            fps = fps.coerceIn(1, 120),
+            fps = fps.coerceIn(1, 240),
             bitrateKbps = bitrateKbps.coerceIn(MIN_BITRATE_KBPS, MAX_BITRATE_KBPS),
             qualityPercent = qualityPercent.coerceIn(MIN_QUALITY_PERCENT, MAX_QUALITY_PERCENT),
         )

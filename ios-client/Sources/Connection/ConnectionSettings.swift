@@ -96,7 +96,7 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
             height = heightArgument
             width = heightArgument * 16 / 9
         }
-        if let value = value("--fps"), let number = Int(value), (1...120).contains(number) { fps = number }
+        if let value = value("--fps"), let number = Int(value), (1...240).contains(number) { fps = number }
         if let value = value("--bitrate"), let number = Int(value), (1000...100_000).contains(number) {
             bitrate = number
         }
@@ -125,7 +125,7 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
     var isValid: Bool {
         !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (1...65535).contains(port)
             && (2...7680).contains(width) && (2...4320).contains(height)
-            && (1...120).contains(fps) && (1000...100_000).contains(bitrate)
+            && (1...240).contains(fps) && (1000...100_000).contains(bitrate)
             && (50...95).contains(quality)
     }
 }

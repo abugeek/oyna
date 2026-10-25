@@ -49,6 +49,7 @@ p50. A dash means the probe did not record that field.
 | 1080p60 | HEVC | 72 | 6 M | 60/60/60 | 1648/1907 | 1/1 | 133 ms | Also viable; not the default |
 | 1080p90 | H.264 | 72 | 6 M | 60/60/60 | 1408/1731 | 1/2 | - | Source-limited; 33 stutters/s, stayed UDP |
 | 1440p60 | H.264 | 72 | 6 M | fallback | 1363/1665 | 1/2 | 162 ms | Decoder rejected 1440p, stream restarted at 1080p |
+| 1440p30 | H.264 | 84 | 8 M | fallback | 1444/1795 | 1/1 | - | 1440p30 also rejected; restarted at 1080p30 |
 | 1440p60 | HEVC | 72 | 6 M | 0/0/0 | 2171/2459 | 0/0 | - | Decoder rejected 1440p |
 | 720p120 | H.264 replay | - | 6 M | 120/120/60 | 1352/1469 | 2.5/7 | - | 120 decoded; display fixed at 60 Hz |
 | 1080p60 + input | H.264 | 84 | 12 M | 63/63/60 | 2547/2883 | 1/2 | - | Concurrent tap/swipe/key load, 0 stutters |
@@ -76,14 +77,34 @@ away.
 
 Both `OMX.qcom.video.decoder.avc` and `OMX.qcom.video.decoder.hevc` reject
 `MediaCodec.configure()` for 2560x1440 with `CodecException: Error 0xfffffc0e`.
-The old client retried a keyframe forever and showed a black screen. The client
-now stops after two configure failures, renegotiates at 1080p, and persists the
-working size. If 1080p also fails it steps down to 720p.
+This is a hardware size limit, not an app restriction:
+`adb shell dumpsys media.player` reports
+`size-range = "128x128-1920x1088"` for both hardware decoders. A 1440p30 request
+fails exactly like 1440p60, so it is not a frame-rate or H.264 level limit.
 
-This is a per-device limitation, not a host or network limit: the host encoded
-and sent 1440p at 60 fps normally.
+The only 1440p-capable components are the software decoders
+(`c2.android.avc.decoder`, `c2.android.hevc.decoder`). The H.264 software
+decoder advertises a 2560x2560 size range but measures only **8-12 fps at
+1080p**, so software 1440p would be a slideshow. The client now asks
+`MediaCodecInfo.VideoCapabilities` for hardware-supported sizes and hides
+presets above that limit; the fallback remains for saved profiles and test
+extras. The raw capability excerpt is in
+[`data/quality-2026-10-25/honor-codec-limits.txt`](data/quality-2026-10-25/honor-codec-limits.txt).
 
-### 90/120 fps was display- and source-limited
+A 1440p desktop still helps when the **host** captures at 1440p and downscales
+to a 1080p stream: the phone gets a high-quality resampling of the larger
+source without a 1440p decode. That is the practical quality improvement on this
+class of device, together with higher CQ and bitrate at 1080p.
+
+### Refresh choices follow the active display
+
+The quality dialog no longer uses a fixed 30/60/90/120 list. It combines 30/60
+with the active panel's native modes and its current refresh rate, capped by
+that rate. A 60 Hz phone offers 30/60, a 90 Hz phone offers 30/60/90, and a
+144 Hz phone can offer 144 instead of a fixed 120 ceiling. Persisted settings
+are clamped at launch; command-line extras remain a diagnostic override.
+The 60 Hz Honor therefore cannot select 120, and the earlier 90 fps request was
+diagnostic-only.
 
 The phone's panel has 90 and 60 modes, but `dumpsys display` showed the active
 mode fixed at 60.00 Hz with `mRefreshRateChangeable=false`; `Surface.setFrameRate`
@@ -132,18 +153,21 @@ and trips the fallback.
   hardcoded 1280x720/6000/72.
 - Android: MediaCodec in-flight depth is reported in receiver feedback, and
   logged as `dq`.
-- Android: 1440p/1080p decoder rejection falls back instead of retrying
-  keyframes forever.
+- Android: resolution presets are filtered by hardware decoder size, so 1440p
+  is not offered on this phone; saved/extras still fall back safely.
 - Android: 1080p60 H.264 CQ 84 8 Mbps is the fresh-install default; 720p60 and
   540p remain constrained-link presets.
-- Android: frame-rate choices are limited to the active display rate.
+- Android: frame-rate choices are derived from the active display's native
+  modes and current rate, capped at that rate and allowed up to 240 fps;
+  persisted values are clamped at launch.
 - Rust ABR: decoder queue at or above 12 frames is a stress trigger after two
   reports; clean recovery allows up to 8 queued frames so 120 fps decoders can
   still recover. New unit tests cover both.
 - macOS host: exact ScreenCaptureKit frame interval at 30 fps; 90% headroom is
   retained at 60 Hz and above.
 - iOS: quality byte/preset, 90 fps, command-line overrides, and
-  backward-compatible saved-host decoding. The host owns network ABR; the
+  backward-compatible saved-host decoding. Frame-rate choices use the device
+  maximum rather than a fixed 120 cap, and the host owns network ABR; the
   client QualityController now reacts only to decode/thermal pressure.
 - Probe: `--host-clock-offset-ms` for unsynchronized host/PC clocks, and a
   decoder-queue summary.
@@ -152,6 +176,9 @@ and trips the fallback.
 
 - One Android device and one 2.4 GHz AP. Results will differ on 5 GHz, a
   congested channel, or a different SoC.
+- 1440p was tested only on this phone; hardware decoders on newer devices may
+  support it. The app now exposes that automatically through decoder
+  capabilities.
 - The Mac test source was not stable at 60 fps (53-60 observed), so 60 fps
   rows are partly source-limited. The 1080p120 replay clip isolated the phone
   decoder from the source.

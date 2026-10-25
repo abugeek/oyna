@@ -21,9 +21,11 @@ would add a composition layer without helping the video/IME path.
 - HEVC and H.264 decoding. H.264 is the default at high resolution; HEVC is
   optional. A rejected 1440p decoder automatically steps down to 1080p and then
   720p instead of retrying keyframes on a black screen.
-- Stream quality dialog: 540p/720p/1080p/1440p, 30/60/90/120 fps (filtered to
-  the active display), bitrate ceiling, CQ 60/72/84/92, and codec. Choices are
-  persisted; intent extras override them for test runs.
+- Stream quality dialog: 540p/720p/1080p/1440p filtered by the hardware
+  decoder's supported size, frame rates derived from the active display's
+  native modes (30/60 on a 60 Hz panel, up to the panel maximum, 240 fps
+  ceiling), bitrate ceiling, CQ 60/72/84/92, and codec. Choices are persisted;
+  intent extras override them for test runs.
 - OPV2/UDP media through the shared Rust FEC/reorder receiver (JNI), with
   automatic fallback to OPV1/TCP when host-initiated UDP is unreachable.
 - UDP liveness recovery: the host sends an idle OPV2 heartbeat, and the client
@@ -112,7 +114,7 @@ The host defaults to `192.168.1.5:5901`. Optional extras:
 | `udp` | boolean | `true` on devices, `false` on emulators | Request OPV2/UDP |
 | `h264` | boolean | `true` | Force H.264; pass `false` for HEVC |
 | `width` / `height` | int | `1920` / `1080` | Requested capture size; one alone keeps 16:9 |
-| `fps` | int | `60` | Requested maximum frame rate (1..120) |
+| `fps` | int | `60` | Requested maximum frame rate (1..240; normal UI is capped to the active display) |
 | `bitrate` | int | `8000` | Bitrate ceiling in kbps |
 | `quality` | int | `84` | Constant-quality target (50..95) |
 | `pairing` / `pairingCode` | string | unset | Base64 host pairing code; enables pinned TLS 1.3 |
@@ -128,9 +130,20 @@ the best balance on the 2.4 GHz Honor test, using about 2.6 Mbps at 1080p60.
 The host also uses receiver reports to lower bitrate and resolution when a link
 degrades. Use 720p or 540p and a 2-4 Mbps ceiling on a congested 2.4 GHz link.
 
-On a 1440p request, the Honor's H.264 and HEVC decoders both reject configure
-with `0xfffffc0e`. The client now retries once at 1080p and reports the change
-instead of looping forever. See
+Resolution choices are filtered by the selected codec's **hardware** decoder
+capabilities, not by an app limit. The Honor reports
+`size-range = 128x128-1920x1088` for both hardware H.264 and HEVC, and 1440p30
+fails exactly like 1440p60. Software decoders advertise 1440p but measure only
+8-12 fps at 1080p, so they are not a usable fallback. The dialog therefore shows
+540p/720p/1080p on this phone; a device with a larger hardware decoder will show
+1440p automatically. A saved 1440p profile or test extra still falls back
+gracefully. A 1440p desktop captured by the host and downscaled to a 1080p
+stream keeps the high-quality resampling without a 1440p decode.
+
+Frame-rate choices come from the active display's native modes plus 30/60 and
+its current rate. A 60 Hz phone offers 30/60, a 90 Hz phone offers 90, and a
+144 Hz phone offers 144 rather than a fixed 120 cap. Persisted values are
+clamped at launch; command-line extras remain a diagnostic override. See
 [`docs/verification/quality-matrix-2026-10-25.md`](../docs/verification/quality-matrix-2026-10-25.md).
 
 ### UDP liveness and recovery
@@ -207,8 +220,8 @@ never downgrade to plaintext if the certificate pin or token is wrong.
   continuously. H.264 remains a working fallback.
 - Real Honor TFY-LX1, 2.4 GHz channel 11, 1080p60 H.264 CQ 84: 60 fps
   arrived/decoded/presented, 2.6 Mbps p50, 1-2 queued decoder frames, ~141 ms
-  barcode latency. 1440p H.264 and HEVC are rejected by this SoC's decoder and
-  now fall back to 1080p. See
+  barcode latency. Both hardware decoders stop at 1920x1088; 1440p is filtered
+  from the dialog and saved/extras fall back to 1080p. See
   [`docs/verification/quality-matrix-2026-10-25.md`](../docs/verification/quality-matrix-2026-10-25.md).
 - Windows host reconnect: the host caches HEVC parameter sets and re-inserts
   them on reconnects; two consecutive Android sessions decoded at 1440p.

@@ -1,0 +1,56 @@
+# Honor TFY-LX1 decoder limits
+
+Captured from `adb shell dumpsys media.player` on 25 October 2026. Only the
+relevant excerpts are reproduced here.
+
+## Hardware H.264
+
+```text
+Decoder "OMX.qcom.video.decoder.avc" supports
+  attributes: hw-accelerated: 1
+  profile/levels: ... High/5
+  details:
+    string frame-rate-range = "1-120"
+    string measured-frame-rate-1920x1088-range = "180-190"
+    string performance-point-1920x1080-range = "30-30"
+    string size-range = "128x128-1920x1088"
+```
+
+The secure decoder has the same `size-range` and a 1-60 fps range. There is no
+other hardware H.264 decoder in the list.
+
+## Hardware HEVC
+
+```text
+Decoder "OMX.qcom.video.decoder.hevc" supports
+  attributes: hw-accelerated: 1
+  details:
+    string size-range = "128x128-1920x1088"
+```
+
+## Software H.264
+
+```text
+Decoder "c2.android.avc.decoder" supports
+  attributes: software-only: 1, hw-accelerated: 0
+  details:
+    string measured-frame-rate-1280x720-range = "27-28"
+    string measured-frame-rate-1920x1080-range = "8-12"
+    string size-range = "2x2-2560x2560"
+```
+
+## Software HEVC
+
+```text
+Decoder "c2.android.hevc.decoder" supports
+  attributes: software-only: 1, hw-accelerated: 0
+  details:
+    string size-range = "2x2-4096x4096"
+```
+
+## Conclusion
+
+The phone can allocate a 1440p software decoder but cannot decode even 1080p in
+software at a usable rate. Both hardware decoders stop at 1920x1088, so a
+2560x1440 H.264 or HEVC stream cannot configure, at any frame rate. The hardware
+limit is the SoC decoder block, not an OrchardPane software restriction.

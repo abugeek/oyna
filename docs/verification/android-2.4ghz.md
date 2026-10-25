@@ -8,11 +8,14 @@ barcode) at 1280x720, H.264, TLS 1.3 + AES-GCM pairing.
 
 > **2026-10-25 update.** A newer quality matrix tested 1080p60 and 1440p on the
 > same phone with Bluetooth off. H.264 1080p60 CQ 84 held 60 fps at ~2.6 Mbps
-> with 1-2 queued decoder frames; HEVC 1080p60 also held 60 fps. Both decoders
-> reject 1440p (`0xfffffc0e`) and the client now steps down to 1080p. The phone
-> was fixed at a 60 Hz display mode during these runs, so 90/120 presentation
-> was not measured. The Bluetooth coexistence conclusions below still stand.
-> See [`quality-matrix-2026-10-25.md`](quality-matrix-2026-10-25.md).
+> with 1-2 queued decoder frames; HEVC 1080p60 also held 60 fps. Both hardware
+> decoders advertise a maximum of 1920x1088 and reject 1440p at 30 and 60 fps;
+> the software decoders support the size but measure only 8-12 fps at 1080p.
+> The client now hides unsupported presets and falls back for saved/extras.
+> The phone was fixed at a 60 Hz display mode during these runs, so 90/120
+> presentation was not measured; the quality dialog now derives frame-rate
+> choices from the active display. The Bluetooth coexistence conclusions below
+> still stand. See [`quality-matrix-2026-10-25.md`](quality-matrix-2026-10-25.md).
 
 ## How to measure
 
