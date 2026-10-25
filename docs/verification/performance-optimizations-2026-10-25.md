@@ -171,9 +171,11 @@ client buffer blindly.
   path now parses Annex-B in place and writes AVCC lengths plus NAL payloads
   directly into the `CMBlockBuffer` VideoToolbox consumes. It no longer builds
   `[Data]`, then a length-prefixed `Data`, then copies that into the block
-  buffer. Keyframes still split only for parameter-set extraction; the iOS
-  Simulator build succeeds with the new path. The macOS native-client spike
-  still uses the old `CMBlockBufferReplaceDataBytes` copy path.
+  buffer. The helper is shared in `OrchardStreamCore`; keyframes still split
+  only for parameter-set extraction. The iOS Simulator build succeeds with the
+  new path. The macOS native client now uses the same helper and avoids its
+  previous per-frame `[NalUnit]` + `Data` + `CMBlockBufferReplaceDataBytes`
+  path; non-keyframe frames no longer split at all.
 
 ## macOS capture
 
@@ -242,8 +244,13 @@ default DXGI path is the live-reconfigure target.
   instead of the former ~190,000 ms baseline error, and audio resumed without
   a multi-second silent backlog.
 - iOS Simulator build with the single-copy AVCC block-buffer path: successful.
-- Windows host `cargo check` and 22 unit tests: successful; the live FPS path
-  is compile/test verified but still needs a real NVENC session run.
+- Windows host `cargo check`, release build, and 22 unit tests: successful.
+- Windows live NVENC validation on the RTX 5070 host: Android connected at
+  1080p60 over OPV2/UDP, capture/encode held 60 fps with ~2.1 ms average encode
+  time and zero stutters. A quality-dialog change logged the control-3 request,
+  rebuilt NVENC at 30 fps (encode ~30.0 fps, capture pacing still ~58-60), and a
+  second change restored 60 fps. No reconnect or dropped sender frames occurred
+  during the transitions.
 - macOS host release build: successful; signed host restarted and held
   1080p60 at 60 fps / ~1.8 Mbps with no ABR resolution changes in a two-minute
   live run.
@@ -254,17 +261,17 @@ default DXGI path is the live-reconfigure target.
    header, and packet object per event. A reusable outbound buffer with an
    owned copy at enqueue would reduce GC at 120 Hz. At roughly 8 KB/s of input
    this is a smaller win than the receive path above.
-2. **macOS native-client copy path.** The iOS decoder now builds AVCC directly
-   into its `CMBlockBuffer`; the `macos-client` spike still uses
-   `CMBlockBufferReplaceDataBytes` and can move to the same helper.
-3. **Host replay/sender copies.** The Swift encoder callback copies compressed
-   data into the Rust command queue by design; a bounded shared buffer protocol
-   would need careful lifetime work.
-4. **Host-side repeat/pacing.** The bounded idle-repeat and timer-pacer
+2. **Host replay/sender zero-copy.** The Swift encoder callback still forms a
+   `Data` for the compressed access unit, and the Rust sender copies it into
+   its command queue. A safe next step is an explicit retained-buffer handoff:
+   Rust owns a release callback and holds the Swift/CMBlockBuffer backing store
+   until the sender evicts or sends the frame. This needs a bounded lifetime
+   contract and tests for close/queue-eviction paths.
+3. **Host-side repeat/pacing.** The bounded idle-repeat and timer-pacer
    experiments both regressed this capture path and were reverted. A future
    design should move capture emission onto a dedicated encode queue and
    prove encoded fps plus ABR stability before enabling it.
-5. **Dynamic stream frame-rate profile.** Controls 2/3 are now live on Android
+4. **Dynamic stream frame-rate profile.** Controls 2/3 are now live on Android
    and Windows, with automatic thermal/power/repair-pressure shedding on
    Android. A fully automatic interaction-aware 60/90/120 policy still depends
    on OEM refresh behavior (this Honor stays at 60 in Auto).

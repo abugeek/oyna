@@ -231,11 +231,13 @@ private final class NativeRenderer {
     func push(accessUnit: Data, ptsUs: UInt64, keyframe: Bool) {
         queue.async { [weak self] in
             guard let self else { return }
-            let nals = splitAnnexB(accessUnit)
+            let nals = (keyframe || self.frames == 0) ? splitAnnexB(accessUnit) : []
             if self.frames == 0 {
                 log("first video frame bytes=\(accessUnit.count) nals=\(nals.count) key=\(keyframe)")
             }
-            guard !nals.isEmpty else { return }
+            if keyframe || self.frames == 0 {
+                guard !nals.isEmpty else { return }
+            }
 
             if keyframe {
                 self.keyframes += 1
@@ -247,49 +249,18 @@ private final class NativeRenderer {
                 return
             }
 
-            var encoded = Data()
-            for nal in nals where nal.type != 32 && nal.type != 33 && nal.type != 34 {
-                var length = UInt32(nal.data.count).bigEndian
-                withUnsafeBytes(of: &length) { encoded.append(contentsOf: $0) }
-                encoded.append(nal.data)
-            }
-            guard !encoded.isEmpty else { return }
-
-            var blockBuffer: CMBlockBuffer?
-            let blockStatus = CMBlockBufferCreateWithMemoryBlock(
-                allocator: kCFAllocatorDefault,
-                memoryBlock: nil,
-                blockLength: encoded.count,
-                blockAllocator: kCFAllocatorDefault,
-                customBlockSource: nil,
-                offsetToData: 0,
-                dataLength: encoded.count,
-                flags: 0,
-                blockBufferOut: &blockBuffer
-            )
-            guard blockStatus == kCMBlockBufferNoErr, let blockBuffer else {
-                log("CMBlockBufferCreate failed: \(blockStatus)")
+            guard let avcc = try? AnnexB.makeAVCCBlockBuffer(accessUnit, codec: .hevc) else {
+                log("AVCC block buffer conversion failed")
                 return
             }
-            let replaceStatus = encoded.withUnsafeBytes { bytes in
-                CMBlockBufferReplaceDataBytes(
-                    with: bytes.baseAddress!,
-                    blockBuffer: blockBuffer,
-                    offsetIntoDestination: 0,
-                    dataLength: encoded.count
-                )
-            }
-            guard replaceStatus == kCMBlockBufferNoErr else {
-                log("CMBlockBufferReplaceDataBytes failed: \(replaceStatus)")
-                return
-            }
+            let (blockBuffer, encodedSize) = avcc
 
             var timing = CMSampleTimingInfo(
                 duration: CMTime(value: 1, timescale: CMTimeScale(self.fps)),
                 presentationTimeStamp: CMTime(value: Int64(ptsUs), timescale: 1_000_000),
                 decodeTimeStamp: .invalid
             )
-            var sampleSize = encoded.count
+            var sampleSize = encodedSize
             var sampleBuffer: CMSampleBuffer?
             let sampleStatus = CMSampleBufferCreateReady(
                 allocator: kCFAllocatorDefault,
@@ -313,7 +284,7 @@ private final class NativeRenderer {
                 attachmentMode: 1
             )
             if self.frames < 3 {
-                log("enqueue frame \(self.frames) encoded=\(encoded.count) pts=\(ptsUs)")
+                log("enqueue frame \(self.frames) encoded=\(encodedSize) pts=\(ptsUs)")
             }
             self.displayLayer.enqueue(sampleBuffer)
             self.frames += 1

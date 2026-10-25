@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreMedia
 import Testing
 @testable import OrchardStreamCore
 
@@ -47,6 +48,20 @@ import Testing
 @Test func hevcParameterSetsAreNotSentAsSlices() {
     let units = [Data([64,1,5]), Data([66,1,6]), Data([68,1,7]), Data([38,1,8])]
     #expect(AnnexB.lengthPrefixed(units, codec: .hevc) == Data([0,0,0,3,38,1,8]))
+}
+
+@Test func avccBlockBufferSkipsParameterSetsAndWritesLengths() throws {
+    let bytes = Data([0,0,0,1,0x67,0x12,0,0,1,0x68,0x56,0,0,0,1,0x65,0x78,0])
+    let (block, size) = try AnnexB.makeAVCCBlockBuffer(bytes, codec: .h264)
+    #expect(size == 6)
+    var pointer: UnsafeMutablePointer<Int8>?
+    var lengthAtOffset = 0
+    var totalLength = 0
+    #expect(CMBlockBufferGetDataPointer(block, atOffset: 0,
+        lengthAtOffsetOut: &lengthAtOffset, totalLengthOut: &totalLength,
+        dataPointerOut: &pointer) == kCMBlockBufferNoErr)
+    let output = UnsafeRawBufferPointer(start: pointer, count: size)
+    #expect(Array(output) == [0,0,0,2,0x65,0x78])
 }
 
 @Test func helloAckUsesNegotiatedCodecAndRejectsInvalidTransport() throws {

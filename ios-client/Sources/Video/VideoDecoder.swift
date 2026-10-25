@@ -41,7 +41,7 @@ final class VideoDecoder {
             }
         }
         guard let session, let format, gate.admit(isKeyframe: frame.isKeyframe) else { return nil }
-        let (block, encodedSize) = try makeEncodedBlockBuffer(frame.data)
+        let (block, encodedSize) = try AnnexB.makeAVCCBlockBuffer(frame.data, codec: stream.codec)
         var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: Int32(stream.fps)),
             presentationTimeStamp: CMTime(value: Int64(frame.ptsMicroseconds), timescale: 1_000_000),
             decodeTimeStamp: .invalid)
@@ -66,82 +66,6 @@ final class VideoDecoder {
         try check(result.0, "Decode output")
         gate.decoded()
         return result.1
-    }
-
-    /// Converts Annex-B directly into the CMBlockBuffer that VideoToolbox
-    /// consumes. The old path split into `[Data]`, built a length-prefixed
-    /// `Data`, then copied that into the block buffer: three copies per access
-    /// unit. This parses the source bytes in place and copies once.
-    private func makeEncodedBlockBuffer(_ data: Data) throws -> (CMBlockBuffer, Int) {
-        let codec = stream.codec
-        var total = 0
-        forEachNAL(data) { _, length, byte in
-            if !codec.parameterSetTypes.contains(codec.nalType(byte)) {
-                total += 4 + length
-            }
-        }
-        guard total > 0 else { throw WireError.malformed("access unit has no frame NAL") }
-
-        var block: CMBlockBuffer?
-        try check(CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
-            blockLength: total, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
-            offsetToData: 0, dataLength: total, flags: 0, blockBufferOut: &block),
-            "Allocate encoded frame")
-        guard let block else { throw ClientError.message("Missing encoded frame buffer.") }
-
-        var lengthAtOffset = 0
-        var totalLength = 0
-        var rawPointer: UnsafeMutablePointer<Int8>?
-        try check(CMBlockBufferGetDataPointer(block, atOffset: 0,
-            lengthAtOffsetOut: &lengthAtOffset, totalLengthOut: &totalLength,
-            dataPointerOut: &rawPointer), "Open encoded frame buffer")
-        guard let rawPointer else { throw ClientError.message("Missing encoded frame storage.") }
-        let destination = UnsafeMutableRawPointer(rawPointer)
-        var offset = 0
-        forEachNAL(data) { pointer, length, byte in
-            if codec.parameterSetTypes.contains(codec.nalType(byte)) { return }
-            var bigEndianLength = UInt32(length).bigEndian
-            withUnsafeBytes(of: &bigEndianLength) { bytes in
-                destination.advanced(by: offset).copyMemory(from: bytes.baseAddress!, byteCount: 4)
-            }
-            destination.advanced(by: offset + 4).copyMemory(from: pointer, byteCount: length)
-            offset += 4 + length
-        }
-        return (block, total)
-    }
-
-    /// Calls `body` with each non-empty NAL payload and its first byte. Start
-    /// codes are consumed; trailing zero padding is trimmed, matching AnnexB.
-    private func forEachNAL(_ data: Data, _ body: (UnsafeRawPointer, Int, UInt8) -> Void) {
-        data.withUnsafeBytes { raw in
-            let bytes = raw.bindMemory(to: UInt8.self)
-            guard let base = bytes.baseAddress else { return }
-            func emit(start: Int, end: Int) {
-                var end = end
-                while end > start, bytes[end - 1] == 0 { end -= 1 }
-                guard end > start else { return }
-                body(UnsafeRawPointer(base.advanced(by: start)), end - start, bytes[start])
-            }
-
-            var start: Int?
-            var index = 0
-            while index + 3 <= bytes.count {
-                let length: Int
-                if index + 4 <= bytes.count, bytes[index] == 0, bytes[index + 1] == 0,
-                   bytes[index + 2] == 0, bytes[index + 3] == 1 {
-                    length = 4
-                } else if bytes[index] == 0, bytes[index + 1] == 0, bytes[index + 2] == 1 {
-                    length = 3
-                } else {
-                    index += 1
-                    continue
-                }
-                if let start { emit(start: start, end: index) }
-                start = index + length
-                index += length
-            }
-            if let start { emit(start: start, end: bytes.count) }
-        }
     }
 
     private func configure(parameterSets sets: [Data]) throws {
