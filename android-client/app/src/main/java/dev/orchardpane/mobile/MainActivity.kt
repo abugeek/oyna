@@ -6,6 +6,7 @@ import android.content.Context
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.SurfaceTexture
+import android.graphics.Typeface
 import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -61,6 +62,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
     private lateinit var surfaceView: View
     private lateinit var statusView: TextView
+    private lateinit var statsView: TextView
     private lateinit var relativeButton: Button
     private lateinit var keyboardButton: Button
     private lateinit var pairingButton: Button
@@ -97,6 +99,8 @@ class MainActivity : ComponentActivity() {
     private var pairingCode: String? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var telemetry: StreamTelemetry? = null
+    private var playbackClock: PlaybackClock? = null
+    private var lastVideoSize: StreamClient.VideoSize? = null
     private var vsyncAligner: VsyncAligner? = null
     private var latencyProbe: LatencyProbe? = null
     private var client: StreamClient? = null
@@ -245,6 +249,41 @@ class MainActivity : ComponentActivity() {
         // status text from covering it in diagnostic runs.
         if (latencyProbe != null) {
             statusView.visibility = View.GONE
+        }
+
+        statsView = TextView(this).apply {
+            setTextColor(0xFFE8E8E8.toInt())
+            textSize = 9.5f
+            typeface = Typeface.MONOSPACE
+            setPadding(12.dp, 8.dp, 12.dp, 8.dp)
+            setBackgroundColor(0xB0000000.toInt())
+            maxLines = 5
+            text = "waiting for stream..."
+            visibility = if (intent.getBooleanExtra("showStats", false)) View.VISIBLE else View.GONE
+            setOnClickListener { visibility = View.GONE }
+            setOnLongClickListener {
+                getSystemService(ClipboardManager::class.java)
+                    ?.setPrimaryClip(ClipData.newPlainText("Orchard stats", text))
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.stats_copied,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                true
+            }
+        }
+        root.addView(
+            statsView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.START,
+            ).apply { setMargins(20.dp, 20.dp, 20.dp, 20.dp) },
+        )
+        statusView.setOnLongClickListener {
+            statsView.visibility =
+                if (statsView.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            true
         }
 
         keyboardInput = RemoteEditText(this).apply {
@@ -513,8 +552,16 @@ class MainActivity : ComponentActivity() {
             requestedBitrateKbps = quality.bitrateKbps,
             requestedQualityPercent = quality.qualityPercent,
         )
-        val maxJitterMs = intent.getIntExtra("maxJitterMs", DEFAULT_MAX_JITTER_MS).coerceIn(20, 400)
-        val clock = PlaybackClock(maxDelayNs = maxJitterMs * 1_000_000L)
+        val initialJitterMs = when {
+            quality.maxJitterMs <= 80 -> 20L
+            quality.maxJitterMs <= 180 -> 35L
+            else -> 50L
+        }.coerceAtMost(quality.maxJitterMs.toLong())
+        val clock = PlaybackClock(
+            maxDelayNs = quality.maxJitterMs * 1_000_000L,
+            initialDelayNs = initialJitterMs * 1_000_000L,
+        )
+        playbackClock = clock
         val videoDecoder = VideoDecoder(
             clock = clock,
             telemetry = stats,
@@ -547,6 +594,7 @@ class MainActivity : ComponentActivity() {
             }
             launch {
                 stream.videoSize.filterNotNull().collect { size ->
+                    lastVideoSize = size
                     stats.configure(size.transport, size.fps)
                     clock.setFrameRate(size.fps)
                     streamWidth = size.width
@@ -613,7 +661,11 @@ class MainActivity : ComponentActivity() {
                 var warned = false
                 while (isActive) {
                     delay(1_000)
-                    val maxGapMs = stats.flush()
+                    val report = stats.flush()
+                    if (statsView.visibility == View.VISIBLE) {
+                        runOnUiThread { statsView.text = report.hud }
+                    }
+                    val maxGapMs = report.maxGapMs
                     if (maxGapMs < 0) continue
                     stalled.addLast(maxGapMs >= COEX_STALL_MS)
                     if (stalled.size > COEX_WINDOW_SECONDS) stalled.removeFirst()
@@ -706,6 +758,8 @@ class MainActivity : ComponentActivity() {
         decoder = null
         audioPlayer?.stop()
         audioPlayer = null
+        playbackClock = null
+        lastVideoSize = null
     }
 
     private fun updatePairingButton() {
@@ -731,6 +785,23 @@ class MainActivity : ComponentActivity() {
         }
         qualityButton.text = getString(R.string.quality_button, quality.height)
         qualityButton.contentDescription = getString(R.string.quality_description, quality.summary)
+    }
+
+    /** Updates SurfaceFlinger/ARR votes after a live frame-rate change. */
+    private fun applySurfaceCadence(fps: Int) {
+        if (Build.VERSION.SDK_INT >= 35) {
+            runCatching { surfaceView.requestedFrameRate = fps.toFloat() }
+                .onFailure { Log.w("OrchardMobile", "requestedFrameRate failed", it) }
+        }
+        val active = surface
+        if (active != null && surfaceView is SurfaceView) {
+            runCatching {
+                active.setFrameRate(
+                    fps.toFloat(),
+                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                )
+            }.onFailure { Log.w("OrchardMobile", "setFrameRate failed", it) }
+        }
     }
 
     /** Active panel rate; this is the hard upper bound for a stream. */
@@ -893,6 +964,19 @@ class MainActivity : ComponentActivity() {
         addLabel(getString(R.string.quality_cq))
         val qualitySpinner = spinner(qualityLabels, qualityValues.indexOf(quality.qualityPercent))
         addRow(qualitySpinner)
+        val jitterValues = (listOf(70, 150, 300) + quality.maxJitterMs).distinct().sorted()
+        fun jitterLabel(value: Int): String = when (value) {
+            70 -> getString(R.string.quality_jitter_low)
+            150 -> getString(R.string.quality_jitter_balanced)
+            300 -> getString(R.string.quality_jitter_smooth)
+            else -> getString(R.string.quality_jitter_value, value)
+        }
+        addLabel(getString(R.string.quality_jitter))
+        val jitterSpinner = spinner(
+            jitterValues.map(::jitterLabel),
+            jitterValues.indexOf(quality.maxJitterMs),
+        )
+        addRow(jitterSpinner)
         addLabel(getString(R.string.quality_codec))
         val codecSpinner = spinner(codecLabels, if (quality.forceH264) 0 else 1)
         addRow(codecSpinner)
@@ -935,13 +1019,51 @@ class MainActivity : ComponentActivity() {
                     bitrateKbps = bitrate,
                     qualityPercent = qualityValues[qualitySpinner.selectedItemPosition],
                     forceH264 = codecSpinner.selectedItemPosition == 0,
+                    maxJitterMs = jitterValues[jitterSpinner.selectedItemPosition],
                 ).normalized()
+                val previous = quality
+                val liveFieldsOnly = updated.copy(
+                    fps = previous.fps,
+                    bitrateKbps = previous.bitrateKbps,
+                ) == previous
                 quality = updated
                 StreamQuality.save(this@MainActivity, updated)
                 updateQualityButton()
                 dialog.dismiss()
                 if (sessionStarted) {
-                    restartSession()
+                    val live = liveFieldsOnly &&
+                        (updated.fps == previous.fps ||
+                            client?.setHostFrameRate(updated.fps) == true) &&
+                        (updated.bitrateKbps == previous.bitrateKbps ||
+                            client?.setHostBitrate(updated.bitrateKbps) == true)
+                    if (live) {
+                        playbackClock?.setFrameRate(updated.fps)
+                        telemetry?.updateFps(updated.fps)
+                        applySurfaceCadence(updated.fps)
+                        if (updated.fps != previous.fps) {
+                            lastVideoSize?.let { size ->
+                                statusView.text = getString(
+                                    R.string.status_stream,
+                                    size.codec,
+                                    size.width,
+                                    size.height,
+                                    updated.fps,
+                                    size.transport,
+                                )
+                            }
+                        }
+                        Toast.makeText(
+                            this@MainActivity,
+                            if (updated.fps != previous.fps) {
+                                getString(R.string.frame_rate_applied, updated.fps)
+                            } else {
+                                getString(R.string.settings_applied)
+                            },
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        restartSession()
+                    }
                 }
             }
         }
@@ -1744,7 +1866,6 @@ class MainActivity : ComponentActivity() {
          * Jitter buffer ceiling. It bounds added latency; outages longer than
          * this (e.g. Bluetooth coexistence slices) show as a brief hitch.
          */
-        private const val DEFAULT_MAX_JITTER_MS = 150
         private const val COEX_STALL_MS = 150
         private const val COEX_WINDOW_SECONDS = 8
         private const val COEX_STALLED_SECONDS = 5

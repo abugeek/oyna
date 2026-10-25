@@ -19,6 +19,14 @@ import java.util.Locale
 class StreamTelemetry(
     private val tag: String = "OrchardStats",
 ) {
+    data class Report(
+        val maxGapMs: Int,
+        /** Full logcat line, also useful when copied to a bug report. */
+        val logLine: String,
+        /** Short multi-line overlay for on-device debugging. */
+        val hud: String,
+    )
+
     enum class Drop { CHANNEL, INPUT_BUFFER, WAIT_KEYFRAME, STALE }
 
     private val lock = Any()
@@ -31,6 +39,9 @@ class StreamTelemetry(
     private var audioBytes = 0L
     private var lastArrivalNs = 0L
     private var lastPtsUs = Long.MIN_VALUE
+    private var windowFirstPtsUs = Long.MIN_VALUE
+    private var windowLastPtsUs = Long.MIN_VALUE
+    private var windowPtsFrames = 0
     private val ptsGapsUs = IntSamples()
     private var hostSkips = 0
     private val arrivalGapsUs = IntSamples()
@@ -60,6 +71,11 @@ class StreamTelemetry(
         this.fps = fps.coerceIn(1, 240)
     }
 
+    /** Updates the target cadence after a live host frame-rate change. */
+    fun updateFps(fps: Int) = synchronized(lock) {
+        this.fps = fps.coerceIn(1, 240)
+    }
+
     /** Appends caller-owned counters (e.g. UDP receiver stats) to each line. */
     fun setExtra(provider: () -> String) = synchronized(lock) {
         extra = provider
@@ -74,6 +90,9 @@ class StreamTelemetry(
                 arrivalGapsUs.add(((nowNs - lastArrivalNs) / 1_000L).toInt())
             }
             lastArrivalNs = nowNs
+            if (windowFirstPtsUs == Long.MIN_VALUE) windowFirstPtsUs = ptsUs
+            windowLastPtsUs = ptsUs
+            windowPtsFrames++
             if (lastPtsUs != Long.MIN_VALUE && ptsUs > lastPtsUs) {
                 val gapUs = ptsUs - lastPtsUs
                 ptsGapsUs.add(gapUs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
@@ -123,17 +142,24 @@ class StreamTelemetry(
     }
 
     /**
-     * Emits one log line and resets the window. Call once per second.
-     * Returns the window's longest gap between frame arrivals in milliseconds,
-     * or -1 when no frames arrived.
+     * Emits one log line, builds a compact overlay, and resets the window.
+     * Call once per second. [Report.maxGapMs] is -1 when no frames arrived.
      */
-    fun flush(): Int {
+    fun flush(): Report {
         var maxGapMs = -1
+        var hud = ""
         val line = synchronized(lock) {
             maxGapMs = arrivalGapsUs.maxMs()
+            val sourceFps = if (windowPtsFrames > 1 && windowLastPtsUs > windowFirstPtsUs) {
+                ((windowPtsFrames - 1) * 1_000_000L / (windowLastPtsUs - windowFirstPtsUs)).toInt()
+            } else {
+                0
+            }
+            val more = extra()
             val line = buildString {
                 append(transport).append(' ')
                 append("arr=").append(arrived).append(" key=").append(arrivedKeyframes)
+                append(" src=").append(sourceFps)
                 append(" vkbps=").append(videoBytes * 8 / 1000)
                 append(" akbps=").append(audioBytes * 8 / 1000)
                 append(" gap=").append(arrivalGapsUs.summaryMs())
@@ -146,8 +172,19 @@ class StreamTelemetry(
                 append(" dlat=").append(decodeLatencyUs.summaryMs())
                 append(" pres=").append(presented).append(" pgap=").append(presentGapsUs.summaryMs())
                 append(" stutter=").append(stutters)
-                val more = extra()
                 if (more.isNotEmpty()) append(' ').append(more)
+            }
+            hud = buildString {
+                append(transport).append("  src=").append(sourceFps)
+                append("  target=").append(fps).append(" fps  ")
+                append("%.1f".format(Locale.ROOT, videoBytes * 8 / 1_000_000.0)).append(" Mbps\n")
+                append("arr=").append(arrived).append(" pres=").append(presented)
+                append(" stutter=").append(stutters).append(" drop=")
+                append(drops.sum()).append('\n')
+                append("gap ").append(arrivalGapsUs.summaryMs())
+                append("  q ").append(excessDelayUs.summaryMs())
+                append("  dlat ").append(decodeLatencyUs.summaryMs())
+                if (more.isNotEmpty()) append('\n').append(more)
             }
             if (windowMinDelayUs != Long.MAX_VALUE) {
                 baselineMins.addLast(windowMinDelayUs)
@@ -160,6 +197,9 @@ class StreamTelemetry(
             audioBytes = 0
             arrivalGapsUs.clear()
             ptsGapsUs.clear()
+            windowFirstPtsUs = Long.MIN_VALUE
+            windowLastPtsUs = Long.MIN_VALUE
+            windowPtsFrames = 0
             hostSkips = 0
             excessDelayUs.clear()
             drops.fill(0)
@@ -175,7 +215,7 @@ class StreamTelemetry(
             line
         }
         Log.i(tag, line)
-        return maxGapMs
+        return Report(maxGapMs, line, hud)
     }
 
     /** Small reusable sample buffer with p50/p95/max in milliseconds. */

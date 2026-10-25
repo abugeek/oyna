@@ -35,7 +35,12 @@ supports OPV1/TCP plus OPV2/UDP media through the shared Rust FEC/reorder
 receiver. Fresh installs start at 1080p60, CQ 84, with an 8 Mbps ceiling; a
 Stream quality dialog offers resolution presets filtered by the hardware
 decoder, frame rates derived from the active display (30/60 on a 60 Hz phone,
-up to the panel maximum), CQ 60/72/84/92, and codec. A 1440p profile that the
+up to the panel maximum), CQ 60/72/84/92, codec, and a 70/150/300 ms latency
+vs. smoothness playout profile. Frame-rate and bitrate-only changes apply live
+through host controls 3/2 without reconnecting. A live HUD (long-press the
+status text or pass `showStats`) exposes source/target fps, stutters, network
+gaps, jitter buffer, decoder queue, and NACK counters, and can copy a snapshot
+to the clipboard. A 1440p profile that the
 phone cannot decode automatically steps down to 1080p; unsupported presets are
 not offered. UDP sessions use a one-second host heartbeat and renegotiate after
 three seconds of silence or a default-network change; three failed recoveries

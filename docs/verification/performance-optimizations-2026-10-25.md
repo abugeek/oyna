@@ -51,6 +51,40 @@ pass. Full transport suite: 97 passed.
   playout margin; a 1 ms bucket can only make the shrink target more
   conservative, never less.
 
+## Android latency profile and live diagnostics
+
+The Stream quality dialog now has a persisted **latency vs. smoothness** profile
+that controls the adaptive playout clock, not the encoder:
+
+- Low latency: 70 ms jitter ceiling, 20 ms initial playout delay.
+- Balanced: 150 ms ceiling, 35 ms initial delay (default).
+- Smooth: 300 ms ceiling, 50 ms initial delay.
+
+The existing `maxJitterMs` intent override is still honored and now also
+persists. This gives a clean-link user a lower-latency option without making a
+2.4 GHz user tune build flags or external settings.
+
+Frame-rate-only changes now use host control 3 (`frameRateControl`) and update
+the playout clock, SurfaceFlinger cadence, telemetry target, and next handshake
+without reconnecting. A bitrate-ceiling-only change uses control 2. This matches
+the control paths iOS and the Windows viewer already used, works on both the
+macOS and Windows hosts, and avoids a keyframe/recovery cycle for simple
+30/60/90 or 2.4 GHz bitrate adjustments.
+
+A compact on-device HUD is available from a long-press of the status text or
+`showStats`. It reports source and target fps, arrival/presentation counts,
+stutters, bitrate, arrival gap, queueing, decode latency, jitter buffer,
+decoder queue, and UDP/NACK counters. Tapping hides it; long-pressing copies the
+snapshot to the clipboard for a bug report.
+
+The HUD immediately exposed a real source-rate issue on the test Mac: a static
+screen can make ScreenCaptureKit deliver only 51-57 completed frames while the
+client still targets 60 fps. The resulting 16.7/33.3 ms PTS gaps show up as
+`hskip`, `pgap`, and `stutter` even though network loss is zero. That is a
+source cadence/cadence-conversion problem, not packet loss; the next useful
+optimization is either host-side frame repetition/steady capture pacing or
+client-side source-rate adaptation.
+
 ## iOS decoder and capture
 
 - VideoToolbox now explicitly enables hardware-accelerated decoding and sets
@@ -82,6 +116,18 @@ pass. Full transport suite: 97 passed.
   warm-up second, and 16-22 ms display latency.
 - Android 720p60 live run: 60 arrived / 60 decoded / 59-60 presented, zero
   stutters, 12-16 ms display latency after warm-up, and no NACKs.
+- Latency profiles and the live HUD were exercised at 1080p60. The HUD showed
+  the host's static-screen source rate (51-57 fps) alongside the 60 fps target,
+  making the resulting cadence gaps visible without packet loss. Balanced
+  (150 ms) remains the default because it absorbs that cadence variance better
+  than the 70 ms profile.
+- Live frame-rate control was exercised from the quality dialog: changing
+  1080p60 to 1080p30 updated the host capture to 29.4 fps without a reconnect,
+  updated the status and HUD target, and kept the session connected.
+- Live bitrate control was exercised the same way: changing the ceiling from
+  8000 to 4000 kbps logged `encoder bitrate -> 4000 kbps` on the host while
+  frame counters continued without a reconnect. The measured CQ bitrate stayed
+  near 1.8 Mbps because the ceiling was not the active constraint.
 - iOS Simulator build: successful.
 - macOS host release build: successful; signed host restarted and held
   1080p60 at 60 fps / ~1.8 Mbps with no ABR resolution changes in a two-minute

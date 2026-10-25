@@ -54,13 +54,13 @@ class StreamClient(
     udp: Boolean = true,
     private val forceH264: Boolean = false,
     pairingCode: String? = null,
-    private val requestedFps: Int = 60,
+    @Volatile private var requestedFps: Int = 60,
     private val telemetry: StreamTelemetry? = null,
     /** Diagnostic switch: false keeps UDP even when frame completion is poor. */
     private val udpLossFallback: Boolean = true,
     private val requestedWidth: Int = 1280,
     private val requestedHeight: Int = 720,
-    private val requestedBitrateKbps: Int = 6_000,
+    @Volatile private var requestedBitrateKbps: Int = 6_000,
     private val requestedQualityPercent: Int = 72,
 ) {
     data class Frame(
@@ -324,6 +324,7 @@ class StreamClient(
     private var udpSessionId = 0
     @Volatile
     private var udpSourcePort = 0
+    @Volatile
     private var currentFps = 30
 
     /** Supplies the actual MediaCodec input backlog for receiver reports. */
@@ -447,6 +448,37 @@ class StreamClient(
         if (connected) {
             enqueue(Packet(TYPE_CONTROL, byteArrayOf(CONTROL_REQUEST_KEYFRAME.toByte())))
         }
+    }
+
+    /**
+     * Changes the host capture/encode cadence without reconnecting, when the
+     * host advertises control 3. The next handshake also uses the new rate, so
+     * a later radio recovery does not undo the change.
+     */
+    fun setHostFrameRate(fps: Int): Boolean {
+        if (!connected || !_features.value.frameRateControl) {
+            return false
+        }
+        val clean = fps.coerceIn(1, 240)
+        requestedFps = clean
+        currentFps = clean
+        sendControl(CONTROL_FRAME_RATE, clean)
+        return true
+    }
+
+    /**
+     * Changes the encoder bitrate ceiling without reconnecting. The host's own
+     * ABR remains in control below this ceiling, and the next handshake keeps
+     * the new value if the transport has to recover.
+     */
+    fun setHostBitrate(kbps: Int): Boolean {
+        if (!connected) {
+            return false
+        }
+        val clean = kbps.coerceIn(1_000, 100_000)
+        requestedBitrateKbps = clean
+        sendControl(CONTROL_SET_BITRATE, clean)
+        return true
     }
 
     fun setAudio(enabled: Boolean) {
@@ -1343,6 +1375,8 @@ class StreamClient(
         private const val TYPE_CLIPBOARD = 14
         private const val TYPE_NOTICE = 15
         private const val CONTROL_REQUEST_KEYFRAME = 1
+        private const val CONTROL_SET_BITRATE = 2
+        private const val CONTROL_FRAME_RATE = 3
         private const val CONTROL_CAPABILITIES = 20
         private const val CONTROL_AUDIO = 21
         private const val CONTROL_SELECT_DISPLAY = 22

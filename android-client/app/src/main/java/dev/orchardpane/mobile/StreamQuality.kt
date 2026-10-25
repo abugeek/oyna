@@ -19,6 +19,12 @@ data class StreamQuality(
     val bitrateKbps: Int = DEFAULT_BITRATE_KBPS,
     val qualityPercent: Int = DEFAULT_QUALITY_PERCENT,
     val forceH264: Boolean = true,
+    /**
+     * Maximum playout jitter the clock may grow to. A smaller value gives a
+     * lower glass-to-glass latency on a clean link; a larger value absorbs
+     * longer Wi-Fi stalls before frames start missing their slots.
+     */
+    val maxJitterMs: Int = DEFAULT_MAX_JITTER_MS,
 ) {
     fun normalized(): StreamQuality {
         val cleanWidth = ((width.coerceIn(320, 7680) + 1) / 2) * 2
@@ -29,12 +35,14 @@ data class StreamQuality(
             fps = fps.coerceIn(1, 240),
             bitrateKbps = bitrateKbps.coerceIn(MIN_BITRATE_KBPS, MAX_BITRATE_KBPS),
             qualityPercent = qualityPercent.coerceIn(MIN_QUALITY_PERCENT, MAX_QUALITY_PERCENT),
+            maxJitterMs = maxJitterMs.coerceIn(MIN_JITTER_MS, MAX_JITTER_MS),
         )
     }
 
     val summary: String
         get() = "${width}x${height}@${fps} · ${bitrateKbps / 1000}M · " +
-            "CQ$qualityPercent · ${if (forceH264) "H.264" else "HEVC"}"
+            "CQ$qualityPercent · ${if (forceH264) "H.264" else "HEVC"} · " +
+            "JB${maxJitterMs}ms"
 
     companion object {
         const val DEFAULT_WIDTH = 1920
@@ -46,6 +54,9 @@ data class StreamQuality(
         const val MAX_BITRATE_KBPS = 100_000
         const val MIN_QUALITY_PERCENT = 50
         const val MAX_QUALITY_PERCENT = 95
+        const val DEFAULT_MAX_JITTER_MS = 150
+        const val MIN_JITTER_MS = 60
+        const val MAX_JITTER_MS = 400
 
         private const val PREFS = "stream_quality"
         private const val KEY_WIDTH = "width"
@@ -54,6 +65,7 @@ data class StreamQuality(
         private const val KEY_BITRATE = "bitrate"
         private const val KEY_QUALITY = "quality"
         private const val KEY_H264 = "h264"
+        private const val KEY_JITTER = "maxJitterMs"
 
         val resolutions = listOf(
             Resolution("540p", 960, 540),
@@ -71,6 +83,7 @@ data class StreamQuality(
                 bitrateKbps = prefs.getInt(KEY_BITRATE, DEFAULT_BITRATE_KBPS),
                 qualityPercent = prefs.getInt(KEY_QUALITY, DEFAULT_QUALITY_PERCENT),
                 forceH264 = prefs.getBoolean(KEY_H264, true),
+                maxJitterMs = prefs.getInt(KEY_JITTER, DEFAULT_MAX_JITTER_MS),
             ).normalized()
         }
 
@@ -83,6 +96,7 @@ data class StreamQuality(
                 .putInt(KEY_BITRATE, clean.bitrateKbps)
                 .putInt(KEY_QUALITY, clean.qualityPercent)
                 .putBoolean(KEY_H264, clean.forceH264)
+                .putInt(KEY_JITTER, clean.maxJitterMs)
                 .apply()
         }
 
@@ -115,6 +129,11 @@ data class StreamQuality(
             }
             if (intent.hasExtra("h264")) {
                 next = next.copy(forceH264 = intent.getBooleanExtra("h264", base.forceH264))
+            }
+            if (intent.hasExtra("maxJitterMs")) {
+                next = next.copy(
+                    maxJitterMs = intent.getIntExtra("maxJitterMs", base.maxJitterMs),
+                )
             }
             return next.normalized()
         }

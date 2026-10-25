@@ -24,8 +24,19 @@ would add a composition layer without helping the video/IME path.
 - Stream quality dialog: 540p/720p/1080p/1440p filtered by the hardware
   decoder's supported size, frame rates derived from the active display's
   native modes (30/60 on a 60 Hz panel, up to the panel maximum, 240 fps
-  ceiling), bitrate ceiling, CQ 60/72/84/92, and codec. Choices are persisted;
-  intent extras override them for test runs.
+  ceiling), bitrate ceiling, CQ 60/72/84/92, codec, and a latency vs.
+  smoothness playout profile (70/150/300 ms). Choices are persisted; intent
+  extras override them for test runs.
+- On-device diagnostics: long-press the status text (or pass `showStats`) to
+  toggle a compact live HUD with source/target fps, arrival/presentation
+  counts, stutters, bitrate, gap/queue/decode latency, jitter buffer, decoder
+  queue, and UDP/NACK counters. Tap the HUD to hide it; long-press it to copy
+  the current snapshot to the clipboard.
+- Changing only the frame rate and/or bitrate ceiling applies live through host
+  controls 3 and 2; resolution, CQ, codec, or latency-profile changes still
+  restart the media session. A frame-rate change also updates the playout clock,
+  SurfaceFlinger cadence, telemetry target, and the next handshake, so a later
+  recovery keeps the new rate.
 - OPV2/UDP media through the shared Rust FEC/reorder receiver (JNI), with
   automatic fallback to OPV1/TCP when host-initiated UDP is unreachable.
 - UDP liveness recovery: the host sends an idle OPV2 heartbeat, and the client
@@ -117,6 +128,8 @@ The host defaults to `192.168.1.5:5901`. Optional extras:
 | `fps` | int | `60` | Requested maximum frame rate (1..240; normal UI is capped to the active display) |
 | `bitrate` | int | `8000` | Bitrate ceiling in kbps |
 | `quality` | int | `84` | Constant-quality target (50..95) |
+| `maxJitterMs` | int | `150` | Playout jitter ceiling (60..400); lower is snappier, higher absorbs longer stalls |
+| `showStats` | boolean | `false` | Show the live diagnostics HUD at launch |
 | `pairing` / `pairingCode` | string | unset | Base64 host pairing code; enables pinned TLS 1.3 |
 
 The app retries automatically if the host disconnects.
@@ -129,6 +142,13 @@ spend up to the ceiling. CQ is the main perceptual-quality control; CQ 84 was
 the best balance on the 2.4 GHz Honor test, using about 2.6 Mbps at 1080p60.
 The host also uses receiver reports to lower bitrate and resolution when a link
 degrades. Use 720p or 540p and a 2-4 Mbps ceiling on a congested 2.4 GHz link.
+
+The latency profile controls the adaptive playout buffer, not the encoder. On a
+clean link **Low latency (70 ms)** starts near 20 ms of playout delay and gives
+the snappiest input response; **Balanced (150 ms)** is the default; **Smooth
+(300 ms)** gives the clock more room to absorb a 2.4 GHz/Bluetooth stall before
+frames miss a refresh. The profile is persisted and shown as `JB...ms` in the
+quality summary.
 
 Resolution choices are filtered by the selected codec's **hardware** decoder
 capabilities, not by an app limit. The Honor reports
