@@ -38,6 +38,9 @@ impl OpusFrameEncoder {
             opus_rs::OpusEncoder::new(48_000, usize::from(CHANNELS), opus_rs::Application::Audio)
                 .map_err(|error| format!("create Opus encoder: {error}"))?;
         encoder.bitrate_bps = bitrate_bps;
+        // The library defaults to complexity 9. One stereo frame per 20 ms is
+        // cheap enough for the maximum, which spends more effort on analysis.
+        encoder.complexity = 10;
         Ok(Self {
             encoder,
             output: vec![0; MAX_PACKET_BYTES],
