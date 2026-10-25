@@ -225,6 +225,10 @@ never downgrade to plaintext if the certificate pin or token is wrong.
   barcode latency. Both hardware decoders stop at 1920x1088; 1440p is filtered
   from the dialog and saved/extras fall back to 1080p. See
   [`docs/verification/quality-matrix-2026-10-25.md`](../docs/verification/quality-matrix-2026-10-25.md).
+- Real Honor 90 Hz panel: vendor **Auto** refresh kept the active mode at 60;
+  **High** plus a screen cycle activated 90. A 720p90 H.264 replay then held
+  90 arrived / 91 decoded / 90 presented fps with 0 stutters p50 and 3/8 queued
+  decoder frames. 120 fps cannot be presented on this panel.
 - Windows host reconnect: the host caches HEVC parameter sets and re-inserts
   them on reconnects; two consecutive Android sessions decoded at 1440p.
 - macOS Swift mock: H.264 video, synthetic 48 kHz stereo audio, clipboard

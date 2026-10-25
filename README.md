@@ -155,9 +155,9 @@ experiment. The existing RFB session path is unchanged.
 The 25 October 2026 Android/2.4 GHz matrix measured **1080p60 H.264 CQ 84 at
 60 fps, 2.6 Mbps, and 1-2 queued decoder frames** on a real Honor phone, with
 H.264 CQ 84 replacing the former 720p60 default on fresh installs. The same
-phone's H.264 and HEVC decoders reject 1440p and now fall back to 1080p. 90/120
-fps needs an active high-refresh display mode and a source that actually
-produces those frames; the test phone was locked at 60 Hz. See
+phone's H.264 and HEVC decoders reject 1440p and now fall back to 1080p. 90 fps
+was validated with a 90 fps replay after switching the vendor refresh setting
+from Auto to High; 120 fps needs a 120 Hz panel, and this phone is 90 Hz. See
 [`docs/verification/quality-matrix-2026-10-25.md`](docs/verification/quality-matrix-2026-10-25.md).
 
 ## How it compares

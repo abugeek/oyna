@@ -5,10 +5,11 @@
 Measured on a real Honor TFY-LX1 over a 2.4 GHz Wi-Fi link against the macOS
 ScreenCaptureKit host. 1080p60 is viable on this phone with both H.264 and HEVC,
 and H.264 CQ 84 is the best quality-per-bit setting observed. 1440p is not
-decodable by this SoC at all. 90/120 fps could not be validated end-to-end
-because the phone was fixed at a 60 Hz display mode and the Mac test page only
-produced about 54-60 unique frames per second, although a 120 fps replay clip
-arrived and decoded at 120 fps.
+decodable by this SoC at all. The panel is 90 Hz, but the vendor refresh setting
+was **Auto**, which kept the active mode at 60. Selecting **High** and cycling
+the screen made it 90 Hz; a 720p90 replay then arrived, decoded, and presented
+90 fps with 0 stutters p50. The 120 fps replay decoded at 120 but the 90 Hz
+panel cannot present 120.
 
 Fresh Android installs now default to **1080p60, H.264, CQ 84, 8 Mbps**. The
 previous 720p60 default remains a preset and is still the right choice on a
@@ -21,7 +22,7 @@ congested link.
 | Host | Apple M4 Mac mini, macOS 27.0.1, 2560x1440 @ 120 Hz display |
 | Capture | ScreenCaptureKit, H.264/HEVC VideoToolbox hardware, constant quality |
 | Network | Wi-Fi 2.4 GHz channel 11 (2462 MHz), RSSI -54 dBm, 96 Mbps link |
-| Phone | Honor TFY-LX1, 1080x2388 panel, active mode **60 Hz** (`mRefreshRateChangeable=false`) |
+| Phone | Honor TFY-LX1, 1080x2388 90 Hz panel; vendor refresh **Auto** was active 60 Hz, **High** + screen cycle activated 90 Hz |
 | Client | Android debug build with the quality dialog and decoder fallback |
 | Probe | `scripts/android-stream-probe.py`, 15-35 s runs, first 2 s excluded |
 | Content | `scripts/latency-probe.html` (animated circles, sweeping bar, barcode) |
@@ -47,11 +48,12 @@ p50. A dash means the probe did not record that field.
 | 1080p60 | H.264 | 72 | 6 M | 60/60/60 | 1481/1750 | 1/2 | 127 ms | 0 stutters p50 |
 | 1080p60 | H.264 | 84 | 12 M | 60/60/60 | 2634/3123 | 1/2 | 141 ms | Best visual result; 0 stutters p50 |
 | 1080p60 | HEVC | 72 | 6 M | 60/60/60 | 1648/1907 | 1/1 | 133 ms | Also viable; not the default |
-| 1080p90 | H.264 | 72 | 6 M | 60/60/60 | 1408/1731 | 1/2 | - | Source-limited; 33 stutters/s, stayed UDP |
+| 1080p90 | H.264 | 72 | 6 M | 60/60/60 | 1408/1731 | 1/2 | - | Auto/60 and source-limited; 33 stutters/s, stayed UDP |
 | 1440p60 | H.264 | 72 | 6 M | fallback | 1363/1665 | 1/2 | 162 ms | Decoder rejected 1440p, stream restarted at 1080p |
 | 1440p30 | H.264 | 84 | 8 M | fallback | 1444/1795 | 1/1 | - | 1440p30 also rejected; restarted at 1080p30 |
 | 1440p60 | HEVC | 72 | 6 M | 0/0/0 | 2171/2459 | 0/0 | - | Decoder rejected 1440p |
-| 720p120 | H.264 replay | - | 6 M | 120/120/60 | 1352/1469 | 2.5/7 | - | 120 decoded; display fixed at 60 Hz |
+| 720p120 | H.264 replay | - | 6 M | 120/120/60 | 1352/1469 | 2.5/7 | - | 120 decoded; 90 Hz panel presented 60 while Auto/60 was active |
+| 720p90 | H.264 replay | - | 6 M | 90/91/90 | 1038/1118 | 3/8 | - | Active 90 Hz; 0 stutters p50, 11.1 ms PTS cadence |
 | 1080p60 + input | H.264 | 84 | 12 M | 63/63/60 | 2547/2883 | 1/2 | - | Concurrent tap/swipe/key load, 0 stutters |
 
 Latency values are corrected for the Mac-vs-PC clock offset measured at the
@@ -106,22 +108,22 @@ with the active panel's native modes and its current refresh rate, capped by
 that rate. A 60 Hz phone offers 30/60, a 90 Hz phone offers 30/60/90, and a
 144 Hz phone can offer 144 instead of a fixed 120 ceiling. Persisted settings
 are clamped at launch; command-line extras remain a diagnostic override.
-The 60 Hz Honor therefore cannot select 120, and the earlier 90 fps request was
-diagnostic-only.
+With the vendor setting on Auto/60 the Honor offers only 30/60; after selecting
+High it offers 30/60/90.
 
-The phone's panel has 90 and 60 modes, but `dumpsys display` showed the active
-mode fixed at 60.00 Hz with `mRefreshRateChangeable=false`; `Surface.setFrameRate`
-could not switch it. The Mac test page also produced only ~54-60 unique frames
-per second in Chrome, so a 90 request produced 60 fps and 33 stutters/s even
-though no packets were missing. Requiring real NACK pressure before the UDP to
-TCP fallback kept the session on UDP in the retest.
+The Honor is a 90 Hz panel, but its vendor setting was **Auto** (up to 90 Hz)
+and the active mode stayed at 60. `dumpsys display` reported
+`mRefreshRateChangeable=false`; `Surface.setFrameRate` could not switch it.
+Selecting **Settings > Display & brightness > Screen refresh rate > High** and
+cycling the screen changed the active mode to 90.00 Hz. The quality dialog then
+showed `Display: 90 Hz` and offered 30/60/90. A 720p90 replay produced
+90 arrived / 91 decoded / 90 presented fps with 0 stutters p50 and an 11.1 ms
+PTS cadence. The earlier 60 fps result was vendor power/refresh policy and a
+54-60 fps desktop source, not a 90 Hz hardware limitation.
 
-A 120 fps H.264 replay clip proved the rest of the path: 120 fps arrived and
-decoded, with decoder queue p50 2.5 / p95 7, but SurfaceFlinger presented only
-60 fps because the display was fixed at 60 Hz. High-refresh support therefore
-requires both an active 90/120 Hz display mode and source content that actually
-updates at that rate. The quality dialog filters frame-rate choices to the
-active display.
+A 120 fps H.264 replay decoded at 120, but a 90 Hz panel cannot present 120; a
+120 Hz device is required for that. A 90 fps desktop request remains
+source-limited when Chrome only produces 54-60 unique frames per second.
 
 ### 30 fps now delivers 30 fps
 
@@ -187,7 +189,10 @@ and trips the fallback.
 - The Mac test source was not stable at 60 fps (53-60 observed), so 60 fps
   rows are partly source-limited. The 1080p120 replay clip isolated the phone
   decoder from the source.
-- The phone was fixed at 60 Hz, so 90 Hz presentation was not measured.
+- 90 Hz presentation was measured with a 90 fps replay (90/91/90). 120 Hz
+  presentation is not possible on this 90 Hz panel.
+- The vendor refresh setting was Auto/60 by default; it required High plus a
+  screen cycle before the 90 Hz mode became active.
 - No physical controller was attached; input testing covered touch, mouse
   gestures, and keyboard injection.
 - PixelCopy barcode latency includes probe overhead. Use the camera procedure

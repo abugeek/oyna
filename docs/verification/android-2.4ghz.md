@@ -12,9 +12,11 @@ barcode) at 1280x720, H.264, TLS 1.3 + AES-GCM pairing.
 > decoders advertise a maximum of 1920x1088 and reject 1440p at 30 and 60 fps;
 > the software decoders support the size but measure only 8-12 fps at 1080p.
 > The client now hides unsupported presets and falls back for saved/extras.
-> The phone was fixed at a 60 Hz display mode during these runs, so 90/120
-> presentation was not measured; the quality dialog now derives frame-rate
-> choices from the active display. The Bluetooth coexistence conclusions below
+> The phone was on the vendor **Auto** refresh setting, which kept the active
+> mode at 60 Hz; selecting **High** and cycling the screen activated 90 Hz. A
+> 720p90 replay then held 90/91/90 fps with 0 stutters p50. The quality dialog
+> derives its frame-rate choices from the active display. A 120 Hz stream cannot
+> be presented on this 90 Hz panel. The Bluetooth coexistence conclusions below
 > still stand. See [`quality-matrix-2026-10-25.md`](quality-matrix-2026-10-25.md).
 
 ## How to measure
