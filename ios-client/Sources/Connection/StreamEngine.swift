@@ -19,7 +19,6 @@ actor StreamEngine {
     private var lastReport = ProcessInfo.processInfo.systemUptime
     private var lastFrameCount = 0
     private var lastBytes: UInt64 = 0
-    private var previousDrops = 0
     private var decodeTotal: Double = 0
     private var decodeCount = 0
     private var consecutiveErrors = 0
@@ -64,7 +63,7 @@ actor StreamEngine {
             }
             try await transport.send([.hello(codec: settings.codec, width: UInt16(settings.width),
                 height: UInt16(settings.height), fps: UInt16(settings.fps), bitrate: UInt32(settings.bitrate),
-                udpPort: udpPort, sessionID: sessionID)])
+                quality: UInt8(settings.quality), udpPort: udpPort, sessionID: sessionID)])
             let (events, continuation) = AsyncThrowingStream<IncomingEvent, Error>.makeStream(
                 bufferingPolicy: .bufferingOldest(ReceiveQueue.datagramCapacity + 64))
             let pendingTick = Mutex(false)
@@ -262,12 +261,12 @@ actor StreamEngine {
         metrics.decodeMilliseconds = decodeCount == 0 ? 0 : decodeTotal / Double(decodeCount)
         if let udp { metrics.udpQueueDrops = udp.drops.value }
         metrics.skippedFrames = decoder?.skippedFrames ?? metrics.skippedFrames
-        if settings.adaptiveQuality, let next = quality.update(rtt: metrics.rttMilliseconds,
-            decodeMilliseconds: metrics.decodeMilliseconds, fps: Int(streamDescription?.fps ?? 60),
-            dropped: metrics.droppedFrames - previousDrops, constrained: constrained) {
+        if settings.adaptiveQuality, let next = quality.update(
+            decodeMilliseconds: metrics.decodeMilliseconds,
+            fps: Int(streamDescription?.fps ?? 60),
+            constrained: constrained) {
             try await transport.send([.control(2, value: UInt32(next))])
         }
-        previousDrops = metrics.droppedFrames
         lastFrameCount = metrics.frameCount
         lastBytes = metrics.receivedBytes
         lastReport = now

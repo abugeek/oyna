@@ -33,14 +33,15 @@ public struct OPV1Packet: Sendable, Equatable {
     public var isCoalescablePointerMove: Bool { mouseAction == 0 }
 
     public static func hello(codec: VideoCodec, width: UInt16, height: UInt16,
-                             fps: UInt16, bitrate: UInt32, udpPort: UInt16 = 0, sessionID: UInt32 = 0) -> Self {
+                             fps: UInt16, bitrate: UInt32, quality: UInt8 = 72,
+                             udpPort: UInt16 = 0, sessionID: UInt32 = 0) -> Self {
         var payload = Data([0, 1, codec.rawValue, 0]) // v1, TCP; no display-mode switch
         if udpPort != 0 { payload[3] = 2 }
         payload.appendBE(width)
         payload.appendBE(height)
         payload.appendBE(fps)
         payload.appendBE(bitrate)
-        payload.append(72)
+        payload.append(min(95, max(50, quality)))
         if udpPort != 0 { payload.appendBE(udpPort); payload.appendBE(sessionID) }
         return Self(kind: 1, payload: payload)
     }

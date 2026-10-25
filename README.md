@@ -29,11 +29,16 @@ npm run tauri:build
 
 ### 3. Android Presenter (`android-client/`)
 
-A native Android client for the OrchardStream host. It negotiates HEVC (with
-H.264 fallback), decodes with `MediaCodec` into a `TextureView`, and supports
-OPV1/TCP plus OPV2/UDP media through the shared Rust FEC/reorder receiver. UDP
-sessions use a one-second host heartbeat and renegotiate after three seconds of
-silence or a default-network change; three failed recoveries fall back to TCP.
+A native Android client for the OrchardStream host. It negotiates H.264 by
+default (HEVC is opt-in) and decodes with `MediaCodec` into a `SurfaceView`, and
+supports OPV1/TCP plus OPV2/UDP media through the shared Rust FEC/reorder
+receiver. Fresh installs start at 1080p60, CQ 84, with an 8 Mbps ceiling; a
+Stream quality dialog offers 540p/720p/1080p/1440p, 30/60/90/120 fps, CQ
+60/72/84/92, and codec. 1440p automatically steps down when a phone decoder
+rejects it. UDP sessions use a one-second host heartbeat and renegotiate after
+three seconds of silence or a default-network change; three failed recoveries
+fall back to TCP. Source-limited frame rates no longer trigger that fallback
+unless the receiver also saw real packet loss.
 Pointer moves are coalesced while gamepad/wheel deltas accumulate, so a TCP
 retransmission burst cannot replay stale input. It also supports optional pinned
 TLS 1.3 pairing, host capabilities, 48 kHz PCM audio, bidirectional text
@@ -59,10 +64,15 @@ mock-host verification, and limits.
 
 The [SwiftUI + VideoToolbox client](ios-client/README.md) supports paired TLS,
 H.264/HEVC, reconnect and decoder recovery, touch/trackpad/zoom, keyboard input,
-saved hosts, Bonjour discovery, live metrics, adaptive quality, audio, text
-clipboard, and display switching. OPV2 UDP supports AES-256-GCM authenticated
-datagrams in paired mode and plaintext in explicit Compatibility mode. It shares
-framing and Annex-B code with the macOS Swift spike.
+saved hosts, Bonjour discovery, live metrics, adaptive local decode/thermal
+bitrate, audio, text clipboard, and display switching. The Stream quality view
+sets resolution, frame rate (up to the display's maximum), bitrate ceiling,
+constant-quality target, and codec. The host owns network ABR from receiver
+reports; the client controller now reacts only to decode latency and
+low-power/thermal pressure so the two do not lower bitrate for the same event.
+OPV2 UDP supports AES-256-GCM authenticated datagrams in paired mode and
+plaintext in explicit Compatibility mode. It shares framing and Annex-B code
+with the macOS Swift spike.
 Build with `bash ios-client/build.sh`; see the client README for mock-host
 tests and signed iPhone deployment. Requires Xcode 27 / Swift 6.4 and iOS 27+.
 
@@ -139,6 +149,14 @@ cursor probe capped near **110 fps** at a 120 fps target and delivered **~80 fps
 at 90 fps on a 120 Hz panel (which has no native 90 Hz mode). 1080p120 and
 1440p90 remain safer encoder-load targets on the base M4; 1440p144 is an
 experiment. The existing RFB session path is unchanged.
+
+The 25 October 2026 Android/2.4 GHz matrix measured **1080p60 H.264 CQ 84 at
+60 fps, 2.6 Mbps, and 1-2 queued decoder frames** on a real Honor phone, with
+H.264 CQ 84 replacing the former 720p60 default on fresh installs. The same
+phone's H.264 and HEVC decoders reject 1440p and now fall back to 1080p. 90/120
+fps needs an active high-refresh display mode and a source that actually
+produces those frames; the test phone was locked at 60 Hz. See
+[`docs/verification/quality-matrix-2026-10-25.md`](docs/verification/quality-matrix-2026-10-25.md).
 
 ## How it compares
 

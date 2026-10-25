@@ -49,14 +49,16 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         // corner of the Mac's screen. Aspect ratio is preserved by default.
         configuration.scalesToFit = true
         // Requesting exactly 1/fps lets ScreenCaptureKit quantize the display
-        // stream to its internal cadence; at 120 Hz that showed up as a
+        // stream to its internal cadence. At 120 Hz that showed up as a
         // stubborn ~108 fps ceiling even though the source app rendered at
         // 120.0 fps. Asking for 90% of the frame interval (the same workaround
         // OBS uses) keeps a fresh display-buffer notification queued for every
-        // vblank, and a deeper queue absorbs WindowServer jitter. The encoder
-        // and client still pace themselves to the negotiated fps.
-        let frameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
-        configuration.minimumFrameInterval = CMTimeMultiplyByFloat64(frameInterval, multiplier: 0.9)
+        // vblank at high refresh. A 30 fps request must use the exact interval
+        // or it delivers 32-33 fps, which the playout clock then repeats or
+        // skips against its 30 fps grid. At 60 Hz and above, the 90% interval
+        // is the smoother choice: it keeps a fresh display-buffer notification
+        // queued and the source, not the capture cap, decides the final rate.
+        configuration.minimumFrameInterval = captureInterval(fps: fps)
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         configuration.queueDepth = 3
         configuration.showsCursor = showCursor
@@ -88,8 +90,13 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func setFrameRate(_ fps: Int) async throws {
         guard let stream, let configuration else { return }
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
+        configuration.minimumFrameInterval = captureInterval(fps: fps)
         try await stream.updateConfiguration(configuration)
+    }
+
+    private func captureInterval(fps: Int) -> CMTime {
+        let interval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
+        return CMTimeMultiplyByFloat64(interval, multiplier: fps <= 30 ? 1.0 : 0.9)
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {

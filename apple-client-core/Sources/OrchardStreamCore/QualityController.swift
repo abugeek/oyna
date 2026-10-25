@@ -9,9 +9,16 @@ public struct QualityController: Sendable {
         current = ceiling
     }
 
-    public mutating func update(rtt: Double, decodeMilliseconds: Double, fps: Int,
-                                 dropped: Int, constrained: Bool) -> Int? {
-        let overloaded = constrained || rtt > 80 || decodeMilliseconds > 1000 / Double(max(1, fps)) || dropped > 0
+    /// Local fallback for decoder and thermal pressure only.
+    ///
+    /// Network loss, NACK pressure, and RTT are handled by the host's ABR
+    /// from receiver reports. Reacting to them here as well made both
+    /// controllers lower the bitrate for the same loss event. Decode time and
+    /// low-power/thermal state are not visible to the host, so they remain a
+    /// client-side concern.
+    public mutating func update(decodeMilliseconds: Double, fps: Int,
+                                 constrained: Bool) -> Int? {
+        let overloaded = constrained || decodeMilliseconds > 1000 / Double(max(1, fps))
         if overloaded { badSamples += 1; goodSamples = 0 }
         else { goodSamples += 1; badSamples = 0 }
         if badSamples >= 3 {

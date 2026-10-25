@@ -10,6 +10,9 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
     var height = 720
     var fps = 60
     var bitrate = 20_000
+    /// Constant-quality target passed in hello. The host uses the bitrate as a
+    /// ceiling and spends up to that ceiling where the eye notices detail.
+    var quality = 72
     var paired = true
     var udp = false
     var automaticReconnect = true
@@ -18,6 +21,56 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
     var displayID: UInt32 = 0
     var serviceName: String?
     var serviceDomain: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, host, port, codec, width, height, fps, bitrate, quality, paired, udp
+        case automaticReconnect, audio, adaptiveQuality, displayID, serviceName, serviceDomain
+    }
+
+    /// Decodes saved hosts written before quality presets or later settings
+    /// existed. Missing keys keep the same defaults as a new connection
+    /// instead of discarding the entire saved-host list.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        host = try container.decodeIfPresent(String.self, forKey: .host) ?? "127.0.0.1"
+        port = try container.decodeIfPresent(Int.self, forKey: .port) ?? 5901
+        codec = try container.decodeIfPresent(VideoCodec.self, forKey: .codec) ?? .hevc
+        width = try container.decodeIfPresent(Int.self, forKey: .width) ?? 1280
+        height = try container.decodeIfPresent(Int.self, forKey: .height) ?? 720
+        fps = try container.decodeIfPresent(Int.self, forKey: .fps) ?? 60
+        bitrate = try container.decodeIfPresent(Int.self, forKey: .bitrate) ?? 20_000
+        quality = try container.decodeIfPresent(Int.self, forKey: .quality) ?? 72
+        paired = try container.decodeIfPresent(Bool.self, forKey: .paired) ?? true
+        udp = try container.decodeIfPresent(Bool.self, forKey: .udp) ?? false
+        automaticReconnect = try container.decodeIfPresent(Bool.self, forKey: .automaticReconnect) ?? true
+        audio = try container.decodeIfPresent(Bool.self, forKey: .audio) ?? true
+        adaptiveQuality = try container.decodeIfPresent(Bool.self, forKey: .adaptiveQuality) ?? true
+        displayID = try container.decodeIfPresent(UInt32.self, forKey: .displayID) ?? 0
+        serviceName = try container.decodeIfPresent(String.self, forKey: .serviceName)
+        serviceDomain = try container.decodeIfPresent(String.self, forKey: .serviceDomain)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(host, forKey: .host)
+        try container.encode(port, forKey: .port)
+        try container.encode(codec, forKey: .codec)
+        try container.encode(width, forKey: .width)
+        try container.encode(height, forKey: .height)
+        try container.encode(fps, forKey: .fps)
+        try container.encode(bitrate, forKey: .bitrate)
+        try container.encode(quality, forKey: .quality)
+        try container.encode(paired, forKey: .paired)
+        try container.encode(udp, forKey: .udp)
+        try container.encode(automaticReconnect, forKey: .automaticReconnect)
+        try container.encode(audio, forKey: .audio)
+        try container.encode(adaptiveQuality, forKey: .adaptiveQuality)
+        try container.encode(displayID, forKey: .displayID)
+        try container.encodeIfPresent(serviceName, forKey: .serviceName)
+        try container.encodeIfPresent(serviceDomain, forKey: .serviceDomain)
+    }
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         func value(_ flag: String) -> String? {
@@ -30,9 +83,30 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
         if let value = value("--host") { host = value }
         if let value = value("--port"), let number = Int(value) { port = number }
         if value("--codec") == "h264" { codec = .h264 }
+        if value("--codec") == "hevc" { codec = .hevc }
+        let widthArgument = value("--width").flatMap(Int.init)
+        let heightArgument = value("--height").flatMap(Int.init)
+        if let widthArgument, let heightArgument {
+            width = widthArgument
+            height = heightArgument
+        } else if let widthArgument {
+            width = widthArgument
+            height = widthArgument * 9 / 16
+        } else if let heightArgument {
+            height = heightArgument
+            width = heightArgument * 16 / 9
+        }
+        if let value = value("--fps"), let number = Int(value), (1...120).contains(number) { fps = number }
+        if let value = value("--bitrate"), let number = Int(value), (1000...100_000).contains(number) {
+            bitrate = number
+        }
+        if let value = value("--quality"), let number = Int(value), (50...95).contains(number) {
+            quality = number
+        }
         if arguments.contains("--legacy") { paired = false }
         if arguments.contains("--udp") { udp = true }
         if arguments.contains("--no-reconnect") { automaticReconnect = false }
+        if arguments.contains("--no-adaptive-quality") { adaptiveQuality = false }
         let document = value("--pairing-document").flatMap { name -> URL? in
             guard name == URL(fileURLWithPath: name).lastPathComponent else { return nil }
             return URL.documentsDirectory.appending(path: name)
@@ -52,5 +126,6 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
         !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (1...65535).contains(port)
             && (2...7680).contains(width) && (2...4320).contains(height)
             && (1...120).contains(fps) && (1000...100_000).contains(bitrate)
+            && (50...95).contains(quality)
     }
 }

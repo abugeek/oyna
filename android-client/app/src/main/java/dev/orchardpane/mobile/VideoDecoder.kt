@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.ReceiveChannel
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * H.264/HEVC Annex-B -> MediaCodec -> Surface decoder.
@@ -32,6 +33,8 @@ class VideoDecoder(
     private val clock: PlaybackClock,
     private val telemetry: StreamTelemetry? = null,
     private val onKeyframeNeeded: () -> Unit = {},
+    /** Called once when this device cannot instantiate the negotiated decoder. */
+    private val onDecoderUnsupported: () -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
@@ -43,6 +46,16 @@ class VideoDecoder(
 
     @Volatile
     private var decoded = 0L
+
+    /**
+     * Frames handed to MediaCodec but not yet returned for display. This is
+     * the receiver-side decoder backlog reported to the host ABR; the input
+     * channel can add a few more frames before they reach the codec.
+     */
+    private val inFlight = AtomicInteger()
+
+    val queueDepth: Int
+        get() = maxOf(0, inFlight.get())
 
     /** Report renders from MediaCodec (SurfaceView); TextureView reports its own latches. */
     var reportRenders = false
@@ -61,6 +74,7 @@ class VideoDecoder(
         stop()
         job = scope.launch {
             var configured = false
+            var configureFailures = 0
             var waitingForKeyframe = false
             while (isActive) {
                 val frame = frames.receiveCatching().getOrNull() ?: break
@@ -71,9 +85,20 @@ class VideoDecoder(
                     }
                     if (!configure(surface, width, height, fps, codecName, frame.data)) {
                         telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
+                        configureFailures += 1
+                        // Retry once in case the first keyframe was incomplete,
+                        // then stop the retry loop. Re-requesting keyframes
+                        // forever leaves the viewer on a black screen and can
+                        // hide the real problem (an unsupported size/profile).
+                        if (configureFailures >= 2) {
+                            Log.w(TAG, "decoder cannot configure $codecName ${width}x$height")
+                            onDecoderUnsupported()
+                            break
+                        }
                         continue
                     }
                     configured = true
+                    configureFailures = 0
                     waitingForKeyframe = false
                 }
                 if (waitingForKeyframe) {
@@ -101,6 +126,7 @@ class VideoDecoder(
     fun stop() {
         job?.cancel()
         job = null
+        inFlight.set(0)
         releaseCodec()
     }
 
@@ -224,6 +250,7 @@ class VideoDecoder(
         }
         buffer.put(frame.data)
         decoder.queueInputBuffer(index, 0, frame.data.size, frame.ptsUs, 0)
+        inFlight.incrementAndGet()
         telemetry?.onFed()
         return true
     }
@@ -247,6 +274,7 @@ class VideoDecoder(
                         val targetNs = clock.videoTargetNanos(info.presentationTimeUs, readyNs)
                         val releaseNs = vsync?.align(maxOf(targetNs, readyNs)) ?: maxOf(targetNs, readyNs)
                         decoder.releaseOutputBuffer(index, releaseNs)
+                        inFlight.updateAndGet { if (it > 0) it - 1 else 0 }
                         telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
                         decoded++
                         if (decoded % 600L == 0L) {

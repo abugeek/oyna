@@ -58,6 +58,10 @@ class StreamClient(
     private val telemetry: StreamTelemetry? = null,
     /** Diagnostic switch: false keeps UDP even when frame completion is poor. */
     private val udpLossFallback: Boolean = true,
+    private val requestedWidth: Int = 1280,
+    private val requestedHeight: Int = 720,
+    private val requestedBitrateKbps: Int = 6_000,
+    private val requestedQualityPercent: Int = 72,
 ) {
     data class Frame(
         val data: ByteArray,
@@ -321,6 +325,14 @@ class StreamClient(
     @Volatile
     private var udpSourcePort = 0
     private var currentFps = 30
+
+    /** Supplies the actual MediaCodec input backlog for receiver reports. */
+    @Volatile
+    private var decoderQueueProvider: () -> Int = { 0 }
+
+    fun setDecoderQueueProvider(provider: () -> Int) {
+        decoderQueueProvider = provider
+    }
 
     @Volatile
     private var lastUdpTransport = false
@@ -937,6 +949,7 @@ class StreamClient(
         var qualityWindowStart = 0L
         var qualityMediaDatagrams = 0
         var qualityFrames = 0
+        var qualityNacks = 0
         var hostAddress: InetAddress? = null
         // Second copies of the previous poll's uplink NACKs. Uplink loss is
         // bursty, so each sealed NACK goes out twice ~5-10 ms apart; the host
@@ -968,6 +981,7 @@ class StreamClient(
                             qualityWindowStart = now
                             qualityMediaDatagrams = 0
                             qualityFrames = 0
+                            qualityNacks = 0
                         }
                         if (datagram.length >= MEDIA_DATAGRAM_MIN_BYTES) {
                             qualityMediaDatagrams++
@@ -1001,11 +1015,25 @@ class StreamClient(
                     val hasMedia = qualityMediaDatagrams >=
                         maxOf(10, (expectedFrames * 2).toInt())
                     val completed = qualityFrames / expectedFrames.coerceAtLeast(1.0)
-                    if (udpLossFallback && hasMedia && completed < UDP_MIN_FRAME_COMPLETION) {
+                    // A source that simply produces fewer frames than the
+                    // negotiated rate is not packet loss. TCP would add
+                    // latency without restoring the missing frames, so only
+                    // take that path when the receiver asked for enough
+                    // repairs to represent real loss, not a couple of startup
+                    // NACKs on a source that is running below the target fps.
+                    val nackFloor = maxOf(
+                        MIN_UDP_NACKS_FOR_FALLBACK,
+                        qualityMediaDatagrams / UDP_NACK_FALLBACK_DIVISOR,
+                    )
+                    if (udpLossFallback && hasMedia &&
+                        qualityNacks >= nackFloor &&
+                        completed < UDP_MIN_FRAME_COMPLETION
+                    ) {
                         Log.w(
                             TAG,
                             "UDP video loss: completed ${"%.0f".format(completed * 100)}% " +
-                                "of ${expectedFrames.toInt()} frames; switching to TCP",
+                                "of ${expectedFrames.toInt()} frames with $qualityNacks NACKs; " +
+                                "switching to TCP",
                         )
                         wantsUdp = false
                         _status.value = "UDP video loss; switching to TCP"
@@ -1015,6 +1043,7 @@ class StreamClient(
                     qualityWindowStart = now
                     qualityMediaDatagrams = 0
                     qualityFrames = 0
+                    qualityNacks = 0
                 }
                 // A datagram every second is expected even when the screen is
                 // static. A long silence means the AP roamed, the NAT mapping
@@ -1057,6 +1086,7 @@ class StreamClient(
                     while (true) {
                         val control = receiver.control() ?: break
                         udpNacks++
+                        qualityNacks++
                         val sealed = if (udpUplinkNack && uplinkAddress != null) {
                             receiver.sealNack(control)
                         } else {
@@ -1081,6 +1111,11 @@ class StreamClient(
                     udpRepairRttMs = receiver.repairRttUs() / 1000
                     val report = receiver.report(0, 1000 / maxOf(1, currentFps))
                     if (report != null) {
+                        if (report.size >= FEEDBACK_SIZE) {
+                            val depth = decoderQueueProvider().coerceIn(0, 65535)
+                            report[24] = (depth ushr 8).toByte()
+                            report[25] = depth.toByte()
+                        }
                         enqueue(Packet(TYPE_FEEDBACK, report))
                     }
                     lastReport = now
@@ -1186,17 +1221,27 @@ class StreamClient(
         }
         val requestedCodec = helloCodec
         val hasUdp = udpPort != 0 && udpSessionId != 0
-        Log.i(TAG, "requesting ${if (requestedCodec == 2) "HEVC" else "H.264"}${if (hasUdp) " + OPV2 UDP" else ""}")
+        val width = requestedWidth.coerceIn(2, 7680).and(-2)
+        val height = requestedHeight.coerceIn(2, 4320).and(-2)
+        val fps = requestedFps.coerceIn(1, 120)
+        val bitrateKbps = requestedBitrateKbps.coerceIn(1_000, 100_000)
+        val quality = requestedQualityPercent.coerceIn(50, 95)
+        Log.i(
+            TAG,
+            "requesting ${if (requestedCodec == 2) "HEVC" else "H.264"} " +
+                "${width}x${height}@${fps}, ${bitrateKbps}kbps, CQ${quality}" +
+                if (hasUdp) " + OPV2 UDP" else "",
+        )
         val payload = ByteArrayOutputStream(if (hasUdp) 21 else 15).also { bytes ->
             DataOutputStream(bytes).apply {
                 writeShort(1)
                 writeByte(requestedCodec)
                 writeByte(if (hasUdp) 2 else 0)
-                writeShort(1280)
-                writeShort(720)
-                writeShort(requestedFps.coerceIn(1, 120))
-                writeInt(6_000)
-                writeByte(72)
+                writeShort(width)
+                writeShort(height)
+                writeShort(fps)
+                writeInt(bitrateKbps)
+                writeByte(quality)
                 if (hasUdp) {
                     writeShort(udpPort)
                     writeInt(udpSessionId)
@@ -1306,6 +1351,7 @@ class StreamClient(
         private const val ACTION_MOVE = 0
         private const val ACTION_RELATIVE = 4
         private const val MAX_OUTBOUND_PACKETS = 256
+        private const val FEEDBACK_SIZE = 28
         private const val UDP_SILENCE_TIMEOUT_NS = 3_000_000_000L
         private const val UDP_RECOVERY_STABLE_NS = 10_000_000_000L
         private const val LEGACY_UDP_PROBE_TIMEOUT_NS = 3_000_000_000L
@@ -1313,6 +1359,10 @@ class StreamClient(
         private const val UDP_QUALITY_WINDOW_NS = 3_000_000_000L
         private const val MEDIA_DATAGRAM_MIN_BYTES = 500
         private const val UDP_MIN_FRAME_COMPLETION = 0.80
+        /** A few NACKs can accompany a source-rate mismatch; require real loss. */
+        private const val MIN_UDP_NACKS_FOR_FALLBACK = 10
+        /** Fallback needs at least 5% of media datagrams to need repair. */
+        private const val UDP_NACK_FALLBACK_DIVISOR = 20
         private const val FRAME_QUEUE = 16
         /**
          * A keyframe is ~50-100 datagrams that a 2.4 GHz AP may release in one

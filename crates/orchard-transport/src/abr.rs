@@ -1,9 +1,9 @@
 //! Conservative bitrate and FEC-parity adaptation.
 //!
 //! The controller consumes receiver reports, not sender-side success. It
-//! decreases on sustained loss, NACK pressure, RTT, or arrival-gap tail (two
-//! severe reports in a row, or one with heavy loss), and increases slowly only
-//! after several clean reports. Integer arithmetic is
+//! decreases on sustained loss, NACK pressure, RTT, arrival-gap tail, or a
+//! decoder backlog (two severe reports in a row, or one with heavy loss), and
+//! increases slowly only after several clean reports. Integer arithmetic is
 //! deliberate: the decisions are not sensitive to fractional rates, and stable
 //! thresholds are easier to reason about than floating-point EWMA state.
 
@@ -49,6 +49,15 @@ const RESOLUTION_STRESS_REPORTS: u8 = 2;
 /// of a few packets, or one slow ping while the phone radio dozes) is repaired
 /// by NACK and FEC and is not congestion a lower bitrate would fix.
 const IMMEDIATE_DECREASE_LOSS_PER_MILLE: u32 = 100;
+/// Frames in flight that still count as a healthy decoder. A 120 fps client
+/// normally reports 6-8 queued frames while presenting at display cadence;
+/// treating that as stress would lower resolution on capable hardware and
+/// prevent bitrate recovery on every high-refresh session.
+const DECODE_QUEUE_CLEAN_MAX: u16 = 8;
+/// Decoder backlog that indicates the receiver cannot keep up. At 60 fps this
+/// is 200 ms and at 120 fps 100 ms of undecoded media. Two consecutive reports
+/// step the resolution ladder down; bitrate also falls on the second report.
+const DECODE_QUEUE_STRESS_MIN: u16 = 12;
 /// Reports whose lowest RTT stands for the path's queueing delay. Clients
 /// report one unsmoothed ping per report; on iPhone Wi-Fi single pings reach
 /// 40-90 ms while the radio dozes, at any bitrate. A queue the sender built
@@ -134,6 +143,8 @@ pub enum AbrTrigger {
     Rtt,
     /// p95 arrival gap above the severe threshold.
     ArrivalGap,
+    /// Decoder backlog above [DECODE_QUEUE_STRESS_MIN].
+    DecodeQueue,
 }
 
 /// The controller's current recommendation.
@@ -242,6 +253,8 @@ impl AbrController {
             Some(AbrTrigger::Rtt)
         } else if report.arrival_gap_p95_ms > 20 {
             Some(AbrTrigger::ArrivalGap)
+        } else if report.decode_queue >= DECODE_QUEUE_STRESS_MIN {
+            Some(AbrTrigger::DecodeQueue)
         } else {
             None
         };
@@ -255,13 +268,14 @@ impl AbrController {
             && nack_per_mille < 5
             && report.rtt_ms < 30
             && report.arrival_gap_p95_ms < 12
-            && report.decode_queue <= 2
+            && report.decode_queue <= DECODE_QUEUE_CLEAN_MAX
             && report.playout_queue <= 4;
 
         let stress = loss_per_mille >= 50
             || nack_per_mille >= 100
             || rtt_floor_ms > 80
-            || report.arrival_gap_p95_ms > 40;
+            || report.arrival_gap_p95_ms > 40
+            || report.decode_queue >= DECODE_QUEUE_STRESS_MIN;
 
         let previous_target = self.target_bitrate_bps;
         let previous_parity = self.fec_parity_shards;
@@ -492,6 +506,43 @@ mod tests {
             fifth.resolution_percent, 50,
             "ladder stops at 360p for a 720p session"
         );
+    }
+
+    #[test]
+    fn decoder_backlog_lowers_resolution_after_two_reports() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let report = ReceiverReport {
+            decode_queue: 14,
+            ..clean_report()
+        };
+        let start = Instant::now();
+        let first = controller.update(report, start);
+        assert_eq!(first.trigger, Some(AbrTrigger::DecodeQueue));
+        assert_eq!(first.resolution_percent, 100);
+        assert_eq!(first.reason, AbrReason::Hold);
+        let second = controller.update(report, start + Duration::from_millis(100));
+        assert_eq!(second.trigger, Some(AbrTrigger::DecodeQueue));
+        assert_eq!(second.resolution_percent, 75);
+        assert_eq!(second.reason, AbrReason::Decrease);
+        assert!(second.changed);
+    }
+
+    #[test]
+    fn normal_high_refresh_decoder_queue_still_recovers() {
+        let mut controller = AbrController::new(config()).unwrap();
+        let report = ReceiverReport {
+            decode_queue: 7,
+            ..clean_report()
+        };
+        let start = Instant::now();
+        for index in 0..3 {
+            let decision = controller.update(report, start + Duration::from_millis(index * 100));
+            assert_eq!(decision.reason, AbrReason::Hold);
+            assert_eq!(decision.resolution_percent, 100);
+        }
+        let decision = controller.update(report, start + Duration::from_millis(600));
+        assert_eq!(decision.reason, AbrReason::Increase);
+        assert_eq!(decision.target_bitrate_bps, 42_000_000);
     }
 
     #[test]

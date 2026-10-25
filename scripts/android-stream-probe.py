@@ -132,6 +132,7 @@ def parse_stats(lines: list[str]) -> dict[str, object]:
         "decode_latency_p50_ms": summary(tri("dlat", 0)),
         "decode_latency_p95_ms": summary(tri("dlat", 1)),
         "jitter_buffer_ms": summary(ints("jb")),
+        "decoder_queue": summary(ints("dq")),
         "drops_channel_input_waitkey_stale": [sum(d[i] for d in drops) for i in range(4)] if drops else [],
         "keyframes": sum(int(r.get("key", 0)) for r in rows),
         "udp_nacks": sum(int(r.get("nack", 0)) for r in rows),
@@ -143,14 +144,18 @@ def parse_stats(lines: list[str]) -> dict[str, object]:
     }
 
 
-def parse_probe(lines: list[str], offset_ms: float) -> dict[str, float]:
+def parse_probe(lines: list[str], offset_ms: float,
+                host_clock_offset_ms: float = 0.0) -> dict[str, float]:
     values = []
     for line in lines:
         match = PROBE_RE.search(line)
         if not match:
             continue
         phone_ms, host32 = int(match.group(1)), int(match.group(2))
-        host_now = phone_ms - offset_ms
+        # `offset_ms` maps the phone clock onto this PC. The barcode is drawn
+        # with the streaming host's clock, which may not be NTP-synced to the
+        # PC; `host_clock_offset_ms` is host-minus-PC when that skew matters.
+        host_now = phone_ms - offset_ms + host_clock_offset_ms
         # Rebuild the full host timestamp from its low 32 bits.
         full = (int(host_now) & ~0xFFFFFFFF) | host32
         if full > host_now + 2**31:
@@ -178,6 +183,10 @@ def main() -> None:
     parser.add_argument("--log-out", help="also save the raw logcat dump here")
     parser.add_argument("--analyze", metavar="LOG", help="only analyze a saved logcat dump")
     parser.add_argument("--offset", type=float, default=0.0, help="clock offset for --analyze")
+    parser.add_argument(
+        "--host-clock-offset-ms", type=float, default=0.0,
+        help="streaming host clock minus this PC clock, if the machines are not NTP-synced",
+    )
     args = parser.parse_args()
 
     if args.analyze:
@@ -185,7 +194,7 @@ def main() -> None:
             saved = handle.read().splitlines()
         print(json.dumps({
             "stats": parse_stats(saved),
-            "probe_latency_ms": parse_probe(saved, args.offset),
+            "probe_latency_ms": parse_probe(saved, args.offset, args.host_clock_offset_ms),
         }, indent=2))
         return
 
@@ -219,7 +228,7 @@ def main() -> None:
         "clock_rtt_ms": round(rtt, 1),
         "clock_drift_ms": round(offset_end - offset, 1),
         "stats": parse_stats(log),
-        "probe_latency_ms": parse_probe(log, (offset + offset_end) / 2),
+        "probe_latency_ms": parse_probe(log, (offset + offset_end) / 2, args.host_clock_offset_ms),
         "audio_last": audio[-1].group(0) if audio else None,
         "transport_lines": [l for l in log if "streaming" in l or "switching" in l or "OPV2" in l][-5:],
     }

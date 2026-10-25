@@ -6,6 +6,14 @@ receiving from a Mac mini on the same AP (the Mac is on 5 GHz Wi-Fi, ch 149).
 Content: `scripts/latency-probe.html` (60 fps canvas animation plus a wall-clock
 barcode) at 1280x720, H.264, TLS 1.3 + AES-GCM pairing.
 
+> **2026-10-25 update.** A newer quality matrix tested 1080p60 and 1440p on the
+> same phone with Bluetooth off. H.264 1080p60 CQ 84 held 60 fps at ~2.6 Mbps
+> with 1-2 queued decoder frames; HEVC 1080p60 also held 60 fps. Both decoders
+> reject 1440p (`0xfffffc0e`) and the client now steps down to 1080p. The phone
+> was fixed at a 60 Hz display mode during these runs, so 90/120 presentation
+> was not measured. The Bluetooth coexistence conclusions below still stand.
+> See [`quality-matrix-2026-10-25.md`](quality-matrix-2026-10-25.md).
+
 ## How to measure
 
 ```bash
@@ -134,14 +142,16 @@ rebuilds.
 
 | Situation | Transport | Profile | Why |
 | --- | --- | --- | --- |
-| Any Wi-Fi band, UDP reachable | OPV2 UDP, AES-GCM, FEC 10+2 (keyframes +4), parity spread 6 ms, NACK with whole-frame repair | 720p60 H.264 | lowest worst-case stall and latency in every measurement |
-| UDP blocked or <80% frames completed for 3 s | TLS/TCP fallback | 720p60 | correctness over latency |
+| Any Wi-Fi band, UDP reachable | OPV2 UDP, AES-GCM, FEC 10+2 (keyframes +4), parity spread 6 ms, NACK with whole-frame repair | 1080p60 H.264 CQ 84; 720p60 on a congested link | best quality at ~2.6 Mbps in the 2026-10-25 matrix |
+| UDP blocked or <80% frames completed for 3 s | TLS/TCP fallback | 1080p60 or 720p60 | correctness over latency |
 | Bluetooth needed (controller) on a shared-antenna phone | UDP, jitter cap 150 ms (raise with `maxJitterMs` to trade latency for fewer hitches) | 720p60 | 30 fps does not hide 200 ms outages and doubles each hitch |
-| Controller not needed | turn Bluetooth off | 720p60 | probe 38/49 ms p50/p95, no stalls |
+| Controller not needed | turn Bluetooth off | 1080p60 | probe 38/49 ms p50/p95 at 720p60, no stalls |
 
-720p60 is sustainable on this phone and radio (~2 Mbps). The limit is the
-Bluetooth coexistence duty cycle, not 2.4 GHz capacity. Lowering resolution or
-frame rate does not help with it.
+1080p60 H.264 CQ 84 is sustainable on this phone and radio (~2.6 Mbps) with
+Bluetooth off; 720p60 remains the fallback on a congested link or with
+Bluetooth coexistence. The limit on this phone is the Bluetooth coexistence
+duty cycle, not 2.4 GHz capacity. Lowering resolution or frame rate does not
+help with it.
 
 ## Recommendations for 2.4 GHz users with shared-antenna phones
 

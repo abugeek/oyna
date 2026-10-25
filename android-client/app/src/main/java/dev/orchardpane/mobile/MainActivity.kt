@@ -27,10 +27,13 @@ import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -59,6 +62,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var relativeButton: Button
     private lateinit var keyboardButton: Button
     private lateinit var pairingButton: Button
+    private lateinit var qualityButton: Button
     private lateinit var audioButton: Button
     private lateinit var clipboardButton: Button
     private lateinit var displayButton: Button
@@ -87,8 +91,7 @@ class MainActivity : ComponentActivity() {
     private var host = DEFAULT_HOST
     private var port = DEFAULT_PORT
     private var udp = true
-    private var forceH264 = false
-    private var requestedFps = 60
+    private var quality = StreamQuality()
     private var pairingCode: String? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var telemetry: StreamTelemetry? = null
@@ -180,9 +183,10 @@ class MainActivity : ComponentActivity() {
         }
         // H.264 is the default on Android: many phone HEVC decoders cannot
         // sustain 1080p60 and fall behind the live stream. HEVC remains
-        // available with --ez h264 false for devices that decode it well.
-        forceH264 = intent.getBooleanExtra("h264", true)
-        requestedFps = intent.getIntExtra("fps", 60).takeIf { it in 1..120 } ?: 60
+        // available in Stream quality or with --ez h264 false for devices
+        // that decode it well.
+        quality = StreamQuality.fromIntent(intent, StreamQuality.load(this))
+        StreamQuality.save(this, quality)
         pairingCode = (intent.getStringExtra("pairing") ?: intent.getStringExtra("pairingCode"))
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
@@ -229,6 +233,11 @@ class MainActivity : ComponentActivity() {
                 Gravity.TOP or Gravity.START,
             ).apply { setMargins(20.dp, 20.dp, 20.dp, 20.dp) },
         )
+        // The latency probe's barcode starts in the top-left corner. Keep the
+        // status text from covering it in diagnostic runs.
+        if (latencyProbe != null) {
+            statusView.visibility = View.GONE
+        }
 
         keyboardInput = RemoteEditText(this).apply {
             alpha = 0.01f
@@ -271,6 +280,10 @@ class MainActivity : ComponentActivity() {
         ) { showDisplays() }.apply {
             visibility = View.GONE
         }
+        qualityButton = actionButton(
+            getString(R.string.quality_button, quality.height),
+            getString(R.string.quality_description, quality.summary),
+        ) { showQuality() }
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
@@ -294,6 +307,13 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
         }
+        featureRow.addView(
+            qualityButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = 8.dp },
+        )
         featureRow.addView(
             audioButton,
             LinearLayout.LayoutParams(
@@ -472,19 +492,31 @@ class MainActivity : ComponentActivity() {
         val stats = StreamTelemetry()
         telemetry = stats
         val stream = StreamClient(
-            host,
-            port,
-            udp,
-            forceH264,
-            pairingCode,
-            requestedFps,
-            stats,
+            host = host,
+            port = port,
+            udp = udp,
+            forceH264 = quality.forceH264,
+            pairingCode = pairingCode,
+            requestedFps = quality.fps,
+            telemetry = stats,
             udpLossFallback = intent.getBooleanExtra("udpFallback", true),
+            requestedWidth = quality.width,
+            requestedHeight = quality.height,
+            requestedBitrateKbps = quality.bitrateKbps,
+            requestedQualityPercent = quality.qualityPercent,
         )
         val maxJitterMs = intent.getIntExtra("maxJitterMs", DEFAULT_MAX_JITTER_MS).coerceIn(20, 400)
         val clock = PlaybackClock(maxDelayNs = maxJitterMs * 1_000_000L)
-        stats.setExtra { "jb=${clock.currentDelayMs} ${stream.takeUdpCounters()}".trimEnd() }
-        val videoDecoder = VideoDecoder(clock, stats) { stream.requestKeyframe() }
+        val videoDecoder = VideoDecoder(
+            clock = clock,
+            telemetry = stats,
+            onKeyframeNeeded = { stream.requestKeyframe() },
+            onDecoderUnsupported = { runOnUiThread { handleDecoderUnsupported() } },
+        )
+        stats.setExtra {
+            "jb=${clock.currentDelayMs} dq=${videoDecoder.queueDepth} ${stream.takeUdpCounters()}".trimEnd()
+        }
+        stream.setDecoderQueueProvider { videoDecoder.queueDepth }
         videoDecoder.reportRenders = surfaceView is SurfaceView
         if (surfaceView is SurfaceView && !intent.getBooleanExtra("noVsyncAlign", false)) {
             val aligner = VsyncAligner(display?.refreshRate ?: 60f)
@@ -675,6 +707,190 @@ class MainActivity : ComponentActivity() {
     private fun restartSession() {
         stopSession()
         startSession()
+    }
+
+    private fun updateQualityButton() {
+        if (!::qualityButton.isInitialized) {
+            return
+        }
+        qualityButton.text = getString(R.string.quality_button, quality.height)
+        qualityButton.contentDescription = getString(R.string.quality_description, quality.summary)
+    }
+
+    /**
+     * A decoder can reject a size the host is happy to encode. Retry once at
+     * the largest size Android decoders reliably support here instead of
+     * leaving the user on a black screen while keyframes loop.
+     */
+    private fun handleDecoderUnsupported() {
+        val fallback = when {
+            quality.width > 1920 || quality.height > 1080 ->
+                quality.copy(width = 1920, height = 1080).normalized()
+            quality.width > 1280 || quality.height > 720 ->
+                quality.copy(width = 1280, height = 720).normalized()
+            else -> null
+        }
+        if (fallback == null) {
+            Toast.makeText(this, R.string.decoder_unsupported, Toast.LENGTH_LONG).show()
+            return
+        }
+        val rejected = quality.summary
+        quality = fallback
+        StreamQuality.save(this, fallback)
+        updateQualityButton()
+        Toast.makeText(
+            this,
+            getString(R.string.decoder_fallback, rejected, fallback.summary),
+            Toast.LENGTH_LONG,
+        ).show()
+        if (sessionStarted) {
+            restartSession()
+        }
+    }
+
+    private fun showQuality() {
+        val resolutions = StreamQuality.resolutions.toMutableList()
+        if (resolutions.none { it.width == quality.width && it.height == quality.height }) {
+            resolutions.add(
+                0,
+                StreamQuality.Resolution(
+                    getString(R.string.quality_custom),
+                    quality.width,
+                    quality.height,
+                ),
+            )
+        }
+        val resolutionIndex = resolutions.indexOfFirst {
+            it.width == quality.width && it.height == quality.height
+        }.coerceAtLeast(0)
+        val resolutionLabels = resolutions.map { "${it.label} (${it.width}x${it.height})" }
+
+        val fpsValues = (listOf(30, 60, 90, 120).filter {
+            it <= (display?.refreshRate ?: 60f).roundToInt()
+        } + quality.fps).distinct().sorted()
+        val fpsLabels = fpsValues.map { "$it fps" }
+        val qualityValues = (listOf(60, 72, 84, 92) + quality.qualityPercent).distinct().sorted()
+        fun qualityLabel(value: Int): String = when (value) {
+            60 -> getString(R.string.quality_cq_efficient)
+            72 -> getString(R.string.quality_cq_balanced)
+            84 -> getString(R.string.quality_cq_sharp)
+            92 -> getString(R.string.quality_cq_maximum)
+            else -> getString(R.string.quality_cq_value, value)
+        }
+        val qualityLabels = qualityValues.map(::qualityLabel)
+        val codecLabels = listOf(
+            getString(R.string.quality_codec_h264),
+            getString(R.string.quality_codec_hevc),
+        )
+
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32.dp, 8.dp, 32.dp, 8.dp)
+        }
+        fun addLabel(text: String) {
+            column.addView(
+                TextView(this).apply {
+                    this.text = text
+                    textSize = 13f
+                    setPadding(0, 14.dp, 0, 4.dp)
+                },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        fun addRow(view: View) {
+            column.addView(
+                view,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        fun spinner(labels: List<String>, selected: Int): Spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_item,
+                labels,
+            ).apply {
+                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            setSelection(selected.coerceIn(0, labels.lastIndex))
+        }
+
+        addLabel(getString(R.string.quality_resolution))
+        val resolutionSpinner = spinner(resolutionLabels, resolutionIndex)
+        addRow(resolutionSpinner)
+        addLabel(getString(R.string.quality_fps_display, (display?.refreshRate ?: 60f).roundToInt()))
+        val fpsSpinner = spinner(fpsLabels, fpsValues.indexOf(quality.fps))
+        addRow(fpsSpinner)
+        addLabel(getString(R.string.quality_bitrate))
+        val bitrateField = EditText(this).apply {
+            setText(quality.bitrateKbps.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+            isSingleLine = true
+            textSize = 14f
+            selectAll()
+        }
+        addRow(bitrateField)
+        addLabel(getString(R.string.quality_cq))
+        val qualitySpinner = spinner(qualityLabels, qualityValues.indexOf(quality.qualityPercent))
+        addRow(qualitySpinner)
+        addLabel(getString(R.string.quality_codec))
+        val codecSpinner = spinner(codecLabels, if (quality.forceH264) 0 else 1)
+        addRow(codecSpinner)
+        addLabel(getString(R.string.quality_help))
+        addRow(
+            TextView(this).apply {
+                setTextColor(0xFFB0B0B0.toInt())
+                textSize = 12f
+                this.text = getString(R.string.quality_note)
+            },
+        )
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.quality_title)
+            .setView(ScrollView(this).apply {
+                isFillViewport = true
+                addView(column)
+            })
+            .setPositiveButton(R.string.quality_apply, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val bitrate = bitrateField.text.toString().toIntOrNull()
+                if (bitrate == null ||
+                    bitrate !in StreamQuality.MIN_BITRATE_KBPS..StreamQuality.MAX_BITRATE_KBPS
+                ) {
+                    bitrateField.error = getString(
+                        R.string.quality_invalid_bitrate,
+                        StreamQuality.MIN_BITRATE_KBPS,
+                        StreamQuality.MAX_BITRATE_KBPS,
+                    )
+                    return@setOnClickListener
+                }
+                val resolution = resolutions[resolutionSpinner.selectedItemPosition]
+                val updated = StreamQuality(
+                    width = resolution.width,
+                    height = resolution.height,
+                    fps = fpsValues[fpsSpinner.selectedItemPosition],
+                    bitrateKbps = bitrate,
+                    qualityPercent = qualityValues[qualitySpinner.selectedItemPosition],
+                    forceH264 = codecSpinner.selectedItemPosition == 0,
+                ).normalized()
+                quality = updated
+                StreamQuality.save(this@MainActivity, updated)
+                updateQualityButton()
+                dialog.dismiss()
+                if (sessionStarted) {
+                    restartSession()
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun showPairing() {

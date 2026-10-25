@@ -1,20 +1,29 @@
 # Orchard Mobile (Android)
 
-A full-screen Android presenter for OrchardPane. It negotiates HEVC when the
-device exposes an HEVC decoder (H.264 otherwise), decodes with `MediaCodec` into
-a `TextureView`, and supports OPV1/TCP with automatic OPV2/UDP media when the
-host and network allow it. Hosts that expose a pairing code can be connected
-with pinned TLS 1.3.
+A full-screen Android presenter for OrchardPane. It decodes with `MediaCodec`
+into a `SurfaceView` (or an optional `TextureView` for A/B testing), and
+supports OPV1/TCP with automatic OPV2/UDP media when the host and network allow
+it. Hosts that expose a pairing code can be connected with pinned TLS 1.3.
+
+H.264 is the default codec: many phone HEVC decoders are slower or expose a
+smaller maximum size than their H.264 decoder. HEVC remains available in
+**Stream quality** or with `--ez h264 false`. Fresh installs start at
+**1080p60, H.264, CQ 84, 8 Mbps ceiling**; the host spends only the bits the
+scene needs, and the lower presets remain one tap away for constrained links.
 
 The client is Kotlin 2.4.21 with coroutines/Flow and AndroidX. It uses classic
 Views rather than Compose because the screen is a single full-screen
-`TextureView` plus a MediaCodec surface; Compose would add a composition layer
-without helping the video/IME path.
+`SurfaceView` (or optional `TextureView`) plus a MediaCodec surface; Compose
+would add a composition layer without helping the video/IME path.
 
 ## Features
 
-- HEVC and H.264 decoding with automatic H.264 fallback when a host rejects
-  HEVC or its decoder cannot configure the stream.
+- HEVC and H.264 decoding. H.264 is the default at high resolution; HEVC is
+  optional. A rejected 1440p decoder automatically steps down to 1080p and then
+  720p instead of retrying keyframes on a black screen.
+- Stream quality dialog: 540p/720p/1080p/1440p, 30/60/90/120 fps (filtered to
+  the active display), bitrate ceiling, CQ 60/72/84/92, and codec. Choices are
+  persisted; intent extras override them for test runs.
 - OPV2/UDP media through the shared Rust FEC/reorder receiver (JNI), with
   automatic fallback to OPV1/TCP when host-initiated UDP is unreachable.
 - UDP liveness recovery: the host sends an idle OPV2 heartbeat, and the client
@@ -101,10 +110,28 @@ The host defaults to `192.168.1.5:5901`. Optional extras:
 | `host` | string | `192.168.1.5` | Host address |
 | `port` | int | `5901` | Host TCP port |
 | `udp` | boolean | `true` on devices, `false` on emulators | Request OPV2/UDP |
-| `h264` | boolean | `false` | Force H.264 instead of HEVC |
+| `h264` | boolean | `true` | Force H.264; pass `false` for HEVC |
+| `width` / `height` | int | `1920` / `1080` | Requested capture size; one alone keeps 16:9 |
+| `fps` | int | `60` | Requested maximum frame rate (1..120) |
+| `bitrate` | int | `8000` | Bitrate ceiling in kbps |
+| `quality` | int | `84` | Constant-quality target (50..95) |
 | `pairing` / `pairingCode` | string | unset | Base64 host pairing code; enables pinned TLS 1.3 |
 
 The app retries automatically if the host disconnects.
+
+### Stream quality
+
+The `1080p` toolbar button opens the quality dialog. The bitrate is a ceiling,
+not a target: a mostly black or static screen uses far less, while motion can
+spend up to the ceiling. CQ is the main perceptual-quality control; CQ 84 was
+the best balance on the 2.4 GHz Honor test, using about 2.6 Mbps at 1080p60.
+The host also uses receiver reports to lower bitrate and resolution when a link
+degrades. Use 720p or 540p and a 2-4 Mbps ceiling on a congested 2.4 GHz link.
+
+On a 1440p request, the Honor's H.264 and HEVC decoders both reject configure
+with `0xfffffc0e`. The client now retries once at 1080p and reports the change
+instead of looping forever. See
+[`docs/verification/quality-matrix-2026-10-25.md`](../docs/verification/quality-matrix-2026-10-25.md).
 
 ### UDP liveness and recovery
 
@@ -152,6 +179,9 @@ never downgrade to plaintext if the certificate pin or token is wrong.
 - `REL` / `REL ON`: toggles relative game mode. One-finger drag sends action-4
   deltas (1.75x touch sensitivity); tap is a left click. Two-finger drag still
   sends wheel packets.
+- `1080p` (or the current height): opens stream quality (resolution, frame
+  rate, bitrate ceiling, CQ, codec). Applying reconnects with the new
+  negotiation.
 - Two-finger drag: wheel scrolling in absolute or relative mode.
 - `TLS` / `TLS ON`: opens the pinned TLS pairing dialog. Applying a valid
   Base64 code reconnects over TLS and enables authenticated OPV2 if the host
@@ -172,8 +202,14 @@ never downgrade to plaintext if the certificate pin or token is wrong.
 
 - Kotlin build: AGP 9.4.1, Gradle 9.7.1, Kotlin 2.4.21, AndroidX activity /
   lifecycle / core, and kotlinx-coroutines.
-- HEVC: 2560x1440@61 against the Windows NVENC host; MediaCodec configured from
-  VPS+SPS+PPS and decoded continuously. H.264 remains a working fallback.
+- HEVC 2560x1440@61 against the Windows NVENC host on a device/emulator whose
+  decoder supports that size; MediaCodec configured from VPS+SPS+PPS and decoded
+  continuously. H.264 remains a working fallback.
+- Real Honor TFY-LX1, 2.4 GHz channel 11, 1080p60 H.264 CQ 84: 60 fps
+  arrived/decoded/presented, 2.6 Mbps p50, 1-2 queued decoder frames, ~141 ms
+  barcode latency. 1440p H.264 and HEVC are rejected by this SoC's decoder and
+  now fall back to 1080p. See
+  [`docs/verification/quality-matrix-2026-10-25.md`](../docs/verification/quality-matrix-2026-10-25.md).
 - Windows host reconnect: the host caches HEVC parameter sets and re-inserts
   them on reconnects; two consecutive Android sessions decoded at 1440p.
 - macOS Swift mock: H.264 video, synthetic 48 kHz stereo audio, clipboard

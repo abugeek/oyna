@@ -1,0 +1,124 @@
+package dev.orchardpane.mobile
+
+import android.content.Context
+import android.content.Intent
+
+/**
+ * Per-session stream geometry and encoder quality.
+ *
+ * The host applies the bitrate as a ceiling. Encoder quality is a constant
+ * quality target: higher values spend more of that ceiling on detail instead
+ * of lowering it. Intent extras let a test harness select a row of the
+ * real-device matrix without tapping through the dialog; accepted extras are
+ * persisted so the next launch keeps the selected profile.
+ */
+data class StreamQuality(
+    val width: Int = DEFAULT_WIDTH,
+    val height: Int = DEFAULT_HEIGHT,
+    val fps: Int = DEFAULT_FPS,
+    val bitrateKbps: Int = DEFAULT_BITRATE_KBPS,
+    val qualityPercent: Int = DEFAULT_QUALITY_PERCENT,
+    val forceH264: Boolean = true,
+) {
+    fun normalized(): StreamQuality {
+        val cleanWidth = ((width.coerceIn(320, 7680) + 1) / 2) * 2
+        val cleanHeight = ((height.coerceIn(180, 4320) + 1) / 2) * 2
+        return copy(
+            width = cleanWidth,
+            height = cleanHeight,
+            fps = fps.coerceIn(1, 120),
+            bitrateKbps = bitrateKbps.coerceIn(MIN_BITRATE_KBPS, MAX_BITRATE_KBPS),
+            qualityPercent = qualityPercent.coerceIn(MIN_QUALITY_PERCENT, MAX_QUALITY_PERCENT),
+        )
+    }
+
+    val summary: String
+        get() = "${width}x${height}@${fps} · ${bitrateKbps / 1000}M · " +
+            "CQ$qualityPercent · ${if (forceH264) "H.264" else "HEVC"}"
+
+    companion object {
+        const val DEFAULT_WIDTH = 1920
+        const val DEFAULT_HEIGHT = 1080
+        const val DEFAULT_FPS = 60
+        const val DEFAULT_BITRATE_KBPS = 8_000
+        const val DEFAULT_QUALITY_PERCENT = 84
+        const val MIN_BITRATE_KBPS = 1_000
+        const val MAX_BITRATE_KBPS = 100_000
+        const val MIN_QUALITY_PERCENT = 50
+        const val MAX_QUALITY_PERCENT = 95
+
+        private const val PREFS = "stream_quality"
+        private const val KEY_WIDTH = "width"
+        private const val KEY_HEIGHT = "height"
+        private const val KEY_FPS = "fps"
+        private const val KEY_BITRATE = "bitrate"
+        private const val KEY_QUALITY = "quality"
+        private const val KEY_H264 = "h264"
+
+        val resolutions = listOf(
+            Resolution("540p", 960, 540),
+            Resolution("720p", 1280, 720),
+            Resolution("1080p", 1920, 1080),
+            Resolution("1440p", 2560, 1440),
+        )
+
+        fun load(context: Context): StreamQuality {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            return StreamQuality(
+                width = prefs.getInt(KEY_WIDTH, DEFAULT_WIDTH),
+                height = prefs.getInt(KEY_HEIGHT, DEFAULT_HEIGHT),
+                fps = prefs.getInt(KEY_FPS, DEFAULT_FPS),
+                bitrateKbps = prefs.getInt(KEY_BITRATE, DEFAULT_BITRATE_KBPS),
+                qualityPercent = prefs.getInt(KEY_QUALITY, DEFAULT_QUALITY_PERCENT),
+                forceH264 = prefs.getBoolean(KEY_H264, true),
+            ).normalized()
+        }
+
+        fun save(context: Context, quality: StreamQuality) {
+            val clean = quality.normalized()
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt(KEY_WIDTH, clean.width)
+                .putInt(KEY_HEIGHT, clean.height)
+                .putInt(KEY_FPS, clean.fps)
+                .putInt(KEY_BITRATE, clean.bitrateKbps)
+                .putInt(KEY_QUALITY, clean.qualityPercent)
+                .putBoolean(KEY_H264, clean.forceH264)
+                .apply()
+        }
+
+        /**
+         * Applies optional test/harness overrides. A width or height on its own
+         * keeps a 16:9 frame, which matches the host's desktop capture.
+         */
+        fun fromIntent(intent: Intent, base: StreamQuality): StreamQuality {
+            var next = base
+            val hasWidth = intent.hasExtra("width")
+            val hasHeight = intent.hasExtra("height")
+            if (hasWidth || hasHeight) {
+                val width = if (hasWidth) intent.getIntExtra("width", base.width) else base.width
+                val height = when {
+                    hasHeight -> intent.getIntExtra("height", base.height)
+                    hasWidth -> width * 9 / 16
+                    else -> base.height
+                }
+                val finalWidth = if (!hasWidth && hasHeight) height * 16 / 9 else width
+                next = next.copy(width = finalWidth, height = height)
+            }
+            if (intent.hasExtra("fps")) {
+                next = next.copy(fps = intent.getIntExtra("fps", base.fps))
+            }
+            if (intent.hasExtra("bitrate")) {
+                next = next.copy(bitrateKbps = intent.getIntExtra("bitrate", base.bitrateKbps))
+            }
+            if (intent.hasExtra("quality")) {
+                next = next.copy(qualityPercent = intent.getIntExtra("quality", base.qualityPercent))
+            }
+            if (intent.hasExtra("h264")) {
+                next = next.copy(forceH264 = intent.getBooleanExtra("h264", base.forceH264))
+            }
+            return next.normalized()
+        }
+    }
+
+    data class Resolution(val label: String, val width: Int, val height: Int)
+}

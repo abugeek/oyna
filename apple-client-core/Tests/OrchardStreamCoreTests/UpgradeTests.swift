@@ -23,16 +23,20 @@ import Testing
 
 @Test func qualityReducesOnlyAfterSustainedLoadAndRespectsCeiling() {
     var quality = QualityController(bitrate: 20_000)
-    #expect(quality.update(rtt: 150, decodeMilliseconds: 2, fps: 60, dropped: 0, constrained: false) == nil)
-    #expect(quality.update(rtt: 150, decodeMilliseconds: 2, fps: 60, dropped: 0, constrained: false) == nil)
-    #expect(quality.update(rtt: 150, decodeMilliseconds: 2, fps: 60, dropped: 0, constrained: false) == 15_000)
+    #expect(quality.update(decodeMilliseconds: 40, fps: 60, constrained: false) == nil)
+    #expect(quality.update(decodeMilliseconds: 40, fps: 60, constrained: false) == nil)
+    #expect(quality.update(decodeMilliseconds: 40, fps: 60, constrained: false) == 15_000)
     var maximum = 0
     for _ in 0..<300 {
-        if let value = quality.update(rtt: 1, decodeMilliseconds: 2, fps: 60, dropped: 0, constrained: false) { maximum = max(maximum, value) }
+        if let value = quality.update(decodeMilliseconds: 2, fps: 60, constrained: false) {
+            maximum = max(maximum, value)
+        }
     }
     #expect(maximum == 20_000)
     for _ in 0..<300 {
-        if let value = quality.update(rtt: 150, decodeMilliseconds: 2, fps: 60, dropped: 2, constrained: true) { #expect(value >= 1000) }
+        if let value = quality.update(decodeMilliseconds: 2, fps: 60, constrained: true) {
+            #expect(value >= 1000)
+        }
     }
 }
 
@@ -61,8 +65,12 @@ import Testing
 
 @Test func newControlsRemainBackwardCompatible() {
     #expect(OPV1Packet.hello(codec: .hevc, width: 1280, height: 720, fps: 60, bitrate: 20_000).payload.count == 15)
+    #expect(OPV1Packet.hello(codec: .hevc, width: 1280, height: 720, fps: 60, bitrate: 20_000).payload[14] == 72)
+    #expect(OPV1Packet.hello(codec: .hevc, width: 1280, height: 720, fps: 60, bitrate: 20_000,
+                             quality: 84).payload[14] == 84)
     let udp = OPV1Packet.hello(codec: .h264, width: 1280, height: 720, fps: 60, bitrate: 20_000, udpPort: 5555, sessionID: 123)
     #expect(udp.payload.count == 21 && udp.payload[3] == 2)
+    #expect(udp.payload[14] == 72)
     #expect(udp.payload.unsignedBE(15, as: UInt16.self) == 5555)
     #expect(udp.payload.unsignedBE(17, as: UInt32.self) == 123)
     #expect(OPV1Packet.control(22, value: 2).payload == Data([22, 0, 0, 0, 2]))

@@ -1,0 +1,181 @@
+{
+  "label": "1440p60-h264-cq72-fallback",
+  "clock_offset_ms": -147.0,
+  "clock_rtt_ms": 25.8,
+  "clock_drift_ms": -1.7,
+  "stats": {
+    "seconds": 22,
+    "arrived_fps": {
+      "n": 22,
+      "p50": 54.0,
+      "p95": 57.0,
+      "max": 58.0,
+      "min": 51.0
+    },
+    "decoded_fps": {
+      "n": 22,
+      "p50": 54.0,
+      "p95": 57.0,
+      "max": 58.0,
+      "min": 51.0
+    },
+    "presented_fps": {
+      "n": 22,
+      "p50": 53.5,
+      "p95": 57.0,
+      "max": 58.0,
+      "min": 51.0
+    },
+    "stutters_per_s": {
+      "n": 22,
+      "p50": 6.0,
+      "p95": 9.0,
+      "max": 9.0,
+      "min": 2.0
+    },
+    "host_skips_per_s": {
+      "n": 22,
+      "p50": 8.0,
+      "p95": 11.0,
+      "max": 11.0,
+      "min": 3.0
+    },
+    "pts_gap_max_ms": {
+      "n": 22,
+      "p50": 33.3,
+      "p95": 33.3,
+      "max": 33.3,
+      "min": 33.3
+    },
+    "video_kbps": {
+      "n": 22,
+      "p50": 1363.0,
+      "p95": 1665.0,
+      "max": 1685.0,
+      "min": 1263.0
+    },
+    "audio_kbps": {
+      "n": 22,
+      "p50": 1.0,
+      "p95": 1.0,
+      "max": 1.0,
+      "min": 1.0
+    },
+    "arrival_gap_p95_ms": {
+      "n": 22,
+      "p50": 33.5,
+      "p95": 35.2,
+      "max": 36.5,
+      "min": 29.4
+    },
+    "arrival_gap_max_ms": {
+      "n": 22,
+      "p50": 36.0,
+      "p95": 47.6,
+      "max": 47.8,
+      "min": 32.4
+    },
+    "queue_delay_p50_ms": {
+      "n": 22,
+      "p50": 11.6,
+      "p95": 13.3,
+      "max": 14.1,
+      "min": 5.7
+    },
+    "queue_delay_p95_ms": {
+      "n": 22,
+      "p50": 20.5,
+      "p95": 24.9,
+      "max": 25.0,
+      "min": 13.8
+    },
+    "queue_delay_max_ms": {
+      "n": 22,
+      "p50": 25.1,
+      "p95": 33.7,
+      "max": 37.2,
+      "min": 14.7
+    },
+    "present_gap_p95_ms": {
+      "n": 22,
+      "p50": 33.7,
+      "p95": 35.0,
+      "max": 50.5,
+      "min": 18.6
+    },
+    "present_gap_max_ms": {
+      "n": 22,
+      "p50": 35.0,
+      "p95": 51.7,
+      "max": 51.7,
+      "min": 33.5
+    },
+    "arrival_to_release_p95_ms": {
+      "n": 22,
+      "p50": 75.0,
+      "p95": 131.2,
+      "max": 147.6,
+      "min": 58.0
+    },
+    "decode_latency_p50_ms": {
+      "n": 22,
+      "p50": 16.6,
+      "p95": 29.0,
+      "max": 29.4,
+      "min": 15.5
+    },
+    "decode_latency_p95_ms": {
+      "n": 22,
+      "p50": 22.4,
+      "p95": 36.2,
+      "max": 53.4,
+      "min": 20.1
+    },
+    "jitter_buffer_ms": {
+      "n": 22,
+      "p50": 67.0,
+      "p95": 117.0,
+      "max": 117.0,
+      "min": 50.0
+    },
+    "decoder_queue": {
+      "n": 22,
+      "p50": 1.0,
+      "p95": 2.0,
+      "max": 2.0,
+      "min": 0.0
+    },
+    "drops_channel_input_waitkey_stale": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "keyframes": 2,
+    "udp_nacks": 15,
+    "udp_uplink_nacks": 15,
+    "repair_rtt_ms": {
+      "n": 15,
+      "p50": 5.0,
+      "p95": 5.0,
+      "max": 5.0,
+      "min": 5.0
+    },
+    "udp_keyframe_requests": 0
+  },
+  "probe_latency_ms": {
+    "n": 94,
+    "p50": 161.8,
+    "p95": 191.8,
+    "max": 221.8,
+    "min": 139.8
+  },
+  "audio_last": "audio played=1200 dropped=0",
+  "transport_lines": [
+    "10-25 17:11:43.068 I/OrchardMobile(18003): requesting H.264 2560x1440@60, 6000kbps, CQ72 + OPV2 UDP",
+    "10-25 17:11:43.337 I/OrchardMobile(18003): OPV2 UDP punch sent to 192.168.1.3:61531 from 47478",
+    "10-25 17:11:43.555 I/OrchardMobile(18003): OPV2 UDP listening on 37462 session=1014683074",
+    "10-25 17:11:43.555 I/OrchardMobile(18003): requesting H.264 1920x1080@60, 6000kbps, CQ72 + OPV2 UDP",
+    "10-25 17:11:43.689 I/OrchardMobile(18003): OPV2 UDP punch sent to 192.168.1.3:49976 from 37462"
+  ]
+}

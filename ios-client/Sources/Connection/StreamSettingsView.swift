@@ -1,7 +1,14 @@
 import SwiftUI
+import UIKit
 
 struct StreamSettingsView: View {
     @Bindable var session: ClientSession
+
+    private var frameRates: [Int] {
+        let maximum = UIScreen.main.maximumFramesPerSecond
+        let supported = [30, 60, 90, 120].filter { $0 <= maximum }
+        return supported.contains(session.settings.fps) ? supported : supported + [session.settings.fps]
+    }
 
     var body: some View {
         Section("Stream quality") {
@@ -14,13 +21,22 @@ struct StreamSettingsView: View {
                 session.settings.height = session.settings.width * 9 / 16
             }
             Picker("Maximum frame rate", selection: $session.settings.fps) {
-                Text("30 fps").tag(30)
-                Text("60 fps").tag(60)
-                Text("120 fps").tag(120)
+                ForEach(frameRates, id: \.self) { rate in
+                    Text("\(rate) fps").tag(rate)
+                }
+            }
+            Picker("Encoder quality", selection: $session.settings.quality) {
+                Text("Efficient (CQ 60)").tag(60)
+                Text("Balanced (CQ 72)").tag(72)
+                Text("Sharp (CQ 84)").tag(84)
+                Text("Maximum (CQ 92)").tag(92)
             }
             TextField("Bitrate ceiling (kbps)", value: $session.settings.bitrate, format: .number.grouping(.never))
                 .keyboardType(.numberPad)
-            Toggle("Adapt quality to network and device load", isOn: $session.settings.adaptiveQuality)
+            Text("The bitrate is a ceiling. Higher encoder quality spends it on detail; the host also lowers bitrate and resolution when receiver reports show sustained loss or decoder backlog.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Toggle("Adapt bitrate to local decode and thermal load", isOn: $session.settings.adaptiveQuality)
             Toggle("Play host audio", isOn: $session.settings.audio)
             Toggle("Reconnect automatically", isOn: $session.settings.automaticReconnect)
         }

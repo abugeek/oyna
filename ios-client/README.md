@@ -16,9 +16,12 @@ uses the repository's existing Rust OPV2 receiver. No third-party Swift framewor
 - Paired TLS connections with a pinned certificate and secret client token;
   pairing credentials are stored in Keychain, separate from saved settings.
 - Saved hosts and quality settings, Bonjour discovery, and remembered display.
+  The quality view sets 720p/1080p/1440p, 30/60/90/120 fps up to the display
+  maximum, bitrate ceiling, CQ preset, and codec.
 - Observed decoded fps, received bitrate, RTT, decode time, recovery count,
-  adaptive bitrate, and low-power/thermal response. Supporting hosts reduce
-  capture to at most 30 fps while the device is constrained.
+  adaptive local bitrate, and low-power/thermal response. Network ABR belongs to
+  the host; the client controller lowers bitrate only for decode or thermal
+  pressure. Supporting hosts reduce capture to at most 30 fps while constrained.
 - Stereo host audio scheduled on the shared video PTS playout clock, with a
   bounded queue, mute, explicit text clipboard transfer in both directions, and
   display switching on capable hosts.
