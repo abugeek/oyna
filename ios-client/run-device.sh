@@ -11,7 +11,8 @@ xcrun devicectl device info lockState --device "$DEVICE_ID" --timeout 15
 xcodegen generate
 xcodebuild -project OrchardMobile.xcodeproj -scheme OrchardMobile \
   -destination "id=$DEVICE_ID" -derivedDataPath .build-device \
-  -allowProvisioningUpdates build "DEVELOPMENT_TEAM=${DEVELOPMENT_TEAM:-JVSN9NMGVQ}"
+  -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+  build "DEVELOPMENT_TEAM=${DEVELOPMENT_TEAM:-JVSN9NMGVQ}"
 xcrun devicectl device install app --device "$DEVICE_ID" \
   .build-device/Build/Products/Debug-iphoneos/OrchardMobile.app
 if [[ -n "${PAIRING_FILE:-}" ]]; then
@@ -25,6 +26,16 @@ APP_ARGS=(--host "$HOST_ADDRESS" --port "$HOST_PORT" \
 if [[ "${ORCHARD_UDP:-0}" == "1" ]]; then
   APP_ARGS+=(--udp)
 fi
+if [[ -n "${ORCHARD_INTENT:-}" ]]; then
+  APP_ARGS+=(--intent "$ORCHARD_INTENT")
+fi
+if [[ "${ORCHARD_LEGACY_QUALITY:-0}" == "1" ]]; then
+  APP_ARGS+=(--legacy-quality)
+fi
+case "${ORCHARD_POLICY:-}" in
+  shadow) APP_ARGS+=(--policy-shadow) ;;
+  active) APP_ARGS+=(--policy-active --policy-shadow) ;;
+esac
 if [[ "${ORCHARD_DIAGNOSTICS:-0}" == "1" ]]; then
   APP_ARGS+=(--diagnostics)
 fi

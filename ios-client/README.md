@@ -110,10 +110,12 @@ clipboard text; it does not capture the desktop or inject input. The Python
 mock also supports `--fragment-size`, `--disconnect-once-after`,
 `--stall-once-after`, and `--corrupt-once-at` (frame counts).
 
-## Unlocked iPhone
+## Unlocked iPhone or iPad
 
-Pair the phone, enable Developer Mode, and allow Local Network access. A development
-account/team must be available in Xcode; override `DEVELOPMENT_TEAM` if needed.
+Pair the device, enable Developer Mode, and allow Local Network access. A development
+account/team must be available in Xcode; override `DEVELOPMENT_TEAM` if needed. The
+first build for a new device registers its UDID with the team automatically when
+Xcode is signed in to that account.
 
 ```sh
 # Paired host: import through the app's container, then delete the import file.
@@ -125,11 +127,25 @@ bash ios-client/run-device.sh DEVICE_ID 192.168.1.5 5901 hevc
 ```
 
 The helper uses Compatibility mode when `PAIRING_FILE` is absent. The connection
-form itself defaults to paired mode. Launch flags for diagnostics/testing are
-`--host`, `--port`, `--codec h264|hevc`, `--autoconnect`, `--legacy`, `--udp`,
-`--no-reconnect`, `--pairing-document NAME`, and `--diagnostics`. The last writes
-non-secret metrics to `Documents/stream-metrics.json` once per second. Desktop
-Swift integration tests use `ORCHARD_PAIRED_TEST=1` and `ORCHARD_PAIRING_FILE`.
+form itself defaults to paired mode. Connections default to **automatic
+quality**: the shared policy chooses resolution, frame rate, codec, and
+bitrate from the device and network, and the form exposes
+`Saver / Balanced / Quality / Latency` instead of raw knobs. Manual controls
+live under Advanced when Automatic quality is off.
+
+Launch flags for diagnostics/testing are `--host`, `--port`,
+`--codec h264|hevc`, `--autoconnect`, `--legacy`, `--udp`, `--no-reconnect`,
+`--pairing-document NAME`, `--diagnostics`, `--intent saver|balanced|quality|latency`,
+`--policy-shadow`, `--policy-active`, and `--legacy-quality`. Any explicit
+`--width`, `--height`, `--fps`, `--bitrate`, or `--quality` argument also keeps
+manual settings, so existing test harnesses are unchanged. `--diagnostics`
+writes non-secret metrics to
+`Documents/stream-metrics.json` once per second and the last connection error to
+`Documents/stream-error.txt`. `--policy-shadow` logs the shared policy's
+decisions without applying them; `--policy-active` applies the policy-chosen
+initial mode and keeps shadow decisions visible. The helper accepts
+`ORCHARD_POLICY=shadow|active` for the same flags. Desktop Swift integration
+tests use `ORCHARD_PAIRED_TEST=1` and `ORCHARD_PAIRING_FILE`.
 
 ## Measurement and current limits
 

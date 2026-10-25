@@ -2,9 +2,18 @@ import Foundation
 
 struct StreamMetrics: Sendable, Equatable, Codable {
     var fps: Double = 0
+    /// Total transport ingress: video payload, headers, FEC parity, audio,
+    /// and control.
     var megabits: Double = 0
+    /// Decoded video payload only. This is the number Android's HUD shows, so
+    /// the two platforms are directly comparable.
+    var videoMegabits: Double = 0
     var rttMilliseconds: Double = 0
     var decodeMilliseconds: Double = 0
+    var decodeP50Milliseconds: Double = 0
+    var decodeP95Milliseconds: Double = 0
+    var presentedFPS: Double = 0
+    var decodeQueue = 0
     var frameCount = 0
     var droppedFrames = 0
     var audioBuffers = 0
@@ -26,4 +35,7 @@ struct StreamMetrics: Sendable, Equatable, Codable {
     var transport = "TCP"
     var reconnectCount = 0
     var displayID: UInt32 = 0
+    /// Shadow-mode decision. Empty unless `--policy-shadow` is enabled.
+    var policyMode = ""
+    var policyReason = ""
 }

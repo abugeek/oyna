@@ -1,0 +1,1084 @@
+//! Capability- and measurement-driven stream mode policy.
+//!
+//! The policy never keys on a device model. It builds a small operating-point
+//! ladder from runtime capabilities and user intent, starts at a safe point,
+//! and moves one rung at a time from measured decode, queue, drop, thermal,
+//! and power evidence.
+//!
+//! The host's network ABR remains the owner of bitrate, FEC parity, and the
+//! network-driven resolution cap. This policy owns the client-side choice of
+//! resolution, frame rate, codec, and the bitrate ceiling requested in hello.
+
+use thiserror::Error;
+
+/// How often the caller must sample measurements. Extra calls inside this
+/// interval are ignored so oscillation thresholds cannot be reached faster by
+/// a chatty UI timer.
+const SAMPLE_INTERVAL_MS: u64 = 1_000;
+/// Minimum time between mode changes in either direction.
+const MIN_DWELL_MS: u64 = 3_000;
+/// No upward move for this long after a down-step. This is the primary defence
+/// against oscillating between two adjacent modes.
+const DOWN_COOLDOWN_MS: u64 = 30_000;
+/// A mode that just failed is not retried for this long. The block is cleared
+/// by an intent or capability change, or when this interval expires.
+const FAILED_MODE_BACKOFF_MS: u64 = 120_000;
+/// Consecutive stressed samples needed before a down-step.
+const STRESS_SAMPLES_TO_STEP: u8 = 2;
+/// Consecutive clean samples needed before an upward move.
+const CLEAN_SAMPLES_TO_STEP: u8 = 10;
+/// Decoder queue depth that indicates the receiver cannot keep up.
+const MAX_DECODE_QUEUE: u16 = 12;
+/// Dropped frames in one sample interval that count as stress.
+const MAX_DROPPED_PER_INTERVAL: u32 = 3;
+/// Late frames in one sample interval that count as stress.
+const MAX_LATE_PER_INTERVAL: u32 = 5;
+/// Loss or NACK pressure that blocks upward moves. The host ABR owns the
+/// response; the client only avoids climbing while the path is stressed.
+const NETWORK_STRESS_PPM: u32 = 50_000;
+
+/// A video codec the client can request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Codec {
+    /// H.264/AVC.
+    H264,
+    /// H.265/HEVC.
+    Hevc,
+}
+
+/// One decoder's runtime limits for a codec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodecCapability {
+    /// Whether the decoder is hardware accelerated.
+    pub hardware: bool,
+    /// Maximum supported coded width in pixels.
+    pub max_width: u16,
+    /// Maximum supported coded height in pixels.
+    pub max_height: u16,
+    /// Maximum supported frame rate.
+    pub max_fps: u16,
+}
+
+impl CodecCapability {
+    const fn supports(self, width: u16, height: u16, fps: u16) -> bool {
+        self.hardware && self.max_width >= width && self.max_height >= height && self.max_fps >= fps
+    }
+}
+
+/// Runtime capabilities supplied by a platform adapter.
+///
+/// This is deliberately a range and feature model, not an identity. A device
+/// model never appears here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Active display refresh rate. Values outside 30-120 are clamped when the
+    /// ladder is built.
+    pub display_hz: u16,
+    /// H.264 decoder limits, when available.
+    pub h264: Option<CodecCapability>,
+    /// HEVC decoder limits, when available.
+    pub hevc: Option<CodecCapability>,
+}
+
+/// What the user is optimizing for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Intent {
+    /// Minimize bandwidth and battery use.
+    Saver,
+    /// Sharp desktop text with stable motion. The default.
+    #[default]
+    Balanced,
+    /// Maximum detail on a strong link.
+    Quality,
+    /// Minimum input-to-photon delay; keeps frame rate over resolution.
+    Latency,
+}
+
+/// One concrete operating point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mode {
+    /// Coded width in pixels.
+    pub width: u16,
+    /// Coded height in pixels.
+    pub height: u16,
+    /// Coded frame rate.
+    pub fps: u16,
+    /// Codec requested in hello.
+    pub codec: Codec,
+    /// Constant-quality target passed in hello.
+    pub cq: u8,
+    /// Bitrate ceiling passed in hello, in bits per second. The host's ABR
+    /// may lower the actual target below this value.
+    pub bitrate_cap_bps: u32,
+}
+
+/// Thermal pressure reported by the platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Thermal {
+    /// No pressure.
+    #[default]
+    Nominal,
+    /// Warm but not throttled.
+    Fair,
+    /// The platform is throttling.
+    Serious,
+    /// Imminent shutdown or severe throttling.
+    Critical,
+}
+
+/// Measurements for one sample interval.
+///
+/// Counters are deltas since the previous call. The caller owns the interval;
+/// this crate only evaluates them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Measurements {
+    /// Decode time p50 in milliseconds.
+    pub decode_p50_ms: u32,
+    /// Decode time p95 in milliseconds. This drives decode pressure.
+    pub decode_p95_ms: u32,
+    /// Frames that arrived in the interval.
+    pub arrived_fps: u16,
+    /// Frames presented in the interval.
+    pub presented_fps: u16,
+    /// Decoder input frames dropped in the interval.
+    pub dropped_frames: u32,
+    /// Frames released after their target presentation time.
+    pub late_frames: u32,
+    /// Frames currently queued for the decoder.
+    pub decode_queue: u16,
+    /// Control-channel round-trip time in milliseconds.
+    pub rtt_ms: u32,
+    /// Pre-repair media loss in parts per million.
+    pub loss_ppm: u32,
+    /// NACK requests in parts per million.
+    pub nack_ppm: u32,
+    /// p95 media-packet arrival gap in milliseconds.
+    pub arrival_gap_p95_ms: u32,
+    /// Current thermal state.
+    pub thermal: Thermal,
+    /// Whether the platform is in low-power mode.
+    pub low_power: bool,
+}
+
+/// Why the policy returned the current mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// No change was warranted.
+    Hold,
+    /// Decode time, queue depth, or frame drops forced a down-step.
+    DecodePressure,
+    /// Thermal pressure forced a down-step.
+    Thermal,
+    /// Low-power mode forced a down-step.
+    LowPower,
+    /// Network pressure blocked an upward move; the host ABR owns the response.
+    NetworkStress,
+    /// Clean samples allowed an upward move.
+    Recover,
+    /// The user changed intent and the ladder was rebuilt.
+    IntentChanged,
+    /// Platform capabilities changed and the ladder was rebuilt.
+    CapabilitiesChanged,
+}
+
+/// The policy's answer for one update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Decision {
+    /// The mode to apply.
+    pub mode: Mode,
+    /// Whether this decision differs from the previous mode.
+    pub changed: bool,
+    /// Why the decision was made.
+    pub reason: Reason,
+}
+
+/// Failure modes when constructing or rebuilding a policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum PolicyError {
+    /// Neither codec supports any mode allowed by the intent.
+    #[error("no supported hardware decoder mode for this intent")]
+    NoSupportedMode,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Profile {
+    cq: u8,
+    bitrate_cap_bps: u32,
+}
+
+const fn profile(intent: Intent) -> Profile {
+    match intent {
+        Intent::Saver => Profile {
+            cq: 72,
+            bitrate_cap_bps: 4_000_000,
+        },
+        Intent::Balanced => Profile {
+            cq: 84,
+            bitrate_cap_bps: 8_000_000,
+        },
+        Intent::Quality => Profile {
+            cq: 84,
+            bitrate_cap_bps: 20_000_000,
+        },
+        Intent::Latency => Profile {
+            cq: 72,
+            bitrate_cap_bps: 8_000_000,
+        },
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Resolution {
+    width: u16,
+    height: u16,
+}
+
+const R_1440: Resolution = Resolution {
+    width: 2560,
+    height: 1440,
+};
+const R_1080: Resolution = Resolution {
+    width: 1920,
+    height: 1080,
+};
+const R_720: Resolution = Resolution {
+    width: 1280,
+    height: 720,
+};
+const R_540: Resolution = Resolution {
+    width: 960,
+    height: 540,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ModeSpec {
+    width: u16,
+    height: u16,
+    fps: u16,
+}
+
+fn push_spec(specs: &mut Vec<ModeSpec>, resolution: Resolution, fps: u16, display_hz: u16) {
+    let fps = fps.min(display_hz);
+    if fps < 30 {
+        return;
+    }
+    if specs.iter().any(|spec| {
+        spec.width == resolution.width && spec.height == resolution.height && spec.fps == fps
+    }) {
+        return;
+    }
+    specs.push(ModeSpec {
+        width: resolution.width,
+        height: resolution.height,
+        fps,
+    });
+}
+
+/// Builds the intent ladder. Order is best to worst; a down-step moves toward
+/// the end, an upward move toward the front. The order encodes the intent's
+/// trade-off between sharpness, motion, and bandwidth.
+fn mode_specs(intent: Intent, display_hz: u16) -> Vec<ModeSpec> {
+    let display_hz = display_hz.clamp(30, 120);
+    let resolutions: &[Resolution] = match intent {
+        Intent::Quality => &[R_1440, R_1080, R_720],
+        Intent::Balanced | Intent::Latency => &[R_1080, R_720, R_540],
+        Intent::Saver => &[R_720, R_540],
+    };
+    let mut frame_rates = vec![60, 30];
+    if intent == Intent::Latency && display_hz > 60 {
+        frame_rates.push(display_hz);
+    }
+    let mut specs = Vec::new();
+    for resolution in resolutions {
+        for &fps in &frame_rates {
+            // Latency keeps the 60/display-rate modes before dropping to
+            // 30 fps; 1080p30 is not a useful latency fallback.
+            if intent == Intent::Latency && *resolution == R_1080 && fps == 30 {
+                continue;
+            }
+            push_spec(&mut specs, *resolution, fps, display_hz);
+        }
+    }
+    // Down-steps must always reduce decode cost. Without this, a resolution
+    // step could silently double the frame rate (for example 1080p30 ->
+    // 720p60) and make a decoder backlog worse. Cost is pixels times frames;
+    // the intent only breaks equal-cost ties (resolution for desktop intents,
+    // frame rate for Latency).
+    specs.sort_by(|left, right| {
+        let left_cost = u64::from(left.width) * u64::from(left.height) * u64::from(left.fps);
+        let right_cost = u64::from(right.width) * u64::from(right.height) * u64::from(right.fps);
+        let by_cost = right_cost.cmp(&left_cost);
+        if by_cost != std::cmp::Ordering::Equal {
+            return by_cost;
+        }
+        if intent == Intent::Latency {
+            right
+                .fps
+                .cmp(&left.fps)
+                .then_with(|| right.width.cmp(&left.width))
+        } else {
+            right
+                .width
+                .cmp(&left.width)
+                .then_with(|| right.fps.cmp(&left.fps))
+        }
+    });
+    specs
+}
+
+fn supported_codec(
+    capabilities: &Capabilities,
+    width: u16,
+    height: u16,
+    fps: u16,
+) -> Option<Codec> {
+    if capabilities
+        .hevc
+        .is_some_and(|capability| capability.supports(width, height, fps))
+    {
+        Some(Codec::Hevc)
+    } else if capabilities
+        .h264
+        .is_some_and(|capability| capability.supports(width, height, fps))
+    {
+        Some(Codec::H264)
+    } else {
+        None
+    }
+}
+
+fn build_ladder(capabilities: &Capabilities, intent: Intent) -> Vec<Mode> {
+    let profile = profile(intent);
+    let mut ladder = Vec::new();
+    for spec in mode_specs(intent, capabilities.display_hz) {
+        if let Some(codec) = supported_codec(capabilities, spec.width, spec.height, spec.fps) {
+            ladder.push(Mode {
+                width: spec.width,
+                height: spec.height,
+                fps: spec.fps,
+                codec,
+                cq: profile.cq,
+                bitrate_cap_bps: profile.bitrate_cap_bps,
+            });
+        }
+    }
+    ladder
+}
+
+fn safe_start(ladder: &[Mode], intent: Intent, display_hz: u16) -> usize {
+    let max_width = match intent {
+        Intent::Saver => R_720.width,
+        Intent::Balanced | Intent::Quality | Intent::Latency => R_1080.width,
+    };
+    let target_fps = 60.min(display_hz.clamp(30, 120));
+    ladder
+        .iter()
+        .position(|mode| mode.width <= max_width && mode.fps == target_fps)
+        .or_else(|| {
+            ladder
+                .iter()
+                .position(|mode| mode.width <= max_width && mode.fps <= target_fps)
+        })
+        .unwrap_or(0)
+}
+
+/// Stateful policy for one client session.
+#[derive(Debug)]
+pub struct Policy {
+    capabilities: Capabilities,
+    intent: Intent,
+    ladder: Vec<Mode>,
+    index: usize,
+    current: Mode,
+    last_change_ms: u64,
+    last_update_ms: u64,
+    stress_samples: u8,
+    clean_samples: u8,
+    cooldown_until_ms: u64,
+    /// Better modes at indices below this value failed recently and must not
+    /// be retried until `blocked_until_ms`.
+    blocked_above_index: usize,
+    blocked_until_ms: u64,
+}
+
+impl Policy {
+    /// Creates a policy at the safe start for `intent`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PolicyError::NoSupportedMode`] when neither codec can decode
+    /// any mode allowed by the intent.
+    pub fn new(capabilities: Capabilities, intent: Intent) -> Result<Self, PolicyError> {
+        let ladder = build_ladder(&capabilities, intent);
+        let index = safe_start(&ladder, intent, capabilities.display_hz);
+        let Some(current) = ladder.get(index).copied() else {
+            return Err(PolicyError::NoSupportedMode);
+        };
+        Ok(Self {
+            capabilities,
+            intent,
+            ladder,
+            index,
+            current,
+            last_change_ms: 0,
+            last_update_ms: 0,
+            stress_samples: 0,
+            clean_samples: 0,
+            cooldown_until_ms: 0,
+            blocked_above_index: 0,
+            blocked_until_ms: 0,
+        })
+    }
+
+    /// Resumes a policy at a specific mode, usually after a resolution-changing
+    /// reconnect. Modes better than `mode` stay blocked for the failed-mode
+    /// backoff, so the new session cannot immediately climb back and oscillate.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PolicyError::NoSupportedMode`] when `mode` is not on the
+    /// ladder for these capabilities and intent.
+    pub fn resume_at(
+        capabilities: Capabilities,
+        intent: Intent,
+        mode: Mode,
+        now_ms: u64,
+    ) -> Result<Self, PolicyError> {
+        let mut policy = Self::new(capabilities, intent)?;
+        let Some(index) = policy
+            .ladder
+            .iter()
+            .position(|candidate| *candidate == mode)
+        else {
+            return Err(PolicyError::NoSupportedMode);
+        };
+        policy.index = index;
+        policy.current = mode;
+        policy.last_change_ms = now_ms;
+        policy.last_update_ms = now_ms;
+        policy.blocked_above_index = index;
+        policy.blocked_until_ms = now_ms.saturating_add(FAILED_MODE_BACKOFF_MS);
+        Ok(policy)
+    }
+
+    /// The mode to apply now.
+    #[must_use]
+    pub const fn mode(&self) -> Mode {
+        self.current
+    }
+
+    /// The current intent.
+    #[must_use]
+    pub const fn intent(&self) -> Intent {
+        self.intent
+    }
+
+    /// Changes intent, rebuilds the ladder, and returns to that intent's safe
+    /// start.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PolicyError::NoSupportedMode`] when the new intent has no
+    /// supported mode.
+    pub fn set_intent(&mut self, intent: Intent) -> Result<Decision, PolicyError> {
+        if intent == self.intent {
+            return Ok(self.decision(false, Reason::Hold));
+        }
+        let previous = self.current;
+        self.intent = intent;
+        self.rebuild()?;
+        Ok(Decision {
+            mode: self.current,
+            changed: self.current != previous,
+            reason: Reason::IntentChanged,
+        })
+    }
+
+    /// Updates capabilities, rebuilds the ladder, and returns to the safe start
+    /// for the current intent. Use this for codec fallback after a decoder
+    /// rejection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PolicyError::NoSupportedMode`] when the new capabilities have
+    /// no supported mode.
+    pub fn set_capabilities(
+        &mut self,
+        capabilities: Capabilities,
+    ) -> Result<Decision, PolicyError> {
+        let previous = self.current;
+        self.capabilities = capabilities;
+        self.rebuild()?;
+        Ok(Decision {
+            mode: self.current,
+            changed: self.current != previous,
+            reason: Reason::CapabilitiesChanged,
+        })
+    }
+
+    /// Evaluates one sample interval.
+    ///
+    /// `now_ms` is a monotonic millisecond clock. Calls less than one second
+    /// apart are ignored.
+    pub fn update(&mut self, measurements: &Measurements, now_ms: u64) -> Decision {
+        if now_ms.saturating_sub(self.last_update_ms) < SAMPLE_INTERVAL_MS {
+            return self.decision(false, Reason::Hold);
+        }
+        self.last_update_ms = now_ms;
+
+        let low_power = measurements.low_power;
+        let thermal = matches!(measurements.thermal, Thermal::Serious | Thermal::Critical);
+        if thermal || low_power {
+            return self.handle_thermal(now_ms, low_power);
+        }
+
+        let budget_ms = 1_000 / u32::from(self.current.fps.max(1));
+        // p50 is the sustained signal; p95 alone is often scheduler jitter.
+        // A stream with a 10 ms median and a 21 ms p95 can still present every
+        // frame. Step down only when the median is also above 80% of the
+        // budget, or when the decoder queue/drop counters prove a backlog.
+        let p50_slow = measurements.decode_p50_ms > budget_ms * 8 / 10;
+        let p95_slow = measurements.decode_p95_ms > budget_ms;
+        // A high p95 with a healthy median is usually jitter. If the client is
+        // also presenting far fewer frames than requested, the tail is real
+        // and the mode is not sustainable.
+        let presentation_lagging = measurements.presented_fps > 0
+            && u32::from(measurements.presented_fps) * 100 < u32::from(self.current.fps) * 95;
+        // Asynchronous platform decoders (MediaCodec) pipeline frames: a
+        // 20 ms feed-to-output latency can still sustain 60 fps. Such adapters
+        // leave both decode percentiles at zero and let presentation cadence,
+        // drops, and queue depth drive pressure.
+        let decode_stressed = if measurements.decode_p95_ms == 0 {
+            presentation_lagging
+        } else {
+            (presentation_lagging || p50_slow) && p95_slow
+        };
+        let queue_stressed = measurements.decode_queue > MAX_DECODE_QUEUE;
+        let drops_stressed = measurements.dropped_frames > MAX_DROPPED_PER_INTERVAL
+            || measurements.late_frames > MAX_LATE_PER_INTERVAL;
+
+        if decode_stressed || queue_stressed || drops_stressed {
+            self.stress_samples = self.stress_samples.saturating_add(1);
+            self.clean_samples = 0;
+            if self.stress_samples >= STRESS_SAMPLES_TO_STEP && self.can_change(now_ms) {
+                self.stress_samples = 0;
+                if let Some(index) = self.next_index() {
+                    return self.apply(index, now_ms, Reason::DecodePressure, true);
+                }
+            }
+            return self.decision(false, Reason::DecodePressure);
+        }
+
+        self.stress_samples = 0;
+        let network_stressed = measurements.loss_ppm > NETWORK_STRESS_PPM
+            || measurements.nack_ppm > NETWORK_STRESS_PPM;
+        if network_stressed {
+            self.clean_samples = 0;
+            return self.decision(false, Reason::NetworkStress);
+        }
+
+        self.clean_samples = self.clean_samples.saturating_add(1);
+        if self.clean_samples >= CLEAN_SAMPLES_TO_STEP
+            && self.can_change(now_ms)
+            && now_ms >= self.cooldown_until_ms
+        {
+            self.clean_samples = 0;
+            if let Some(index) = self.previous_index(now_ms) {
+                return self.apply(index, now_ms, Reason::Recover, false);
+            }
+        }
+        self.decision(false, Reason::Hold)
+    }
+
+    fn handle_thermal(&mut self, now_ms: u64, low_power: bool) -> Decision {
+        self.stress_samples = self.stress_samples.saturating_add(1);
+        self.clean_samples = 0;
+        let reason = if low_power {
+            Reason::LowPower
+        } else {
+            Reason::Thermal
+        };
+        if !self.can_change(now_ms) {
+            return self.decision(false, reason);
+        }
+        if let Some(index) = self.thermal_index() {
+            self.stress_samples = 0;
+            return self.apply(index, now_ms, reason, true);
+        }
+        self.decision(false, reason)
+    }
+
+    fn rebuild(&mut self) -> Result<(), PolicyError> {
+        let ladder = build_ladder(&self.capabilities, self.intent);
+        if ladder.is_empty() {
+            return Err(PolicyError::NoSupportedMode);
+        }
+        let index = safe_start(&ladder, self.intent, self.capabilities.display_hz);
+        self.current = ladder[index];
+        self.ladder = ladder;
+        self.index = index;
+        self.last_change_ms = 0;
+        self.last_update_ms = 0;
+        self.stress_samples = 0;
+        self.clean_samples = 0;
+        self.cooldown_until_ms = 0;
+        self.blocked_above_index = 0;
+        self.blocked_until_ms = 0;
+        Ok(())
+    }
+
+    fn can_change(&self, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.last_change_ms) >= MIN_DWELL_MS
+    }
+
+    fn next_index(&self) -> Option<usize> {
+        let next = self.index.saturating_add(1);
+        (next < self.ladder.len()).then_some(next)
+    }
+
+    /// The next better mode that does not lower resolution and is not inside
+    /// the failed-mode block. Skipping lower-resolution modes on recovery
+    /// keeps a brief drop to 720p from turning into a permanent resolution
+    /// downgrade just to gain frame rate.
+    fn previous_index(&self, now_ms: u64) -> Option<usize> {
+        let floor = if now_ms < self.blocked_until_ms {
+            self.blocked_above_index
+        } else {
+            0
+        };
+        let mut index = self.index.checked_sub(1)?;
+        loop {
+            if index < floor {
+                return None;
+            }
+            if self.ladder[index].width >= self.current.width
+                && self.ladder[index].height >= self.current.height
+            {
+                return Some(index);
+            }
+            index = index.checked_sub(1)?;
+        }
+    }
+
+    /// For thermal and low-power pressure, reduce frame rate to 30 before
+    /// dropping resolution. If already at 30 fps, take the next lower rung.
+    fn thermal_index(&self) -> Option<usize> {
+        if self.current.fps > 30 {
+            let start = self.index.saturating_add(1);
+            return (start..self.ladder.len()).find(|&index| self.ladder[index].fps <= 30);
+        }
+        self.next_index()
+    }
+
+    fn apply(&mut self, index: usize, now_ms: u64, reason: Reason, down: bool) -> Decision {
+        let Some(mode) = self.ladder.get(index).copied() else {
+            return self.decision(false, Reason::Hold);
+        };
+        self.index = index;
+        self.current = mode;
+        self.last_change_ms = now_ms;
+        self.stress_samples = 0;
+        self.clean_samples = 0;
+        if down {
+            self.cooldown_until_ms = now_ms.saturating_add(DOWN_COOLDOWN_MS);
+            self.blocked_above_index = index;
+            self.blocked_until_ms = now_ms.saturating_add(FAILED_MODE_BACKOFF_MS);
+        }
+        Decision {
+            mode,
+            changed: true,
+            reason,
+        }
+    }
+
+    const fn decision(&self, changed: bool, reason: Reason) -> Decision {
+        Decision {
+            mode: self.current,
+            changed,
+            reason,
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::{
+        Capabilities, Codec, CodecCapability, Decision, Intent, Measurements, Mode, Policy,
+        PolicyError, Reason, Thermal,
+    };
+
+    fn caps(display_hz: u16) -> Capabilities {
+        Capabilities {
+            display_hz,
+            h264: Some(CodecCapability {
+                hardware: true,
+                max_width: 1920,
+                max_height: 1080,
+                max_fps: 60,
+            }),
+            hevc: Some(CodecCapability {
+                hardware: true,
+                max_width: 2560,
+                max_height: 1440,
+                max_fps: 60,
+            }),
+        }
+    }
+
+    fn good() -> Measurements {
+        Measurements {
+            decode_p95_ms: 5,
+            ..Measurements::default()
+        }
+    }
+
+    fn stressed() -> Measurements {
+        Measurements {
+            decode_p50_ms: 30,
+            decode_p95_ms: 30,
+            ..Measurements::default()
+        }
+    }
+
+    fn feed_good(policy: &mut Policy, mut now: u64, samples: u32) -> (u64, Decision) {
+        let mut last = policy.update(&good(), now);
+        for _ in 1..samples {
+            now += 1_000;
+            last = policy.update(&good(), now);
+        }
+        (now, last)
+    }
+
+    #[test]
+    fn balanced_starts_at_1080p60_with_the_intent_cap() {
+        let policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let mode = policy.mode();
+        assert_eq!((mode.width, mode.height, mode.fps), (1920, 1080, 60));
+        assert_eq!(mode.codec, Codec::Hevc);
+        assert_eq!(mode.cq, 84);
+        assert_eq!(mode.bitrate_cap_bps, 8_000_000);
+    }
+
+    #[test]
+    fn quality_climbs_to_1440p60_after_clean_samples() {
+        let mut policy = Policy::new(caps(60), Intent::Quality).unwrap();
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().fps, 60);
+        let (_, decision) = feed_good(&mut policy, 1_000, 10);
+        assert!(decision.changed);
+        assert_eq!(decision.reason, Reason::Recover);
+        assert_eq!(policy.mode().width, 2560);
+        assert_eq!(policy.mode().fps, 60);
+    }
+
+    #[test]
+    fn ladder_cost_is_monotonic_for_every_intent() {
+        for intent in [
+            Intent::Saver,
+            Intent::Balanced,
+            Intent::Quality,
+            Intent::Latency,
+        ] {
+            let ladder = super::build_ladder(&caps(60), intent);
+            let costs: Vec<u64> = ladder
+                .iter()
+                .map(|mode| u64::from(mode.width) * u64::from(mode.height) * u64::from(mode.fps))
+                .collect();
+            assert!(
+                costs.windows(2).all(|pair| pair[0] >= pair[1]),
+                "{intent:?} ladder is not cost-monotonic: {costs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn asynchronous_decoder_uses_presentation_lag_not_latency() {
+        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let lagging = Measurements {
+            decode_p50_ms: 0,
+            decode_p95_ms: 0,
+            presented_fps: 40,
+            ..good()
+        };
+        assert!(!policy.update(&lagging, 1_000).changed);
+        assert!(!policy.update(&lagging, 2_000).changed);
+        let decision = policy.update(&lagging, 3_000);
+        assert!(decision.changed);
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().fps, 30);
+    }
+
+    #[test]
+    fn presentation_lag_steps_down_even_with_a_low_median() {
+        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let lagging = Measurements {
+            decode_p50_ms: 10,
+            decode_p95_ms: 25,
+            presented_fps: 40,
+            ..good()
+        };
+        assert!(!policy.update(&lagging, 1_000).changed);
+        assert!(!policy.update(&lagging, 2_000).changed);
+        let decision = policy.update(&lagging, 3_000);
+        assert!(decision.changed);
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().fps, 30);
+    }
+
+    #[test]
+    fn a_failed_higher_mode_is_not_retried_immediately() {
+        let mut policy = Policy::new(caps(60), Intent::Quality).unwrap();
+        let (mut now, _) = feed_good(&mut policy, 1_000, 10);
+        assert_eq!(policy.mode().width, 2560);
+        assert_eq!(policy.mode().fps, 60);
+
+        let overloaded = Measurements {
+            decode_p50_ms: 25,
+            decode_p95_ms: 25,
+            ..good()
+        };
+        now += 1_000;
+        assert!(!policy.update(&overloaded, now).changed);
+        now += 1_000;
+        assert!(!policy.update(&overloaded, now).changed);
+        now += 1_000;
+        let decision = policy.update(&overloaded, now);
+        assert!(decision.changed);
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().fps, 60);
+
+        // The failed 1440p mode must stay blocked instead of being retried
+        // every few seconds.
+        for _ in 0..30 {
+            now += 1_000;
+            assert!(!policy.update(&good(), now).changed);
+        }
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().fps, 60);
+    }
+
+    #[test]
+    fn ipad_balanced_profile_holds_1080p60() {
+        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let measured = Measurements {
+            decode_p95_ms: 13,
+            ..good()
+        };
+        for step in 1..=20_u64 {
+            assert!(!policy.update(&measured, step * 1_000).changed);
+        }
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().fps, 60);
+    }
+
+    #[test]
+    fn resume_at_blocks_an_immediate_climb_back() {
+        let mode = Mode {
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            codec: Codec::Hevc,
+            cq: 84,
+            bitrate_cap_bps: 8_000_000,
+        };
+        let mut policy = Policy::resume_at(caps(60), Intent::Balanced, mode, 0).unwrap();
+        assert_eq!(policy.mode(), mode);
+        for step in 1..=20_u64 {
+            assert!(!policy.update(&good(), step * 1_000).changed);
+        }
+        assert_eq!(policy.mode(), mode);
+    }
+
+    #[test]
+    fn jitter_without_sustained_pressure_does_not_step_down() {
+        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let jittery = Measurements {
+            decode_p50_ms: 10,
+            decode_p95_ms: 25,
+            ..good()
+        };
+        for step in 1..=20_u64 {
+            assert!(!policy.update(&jittery, step * 1_000).changed);
+        }
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().fps, 60);
+    }
+
+    #[test]
+    fn ipad_quality_profile_settles_at_1440p30() {
+        let mut policy = Policy::new(caps(60), Intent::Quality).unwrap();
+        let mut now = 0;
+        // Ramp up with a decode time that is fast enough for each rung.
+        for _ in 0..25 {
+            now += 1_000;
+            let decode = if policy.mode().width >= 2560 { 13 } else { 8 };
+            let measured = Measurements {
+                decode_p95_ms: decode,
+                ..good()
+            };
+            let _ = policy.update(&measured, now);
+        }
+        assert_eq!(policy.mode().width, 2560);
+        assert_eq!(policy.mode().fps, 60);
+
+        // The measured iPad decode time at 1440p60 is about 25 ms.
+        for _ in 0..10 {
+            now += 1_000;
+            let measured = Measurements {
+                decode_p50_ms: 25,
+                decode_p95_ms: 25,
+                ..good()
+            };
+            let _ = policy.update(&measured, now);
+        }
+        assert_eq!(policy.mode().width, 2560);
+        assert_eq!(policy.mode().fps, 30);
+    }
+
+    #[test]
+    fn decode_pressure_drops_frame_rate_before_resolution() {
+        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        assert!(!policy.update(&stressed(), 1_000).changed);
+        assert!(!policy.update(&stressed(), 2_000).changed);
+        let decision = policy.update(&stressed(), 3_000);
+        assert!(decision.changed);
+        assert_eq!(decision.reason, Reason::DecodePressure);
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().fps, 30);
+    }
+
+    #[test]
+    fn latency_drops_resolution_before_frame_rate() {
+        let mut policy = Policy::new(caps(120), Intent::Latency).unwrap();
+        assert_eq!(policy.mode().fps, 60);
+        policy.update(&stressed(), 1_000);
+        policy.update(&stressed(), 2_000);
+        let decision = policy.update(&stressed(), 3_000);
+        assert!(decision.changed);
+        assert_eq!(policy.mode().width, 1280);
+        assert_eq!(policy.mode().fps, 60);
+    }
+
+    #[test]
+    fn saver_drops_resolution_before_frame_rate() {
+        let mut policy = Policy::new(caps(60), Intent::Saver).unwrap();
+        assert_eq!(policy.mode().width, 1280);
+        policy.update(&stressed(), 1_000);
+        policy.update(&stressed(), 2_000);
+        let decision = policy.update(&stressed(), 3_000);
+        assert!(decision.changed);
+        assert_eq!(policy.mode().width, 960);
+        assert_eq!(policy.mode().fps, 60);
+    }
+
+    #[test]
+    fn thermal_pressure_drops_to_30_fps() {
+        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let hot = Measurements {
+            thermal: Thermal::Serious,
+            ..good()
+        };
+        assert!(!policy.update(&hot, 1_000).changed);
+        let decision = policy.update(&hot, 3_000);
+        assert!(decision.changed);
+        assert_eq!(decision.reason, Reason::Thermal);
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().fps, 30);
+    }
+
+    #[test]
+    fn low_power_is_reported_as_its_own_reason() {
+        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let low = Measurements {
+            low_power: true,
+            ..good()
+        };
+        assert!(!policy.update(&low, 1_000).changed);
+        let decision = policy.update(&low, 3_000);
+        assert!(decision.changed);
+        assert_eq!(decision.reason, Reason::LowPower);
+        assert_eq!(policy.mode().fps, 30);
+    }
+
+    #[test]
+    fn network_stress_blocks_recovery_without_changing_resolution() {
+        let mut policy = Policy::new(caps(60), Intent::Quality).unwrap();
+        let lossy = Measurements {
+            loss_ppm: 120_000,
+            ..good()
+        };
+        for step in 1..=20_u64 {
+            let decision = policy.update(&lossy, step * 1_000);
+            assert!(!decision.changed);
+            assert_eq!(decision.reason, Reason::NetworkStress);
+        }
+        assert_eq!(policy.mode().width, 1920);
+    }
+
+    #[test]
+    fn updates_inside_the_sample_interval_are_ignored() {
+        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        assert!(!policy.update(&stressed(), 1_000).changed);
+        assert!(!policy.update(&stressed(), 1_500).changed);
+        assert!(!policy.update(&stressed(), 2_000).changed);
+        assert!(!policy.update(&stressed(), 2_900).changed);
+        let decision = policy.update(&stressed(), 3_000);
+        assert!(decision.changed);
+    }
+
+    #[test]
+    fn hevc_is_preferred_when_it_supports_the_mode() {
+        let policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        assert_eq!(policy.mode().codec, Codec::Hevc);
+    }
+
+    #[test]
+    fn h264_is_used_when_hevc_cannot_decode_the_mode() {
+        let mut capabilities = caps(60);
+        capabilities.hevc = Some(CodecCapability {
+            hardware: true,
+            max_width: 1280,
+            max_height: 720,
+            max_fps: 60,
+        });
+        let policy = Policy::new(capabilities, Intent::Balanced).unwrap();
+        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().codec, Codec::H264);
+    }
+
+    #[test]
+    fn changing_intent_rebuilds_to_its_safe_start() {
+        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let decision = policy.set_intent(Intent::Saver).unwrap();
+        assert!(decision.changed);
+        assert_eq!(decision.reason, Reason::IntentChanged);
+        assert_eq!(policy.mode().width, 1280);
+        assert_eq!(policy.mode().cq, 72);
+        assert_eq!(policy.mode().bitrate_cap_bps, 4_000_000);
+    }
+
+    #[test]
+    fn codec_fallback_rebuilds_without_a_reconnect() {
+        let mut policy = Policy::new(caps(60), Intent::Balanced).unwrap();
+        let mut capabilities = caps(60);
+        capabilities.hevc = None;
+        let decision = policy.set_capabilities(capabilities).unwrap();
+        assert!(decision.changed);
+        assert_eq!(decision.reason, Reason::CapabilitiesChanged);
+        assert_eq!(policy.mode().codec, Codec::H264);
+    }
+
+    #[test]
+    fn no_supported_mode_is_an_error() {
+        let capabilities = Capabilities {
+            display_hz: 60,
+            h264: None,
+            hevc: None,
+        };
+        assert_eq!(
+            Policy::new(capabilities, Intent::Balanced).unwrap_err(),
+            PolicyError::NoSupportedMode
+        );
+    }
+}

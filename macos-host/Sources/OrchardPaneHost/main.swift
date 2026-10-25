@@ -43,7 +43,7 @@ struct HostOptions {
     var steadyCadence: Bool = false
     var showCursor: Bool = false
     /// Opus target bitrate in kbps for clients that negotiate Opus.
-    var audioBitrateKbps: Int = 96
+    var audioBitrateKbps: Int = 192
     /// Previous Opus frames repeated in each UDP audio datagram (0-3).
     var audioRedundancy: Int = 0
     /// Offer only PCM audio, even to clients that can decode Opus.
@@ -78,7 +78,7 @@ struct HostOptions {
       --no-match-refresh  never change the display refresh rate
       --steady-cadence    pace <=60 fps capture on a dedicated encode queue
       --show-cursor       draw the pointer into the captured frames
-      --audio-bitrate N   Opus bitrate in kbps for clients that negotiate it (default 96)
+      --audio-bitrate N   Opus bitrate in kbps for clients that negotiate it (default 192)
       --audio-redundancy N  repeat the previous N Opus frames in each UDP audio datagram, 0-3 (default 0)
       --no-opus           offer only PCM audio
       --hide-cursor       do not capture the pointer (default)

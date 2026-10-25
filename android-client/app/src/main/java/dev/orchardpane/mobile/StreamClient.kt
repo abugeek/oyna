@@ -272,6 +272,9 @@ class StreamClient(
     /** True while receiver reports show enough loss/repair pressure to shed load. */
     fun networkConstrained(): Boolean = System.nanoTime() < networkConstrainedUntilNs
 
+    /** Smoothed UDP repair round trip, used by the shared stream policy. */
+    fun policyRttMs(): Int = udpRepairRttMs
+
     /** UDP counters since the previous call, for [StreamTelemetry.setExtra]. */
     fun takeUdpCounters(): String {
         if (udpSocket == null) return ""

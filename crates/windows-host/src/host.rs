@@ -45,6 +45,10 @@ pub struct HostArgs {
     pub pairing_key_file: Option<String>,
     /// Offer Opus audio when the encoder is available (`--no-opus` clears it).
     pub opus: bool,
+    /// Target audio bitrate in kbps (default 192).
+    pub audio_bitrate_kbps: u32,
+    /// Number of previous audio frames copied into each datagram (0-3, default 0).
+    pub audio_redundancy: u8,
 }
 
 impl Default for HostArgs {
@@ -58,6 +62,8 @@ impl Default for HostArgs {
             log_input: false,
             pairing_key_file: None,
             opus: true,
+            audio_bitrate_kbps: 192,
+            audio_redundancy: 0,
         }
     }
 }
@@ -249,7 +255,8 @@ fn hex_fingerprint(bytes: &[u8]) -> String {
     output
 }
 
-static PARAMETER_SETS: OnceLock<Mutex<HashMap<u8, Vec<u8>>>> = OnceLock::new();
+type ParameterSetCache = HashMap<(u8, u8), Vec<u8>>;
+static PARAMETER_SETS: OnceLock<Mutex<ParameterSetCache>> = OnceLock::new();
 
 struct MediaSink {
     sender: Option<Arc<ThreadedSender>>,
@@ -478,6 +485,8 @@ where
     // Audio and video share one session epoch so both PTS streams land on the
     // same client playout clock.
     let epoch_us = Arc::new(AtomicU64::new(host_monotonic_us()));
+    let audio_bitrate_bps = i32::try_from(args.audio_bitrate_kbps.saturating_mul(1_000))
+        .unwrap_or(crate::opus::DEFAULT_BITRATE_BPS);
     let audio_capture = match AudioCapture::start(
         AudioOutput {
             packet_tx: audio_tx.clone(),
@@ -486,6 +495,8 @@ where
         Arc::clone(&audio_mode),
         Arc::clone(&audio_stop),
         Arc::clone(&epoch_us),
+        audio_bitrate_bps,
+        args.audio_redundancy,
     ) {
         Ok(capture) => Some(capture),
         Err(error) => {
@@ -923,27 +934,39 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
 }
 
 fn ensure_parameter_sets(data: &[u8], keyframe: bool, codec: u8) -> Option<Vec<u8>> {
-    let parameter_sets = collect_parameter_sets(data, codec);
+    let units = parameter_set_ranges(data, codec);
     let cache = PARAMETER_SETS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut cache = cache.lock().ok()?;
-    if !parameter_sets.is_empty() {
-        cache.insert(codec, parameter_sets);
-        return None;
+    let required: &[u8] = if codec == 2 { &[32, 33, 34] } else { &[7, 8] };
+    let mut present = [false; 3];
+    for (nal_type, start, end) in units {
+        cache.insert((codec, nal_type), data[start..end].to_vec());
+        if let Some(index) = required.iter().position(|type_id| *type_id == nal_type) {
+            present[index] = true;
+        }
     }
     if !keyframe {
         return None;
     }
-    let cached = cache.get(&codec)?;
-    if cached.is_empty() {
+    // An encoder may emit a keyframe with only a subset of the parameter sets.
+    // The client needs all of them before it can build a decoder; prepend the
+    // missing cached sets instead of sending an unusable keyframe.
+    let mut augmented = Vec::new();
+    for (index, type_id) in required.iter().enumerate() {
+        if !present[index] {
+            if let Some(set) = cache.get(&(codec, *type_id)) {
+                augmented.extend_from_slice(set);
+            }
+        }
+    }
+    if augmented.is_empty() {
         return None;
     }
-    let mut augmented = Vec::with_capacity(cached.len() + data.len());
-    augmented.extend_from_slice(cached);
     augmented.extend_from_slice(data);
     Some(augmented)
 }
 
-fn collect_parameter_sets(data: &[u8], codec: u8) -> Vec<u8> {
+fn parameter_set_ranges(data: &[u8], codec: u8) -> Vec<(u8, usize, usize)> {
     let mut output = Vec::new();
     for (start, header, end) in nal_ranges(data) {
         let unit = data[header];
@@ -958,7 +981,7 @@ fn collect_parameter_sets(data: &[u8], codec: u8) -> Vec<u8> {
             matches!(nal_type, 7 | 8)
         };
         if wanted {
-            output.extend_from_slice(&data[start..end]);
+            output.push((nal_type, start, end));
         }
     }
     output
@@ -995,7 +1018,7 @@ fn nal_ranges(data: &[u8]) -> Vec<(usize, usize, usize)> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -1068,5 +1091,30 @@ mod tests {
         assert_eq!(scaled_dimension(720, 100), 720);
         assert_eq!(scaled_dimension(720, 75), 540);
         assert_eq!(scaled_dimension(720, 50), 360);
+    }
+
+    #[test]
+    fn partial_keyframe_gets_missing_parameter_sets_prepended() {
+        if let Some(cache) = PARAMETER_SETS.get() {
+            cache.lock().unwrap().clear();
+        }
+        // HEVC NAL headers: VPS=32, SPS=33, PPS=34, IDR=19.
+        let vps: [u8; 6] = [0, 0, 0, 1, 0x40, 0x01];
+        let sps: [u8; 6] = [0, 0, 0, 1, 0x42, 0x01];
+        let pps: [u8; 6] = [0, 0, 0, 1, 0x44, 0x01];
+        let idr: [u8; 6] = [0, 0, 0, 1, 0x26, 0x01];
+        let full = [
+            vps.as_slice(),
+            sps.as_slice(),
+            pps.as_slice(),
+            idr.as_slice(),
+        ]
+        .concat();
+        let partial = [vps.as_slice(), sps.as_slice(), idr.as_slice()].concat();
+
+        assert!(ensure_parameter_sets(&full, true, 2).is_none());
+        let augmented = ensure_parameter_sets(&partial, true, 2).expect("missing PPS");
+        assert!(augmented.starts_with(&pps));
+        assert_eq!(&augmented[pps.len()..], partial.as_slice());
     }
 }

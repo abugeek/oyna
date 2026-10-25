@@ -29,6 +29,7 @@
 		7802FC60CCAA23A5F1512E73 /* UDPTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79AC0ED2B20FD81EE705F4FD /* UDPTransport.swift */; };
 		7E19A1F56F6F91D47CE9D1CA /* StreamCallbacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4DC72F82BEB292BF2830925 /* StreamCallbacks.swift */; };
 		837E663F8395859BF6CF2054 /* HostTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACF171758EF70AEEE857BE1D /* HostTransport.swift */; };
+		8B79BB158A97D7064800FE8A /* StreamPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6980C49D7F5429E13EA944D /* StreamPolicy.swift */; };
 		908D6269F3B3C47524EDE035 /* OpusDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AD678FC7CAB9A6462CD7699 /* OpusDecoder.swift */; };
 		95D5F4225FF93576F16BDD0B /* RemoteVideoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E083430CC0D55083D45BB80D /* RemoteVideoView.swift */; };
 		9CA500B19BBDFAB1477EECF3 /* OrchardMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3847D70256252208F8EBABEC /* OrchardMobileApp.swift */; };
@@ -86,6 +87,7 @@
 		9AD678FC7CAB9A6462CD7699 /* OpusDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpusDecoder.swift; sourceTree = "<group>"; };
 		9C73158C1E95066478BC9048 /* ConnectionSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionSettings.swift; sourceTree = "<group>"; };
 		A4DC72F82BEB292BF2830925 /* StreamCallbacks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamCallbacks.swift; sourceTree = "<group>"; };
+		A6980C49D7F5429E13EA944D /* StreamPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamPolicy.swift; sourceTree = "<group>"; };
 		A7DD0A1117A637A1E6AC1A91 /* apple-client-core */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "apple-client-core"; path = "../apple-client-core"; sourceTree = SOURCE_ROOT; };
 		ACF171758EF70AEEE857BE1D /* HostTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostTransport.swift; sourceTree = "<group>"; };
 		B244FCCD9914BC411DDA9939 /* RemoteKeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteKeyboardView.swift; sourceTree = "<group>"; };
@@ -151,6 +153,7 @@
 			isa = PBXGroup;
 			children = (
 				12E436BCBECE9381F53EBAC5 /* OPV2Receiver.swift */,
+				A6980C49D7F5429E13EA944D /* StreamPolicy.swift */,
 				79AC0ED2B20FD81EE705F4FD /* UDPTransport.swift */,
 			);
 			path = Transport;
@@ -390,6 +393,7 @@
 				7E19A1F56F6F91D47CE9D1CA /* StreamCallbacks.swift in Sources */,
 				B6541564D4A0C14E652EE478 /* StreamEngine.swift in Sources */,
 				AAF500AE098260F148F32C1A /* StreamMetrics.swift in Sources */,
+				8B79BB158A97D7064800FE8A /* StreamPolicy.swift in Sources */,
 				0FD3E918CFE1EF65D4C4BCAF /* StreamSettingsView.swift in Sources */,
 				BCDD312F2C8EB3F2C0ADF012 /* StreamStatsView.swift in Sources */,
 				7802FC60CCAA23A5F1512E73 /* UDPTransport.swift in Sources */,

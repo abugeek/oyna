@@ -25,6 +25,9 @@ data class StreamQuality(
      * longer Wi-Fi stalls before frames start missing their slots.
      */
     val maxJitterMs: Int = DEFAULT_MAX_JITTER_MS,
+    /** Let the shared policy choose geometry, codec, quality, and bitrate. */
+    val automaticQuality: Boolean = true,
+    val intent: StreamIntent = StreamIntent.BALANCED,
 ) {
     fun normalized(): StreamQuality {
         val cleanWidth = ((width.coerceIn(320, 7680) + 1) / 2) * 2
@@ -40,9 +43,13 @@ data class StreamQuality(
     }
 
     val summary: String
-        get() = "${width}x${height}@${fps} · ${bitrateKbps / 1000}M · " +
-            "CQ$qualityPercent · ${if (forceH264) "H.264" else "HEVC"} · " +
-            "JB${maxJitterMs}ms"
+        get() = if (automaticQuality) {
+            "Auto · ${intent.label}"
+        } else {
+            "${width}x${height}@${fps} · ${bitrateKbps / 1000}M · " +
+                "CQ$qualityPercent · ${if (forceH264) "H.264" else "HEVC"} · " +
+                "JB${maxJitterMs}ms"
+        }
 
     companion object {
         const val DEFAULT_WIDTH = 1920
@@ -66,6 +73,8 @@ data class StreamQuality(
         private const val KEY_QUALITY = "quality"
         private const val KEY_H264 = "h264"
         private const val KEY_JITTER = "maxJitterMs"
+        private const val KEY_AUTOMATIC = "automaticQuality"
+        private const val KEY_INTENT = "intent"
 
         val resolutions = listOf(
             Resolution("540p", 960, 540),
@@ -84,6 +93,9 @@ data class StreamQuality(
                 qualityPercent = prefs.getInt(KEY_QUALITY, DEFAULT_QUALITY_PERCENT),
                 forceH264 = prefs.getBoolean(KEY_H264, true),
                 maxJitterMs = prefs.getInt(KEY_JITTER, DEFAULT_MAX_JITTER_MS),
+                automaticQuality = prefs.getBoolean(KEY_AUTOMATIC, true),
+                intent = StreamIntent.fromName(prefs.getString(KEY_INTENT, null))
+                    ?: StreamIntent.BALANCED,
             ).normalized()
         }
 
@@ -97,6 +109,8 @@ data class StreamQuality(
                 .putInt(KEY_QUALITY, clean.qualityPercent)
                 .putBoolean(KEY_H264, clean.forceH264)
                 .putInt(KEY_JITTER, clean.maxJitterMs)
+                .putBoolean(KEY_AUTOMATIC, clean.automaticQuality)
+                .putString(KEY_INTENT, clean.intent.name)
                 .apply()
         }
 
@@ -134,6 +148,28 @@ data class StreamQuality(
                 next = next.copy(
                     maxJitterMs = intent.getIntExtra("maxJitterMs", base.maxJitterMs),
                 )
+            }
+            // Explicit geometry/bitrate/quality/codec extras are test or manual
+            // overrides. The intent extra selects a profile and keeps (or
+            // restores) automatic quality.
+            val manual = intent.hasExtra("width") || intent.hasExtra("height") ||
+                intent.hasExtra("fps") || intent.hasExtra("bitrate") ||
+                intent.hasExtra("quality") || intent.hasExtra("h264")
+            if (manual) {
+                next = next.copy(automaticQuality = false)
+            }
+            if (intent.hasExtra("automaticQuality")) {
+                next = next.copy(
+                    automaticQuality = intent.getBooleanExtra(
+                        "automaticQuality",
+                        next.automaticQuality,
+                    ),
+                )
+            }
+            if (intent.hasExtra("intent")) {
+                StreamIntent.fromName(intent.getStringExtra("intent"))?.let { selected ->
+                    next = next.copy(intent = selected, automaticQuality = true)
+                }
             }
             return next.normalized()
         }

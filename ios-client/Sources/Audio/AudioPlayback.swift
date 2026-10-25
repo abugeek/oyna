@@ -1,4 +1,4 @@
-﻿import AVFAudio
+import AVFAudio
 import OrchardStreamCore
 import Observation
 import QuartzCore
@@ -100,24 +100,32 @@ final class AudioPlayback {
         let target = clock.targetLocalSeconds(ptsMicroseconds)
         let now = CACurrentMediaTime()
         let duration = Double(buffer.frameLength) / format.sampleRate
+
         if target < now - 0.080 || target - now > 0.300 {
             droppedBuffers += 1
             return
         }
         var end: CFTimeInterval
-        if let current = writeEndLocal {
+        if let current = writeEndLocal, current >= now {
+            // Playout queue has accumulated excess latency ahead of the presentation timeline.
+            // Drop this buffer so playout catches back up to target.
+            if current > target + 0.035 {
+                droppedBuffers += 1
+                return
+            }
             if target < current - 0.080 {
                 droppedBuffers += 1
                 return
             }
-            if target > current + 0.005 {
-                if target - current > 1.0 {
-                    // A long gap means the playout timeline moved; restart the
-                    // player so it does not render seconds of silence.
+            // Only insert silence if there is a substantial missing gap (> 25 ms, over one full 20 ms frame).
+            // Sub-frame network arrival jitter (5-15 ms) plays contiguously without inserting silence.
+            if target > current + 0.025 {
+                if target - current > 0.500 {
+                    // Timeline moved significantly; restart the player node cleanly.
                     generation += 1
                     player.stop()
                     try player.playAudio()
-                    let start = CACurrentMediaTime() + Self.outputLatency
+                    let start = now + Self.schedulingMargin
                     if target > start {
                         _ = scheduleSilence(target - start, format: format)
                     }
@@ -127,11 +135,16 @@ final class AudioPlayback {
                     end = target
                 }
             } else {
-                end = max(current, target)
+                end = current
             }
         } else {
-            let start = now + Self.outputLatency
-            if target > start + 0.005 {
+            // First buffer, or the player underran (current < now).
+            // Resume at the live edge plus a scheduling margin. Hardware output
+            // latency is not added: the player renders at the scheduled time and
+            // the device delays it afterwards, so adding it here would push audio
+            // behind video by the full Bluetooth latency.
+            let start = now + Self.schedulingMargin
+            if target > start + 0.025 {
                 _ = scheduleSilence(target - start, format: format)
                 end = target
             } else {
@@ -181,6 +194,7 @@ final class AudioPlayback {
         }
     }
 
-    private static let outputLatency: TimeInterval = 0.020
+    /// Earliest render time ahead of now that a newly started buffer can use.
+    private static let schedulingMargin: TimeInterval = 0.020
     private static let opusLookaheadMicroseconds: UInt64 = 6_500
 }

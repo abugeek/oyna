@@ -1,5 +1,6 @@
 import Foundation
 import OrchardStreamCore
+import OSLog
 import Synchronization
 
 actor StreamEngine {
@@ -14,11 +15,14 @@ actor StreamEngine {
     private var allowsReconfigure = false
     private var lastPacket = ProcessInfo.processInfo.systemUptime
     private var lastVideo = ProcessInfo.processInfo.systemUptime
-    private var supportsHeartbeat = false
     private var lastKeyframeRequest: Double = 0
+    private var lastDecoderReset: Double = 0
     private var lastReport = ProcessInfo.processInfo.systemUptime
     private var lastFrameCount = 0
     private var lastBytes: UInt64 = 0
+    private var videoBytes: UInt64 = 0
+    private var lastVideoBytes: UInt64 = 0
+    private var decodeSamples: [Double] = []
     private var decodeTotal: Double = 0
     private var decodeCount = 0
     private var consecutiveErrors = 0
@@ -34,16 +38,36 @@ actor StreamEngine {
     /// bursty, so each goes out twice 5-10 ms apart; the host drops whichever
     /// copy arrives second as a replay.
     private var uplinkResends: [Data] = []
+    private var policy: StreamPolicyBridge?
+    private var policyActive = false
+    private var lastPolicyDropped = 0
+    private var policyTargetFPS: Int
+    private var policyTargetBitrateKbps: Int
+    private let policyLogger = Logger(subsystem: "dev.orchardpane.mobile", category: "policy")
 
-    init(settings: ConnectionSettings) throws {
+    init(settings: ConnectionSettings, policyCapabilities: PolicyCapabilities? = nil,
+         policyIntent: StreamIntent = .balanced, policyActive: Bool = false,
+         policyStartMode: PolicyMode? = nil) throws {
         self.settings = settings
         transport = try HostTransport(settings: settings)
         quality = QualityController(bitrate: settings.bitrate)
         audioEnabled = settings.audio
+        policyTargetFPS = settings.fps
+        policyTargetBitrateKbps = settings.bitrate
         if settings.paired, let credential = PairingStore.load(id: settings.id), credential.count == 64 {
             mediaToken = Data(credential.suffix(32))
         } else {
             mediaToken = nil
+        }
+        if let policyCapabilities,
+           policyActive || ProcessInfo.processInfo.arguments.contains("--policy-shadow"),
+           let bridge = StreamPolicyBridge(
+               capabilities: policyCapabilities,
+               intent: policyIntent,
+               startMode: policyStartMode,
+               nowMS: UInt64(ProcessInfo.processInfo.systemUptime * 1000)) {
+            policy = bridge
+            self.policyActive = policyActive
         }
     }
 
@@ -166,8 +190,13 @@ actor StreamEngine {
                 "TCP"
             }
             lastVideo = ProcessInfo.processInfo.systemUptime
+            lastDecoderReset = lastVideo
             await callbacks.onStream(stream)
             try await transport.send([.control(20)])
+            // The host's first IDR can be sent before the UDP socket is ready.
+            // Ask for one after the ACK so a missed startup keyframe cannot
+            // leave the decoder waiting for the next GOP.
+            try await requestKeyframe()
         case 3:
             guard decoder != nil else { throw WireError.malformed("video before helloAck") }
             try await decode(VideoAccessUnit(payload: packet.payload, flags: packet.flags), callbacks: callbacks)
@@ -183,7 +212,6 @@ actor StreamEngine {
             guard features.version == 1, features.displays.count <= 32 else { throw WireError.malformed("capabilities version") }
             await callbacks.onFeatures(features)
             supportsFrameRateControl = features.frameRateControl == true
-            supportsHeartbeat = features.heartbeat == true
             await applyFrameRateConstraint()
             hostAudioCodecs = features.audioCodecs
             if features.audio { try await transport.send([.control(21, value: audioControlValue)]) }
@@ -204,11 +232,15 @@ actor StreamEngine {
 
     private func decode(_ frame: VideoAccessUnit, callbacks: StreamCallbacks) async throws {
         guard let decoder else { return }
+        videoBytes += UInt64(frame.data.count)
         let start = ProcessInfo.processInfo.systemUptime
         do {
             guard let image = try decoder.decode(frame) else { return }
-            decodeTotal += (ProcessInfo.processInfo.systemUptime - start) * 1000
+            let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+            decodeTotal += elapsed
             decodeCount += 1
+            decodeSamples.append(elapsed)
+            if decodeSamples.count > 120 { decodeSamples.removeFirst() }
             lastVideo = ProcessInfo.processInfo.systemUptime
             metrics.frameCount += 1
             try await callbacks.onFrame(DecodedFrame(image: image, ptsMicroseconds: frame.ptsMicroseconds, count: metrics.frameCount))
@@ -231,6 +263,13 @@ actor StreamEngine {
         try await transport.send([.control(1)])
     }
 
+    private func percentile(_ samples: [Double], _ fraction: Double) -> Double {
+        guard !samples.isEmpty else { return 0 }
+        let sorted = samples.sorted()
+        let position = Int((Double(sorted.count - 1) * fraction).rounded())
+        return sorted[min(max(position, 0), sorted.count - 1)]
+    }
+
     private func tick(callbacks: StreamCallbacks) async throws {
         let now = ProcessInfo.processInfo.systemUptime
         // A 2.4 GHz burst normally clears in well under a second. Ask for an
@@ -240,10 +279,18 @@ actor StreamEngine {
         // heartbeats can legitimately have no video for a static screen, so use
         // datagram liveness for those sessions instead of the video watchdog.
         if now - lastPacket > 5 { throw ClientError.timeout }
-        if !supportsHeartbeat {
-            if now - lastVideo > 1 { try await requestKeyframe() }
-            if now - lastVideo > 6 { throw ClientError.timeout }
+        // Heartbeats prove the UDP path is alive, not that the decoder is.
+        // Keep asking for a keyframe and rebuild a stale decoder before
+        // tearing down a healthy transport. A full reconnect is the last
+        // resort, not the first response to one rejected access unit.
+        let videoStalled = now - lastVideo
+        if videoStalled > 1 { try await requestKeyframe() }
+        if videoStalled > 3, now - lastDecoderReset > 3 {
+            lastDecoderReset = now
+            decoder?.reset()
+            await callbacks.onNotice("Recovering video…")
         }
+        if videoStalled > 30 { throw ClientError.timeout }
         if let receiver, streamDescription?.transport == 1 {
             let (keyframe, controls) = receiver.poll()
             let tcpControls = await sendUplink(controls, receiver: receiver)
@@ -258,10 +305,18 @@ actor StreamEngine {
         let elapsed = now - lastReport
         metrics.fps = Double(metrics.frameCount - lastFrameCount) / elapsed
         metrics.megabits = Double(metrics.receivedBytes - lastBytes) * 8 / elapsed / 1_000_000
+        metrics.videoMegabits = Double(videoBytes - lastVideoBytes) * 8 / elapsed / 1_000_000
+        metrics.presentedFPS = metrics.fps
+        // Decode is synchronous on this actor, so there is no decoder queue.
+        metrics.decodeQueue = 0
         metrics.decodeMilliseconds = decodeCount == 0 ? 0 : decodeTotal / Double(decodeCount)
+        if !decodeSamples.isEmpty {
+            metrics.decodeP50Milliseconds = percentile(decodeSamples, 0.50)
+            metrics.decodeP95Milliseconds = percentile(decodeSamples, 0.95)
+        }
         if let udp { metrics.udpQueueDrops = udp.drops.value }
         metrics.skippedFrames = decoder?.skippedFrames ?? metrics.skippedFrames
-        if settings.adaptiveQuality, let next = quality.update(
+        if settings.adaptiveQuality, !policyActive, let next = quality.update(
             decodeMilliseconds: metrics.decodeMilliseconds,
             fps: Int(streamDescription?.fps ?? 60),
             constrained: constrained) {
@@ -269,11 +324,48 @@ actor StreamEngine {
         }
         lastFrameCount = metrics.frameCount
         lastBytes = metrics.receivedBytes
+        lastVideoBytes = videoBytes
         lastReport = now
         decodeTotal = 0; decodeCount = 0
         if let stats = receiver?.audioStats(), stats.received > 0 {
             metrics.audioRecoveredFrames = Int(clamping: stats.recovered)
             metrics.audioNacks = Int(clamping: stats.nacks)
+        }
+        if let policy {
+            let delta = metrics.droppedFrames >= lastPolicyDropped
+                ? metrics.droppedFrames - lastPolicyDropped : 0
+            lastPolicyDropped = metrics.droppedFrames
+            let measurements = PolicyMeasurements.current(
+                metrics: metrics, droppedDelta: UInt32(clamping: delta))
+            if let decision = policy.update(measurements: measurements,
+                                            nowMS: UInt64(now * 1000)) {
+                let currentWidth = Int(streamDescription?.width ?? 0)
+                let currentHeight = Int(streamDescription?.height ?? 0)
+                let geometryChanged = policyActive
+                    && (decision.mode.width != currentWidth
+                        || decision.mode.height != currentHeight
+                        || decision.mode.videoCodec != streamDescription?.codec)
+                metrics.policyMode = decision.mode.summary
+                metrics.policyReason = geometryChanged
+                    ? "\(decision.reason)-reconnect" : decision.reason
+                if policyActive {
+                    if geometryChanged {
+                        throw PolicyReconnect(mode: decision.mode)
+                    }
+                    if decision.mode.fps != policyTargetFPS {
+                        policyTargetFPS = decision.mode.fps
+                        await applyFrameRateConstraint()
+                    }
+                    let kbps = decision.mode.bitrateCapBPS / 1_000
+                    if kbps < policyTargetBitrateKbps {
+                        policyTargetBitrateKbps = kbps
+                        try await transport.send([.control(2, value: UInt32(kbps))])
+                    }
+                }
+                if decision.changed {
+                    policyLogger.info("policy \(decision.reason, privacy: .public) \(decision.mode.summary, privacy: .public)")
+                }
+            }
         }
         await callbacks.onMetrics(metrics)
         lastPing = UInt64(now * 1_000_000)
@@ -331,7 +423,7 @@ actor StreamEngine {
 
     private func applyFrameRateConstraint() async {
         guard supportsFrameRateControl else { return }
-        let fps = constrained ? min(30, settings.fps) : settings.fps
+        let fps = constrained ? min(30, policyTargetFPS) : policyTargetFPS
         do { try await transport.send([.control(3, value: UInt32(fps))]) }
         catch { await close() }
     }

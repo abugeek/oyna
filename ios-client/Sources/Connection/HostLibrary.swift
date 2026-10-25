@@ -14,7 +14,14 @@ final class HostLibrary {
     }
 
     func save(_ host: SavedHost) throws {
-        var updated = hosts.filter { $0.id != host.id }
+        // Repoint an existing endpoint at the newest settings and pairing key
+        // instead of accumulating a new entry on every launch with arguments.
+        let duplicates = hosts.filter {
+            $0.id != host.id && $0.settings.host == host.settings.host
+                && $0.settings.port == host.settings.port
+                && $0.settings.serviceName == host.settings.serviceName
+        }
+        var updated = hosts.filter { $0.id != host.id && !duplicates.contains($0) }
         updated.insert(host, at: 0)
         defaults.set(try JSONEncoder().encode(updated), forKey: "savedHosts")
         hosts = updated

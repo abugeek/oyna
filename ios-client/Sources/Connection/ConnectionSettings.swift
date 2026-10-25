@@ -17,6 +17,10 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
     var udp = false
     var automaticReconnect = true
     var audio = true
+    /// True by default: the shared policy chooses resolution, frame rate,
+    /// codec, and bitrate from runtime capabilities and measurements.
+    var automaticQuality = true
+    var intent = StreamIntent.balanced
     var adaptiveQuality = true
     var displayID: UInt32 = 0
     var serviceName: String?
@@ -24,7 +28,8 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, host, port, codec, width, height, fps, bitrate, quality, paired, udp
-        case automaticReconnect, audio, adaptiveQuality, displayID, serviceName, serviceDomain
+        case automaticReconnect, audio, automaticQuality, intent, adaptiveQuality
+        case displayID, serviceName, serviceDomain
     }
 
     /// Decodes saved hosts written before quality presets or later settings
@@ -45,6 +50,8 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
         udp = try container.decodeIfPresent(Bool.self, forKey: .udp) ?? false
         automaticReconnect = try container.decodeIfPresent(Bool.self, forKey: .automaticReconnect) ?? true
         audio = try container.decodeIfPresent(Bool.self, forKey: .audio) ?? true
+        automaticQuality = try container.decodeIfPresent(Bool.self, forKey: .automaticQuality) ?? true
+        intent = try container.decodeIfPresent(StreamIntent.self, forKey: .intent) ?? .balanced
         adaptiveQuality = try container.decodeIfPresent(Bool.self, forKey: .adaptiveQuality) ?? true
         displayID = try container.decodeIfPresent(UInt32.self, forKey: .displayID) ?? 0
         serviceName = try container.decodeIfPresent(String.self, forKey: .serviceName)
@@ -66,6 +73,8 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
         try container.encode(udp, forKey: .udp)
         try container.encode(automaticReconnect, forKey: .automaticReconnect)
         try container.encode(audio, forKey: .audio)
+        try container.encode(automaticQuality, forKey: .automaticQuality)
+        try container.encode(intent, forKey: .intent)
         try container.encode(adaptiveQuality, forKey: .adaptiveQuality)
         try container.encode(displayID, forKey: .displayID)
         try container.encodeIfPresent(serviceName, forKey: .serviceName)
@@ -107,6 +116,20 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
         if arguments.contains("--udp") { udp = true }
         if arguments.contains("--no-reconnect") { automaticReconnect = false }
         if arguments.contains("--no-adaptive-quality") { adaptiveQuality = false }
+        let intentNames: [String: StreamIntent] = [
+            "saver": .saver, "balanced": .balanced, "quality": .quality, "latency": .latency,
+        ]
+        if let name = value("--intent"), let selected = intentNames[name] { intent = selected }
+        // Explicit stream-size arguments mean a test or a manual override.
+        // Shadow-only runs must not silently apply the policy either.
+        let manualFlags = ["--width", "--height", "--fps", "--bitrate", "--quality"]
+        if manualFlags.contains(where: arguments.contains) || arguments.contains("--legacy-quality") {
+            automaticQuality = false
+        }
+        if arguments.contains("--policy-shadow") && !arguments.contains("--policy-active") {
+            automaticQuality = false
+        }
+        if arguments.contains("--policy-active") { automaticQuality = true }
         let document = value("--pairing-document").flatMap { name -> URL? in
             guard name == URL(fileURLWithPath: name).lastPathComponent else { return nil }
             return URL.documentsDirectory.appending(path: name)
