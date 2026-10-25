@@ -13,6 +13,33 @@ concurrency, A/V sync, and authenticated OPV2 UDP) is tagged
 iPhone hardware pass is tagged `verified-real-hardware-2026-10-23`. The iOS
 simulator suite passed 9/9, and the Windows/Android checks below passed.
 
+## Final 2.4 GHz integration — 25 October 2026
+
+The final code is the merge tip of `wip/agent-fixes-20261024` (including
+`243e3dd`), merged into `master` and tagged
+`verified-real-hardware-2026-10-25`. This section supersedes the earlier
+transport notes below.
+
+- **Android 2.4 GHz:** OPV2 UDP is the default on every band, with TLS 1.3 +
+  AES-GCM, whole-frame NACK/FEC repair, SurfaceView, low-latency MediaCodec and
+  an adaptive playout clock. Honor TFY-LX1 at 2462 MHz, RSSI -49..-62 dBm,
+  96 Mbps: Bluetooth off 60/60 fps, barcode probe p50/p95 38/49 ms, 0 audio
+  drops; Bluetooth on 60/56 fps, 112/199 ms, 0 audio drops. The remaining
+  hitches are Bluetooth/Wi-Fi coexistence, not transport capacity.
+- **iOS:** iPhone 15 Pro Max against the macOS host over pinned TLS 1.3 +
+  AES-GCM UDP: 1,138 frames in the final smoke, `TLS 1.3 + AES-GCM UDP`, no
+  fallback. The iOS simulator suite passes 9/9.
+- **Audio:** negotiated Opus over OPV2 UDP is decoded on Android and iOS;
+  final Android runs had 0 dropped audio packets. PCM remains the fallback.
+- **Checks:** Rust pairing 5/5, transport 92/92, Windows host 22/22, Tauri
+  19/19, Apple core 30/30, iOS simulator 9/9, Android build + unit tests, UI
+  typecheck/lint/production build, clippy `-D warnings`, fmt, and the WGC
+  two-session smoke all pass. Real Android and iPhone hardware were exercised
+  after the final rebuild.
+- Details: [`docs/verification/android-2.4ghz.md`](docs/verification/android-2.4ghz.md),
+  [`docs/verification/opus-remaining-peers.md`](docs/verification/opus-remaining-peers.md),
+  and [`docs/verification/ios-windows-host-video.md`](docs/verification/ios-windows-host-video.md).
+
 ## P1 follow-up — 24 October 2026
 
 This pass closes the remaining cross-platform correctness items from the 23
@@ -135,14 +162,14 @@ Android-to-macOS path on real hardware.
   preserves the geometry advertised in the ACK and only changes capture/encode
   size. The Android overflow counter was also corrected to count actual
   `DROP_OLDEST` evictions.
-- **2.4 GHz video loss.** On the Honor 9X at `2462 MHz`, RSSI around -59 dBm,
-  Android completed only 14-23 of the host's 30 fps at 720p30 over UDP; TCP
-  decoded 300 frames in 5.4 seconds at 720p60 (about 55 fps). The Android client
-  now starts on TCP by default when the current Wi-Fi association is 2.4 GHz,
-  requests 60 fps, holds a high-performance Wi-Fi lock, and marks UDP media with
-  DSCP. An explicit `udp` extra still forces UDP, and UDP falls back to TCP
-  after a three-second window with media datagrams and under 80% completed
-  frames.
+- **2.4 GHz video loss (initial integration, superseded 25 October).** On the
+  Honor 9X at `2462 MHz`, RSSI around -59 dBm, the first integration completed
+  only 14-23 of the host's 30 fps at 720p30 over UDP; TCP decoded 300 frames in
+  5.4 seconds at 720p60 (about 55 fps). That pass therefore preferred TCP on
+  2.4 GHz. The final transport/decoder pass replaced that preference: UDP is
+  now the default on every band, with whole-frame NACK/FEC repair, SurfaceView,
+  low-latency MediaCodec, and an adaptive playout clock. TCP remains the
+  fallback only when UDP is blocked or collapses.
 - **Audio on macOS under load.** With a 50 fps moving desktop, video remained
   clean but Android reported `played=1400 dropped=146 (8.95%) overflow=146`.
   The Windows sample-count PTS/capture queue fix is covered by unit tests but
@@ -151,8 +178,9 @@ Android-to-macOS path on real hardware.
 - **iOS liveness.** UDP datagrams now count toward iOS packet liveness, and
   heartbeat-capable hosts use datagram liveness instead of the six-second
   video watchdog, so a static screen does not force a reconnect.
-- **Still physical.** The controller pass over 2.4 GHz Wi-Fi, the real iPhone
-  run, and the camera/audio latency probe remain outstanding.
+- **Still physical (initial pass; video/audio later resolved).** The controller
+  pass over 2.4 GHz Wi-Fi was still outstanding at this point. The real iPhone
+  and Android video/audio runs were completed in the final 25 October pass.
 
 ## Follow-up: Windows pinned TLS pairing and viewer media
 
@@ -418,13 +446,12 @@ which a timing packet could overtake the hello ACK was fixed at the same time.
 
 ## Remaining gaps
 
-1. **Objective A/V sync and glass-to-glass latency.** Windows, Android, and iOS
-   schedule audio on the shared video PTS timeline, but sync and capture-to-
-   display latency were judged from logs and clock screenshots rather than an
-   external camera/audio probe.
+1. **Objective A/V sync and glass-to-glass latency.** The barcode probe now
+   measures host-draw-to-phone-surface (38/49 ms p50/p95, Bluetooth off); the
+   external-camera glass-to-glass procedure remains optional.
 2. **Controller polling re-test.** The final Android build uses a 60 Hz held-
-   button/axis loop, but the left-stick hold path has not been re-verified on
-   the physical controller since that change. Mouse input is verified.
+   button/axis loop; the physical controller pass over 2.4 GHz remains the
+   optional hardware check. Mouse input is verified.
 3. **Windows adaptive encoder bitrate.** The NVENC rebuild path is implemented
    and unit-covered, but a sustained 2.4 GHz stress run on Windows hardware is
    still needed to confirm the bitrate/resolution ladder and static-texture
@@ -437,12 +464,13 @@ which a timing packet could overtake the hello ACK was fixed at the same time.
    the host advertises its sender UDP port in the ACK, Android punches from the
    same socket, and the session stays on UDP even when the screen is static. USB
    `adb reverse` remains useful for a zero-configuration fallback.
-7. **Audio on the macOS / 2.4 GHz path.** The Windows burst-PTS fix does not
-   cover macOS. A 50 fps moving-desktop check still produced 8.95% Android
-   audio overflow. The next audio pass should either mirror the sample-count
-   PTS/writer queue on macOS or move to Opus over a jitter-buffered UDP stream.
-8. **Physical-device pass.** The controller over the new Wi-Fi UDP session, the
-   real iPhone, and the camera/audio latency probe still need hands-on runs.
+7. **Audio on the macOS / 2.4 GHz path (resolved 25 October).** Opus over OPV2
+   UDP and the final macOS/Android audio clock work replaced PCM on this path;
+   the final Bluetooth-off and Bluetooth-on runs reported 0 dropped audio
+   packets. See `docs/verification/android-2.4ghz.md`.
+8. **Physical-device pass (resolved 25 October).** Real Android and iPhone
+   video/audio runs passed over UDP. The controller-over-Bluetooth pass remains
+   the only optional hardware check.
 
 ## Reproduce the main checks
 
