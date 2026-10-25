@@ -14,6 +14,7 @@ import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.text.InputType
 import android.util.Log
 import android.view.Display
@@ -101,6 +102,7 @@ class MainActivity : ComponentActivity() {
     private var telemetry: StreamTelemetry? = null
     private var playbackClock: PlaybackClock? = null
     private var lastVideoSize: StreamClient.VideoSize? = null
+    private var currentHostFps = 0
     private var vsyncAligner: VsyncAligner? = null
     private var latencyProbe: LatencyProbe? = null
     private var client: StreamClient? = null
@@ -562,6 +564,7 @@ class MainActivity : ComponentActivity() {
             initialDelayNs = initialJitterMs * 1_000_000L,
         )
         playbackClock = clock
+        currentHostFps = quality.fps
         val videoDecoder = VideoDecoder(
             clock = clock,
             telemetry = stats,
@@ -677,6 +680,26 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            launch {
+                val power = getSystemService(PowerManager::class.java)
+                while (isActive) {
+                    delay(5_000)
+                    val thermal = power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
+                    val networkPressure = client?.networkConstrained() == true
+                    val constrained = power?.isPowerSaveMode == true ||
+                        thermal >= PowerManager.THERMAL_STATUS_SEVERE ||
+                        networkPressure
+                    val target = if (constrained && quality.fps > 30) 30 else quality.fps
+                    if (target != currentHostFps && client?.setHostFrameRate(target) == true) {
+                        Log.i(
+                            "OrchardMobile",
+                            "adaptive fps $target (powerSave=${power?.isPowerSaveMode}, " +
+                                "thermal=$thermal, networkPressure=$networkPressure)",
+                        )
+                        applyLiveFps(target)
+                    }
+                }
+            }
             val probe = latencyProbe
             if (probe != null) {
                 launch {
@@ -785,6 +808,24 @@ class MainActivity : ComponentActivity() {
         }
         qualityButton.text = getString(R.string.quality_button, quality.height)
         qualityButton.contentDescription = getString(R.string.quality_description, quality.summary)
+    }
+
+    /** Applies a host/playout/display frame-rate change without reconnecting. */
+    private fun applyLiveFps(fps: Int) {
+        currentHostFps = fps
+        playbackClock?.setFrameRate(fps)
+        telemetry?.updateFps(fps)
+        applySurfaceCadence(fps)
+        lastVideoSize?.let { size ->
+            statusView.text = getString(
+                R.string.status_stream,
+                size.codec,
+                size.width,
+                size.height,
+                fps,
+                size.transport,
+            )
+        }
     }
 
     /** Updates SurfaceFlinger/ARR votes after a live frame-rate change. */
@@ -1037,20 +1078,8 @@ class MainActivity : ComponentActivity() {
                         (updated.bitrateKbps == previous.bitrateKbps ||
                             client?.setHostBitrate(updated.bitrateKbps) == true)
                     if (live) {
-                        playbackClock?.setFrameRate(updated.fps)
-                        telemetry?.updateFps(updated.fps)
-                        applySurfaceCadence(updated.fps)
                         if (updated.fps != previous.fps) {
-                            lastVideoSize?.let { size ->
-                                statusView.text = getString(
-                                    R.string.status_stream,
-                                    size.codec,
-                                    size.width,
-                                    size.height,
-                                    updated.fps,
-                                    size.transport,
-                                )
-                            }
+                            applyLiveFps(updated.fps)
                         }
                         Toast.makeText(
                             this@MainActivity,

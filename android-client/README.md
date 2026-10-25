@@ -37,6 +37,10 @@ would add a composition layer without helping the video/IME path.
   restart the media session. A frame-rate change also updates the playout clock,
   SurfaceFlinger cadence, telemetry target, and the next handshake, so a later
   recovery keeps the new rate.
+- Adaptive FPS sheds 60/90/120 fps to 30 while the device is in power-save,
+  reports severe thermal status, or the UDP receiver sees real repair pressure
+  (enough NACKs and <95% completed frames, not a source-limited screen). It
+  restores the configured rate when the constraint clears.
 - OPV2/UDP media through the shared Rust FEC/reorder receiver (JNI), with
   automatic fallback to OPV1/TCP when host-initiated UDP is unreachable.
 - UDP liveness recovery: the host sends an idle OPV2 heartbeat, and the client

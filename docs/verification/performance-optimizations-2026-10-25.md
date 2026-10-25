@@ -71,6 +71,12 @@ the control paths iOS and the Windows viewer already used, works on both the
 macOS and Windows hosts, and avoids a keyframe/recovery cycle for simple
 30/60/90 or 2.4 GHz bitrate adjustments.
 
+Android now also uses control 3 automatically: power-save, severe thermal
+status, or a UDP quality window with real repair pressure (<95% completed and
+enough NACKs) sheds the host to 30 fps for the duration of the constraint. A
+source-limited static screen does not trigger it because it has no NACK
+pressure. The configured rate is restored after the constraint clears.
+
 A compact on-device HUD is available from a long-press of the status text or
 `showStats`. It reports source and target fps, arrival/presentation counts,
 stutters, bitrate, arrival gap, queueing, decode latency, jitter buffer,
@@ -128,6 +134,10 @@ client-side source-rate adaptation.
   8000 to 4000 kbps logged `encoder bitrate -> 4000 kbps` on the host while
   frame counters continued without a reconnect. The measured CQ bitrate stayed
   near 1.8 Mbps because the ceiling was not the active constraint.
+- Adaptive FPS was exercised with `dumpsys battery unplug` plus power-save mode:
+  the client logged `adaptive fps 30 (powerSave=true, thermal=0,
+  networkPressure=false)`, the host dropped to 29.3-29.5 fps, and restoring
+  normal power returned the host to ~60 fps, all on the same connection.
 - iOS Simulator build: successful.
 - macOS host release build: successful; signed host restarted and held
   1080p60 at 60 fps / ~1.8 Mbps with no ABR resolution changes in a two-minute

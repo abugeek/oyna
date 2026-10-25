@@ -266,6 +266,12 @@ class StreamClient(
     @Volatile private var udpRepairRttMs = 0
     @Volatile private var udpKeyframeRequests = 0
 
+    /** Set for a short while after a media window shows real repair pressure. */
+    @Volatile private var networkConstrainedUntilNs = 0L
+
+    /** True while receiver reports show enough loss/repair pressure to shed load. */
+    fun networkConstrained(): Boolean = System.nanoTime() < networkConstrainedUntilNs
+
     /** UDP counters since the previous call, for [StreamTelemetry.setExtra]. */
     fun takeUdpCounters(): String {
         if (udpSocket == null) return ""
@@ -1058,6 +1064,17 @@ class StreamClient(
                         MIN_UDP_NACKS_FOR_FALLBACK,
                         qualityMediaDatagrams / UDP_NACK_FALLBACK_DIVISOR,
                     )
+                    if (hasMedia && qualityNacks >= nackFloor && completed < 0.95) {
+                        val wasConstrained = networkConstrained()
+                        networkConstrainedUntilNs = now + NETWORK_PRESSURE_HOLD_NS
+                        if (!wasConstrained) {
+                            Log.w(
+                                TAG,
+                                "network pressure: completed ${"%.0f".format(completed * 100)}% " +
+                                    "with $qualityNacks NACKs; adaptive fps may shed load",
+                            )
+                        }
+                    }
                     if (udpLossFallback && hasMedia &&
                         qualityNacks >= nackFloor &&
                         completed < UDP_MIN_FRAME_COMPLETION
@@ -1398,6 +1415,7 @@ class StreamClient(
         private const val MIN_UDP_NACKS_FOR_FALLBACK = 10
         /** Fallback needs at least 5% of media datagrams to need repair. */
         private const val UDP_NACK_FALLBACK_DIVISOR = 20
+        private const val NETWORK_PRESSURE_HOLD_NS = 10_000_000_000L
         private const val FRAME_QUEUE = 16
         /**
          * A keyframe is ~50-100 datagrams that a 2.4 GHz AP may release in one
