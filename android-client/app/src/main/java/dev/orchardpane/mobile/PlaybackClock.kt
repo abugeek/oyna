@@ -66,8 +66,13 @@ class PlaybackClock(
     private val video = Baseline()
     private val audio = Baseline()
     private var delayNs = initialDelayNs.coerceIn(minDelayNs, maxDelayNs)
-    private val excess = LongArray(EXCESS_WINDOW)
-    private val sortedExcess = LongArray(EXCESS_WINDOW)
+    /**
+     * Delay-variation samples are kept as 1 ms bucket indices. The histogram
+     * makes the p97/p99 lookups constant-time without copying or sorting the
+     * whole window on every video frame.
+     */
+    private val excessBuckets = IntArray(EXCESS_WINDOW)
+    private val excessHistogram = IntArray(EXCESS_HISTOGRAM_BUCKETS)
     private var excessCount = 0
     private var excessNext = 0
     private var lastDecayNs = 0L
@@ -103,9 +108,17 @@ class PlaybackClock(
         video.observe(transit, readyNs)
         val baseline = video.value ?: transit
         val lateBy = transit - baseline
-        excess[excessNext] = lateBy
+        val bucket = (lateBy / EXCESS_BUCKET_NS)
+            .coerceIn(0, (EXCESS_HISTOGRAM_BUCKETS - 1).toLong())
+            .toInt()
+        if (excessCount == EXCESS_WINDOW) {
+            excessHistogram[excessBuckets[excessNext]]--
+        } else {
+            excessCount++
+        }
+        excessBuckets[excessNext] = bucket
+        excessHistogram[bucket]++
         excessNext = (excessNext + 1) % EXCESS_WINDOW
-        if (excessCount < EXCESS_WINDOW) excessCount++
         adapt(lateBy, readyNs)
         val offset = applyOffset(ptsUs, readyNs, baseline)
         ptsUs * 1_000L + offset
@@ -183,9 +196,15 @@ class PlaybackClock(
 
     private fun percentile(fraction: Double): Long {
         if (excessCount == 0) return 0L
-        excess.copyInto(sortedExcess, 0, 0, excessCount)
-        java.util.Arrays.sort(sortedExcess, 0, excessCount)
-        return sortedExcess[((excessCount - 1) * fraction).toInt()]
+        val rank = ((excessCount - 1) * fraction).toInt()
+        var cumulative = 0
+        for (bucket in 0 until EXCESS_HISTOGRAM_BUCKETS) {
+            cumulative += excessHistogram[bucket]
+            if (cumulative > rank) {
+                return bucket.toLong() * EXCESS_BUCKET_NS
+            }
+        }
+        return (EXCESS_HISTOGRAM_BUCKETS - 1).toLong() * EXCESS_BUCKET_NS
     }
 
     private companion object {
@@ -194,6 +213,9 @@ class PlaybackClock(
         const val TIMELINE_MATCH_NS = 1_000_000_000L
         /** About five seconds of 60 fps history. */
         const val EXCESS_WINDOW = 300
+        const val EXCESS_BUCKET_NS = 1_000_000L
+        /** Covers the 400 ms maximum configured jitter delay. */
+        const val EXCESS_HISTOGRAM_BUCKETS = 512
         const val EXCESS_PERCENTILE = 0.97
         const val SHRINK_PERCENTILE = 0.99
         const val MARGIN_NS = 4_000_000L

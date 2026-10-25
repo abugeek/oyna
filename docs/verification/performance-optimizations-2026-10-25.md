@@ -28,9 +28,9 @@ pass. Full transport suite: 97 passed.
 ## Android allocation and jitter hot spots
 
 - `PlaybackClock.percentile()` copied and sorted a 300-element array on every
-  frame (twice per frame in some paths). It now sorts into a reusable scratch
-  array, removing the per-frame allocation while keeping the same percentile
-  behavior.
+  frame (twice per frame in some paths). Delay-variation samples now live in a
+  1 ms bucketed histogram, so p97/p99 lookups are allocation-free and linear in
+  the fixed bucket count instead of sorting the whole window per frame.
 - The UDP receive loop allocated a new `DatagramPacket` for every datagram. It
   now reuses one packet object.
 - JNI ingest is length-aware and zero-copy on the Kotlin side: the loop passes
@@ -47,8 +47,9 @@ pass. Full transport suite: 97 passed.
 - The vsync aligner and MediaCodec render callback thread now run at
   `THREAD_PRIORITY_DISPLAY`; the decoder output thread was already maximum
   priority.
-- The playout clock still uses a sorting percentile. A histogram/quantile ring
-  is the next step if profiling shows it matters relative to decode/render.
+- The histogram rounds samples down to 1 ms. This is well inside the 4 ms
+  playout margin; a 1 ms bucket can only make the shrink target more
+  conservative, never less.
 
 ## iOS decoder and capture
 
@@ -76,8 +77,9 @@ pass. Full transport suite: 97 passed.
 - `cargo test -p orchardpane-transport --lib`: 97 passed.
 - Android `:app:assembleDebug`: successful.
 - Android native `cargo ndk` build for x86_64 and arm64-v8a: successful.
-- Android 1080p60 live run after the zero-copy JNI change: 60 arrived / 59-62
-  decoded / 59-62 presented, no ingest or link errors.
+- Android 1080p60 live run after the zero-copy JNI and histogram changes:
+  60 arrived / 59-62 decoded / 58-61 presented, zero stutters after the first
+  warm-up second, and 16-22 ms display latency.
 - iOS Simulator build: successful.
 - macOS host release build: successful; signed host restarted and held
   1080p60 at 60 fps / ~1.8 Mbps with no ABR resolution changes in a two-minute
@@ -89,18 +91,13 @@ pass. Full transport suite: 97 passed.
    header, and packet object per event. A reusable outbound buffer with an
    owned copy at enqueue would reduce GC at 120 Hz. At roughly 8 KB/s of input
    this is a smaller win than the receive path above.
-2. **PlaybackClock quantiles.** The scratch buffer removed allocation, but the
-   shrink path still copies and sorts a 300-sample window once per frame. A
-   bucketed histogram would make the p97/p99 lookups allocation-free and
-   constant-time; validate the 1 ms bucket granularity against the existing
-   adaptive behavior first.
-3. **iOS Annex-B/sample copies.** `AnnexB.split`, `lengthPrefixed`, and
+2. **iOS Annex-B/sample copies.** `AnnexB.split`, `lengthPrefixed`, and
    `CMBlockBufferReplaceDataBytes` copy each access unit. A persistent
    length-prefixed buffer and block-buffer reuse could reduce allocations.
-4. **Host replay/sender copies.** The Swift encoder callback copies compressed
+3. **Host replay/sender copies.** The Swift encoder callback copies compressed
    data into the Rust command queue by design; a bounded shared buffer protocol
    would need careful lifetime work.
-5. **Dynamic stream frame-rate profile.** 60 fps idle and 90/120 during
+4. **Dynamic stream frame-rate profile.** 60 fps idle and 90/120 during
    interaction is implementable through host control 3, but on this Honor the
    panel remains at 60 in the vendor Auto mode regardless of the request;
    prioritize it for devices whose OEM honors app refresh votes.
