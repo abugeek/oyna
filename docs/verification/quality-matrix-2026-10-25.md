@@ -125,6 +125,14 @@ A 120 fps H.264 replay decoded at 120, but a 90 Hz panel cannot present 120; a
 120 Hz device is required for that. A 90 fps desktop request remains
 source-limited when Chrome only produces 54-60 unique frames per second.
 
+On Android 13, Honor's Auto policy ignored every app-level refresh request we
+tested: `preferredRefreshRate`, `preferredDisplayModeId`, `Surface.setFrameRate`
+(including `CHANGE_FRAME_RATE_ALWAYS`), and an `appCategory="game"` hint. The
+window attributes were visible in `dumpsys window`, but the active mode stayed
+at 60. The client now also votes through the Android 15 `View.requestedFrameRate`
+ARR API on supported devices; it is a no-op on this Android 13 vendor stack.
+The app does not use root, Shizuku, or secure-settings writes.
+
 ### 30 fps now delivers 30 fps
 
 ScreenCaptureKit previously used `0.9 / fps` as its minimum frame interval for
@@ -167,6 +175,8 @@ and trips the fallback.
 - Android: frame-rate choices are derived from the active display's native
   modes and current rate, capped at that rate and allowed up to 240 fps;
   persisted values are clamped at launch.
+- Android 15+: SurfaceView votes through `View.requestedFrameRate` for ARR-aware
+  devices; the standard Surface/window requests remain for older devices.
 - Rust ABR: decoder queue at or above 12 frames is a stress trigger after two
   reports; clean recovery allows up to 8 queued frames so 120 fps decoders can
   still recover. New unit tests cover both.

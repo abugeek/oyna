@@ -148,6 +148,17 @@ its current rate. A 60 Hz phone offers 30/60, a 90 Hz phone offers 90, and a
 clamped at launch; command-line extras remain a diagnostic override. See
 [`docs/verification/quality-matrix-2026-10-25.md`](../docs/verification/quality-matrix-2026-10-25.md).
 
+The app requests the stream cadence through `Surface.setFrameRate` and, on
+Android 15+, votes with `View.requestedFrameRate` for adaptive refresh rate.
+A panel mode change is ultimately an OEM policy: this Honor on Android 13 with
+Screen refresh rate set to **Auto** ignored `preferredRefreshRate`,
+`preferredDisplayModeId`, `Surface.setFrameRate` (including
+`CHANGE_FRAME_RATE_ALWAYS`), and an `appCategory="game"` hint, staying at 60 Hz.
+Selecting the vendor **High** mode is the only path that activated 90 Hz. The
+app does not try to write secure/vendor settings or use root/Shizuku hacks; on
+devices whose OEM honours the request, the same standard APIs can switch modes
+without any system-settings trip.
+
 ### UDP liveness and recovery
 
 A current host advertises `"heartbeat": true` in its capabilities packet and

@@ -567,6 +567,14 @@ class MainActivity : ComponentActivity() {
                         size.transport,
                     )
                     val activeSurface = surface
+                    if (Build.VERSION.SDK_INT >= 35) {
+                        // Android 15+ adaptive refresh rate: SurfaceView votes
+                        // are honoured by ARR-aware devices. This is a no-op on
+                        // Android 13 and older vendor stacks.
+                        runCatching {
+                            surfaceView.requestedFrameRate = size.fps.toFloat()
+                        }.onFailure { Log.w("OrchardMobile", "requestedFrameRate failed", it) }
+                    }
                     if (activeSurface != null && surfaceView is SurfaceView) {
                         // Tell SurfaceFlinger the content cadence so a 60/90 Hz
                         // panel runs at a multiple of the stream rate instead of
