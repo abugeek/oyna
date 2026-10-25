@@ -572,7 +572,9 @@ class MainActivity : ComponentActivity() {
             onDecoderUnsupported = { runOnUiThread { handleDecoderUnsupported() } },
         )
         stats.setExtra {
-            "jb=${clock.currentDelayMs} dq=${videoDecoder.queueDepth} ${stream.takeUdpCounters()}".trimEnd()
+            "jb=${clock.currentDelayMs} aq=${audioPlayer?.queueMs ?: -1} " +
+                "at=${audioPlayer?.targetLeadMs ?: -1} dq=${videoDecoder.queueDepth} " +
+                stream.takeUdpCounters().trimEnd()
         }
         stream.setDecoderQueueProvider { videoDecoder.queueDepth }
         videoDecoder.reportRenders = surfaceView is SurfaceView
@@ -581,7 +583,12 @@ class MainActivity : ComponentActivity() {
             vsyncAligner = aligner
             videoDecoder.vsync = aligner
         }
-        val player = AudioPlayer(clock).also { it.start() }
+        val audioLeadMs = when {
+            quality.maxJitterMs <= 80 -> 60
+            quality.maxJitterMs <= 180 -> 90
+            else -> 120
+        }
+        val player = AudioPlayer(clock, writeLeadMs = audioLeadMs).also { it.start() }
         client = stream
         decoder = videoDecoder
         audioPlayer = player

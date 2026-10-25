@@ -29,8 +29,8 @@ would add a composition layer without helping the video/IME path.
   extras override them for test runs.
 - On-device diagnostics: long-press the status text (or pass `showStats`) to
   toggle a compact live HUD with source/target fps, arrival/presentation
-  counts, stutters, bitrate, gap/queue/decode latency, jitter buffer, decoder
-  queue, and UDP/NACK counters. Tap the HUD to hide it; long-press it to copy
+  counts, stutters, bitrate, gap/queue/decode latency, jitter buffer, audio
+  queue/target, decoder queue, and UDP/NACK counters. Tap the HUD to hide it; long-press it to copy
   the current snapshot to the clipboard.
 - Changing only the frame rate and/or bitrate ceiling applies live through host
   controls 3 and 2; resolution, CQ, codec, or latency-profile changes still
@@ -53,6 +53,9 @@ would add a composition layer without helping the video/IME path.
 - Audio is polled ahead of video/control on the host writer queue. Windows host
   audio PTS advances by captured sample count rather than drain time, so a
   multi-buffer wake does not collapse timestamps and trigger client-side drops.
+  The client audio writer lead follows the latency profile (60/90/120 ms), and
+  the HUD reports queued audio (`aq`) and target lead (`at`) so A/V buffer
+  growth is visible without guessing.
 - Optional pinned TLS 1.3 pairing (`TLS` / `TLS ON`): certificate pin plus
   `OPA1` token, with AES-256-GCM authenticated OPV2 when the host supports it.
 - Host capabilities (`HostFeatures` JSON): audio, clipboard, displays, and

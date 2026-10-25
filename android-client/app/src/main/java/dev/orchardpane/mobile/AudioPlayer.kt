@@ -29,6 +29,8 @@ import kotlin.math.min
  */
 class AudioPlayer(
     private val clock: PlaybackClock,
+    /** How far ahead of the playout target to write into AudioTrack. */
+    private val writeLeadMs: Int = 90,
 ) {
     private val packets = Channel<StreamClient.AudioPacket>(
         // 96 x 20 ms absorbs a Wi-Fi burst without making the playout queue
@@ -54,11 +56,20 @@ class AudioPlayer(
     private var sampleRate = 0
     private var channels = 0
     private var latencyNs = 0L
-    private var writeEndNs = 0L
+    @Volatile private var writeEndNs = 0L
+    @Volatile private var lastTargetLeadMs = 0L
     private var silenceBuffer = ByteArray(0)
     @Volatile private var packetsReceived = 0L
     @Volatile private var packetsPlayed = 0L
     @Volatile private var packetsDropped = 0L
+
+    /** Approximate audio queued ahead of the playhead, for diagnostics. */
+    val queueMs: Long
+        get() = ((writeEndNs - System.nanoTime()) / NANOS_PER_MILLI).coerceAtLeast(0L)
+
+    /** Latest packet's playout target ahead of its arrival, for diagnostics. */
+    val targetLeadMs: Long
+        get() = lastTargetLeadMs
     @Volatile private var packetsOverflowed = 0L
     /** Frames the network lost and never repaired (Opus over UDP). */
     @Volatile private var packetsLost = 0L
@@ -121,7 +132,7 @@ class AudioPlayer(
             return
         }
         val initialTarget = clock.audioTargetNanos(packet.ptsUs, packet.receivedNs)
-        val waitNs = initialTarget - System.nanoTime() - WRITE_LEAD_NS
+        val waitNs = initialTarget - System.nanoTime() - writeLeadMs * NANOS_PER_MILLI
         if (waitNs > 0) {
             delay((waitNs + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI)
         }
@@ -131,6 +142,7 @@ class AudioPlayer(
         val current = ensureTrack(packet.sampleRate, packet.channels) ?: return
         val target = clock.audioTargetNanos(packet.ptsUs, packet.receivedNs)
         val now = System.nanoTime()
+        lastTargetLeadMs = (target - now) / NANOS_PER_MILLI
         if (writeEndNs == 0L || writeEndNs < now - UNDERRUN_NS) {
             // The track underran or was just created; restart its playhead
             // estimate from the current time plus its output latency.
@@ -171,6 +183,7 @@ class AudioPlayer(
                     "audio played=$packetsPlayed dropped=$dropped " +
                         "(${String.format(Locale.US, "%.2f", percent)}%) " +
                         "late=$packetsDropped overflow=$packetsOverflowed lost=$packetsLost " +
+                        "target=${lastTargetLeadMs}ms " +
                         "queue=${(writeEndNs - now) / NANOS_PER_MILLI}ms",
                 )
             }
@@ -264,7 +277,7 @@ class AudioPlayer(
             Log.i(
                 TAG,
                 "audio output ${rate}Hz/${channelCount}ch buffer=$bufferSize " +
-                    "latency=${latencyNs / NANOS_PER_MILLI}ms",
+                    "latency=${latencyNs / NANOS_PER_MILLI}ms lead=${writeLeadMs}ms",
             )
             created
         } catch (error: RuntimeException) {
@@ -297,13 +310,12 @@ class AudioPlayer(
         private const val TAG = "OrchardMobile"
         private const val NANOS_PER_SECOND = 1_000_000_000L
         private const val NANOS_PER_MILLI = 1_000_000L
-        private const val WRITE_LEAD_NS = 120 * NANOS_PER_MILLI
         private const val MAX_GAP_NS = 5 * NANOS_PER_MILLI
         private const val MAX_SILENCE_NS = 200 * NANOS_PER_MILLI
 
         /**
-         * WRITE_LEAD_NS already buffers about 120 ms ahead of the clock, so the
-         * old 80 ms threshold rejected buffers after only ~40 ms of jitter.
+         * The write lead already buffers 60-120 ms ahead of the clock, so the
+         * old 80 ms threshold rejected buffers after only a few ms of jitter.
          * 250 ms drops only audio that is genuinely stale, while the play
          * loop lets a moderately late packet catch up instead of discarding it.
          */

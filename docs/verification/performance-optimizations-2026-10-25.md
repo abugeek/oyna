@@ -91,6 +91,27 @@ source cadence/cadence-conversion problem, not packet loss; the next useful
 optimization is either host-side frame repetition/steady capture pacing or
 client-side source-rate adaptation.
 
+## Audio buffer and A/V diagnostics
+
+The audio writer lead is now tied to the latency profile: 60 ms for low
+latency, 90 ms for balanced, 120 ms for smooth. It was previously a fixed
+120 ms. The playout target still comes from the shared video timeline, so this
+only reduces the amount of audio buffered ahead of the playhead; it does not
+change the scheduled A/V time.
+
+The HUD/log now report `aq` (queued audio), `at` (the latest packet's target
+relative to now), and audio late/drop counters. On the 2.4 GHz Honor run at
+balanced 90 ms, audio settled around 100-125 ms queued with zero late/drop/
+overflow/lost packets. The previous 120 ms lead produced roughly 150 ms.
+Packets whose target is already slightly in the past are written immediately;
+the 250 ms late-drop guard still protects genuinely stale audio.
+
+`at` near zero confirms the audio is being submitted at its target rather than
+being intentionally shifted to match a large video pipeline delay. If a future
+host shows a persistent large positive `at`, that is a host audio/video clock
+offset and should be fixed at the host timestamp source, not by trimming the
+client buffer blindly.
+
 ## iOS decoder and capture
 
 - VideoToolbox now explicitly enables hardware-accelerated decoding and sets
@@ -138,6 +159,9 @@ client-side source-rate adaptation.
   the client logged `adaptive fps 30 (powerSave=true, thermal=0,
   networkPressure=false)`, the host dropped to 29.3-29.5 fps, and restoring
   normal power returned the host to ~60 fps, all on the same connection.
+- Audio lead reduction from 120 ms to 90 ms was exercised at 1080p60: queued
+  audio settled at 99-126 ms (`aq`), target lead (`at`) near 0/-20 ms, with
+  `dropped=0 late=0 overflow=0 lost=0` over the run.
 - iOS Simulator build: successful.
 - macOS host release build: successful; signed host restarted and held
   1080p60 at 60 fps / ~1.8 Mbps with no ABR resolution changes in a two-minute
