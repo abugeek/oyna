@@ -308,6 +308,12 @@ default DXGI path is the live-reconfigure target.
 - Opt-in pacer live validation: 60 fps target emitted/encoded 59-60 fps;
   live 60→30→60 quality changes produced 30.0 and 60.0 encoded fps with
   `emitted == encoded` and no ABR step-down.
+- Post-change 2.4 GHz matrix (static Mac source, source-aware playout):
+  - 540p60: 60 arrived/presented, 0 stutters, ~16.7 ms p50 decode latency
+  - 720p60: 60 arrived/presented, 0 stutters, ~18.9 ms p95 decode latency
+  - 1080p30: 30 arrived/presented, 3 stutters from the 30/60 cadence, ~30 ms p50 decode latency
+  - 1080p60: 61 arrived/60 presented, 0 stutters, ~20 ms p50 decode latency
+  - No NACK storms, TCP fallback, or ABR resolution drops; audio queues 30-124 ms.
 
 ## Remaining optimization candidates
 

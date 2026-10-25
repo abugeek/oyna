@@ -382,8 +382,8 @@ final class VideoEncoder {
             isKeyframe = !notSync
         }
 
-        guard let layout = parameterSetLayout(format: format) else { return }
-        let parameterSets = isKeyframe ? layout.sets : []
+        guard let layout = parameterSetLayout(format: format, includeSets: isKeyframe) else { return }
+        let parameterSets = layout.sets
         let lengthSize = max(1, min(4, Int(layout.headerLength)))
 
         var totalLength = 0
@@ -470,7 +470,8 @@ final class VideoEncoder {
     }
 
     private func parameterSetLayout(
-        format: CMFormatDescription
+        format: CMFormatDescription,
+        includeSets: Bool
     ) -> (sets: [(UnsafePointer<UInt8>, Int)], headerLength: Int32)? {
         var count = 0
         var nalHeaderLength: Int32 = 4
@@ -495,6 +496,7 @@ final class VideoEncoder {
             )
         }
         guard first == noErr else { return nil }
+        guard includeSets else { return ([], nalHeaderLength) }
 
         var sets: [(UnsafePointer<UInt8>, Int)] = []
         sets.reserveCapacity(count)
