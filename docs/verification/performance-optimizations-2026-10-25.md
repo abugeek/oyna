@@ -80,6 +80,8 @@ pass. Full transport suite: 97 passed.
 - Android 1080p60 live run after the zero-copy JNI and histogram changes:
   60 arrived / 59-62 decoded / 58-61 presented, zero stutters after the first
   warm-up second, and 16-22 ms display latency.
+- Android 720p60 live run: 60 arrived / 60 decoded / 59-60 presented, zero
+  stutters, 12-16 ms display latency after warm-up, and no NACKs.
 - iOS Simulator build: successful.
 - macOS host release build: successful; signed host restarted and held
   1080p60 at 60 fps / ~1.8 Mbps with no ABR resolution changes in a two-minute
