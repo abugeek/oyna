@@ -1,0 +1,29 @@
+OrchardPane
+Copyright (c) 2026 OrchardPane Contributors
+
+OrchardPane is licensed under the MIT License (see LICENSE). The MIT License
+does not grant any patent license.
+
+Video codecs
+
+OrchardPane does not implement, include, or redistribute an HEVC (H.265) or
+H.264 (AVC) encoder or decoder. Video is encoded and decoded by the operating
+system or GPU hardware on each device:
+
+- NVIDIA NVENC (Windows host)
+- Apple VideoToolbox (macOS and iOS)
+- Android MediaCodec (Android)
+- Microsoft Media Foundation and the Windows HEVC and H.264 codecs
+  (Windows client, WebView2/WebCodecs)
+
+Patent licensing for these codecs is handled by the platform and hardware
+vendors that provide them. Using OrchardPane does not grant you any HEVC or
+H.264 patent license.
+
+If you build OrchardPane, or distribute a build that includes your own HEVC or
+H.264 encoder or decoder (for example a bundled ffmpeg or x265 build), you are
+responsible for obtaining any patent licenses that apply, from the relevant
+pool administrators (for HEVC, for example Access Advance and VCL Advance; for
+H.264, Via LA), or for confirming that none are required for your use.
+
+This notice is informational and is not legal advice.
