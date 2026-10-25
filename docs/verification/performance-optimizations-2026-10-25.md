@@ -91,6 +91,38 @@ source cadence/cadence-conversion problem, not packet loss; the next useful
 optimization is either host-side frame repetition/steady capture pacing or
 client-side source-rate adaptation.
 
+## Source-rate adaptation (host cadence finding)
+
+The HUD's `src`/`target` split showed a second cadence class: a mostly static
+Mac desktop makes ScreenCaptureKit deliver only ~51-59 complete frames even
+when the client asks for 60. Those are not lost packets; the source has fewer
+unique frames and the display holds the previous one.
+
+Two host-side repetition designs were prototyped and deliberately not kept:
+
+- Forwarding `.idle` callbacks with the cached frame pushed the stream to
+  ~62 fps and could not be bounded without dropping real frames.
+- A timer-owned pacer (latest frame or 4 bounded duplicates) starved the
+  capture queue on this host: encoded output fell to 13-24 fps, ABR stepped
+  down to 960x540/1 Mbps, and `capture source` still reported ~54 complete
+  frames. It was reverted rather than shipped as a regression.
+
+The client now adapts to the measured source instead:
+
+- `src` is computed from PTS over the telemetry window and shown in the HUD.
+- The adaptive playout quantum uses the measured source interval when it is
+  within 2x of the target, so a 50-55 fps source is not treated as a 60 fps
+  stream with constant missed slots.
+- The presentation stutter threshold becomes `2 * source interval` once the
+  source is more than 5% slower than target. A 50 fps source's expected
+  33 ms cadence is therefore not reported as a 60 fps stutter; a real >2x
+  source gap still is.
+- A source-limited screen with no NACK pressure does not trigger adaptive FPS
+  or ABR resolution drops.
+
+On a 1080p60 session with `src=52-58`, this reduced HUD `stutter` from 4-6 per
+second to 0-1 while leaving the host at 1080p and ~1.8 Mbps.
+
 ## Audio buffer and A/V diagnostics
 
 The audio writer lead is now tied to the latency profile: 60 ms for low
@@ -101,10 +133,26 @@ change the scheduled A/V time.
 
 The HUD/log now report `aq` (queued audio), `at` (the latest packet's target
 relative to now), and audio late/drop counters. On the 2.4 GHz Honor run at
-balanced 90 ms, audio settled around 100-125 ms queued with zero late/drop/
-overflow/lost packets. The previous 120 ms lead produced roughly 150 ms.
-Packets whose target is already slightly in the past are written immediately;
-the 250 ms late-drop guard still protects genuinely stale audio.
+balanced 90 ms, audio settled around 138-151 ms queued (down from the
+200-280 ms bursts seen before the reset/catch-up changes) with zero
+late/drop/overflow/lost packets.
+
+Two reconnect/cadence failures found during this pass are fixed:
+
+- Host restart resets the stream PTS to zero. Telemetry now detects that
+  backward jump and clears its baseline/arrival/presentation windows, so
+  `qdelay` no longer shows a bogus ~190,000 ms for ten seconds.
+  `ptsgap` no longer freezes at `-` for the rest of the session.
+- Audio now discards a single packet whose target jumps more than 2 s from
+  now and resets the AudioTrack, instead of writing seconds of silence. The
+  late-drop guard is now 150 ms rather than 250 ms, so a PTS burst cannot
+  leave audio permanently ~200 ms behind video.
+
+`at` near zero confirms the audio is being submitted at its target rather than
+being intentionally shifted to match a large video pipeline delay. If a future
+host shows a persistent large positive `at`, that is a host audio/video clock
+offset and should be fixed at the host timestamp source, not by trimming the
+client buffer blindly.
 
 `at` near zero confirms the audio is being submitted at its target rather than
 being intentionally shifted to match a large video pipeline delay. If a future
@@ -119,9 +167,13 @@ client buffer blindly.
   hardware decoder exists and preventing latency-oriented lookahead.
 - iOS simulator builds remain valid because hardware acceleration is requested,
   not required.
-- The existing synchronous decode/sample-buffer path is already backlog-free;
-  the remaining copies are in Annex-B splitting/length-prefixing and sample
-  creation.
+- The synchronous decode/sample-buffer path is backlog-free. The access-unit
+  path now parses Annex-B in place and writes AVCC lengths plus NAL payloads
+  directly into the `CMBlockBuffer` VideoToolbox consumes. It no longer builds
+  `[Data]`, then a length-prefixed `Data`, then copies that into the block
+  buffer. Keyframes still split only for parameter-set extraction; the iOS
+  Simulator build succeeds with the new path. The macOS native-client spike
+  still uses the old `CMBlockBufferReplaceDataBytes` copy path.
 
 ## macOS capture
 
@@ -132,6 +184,26 @@ client buffer blindly.
 - Existing low-latency settings remain: 420v bi-planar buffers, no B-frames,
   no temporal layers, `MaxFrameDelayCount=0` where accepted, 0.9 frame
   interval above 30 fps, and hardware CQ with data-rate limits.
+
+## Windows host parity
+
+The Windows NVENC host now advertises `frameRateControl` and applies control 3
+live:
+
+- `CaptureFlags` carries `desired_fps`.
+- The capture loop recalculates its frame deadline every iteration, so static
+  desktop re-encode pacing follows the new rate immediately.
+- NVENC is rebuilt when width, height, bitrate, or fps changes; it reuses the
+  last converted texture and forces a keyframe, preserving the existing ABR
+  behavior.
+- Control 2 already reconfigured bitrate/resolution; control 3 now does the
+  same for frame rate instead of only logging "next connection".
+- The host already logs capture/encode fps, encode milliseconds, ABR
+  decisions, parity, and resolution; capabilities tests now assert
+  `frameRateControl=true`.
+
+The Windows Graphics Capture fallback still receives fps at worker start; the
+default DXGI path is the live-reconfigure target.
 
 ## Verification
 
@@ -160,9 +232,18 @@ client buffer blindly.
   networkPressure=false)`, the host dropped to 29.3-29.5 fps, and restoring
   normal power returned the host to ~60 fps, all on the same connection.
 - Audio lead reduction from 120 ms to 90 ms was exercised at 1080p60: queued
-  audio settled at 99-126 ms (`aq`), target lead (`at`) near 0/-20 ms, with
+  audio settled at 138-151 ms (`aq`), target lead (`at`) near 0/-20 ms, with
   `dropped=0 late=0 overflow=0 lost=0` over the run.
-- iOS Simulator build: successful.
+- Source-rate adaptation was exercised against the same static Mac source:
+  `src=52-58` at `target=60`, with HUD stutters reduced from 4-6/s to 0-1/s
+  and no ABR resolution drop.
+- A host restart was exercised while streaming: telemetry and audio reset to
+  the new PTS timeline; the next windows showed normal ~9-16 ms queue delay
+  instead of the former ~190,000 ms baseline error, and audio resumed without
+  a multi-second silent backlog.
+- iOS Simulator build with the single-copy AVCC block-buffer path: successful.
+- Windows host `cargo check` and 22 unit tests: successful; the live FPS path
+  is compile/test verified but still needs a real NVENC session run.
 - macOS host release build: successful; signed host restarted and held
   1080p60 at 60 fps / ~1.8 Mbps with no ABR resolution changes in a two-minute
   live run.
@@ -173,13 +254,17 @@ client buffer blindly.
    header, and packet object per event. A reusable outbound buffer with an
    owned copy at enqueue would reduce GC at 120 Hz. At roughly 8 KB/s of input
    this is a smaller win than the receive path above.
-2. **iOS Annex-B/sample copies.** `AnnexB.split`, `lengthPrefixed`, and
-   `CMBlockBufferReplaceDataBytes` copy each access unit. A persistent
-   length-prefixed buffer and block-buffer reuse could reduce allocations.
+2. **macOS native-client copy path.** The iOS decoder now builds AVCC directly
+   into its `CMBlockBuffer`; the `macos-client` spike still uses
+   `CMBlockBufferReplaceDataBytes` and can move to the same helper.
 3. **Host replay/sender copies.** The Swift encoder callback copies compressed
    data into the Rust command queue by design; a bounded shared buffer protocol
    would need careful lifetime work.
-4. **Dynamic stream frame-rate profile.** 60 fps idle and 90/120 during
-   interaction is implementable through host control 3, but on this Honor the
-   panel remains at 60 in the vendor Auto mode regardless of the request;
-   prioritize it for devices whose OEM honors app refresh votes.
+4. **Host-side repeat/pacing.** The bounded idle-repeat and timer-pacer
+   experiments both regressed this capture path and were reverted. A future
+   design should move capture emission onto a dedicated encode queue and
+   prove encoded fps plus ABR stability before enabling it.
+5. **Dynamic stream frame-rate profile.** Controls 2/3 are now live on Android
+   and Windows, with automatic thermal/power/repair-pressure shedding on
+   Android. A fully automatic interaction-aware 60/90/120 policy still depends
+   on OEM refresh behavior (this Honor stays at 60 in Auto).

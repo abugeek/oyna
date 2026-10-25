@@ -40,7 +40,9 @@ vs. smoothness playout profile. Frame-rate and bitrate-only changes apply live
 through host controls 3/2 without reconnecting. A live HUD (long-press the
 status text or pass `showStats`) exposes source/target fps, stutters, network
 gaps, jitter buffer, decoder queue, and NACK counters, and can copy a snapshot
-to the clipboard. A 1440p profile that the
+to the clipboard. Source PTS cadence also feeds the playout quantum and
+presentation-stutter threshold, so a genuinely slower source is not mistaken
+for lost 60 fps frames. A 1440p profile that the
 phone cannot decode automatically steps down to 1080p; unsupported presets are
 not offered. UDP sessions use a one-second host heartbeat and renegotiate after
 three seconds of silence or a default-network change; three failed recoveries
@@ -93,9 +95,10 @@ supports:
 - HEVC parameter-set caching across reconnects, so a second session gets
   VPS/SPS/PPS even when NVENC omits them from a new IDR;
 - OPV2/UDP media and the existing Windows absolute/relative input;
-- receiver-report ABR with a 100/75/50% resolution ladder. Because the NVENC
-  wrapper has no live reconfigure call, the capture thread rebuilds the encoder
-  session when bitrate or rung changes and reuses the last captured texture;
+- receiver-report ABR with a 100/75/50% resolution ladder, plus live client
+  bitrate and frame-rate controls. Because the NVENC wrapper has no in-place
+  reconfigure call, the capture thread rebuilds the encoder session when
+  bitrate, resolution, or fps changes and reuses the last captured texture;
 - opt-in pinned TLS 1.3 + `OPA1` pairing via `--pairing-key-file`.
 
 The Windows viewer consumes that audio with Web Audio scheduled on the video
