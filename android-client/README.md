@@ -295,10 +295,21 @@ cargo run -p orchardpane-policy --example replay -- \
 # Both platforms halve the frame rate on sustained presentation lag.
 cargo run -p orchardpane-policy --example replay -- \
   crates/stream-policy/traces/lag-1080p60.json
+
+# Five minutes on real 2.4 GHz channel 11 while a 200 MB TCP download
+# contends for the same airtime.
+cargo run -p orchardpane-policy --example replay -- \
+  crates/stream-policy/traces/android-2.4ghz-loss.json
 ```
 
-The traces live under `crates/stream-policy/traces/`; replace the samples with
-a recorded `stream-metrics.json` sequence to replay a real session.
+The traces live under `crates/stream-policy/traces/`. `scripts/android-policy-trace.py`
+turns an `adb logcat -v time -s OrchardStats OrchardMobile` capture into the
+same JSON format, so a new loss run can be replayed without hand editing.
+
+The 2.4 GHz loss trace starts at 1080p60, steps to 1080p30 within the first
+seconds of contention, then walks 720p60 -> 540p60 -> 720p30 -> 540p30 as the
+airtime collapses. It recovers to 720p30 near the end of the run. Replaying the
+captured samples reproduces the same sequence within a few seconds.
 
 ## Verification
 

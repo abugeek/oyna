@@ -306,6 +306,14 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
   prints every mode change. `crates/stream-policy/traces/` contains paired
   Apple/Android traces for a clean 1080p60 session and a lagging session. Both
   platforms hold 1080p60 when clean and step to 1080p30 at the same threshold.
+- Real 2.4 GHz loss trace: five minutes, channel 11, RSSI -48 dBm, 96 Mbps
+  link, with a concurrent 200 MB TCP download contending for the same airtime.
+  The policy stepped 1080p60 -> 1080p30 within seconds, then 720p60 -> 540p60
+  -> 720p30 -> 540p30 under sustained contention, and began recovering to
+  720p30 near the end. Replaying the captured 297 samples reproduces the same
+  sequence within a few seconds. The trace is
+  `crates/stream-policy/traces/android-2.4ghz-loss.json`; the capture converter
+  is `scripts/android-policy-trace.py`.
 - The Windows host completes a keyframe's parameter sets from its cache
   instead of sending a partial set, which could leave a client waiting forever
   for a decodable IDR.
