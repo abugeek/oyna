@@ -21,6 +21,7 @@ pub mod fragment;
 pub mod nack;
 pub mod pacer;
 pub mod packet;
+pub mod policy_ffi;
 pub mod reassembler;
 pub mod receiver;
 pub mod receiver_ffi;

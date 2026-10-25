@@ -87,7 +87,22 @@ final class ClientSession {
                 do {
                     attempt.audio = settings.audio
                     status = retries == 0 ? "Connecting…" : "Reconnecting…"
-                    let engine = try StreamEngine(settings: attempt)
+                    let arguments = ProcessInfo.processInfo.arguments
+                    let policyRequested = arguments.contains("--policy-shadow")
+                        || arguments.contains("--policy-active")
+                    let policyCapabilities = policyRequested ? PolicyCapabilities.current() : nil
+                    if arguments.contains("--policy-active"), let policyCapabilities,
+                       let policy = StreamPolicyBridge(capabilities: policyCapabilities, intent: .balanced),
+                       let mode = policy.mode {
+                        settings.width = mode.width
+                        settings.height = mode.height
+                        settings.fps = mode.fps
+                        settings.bitrate = mode.bitrateCapBPS / 1_000
+                        settings.quality = mode.cq
+                        settings.codec = mode.videoCodec
+                        attempt = settings
+                    }
+                    let engine = try StreamEngine(settings: attempt, policyCapabilities: policyCapabilities)
                     self.engine = engine
                     try await engine.run(callbacks: callbacks(engine: engine, generation: id, attempt: sessionAttempt))
                     throw ClientError.message("The stream ended.")
@@ -109,6 +124,7 @@ final class ClientSession {
                     default: permanent = false
                     }
                     logger.error("Stream attempt ended: \(error.localizedDescription)")
+                    saveErrorDiagnostics(error)
                     if permanent || !settings.automaticReconnect || !wantsConnection {
                         disconnect()
                         errorMessage = error.localizedDescription
@@ -413,6 +429,20 @@ final class ClientSession {
         pointerEnded()
         dragLock = false
         enqueue(keyboard.releaseAll())
+    }
+
+    private func saveErrorDiagnostics(_ error: Error) {
+        guard ProcessInfo.processInfo.arguments.contains("--diagnostics") else { return }
+        // Replacing or closing the app cancels its task; that is not a
+        // connection failure and must not overwrite the last real error.
+        if error is CancellationError { return }
+        let text = "\(Date().ISO8601Format())\n\(error.localizedDescription)\n\(String(describing: error))\n"
+        do {
+            try text.write(to: URL.documentsDirectory.appending(path: "stream-error.txt"),
+                           atomically: true, encoding: .utf8)
+        } catch {
+            logger.error("Could not save error diagnostics: \(error.localizedDescription)")
+        }
     }
 
     private func enqueue(_ packets: [OPV1Packet]) {

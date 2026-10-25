@@ -66,6 +66,38 @@ All timing samples are local diagnostic observations, not glass-to-glass latency
 or a controlled performance comparison. Queue resets differ from individual
 lost audio buffers; decoder recovery counts do not count every network loss.
 
+## iPad Air 11-inch (M3), iPadOS 27.0.1 — 26 October 2026
+
+- Installed and launched over USB with `ios-client/run-device.sh`; the iPad UDID
+  was registered in the team profile automatically. Developer Mode and Local
+  Network access were already enabled. The iPad panel is 60 Hz, so the 120 fps
+  request negotiates to 60.
+- Live Windows NVENC host, 1080p60 HEVC, CQ 72/84, paired TLS 1.3 + AES-GCM UDP:
+  59.8–61 fps, decode p50 6.7–6.9 ms / p95 11.0–12.4 ms, 0 dropped or skipped
+  frames, 0 reconnects over 3,249 frames including a background/foreground
+  round trip. Total ingress was 6.1–10.7 Mbps; decoded video payload was
+  3.5–6.5 Mbps. Audio remained silent because the Windows host had no captured
+  audio in this run.
+- 1440p60 HEVC on the same iPad decoded at about 24.6 ms and fell to 32 fps
+  under a high-motion test page. 1080p60 is the sustainable mode for this
+  device; the policy therefore starts at 1080p60 and only climbs to 1440p when
+  the measured p50/p95 budget allows it.
+- A reconnect loop was observed once: the host reported 244 frames per ~4 s
+  session while the client showed 1 fps, 0 decoded frames, and 88 reconnects.
+  The fixes are: request an IDR immediately after the hello ACK, reset a stale
+  VideoToolbox session after a 3 s video stall without tearing down the
+  transport, raise the video-stall reconnect watchdog to 30 s, complete partial
+  keyframe parameter sets on the host, and deduplicate saved hosts by endpoint.
+  Subsequent runs were stable with zero reconnects.
+- Shared policy shadow/active runs: the policy chose
+  `1920x1080@60 HEVC CQ84 8000kbps`. The hello carried
+  `requested_width=1920 requested_height=1080 bitrate_kbps=8000 quality=84`;
+  the host streamed at 1080p60; decode p50 6.9 ms / p95 11.0 ms; 0 drops,
+  0 reconnects. Shadow reason was `hold`.
+- Metrics now report video payload and total ingress separately, plus decode
+  p50/p95. This makes the iOS HUD directly comparable with Android's
+  video-only HUD and exposed the earlier cross-platform mismatch.
+
 ## Remaining manual/release checks
 
 - Physical external keyboard, Bluetooth audio route changes/calls, VoiceOver,

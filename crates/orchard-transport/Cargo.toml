@@ -8,6 +8,7 @@ license.workspace = true
 crate-type = ["rlib", "staticlib", "cdylib"]
 
 [dependencies]
+orchardpane-policy = { path = "../stream-policy" }
 reed-solomon-erasure.workspace = true
 thiserror.workspace = true
 ring = "0.17"

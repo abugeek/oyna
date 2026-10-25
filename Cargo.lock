@@ -2930,6 +2930,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "orchardpane-policy"
+version = "1.0.0"
+dependencies = [
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "orchardpane-rfb-protocol"
 version = "1.0.0"
 dependencies = [
@@ -2994,6 +3001,7 @@ name = "orchardpane-transport"
 version = "1.0.0"
 dependencies = [
  "jni",
+ "orchardpane-policy",
  "reed-solomon-erasure",
  "ring",
  "socket2 0.6.5",
