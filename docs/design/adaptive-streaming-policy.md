@@ -369,6 +369,19 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
   - Result: offset p50 -14 ms (p05 -17 ms, p95 -9 ms), 10 ms reported output
     latency, 87 ms queued in the player node, 60.6 fps, decode p50 6.7 /
     p95 7.8 ms, zero audio drops, lost frames, or reconnects.
+- Reconnect timeline bug (found while streaming YouTube): the audio capture
+  thread outlives a client session, but each session creates a new epoch. A
+  render-time anchor from the previous session left the audio PTS 456 s behind
+  `now` while video stayed current, so the client periodically dropped audio
+  buffers (70 in 14 minutes, roughly one every 12 s). The old drain-time stamp
+  always matched `now` and masked this. The fix accepts the frame-count
+  extrapolation only while the render anchor is within ±100 ms of it, and
+  drops pending audio plus resets the clock when the session epoch changes.
+  After it: zero drops and zero loss over a minute at 1440p and at 1080p.
+- Wi-Fi note (same iPad): 1440p60 HEVC made the host's ABR drop from 20 to
+  12-15 Mbps, with 11% retransmits and two VideoToolbox resets per minute;
+  1080p60 HEVC at 12 Mbps held 59.9 fps with zero resets, drops, or reconnects
+  (RTT 19 ms). The link, not the decoder, is the limit for 1440p here.
 - Shadow tuning: p95 alone is scheduler jitter. The policy now steps down when
   decode p50 is above 80% of the budget and p95 exceeds it, or when p95 exceeds
   the budget and presented fps is below 95% of target. A 10 ms median with a
