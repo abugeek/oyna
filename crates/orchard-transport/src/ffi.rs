@@ -231,6 +231,49 @@ pub unsafe extern "C" fn opv2_sender_send_frame(
     }
 }
 
+/// Queues one encoded access unit using a retained platform buffer.
+///
+/// The sender takes ownership of `release(context)`. It calls the callback
+/// exactly once after the frame is sent, evicted, or the queue closes. On an
+/// invalid argument or lost sender handle the callback is invoked before this
+/// function returns.
+///
+/// # Safety
+///
+/// `data` must be readable for `len` bytes until `release(context)` runs.
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_send_frame_borrowed(
+    sender: *mut c_void,
+    data: *const u8,
+    len: usize,
+    pts_us: u32,
+    keyframe: u8,
+    context: *mut c_void,
+    release: Option<unsafe extern "C" fn(*mut c_void)>,
+) -> i32 {
+    let Some(release) = release else {
+        return RESULT_INVALID;
+    };
+    let Some(sender) = sender_ref(sender) else {
+        release(context);
+        return RESULT_INVALID;
+    };
+    let Some(data) = std::ptr::NonNull::new(data.cast_mut()) else {
+        release(context);
+        return RESULT_INVALID;
+    };
+    match sender.send_frame_borrowed(data, len, pts_us, keyframe != 0, context, release) {
+        Ok(_) => RESULT_OK,
+        Err(SenderError::EmptyFrame) => {
+            release(context);
+            RESULT_INVALID
+        }
+        Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+        Err(SenderError::Closed) => RESULT_CLOSED,
+        Err(_) => RESULT_INVALID,
+    }
+}
+
 /// Queues one encoded audio frame (one Opus packet).
 ///
 /// The frame is sent on the media socket, sealed like video when the sender

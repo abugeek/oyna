@@ -14,8 +14,13 @@
 //! state is shared across threads except the atomics used for statistics and the
 //! ABR controller.
 
+#![allow(unsafe_code)]
+
 use std::collections::VecDeque;
+use std::ffi::c_void;
+use std::fmt;
 use std::net::{SocketAddr, UdpSocket};
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -455,7 +460,48 @@ impl ThreadedSender {
             frame_id,
             pts_us,
             keyframe,
-            data: data.to_vec(),
+            data: FrameData::Owned(data.to_vec()),
+        };
+        match self.queue.as_ref() {
+            Some(queue) => {
+                queue.push_frame(command, &self.stats)?;
+                Ok(frame_id)
+            }
+            None => Err(SenderError::Closed),
+        }
+    }
+
+    /// Queues one encoded access unit whose bytes remain owned by the caller
+    /// until the release callback runs.
+    ///
+    /// # Safety
+    ///
+    /// `data` must be readable for `length` bytes until `release(context)` is
+    /// invoked, and the release callback must be valid and run exactly once.
+    /// This is the retained-buffer handoff used by the macOS Swift host.
+    pub unsafe fn send_frame_borrowed(
+        &self,
+        data: NonNull<u8>,
+        length: usize,
+        pts_us: u32,
+        keyframe: bool,
+        context: *mut c_void,
+        release: unsafe extern "C" fn(*mut c_void),
+    ) -> Result<u32, SenderError> {
+        if length == 0 {
+            return Err(SenderError::EmptyFrame);
+        }
+        let frame_id = self.next_frame_id.fetch_add(1, Ordering::Relaxed);
+        let command = Command::Frame {
+            frame_id,
+            pts_us,
+            keyframe,
+            data: FrameData::Borrowed(BorrowedFrame {
+                ptr: data,
+                len: length,
+                context,
+                release,
+            }),
         };
         match self.queue.as_ref() {
             Some(queue) => {
@@ -660,13 +706,68 @@ fn uplink_loop(
     }
 }
 
+/// Encoded access-unit storage owned either by the sender or by the platform
+/// callback. A borrowed frame holds its backing buffer until this command is
+/// sent, evicted, or the queue closes; the release callback runs exactly once.
+enum FrameData {
+    Owned(Vec<u8>),
+    Borrowed(BorrowedFrame),
+}
+
+impl FrameData {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Owned(data) => data,
+            Self::Borrowed(data) => data.as_slice(),
+        }
+    }
+}
+
+impl fmt::Debug for FrameData {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FrameData")
+            .field("len", &self.as_slice().len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A platform-owned encoded frame. The caller guarantees `ptr` is readable for
+/// `len` bytes and that `release(context)` is safe exactly once.
+struct BorrowedFrame {
+    ptr: NonNull<u8>,
+    len: usize,
+    context: *mut c_void,
+    release: unsafe extern "C" fn(*mut c_void),
+}
+
+impl BorrowedFrame {
+    fn as_slice(&self) -> &[u8] {
+        // SAFETY: The handoff contract guarantees the buffer remains valid and
+        // readable until this frame is dropped.
+        unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
+    }
+}
+
+impl Drop for BorrowedFrame {
+    fn drop(&mut self) {
+        // SAFETY: The handoff contract requires the callback to be valid for
+        // this context and to be invoked exactly once.
+        unsafe { (self.release)(self.context) }
+    }
+}
+
+// The pointer is only dereferenced by the sender thread, and the platform
+// release callback keeps the backing allocation alive until Drop.
+unsafe impl Send for BorrowedFrame {}
+
 #[derive(Debug)]
 enum Command {
     Frame {
         frame_id: u32,
         pts_us: u32,
         keyframe: bool,
-        data: Vec<u8>,
+        data: FrameData,
     },
     Audio {
         pts_us: u64,
@@ -724,7 +825,7 @@ fn sender_loop(
                         frame_id,
                         pts_us,
                         keyframe,
-                        data: &data,
+                        data: data.as_slice(),
                     });
                     if boosted && fragmenter.set_parity_shards(parity).is_err() {
                         stats.send_errors.fetch_add(1, Ordering::Relaxed);
@@ -996,6 +1097,8 @@ mod tests {
     use super::*;
     use crate::packet::{PacketHeader, HEADER_SIZE};
     use std::net::UdpSocket;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
 
     #[test]
     fn sends_a_frame_as_udp_datagrams() {
@@ -1130,7 +1233,7 @@ mod tests {
                         frame_id,
                         pts_us: frame_id,
                         keyframe: false,
-                        data: vec![frame_id as u8],
+                        data: FrameData::Owned(vec![frame_id as u8]),
                     },
                     &stats,
                 )
@@ -1147,6 +1250,73 @@ mod tests {
         }
         assert_eq!(ids, vec![1, 2]);
         assert_eq!(stats.snapshot().dropped_frames, 1);
+    }
+
+    unsafe extern "C" fn release_borrowed(context: *mut c_void) {
+        // SAFETY: The test hands over one Arc strong reference per frame.
+        let count = unsafe { Arc::from_raw(context.cast::<AtomicUsize>()) };
+        count.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn borrowed_frame_releases_once_on_eviction_and_close() {
+        let released = Arc::new(AtomicUsize::new(0));
+        let mut bytes = [1u8, 2, 3];
+        let context = Arc::into_raw(Arc::clone(&released)).cast::<c_void>() as *mut c_void;
+        let stats = SenderStats::default();
+        let queue = CommandQueue::new(1);
+        queue
+            .push_frame(
+                Command::Frame {
+                    frame_id: 1,
+                    pts_us: 1,
+                    keyframe: false,
+                    data: FrameData::Borrowed(BorrowedFrame {
+                        ptr: NonNull::new(bytes.as_mut_ptr()).unwrap(),
+                        len: bytes.len(),
+                        context,
+                        release: release_borrowed,
+                    }),
+                },
+                &stats,
+            )
+            .unwrap();
+        queue
+            .push_frame(
+                Command::Frame {
+                    frame_id: 2,
+                    pts_us: 2,
+                    keyframe: false,
+                    data: FrameData::Owned(vec![4]),
+                },
+                &stats,
+            )
+            .unwrap();
+        assert_eq!(released.load(Ordering::SeqCst), 1);
+        drop(queue);
+
+        let mut bytes = [5u8, 6];
+        let context = Arc::into_raw(Arc::clone(&released)).cast::<c_void>() as *mut c_void;
+        let queue = CommandQueue::new(1);
+        queue
+            .push_frame(
+                Command::Frame {
+                    frame_id: 3,
+                    pts_us: 3,
+                    keyframe: false,
+                    data: FrameData::Borrowed(BorrowedFrame {
+                        ptr: NonNull::new(bytes.as_mut_ptr()).unwrap(),
+                        len: bytes.len(),
+                        context,
+                        release: release_borrowed,
+                    }),
+                },
+                &stats,
+            )
+            .unwrap();
+        queue.close();
+        drop(queue);
+        assert_eq!(released.load(Ordering::SeqCst), 2);
     }
 
     #[test]

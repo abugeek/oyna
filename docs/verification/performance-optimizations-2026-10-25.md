@@ -187,6 +187,27 @@ client buffer blindly.
   no temporal layers, `MaxFrameDelayCount=0` where accepted, 0.9 frame
   interval above 30 fps, and hardware CQ with data-rate limits.
 
+## Host sender retained-buffer handoff
+
+The macOS sender path no longer copies the encoded access unit into a Rust
+`Vec`. The Swift encoder retains an immutable `Data` box and passes its bytes
+plus a release callback through the new
+`opv2_sender_send_frame_borrowed` ABI. Rust's command queue owns that one
+strong reference and invokes the callback exactly once when the frame is sent,
+evicted by the bounded queue, or dropped on close.
+
+The contract and its failure paths are covered by tests:
+
+- `borrowed_frame_releases_once_on_eviction_and_close`
+- existing queue-eviction, keyframe, and closure tests
+- FFI invalid-handle/empty-frame paths release before returning
+- full transport suite: 98 tests passed
+
+Live macOS host run: 1080p60 session, 20+ seconds of 50-58 fps source frames,
+no crash, and host RSS stayed at ~47.7 MB over 1:24 (no retained-frame leak).
+The remaining copy is the encoder's Annex-B `Data` construction inside
+VideoToolbox's output path; the FFI/sender-queue copy is gone.
+
 ## Windows host parity
 
 The Windows NVENC host now advertises `frameRateControl` and applies control 3
@@ -254,6 +275,8 @@ default DXGI path is the live-reconfigure target.
 - macOS host release build: successful; signed host restarted and held
   1080p60 at 60 fps / ~1.8 Mbps with no ABR resolution changes in a two-minute
   live run.
+- Retained-buffer sender handoff: 98 transport tests passed; live 1080p60
+  macOS run had no crash and host RSS stayed ~47.7 MB from 33 s to 1:24.
 
 ## Remaining optimization candidates
 
@@ -261,16 +284,19 @@ default DXGI path is the live-reconfigure target.
    header, and packet object per event. A reusable outbound buffer with an
    owned copy at enqueue would reduce GC at 120 Hz. At roughly 8 KB/s of input
    this is a smaller win than the receive path above.
-2. **Host replay/sender zero-copy.** The Swift encoder callback still forms a
-   `Data` for the compressed access unit, and the Rust sender copies it into
-   its command queue. A safe next step is an explicit retained-buffer handoff:
-   Rust owns a release callback and holds the Swift/CMBlockBuffer backing store
-   until the sender evicts or sends the frame. This needs a bounded lifetime
-   contract and tests for close/queue-eviction paths.
-3. **Host-side repeat/pacing.** The bounded idle-repeat and timer-pacer
-   experiments both regressed this capture path and were reverted. A future
-   design should move capture emission onto a dedicated encode queue and
-   prove encoded fps plus ABR stability before enabling it.
+2. **Encoder-side Annex-B staging.** The retained-buffer handoff removes the
+   Rust queue copy, but VideoToolbox output still becomes an Annex-B `Data`
+   before submission. A future encoder path could write parameter sets and
+   start codes into a retained CMBlockBuffer-backed staging buffer.
+3. **Host-side repeat/pacing.** The first idle/timer experiments regressed.
+   A second attempt used a dedicated `FramePacer` queue, a fixed target timer,
+   a bounded `emitted - encoded` invariant (tested at 1, 3, and 8 in flight),
+   and repeated the last `CVPixelBuffer` for at most four intervals. It still
+   encoded only **11-30 fps** against a 60 fps target, causing ABR to cut
+   bitrate and the client to fall back to TCP. The likely cause is reusing the
+   same CVPixelBuffer across VideoToolbox calls; a future pacer needs a
+   pixel-buffer pool or a separate duplicate buffer per repeat. The experiment
+   was reverted and is not shipped.
 4. **Dynamic stream frame-rate profile.** Controls 2/3 are now live on Android
    and Windows, with automatic thermal/power/repair-pressure shedding on
    Android. A fully automatic interaction-aware 60/90/120 policy still depends

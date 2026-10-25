@@ -8,6 +8,22 @@ import COPV2
 import OrchardStreamCore
 import ScreenCaptureKit
 
+/// Retains an immutable encoded access unit across the Rust sender-triggered
+/// lifetime. The Rust frame owns exactly one Unmanaged strong reference until
+/// it calls the release callback.
+private final class RetainedFrameData {
+    let data: Data
+
+    init(_ data: Data) {
+        self.data = data
+    }
+}
+
+private let releaseRetainedFrameData: @convention(c) (UnsafeMutableRawPointer?) -> Void = { context in
+    guard let context else { return }
+    Unmanaged<RetainedFrameData>.fromOpaque(context).release()
+}
+
 final class StreamStats {
     private let lock = NSLock()
     private var frames = 0
@@ -958,15 +974,20 @@ final class ClientSession {
         }
         let pts = UInt32(truncatingIfNeeded: frame.ptsMicros)
         let sendHostUs = hostMonotonicMicros()
-        let result = frame.data.withUnsafeBytes { raw -> Int32 in
+        let retained = RetainedFrameData(frame.data)
+        let context = Unmanaged.passRetained(retained).toOpaque()
+        let result = retained.data.withUnsafeBytes { raw -> Int32 in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else {
+                releaseRetainedFrameData(context)
                 return -1
             }
-            return opv2_sender_send_frame(sender,
-                                          base,
-                                          frame.data.count,
-                                          pts,
-                                          frame.keyframe ? 1 : 0)
+            return opv2_sender_send_frame_borrowed(sender,
+                                                   base,
+                                                   retained.data.count,
+                                                   pts,
+                                                   frame.keyframe ? 1 : 0,
+                                                   context,
+                                                   releaseRetainedFrameData)
         }
         if result == 1 {
             // The bounded transport queue is full. Dropping the newest frame
