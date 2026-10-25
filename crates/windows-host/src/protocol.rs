@@ -193,7 +193,7 @@ pub fn capabilities_packet(width: u16, height: u16, audio: bool, opus: bool) -> 
             "width": width,
             "height": height,
         }],
-        "frameRateControl": false,
+        "frameRateControl": true,
         "heartbeat": true,
     });
     let payload = serde_json::to_vec(&features).unwrap_or_default();
@@ -481,6 +481,7 @@ mod tests {
         assert_eq!(payload["version"], 1);
         assert_eq!(payload["audio"], true);
         assert_eq!(payload["clipboard"], true);
+        assert_eq!(payload["frameRateControl"], true);
         assert_eq!(payload["heartbeat"], true);
         assert_eq!(payload["displays"][0]["width"], 2560);
         assert_eq!(payload["displays"][0]["height"], 1440);

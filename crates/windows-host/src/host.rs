@@ -514,6 +514,7 @@ where
         desired_width: std::sync::atomic::AtomicU32::new(target_width),
         desired_height: std::sync::atomic::AtomicU32::new(target_height),
         desired_bitrate_bps: std::sync::atomic::AtomicU32::new(target_bitrate_bps),
+        desired_fps: std::sync::atomic::AtomicU32::new(fps),
         codec,
     });
     let mut capture: Option<WindowsCaptureControl> =
@@ -870,10 +871,14 @@ fn handle_control(
             );
         }
         CONTROL_SET_FPS => {
+            let requested = event.value.clamp(1, 240);
+            flags
+                .desired_fps
+                .store(requested, std::sync::atomic::Ordering::Relaxed);
             tracing::info!(
-                requested = event.value,
+                requested,
                 current = fps,
-                "client requested fps (applies on next connection)"
+                "client requested a new frame rate; NVENC will reconfigure"
             );
         }
         _ => {}
@@ -1041,6 +1046,7 @@ mod tests {
             desired_width: std::sync::atomic::AtomicU32::new(1280),
             desired_height: std::sync::atomic::AtomicU32::new(720),
             desired_bitrate_bps: std::sync::atomic::AtomicU32::new(8_000_000),
+            desired_fps: std::sync::atomic::AtomicU32::new(30),
             codec: 1,
         };
         assert!(!store_encoder_target(&flags, 1280, 720, 8_000_000));

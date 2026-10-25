@@ -189,11 +189,12 @@ pub struct CaptureFlags {
     pub sink: Arc<dyn FrameSink>,
     pub fps: u32,
     pub bitrate_bps: u32,
-    /// Live ABR target. The capture thread rebuilds the NVENC session when
+    /// Live client targets. The capture thread rebuilds the NVENC session when
     /// these differ from the current encoder state.
     pub desired_width: AtomicU32,
     pub desired_height: AtomicU32,
     pub desired_bitrate_bps: AtomicU32,
+    pub desired_fps: AtomicU32,
     pub codec: u8,
 }
 
@@ -559,6 +560,7 @@ pub fn run_wgc_worker(
         desired_width: AtomicU32::new(width),
         desired_height: AtomicU32::new(height),
         desired_bitrate_bps: AtomicU32::new(bitrate_bps.max(1)),
+        desired_fps: AtomicU32::new(fps.max(1)),
         codec,
     });
     let control = start_wgc(monitor, Arc::clone(&flags))?;
@@ -881,6 +883,7 @@ struct EncoderState {
     width: u32,
     height: u32,
     bitrate_bps: u32,
+    fps: u32,
     frame_count: u64,
     gop: u64,
     last_encoded_capture_us: Option<u64>,
@@ -897,7 +900,6 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
     let mut state: Option<EncoderState> = None;
     let mut source_device: Option<ID3D11Device> = None;
     let mut source_desc: Option<D3D11_TEXTURE2D_DESC> = None;
-    let frame_interval_us = 1_000_000 / u64::from(flags.fps.max(1));
     let mut timeouts_since_log = 0u64;
     let mut acquired_since_log = 0u64;
     let mut last_acquire_log = Instant::now();
@@ -922,19 +924,23 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
         };
 
         let capture_host_us = host_monotonic_us();
+        let desired_fps = flags.desired_fps.load(Ordering::Relaxed).clamp(1, 240);
+        let frame_interval_us = 1_000_000 / u64::from(desired_fps);
 
-        // ABR updates these atomics from the TCP reader thread. Rebuilding the
-        // NVENC session is the only way the current nvenc wrapper can change
-        // bitrate or resolution on Windows. Keep the previously converted
-        // source texture so a static desktop continues streaming immediately
-        // instead of going black until the next desktop update.
+        // ABR/client controls update these atomics from the TCP reader thread.
+        // Rebuilding the NVENC session is the only way the current nvenc
+        // wrapper can change bitrate, resolution, or frame rate on Windows.
+        // Keep the previously converted source texture so a static desktop
+        // continues streaming immediately instead of going black until the
+        // next desktop update.
         let desired_width = flags.desired_width.load(Ordering::Relaxed).max(2) & !1;
         let desired_height = flags.desired_height.load(Ordering::Relaxed).max(2) & !1;
         let desired_bitrate = flags.desired_bitrate_bps.load(Ordering::Relaxed);
         if let Some(current) = state.as_ref() {
             let changed = current.width != desired_width
                 || current.height != desired_height
-                || current.bitrate_bps != desired_bitrate;
+                || current.bitrate_bps != desired_bitrate
+                || current.fps != desired_fps;
             if changed
                 && last_restart_attempt
                     .is_none_or(|last| last.elapsed() >= Duration::from_millis(500))
@@ -949,7 +955,7 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
                     match initialize_encoder(
                         device,
                         desc,
-                        flags.fps,
+                        desired_fps,
                         flags.codec,
                         desired_width,
                         desired_height,
@@ -968,7 +974,8 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
                                 width = next.width,
                                 height = next.height,
                                 bitrate_bps = next.bitrate_bps,
-                                "NVENC reconfigured by ABR"
+                                fps = next.fps,
+                                "NVENC reconfigured by client/ABR control"
                             );
                             state = Some(next);
                         }
@@ -1028,7 +1035,7 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
             state = Some(initialize_encoder(
                 device,
                 desc,
-                flags.fps,
+                desired_fps,
                 flags.codec,
                 desired_width,
                 desired_height,
@@ -1284,6 +1291,7 @@ fn initialize_encoder(
         width,
         height,
         bitrate_bps,
+        fps,
         frame_count: 0,
         gop: u64::from(fps.saturating_mul(2)),
         last_encoded_capture_us: None,
