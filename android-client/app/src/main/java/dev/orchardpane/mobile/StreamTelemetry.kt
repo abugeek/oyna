@@ -67,8 +67,57 @@ class StreamTelemetry(
 
     private var presented = 0
     private var lastPresentNs = 0L
+    private var lastVideoPtsUs = Long.MIN_VALUE
+    private var lastVideoPresentNs = 0L
+    /** Recently released frames as (host PTS, scheduled display time). */
+    private val releaseTargets = ArrayDeque<Pair<Long, Long>>()
     private val presentGapsUs = IntSamples()
     private var stutters = 0
+
+    val lastVideoPts: Long
+        get() = synchronized(lock) { lastVideoPtsUs }
+
+    val lastVideoPresentedNs: Long
+        get() = synchronized(lock) { lastVideoPresentNs }
+
+    /**
+     * Host PTS that the display timeline says is on screen at [nowNs].
+     *
+     * Uses the render timestamp submitted with each frame rather than the
+     * render callback, which reports some frames after they were already
+     * scanned out. A frame stays visible until the next frame's slot, so the
+     * PTS advances with the clock inside its own slot.
+     */
+    fun scheduledVideoPts(nowNs: Long): Long? = synchronized(lock) {
+        var current: Pair<Long, Long>? = null
+        var next: Pair<Long, Long>? = null
+        for (entry in releaseTargets) {
+            if (entry.second <= nowNs) {
+                if (current == null || entry.second > current.second) current = entry
+            } else if (next == null || entry.second < next.second) {
+                next = entry
+            }
+        }
+        val shown = current ?: return@synchronized null
+        val elapsedUs = (nowNs - shown.second) / 1_000L
+        val advanceUs = if (next != null) {
+            elapsedUs.coerceAtMost((next.first - shown.first).coerceAtLeast(0L))
+        } else {
+            elapsedUs
+        }
+        shown.first + advanceUs
+    }
+
+    /** Release time of the frame the schedule says is on screen at [nowNs]. */
+    fun scheduledVideoSlot(nowNs: Long): Pair<Long, Long>? = synchronized(lock) {
+        var current: Pair<Long, Long>? = null
+        for (entry in releaseTargets) {
+            if (entry.second <= nowNs && (current == null || entry.second > current.second)) {
+                current = entry
+            }
+        }
+        current
+    }
 
     private val arrivalByPts = LinkedHashMap<Long, Long>(64, 0.75f, false)
     private val fedByPts = LinkedHashMap<Long, Long>(64, 0.75f, false)
@@ -112,6 +161,9 @@ class StreamTelemetry(
                 excessDelayUs.clear()
                 arrivalByPts.clear()
                 fedByPts.clear()
+                lastVideoPtsUs = Long.MIN_VALUE
+                lastVideoPresentNs = 0L
+                releaseTargets.clear()
                 hostSkips = 0
             }
             arrived++
@@ -151,9 +203,16 @@ class StreamTelemetry(
         if (fedByPts.size > 120) fedByPts.remove(fedByPts.keys.first())
     }
 
-    /** Decoder output released for display at [targetNs] while the clock read [nowNs]. */
+    /**
+     * Decoder output released for display at [targetNs] while the clock read [nowNs].
+     *
+     * The release is submitted with that display timestamp, so the frame's
+     * target is the best in-app estimate of when it reaches the screen.
+     */
     fun onReleased(ptsUs: Long, targetNs: Long, nowNs: Long) = synchronized(lock) {
         decoded++
+        releaseTargets.addLast(ptsUs to targetNs)
+        while (releaseTargets.size > 16) releaseTargets.removeFirst()
         if (targetNs < nowNs) {
             lateReleases++
             releaseLateUs.add(((nowNs - targetNs) / 1_000L).toInt())
@@ -169,8 +228,12 @@ class StreamTelemetry(
     }
 
     /** A new frame reached the screen (TextureView latch or SurfaceView render callback). */
-    fun onPresented(nowNs: Long = System.nanoTime()) = synchronized(lock) {
+    fun onPresented(nowNs: Long = System.nanoTime(), ptsUs: Long? = null) = synchronized(lock) {
         presented++
+        if (ptsUs != null) {
+            lastVideoPtsUs = ptsUs
+            lastVideoPresentNs = nowNs
+        }
         if (lastPresentNs != 0L) {
             val gapUs = ((nowNs - lastPresentNs) / 1_000L).toInt()
             presentGapsUs.add(gapUs)

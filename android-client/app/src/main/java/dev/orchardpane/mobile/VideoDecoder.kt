@@ -176,7 +176,7 @@ class VideoDecoder(
                 ).also { it.start() }
                 renderThread = thread
                 decoder.setOnFrameRenderedListener(
-                    { _, _, nanoTime -> telemetry?.onPresented(nanoTime) },
+                    { _, ptsUs, nanoTime -> telemetry?.onPresented(nanoTime, ptsUs) },
                     Handler(thread.looper),
                 )
             }
