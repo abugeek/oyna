@@ -94,7 +94,10 @@ extras. The raw capability excerpt is in
 A 1440p desktop still helps when the **host** captures at 1440p and downscales
 to a 1080p stream: the phone gets a high-quality resampling of the larger
 source without a 1440p decode. That is the practical quality improvement on this
-class of device, together with higher CQ and bitrate at 1080p.
+class of device, together with higher CQ and bitrate at 1080p. The app also
+selects the hardware decoder that advertises the requested size rather than
+trusting the platform default, so phones with both limited and larger hardware
+decoders use the capable one.
 
 ### Refresh choices follow the active display
 
@@ -154,7 +157,9 @@ and trips the fallback.
 - Android: MediaCodec in-flight depth is reported in receiver feedback, and
   logged as `dq`.
 - Android: resolution presets are filtered by hardware decoder size, so 1440p
-  is not offered on this phone; saved/extras still fall back safely.
+  is not offered on this phone; saved/extras still fall back safely. The
+  decoder is chosen from hardware codecs that advertise the requested size
+  instead of relying on the platform default.
 - Android: 1080p60 H.264 CQ 84 8 Mbps is the fresh-install default; 720p60 and
   540p remain constrained-link presets.
 - Android: frame-rate choices are derived from the active display's native

@@ -163,7 +163,10 @@ class VideoDecoder(
             // Decoders that support it emit each frame as soon as it is
             // decoded instead of holding a reorder window; others ignore it.
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-            val decoder = MediaCodec.createDecoderByType(mime)
+            val decoder = runCatching {
+                DecoderCapabilities.hardwareDecoderName(mime, width, height)
+                    ?.let { MediaCodec.createByCodecName(it) }
+            }.getOrNull() ?: MediaCodec.createDecoderByType(mime)
             applyVendorLowLatency(decoder.name, format)
             decoder.configure(format, surface, null, 0)
             if (reportRenders) {

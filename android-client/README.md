@@ -136,9 +136,11 @@ capabilities, not by an app limit. The Honor reports
 fails exactly like 1440p60. Software decoders advertise 1440p but measure only
 8-12 fps at 1080p, so they are not a usable fallback. The dialog therefore shows
 540p/720p/1080p on this phone; a device with a larger hardware decoder will show
-1440p automatically. A saved 1440p profile or test extra still falls back
-gracefully. A 1440p desktop captured by the host and downscaled to a 1080p
-stream keeps the high-quality resampling without a 1440p decode.
+1440p automatically. The decoder is selected from hardware codecs that advertise
+the requested size, not from the platform's default choice. A saved 1440p
+profile or test extra still falls back gracefully. A 1440p desktop captured by
+the host and downscaled to a 1080p stream keeps the high-quality resampling
+without a 1440p decode.
 
 Frame-rate choices come from the active display's native modes plus 30/60 and
 its current rate. A 60 Hz phone offers 30/60, a 90 Hz phone offers 90, and a
