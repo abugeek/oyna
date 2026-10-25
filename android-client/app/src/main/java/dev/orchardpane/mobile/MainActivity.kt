@@ -53,6 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -110,6 +111,7 @@ class MainActivity : ComponentActivity() {
     private var policyTargetFps = 0
     private var policyTargetBitrateKbps = 0
     private var policyHud = ""
+    private var avHud = ""
     private var vsyncAligner: VsyncAligner? = null
     private var latencyProbe: LatencyProbe? = null
     private var client: StreamClient? = null
@@ -591,10 +593,14 @@ class MainActivity : ComponentActivity() {
             vsyncAligner = aligner
             videoDecoder.vsync = aligner
         }
+        // Coarse pre-wait before the track is created, so the first packet is
+        // not written a whole jitter-buffer early. AudioPlayer then paces each
+        // packet against the queue actually inside AudioTrack, so this value
+        // no longer adds latency once the stream is running.
         val audioLeadMs = when {
-            quality.maxJitterMs <= 80 -> 60
-            quality.maxJitterMs <= 180 -> 90
-            else -> 120
+            quality.maxJitterMs <= 80 -> 20
+            quality.maxJitterMs <= 180 -> 35
+            else -> 60
         }
         val player = AudioPlayer(clock, writeLeadMs = audioLeadMs).also { it.start() }
         client = stream
@@ -681,12 +687,13 @@ class MainActivity : ComponentActivity() {
                     delay(1_000)
                     val report = stats.flush()
                     updatePolicy(report)
+                    logAudioSync()
                     if (report.sourceFps > 0) {
                         playbackClock?.setSourceFrameRate(report.sourceFps)
                     }
                     if (statsView.visibility == View.VISIBLE) {
-                        val policyLine = policyHud
-                        runOnUiThread { statsView.text = report.hud + policyLine }
+                        val extraHud = policyHud + avHud
+                        runOnUiThread { statsView.text = report.hud + extraHud }
                     }
                     val maxGapMs = report.maxGapMs
                     if (maxGapMs < 0) continue
@@ -887,6 +894,77 @@ class MainActivity : ComponentActivity() {
         if (kbps < policyTargetBitrateKbps && client?.setHostBitrate(kbps) == true) {
             policyTargetBitrateKbps = kbps
         }
+    }
+
+    /**
+     * Logs the host PTS audible at the AudioTrack hardware timestamp against
+     * two video references: the last frame MediaCodec reported rendered, and
+     * the frame whose submitted display slot covers this instant. The second
+     * one tracks the screen; the render callback lands 1-2 frames later, so
+     * using only that reference makes audio look earlier than it is.
+     *
+     * Positive offset means audio is ahead of video.
+     */
+    private fun logAudioSync() {
+        val sync = audioPlayer?.syncSample()
+        if (sync == null) {
+            avHud = ""
+            return
+        }
+        val videoPts = telemetry?.lastVideoPts ?: Long.MIN_VALUE
+        val videoPresentNs = telemetry?.lastVideoPresentedNs ?: 0L
+        val now = System.nanoTime()
+        val videoAgeMs = if (videoPresentNs > 0) (now - videoPresentNs) / 1_000_000 else -1
+        val audioTsAgeMs = (now - sync.timestampNs) / 1_000_000
+        // Two references. `video_pts` is the frame MediaCodec reported last,
+        // which lands 1-2 frames after scanout; `video_glass_pts` is the frame
+        // whose submitted display slot covers this instant and is advanced to
+        // the current time inside that slot. The glass reference is the one
+        // that says what the viewer actually sees.
+        val glassPts = telemetry?.scheduledVideoPts(now) ?: Long.MIN_VALUE
+        val slot = telemetry?.scheduledVideoSlot(now)
+        val slotAgeMs = if (slot != null) (now - slot.second) / 1_000_000 else -1
+        val offsetMs = if (videoPts != Long.MIN_VALUE) {
+            (sync.hostPtsUs - videoPts) / 1_000.0
+        } else {
+            Double.NaN
+        }
+        val glassOffsetMs = if (glassPts != Long.MIN_VALUE) {
+            (sync.hostPtsUs - glassPts) / 1_000.0
+        } else {
+            Double.NaN
+        }
+        val headGlassOffsetMs = if (glassPts != Long.MIN_VALUE) {
+            (sync.headPtsUs - glassPts) / 1_000.0
+        } else {
+            Double.NaN
+        }
+        avHud = if (glassOffsetMs.isNaN()) {
+            ""
+        } else {
+            val sign = if (glassOffsetMs >= 0) "+" else ""
+            "av ${sign}${"%.1f".format(Locale.US, glassOffsetMs)}ms " +
+                "(rel ${"%.1f".format(Locale.US, offsetMs)}) " +
+                "aq=${sync.queueMs} hw=${sync.hardwareLatencyMs} wl=${sync.writeLeadMs}"
+        }
+        val offsetText = if (offsetMs.isNaN()) "na" else "%.1f".format(Locale.US, offsetMs)
+        val glassText = if (glassOffsetMs.isNaN()) "na" else "%.1f".format(Locale.US, glassOffsetMs)
+        val headGlassText =
+            if (headGlassOffsetMs.isNaN()) "na" else "%.1f".format(Locale.US, headGlassOffsetMs)
+        Log.i(
+            "OrchardAvSync",
+            "offset_ms=$offsetText offset_glass_ms=$glassText " +
+                "offset_head_glass_ms=$headGlassText audio_pts=${sync.hostPtsUs} " +
+                "head_pts=${sync.headPtsUs} head_vs_ts_ms=${sync.headVsTimestampMs} " +
+                "video_pts=${if (videoPts == Long.MIN_VALUE) -1 else videoPts} " +
+                "video_glass_pts=${if (glassPts == Long.MIN_VALUE) -1 else glassPts} " +
+                "audio_frame=${sync.framePosition} audio_ts_age_ms=$audioTsAgeMs " +
+                "audio_queue_ms=${sync.queueMs} target_lead_ms=${sync.targetLeadMs} " +
+                "hw_latency_ms=${sync.hardwareLatencyMs} write_lead_ms=${sync.writeLeadMs} " +
+                "buffered_ms=${sync.bufferedMs} write_head_pts=${sync.writeHeadPtsUs} " +
+                "resyncs=${audioPlayer?.resyncCount ?: -1} " +
+                "video_age_ms=$videoAgeMs video_slot_age_ms=$slotAgeMs",
+        )
     }
 
     private fun stopSession() {

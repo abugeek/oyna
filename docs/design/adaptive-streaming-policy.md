@@ -330,6 +330,34 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
     stutters, 0 drops, 1 queued decoder frame, `hold`. The same policy stepped
     the earlier HEVC and synthetic-latency runs to 1080p30, which showed the
     live fps and geometry paths working.
+- A/V sync, Honor TFY-LX1 with a Windows host, 1080p60 H.264 over Wi-Fi:
+  - Android logs `OrchardAvSync` once per second. It maps AudioTrack's
+    hardware timestamp back through the written packet ranges to the host PTS
+    that is audible at that instant, and compares it with two video
+    references: the frame whose submitted render timestamp covers the sample
+    instant, and the last `onFrameRendered` callback.
+  - The render callback lands 1-2 frames after scanout (50-85 ms at 30 fps),
+    so an offset measured against it looks ~50 ms better than reality. The
+    schedule-based reference is the one that matches the screen.
+  - Before tuning, audio sat 180-210 ms behind the display reference with a
+    ~235 ms device queue. AudioTrack's buffer was 100 ms, the writer kept it
+    full, and `writeEndNs` started one buffer ahead of the playhead, so
+    packets were never paced; `write()` blocked and the writer stayed behind
+    for the whole session.
+  - The host now stamps audio with the WASAPI endpoint's render time
+    (`IAudioCaptureClient::GetBuffer` QPC position) instead of the drain time,
+    which moved PTS ~23 ms earlier. On the client, writes are paced against
+    the queue that AudioTrack's presentation timestamp reports, a track is
+    recreated when a startup burst leaves the device buffer over-deep, and
+    packets that are already past their slot are skipped.
+  - Result over a two-minute run: offset p50 -38 ms (p05 -62 ms, p95 -14 ms)
+    against the display timeline (-13 ms against the mixer head), 53-81 ms
+    queued inside AudioTrack, two track resyncs at startup and none after,
+    0.43% of packets skipped as late, zero host drops. For reference, the
+    first measurement in this investigation was -180 to -210 ms, but that
+    used the render callback, which reads ~50 ms better than the screen;
+    the reference-independent numbers are the queue depth (~235 ms then,
+    53-81 ms now) and the write time (-67 ms late then, +17 ms ahead now).
 - Shadow tuning: p95 alone is scheduler jitter. The policy now steps down when
   decode p50 is above 80% of the budget and p95 exceeds it, or when p95 exceeds
   the budget and presented fps is below 95% of target. A 10 ms median with a

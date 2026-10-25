@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc as tokio_mpsc;
 
-use crate::capture::host_monotonic_us;
+use crate::capture::{host_monotonic_us, qpc_us};
 use crate::opus::{self, OpusFrameEncoder};
 use crate::protocol::AudioMode;
 use orchardpane_transport::{AudioFormat, ThreadedSender};
@@ -44,9 +44,12 @@ const OUTPUT_RATE: u32 = 48_000;
 const OUTPUT_CHANNELS: u16 = 2;
 const CHUNK_FRAMES: usize = 960; // 20 ms
 const CHUNK_BYTES: usize = CHUNK_FRAMES * OUTPUT_CHANNELS as usize * 2;
+const CHUNK_DURATION_US: u64 = CHUNK_FRAMES as u64 * 1_000_000 / OUTPUT_RATE as u64;
 /// If the capture thread wakes after a long stall, re-anchor instead of
-/// emitting a burst of stale timestamps that the client would drop.
-const MAX_PTS_LEAD_US: u64 = 500_000;
+/// emitting a burst of stale timestamps that the client would drop. The
+/// anchor is the endpoint's render time now, so this also bounds how far a
+/// slow clock-rate difference can drift the stream before it is corrected.
+const MAX_PTS_LEAD_US: u64 = 100_000;
 
 /// Advances audio presentation time by the number of captured frames rather
 /// than by the wall clock at drain time.
@@ -349,6 +352,10 @@ fn run_capture(
     let mut resampler = AudioResampler::default();
     let mut opus_errors = 0u64;
     let mut last_mode = AudioMode::Off;
+    let mut last_log_us = 0u64;
+    // QPC render time of the first frame currently in `pending`.
+    let mut pending_anchor_us: Option<u64> = None;
+    let mut last_qpc_ok = false;
     while !stop.load(Ordering::Relaxed) {
         let mut packet_frames = match unsafe { capture.GetNextPacketSize() } {
             Ok(frames) => frames,
@@ -362,8 +369,15 @@ fn run_capture(
             let mut data: *mut u8 = std::ptr::null_mut();
             let mut frames = 0u32;
             let mut flags = 0u32;
+            let mut capture_qpc = 0u64;
             if unsafe {
-                capture.GetBuffer(&raw mut data, &raw mut frames, &raw mut flags, None, None)
+                capture.GetBuffer(
+                    &raw mut data,
+                    &raw mut frames,
+                    &raw mut flags,
+                    None,
+                    Some(&raw mut capture_qpc),
+                )
             }
             .is_err()
             {
@@ -381,6 +395,7 @@ fn run_capture(
                 // timestamps from the muted interval.
                 clock.reset();
                 pending.clear();
+                pending_anchor_us = None;
                 resampler.reset();
             } else if frames > 0 {
                 // SAFETY: GetBuffer returns `frames * block_align` readable
@@ -390,12 +405,28 @@ fn run_capture(
                 } else {
                     unsafe { std::slice::from_raw_parts(data, frames as usize * mix.block_align) }
                 };
+                let was_empty = pending.is_empty();
                 resampler.append_resampled(&mut pending, bytes, frames as usize, mix);
+                if was_empty {
+                    let now_abs = host_monotonic_us();
+                    // GetBuffer returns the performance counter at which the
+                    // endpoint rendered this packet. Reject values that are not
+                    // on the same clock (some drivers leave it zero or report
+                    // 100 ns units) so a bad driver cannot poison the timeline.
+                    let render_abs = qpc_us(capture_qpc);
+                    let sane = capture_qpc != 0 && render_abs.abs_diff(now_abs) <= 250_000;
+                    last_qpc_ok = sane;
+                    let anchor_abs = if sane { render_abs } else { now_abs };
+                    let epoch = epoch_us.load(Ordering::Relaxed);
+                    pending_anchor_us = Some(anchor_abs.saturating_sub(epoch));
+                }
                 while pending.len() >= CHUNK_BYTES {
                     let pcm: Vec<u8> = pending.drain(..CHUNK_BYTES).collect();
                     let epoch = epoch_us.load(Ordering::Relaxed);
                     let now = host_monotonic_us().saturating_sub(epoch);
-                    let pts = clock.stamp(now, CHUNK_FRAMES);
+                    let anchor = pending_anchor_us.unwrap_or(now);
+                    let pts = clock.stamp(anchor, CHUNK_FRAMES);
+                    pending_anchor_us = Some(anchor.saturating_add(CHUNK_DURATION_US));
                     let encoded = if current == AudioMode::Opus {
                         opus_stream.encode(&pcm)
                     } else {
@@ -426,6 +457,26 @@ fn run_capture(
                         if dropped == 1 || dropped.is_multiple_of(100) {
                             tracing::warn!(dropped, "audio packets dropped by writer queue");
                         }
+                    }
+                    if now.saturating_sub(last_log_us) >= 1_000_000 {
+                        last_log_us = now;
+                        let lead_us = i64::try_from(pts)
+                            .unwrap_or(i64::MAX)
+                            .saturating_sub(i64::try_from(now).unwrap_or(i64::MAX));
+                        tracing::info!(
+                            audio_pts_us = pts,
+                            audio_now_us = now,
+                            audio_lead_us = lead_us,
+                            audio_anchor_us = anchor,
+                            audio_qpc_us = qpc_us(capture_qpc).saturating_sub(epoch),
+                            qpc_ok = last_qpc_ok,
+                            audio_pending_bytes = pending.len(),
+                            audio_dropped = dropped,
+                            opus_errors,
+                            resampler_phase = resampler.phase_sub,
+                            mode = ?current,
+                            "audio sync"
+                        );
                     }
                 }
             }
