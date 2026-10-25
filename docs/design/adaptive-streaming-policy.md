@@ -358,6 +358,17 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
     used the render callback, which reads ~50 ms better than the screen;
     the reference-independent numbers are the queue depth (~235 ms then,
     53-81 ms now) and the write time (-67 ms late then, +17 ms ahead now).
+- A/V sync, iPad Air 11-inch (M3), iPadOS 27.0.1, same Windows host, H.264
+  1080p60 8 Mbps, Opus/UDP, two-minute run:
+  - `OrchardAvSync` maps the `AVAudioPlayerNode` render position back through
+    the scheduled buffers to the host PTS audible at the hardware output (the
+    player node's presentation latency plus the session output latency), and
+    compares it with the frame the
+    `AVSampleBufferRenderSynchronizer` timeline says is on screen. The same
+    fields are written to `stream-metrics.json`.
+  - Result: offset p50 -14 ms (p05 -17 ms, p95 -9 ms), 10 ms reported output
+    latency, 87 ms queued in the player node, 60.6 fps, decode p50 6.7 /
+    p95 7.8 ms, zero audio drops, lost frames, or reconnects.
 - Shadow tuning: p95 alone is scheduler jitter. The policy now steps down when
   decode p50 is above 80% of the budget and p95 exceeds it, or when p95 exceeds
   the budget and presented fps is below 95% of target. A 10 ms median with a

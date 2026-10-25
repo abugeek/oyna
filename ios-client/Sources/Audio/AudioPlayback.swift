@@ -28,6 +28,64 @@ final class AudioPlayback {
     var opusDecoded: Int { opus.decoded }
     var opusErrors: Int { opus.errors }
 
+    /// One scheduled buffer mapped onto the player node's sample timeline.
+    private struct FrameMark {
+        let startFrame: AVAudioFramePosition
+        let endFrame: AVAudioFramePosition
+        /// Host PTS of the first frame, or nil for inserted silence.
+        let ptsMicroseconds: UInt64?
+    }
+
+    /// Buffers scheduled since the node started, in scheduling order. They are
+    /// contiguous, so the mark covering a sample time is the last one that
+    /// starts at or before it.
+    private var marks: [FrameMark] = []
+    private var nextFrame: AVAudioFramePosition = 0
+
+    struct SyncSample {
+        /// Host PTS audible at the hardware output at the sample instant.
+        let ptsMicroseconds: UInt64
+        let outputLatencySeconds: Double
+        let ioBufferSeconds: Double
+        /// Audio rendered but not yet played, in milliseconds.
+        let queuedMilliseconds: Double
+    }
+
+    /// Maps the player node's render position back to the host PTS that is
+    /// audible now, including the hardware output latency.
+    func syncSample() -> SyncSample? {
+        guard let format, player.isPlaying,
+              let renderTime = player.lastRenderTime,
+              let playerTime = player.playerTime(forNodeTime: renderTime) else { return nil }
+        let rate = format.sampleRate
+        guard rate > 0 else { return nil }
+        let session = AVAudioSession.sharedInstance()
+        let hardwareLatency = max(engine.outputNode.presentationLatency, session.outputLatency)
+        let audibleSample = Double(playerTime.sampleTime) - hardwareLatency * rate
+        guard audibleSample >= 0,
+              let mark = marks.last(where: { Double($0.startFrame) <= audibleSample }),
+              let pts = mark.ptsMicroseconds else { return nil }
+        let framesIn = max(0, audibleSample - Double(mark.startFrame))
+        let ptsUs = pts + UInt64(framesIn / rate * 1_000_000)
+        let queued = Double(nextFrame - playerTime.sampleTime) / rate * 1000
+        return SyncSample(
+            ptsMicroseconds: ptsUs,
+            outputLatencySeconds: hardwareLatency,
+            ioBufferSeconds: session.ioBufferDuration,
+            queuedMilliseconds: max(0, queued))
+    }
+
+    private func markScheduled(frames: AVAudioFrameCount, ptsMicroseconds: UInt64?) {
+        let start = nextFrame
+        let end = start + AVAudioFramePosition(frames)
+        nextFrame = end
+        guard frames > 0 else { return }
+        marks.append(FrameMark(startFrame: start, endFrame: end, ptsMicroseconds: ptsMicroseconds))
+        if marks.count > 512 {
+            marks.removeFirst(marks.count - 512)
+        }
+    }
+
     func play(_ audio: ReceivedAudio) async throws {
         guard enabled else { return }
         switch audio {
@@ -91,6 +149,8 @@ final class AudioPlayback {
         opus.reset()
         try engine.connectNode(player, to: engine.mainMixerNode, format: format)
         try engine.start()
+        marks.removeAll(keepingCapacity: true)
+        nextFrame = 0
         try player.playAudio()
         writeEndLocal = nil
         return format
@@ -124,6 +184,8 @@ final class AudioPlayback {
                     // Timeline moved significantly; restart the player node cleanly.
                     generation += 1
                     player.stop()
+                    marks.removeAll(keepingCapacity: true)
+                    nextFrame = 0
                     try player.playAudio()
                     let start = now + Self.schedulingMargin
                     if target > start {
@@ -157,6 +219,7 @@ final class AudioPlayback {
         }
         writeEndLocal = end + duration
         let id = generation
+        markScheduled(frames: buffer.frameLength, ptsMicroseconds: ptsMicroseconds)
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.generation == id else { return }
@@ -174,6 +237,7 @@ final class AudioPlayback {
         for channel in 0..<Int(format.channelCount) {
             planes[channel].initialize(repeating: 0, count: Int(frames))
         }
+        markScheduled(frames: frames, ptsMicroseconds: nil)
         player.scheduleBuffer(buffer)
         return true
     }
@@ -182,6 +246,8 @@ final class AudioPlayback {
         generation += 1
         player.stop()
         engine.stop()
+        marks.removeAll(keepingCapacity: true)
+        nextFrame = 0
         writeEndLocal = nil
         if let lease {
             let activation = activation

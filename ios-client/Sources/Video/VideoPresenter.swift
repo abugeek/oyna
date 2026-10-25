@@ -10,6 +10,8 @@ final class VideoPresenter {
     private let clock: PlaybackClock
     private var timelineAnchorPtsUs: UInt64?
     private var started = false
+    /// Frames handed to the synchronizer, with the local time each is due.
+    private var frameMarks: [(ptsUs: UInt64, target: CFTimeInterval)] = []
 
     init(clock: PlaybackClock) {
         self.clock = clock
@@ -29,6 +31,11 @@ final class VideoPresenter {
             decodeTimeStamp: .invalid)
         let sample = try CMSampleBuffer(imageBuffer: frame.image.buffer, formatDescription: format, sampleTiming: timing)
         let anchorPts = clock.anchorIfNeeded(frame.ptsMicroseconds)
+        let target = clock.targetLocalSeconds(frame.ptsMicroseconds)
+        frameMarks.append((ptsUs: frame.ptsMicroseconds, target: target))
+        if frameMarks.count > 16 {
+            frameMarks.removeFirst(frameMarks.count - 16)
+        }
         if !started || anchorPts != timelineAnchorPtsUs {
             // Start the synchronizer slightly before the anchor so the first
             // frame is presented on the same schedule as the first audio
@@ -53,9 +60,24 @@ final class VideoPresenter {
         }
     }
 
+    /// Host PTS whose frame the synchronizer expects on screen at [now].
+    ///
+    /// Uses the scheduled presentation times rather than a decode callback: a
+    /// frame stays visible until the next one is due, so its PTS advances with
+    /// the clock inside its own slot.
+    func ptsOnScreen(now: CFTimeInterval) -> UInt64? {
+        guard let index = frameMarks.lastIndex(where: { $0.target <= now }) else { return nil }
+        let shown = frameMarks[index]
+        let elapsedUs = max(0, (now - shown.target) * 1_000_000)
+        let next = index + 1 < frameMarks.count ? frameMarks[index + 1] : nil
+        let advanceUs = next.map { min(elapsedUs, Double($0.ptsUs - shown.ptsUs)) } ?? elapsedUs
+        return shown.ptsUs + UInt64(max(0, advanceUs))
+    }
+
     func reset() {
         receiver.flush()
         started = false
         timelineAnchorPtsUs = nil
+        frameMarks.removeAll()
     }
 }
