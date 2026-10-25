@@ -25,6 +25,16 @@ struct StreamMetrics: Sendable, Equatable, Codable {
     var audioRecoveredFrames = 0
     var audioNacks = 0
     var audioDecodeErrors = 0
+    /// Host PTS audible at the hardware output when the A/V sample was taken.
+    var audioPtsUs: UInt64 = 0
+    /// Host PTS of the frame the display timeline says is on screen then.
+    var videoPtsUs: UInt64 = 0
+    /// Audio minus video in milliseconds. Negative means audio is behind.
+    var avOffsetMilliseconds: Double = 0
+    /// Hardware output latency used for the audible-position mapping.
+    var audioOutputLatencyMilliseconds: Double = 0
+    /// Audio rendered but not yet played.
+    var audioQueuedMilliseconds: Double = 0
     var receivedBytes: UInt64 = 0
     /// UDP datagrams discarded by the app's bounded receive queues.
     var udpQueueDrops = 0

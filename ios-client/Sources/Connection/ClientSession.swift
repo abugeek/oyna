@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import OrchardStreamCore
 import OSLog
+import QuartzCore
 import UIKit
 
 @MainActor @Observable
@@ -212,6 +213,7 @@ final class ClientSession {
             self.metrics.audioLostFrames = self.audio.lostFrames
             self.metrics.audioDecodeErrors = self.audio.opusErrors
             self.metrics.reconnectCount = self.reconnectCount
+            self.logAudioSync()
             if ProcessInfo.processInfo.arguments.contains("--diagnostics") {
                 do {
                     let data = try JSONEncoder().encode(self.metrics)
@@ -227,6 +229,25 @@ final class ClientSession {
             self.notice = text
             if text == "Recovering video…" { self.presenter.reset() }
         })
+    }
+
+    /// Logs the host PTS audible at the hardware output against the frame the
+    /// display timeline says is on screen. Positive means audio is ahead.
+    private func logAudioSync() {
+        guard let sample = audio.syncSample(),
+              let videoPts = presenter.ptsOnScreen(now: CACurrentMediaTime()) else { return }
+        let offset = (Double(sample.ptsMicroseconds) - Double(videoPts)) / 1000
+        metrics.avOffsetMilliseconds = offset
+        metrics.audioPtsUs = sample.ptsMicroseconds
+        metrics.videoPtsUs = videoPts
+        metrics.audioOutputLatencyMilliseconds = sample.outputLatencySeconds * 1000
+        metrics.audioQueuedMilliseconds = sample.queuedMilliseconds
+        print("OrchardAvSync offset_ms=\(String(format: "%.1f", offset)) "
+            + "audio_pts=\(sample.ptsMicroseconds) video_pts=\(videoPts) "
+            + "output_latency_ms=\(String(format: "%.1f", sample.outputLatencySeconds * 1000)) "
+            + "io_buffer_ms=\(String(format: "%.1f", sample.ioBufferSeconds * 1000)) "
+            + "audio_queue_ms=\(String(format: "%.1f", sample.queuedMilliseconds)) "
+            + "played=\(audio.playedBuffers) dropped=\(audio.droppedBuffers)")
     }
 
     private func startInput(transport: HostTransport, engine: StreamEngine, attempt: UUID) {
