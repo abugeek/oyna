@@ -761,6 +761,9 @@ fn sender_loop(
                     data,
                 } => match audio.next_datagram(session_id, datagram_limit, format, pts_us, &data) {
                     Ok(packet) => {
+                        // Count before sending so a reader that has seen the
+                        // datagram also sees the counter.
+                        stats.audio_sent.fetch_add(1, Ordering::Relaxed);
                         send_once(
                             socket,
                             &packet,
@@ -769,7 +772,6 @@ fn sender_loop(
                             cipher,
                             &mut crypto_counter,
                         );
-                        stats.audio_sent.fetch_add(1, Ordering::Relaxed);
                     }
                     Err(_) => {
                         stats.send_errors.fetch_add(1, Ordering::Relaxed);
@@ -780,6 +782,9 @@ fn sender_loop(
                 }
                 Command::Nack(request) if request.fec_group_id == AUDIO_NACK_GROUP => {
                     for packet in audio.retransmit(&request) {
+                        // Count before sending so a reader that has seen the
+                        // datagram also sees the counter.
+                        stats.audio_retransmits.fetch_add(1, Ordering::Relaxed);
                         send_once(
                             socket,
                             &packet,
@@ -788,7 +793,6 @@ fn sender_loop(
                             cipher,
                             &mut crypto_counter,
                         );
-                        stats.audio_retransmits.fetch_add(1, Ordering::Relaxed);
                     }
                 }
                 Command::Nack(request) => {
