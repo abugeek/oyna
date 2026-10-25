@@ -157,6 +157,14 @@ the snappiest input response; **Balanced (150 ms)** is the default; **Smooth
 frames miss a refresh. The profile is persisted and shown as `JB...ms` in the
 quality summary.
 
+The client also adapts to a source that produces fewer frames than the target.
+The HUD shows `src` next to `target`; when the measured source is genuinely
+slower, the playout quantum and stutter threshold follow its cadence instead
+of treating every held frame as a 60 fps miss. `src` is derived from PTS, so a
+static desktop with no packet loss is distinguished from network loss. If the
+source catches up, or the host restarts with a new PTS base, both values and
+the telemetry/audio timelines reset automatically.
+
 Resolution choices are filtered by the selected codec's **hardware** decoder
 capabilities, not by an app limit. The Honor reports
 `size-range = 128x128-1920x1088` for both hardware H.264 and HEVC, and 1440p30

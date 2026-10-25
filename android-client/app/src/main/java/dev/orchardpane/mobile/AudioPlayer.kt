@@ -132,7 +132,16 @@ class AudioPlayer(
             return
         }
         val initialTarget = clock.audioTargetNanos(packet.ptsUs, packet.receivedNs)
-        val waitNs = initialTarget - System.nanoTime() - writeLeadMs * NANOS_PER_MILLI
+        val initialNow = System.nanoTime()
+        if (kotlin.math.abs(initialTarget - initialNow) > RESET_JUMP_NS) {
+            // Host/encoder restart or a corrupt timestamp. Discard the stale
+            // packet and reset the track instead of writing seconds of silence
+            // or dropping audio until the old playhead catches up.
+            releaseTrack()
+            writeEndNs = 0L
+            return
+        }
+        val waitNs = initialTarget - initialNow - writeLeadMs * NANOS_PER_MILLI
         if (waitNs > 0) {
             delay((waitNs + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI)
         }
@@ -311,15 +320,19 @@ class AudioPlayer(
         private const val NANOS_PER_SECOND = 1_000_000_000L
         private const val NANOS_PER_MILLI = 1_000_000L
         private const val MAX_GAP_NS = 5 * NANOS_PER_MILLI
+        /** A target this far from now is a new/corrupt timeline, not jitter. */
+        private const val RESET_JUMP_NS = 2_000 * NANOS_PER_MILLI
         private const val MAX_SILENCE_NS = 200 * NANOS_PER_MILLI
 
         /**
-         * The write lead already buffers 60-120 ms ahead of the clock, so the
-         * old 80 ms threshold rejected buffers after only a few ms of jitter.
-         * 250 ms drops only audio that is genuinely stale, while the play
-         * loop lets a moderately late packet catch up instead of discarding it.
+         * The write lead already buffers 60-120 ms ahead of the clock. If the
+         * target falls more than 150 ms behind the buffered write head, drop
+         * packets until the queue drains to the timeline again; otherwise a
+         * one-off PTS burst leaves audio permanently ~200 ms behind video.
+         * The 250 ms value only caught grossly stale packets and let that
+         * offset persist.
          */
-        private const val LATE_DROP_NS = 250 * NANOS_PER_MILLI
+        private const val LATE_DROP_NS = 150 * NANOS_PER_MILLI
         private const val UNDERRUN_NS = 500 * NANOS_PER_MILLI
         private const val MIN_LATENCY_MS = 20
         private const val SILENCE_CHUNK_FRAMES = 4_800

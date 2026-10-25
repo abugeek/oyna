@@ -25,6 +25,8 @@ class StreamTelemetry(
         val logLine: String,
         /** Short multi-line overlay for on-device debugging. */
         val hud: String,
+        /** Measured source cadence for the last window, or 0 when unknown. */
+        val sourceFps: Int,
     )
 
     enum class Drop { CHANNEL, INPUT_BUFFER, WAIT_KEYFRAME, STALE }
@@ -42,6 +44,8 @@ class StreamTelemetry(
     private var windowFirstPtsUs = Long.MIN_VALUE
     private var windowLastPtsUs = Long.MIN_VALUE
     private var windowPtsFrames = 0
+    /** Measured average source interval, carried into presentation thresholds. */
+    private var sourceIntervalUs = 0L
     private val ptsGapsUs = IntSamples()
     private var hostSkips = 0
     private val arrivalGapsUs = IntSamples()
@@ -83,6 +87,24 @@ class StreamTelemetry(
 
     fun onFrameArrived(ptsUs: Long, bytes: Int, keyframe: Boolean, nowNs: Long = System.nanoTime()) =
         synchronized(lock) {
+            if (lastPtsUs != Long.MIN_VALUE && ptsUs < lastPtsUs - 1_000_000L) {
+                // Host/encoder restart: the whole timeline moved back. Do not
+                // carry the old baseline, arrival, or presentation windows into
+                // the new session.
+                lastPtsUs = Long.MIN_VALUE
+                lastArrivalNs = 0L
+                lastPresentNs = 0L
+                windowFirstPtsUs = Long.MIN_VALUE
+                windowLastPtsUs = Long.MIN_VALUE
+                windowPtsFrames = 0
+                windowMinDelayUs = Long.MAX_VALUE
+                baselineMins.clear()
+                arrivalGapsUs.clear()
+                ptsGapsUs.clear()
+                excessDelayUs.clear()
+                arrivalByPts.clear()
+                hostSkips = 0
+            }
             arrived++
             if (keyframe) arrivedKeyframes++
             videoBytes += bytes
@@ -99,7 +121,7 @@ class StreamTelemetry(
                 // The host skipped at least one source frame (capture or encode).
                 if (gapUs > 1_500_000L / fps) hostSkips++
             }
-            lastPtsUs = maxOf(lastPtsUs, ptsUs)
+            lastPtsUs = ptsUs
             val delayUs = nowNs / 1_000L - ptsUs
             windowMinDelayUs = minOf(windowMinDelayUs, delayUs)
             val baseline = minOf(windowMinDelayUs, baselineMins.minOrNull() ?: Long.MAX_VALUE)
@@ -136,7 +158,16 @@ class StreamTelemetry(
         if (lastPresentNs != 0L) {
             val gapUs = ((nowNs - lastPresentNs) / 1_000L).toInt()
             presentGapsUs.add(gapUs)
-            if (gapUs > 1_500_000 / fps) stutters++
+            val targetIntervalUs = 1_000_000L / fps
+            // A source-limited stream naturally has 2x or 3x target gaps.
+            // Count a presentation stutter only when it is worse than the
+            // source's own cadence, not when the source is simply slower.
+            val sourceThreshold = if (sourceIntervalUs > targetIntervalUs * 105 / 100) {
+                sourceIntervalUs * 2
+            } else {
+                0L
+            }
+            if (gapUs.toLong() > maxOf(1_500_000L / fps, sourceThreshold)) stutters++
         }
         lastPresentNs = nowNs
     }
@@ -148,13 +179,15 @@ class StreamTelemetry(
     fun flush(): Report {
         var maxGapMs = -1
         var hud = ""
+        var sourceFps = 0
         val line = synchronized(lock) {
             maxGapMs = arrivalGapsUs.maxMs()
-            val sourceFps = if (windowPtsFrames > 1 && windowLastPtsUs > windowFirstPtsUs) {
+            sourceFps = if (windowPtsFrames > 1 && windowLastPtsUs > windowFirstPtsUs) {
                 ((windowPtsFrames - 1) * 1_000_000L / (windowLastPtsUs - windowFirstPtsUs)).toInt()
             } else {
                 0
             }
+            sourceIntervalUs = if (sourceFps > 0) 1_000_000L / sourceFps else 0L
             val more = extra()
             val line = buildString {
                 append(transport).append(' ')
@@ -215,7 +248,7 @@ class StreamTelemetry(
             line
         }
         Log.i(tag, line)
-        return Report(maxGapMs, line, hud)
+        return Report(maxGapMs, line, hud, sourceFps)
     }
 
     /** Small reusable sample buffer with p50/p95/max in milliseconds. */

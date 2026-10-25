@@ -80,6 +80,7 @@ class PlaybackClock(
     private var appliedOffsetNs: Long? = null
     private var lastShiftNs = 0L
     private var frameIntervalNs = 16_666_667L
+    private var sourceFrameIntervalNs = 0L
     private var appliedDelayNs = initialDelayNs
 
     /** Buffering currently applied above the fastest recent path, for telemetry. */
@@ -89,6 +90,15 @@ class PlaybackClock(
     /** Sets the quantum for playout shifts (the stream's frame interval). */
     fun setFrameRate(fps: Int) = synchronized(lock) {
         frameIntervalNs = 1_000_000_000L / fps.coerceIn(1, 240)
+    }
+
+    /**
+     * Adapts the playout quantum to a source that is genuinely slower than
+     * the negotiated rate. A static-screen source can be much slower still,
+     * so only use the observed interval when it is within 2x of the target.
+     */
+    fun setSourceFrameRate(fps: Int) = synchronized(lock) {
+        sourceFrameIntervalNs = if (fps in 1..240) 1_000_000_000L / fps else 0L
     }
 
     /**
@@ -125,7 +135,13 @@ class PlaybackClock(
     }
 
     private fun applyOffset(ptsUs: Long, readyNs: Long, baseline: Long): Long {
-        val quantum = frameIntervalNs
+        val quantum = if (sourceFrameIntervalNs > frameIntervalNs &&
+            sourceFrameIntervalNs <= frameIntervalNs * 2
+        ) {
+            sourceFrameIntervalNs
+        } else {
+            frameIntervalNs
+        }
         // A frame must be decoded half a frame before its display slot. The
         // shrink target uses the same lead, otherwise every shrink overshoots
         // and the next late frame grows it straight back (one stutter burst

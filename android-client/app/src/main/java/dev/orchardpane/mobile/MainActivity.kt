@@ -672,6 +672,9 @@ class MainActivity : ComponentActivity() {
                 while (isActive) {
                     delay(1_000)
                     val report = stats.flush()
+                    if (report.sourceFps > 0) {
+                        playbackClock?.setSourceFrameRate(report.sourceFps)
+                    }
                     if (statsView.visibility == View.VISIBLE) {
                         runOnUiThread { statsView.text = report.hud }
                     }
