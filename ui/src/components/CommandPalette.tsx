@@ -1,5 +1,5 @@
 import { useState, type FC } from "react";
-import type { PeerDevice } from "../types/ipc";
+import type { MacSystemGesture, PeerDevice } from "../types/ipc";
 
 interface Props {
   open: boolean;
@@ -7,7 +7,7 @@ interface Props {
   activePeerId: string | null;
   onClose: () => void;
   onSelectPeer: (peerId: string) => void;
-  onTriggerGesture: (gesture: string) => void;
+  onTriggerGesture: (gesture: MacSystemGesture) => void;
   onToggleLayout: (layout: "1x1" | "1x2" | "2x2") => void;
   onToggleFullscreen: () => void;
   onToggleHostMode: () => void;

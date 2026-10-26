@@ -1,4 +1,6 @@
-// Helpers for IPC calls whose result nobody waits for.
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type Event, type UnlistenFn } from "@tauri-apps/api/event";
+import type { IpcCommands, IpcEvents } from "../types/ipc";
 
 const lastLoggedAt = new Map<string, number>();
 const LOG_INTERVAL_MS = 2_000;
@@ -18,4 +20,29 @@ export function warnOnReject(what: string): (error: unknown) => void {
     lastLoggedAt.set(what, now);
     console.warn(`${what} failed`, error);
   };
+}
+
+type CommandArgs<K extends keyof IpcCommands> = IpcCommands[K]["args"];
+
+/** The arguments are optional when every property of them is. */
+type OptionalOrRequired<A> = object extends A ? [args?: A] : [args: A];
+
+/**
+ * Calls a Tauri command with checked arguments and result. The command table is
+ * `IpcCommands` in types/ipc.ts; commands that take no arguments are called as
+ * `ipc("name")`.
+ */
+export function ipc<K extends keyof IpcCommands>(
+  command: K,
+  ...args: CommandArgs<K> extends null ? [] : OptionalOrRequired<CommandArgs<K>>
+): Promise<IpcCommands[K]["result"]> {
+  return invoke<IpcCommands[K]["result"]>(command, (args[0] ?? undefined) as Record<string, unknown> | undefined);
+}
+
+/** Subscribes to a Rust-emitted event with a checked name and payload type. */
+export function onIpcEvent<K extends keyof IpcEvents>(
+  name: K,
+  handler: (event: Event<IpcEvents[K]>) => void,
+): Promise<UnlistenFn> {
+  return listen<IpcEvents[K]>(name, handler);
 }

@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FC } from "react";
-import { Channel, invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { Channel } from "@tauri-apps/api/core";
 import { probeOpusDecoder } from "../lib/opusAudio";
 import { TileOpusPlayer } from "../lib/tileAudio";
 import type { OrchardStreamInfo, SetOrchardAudioArgs } from "../types/ipc";
-import { warnOnReject } from "../lib/ipc";
+import { ipc, onIpcEvent, warnOnReject } from "../lib/ipc";
 
 const VIDEO_MESSAGE_KIND = 1;
 const CODEC_H264 = 1;
@@ -89,7 +88,7 @@ export const StreamTile: FC<StreamTileProps> = ({
   const requestAudio = useCallback(
     (enabled: boolean) => {
       const args: SetOrchardAudioArgs = { enabled, opus: true };
-      void invoke("set_orchard_audio", { ...args, streamId }).catch((error: unknown) => {
+      void ipc("set_orchard_audio", { ...args, streamId }).catch((error: unknown) => {
         console.warn(`stream ${streamId} audio request failed`, error);
       });
     },
@@ -207,7 +206,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       },
       error: (error) => {
         console.warn(`stream ${streamId} decoder error`, error);
-        void invoke("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
+        void ipc("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
       },
     });
     decoderRef.current = decoder;
@@ -243,12 +242,12 @@ export const StreamTile: FC<StreamTileProps> = ({
       } catch (error: unknown) {
         console.warn(`stream ${streamId} decode failed`, error);
         needKeyframe = true;
-        void invoke("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
+        void ipc("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
       }
     };
 
     try {
-      const result = await invoke<OrchardStreamInfo>("connect_orchard_stream", {
+      const result = await ipc("connect_orchard_stream", {
         host,
         port,
         width: 1280,
@@ -283,7 +282,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       setInfo(result);
       setStatus("live");
       setMessage("");
-      void invoke("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
+      void ipc("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
       if (audioOnRef.current) {
         requestAudio(true);
       }
@@ -318,7 +317,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       aliveRef.current = false;
       window.clearTimeout(reconnectTimerRef.current);
       closeDecoder();
-      runSerial(() => invoke<void>("disconnect_orchard_stream", { streamId }));
+      runSerial(() => ipc("disconnect_orchard_stream", { streamId }));
     };
   }, [closeDecoder, runSerial, streamId]);
 
@@ -326,7 +325,7 @@ export const StreamTile: FC<StreamTileProps> = ({
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let disposed = false;
-    listen<string>("orchard-stream-closed", (event) => {
+    onIpcEvent("orchard-stream-closed", (event) => {
       if (event.payload !== streamId || !aliveRef.current) {
         return;
       }
@@ -357,7 +356,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       return;
     }
     const send = (x: number, y: number, buttons: number, action: number, sy = 0) => {
-      void invoke("send_orchard_pointer", {
+      void ipc("send_orchard_pointer", {
         x,
         y,
         buttons,
@@ -408,7 +407,7 @@ export const StreamTile: FC<StreamTileProps> = ({
     const onContextMenu = (event: MouseEvent) => event.preventDefault();
     const held = heldKeysRef.current;
     const sendKey = (domCode: string, keyChar: string | null, down: boolean) => {
-      void invoke("send_orchard_key", { domCode, keyChar, down, streamId }).catch(warnOnReject("send_orchard_key"));
+      void ipc("send_orchard_key", { domCode, keyChar, down, streamId }).catch(warnOnReject("send_orchard_key"));
     };
     const releaseAllKeys = () => {
       for (const [domCode, keyChar] of held) {

@@ -1,6 +1,4 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { MacViewport } from "./components/MacViewport";
 import { StreamView } from "./components/StreamView";
@@ -10,17 +8,13 @@ import { HostControlPanel } from "./components/HostControlPanel";
 import { CommandPalette } from "./components/CommandPalette";
 import { FloatingHud } from "./components/FloatingHud";
 import type {
-  DiscoveredPeer,
+  MacSystemGesture,
   OrchardHostInfo,
-  ServerInit,
   PeerDevice,
   SavedPeerProfile,
   PeerOsKind,
-  PeerResizedPayload,
-  PeerDisconnectedPayload,
-  ClipboardPayload,
 } from "./types/ipc";
-import { warnOnReject } from "./lib/ipc";
+import { ipc, onIpcEvent, warnOnReject } from "./lib/ipc";
 
 function detectOsKind(isApple: boolean, desktopName: string, selectedKind: PeerOsKind): PeerOsKind {
   if (selectedKind && selectedKind !== "unknown") return selectedKind;
@@ -73,13 +67,13 @@ export function App() {
     let unlisten: (() => void) | undefined;
     const open = () => setStreamOpen(true);
     window.addEventListener("orchard-open-stream", open);
-    listen("orchard-open-stream", open)
+    onIpcEvent("orchard-open-stream", open)
       .then((fn) => {
         unlisten = fn;
       })
       .catch(warnOnReject("event unlisten"));
-    void invoke("ui_trace", { event: "app-mounted" }).catch(warnOnReject("ui_trace"));
-    void invoke<{ autoOpen?: boolean }>("stream_test_config")
+    void ipc("ui_trace", { event: "app-mounted" }).catch(warnOnReject("ui_trace"));
+    void ipc("stream_test_config")
       .then((config) => {
         if (config.autoOpen) {
           setStreamOpen(true);
@@ -122,10 +116,10 @@ export function App() {
     });
   }, []);
 
-  const triggerGesture = useCallback((gesture: string) => {
+  const triggerGesture = useCallback((gesture: MacSystemGesture) => {
     const currentActive = activePeerIdRef.current;
     if (!currentActive) return;
-    invoke("trigger_mac_gesture", { macId: currentActive, gesture }).catch((err: unknown) => {
+    ipc("trigger_mac_gesture", { macId: currentActive, gesture }).catch((err: unknown) => {
       console.warn("Failed to trigger gesture:", err);
     });
   }, []);
@@ -154,7 +148,7 @@ export function App() {
 
     let password: string | null = null;
     try {
-      password = await invoke<string | null>("get_saved_password", { peerId });
+      password = await ipc("get_saved_password", { peerId });
     } catch (err: unknown) {
       console.warn("Auto-reconnect: failed to read saved password:", err);
     }
@@ -165,7 +159,7 @@ export function App() {
     }
 
     try {
-      const info = await invoke<ServerInit>("connect_mac", {
+      const info = await ipc("connect_mac", {
         macId: peerId,
         host: peer.host,
         port: peer.port,
@@ -244,7 +238,7 @@ export function App() {
 
   // Load saved peers from local disk on startup
   useEffect(() => {
-    invoke<SavedPeerProfile[]>("list_saved_peers")
+    ipc("list_saved_peers")
       .then((saved) => {
         if (saved && saved.length > 0) {
           const mapped: PeerDevice[] = saved.map((p) => ({
@@ -274,14 +268,14 @@ export function App() {
 
   // Listen to remote resize, disconnect, and clipboard updates
   useEffect(() => {
-    const unlistenResized = listen<PeerResizedPayload>("peer-resized", (event) => {
+    const unlistenResized = onIpcEvent("peer-resized", (event) => {
       const { mac_id, width, height } = event.payload;
       setPeers((prev) =>
         prev.map((p) => (p.id === mac_id ? { ...p, width, height } : p))
       );
     });
 
-    const unlistenDisconnected = listen<PeerDisconnectedPayload>("peer-disconnected", (event) => {
+    const unlistenDisconnected = onIpcEvent("peer-disconnected", (event) => {
       const { mac_id, reason } = event.payload;
       setPeers((prev) =>
         prev.map((p) => (p.id === mac_id ? { ...p, connected: false } : p))
@@ -292,7 +286,7 @@ export function App() {
       scheduleAutoReconnect(mac_id);
     });
 
-    const unlistenClipboard = listen<ClipboardPayload>("mac-clipboard-update", (event) => {
+    const unlistenClipboard = onIpcEvent("mac-clipboard-update", (event) => {
       if (event.payload.text) {
         lastCopiedTextRef.current = event.payload.text;
         navigator.clipboard.writeText(event.payload.text).catch((err: unknown) => {
@@ -301,12 +295,8 @@ export function App() {
       }
     });
 
-    interface HostClipboardPayload {
-      guest_id: string;
-      text: string;
-    }
 
-    const unlistenHostClipboard = listen<HostClipboardPayload>("host-clipboard-update", (event) => {
+    const unlistenHostClipboard = onIpcEvent("host-clipboard-update", (event) => {
       if (event.payload.text) {
         lastCopiedTextRef.current = event.payload.text;
         navigator.clipboard.writeText(event.payload.text).catch((err: unknown) => {
@@ -315,27 +305,21 @@ export function App() {
       }
     });
 
-    interface HookKeyPayload {
-      type: "gesture" | "key";
-      gesture?: string;
-      dom_code?: string;
-      down?: boolean;
-    }
 
-    const unlistenHook = listen<HookKeyPayload>("hook-key-event", (event) => {
+    const unlistenHook = onIpcEvent("hook-key-event", (event) => {
       const payload = event.payload;
       const currentActive = activePeerIdRef.current;
       if (!currentActive) return;
       if (payload.type === "gesture" && payload.gesture) {
         const peerOs = peersRef.current.find((p) => p.id === currentActive)?.osKind;
-        let mappedGesture = payload.gesture;
+        let mappedGesture: MacSystemGesture = payload.gesture;
         if (peerOs === "windows" || peerOs === "linux") {
           if (payload.gesture === "Spotlight") mappedGesture = "WinSearch";
           if (payload.gesture === "AppSwitcherNext") mappedGesture = "WinTaskView";
         }
         triggerGesture(mappedGesture);
       } else if (payload.type === "key" && payload.dom_code !== undefined && payload.down !== undefined) {
-        invoke("send_windows_key", {
+        ipc("send_windows_key", {
           macId: currentActive,
           domCode: payload.dom_code,
           keyChar: null,
@@ -369,7 +353,7 @@ export function App() {
 
   // Auto-sync terminal passthrough (Ctrl vs Cmd swap) to native backend
   useEffect(() => {
-    invoke("set_terminal_passthrough", { enabled: terminalPassthrough }).catch(warnOnReject("set_terminal_passthrough"));
+    ipc("set_terminal_passthrough", { enabled: terminalPassthrough }).catch(warnOnReject("set_terminal_passthrough"));
   }, [terminalPassthrough]);
 
   // Sync local clipboard to remote peer on window focus
@@ -380,7 +364,7 @@ export function App() {
         const text = await navigator.clipboard.readText();
         if (text && text !== lastCopiedTextRef.current) {
           lastCopiedTextRef.current = text;
-          invoke("send_clipboard_to_mac", { macId: activePeer.id, text }).catch((err: unknown) => {
+          ipc("send_clipboard_to_mac", { macId: activePeer.id, text }).catch((err: unknown) => {
             console.warn("Failed to send clipboard to peer:", err);
           });
         }
@@ -400,7 +384,7 @@ export function App() {
         e.preventDefault();
         const currentActive = activePeerIdRef.current;
         if (currentActive) {
-          invoke("release_all_keys", { macId: currentActive }).catch(warnOnReject("release_all_keys"));
+          ipc("release_all_keys", { macId: currentActive }).catch(warnOnReject("release_all_keys"));
         }
         const currentPeers = peersRef.current;
         if (currentPeers.length > 0) {
@@ -443,8 +427,8 @@ export function App() {
     try {
       // Run the two mDNS browses one after the other: started together, the
       // second one can miss hosts (a freshly registered Android phone, for one).
-      const discovered = await invoke<DiscoveredPeer[]>("discover_macs");
-      const orchardHosts = await invoke<OrchardHostInfo[]>("discover_orchard_hosts", { timeoutMs: 3500 }).catch(
+      const discovered = await ipc("discover_macs");
+      const orchardHosts = await ipc("discover_orchard_hosts", { timeoutMs: 3500 }).catch(
         (err: unknown) => {
           console.warn("OrchardStream discovery failed:", err);
           return [] as OrchardHostInfo[];
@@ -567,7 +551,7 @@ export function App() {
     const targetId = connectTarget?.id ?? `peer-${Date.now()}`;
     cancelAutoReconnect(targetId);
     try {
-      const info = await invoke<ServerInit>("connect_mac", {
+      const info = await ipc("connect_mac", {
         macId: targetId,
         host: values.host,
         port: values.port,
@@ -615,7 +599,7 @@ export function App() {
         lastConnectedAt: Date.now(),
       };
 
-      invoke<SavedPeerProfile>("upsert_saved_peer", {
+      ipc("upsert_saved_peer", {
         profile,
         password: passwordPersisted ? values.password : null,
       }).catch((err: unknown) => {
@@ -637,7 +621,7 @@ export function App() {
       return;
     }
     try {
-      await invoke("disconnect_mac", { macId: peerId });
+      await ipc("disconnect_mac", { macId: peerId });
       setPeers((prev) =>
         prev.map((p) => (p.id === peerId ? { ...p, connected: false } : p))
       );
@@ -710,8 +694,8 @@ export function App() {
       return;
     }
     try {
-      await invoke("disconnect_mac", { macId: peerId }).catch(warnOnReject("disconnect_mac"));
-      await invoke("remove_saved_peer", { peerId });
+      await ipc("disconnect_mac", { macId: peerId }).catch(warnOnReject("disconnect_mac"));
+      await ipc("remove_saved_peer", { peerId });
       setPeers((prev) => prev.filter((p) => p.id !== peerId));
       if (activePeerId === peerId) {
         setActivePeerId(null);
@@ -723,13 +707,13 @@ export function App() {
 
   const toggleTerminalMode = async () => {
     if (activePeer) {
-      invoke("release_all_keys", { macId: activePeer.id }).catch((err: unknown) => {
+      ipc("release_all_keys", { macId: activePeer.id }).catch((err: unknown) => {
         console.warn("Failed to release keys on terminal mode toggle:", err);
       });
       const next = !terminalPassthrough;
       setManualPassthroughMap((prev) => ({ ...prev, [activePeer.id]: next }));
       try {
-        await invoke("set_terminal_passthrough", { enabled: next });
+        await ipc("set_terminal_passthrough", { enabled: next });
       } catch (err: unknown) {
         console.warn("Failed to set terminal passthrough mode:", err);
       }

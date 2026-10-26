@@ -1,8 +1,6 @@
 import { useState, useEffect, useCallback, type FC } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import type { DisplayInfo, HostAuthMode, HostStatus } from "../types/ipc";
-import { warnOnReject } from "../lib/ipc";
+import { ipc, onIpcEvent, warnOnReject } from "../lib/ipc";
 
 const StreamHostCard: FC = () => {
   const [running, setRunning] = useState<boolean>(false);
@@ -14,7 +12,7 @@ const StreamHostCard: FC = () => {
 
   useEffect(() => {
     const poll = () => {
-      invoke<boolean>("orchard_windows_host_running")
+      ipc("orchard_windows_host_running")
         .then(setRunning)
         .catch((err: unknown) => {
           console.warn("Failed to poll stream host:", err);
@@ -30,10 +28,10 @@ const StreamHostCard: FC = () => {
     setError(null);
     try {
       if (running) {
-        await invoke("stop_orchard_windows_host");
+        await ipc("stop_orchard_windows_host");
         setRunning(false);
       } else {
-        await invoke("start_orchard_windows_host", {
+        await ipc("start_orchard_windows_host", {
           port: 5901,
           maxViewers,
           requireConsent: askFirst,
@@ -111,7 +109,7 @@ export const HostControlPanel: FC = () => {
 
   const refreshStatus = useCallback(async () => {
     try {
-      const status = await invoke<HostStatus>("get_host_status");
+      const status = await ipc("get_host_status");
       setHostStatus(status);
     } catch (err: unknown) {
       console.warn("Failed to get host status:", err);
@@ -119,13 +117,13 @@ export const HostControlPanel: FC = () => {
   }, []);
 
   useEffect(() => {
-    invoke<boolean>("is_host_supported")
+    ipc("is_host_supported")
       .then(setHostSupported)
       .catch((err: unknown) => {
         console.warn("Failed to query host support:", err);
       });
 
-    invoke<DisplayInfo[]>("list_local_displays")
+    ipc("list_local_displays")
       .then((res) => {
         setDisplays(res);
         const primary = res.find((d) => d.is_primary);
@@ -139,7 +137,7 @@ export const HostControlPanel: FC = () => {
         console.warn("Failed to list local displays:", err);
       });
 
-    invoke<HostStatus>("get_host_status")
+    ipc("get_host_status")
       .then((status) => {
         setHostStatus(status);
       })
@@ -147,13 +145,13 @@ export const HostControlPanel: FC = () => {
         console.warn("Failed to get initial host status:", err);
       });
 
-    const unlistenConnected = listen("host-guest-connected", () => {
+    const unlistenConnected = onIpcEvent("host-guest-connected", () => {
       void refreshStatus();
     });
-    const unlistenDisconnected = listen("host-guest-disconnected", () => {
+    const unlistenDisconnected = onIpcEvent("host-guest-disconnected", () => {
       void refreshStatus();
     });
-    const unlistenSwitched = listen("host-display-switched", () => {
+    const unlistenSwitched = onIpcEvent("host-display-switched", () => {
       void refreshStatus();
     });
 
@@ -175,7 +173,7 @@ export const HostControlPanel: FC = () => {
         auth_mode = { Password: passwordValue };
       }
 
-      const status = await invoke<HostStatus>("start_hosting", {
+      const status = await ipc("start_hosting", {
         req: {
           display_id: selectedDisplayId,
           auth_mode,
@@ -194,7 +192,7 @@ export const HostControlPanel: FC = () => {
   const handleStopHosting = async () => {
     setLoading(true);
     try {
-      await invoke("stop_hosting");
+      await ipc("stop_hosting");
       void refreshStatus();
     } catch (err: unknown) {
       setErrorMsg(String(err));
@@ -205,7 +203,7 @@ export const HostControlPanel: FC = () => {
 
   const handleKickGuest = async (guestId: string) => {
     try {
-      await invoke("kick_guest", { guestId });
+      await ipc("kick_guest", { guestId });
       void refreshStatus();
     } catch (err: unknown) {
       console.warn("Failed to kick guest:", err);
@@ -214,7 +212,7 @@ export const HostControlPanel: FC = () => {
 
   const handleToggleGuestPermission = async (guestId: string, currentViewOnly: boolean) => {
     try {
-      await invoke("set_guest_permission", {
+      await ipc("set_guest_permission", {
         guestId,
         viewOnly: !currentViewOnly,
       });
@@ -298,7 +296,7 @@ export const HostControlPanel: FC = () => {
                       const newId = Number(e.target.value);
                       if (newId) {
                         try {
-                          await invoke("switch_host_display", { displayId: newId });
+                          await ipc("switch_host_display", { displayId: newId });
                           void refreshStatus();
                         } catch (err: unknown) {
                           console.warn("Failed to switch host display:", err);

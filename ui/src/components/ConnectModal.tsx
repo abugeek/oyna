@@ -1,6 +1,6 @@
 import { useState, useEffect, type FC, type FormEvent } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import type { PeerOsKind, PeerProtocol } from "../types/ipc";
+import { ipc } from "../lib/ipc";
 
 export interface ConnectFormValues {
   name: string;
@@ -33,7 +33,7 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
 
   useEffect(() => {
     if (initial?.peerId && initial.hasSavedPassword) {
-      invoke<string | null>("get_saved_password", { peerId: initial.peerId })
+      ipc("get_saved_password", { peerId: initial.peerId })
         .then((saved) => {
           if (saved) {
             setPassword(saved);

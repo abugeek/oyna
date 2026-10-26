@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FC, type MouseEvent, type WheelEvent, type KeyboardEvent } from "react";
-import { invoke, Channel } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import type { CursorUpdatePayload, StreamingQualityMode, StreamingMetrics } from "../types/ipc";
+import { Channel } from "@tauri-apps/api/core";
+import type { StreamingQualityMode, StreamingMetrics } from "../types/ipc";
 import retinaShaderCode from "../shaders/retina_lanczos.wgsl?raw";
 import { TelemetryOverlay } from "./TelemetryOverlay";
 import { FileDropOverlay } from "./FileDropOverlay";
-import { warnOnReject } from "../lib/ipc";
+import { ipc, onIpcEvent, warnOnReject } from "../lib/ipc";
 
 interface Props {
   macId: string;
@@ -151,10 +150,10 @@ export const MacViewport: FC<Props> = ({
   // Clean up keyboard hook capture and release keys on unmount or disconnection
   useEffect(() => {
     return () => {
-      invoke("set_viewport_capture_active", { active: false }).catch((err: unknown) => {
+      ipc("set_viewport_capture_active", { active: false }).catch((err: unknown) => {
         console.warn("Failed to deactivate viewport capture:", err);
       });
-      invoke("release_all_keys", { macId }).catch((err: unknown) => {
+      ipc("release_all_keys", { macId }).catch((err: unknown) => {
         console.warn("Failed to release keys on unmount:", err);
       });
     };
@@ -167,7 +166,7 @@ export const MacViewport: FC<Props> = ({
       return;
     }
     const fetchMetrics = () => {
-      invoke<StreamingMetrics>("get_streaming_metrics", { macId })
+      ipc("get_streaming_metrics", { macId })
         .then((m) => setMetrics(m))
         .catch(warnOnReject("get_streaming_metrics"));
     };
@@ -182,7 +181,7 @@ export const MacViewport: FC<Props> = ({
   // user actually picked (and would stay lossy after a reconnect).
   useEffect(() => {
     if (!connected) return;
-    invoke("set_streaming_quality_mode", { macId, mode: qualityMode }).catch(
+    ipc("set_streaming_quality_mode", { macId, mode: qualityMode }).catch(
       (err: unknown) => {
         console.warn("Failed to apply streaming quality mode:", err);
       },
@@ -202,14 +201,6 @@ export const MacViewport: FC<Props> = ({
   // WebAudio API real-time audio playback listener
   useEffect(() => {
     if (!connected) return;
-    interface AudioPayload {
-      mac_id: string;
-      sample_rate: number;
-      channels: number;
-      /** PCM S16LE samples, base64-encoded (raw byte arrays would cost ~5x
-       *  the IPC bytes as JSON number arrays). */
-      pcm_i16_le_base64: string;
-    }
     const decodeBase64 = (value: string): Uint8Array => {
       const binary = atob(value);
       const bytes = new Uint8Array(binary.length);
@@ -218,7 +209,7 @@ export const MacViewport: FC<Props> = ({
       }
       return bytes;
     };
-    const unlistenAudio = listen<AudioPayload>("peer-audio-frame", (event) => {
+    const unlistenAudio = onIpcEvent("peer-audio-frame", (event) => {
       if (event.payload.mac_id !== macId || audioMuted) return;
       try {
         if (!audioCtxRef.current) {
@@ -269,12 +260,7 @@ export const MacViewport: FC<Props> = ({
   // Listen for remote multi-display list updates
   useEffect(() => {
     if (!connected) return;
-    interface DisplayUpdatePayload {
-      mac_id: string;
-      active_display_id?: number;
-      displays: Array<{ id: number; name: string; width: number; height: number; is_primary: boolean }>;
-    }
-    const unlistenDisplays = listen<DisplayUpdatePayload>("peer-displays-updated", (event) => {
+    const unlistenDisplays = onIpcEvent("peer-displays-updated", (event) => {
       if (event.payload.mac_id !== macId) return;
       setRemoteDisplays(event.payload.displays);
       if (event.payload.active_display_id !== undefined) {
@@ -291,12 +277,7 @@ export const MacViewport: FC<Props> = ({
   // one React update per animation frame to avoid re-render storms.
   useEffect(() => {
     if (!connected) return;
-    interface CursorMovedPayload {
-      peerId: string;
-      x: number;
-      y: number;
-    }
-    const unlistenCursorMoved = listen<CursorMovedPayload>("peer-cursor-moved", (event) => {
+    const unlistenCursorMoved = onIpcEvent("peer-cursor-moved", (event) => {
       if (event.payload.peerId !== macId) return;
       pendingCursorRef.current = { x: event.payload.x, y: event.payload.y };
       if (cursorFrameRef.current !== null) return;
@@ -367,14 +348,8 @@ export const MacViewport: FC<Props> = ({
   );
 
   useEffect(() => {
-    interface TransferProgressPayload {
-      mac_id: string;
-      file_name: string;
-      pct: number;
-      completed: boolean;
-    }
 
-    const unlisten = listen<TransferProgressPayload>("file-transfer-progress", (event) => {
+    const unlisten = onIpcEvent("file-transfer-progress", (event) => {
       if (event.payload.mac_id === macId) {
         setTransferProgress(event.payload.pct);
         if (event.payload.completed) {
@@ -403,7 +378,7 @@ export const MacViewport: FC<Props> = ({
 
         const buffer = await file.arrayBuffer();
         const bytes = Array.from(new Uint8Array(buffer));
-        await invoke("transfer_file_to_peer", {
+        await ipc("transfer_file_to_peer", {
           macId,
           fileName: file.name,
           data: bytes,
@@ -763,17 +738,17 @@ export const MacViewport: FC<Props> = ({
       handleBinaryFrame(buffer);
     };
 
-    invoke("stream_frames", { macId, channelId, onFrame: frameChannel }).catch((err: unknown) => {
+    ipc("stream_frames", { macId, channelId, onFrame: frameChannel }).catch((err: unknown) => {
       console.warn("Failed to subscribe to binary frame channel:", err);
     });
     return () => {
-      invoke("detach_frame_stream", { macId, channelId }).catch(warnOnReject("detach_frame_stream"));
+      ipc("detach_frame_stream", { macId, channelId }).catch(warnOnReject("detach_frame_stream"));
     };
   }, [connected, macId, handleBinaryFrame, rendererReady]);
 
   // Hardware cursor synchronization
   useEffect(() => {
-    const unlistenCursor = listen<CursorUpdatePayload>("mac-cursor-update", (event) => {
+    const unlistenCursor = onIpcEvent("mac-cursor-update", (event) => {
       if (event.payload.mac_id !== macId) return;
       const { width: cWidth, height: cHeight, hotspot_x, hotspot_y, rgba_base64 } = event.payload.cursor;
       if (cWidth === 0 || cHeight === 0) {
@@ -825,7 +800,7 @@ export const MacViewport: FC<Props> = ({
     const pending = pendingPointerRef.current;
     pendingPointerRef.current = null;
     if (!pending) return;
-    invoke("send_pointer_event", {
+    ipc("send_pointer_event", {
       macId,
       buttonMask: pending.mask,
       x: pending.x,
@@ -850,7 +825,7 @@ export const MacViewport: FC<Props> = ({
       pointerFrameRef.current = null;
     }
     pendingPointerRef.current = null;
-    invoke("send_pointer_event", {
+    ipc("send_pointer_event", {
       macId,
       buttonMask: buttonMaskRef.current,
       x,
@@ -906,7 +881,7 @@ export const MacViewport: FC<Props> = ({
   const handleWheel = (e: WheelEvent<HTMLCanvasElement>) => {
     if (!connected) return;
     const [x, y] = toRemoteCoords(e);
-    invoke("send_wheel_event", {
+    ipc("send_wheel_event", {
       macId,
       x,
       y,
@@ -927,7 +902,7 @@ export const MacViewport: FC<Props> = ({
     if (e.ctrlKey && e.code === "Backquote") return;
     e.preventDefault();
     const ch = e.key.length === 1 ? e.key : null;
-    invoke("send_windows_key", {
+    ipc("send_windows_key", {
       macId,
       domCode: e.code,
       keyChar: ch,
@@ -942,7 +917,7 @@ export const MacViewport: FC<Props> = ({
     if (e.ctrlKey && e.code === "Backquote") return;
     e.preventDefault();
     const ch = e.key.length === 1 ? e.key : null;
-    invoke("send_windows_key", {
+    ipc("send_windows_key", {
       macId,
       domCode: e.code,
       keyChar: ch,
@@ -1078,24 +1053,24 @@ export const MacViewport: FC<Props> = ({
 
   const handleSwitchDisplay = (displayId: number) => {
     setActiveDisplayId(displayId);
-    invoke("switch_remote_display", { macId, displayId }).catch((err: unknown) => {
+    ipc("switch_remote_display", { macId, displayId }).catch((err: unknown) => {
       console.warn("Failed to switch remote display:", err);
     });
   };
 
   const handleFocus = () => {
     if (!connected) return;
-    invoke("set_viewport_capture_active", { active: true }).catch((err: unknown) => {
+    ipc("set_viewport_capture_active", { active: true }).catch((err: unknown) => {
       console.warn("Failed to activate viewport capture:", err);
     });
   };
 
   const handleBlur = () => {
     cancelEdgeDwell();
-    invoke("set_viewport_capture_active", { active: false }).catch((err: unknown) => {
+    ipc("set_viewport_capture_active", { active: false }).catch((err: unknown) => {
       console.warn("Failed to deactivate viewport capture:", err);
     });
-    invoke("release_all_keys", { macId }).catch((err: unknown) => {
+    ipc("release_all_keys", { macId }).catch((err: unknown) => {
       console.warn("Failed to release keys on blur:", err);
     });
   };
