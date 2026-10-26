@@ -193,13 +193,16 @@ queue, or thermal evidence says the current mode is not sustainable.
 ## 1440p tuning
 
 The 1440p rungs were measured on the real hardware matrix: iPad Air M3 AV1
-decode at 1440p60 was 3.9 ms p50 / 4.4 ms p95, and the Mac mini M4 native
-presenter sustained 1440p60 with zero failures. On that evidence `Quality`
-starts at 1440p30 and climbs to 1440p60 after clean samples, instead of
-starting at 1080p60 and waiting for a climb.
+decode at 1440p60 was 3.9 ms p50 / 4.4 ms p95, the iPhone 15 Pro Max A17 Pro
+held 1440p60 at 4.1 ms p50 / 4.8 ms p95, and the Mac mini M4 native presenter
+sustained 1440p60 with zero failures. On that evidence `Quality` starts at
+1440p30 and climbs to 1440p60 after clean samples, instead of starting at
+1080p60 and waiting for a climb.
 
 At 1440p60 over OPV2/UDP, a requested 80 Mbps session sent about 31 Mbps of
-video and 47 Mbps total including FEC, headers, and retransmits. The `Quality`
+video and 47 Mbps total including FEC, headers, and retransmits. On the same
+desktop content over TCP, the iPhone held 1440p60 at a 20 Mbps ceiling with
+19.5 Mbps of video, RTT 26.5 ms, and zero drops or reconnects. The `Quality`
 ceiling is therefore raised to 30 Mbps only for the 1440p rungs; the host ABR
 still reduces the target on loss or RTT. TCP avoids the FEC/header overhead
 and is the safer choice when 1440p must be reliable.
