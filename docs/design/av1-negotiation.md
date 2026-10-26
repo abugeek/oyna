@@ -38,10 +38,10 @@ Auto can select AV1.
 
 | Client | AV1 decoder | Transport | Result |
 | --- | --- | --- | --- |
-| Windows desktop presenter | Media Foundation AV1 extension on RTX 40 | TCP | 2560x1440@30, decoded/presented counters advanced, frame dump matched the desktop |
-| Mac mini M4 | VideoToolbox | TCP via loopback proxy | 2560x1440@30, 399+ frames, 0 failures, probe decoded a 1280x720 desktop frame |
+| Windows desktop presenter | Media Foundation AV1 extension on RTX 40 | TCP | 2560x1440@60, decoded/presented counters advanced, frame dump matched the desktop |
+| Mac mini M4 | VideoToolbox | TCP via loopback proxy | 2560x1440@60, 366+ frames, 0 failures at both 80 Mbps and 20 Mbps ceilings; probe decoded a 1280x720 desktop frame |
 | iPad Air 11-inch (M3) | VideoToolbox | TCP, then UDP/OPV2 | 1280x720@60 TCP: 240 decoded, 0 dropped; 2560x1440@60 UDP: 450 decoded, 0 dropped, 0 reconnects |
-| iPhone 15 Pro Max (A17 Pro) | VideoToolbox | TCP | 1280x720@60, 12,780 decoded, 0 dropped, decode p50 2.6 ms / p95 3.5 ms |
+| iPhone 15 Pro Max (A17 Pro) | VideoToolbox | TCP | 1280x720@60 verified: 12,780 decoded, 0 dropped, decode p50 2.6 ms / p95 3.5 ms. The automatic `Quality` policy requested 2560x1440@30 HEVC at 30 Mbps from the same device (host hello confirmed); the 1440p screenshot was blocked by the screen sleeping. |
 | Pixel_10a emulator | `c2.android.av1-dav1d.decoder` (software) | TCP | 1280x720@30 verified; 1080p60 software decode stalls, so this is not a hardware result |
 
 The Mac mini test used a loopback TCP proxy because a locked SSH GUI session

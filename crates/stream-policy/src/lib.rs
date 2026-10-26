@@ -347,6 +347,16 @@ fn supported_codec(
     }
 }
 
+fn bitrate_cap_for(profile_cap_bps: u32, width: u16, height: u16) -> u32 {
+    // A 1440p desktop needs more bits than 1080p for the same CQ target. The
+    // host's ABR can still lower the target below this ceiling on a weak path.
+    if width >= R_1440.width && height >= R_1440.height {
+        profile_cap_bps.saturating_mul(3) / 2
+    } else {
+        profile_cap_bps
+    }
+}
+
 fn build_ladder(capabilities: &Capabilities, intent: Intent) -> Vec<Mode> {
     let profile = profile(intent);
     let mut ladder = Vec::new();
@@ -358,7 +368,7 @@ fn build_ladder(capabilities: &Capabilities, intent: Intent) -> Vec<Mode> {
                 fps: spec.fps,
                 codec,
                 cq: profile.cq,
-                bitrate_cap_bps: profile.bitrate_cap_bps,
+                bitrate_cap_bps: bitrate_cap_for(profile.bitrate_cap_bps, spec.width, spec.height),
             });
         }
     }
@@ -366,11 +376,15 @@ fn build_ladder(capabilities: &Capabilities, intent: Intent) -> Vec<Mode> {
 }
 
 fn safe_start(ladder: &[Mode], intent: Intent, display_hz: u16) -> usize {
-    let max_width = match intent {
-        Intent::Saver => R_720.width,
-        Intent::Balanced | Intent::Quality | Intent::Latency => R_1080.width,
+    let (max_width, target_fps) = match intent {
+        Intent::Saver => (R_720.width, 60),
+        // Quality starts at 1440p30 so a capable device gets the sharper
+        // desktop immediately; clean samples then climb to 1440p60. Balanced
+        // and Latency keep the safer 1080p60 start.
+        Intent::Quality => (R_1440.width, 30),
+        Intent::Balanced | Intent::Latency => (R_1080.width, 60),
     };
-    let target_fps = 60.min(display_hz.clamp(30, 120));
+    let target_fps = target_fps.min(display_hz.clamp(30, 120));
     ladder
         .iter()
         .position(|mode| mode.width <= max_width && mode.fps == target_fps)
@@ -763,8 +777,10 @@ mod tests {
     #[test]
     fn quality_climbs_to_1440p60_after_clean_samples() {
         let mut policy = Policy::new(caps(60), Intent::Quality).unwrap();
-        assert_eq!(policy.mode().width, 1920);
-        assert_eq!(policy.mode().fps, 60);
+        assert_eq!(policy.mode().width, 2560);
+        assert_eq!(policy.mode().height, 1440);
+        assert_eq!(policy.mode().fps, 30);
+        assert_eq!(policy.mode().bitrate_cap_bps, 30_000_000);
         let (_, decision) = feed_good(&mut policy, 1_000, 10);
         assert!(decision.changed);
         assert_eq!(decision.reason, Reason::Recover);
@@ -1013,7 +1029,8 @@ mod tests {
             assert!(!decision.changed);
             assert_eq!(decision.reason, Reason::NetworkStress);
         }
-        assert_eq!(policy.mode().width, 1920);
+        assert_eq!(policy.mode().width, 2560);
+        assert_eq!(policy.mode().fps, 30);
     }
 
     #[test]
