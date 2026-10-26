@@ -150,7 +150,9 @@ advertises `_orchardpane._tcp` over Bonjour, so the Mac appears by name and the
 address/port fill in automatically. **Auto-connect** is on by default; the
 manual **Scan → Connect** flow and a typed IP still work. Choose
 **1080p / 1440p / 4K**, **30 / 60 / 90 / 120 / 144 fps**, a bitrate ceiling, a
-quality target (**Efficient / Balanced / Sharp**), and **Auto / HEVC / H.264** (H.264 is the default for new installs).
+quality target (**Efficient / Balanced / Sharp**), and
+**Auto / AV1 / HEVC / H.264** (H.264 is the default for new installs; AV1 is a
+manual choice until its rate control is tuned).
 **Match Mac refresh** is enabled by default: the host switches the Mac panel to
 the selected rate before capture, so 120 fps is 120 real frames rather than
 duplicated 60 Hz frames. If the panel cannot reach the requested rate, the host
