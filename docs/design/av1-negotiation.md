@@ -12,12 +12,30 @@ their tests, and `macos-host/PROTOCOL.md` for the wire format.
 
 - No mask means a pre-AV1 client: the host honours the desired byte exactly.
 - A pinned codec is a mask with one bit and is never swapped for another.
+- Auto stays on HEVC then H.264; AV1 is only offered when the user pins it,
+  until its measured bitrate cost is addressed.
 - Hosts that do not know AV1 ignore the trailing byte and reject `3` with
   status `2`; the client then drops the rejected codec and retries down to
   H.264.
 - Capability comes from runtime queries only: NVENC's codec GUID list on the
   Windows host, `VideoDecoder.isConfigSupported` on the desktop client. There
   is no GPU name list.
+
+## Client decode paths
+
+| Client | AV1 decode | Configuration |
+| --- | --- | --- |
+| Windows desktop | Media Foundation `MFVideoFormat_AV1` (`FCC('AV01')`) | In-band sequence-header OBU in each keyframe; the Microsoft AV1 Video Extension supplies the decoder MFT. No `MF_MT_USER_DATA`/CSD is required. |
+| Android | `c2.android.av1-dav1d.decoder` or a vendor decoder | In-band sequence-header OBU in each keyframe; no generated `AV1CodecConfigurationRecord`. |
+| iOS | VideoToolbox | `av1C` record built from the keyframe's sequence-header OBU; sample data is the temporal unit with delimiter/padding OBUs removed. Requires A17 Pro or newer at runtime. |
+| macOS desktop presenter | VideoToolbox + `AVSampleBufferDisplayLayer` | Same `av1C` construction as iOS, gated at runtime by `VTIsHardwareDecodeSupported('av01')` (M3 or newer). |
+
+AV1 stays manual-only on every client. The shared policy still decides only
+H.264/HEVC; the reported ~3.5x bitrate gap against HEVC must be closed before
+Auto can select AV1. Windows native AV1 was verified against the local NVENC
+host; the Android emulator path was verified end to end. The Apple paths are
+implemented but uncompiled and unverified because this workspace has no Apple
+toolchain or simulator.
 
 ## Encode structure (no multi-encode needed today)
 

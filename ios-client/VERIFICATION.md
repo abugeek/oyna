@@ -16,6 +16,10 @@ and complete concurrency checking. Simulator signing is required for Keychain.
   complete workspace. No failures. Transport Clippy and workspace formatting pass.
 - Existing web UI typecheck, lint and production build pass. macOS Swift spike,
   macOS host, generic simulator (arm64/x86_64) and signed arm64 iPhone builds pass.
+- AV1 is implemented but **unverified**: this change was written on a Windows
+  host with no Swift toolchain, Apple simulator, or AV1-capable Apple hardware.
+  The `av1C` builder and VideoToolbox path have unit tests only; they have not
+  been compiled. Run the A17 Pro / M3 live check before claiming AV1 support.
 - Nine native UI cases cover H.264 touch/drag/text/special keys/Control+A,
   HEVC, HEVC rejection/fallback, discovery, paired audio and both clipboard
   directions, display switching, trackpad/scroll/right click, pinch/reset,

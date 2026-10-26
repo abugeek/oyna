@@ -11,6 +11,7 @@ final class VideoDecoder {
     private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
     private var parameterSets: [Data] = []
+    private var av1SequenceHeader: Data?
     private let stream: StreamDescription
     private var gate = KeyframeGate()
     /// Delta frames skipped while waiting for an IDR.
@@ -22,7 +23,8 @@ final class VideoDecoder {
 
     func reset() {
         if let session { VTDecompressionSessionInvalidate(session) }
-        session = nil; format = nil; parameterSets = []; gate.awaitKeyframe()
+        session = nil; format = nil; parameterSets = []; av1SequenceHeader = nil
+        gate.awaitKeyframe()
     }
 
     /// After a lost frame: keep the session and parameter sets, and skip
@@ -30,6 +32,9 @@ final class VideoDecoder {
     func awaitKeyframe() { gate.awaitKeyframe() }
 
     func decode(_ frame: VideoAccessUnit) throws -> DecodedImage? {
+        if stream.codec == .av1 {
+            return try decodeAv1(frame)
+        }
         let nals = AnnexB.split(frame.data)
         guard !nals.isEmpty else { throw WireError.malformed("empty Annex-B access unit") }
         if frame.isKeyframe {
@@ -52,6 +57,36 @@ final class VideoDecoder {
             sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size,
             sampleBufferOut: &sample), "Create encoded sample")
         guard let sample else { throw ClientError.message("Missing encoded sample.") }
+        return try decodeSample(session: session, sample: sample)
+    }
+
+    /// AV1 samples are low-overhead OBU temporal units. VideoToolbox wants the
+    /// OBUs as-is (no Annex-B start codes and no AVCC length prefixes), and the
+    /// first keyframe carries the sequence header used for the `av1C` record.
+    private func decodeAv1(_ frame: VideoAccessUnit) throws -> DecodedImage? {
+        if frame.isKeyframe {
+            let header = Av1.sequenceHeader(frame.data)
+            if format == nil || (header != nil && header != av1SequenceHeader) {
+                try configureAv1(frame.data, sequenceHeader: header)
+            }
+        }
+        guard let session, let format, gate.admit(isKeyframe: frame.isKeyframe) else { return nil }
+        let encoded = Av1.sampleData(frame.data)
+        let block = try makeRawBlockBuffer(encoded)
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: Int32(stream.fps)),
+            presentationTimeStamp: CMTime(value: Int64(frame.ptsMicroseconds), timescale: 1_000_000),
+            decodeTimeStamp: .invalid)
+        var size = encoded.count
+        var sample: CMSampleBuffer?
+        try check(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block,
+            formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1,
+            sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size,
+            sampleBufferOut: &sample), "Create AV1 sample")
+        guard let sample else { throw ClientError.message("Missing encoded AV1 sample.") }
+        return try decodeSample(session: session, sample: sample)
+    }
+
+    private func decodeSample(session: VTDecompressionSession, sample: CMSampleBuffer) throws -> DecodedImage? {
         // With both decode flags clear, Apple guarantees the output callback has
         // completed before this call returns. Mutex also makes that contract
         // explicit to Swift's Sendable checking without an unsafe conformance.
@@ -66,6 +101,70 @@ final class VideoDecoder {
         try check(result.0, "Decode output")
         gate.decoded()
         return result.1
+    }
+
+    private func configureAv1(_ keyframe: Data, sequenceHeader: Data?) throws {
+        guard let sequenceHeader,
+              let record = Av1.codecConfigurationRecord(sequenceHeaderObu: sequenceHeader)
+        else {
+            throw ClientError.message("AV1 keyframe did not contain a usable sequence header.")
+        }
+        let atoms: [CFString: Any] = ["av1C" as CFString: record]
+        let extensions: [CFString: Any] = [
+            kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: atoms,
+        ]
+        var newFormat: CMVideoFormatDescription?
+        let formatStatus = CMVideoFormatDescriptionCreate(allocator: kCFAllocatorDefault,
+            codecType: stream.codec.codecType, width: Int32(stream.width), height: Int32(stream.height),
+            extensions: extensions as CFDictionary, formatDescriptionOut: &newFormat)
+        try check(formatStatus, "Create AV1 format description")
+        guard let newFormat else { throw ClientError.message("Missing AV1 video format.") }
+        if let session { VTDecompressionSessionInvalidate(session) }
+        session = nil
+        let attributes: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]
+        ]
+        let decoderSpecification: [CFString: Any] = [
+            kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true,
+            kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: atoms,
+        ]
+        try check(VTDecompressionSessionCreate(allocator: kCFAllocatorDefault,
+            formatDescription: newFormat, decoderSpecification: decoderSpecification as CFDictionary,
+            imageBufferAttributes: attributes as CFDictionary, outputCallback: nil,
+            decompressionSessionOut: &session), "Create VideoToolbox AV1 decoder")
+        if let session {
+            VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime,
+                                 value: kCFBooleanTrue)
+        }
+        format = newFormat
+        parameterSets = []
+        av1SequenceHeader = sequenceHeader
+        gate.awaitKeyframe()
+    }
+
+    private func makeRawBlockBuffer(_ data: Data) throws -> CMBlockBuffer {
+        guard !data.isEmpty else { throw AnnexBError.emptyAccessUnit }
+        var block: CMBlockBuffer?
+        let status = CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault,
+            memoryBlock: nil, blockLength: data.count, blockAllocator: kCFAllocatorDefault,
+            customBlockSource: nil, offsetToData: 0, dataLength: data.count,
+            flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
+        guard status == kCMBlockBufferNoErr, let block else {
+            throw AnnexBError.blockBufferCreation(status)
+        }
+        var lengthAtOffset = 0
+        var totalLength = 0
+        var pointer: UnsafeMutablePointer<Int8>?
+        let pointerStatus = CMBlockBufferGetDataPointer(block, atOffset: 0,
+            lengthAtOffsetOut: &lengthAtOffset, totalLengthOut: &totalLength,
+            dataPointerOut: &pointer)
+        guard pointerStatus == kCMBlockBufferNoErr, let pointer else {
+            throw AnnexBError.blockBufferPointer(pointerStatus)
+        }
+        data.copyBytes(to: UnsafeMutableRawPointer(pointer).assumingMemoryBound(to: UInt8.self),
+                       count: data.count)
+        return block
     }
 
     private func configure(parameterSets sets: [Data]) throws {

@@ -93,7 +93,7 @@ struct PolicyMode: Equatable, Sendable {
         bitrateCapBPS = Int(value.bitrate_cap_bps)
     }
 
-    var videoCodec: VideoCodec { codecRaw == 2 ? .hevc : .h264 }
+    var videoCodec: VideoCodec { VideoCodec(rawValue: codecRaw) ?? .h264 }
 
     var summary: String {
         "\(width)x\(height)@\(fps) \(videoCodec.name) CQ\(cq) \(bitrateCapBPS / 1_000)kbps"

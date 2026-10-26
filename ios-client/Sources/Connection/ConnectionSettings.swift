@@ -93,6 +93,7 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
         if let value = value("--port"), let number = Int(value) { port = number }
         if value("--codec") == "h264" { codec = .h264 }
         if value("--codec") == "hevc" { codec = .hevc }
+        if value("--codec") == "av1" { codec = .av1 }
         let widthArgument = value("--width").flatMap(Int.init)
         let heightArgument = value("--height").flatMap(Int.init)
         if let widthArgument, let heightArgument {
