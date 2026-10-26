@@ -1,68 +1,116 @@
 package dev.orchardpane.mobile
 
+import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.projection.MediaProjectionManager
-import android.net.wifi.WifiManager
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import kotlin.math.roundToInt
 
 /**
- * Spike entry point for sharing this phone's screen. Asks for the system's
- * screen-capture consent, then hands the grant to [ScreenHostService].
+ * Share this phone's screen. Asks for the system's screen-capture consent, then
+ * hands the grant to [ScreenHostService]. Settings apply to the next connection.
  */
 class HostActivity : Activity() {
     private val Int.dp: Int
         get() = (this * resources.displayMetrics.density).roundToInt()
 
     private lateinit var status: TextView
+    private lateinit var codeView: TextView
+    private lateinit var accessibilityView: TextView
+    private val preferences by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        status = TextView(this).apply {
-            setTextColor(0xFF9CA3AF.toInt())
-            textSize = 14f
-            setPadding(0, 12.dp, 0, 12.dp)
-            text = "Viewers on the same Wi-Fi can watch this screen. This is a prototype: view-only, one viewer."
+        fun label(text: String, size: Float = 14f, color: Int = 0xFF9CA3AF.toInt()) = TextView(this).apply {
+            this.text = text
+            textSize = size
+            setTextColor(color)
+            setPadding(0, 8.dp, 0, 8.dp)
         }
-        val start = Button(this).apply {
-            text = "Start sharing"
-            setOnClickListener { requestCapture() }
+        fun option(text: String, key: String, default: Boolean) = CheckBox(this).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            isChecked = preferences.getBoolean(key, default)
+            setOnCheckedChangeListener { _, checked -> preferences.edit().putBoolean(key, checked).apply() }
         }
-        val stop = Button(this).apply {
-            text = "Stop sharing"
-            setOnClickListener {
-                startService(Intent(this@HostActivity, ScreenHostService::class.java).setAction(ScreenHostService.ACTION_STOP))
-                status.text = "Sharing stopped."
-            }
+        fun button(text: String, onClick: () -> Unit) = Button(this).apply {
+            this.text = text
+            setOnClickListener { onClick() }
         }
+
+        status = label("Viewers on your network can watch this screen once you start sharing.")
+        codeView = label("", 12f, 0xFF93C5FD.toInt()).apply { setTextIsSelectable(true) }
+        accessibilityView = label("")
+
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(24.dp, 48.dp, 24.dp, 24.dp)
-            addView(TextView(this@HostActivity).apply {
-                text = "Share this screen"
-                setTextColor(Color.WHITE)
-                textSize = 22f
-            })
+            setPadding(24.dp, 40.dp, 24.dp, 24.dp)
+            addView(label("Share this screen", 22f, Color.WHITE))
             addView(status)
-            addView(start)
-            addView(stop)
+            addView(option("Require a pairing code (encrypted)", KEY_REQUIRE_PAIRING, true))
+            addView(option("Ask me before each viewer connects", KEY_ASK_CONSENT, true))
+            addView(option("Watch only (block touch control)", KEY_VIEW_ONLY, false))
+            addView(label("Pairing code"))
+            addView(codeView)
+            addView(button("Copy pairing code") { copyCode() })
+            addView(button("New pairing code") {
+                PairingStore(this@HostActivity).rotateToken()
+                refreshCode()
+            })
+            addView(accessibilityView)
+            addView(button("Enable touch control") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+            addView(button("Start sharing") { requestCapture() }, matchWidth(16.dp))
+            addView(button("Stop sharing") {
+                startService(Intent(this@HostActivity, ScreenHostService::class.java).setAction(ScreenHostService.ACTION_STOP))
+                status.text = "Sharing stopped."
+            })
         }
-        setContentView(android.widget.ScrollView(this).apply {
+        setContentView(ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(0xFF111827.toInt())
             addView(column)
         })
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.RECORD_AUDIO), 1)
         if (intent.getBooleanExtra("autostart", false)) requestCapture()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshCode()
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?.contains("$packageName/${RemoteInputService::class.java.name}") == true
+        accessibilityView.text = if (enabled) "Touch control is enabled." else "Touch control is off: viewers can only watch."
+    }
+
+    private fun matchWidth(topMargin: Int) = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+    ).apply { this.topMargin = topMargin }
+
+    private fun refreshCode() {
+        codeView.text = if (preferences.getBoolean(KEY_REQUIRE_PAIRING, true)) PairingStore(this).pairingCode else "Pairing is off."
+    }
+
+    private fun copyCode() {
+        val code = PairingStore(this).pairingCode
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("OrchardPane pairing code", code))
+        status.text = "Pairing code copied."
     }
 
     private fun requestCapture() {
@@ -95,7 +143,19 @@ class HostActivity : Activity() {
             .map { it.hostAddress }
             .firstOrNull()
 
-    private companion object {
-        const val REQUEST_CAPTURE = 7
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (grantResults.any { it != PackageManager.PERMISSION_GRANTED }) {
+            status.text = "Without notification permission viewer requests cannot be shown, so they are refused. " +
+                "Without microphone permission audio is unavailable."
+        }
+    }
+
+    companion object {
+        const val PREFS = "orchard_host"
+        const val KEY_REQUIRE_PAIRING = "requirePairing"
+        const val KEY_ASK_CONSENT = "askConsent"
+        const val KEY_VIEW_ONLY = "viewOnly"
+        private const val REQUEST_CAPTURE = 7
     }
 }

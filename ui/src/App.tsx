@@ -440,13 +440,15 @@ export function App() {
   const handleScanLan = async () => {
     setScanning(true);
     try {
-      const [discovered, orchardHosts] = await Promise.all([
-        invoke<DiscoveredPeer[]>("discover_macs"),
-        invoke<OrchardHostInfo[]>("discover_orchard_hosts", { timeoutMs: 1800 }).catch((err: unknown) => {
+      // Run the two mDNS browses one after the other: started together, the
+      // second one can miss hosts (a freshly registered Android phone, for one).
+      const discovered = await invoke<DiscoveredPeer[]>("discover_macs");
+      const orchardHosts = await invoke<OrchardHostInfo[]>("discover_orchard_hosts", { timeoutMs: 3500 }).catch(
+        (err: unknown) => {
           console.warn("OrchardStream discovery failed:", err);
           return [] as OrchardHostInfo[];
-        }),
-      ]);
+        },
+      );
       if (orchardHosts.length > 0) {
         setPeers((prev) => {
           const nextList = [...prev];

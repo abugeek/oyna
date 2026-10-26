@@ -1,0 +1,310 @@
+//! JNI bridge for the OPV2 UDP sender, used by the Android screen host.
+//!
+//! The Kotlin class `dev.orchardpane.mobile.Opv2Sender` owns one handle per
+//! viewer. The sender runs its own worker thread (FEC, pacing, retransmit
+//! cache), so Kotlin only hands over encoded access units and control reports.
+#![allow(
+    unsafe_code,
+    clippy::missing_safety_doc,
+    unreachable_pub,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_possible_truncation
+)]
+
+use std::ffi::{c_void, CString};
+
+use jni::objects::{JByteArray, JIntArray, JLongArray, JObject, JString};
+use jni::sys::{jboolean, jint, jlong};
+use jni::JNIEnv;
+
+use crate::ffi::{
+    opv2_sender_feedback, opv2_sender_free, opv2_sender_get_stats, opv2_sender_local_port,
+    opv2_sender_nack, opv2_sender_new, opv2_sender_new_authenticated, opv2_sender_send_audio,
+    opv2_sender_send_frame, opv2_sender_set_bitrate, Opv2Decision, Opv2SenderStats,
+};
+
+const INVALID: jint = -1;
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeNew(
+    mut env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    session_id: jint,
+    peer_ip: JString<'_>,
+    peer_port: jint,
+    bitrate_bps: jint,
+    data_shards: jint,
+    parity_shards: jint,
+    queue_frames: jint,
+    token: JByteArray<'_>,
+) -> jlong {
+    let Ok(ip) = env.get_string(&peer_ip) else {
+        return 0;
+    };
+    let Ok(ip) = CString::new(String::from(ip)) else {
+        return 0;
+    };
+    let (Ok(port), Ok(data_shards), Ok(parity_shards), Ok(queue_frames)) = (
+        u16::try_from(peer_port),
+        u8::try_from(data_shards),
+        u8::try_from(parity_shards),
+        u32::try_from(queue_frames),
+    ) else {
+        return 0;
+    };
+    let bitrate = u32::try_from(bitrate_bps).unwrap_or(0);
+    // A null token array means a plaintext (legacy) sender.
+    let token_bytes = if token.is_null() {
+        None
+    } else {
+        match env.convert_byte_array(&token) {
+            Ok(bytes) if bytes.len() == 32 => Some(bytes),
+            _ => return 0,
+        }
+    };
+    // SAFETY: `ip` and `token_bytes` outlive the calls; lengths were checked.
+    let handle = unsafe {
+        match token_bytes {
+            Some(bytes) => opv2_sender_new_authenticated(
+                session_id as u32,
+                ip.as_ptr(),
+                port,
+                bitrate,
+                data_shards,
+                parity_shards,
+                queue_frames,
+                bytes.as_ptr(),
+                bytes.len(),
+            ),
+            None => opv2_sender_new(
+                session_id as u32,
+                ip.as_ptr(),
+                port,
+                bitrate,
+                data_shards,
+                parity_shards,
+                queue_frames,
+            ),
+        }
+    };
+    handle as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeSendFrame(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+    data: JByteArray<'_>,
+    length: jint,
+    pts_us: jint,
+    keyframe: jboolean,
+) -> jint {
+    let Ok(bytes) = env.convert_byte_array(&data) else {
+        return INVALID;
+    };
+    let length = usize::try_from(length).unwrap_or(0).min(bytes.len());
+    if handle == 0 || length == 0 {
+        return INVALID;
+    }
+    // SAFETY: the handle comes from `nativeNew` and is released only by
+    // `nativeFree`; `bytes` is readable for `length` bytes.
+    unsafe {
+        opv2_sender_send_frame(
+            handle as *mut c_void,
+            bytes.as_ptr(),
+            length,
+            pts_us as u32,
+            u8::from(keyframe != 0),
+        )
+    }
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeSendAudio(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+    data: JByteArray<'_>,
+    length: jint,
+    pts_us: jlong,
+    sample_rate: jint,
+    channels: jint,
+    frame_duration_us: jint,
+) -> jint {
+    let Ok(bytes) = env.convert_byte_array(&data) else {
+        return INVALID;
+    };
+    let length = usize::try_from(length).unwrap_or(0).min(bytes.len());
+    let (Ok(rate), Ok(channels), Ok(duration)) = (
+        u32::try_from(sample_rate),
+        u8::try_from(channels),
+        u32::try_from(frame_duration_us),
+    ) else {
+        return INVALID;
+    };
+    if handle == 0 || length == 0 {
+        return INVALID;
+    }
+    // SAFETY: see `nativeSendFrame`.
+    unsafe {
+        opv2_sender_send_audio(
+            handle as *mut c_void,
+            bytes.as_ptr(),
+            length,
+            u64::try_from(pts_us).unwrap_or(0),
+            rate,
+            channels,
+            duration,
+        )
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeNack(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+    frame_id: jint,
+    group_id: jint,
+    indices: JByteArray<'_>,
+) -> jint {
+    let Ok(indices) = env.convert_byte_array(&indices) else {
+        return INVALID;
+    };
+    if handle == 0 || indices.is_empty() {
+        return INVALID;
+    }
+    // SAFETY: see `nativeSendFrame`.
+    unsafe {
+        opv2_sender_nack(
+            handle as *mut c_void,
+            frame_id as u32,
+            group_id as u16,
+            indices.as_ptr(),
+            indices.len(),
+        )
+    }
+}
+
+/// Applies a receiver report. `out` receives four ints: target bitrate (bps),
+/// FEC parity shards, `changed | reason << 8`, and resolution percent.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeFeedback(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+    received: jint,
+    lost: jint,
+    nacks: jint,
+    fec_recovered: jint,
+    rtt_ms: jint,
+    gap_p95_ms: jint,
+    decode_queue: jint,
+    playout_queue: jint,
+    out: JIntArray<'_>,
+) -> jint {
+    if handle == 0 {
+        return INVALID;
+    }
+    let mut decision = Opv2Decision::default();
+    // SAFETY: see `nativeSendFrame`; `decision` is writable storage.
+    let status = unsafe {
+        opv2_sender_feedback(
+            handle as *mut c_void,
+            received as u32,
+            lost as u32,
+            nacks as u32,
+            fec_recovered as u32,
+            rtt_ms as u32,
+            gap_p95_ms as u32,
+            decode_queue as u16,
+            playout_queue as u16,
+            &raw mut decision,
+        )
+    };
+    if status == 0 {
+        let packed = [
+            decision.target_bitrate_bps as jint,
+            jint::from(decision.fec_parity_shards),
+            jint::from(decision.changed) | (jint::from(decision.reason) << 8),
+            jint::from(decision.resolution_percent),
+        ];
+        if env.set_int_array_region(&out, 0, &packed).is_err() {
+            return INVALID;
+        }
+    }
+    status
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeSetBitrate(
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+    bitrate_bps: jint,
+) -> jint {
+    if handle == 0 {
+        return INVALID;
+    }
+    // SAFETY: see `nativeSendFrame`.
+    unsafe { opv2_sender_set_bitrate(handle as *mut c_void, bitrate_bps as u32) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeLocalPort(
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+) -> jint {
+    if handle == 0 {
+        return 0;
+    }
+    // SAFETY: see `nativeSendFrame`.
+    jint::from(unsafe { opv2_sender_local_port(handle as *mut c_void) })
+}
+
+/// Fills `out` with: frames sent, packets sent, bytes sent, dropped frames,
+/// dropped packets, retransmits, send errors.
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeStats(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+    out: JLongArray<'_>,
+) {
+    if handle == 0 {
+        return;
+    }
+    let mut stats = Opv2SenderStats::default();
+    // SAFETY: see `nativeSendFrame`; `stats` is writable storage.
+    unsafe { opv2_sender_get_stats(handle as *mut c_void, &raw mut stats) };
+    let packed = [
+        stats.frames_sent as jlong,
+        stats.packets_sent as jlong,
+        stats.bytes_sent as jlong,
+        stats.dropped_frames as jlong,
+        stats.dropped_packets as jlong,
+        stats.retransmits as jlong,
+        stats.send_errors as jlong,
+    ];
+    if env.set_long_array_region(&out, 0, &packed).is_err() {
+        // The caller treats an untouched array as "no stats yet".
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeFree(
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    handle: jlong,
+) {
+    if handle != 0 {
+        // SAFETY: the handle came from `nativeNew` and Kotlin frees it once.
+        unsafe { opv2_sender_free(handle as *mut c_void) };
+    }
+}

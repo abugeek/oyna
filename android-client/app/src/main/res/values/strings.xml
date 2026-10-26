@@ -76,4 +76,5 @@
     <string name="quality_apply">Apply</string>
     <string name="decoder_fallback">Decoder rejected %1$s; using %2$s instead.</string>
     <string name="decoder_unsupported">This device cannot play the selected stream. Choose a lower resolution or H.264.</string>
+    <string name="remote_input_description">Lets a person watching this phone through OrchardPane tap and swipe on it. Only active while you are sharing your screen.</string>
 </resources>

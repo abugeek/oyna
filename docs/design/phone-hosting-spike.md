@@ -3,49 +3,58 @@
 Question: can an Android or iOS phone share its own screen to the OrchardPane
 desktop app (and to other viewers), instead of only watching?
 
-## Android: proven with a prototype
+## Android: working host, partly verified
 
-`android-client` now contains a prototype host:
+`android-client` contains a screen host that the desktop app watches with no
+changes to the desktop side:
 
-- `HostActivity` asks for the system screen-capture consent (MediaProjection)
-  and starts `ScreenHostService`.
-- `ScreenHostService` is a foreground service of type `mediaProjection`. It
-  captures a VirtualDisplay into a `MediaCodec` H.264 encoder (surface input,
-  1280 px on the long side, 30 fps, 8 Mbit/s) and listens on TCP 5901.
-- It speaks the existing OPV1 handshake and video packets, so the **desktop
-  app's stream tile connected to it unchanged** and showed the phone's screen.
+- `HostActivity` asks for the system screen-capture consent and shows the
+  settings and the pairing code. `ScreenHostService` is a foreground service of
+  type `mediaProjection`: VirtualDisplay -> `MediaCodec` H.264 (1280 px long
+  side, 30 fps) -> the viewer.
+- **Transport.** OPV2 UDP through the shared Rust sender (`Opv2Sender`, JNI
+  bridge in `crates/orchard-transport/src/android_sender_jni.rs`): FEC, pacing,
+  NACK repair and adaptive bitrate. OPV1 TCP is the fallback.
+- **Pairing.** Pinned TLS 1.3 with a certificate in the Android Keystore plus the
+  `OPA1` token, the same 64-byte pairing code as the desktop hosts. The token
+  also keys the UDP datagrams (`tls+udp`).
+- **Discovery.** Advertised as `_orchardpane._tcp` through `NsdManager`; the
+  desktop app lists it as `STREAM - PAIRED`.
+- **Consent.** A heads-up notification with Allow control / Watch only / Refuse;
+  no answer in 25 s refuses. A viewer from the same address reconnecting during a
+  sharing session is not asked again and replaces its stale session.
+- **Input.** `RemoteInputService` (accessibility) turns pointer events into
+  taps, long presses, swipes and scrolls, and a few keys into Back/Home/Recents.
+  The user must enable it in Settings; watch-only blocks it.
+- **Audio.** `PlaybackAudioCapture` records playback audio (needs RECORD_AUDIO)
+  and encodes 48 kHz stereo Opus; sent over UDP when the viewer asks for Opus.
 
-Verified on a real phone (Honor, Android 13) over Wi-Fi: connect screen on the
-desktop, handshake, live picture, viewer slot freed on disconnect.
+Verified on a real phone (Honor, Android 13) from the desktop app: discovery,
+pairing code entry, TLS handshake, consent notification, live picture over
+`tls+udp`, adaptive bitrate reacting, and a same-address reconnect.
 
-What the prototype does not do:
+**Not verified on a device**, because each needs a permission or setting only the
+phone's owner should grant: touch input (accessibility service enabled) and audio
+(microphone permission). They compile and are wired, nothing more is claimed.
 
-- Input (touch, keys): ignored. Remote control needs an AccessibilityService
-  the user enables by hand, and `dispatchGesture` only covers taps and swipes.
-- Audio: none. Playback capture needs `AudioPlaybackCaptureConfiguration` and
-  apps can opt out of it.
-- UDP/OPV2, pairing/TLS, discovery (mDNS), more than one viewer.
-- Resilience: the projection ends if the user taps "Stop" in the status bar,
-  and Android 14+ shows a recurring consent and a status-bar chip.
+Not built: clipboard, several viewers at once, HEVC/AV1, following screen
+rotation (capture size is fixed when sharing starts), and a UI to revoke a
+remembered approval short of stopping sharing.
 
-Things the spike found:
+Things found while building it:
 
-1. **One VirtualDisplay per projection token.** The encoder must run for the
-   life of the service; a viewer attaches to it. A new viewer cannot restart
-   capture.
-2. **Idle screens produce no frames.** `KEY_REPEAT_PREVIOUS_FRAME_AFTER` did not
-   produce output on this device, and a sync-frame request does nothing without
-   a new input frame. The service therefore keeps the newest keyframe and every
-   frame after it and replays them to a new viewer.
-3. **SPS/PPS arrive as a separate config buffer.** They must be prepended to
-   each keyframe, as the desktop decoder needs them in-band.
-4. The consent dialog is the OS's and cannot be skipped. It can be tapped
-   through `adb` in tests, which is how this was driven.
-
-Work to turn it into a product: reuse the Rust OPV2 sender over JNI for UDP
-FEC/NACK, add pairing/TLS and mDNS advertising, the consent/view-only controls
-the desktop hosts have, optional Opus audio capture, and an accessibility
-service for input. Estimate: a few weeks, most of it transport reuse and input.
+1. **One VirtualDisplay per projection token.** Capture runs for the life of the
+   service and a viewer attaches to the running encoder.
+2. **Idle screens produce no frames.** The service keeps the newest keyframe and
+   the frames after it and replays them to a new viewer.
+3. **SPS/PPS arrive as a separate config buffer** and are prepended to keyframes.
+4. **Keystore ECDSA keys need the NONE digest** as well as SHA-256, or TLS signing
+   fails with "Operation not supported".
+5. **Notification actions merge** when their Intents differ only by extras. Each
+   answer needs its own data URI and request code, and the receiver's filter must
+   name that scheme.
+6. **mDNS from Android can take a couple of seconds to answer**; the desktop scan
+   waits 3.5 s.
 
 ## iOS: not prototyped; assessment only
 
@@ -72,8 +81,8 @@ session and a TCP listener under 50 MB on a current device.
 
 ## Recommendation
 
-1. Build the Android host properly. The prototype shows the shape works and the
-   desktop app needs no change.
+1. Finish the Android host: verify touch input and audio on a device, then add
+   clipboard, rotation handling and a proper UI.
 2. Spike iOS separately on a real device, with the memory ceiling as the single
    question to answer.
 3. Keep both view-only at first. Remote control on phones is a separate, harder
