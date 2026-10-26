@@ -45,7 +45,7 @@ type PendingEncodedChunk = {
 
 type Status = "idle" | "connecting" | "live" | "error";
 
-type CodecMode = "auto" | "hevc" | "h264";
+type CodecMode = "auto" | "av1" | "hevc" | "h264";
 type TransportMode = "tcp" | "udp";
 type LatencyMode = "smooth" | "low";
 
@@ -248,6 +248,53 @@ function avcCodec(width: number, height: number, fps: number): string {
   return "avc1.640028"; // High 4.0
 }
 
+// AV1 codec string (profile 0, Main tier, 8-bit). The level index is the
+// smallest one whose picture size and display rate hold the stream, using the
+// AV1 spec's level table: 4.0, 4.1, 5.0, 5.1, 5.2, then 6.0.
+const AV1_LEVELS: ReadonlyArray<readonly [number, number, number]> = [
+  [8, 2_228_224, 66_846_720],
+  [9, 2_228_224, 133_693_440],
+  [12, 8_912_896, 267_386_880],
+  [13, 8_912_896, 534_773_760],
+  [14, 8_912_896, 1_069_547_520],
+];
+
+function av1Codec(width: number, height: number, fps: number): string {
+  const picture = width * height;
+  const rate = picture * fps;
+  const level =
+    AV1_LEVELS.find(([, maxPicture, maxRate]) => picture <= maxPicture && rate <= maxRate)?.[0] ?? 16;
+  return `av01.0.${String(level).padStart(2, "0")}M.08`;
+}
+
+/** Wire codec ids and capability-mask bits shared with the hosts. */
+const CODEC_WIRE = { h264: 1, hevc: 2, av1: 3 } as const;
+const CODEC_MASK = { h264: 1, hevc: 2, av1: 4 } as const;
+
+function codecLabel(codec: string | undefined): string {
+  if (codec === "av1") return "AV1";
+  return codec === "hevc" ? "HEVC" : "H.264";
+}
+
+/** Whether WebCodecs reports a hardware decoder for this configuration. */
+async function canHardwareDecode(codec: string, width: number, height: number): Promise<boolean> {
+  if (typeof VideoDecoder === "undefined" || typeof VideoDecoder.isConfigSupported !== "function") {
+    return false;
+  }
+  try {
+    const probe = await VideoDecoder.isConfigSupported({
+      codec,
+      codedWidth: width,
+      codedHeight: height,
+      hardwareAcceleration: "prefer-hardware",
+    });
+    return Boolean(probe.supported);
+  } catch (error) {
+    console.warn(`isConfigSupported(${codec}) failed`, error);
+    return false;
+  }
+}
+
 function hevcCodec(width: number, height: number, fps: number): string {
   // HEVC levels are limited by luma samples per second, not just frame size:
   // 1080p60 needs level 5.0, 1440p60 level 5.1, 1440p120 level 5.2, and
@@ -273,7 +320,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const decoderRef = useRef<VideoDecoder | null>(null);
   const pendingFramesRef = useRef<PendingFrame[]>([]);
   const pendingEncodedRef = useRef<PendingEncodedChunk[]>([]);
-  const decoderKindRef = useRef<"hevc" | "h264" | null>(null);
+  const decoderKindRef = useRef<"av1" | "hevc" | "h264" | null>(null);
   const decoderReadyRef = useRef(false);
   const configureHevcRef = useRef<() => boolean>(() => false);
   const playoutBasePtsRef = useRef(0);
@@ -408,7 +455,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         if (config.transport === "tcp" || config.transport === "udp") {
           setTransportMode(config.transport);
         }
-        if (config.codec === "hevc" || config.codec === "h264") {
+        if (config.codec === "av1" || config.codec === "hevc" || config.codec === "h264") {
           setCodecMode(config.codec);
         }
         if (typeof config.native === "boolean") {
@@ -1292,36 +1339,59 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     // the Windows HEVC extension and hardware decode. Falling back here keeps
     // the host from producing a stream this machine cannot display.
     const nativeRequested = NATIVE_SUPPORTED && nativeWanted && !nativeFailedRef.current;
-    let requestedCodec = 1;
-    if (nativeRequested && codecMode !== "h264") {
-      // The native AVSampleBufferDisplayLayer path does not depend on WebCodecs.
-      requestedCodec = 2;
-    } else if (codecMode !== "h264" && typeof VideoDecoder.isConfigSupported === "function") {
-      const candidate = hevcCodec(resolution.width, resolution.height, fps);
-      let canDecodeHevc = false;
-      try {
-        const probe = await VideoDecoder.isConfigSupported({
-          codec: candidate,
-          codedWidth: resolution.width,
-          codedHeight: resolution.height,
-          hardwareAcceleration: "prefer-hardware",
-        });
-        canDecodeHevc = Boolean(probe.supported);
-      } catch {
-        // A malformed codec string or a missing decoder leaves it false.
-      }
-      if (canDecodeHevc) {
-        requestedCodec = 2;
-      } else if (codecMode === "hevc") {
-        setStatus("error");
-        setMessage(
-          "This WebView2 build cannot decode HEVC. Install the HEVC Video Extensions or choose H.264.",
-        );
-        return;
-      }
+    // The hello lists every codec this machine can hardware-decode; the host
+    // picks the best one it can also hardware-encode (AV1, HEVC, H.264). A
+    // pinned mode offers only that codec. The native presenter has no AV1
+    // decoder, so AV1 is offered on the WebCodecs path only.
+    let canDecodeHevc = nativeRequested;
+    let canDecodeAv1 = false;
+    if (!nativeRequested) {
+      canDecodeHevc =
+        codecMode !== "h264" &&
+        (await canHardwareDecode(
+          hevcCodec(resolution.width, resolution.height, fps),
+          resolution.width,
+          resolution.height,
+        ));
+      canDecodeAv1 =
+        (codecMode === "auto" || codecMode === "av1") &&
+        (await canHardwareDecode(
+          av1Codec(resolution.width, resolution.height, fps),
+          resolution.width,
+          resolution.height,
+        ));
     }
+    if (codecMode === "av1" && !canDecodeAv1) {
+      setStatus("error");
+      setMessage(
+        nativeRequested
+          ? "The native video path cannot decode AV1. Turn it off or choose another codec."
+          : "This WebView2 build has no hardware AV1 decoder. Install the AV1 Video Extension or choose another codec.",
+      );
+      return;
+    }
+    if (codecMode === "hevc" && !canDecodeHevc) {
+      setStatus("error");
+      setMessage(
+        "This WebView2 build cannot decode HEVC. Install the HEVC Video Extensions or choose H.264.",
+      );
+      return;
+    }
+    let decodableMask: number = CODEC_MASK.h264;
+    if (canDecodeHevc) decodableMask |= CODEC_MASK.hevc;
+    if (canDecodeAv1) decodableMask |= CODEC_MASK.av1;
+    if (codecMode !== "auto") {
+      decodableMask = CODEC_MASK[codecMode];
+    }
+    const requestedCodec =
+      (decodableMask & CODEC_MASK.av1) !== 0
+        ? CODEC_WIRE.av1
+        : (decodableMask & CODEC_MASK.hevc) !== 0
+          ? CODEC_WIRE.hevc
+          : CODEC_WIRE.h264;
 
-    decoderKindRef.current = requestedCodec === 2 ? "hevc" : "h264";
+    decoderKindRef.current =
+      requestedCodec === CODEC_WIRE.av1 ? "av1" : requestedCodec === CODEC_WIRE.hevc ? "hevc" : "h264";
     decoderReadyRef.current = false;
 
     let firstFrameLogged = false;
@@ -1566,6 +1636,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         fps,
         bitrateKbps,
         codec: requestedCodec,
+        codecMask: decodableMask,
         quality,
         matchRefresh,
         transport: activeTransport,
@@ -1575,7 +1646,8 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       // Configure after the handshake so the level matches the real frame size
       // (a 4K stream needs a higher level than 1080p, and the host may have
       // clamped the request to the Mac's actual display).
-      decoderKindRef.current = result.codec === "hevc" ? "hevc" : "h264";
+      decoderKindRef.current =
+        result.codec === "av1" ? "av1" : result.codec === "hevc" ? "hevc" : "h264";
       const nativePath = NATIVE_SUPPORTED && nativeWanted;
       let configured = false;
       if (nativePath) {
@@ -1595,7 +1667,10 @@ export function StreamView({ onClose }: { onClose: () => void }) {
             throw new Error("WebCodecs VideoDecoder is unavailable");
           }
           decoder.configure({
-            codec: avcCodec(result.width, result.height, result.fps),
+            codec:
+              result.codec === "av1"
+                ? av1Codec(result.width, result.height, result.fps)
+                : avcCodec(result.width, result.height, result.fps),
             optimizeForLatency: true,
             hardwareAcceleration: "prefer-hardware",
           });
@@ -1610,7 +1685,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
           decoder?.close();
           decoderRef.current = null;
           setStatus("error");
-          setMessage(`This WebView2 cannot decode H.264: ${String(error)}`);
+          setMessage(`This WebView2 cannot decode ${codecLabel(result.codec)}: ${String(error)}`);
           return;
         }
       }
@@ -2528,13 +2603,14 @@ export function StreamView({ onClose }: { onClose: () => void }) {
 
             <span style={labelStyle}>Codec</span>
             <select
-              style={{ ...inputStyle, width: 132 }}
+              style={{ ...inputStyle, width: 168 }}
               value={codecMode}
               onChange={(event) => setCodecMode(event.target.value as CodecMode)}
               disabled={live || status === "connecting"}
-              title="HEVC gives roughly 40% better quality at the same bitrate"
+              title="Auto uses the best codec both sides can hardware-accelerate: AV1, then HEVC, then H.264. A pinned codec is never swapped for a better one."
             >
-              <option value="auto">Auto (HEVC first)</option>
+              <option value="auto">Auto (AV1 → HEVC → H.264)</option>
+              <option value="av1">AV1</option>
               <option value="hevc">HEVC</option>
               <option value="h264">H.264</option>
             </select>
@@ -2568,7 +2644,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
             >
               {live && info
                 ? `${info.width}×${info.height} @ ${info.fps} · ${
-                    info.codec === "hevc" ? "HEVC" : "H.264"
+                    codecLabel(info.codec)
                   } · ${pipelineStatus}${streamMetrics ? ` | rtt ${streamMetrics.rttMs.toFixed(0)} ms | enc ${streamMetrics.encodeMs.toFixed(0)} ms | xfer ${streamMetrics.transitMs.toFixed(0)} ms${nativeActive ? "" : ` | pipe ${(streamMetrics.captureAgeMs + clientLag50).toFixed(0)} ms`}` : ""}${
                     skippedFrames > 0 ? ` · ${skippedFrames} skip` : ""
                   }${drawError ? ` · ERR ${drawError}` : ""}`
@@ -2589,7 +2665,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
             <div style={toolbarRowStyle}>
               <span style={labelStyle}>Native video</span>
               <span style={{ ...labelStyle, fontFamily: "ui-monospace, Menlo, monospace" }}>
-                {info?.codec === "hevc" ? "HEVC" : "H.264"} · frames {nativeStats.frames} · keyframes{" "}
+                {codecLabel(info?.codec)} · frames {nativeStats.frames} · keyframes{" "}
                 {nativeStats.keyframes} · failures {nativeStats.failures} · layer{" "}
                 {nativeStats.layerStatus} · {nativeStats.ready ? "ready" : "backpressure"}
                 {nativeStats.decoded > 0 || nativeStats.presented > 0
@@ -2732,7 +2808,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               }}
             >
               <div style={{ color: "#93a0ba", marginBottom: 3 }}>
-                {info.width}?{info.height} @ {info.fps} ? {info.codec === "hevc" ? "HEVC" : "H.264"} ? {(info.transport ?? transportMode).toUpperCase()}
+                {info.width}?{info.height} @ {info.fps} ? {codecLabel(info.codec)} ? {(info.transport ?? transportMode).toUpperCase()}
               </div>
               <div>
                 dec {frameRate} ? shown {presentRate} ? rAF {displayRate} Hz
