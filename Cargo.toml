@@ -14,6 +14,8 @@ members = [
     "crates/e2e-tests",
     "src-tauri",
 ]
+# Vendored third-party code is built as a normal dependency, not linted as a member.
+exclude = ["third_party"]
 
 [workspace.package]
 version = "1.0.0"
@@ -71,3 +73,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[patch.crates-io]
+# NVENC wrapper with the force-IDR flag fix; see third_party/nvenc/PATCHES.md.
+nvenc = { path = "third_party/nvenc" }
