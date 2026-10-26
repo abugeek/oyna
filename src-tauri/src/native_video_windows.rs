@@ -201,7 +201,9 @@ fn physical(value: f64, scale: f64) -> i32 {
 
 #[allow(clippy::bool_to_int_with_if)]
 pub(crate) fn set_stream_codec(codec: &str) {
-    let id = if codec.eq_ignore_ascii_case("hevc") {
+    let id = if codec.eq_ignore_ascii_case("av1") {
+        3
+    } else if codec.eq_ignore_ascii_case("hevc") {
         2
     } else if codec.eq_ignore_ascii_case("h264") {
         1
@@ -209,6 +211,10 @@ pub(crate) fn set_stream_codec(codec: &str) {
         0
     };
     STREAM_CODEC.store(id, Ordering::Relaxed);
+}
+
+pub(crate) fn supports_codec(codec: u8) -> bool {
+    (1..=3).contains(&codec)
 }
 
 pub(crate) fn enable(
@@ -219,7 +225,7 @@ pub(crate) fn enable(
     stream_height: u16,
     fps: u16,
 ) -> Result<(), String> {
-    if codec != 1 && codec != 2 {
+    if !(1..=3).contains(&codec) {
         return Err(format!("native video does not support codec id {codec}"));
     }
     ensure_log_hook();

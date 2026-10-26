@@ -49,6 +49,9 @@ pub struct Hello {
     pub fps: u16,
     pub bitrate_kbps: u32,
     pub quality: u8,
+    /// Codecs the client can hardware-decode (`orchardpane_transport::codec`
+    /// mask). `None` for a client that predates AV1 negotiation.
+    pub codec_mask: Option<u8>,
     pub udp_port: Option<u16>,
     pub udp_session: Option<u32>,
 }
@@ -75,6 +78,8 @@ impl Hello {
                 return None;
             }
         }
+        let codec_mask =
+            orchardpane_transport::codec::mask_from_hello(payload, flags & HELLO_FLAG_UDP != 0);
         Some(Self {
             version,
             codec,
@@ -84,6 +89,7 @@ impl Hello {
             fps,
             bitrate_kbps,
             quality,
+            codec_mask,
             udp_port,
             udp_session,
         })

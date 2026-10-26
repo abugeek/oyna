@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 bash build-transport.sh
-DEVICE_ID="${1:?Usage: bash run-device.sh DEVICE_ID [HOST] [PORT] [h264|hevc]}"
+DEVICE_ID="${1:?Usage: bash run-device.sh DEVICE_ID [HOST] [PORT] [h264|hevc|av1]}"
 HOST_ADDRESS="${2:-192.168.1.5}"
 HOST_PORT="${3:-5901}"
 HOST_CODEC="${4:-hevc}"
@@ -40,4 +40,4 @@ if [[ "${ORCHARD_DIAGNOSTICS:-0}" == "1" ]]; then
   APP_ARGS+=(--diagnostics)
 fi
 xcrun devicectl device process launch --device "$DEVICE_ID" --terminate-existing \
-  dev.orchardpane.mobile "${APP_ARGS[@]}"
+  dev.orchardpane.mobile -- "${APP_ARGS[@]}"

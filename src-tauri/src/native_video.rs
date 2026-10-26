@@ -79,7 +79,9 @@ pub(crate) fn append_file_log(line: &str) {
 pub(crate) fn set_stream_codec(codec: &str) {
     #[cfg(target_os = "macos")]
     {
-        let id = if codec.eq_ignore_ascii_case("hevc") {
+        let id = if codec.eq_ignore_ascii_case("av1") {
+            3
+        } else if codec.eq_ignore_ascii_case("hevc") {
             2
         } else if codec.eq_ignore_ascii_case("h264") {
             1
@@ -144,6 +146,7 @@ mod imp {
             status: *mut i32,
             ready: *mut i32,
         );
+        fn orchard_native_video_supports_codec(codec: i32) -> i32;
         fn orchard_native_video_post_test_input(window: *mut c_void, x: f64, y: f64);
     }
 
@@ -170,7 +173,7 @@ mod imp {
         stream_height: u16,
         fps: u16,
     ) -> Result<(), String> {
-        if codec != 1 && codec != 2 {
+        if !(1..=3).contains(&codec) {
             return Err(format!("native video does not support codec id {codec}"));
         }
         ensure_log_hook();
@@ -309,7 +312,7 @@ mod imp {
         }
         if FIRST_PUSH.swap(false, Ordering::Relaxed) {
             super::append_file_log(&format!(
-                "routing first HEVC frame to native layer: {} bytes pts={pts_us} keyframe={keyframe}",
+                "routing first frame to native layer: {} bytes pts={pts_us} keyframe={keyframe}",
                 data.len()
             ));
         }
@@ -347,6 +350,13 @@ mod imp {
         if let Err(error) = result {
             super::append_file_log(&format!("test input: {error}"));
         }
+    }
+
+    pub(crate) fn supports_codec(codec: u8) -> bool {
+        if codec == 0 || codec > 3 {
+            return false;
+        }
+        unsafe { orchard_native_video_supports_codec(i32::from(codec)) != 0 }
     }
 
     pub(crate) fn stats() -> NativeVideoStats {
@@ -388,12 +398,13 @@ mod imp {
 
 #[cfg(target_os = "macos")]
 pub(crate) use imp::{
-    disable, enable, post_test_input, push_frame, reset_stream, set_frame, stats,
+    disable, enable, post_test_input, push_frame, reset_stream, set_frame, stats, supports_codec,
 };
 
 #[cfg(target_os = "windows")]
 pub(crate) use win::{
     disable, enable, push_frame, refresh_frame, reset_stream, set_frame, set_relative, stats,
+    supports_codec,
 };
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -424,10 +435,16 @@ mod stub {
     pub(crate) fn stats() -> NativeVideoStats {
         NativeVideoStats::default()
     }
+
+    pub(crate) fn supports_codec(_codec: u8) -> bool {
+        false
+    }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub(crate) use stub::{disable, enable, push_frame, reset_stream, set_frame, stats};
+pub(crate) use stub::{
+    disable, enable, push_frame, reset_stream, set_frame, stats, supports_codec,
+};
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -489,4 +506,12 @@ pub(crate) fn set_native_relative(enabled: bool) {
 #[tauri::command]
 pub(crate) fn native_video_stats() -> NativeVideoStats {
     stats()
+}
+
+/// Whether the native presenter can decode a wire codec id (1 H.264, 2 HEVC,
+/// 3 AV1) on this machine. The UI uses this before offering AV1 on macOS,
+/// where VideoToolbox AV1 needs an M3/A17 Pro or newer.
+#[tauri::command]
+pub(crate) fn native_video_supports_codec(codec: u8) -> bool {
+    supports_codec(codec)
 }

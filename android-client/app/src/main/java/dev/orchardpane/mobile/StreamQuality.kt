@@ -18,7 +18,7 @@ data class StreamQuality(
     val fps: Int = DEFAULT_FPS,
     val bitrateKbps: Int = DEFAULT_BITRATE_KBPS,
     val qualityPercent: Int = DEFAULT_QUALITY_PERCENT,
-    val forceH264: Boolean = true,
+    val codec: VideoCodec = VideoCodec.H264,
     /**
      * Maximum playout jitter the clock may grow to. A smaller value gives a
      * lower glass-to-glass latency on a clean link; a larger value absorbs
@@ -47,7 +47,7 @@ data class StreamQuality(
             "Auto · ${intent.label}"
         } else {
             "${width}x${height}@${fps} · ${bitrateKbps / 1000}M · " +
-                "CQ$qualityPercent · ${if (forceH264) "H.264" else "HEVC"} · " +
+                "CQ$qualityPercent · ${codec.label} · " +
                 "JB${maxJitterMs}ms"
         }
 
@@ -71,6 +71,9 @@ data class StreamQuality(
         private const val KEY_FPS = "fps"
         private const val KEY_BITRATE = "bitrate"
         private const val KEY_QUALITY = "quality"
+        private const val KEY_CODEC = "codec"
+        // Legacy boolean read for settings written before the codec picker
+        // gained AV1. New writes keep it in sync so a downgrade still works.
         private const val KEY_H264 = "h264"
         private const val KEY_JITTER = "maxJitterMs"
         private const val KEY_AUTOMATIC = "automaticQuality"
@@ -91,7 +94,12 @@ data class StreamQuality(
                 fps = prefs.getInt(KEY_FPS, DEFAULT_FPS),
                 bitrateKbps = prefs.getInt(KEY_BITRATE, DEFAULT_BITRATE_KBPS),
                 qualityPercent = prefs.getInt(KEY_QUALITY, DEFAULT_QUALITY_PERCENT),
-                forceH264 = prefs.getBoolean(KEY_H264, true),
+                codec = VideoCodec.fromName(prefs.getString(KEY_CODEC, null))
+                    ?: if (prefs.getBoolean(KEY_H264, true)) {
+                        VideoCodec.H264
+                    } else {
+                        VideoCodec.HEVC
+                    },
                 maxJitterMs = prefs.getInt(KEY_JITTER, DEFAULT_MAX_JITTER_MS),
                 automaticQuality = prefs.getBoolean(KEY_AUTOMATIC, true),
                 intent = StreamIntent.fromName(prefs.getString(KEY_INTENT, null))
@@ -107,7 +115,8 @@ data class StreamQuality(
                 .putInt(KEY_FPS, clean.fps)
                 .putInt(KEY_BITRATE, clean.bitrateKbps)
                 .putInt(KEY_QUALITY, clean.qualityPercent)
-                .putBoolean(KEY_H264, clean.forceH264)
+                .putString(KEY_CODEC, clean.codec.name)
+                .putBoolean(KEY_H264, clean.codec == VideoCodec.H264)
                 .putInt(KEY_JITTER, clean.maxJitterMs)
                 .putBoolean(KEY_AUTOMATIC, clean.automaticQuality)
                 .putString(KEY_INTENT, clean.intent.name)
@@ -141,8 +150,19 @@ data class StreamQuality(
             if (intent.hasExtra("quality")) {
                 next = next.copy(qualityPercent = intent.getIntExtra("quality", base.qualityPercent))
             }
-            if (intent.hasExtra("h264")) {
-                next = next.copy(forceH264 = intent.getBooleanExtra("h264", base.forceH264))
+            if (intent.hasExtra("codec")) {
+                VideoCodec.fromName(intent.getStringExtra("codec"))?.let { selected ->
+                    next = next.copy(codec = selected)
+                }
+            } else if (intent.hasExtra("h264")) {
+                // Legacy harness switch: false meant "use HEVC".
+                next = next.copy(
+                    codec = if (intent.getBooleanExtra("h264", true)) {
+                        VideoCodec.H264
+                    } else {
+                        VideoCodec.HEVC
+                    },
+                )
             }
             if (intent.hasExtra("maxJitterMs")) {
                 next = next.copy(
@@ -154,7 +174,8 @@ data class StreamQuality(
             // restores) automatic quality.
             val manual = intent.hasExtra("width") || intent.hasExtra("height") ||
                 intent.hasExtra("fps") || intent.hasExtra("bitrate") ||
-                intent.hasExtra("quality") || intent.hasExtra("h264")
+                intent.hasExtra("quality") || intent.hasExtra("codec") ||
+                intent.hasExtra("h264")
             if (manual) {
                 next = next.copy(automaticQuality = false)
             }

@@ -119,11 +119,14 @@ policy parameters, reviewed and tested, not per-device defaults:
 |---|---|---|
 | `Saver` | 72 | 4 Mbps |
 | `Balanced` | 84 | 8 Mbps |
-| `Quality` | 84 | 20 Mbps |
+| `Quality` | 84 | 20 Mbps at 1080p, 30 Mbps at 1440p |
 | `Latency` | 72 | 8 Mbps |
 
 The ceiling is not a target. A constant-quality encoder spends only what the
-scene needs; a static desktop stays far below it.
+scene needs; a static desktop stays far below it. The 1440p rungs get a larger
+ceiling because the same CQ needs more bits at four times the pixel count. The
+host's ABR still owns the actual network target and may lower it below the
+ceiling.
 
 ## Operating-point ladder
 
@@ -157,8 +160,11 @@ This is a handful of generic operating points, not a device table.
 
 The policy starts at a safe point and moves one rung at a time:
 
-1. **Start** at 1080p60 for `Balanced`, `Quality`, and `Latency`; 720p60 for
-   `Saver`. If that is unsupported, choose the nearest supported mode.
+1. **Start** at 1440p30 for `Quality` (so a capable device gets the sharper
+   desktop immediately), 1080p60 for `Balanced` and `Latency`, and 720p60 for
+   `Saver`. If that is unsupported, choose the nearest supported mode. The
+   ladder's cost ordering makes the next `Quality` recovery rung 1440p60, not
+   1080p60.
 2. **Evaluate** once per second:
    - Decode p50 above 80% of the frame budget **and** p95 above the budget, or
      p95 above the budget with presented fps below 95% of the target. p95
@@ -183,6 +189,23 @@ The host's existing `AbrController` remains the network-side owner. The client
 policy never fights it over bitrate: the host may lower the cap, and the client
 chooses within it. The client only changes resolution/fps when local decode,
 queue, or thermal evidence says the current mode is not sustainable.
+
+## 1440p tuning
+
+The 1440p rungs were measured on the real hardware matrix: iPad Air M3 AV1
+decode at 1440p60 was 3.9 ms p50 / 4.4 ms p95, the iPhone 15 Pro Max A17 Pro
+held 1440p60 at 4.1 ms p50 / 4.8 ms p95, and the Mac mini M4 native presenter
+sustained 1440p60 with zero failures. On that evidence `Quality` starts at
+1440p30 and climbs to 1440p60 after clean samples, instead of starting at
+1080p60 and waiting for a climb.
+
+At 1440p60 over OPV2/UDP, a requested 80 Mbps session sent about 31 Mbps of
+video and 47 Mbps total including FEC, headers, and retransmits. On the same
+desktop content over TCP, the iPhone held 1440p60 at a 20 Mbps ceiling with
+19.5 Mbps of video, RTT 26.5 ms, and zero drops or reconnects. The `Quality`
+ceiling is therefore raised to 30 Mbps only for the 1440p rungs; the host ABR
+still reduces the target on loss or RTT. TCP avoids the FEC/header overhead
+and is the safer choice when 1440p must be reliable.
 
 ## Metrics contract
 

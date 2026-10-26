@@ -34,7 +34,8 @@ public struct OPV1Packet: Sendable, Equatable {
 
     public static func hello(codec: VideoCodec, width: UInt16, height: UInt16,
                              fps: UInt16, bitrate: UInt32, quality: UInt8 = 72,
-                             udpPort: UInt16 = 0, sessionID: UInt32 = 0) -> Self {
+                             udpPort: UInt16 = 0, sessionID: UInt32 = 0,
+                             codecMask: UInt8? = nil) -> Self {
         var payload = Data([0, 1, codec.rawValue, 0]) // v1, TCP; no display-mode switch
         if udpPort != 0 { payload[3] = 2 }
         payload.appendBE(width)
@@ -43,6 +44,9 @@ public struct OPV1Packet: Sendable, Equatable {
         payload.appendBE(bitrate)
         payload.append(min(95, max(50, quality)))
         if udpPort != 0 { payload.appendBE(udpPort); payload.appendBE(sessionID) }
+        // Optional trailing capability mask. Older hosts ignore it and honour
+        // the desired-codec byte, so omitting it keeps them working.
+        if let codecMask { payload.append(codecMask) }
         return Self(kind: 1, payload: payload)
     }
 

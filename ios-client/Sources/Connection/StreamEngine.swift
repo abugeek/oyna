@@ -87,7 +87,8 @@ actor StreamEngine {
             }
             try await transport.send([.hello(codec: settings.codec, width: UInt16(settings.width),
                 height: UInt16(settings.height), fps: UInt16(settings.fps), bitrate: UInt32(settings.bitrate),
-                quality: UInt8(settings.quality), udpPort: udpPort, sessionID: sessionID)])
+                quality: UInt8(settings.quality), udpPort: udpPort, sessionID: sessionID,
+                codecMask: settings.codec.mask)])
             let (events, continuation) = AsyncThrowingStream<IncomingEvent, Error>.makeStream(
                 bufferingPolicy: .bufferingOldest(ReceiveQueue.datagramCapacity + 64))
             let pendingTick = Mutex(false)

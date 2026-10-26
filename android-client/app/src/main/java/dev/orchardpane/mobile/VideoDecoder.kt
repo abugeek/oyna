@@ -18,7 +18,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * H.264/HEVC Annex-B -> MediaCodec -> Surface decoder.
+ * H.264/HEVC Annex-B or AV1 low-overhead OBU -> MediaCodec -> Surface decoder.
  *
  * Input and output run on separate threads. Draining output only after each
  * input (the old loop) held a decoded frame until the *next* frame arrived,
@@ -68,7 +68,7 @@ class VideoDecoder(
         width: Int,
         height: Int,
         fps: Int,
-        codecName: String,
+        codec: VideoCodec,
         frames: ReceiveChannel<StreamClient.Frame>,
     ) {
         stop()
@@ -83,7 +83,7 @@ class VideoDecoder(
                         telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
                         continue
                     }
-                    if (!configure(surface, width, height, fps, codecName, frame.data)) {
+                    if (!configure(surface, width, height, fps, codec, frame.data)) {
                         telemetry?.onDrop(StreamTelemetry.Drop.WAIT_KEYFRAME)
                         configureFailures += 1
                         // Retry once in case the first keyframe was incomplete,
@@ -91,7 +91,7 @@ class VideoDecoder(
                         // forever leaves the viewer on a black screen and can
                         // hide the real problem (an unsupported size/profile).
                         if (configureFailures >= 2) {
-                            Log.w(TAG, "decoder cannot configure $codecName ${width}x$height")
+                            Log.w(TAG, "decoder cannot configure ${codec.label} ${width}x$height")
                             onDecoderUnsupported()
                             break
                         }
@@ -135,27 +135,39 @@ class VideoDecoder(
         width: Int,
         height: Int,
         fps: Int,
-        codecName: String,
+        videoCodec: VideoCodec,
         keyframe: ByteArray,
     ): Boolean {
-        val hevc = codecName.equals("HEVC", ignoreCase = true)
-        val mime = if (hevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
+        val mime = videoCodec.mime
         return try {
             val format = MediaFormat.createVideoFormat(mime, width, height)
-            if (hevc) {
-                val vps = findParameterSet(keyframe, 32, true)
-                val sps = findParameterSet(keyframe, 33, true)
-                val pps = findParameterSet(keyframe, 34, true)
-                if (vps == null || sps == null || pps == null) {
-                    Log.w(TAG, "HEVC keyframe missing parameter sets")
-                    return false
+            when (videoCodec) {
+                VideoCodec.AV1 -> {
+                    // MediaCodec's AV1 codec-specific data is an optional
+                    // AV1CodecConfigurationRecord. The host puts the sequence
+                    // header OBU in every keyframe, so the decoder can start
+                    // from the in-band stream without generating that record.
+                    if (Av1.sequenceHeader(keyframe) == null) {
+                        Log.w(TAG, "AV1 keyframe missing sequence header")
+                        return false
+                    }
                 }
-                format.setByteBuffer("csd-0", ByteBuffer.wrap(concatenate(vps, sps, pps)))
-            } else {
-                val sps = findParameterSet(keyframe, 7, false) ?: return false
-                val pps = findParameterSet(keyframe, 8, false) ?: return false
-                format.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
-                format.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+                VideoCodec.HEVC -> {
+                    val vps = findParameterSet(keyframe, 32, true)
+                    val sps = findParameterSet(keyframe, 33, true)
+                    val pps = findParameterSet(keyframe, 34, true)
+                    if (vps == null || sps == null || pps == null) {
+                        Log.w(TAG, "HEVC keyframe missing parameter sets")
+                        return false
+                    }
+                    format.setByteBuffer("csd-0", ByteBuffer.wrap(concatenate(vps, sps, pps)))
+                }
+                VideoCodec.H264 -> {
+                    val sps = findParameterSet(keyframe, 7, false) ?: return false
+                    val pps = findParameterSet(keyframe, 8, false) ?: return false
+                    format.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
+                    format.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+                }
             }
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4 * 1024 * 1024)
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
@@ -164,8 +176,12 @@ class VideoDecoder(
             // decoded instead of holding a reorder window; others ignore it.
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             val decoder = runCatching {
-                DecoderCapabilities.hardwareDecoderName(mime, width, height)
-                    ?.let { MediaCodec.createByCodecName(it) }
+                DecoderCapabilities.decoderName(
+                    videoCodec,
+                    width,
+                    height,
+                    hardwareOnly = false,
+                )?.let { MediaCodec.createByCodecName(it) }
             }.getOrNull() ?: MediaCodec.createDecoderByType(mime)
             applyVendorLowLatency(decoder.name, format)
             decoder.configure(format, surface, null, 0)
@@ -184,7 +200,7 @@ class VideoDecoder(
             codec = decoder
             decoded = 0
             startOutput(decoder)
-            Log.i(TAG, "decoder configured $codecName ${width}x$height@$fps")
+            Log.i(TAG, "decoder configured ${videoCodec.label} ${width}x$height@$fps")
             true
         } catch (error: IOException) {
             Log.e(TAG, "decoder configure failed", error)

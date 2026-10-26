@@ -829,6 +829,7 @@ fn main() {
             native_video::disable_native_video,
             native_video::set_native_relative,
             native_video::native_video_stats,
+            native_video::native_video_supports_codec,
             app_log::ui_trace,
             app_log::stream_test_config,
             app_log::stream_default_host,

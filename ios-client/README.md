@@ -1,6 +1,6 @@
 # OrchardPane for iPhone and iPad
 
-Native SwiftUI remote desktop client with VideoToolbox H.264/HEVC decoding.
+Native SwiftUI remote desktop client with VideoToolbox H.264/HEVC/AV1 decoding.
 Requires iOS 27+, Xcode 27 / Swift 6.4, XcodeGen, and Rust. It shares OPV1,
 Annex-B parsing, geometry, and input messages with the macOS Swift spike and
 uses the repository's existing Rust OPV2 receiver. No third-party Swift frameworks.
@@ -8,8 +8,9 @@ uses the repository's existing Rust OPV2 receiver. No third-party Swift framewor
 ## Features
 
 - Connection timeout, video watchdog, bounded queues, keyframe recovery,
-  automatic reconnect with capped backoff, and foreground resume. HEVC rejection
-  retries once with H.264; authentication failures never downgrade to plaintext.
+  automatic reconnect with capped backoff, and foreground resume. A rejected
+  codec steps down AV1 -> HEVC -> H.264; authentication failures never
+  downgrade to plaintext.
 - Tap, drag, hold to right-click, two-finger scrolling, pinch zoom/pan,
   trackpad mode, drag lock, accessible click/scroll actions, software and hardware
   keyboard input, landscape, and full screen. Held input is released on exit.
@@ -22,6 +23,14 @@ uses the repository's existing Rust OPV2 receiver. No third-party Swift framewor
   adaptive local bitrate, and low-power/thermal response. Network ABR belongs to
   the host; the client controller lowers bitrate only for decode or thermal
   pressure. Supporting hosts reduce capture to at most 30 fps while constrained.
+- AV1 is a manual choice. The client builds the `av1C` description from the
+  sequence-header OBU in the first keyframe and sends the temporal unit's OBUs
+  directly to VideoToolbox. It requires an A17 Pro / M3-class decoder; on older
+  hardware the session fails with the VideoToolbox error. AV1 is never selected
+  by automatic quality. Verified on an iPad Air 11-inch (M3) at 720p60 TCP and
+  1440p60 UDP, and on an iPhone 15 Pro Max (A17 Pro) at 720p60 TCP. AV1 over
+  lossy UDP needs a targeted single-drop recovery test; prefer TCP when
+  reliability matters.
 - Stereo host audio scheduled on the shared video PTS playout clock, with a
   bounded queue, mute, explicit text clipboard transfer in both directions, and
   display switching on capable hosts.
@@ -134,7 +143,7 @@ bitrate from the device and network, and the form exposes
 live under Advanced when Automatic quality is off.
 
 Launch flags for diagnostics/testing are `--host`, `--port`,
-`--codec h264|hevc`, `--autoconnect`, `--legacy`, `--udp`, `--no-reconnect`,
+`--codec h264|hevc|av1`, `--autoconnect`, `--legacy`, `--udp`, `--no-reconnect`,
 `--pairing-document NAME`, `--diagnostics`, `--intent saver|balanced|quality|latency`,
 `--policy-shadow`, `--policy-active`, and `--legacy-quality`. Any explicit
 `--width`, `--height`, `--fps`, `--bitrate`, or `--quality` argument also keeps

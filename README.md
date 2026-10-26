@@ -52,7 +52,9 @@ Pointer moves are coalesced while gamepad/wheel deltas accumulate, so a TCP
 retransmission burst cannot replay stale input. It also supports optional pinned
 TLS 1.3 pairing, host capabilities, 48 kHz PCM audio, bidirectional text
 clipboard, display switching, physical mouse/wheel, gamepad sticks/buttons,
-IME/hardware keyboard, and relative game mode.
+IME/hardware keyboard, and relative game mode. Codec selection offers H.264,
+HEVC, and manual AV1; a rejected decoder steps down AV1 -> HEVC -> H.264 and
+then the resolution ladder, and AV1 stays out of automatic quality.
 
 ```bash
 # Build the optional OPV2 native library first (Rust + NDK + cargo-ndk):
@@ -72,7 +74,7 @@ mock-host verification, and limits.
 ### 4. iPhone and iPad Presenter (`ios-client/`)
 
 The [SwiftUI + VideoToolbox client](ios-client/README.md) supports paired TLS,
-H.264/HEVC, reconnect and decoder recovery, touch/trackpad/zoom, keyboard input,
+H.264/HEVC/AV1, reconnect and decoder recovery, touch/trackpad/zoom, keyboard input,
 saved hosts, Bonjour discovery, live metrics, adaptive local decode/thermal
 bitrate, audio, text clipboard, and display switching. The Stream quality view
 sets resolution, frame rate (up to the display's maximum), bitrate ceiling,
@@ -94,6 +96,11 @@ supports:
 - WASAPI loopback system audio converted to 48 kHz stereo PCM (type 13);
 - HEVC parameter-set caching across reconnects, so a second session gets
   VPS/SPS/PPS even when NVENC omits them from a new IDR;
+- NVENC capability probing at startup and per-session codec selection
+  (AV1, then HEVC, then H.264) from the client's hardware-decode mask. AV1
+  (RTX 40-series and newer, per the driver's own codec list) sequence headers
+  are cached across reconnects like HEVC parameter sets. See
+  `docs/design/av1-negotiation.md`;
 - OPV2/UDP media and the existing Windows absolute/relative input;
 - receiver-report ABR with a 100/75/50% resolution ladder, plus live client
   bitrate and frame-rate controls. Because the NVENC wrapper has no in-place
@@ -105,6 +112,16 @@ The Windows viewer consumes that audio with Web Audio scheduled on the video
 PTS clock, and offers explicit host-clipboard fetch/copy/send controls. The
 default remains trusted-LAN Compatibility mode; pairing is opt-in. Paired OPV2
 is available with AES-256-GCM authentication, while legacy OPV2 stays plaintext.
+
+The Windows native presenter decodes AV1 with Media Foundation's
+`MFVideoFormat_AV1` decoder (Microsoft AV1 Video Extension) and presents it on
+the DXGI swapchain; the macOS presenter builds an `av1C` description from the
+keyframe's sequence-header OBU and feeds VideoToolbox. AV1 is manual-only on
+every client until the reported HEVC-vs-AV1 bitrate gap is addressed. The
+client matrix was verified on the Windows RTX 40 viewer, a Mac mini M4, an
+iPad Air M3, and an iPhone 15 Pro Max (A17 Pro). See
+`docs/design/av1-negotiation.md` for the full matrix, the UDP loss caveat, and
+the host-side forced-IDR mitigation.
 
 ## Low-latency video: OrchardStream (macOS host)
 

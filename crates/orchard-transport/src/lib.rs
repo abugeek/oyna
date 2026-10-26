@@ -13,6 +13,7 @@ pub mod abr;
 #[cfg(feature = "android-jni")]
 mod android_jni;
 pub mod audio;
+pub mod codec;
 pub mod control;
 pub mod crypto;
 pub mod fec;

@@ -1,9 +1,9 @@
 // Native macOS video surface for OrchardPane.
 //
 // This file is compiled as Objective-C++ and exposes a narrow C ABI. Rust owns
-// the transport and hands complete HEVC Annex-B access units to
-// `orchard_native_video_push`; this layer owns the AppKit view and
-// AVSampleBufferDisplayLayer that presents them.
+// the transport and hands complete H.264/HEVC Annex-B access units or AV1 OBU
+// temporal units to `orchard_native_video_push`; this layer owns the AppKit
+// view and AVSampleBufferDisplayLayer that presents them.
 //
 // The view is added above the WKWebView and returns nil from -hitTest:, so all
 // mouse, wheel, keyboard, and pointer-lock input continues to reach the React
@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <dlfcn.h>
 #include <unistd.h>
 #include <vector>
 
@@ -68,13 +69,14 @@ public:
     __strong AVSampleBufferDisplayLayer *layer = nil;
     __strong dispatch_queue_t queue = nullptr;
     CMVideoFormatDescriptionRef format = nullptr;
+    __strong NSData *av1cRecord = nil;
     VTDecompressionSessionRef probe = nullptr;
     bool probeEnabled = false;
     std::atomic<uint64_t> probeFrames{0};
     double probeLastMean = -1.0;
     bool probeSaved = false;
     int fps = 120;
-    int codec = 2; // 1 = H.264, 2 = HEVC
+    int codec = 2; // 1 = H.264, 2 = HEVC, 3 = AV1
     uint64_t failAfterFrames = 0;
     int streamWidth = 0;
     int streamHeight = 0;
@@ -155,8 +157,444 @@ static uint8_t OrchardH264NalType(NSData *unit) {
 }
 
 static uint8_t OrchardNalTypeForCodec(NSData *unit, int codec) {
-    return codec == 1 ? OrchardH264NalType(unit) : OrchardNalType(unit);
+    if (codec == 1) {
+        return OrchardH264NalType(unit);
+    }
+    if (codec == 3) {
+        return 0; // AV1 uses OBUs, not NAL units.
+    }
+    return OrchardNalType(unit);
 }
+
+static NSString *OrchardCodecName(int codec) {
+    switch (codec) {
+        case 1:
+            return @"H.264";
+        case 2:
+            return @"HEVC";
+        case 3:
+            return @"AV1";
+        default:
+            return @"unknown";
+    }
+}
+
+namespace {
+
+struct OrchardAv1Obu {
+    uint8_t type = 0;
+    NSUInteger start = 0;
+    NSUInteger end = 0;
+};
+
+bool OrchardAv1ReadLeb128(const uint8_t *bytes, NSUInteger length, NSUInteger *offset,
+                          NSUInteger *value) {
+    NSUInteger result = 0;
+    for (NSUInteger index = 0; index < 8; index++) {
+        if (*offset >= length) {
+            return false;
+        }
+        const uint8_t byte = bytes[(*offset)++];
+        result |= static_cast<NSUInteger>(byte & 0x7F) << (index * 7);
+        if ((byte & 0x80) == 0) {
+            *value = result;
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<OrchardAv1Obu> OrchardAv1SplitObus(NSData *data) {
+    std::vector<OrchardAv1Obu> obus;
+    const uint8_t *bytes = static_cast<const uint8_t *>(data.bytes);
+    const NSUInteger length = data.length;
+    NSUInteger offset = 0;
+    while (offset < length) {
+        const uint8_t header = bytes[offset];
+        if ((header & 0x80) != 0) {
+            return {};
+        }
+        OrchardAv1Obu obu;
+        obu.type = static_cast<uint8_t>((header >> 3) & 0x0F);
+        obu.start = offset;
+        NSUInteger cursor = offset + 1 + ((header & 0x04) != 0 ? 1 : 0);
+        if (cursor > length) {
+            return {};
+        }
+        if ((header & 0x02) != 0) {
+            NSUInteger size = 0;
+            if (!OrchardAv1ReadLeb128(bytes, length, &cursor, &size) ||
+                size > length - cursor) {
+                return {};
+            }
+            obu.end = cursor + size;
+        } else {
+            obu.end = length;
+        }
+        obus.push_back(obu);
+        offset = obu.end;
+    }
+    return obus;
+}
+
+NSData *OrchardAv1SequenceHeader(NSData *data) {
+    const std::vector<OrchardAv1Obu> obus = OrchardAv1SplitObus(data);
+    for (const OrchardAv1Obu &obu : obus) {
+        if (obu.type == 1) {
+            return [data subdataWithRange:NSMakeRange(obu.start, obu.end - obu.start)];
+        }
+    }
+    return nil;
+}
+
+struct OrchardAv1Parameters {
+    uint8_t profile = 0;
+    uint8_t level = 0;
+    uint8_t tier = 0;
+    bool highBitDepth = false;
+    bool twelveBit = false;
+    bool monochrome = false;
+    bool chromaSubsamplingX = false;
+    bool chromaSubsamplingY = false;
+    uint8_t chromaSamplePosition = 0;
+};
+
+struct OrchardBitReader {
+    const uint8_t *bytes = nullptr;
+    NSUInteger bitLength = 0;
+    NSUInteger bitOffset = 0;
+
+    bool read(NSUInteger count, uint32_t *value) {
+        if (count > 32 || bitOffset + count > bitLength) {
+            return false;
+        }
+        uint32_t result = 0;
+        for (NSUInteger index = 0; index < count; index++) {
+            const NSUInteger byteIndex = bitOffset >> 3;
+            const NSUInteger bitIndex = 7 - (bitOffset & 7);
+            result = (result << 1) | ((bytes[byteIndex] >> bitIndex) & 1U);
+            bitOffset++;
+        }
+        *value = result;
+        return true;
+    }
+
+    bool skip(NSUInteger count) {
+        if (bitOffset + count > bitLength) {
+            return false;
+        }
+        bitOffset += count;
+        return true;
+    }
+
+    bool skipUvlc() {
+        NSUInteger zeros = 0;
+        while (zeros < 32) {
+            uint32_t bit = 0;
+            if (!read(1, &bit)) {
+                return false;
+            }
+            if (bit != 0) {
+                break;
+            }
+            zeros++;
+        }
+        if (zeros >= 32) {
+            return false;
+        }
+        return skip(zeros);
+    }
+};
+
+bool OrchardAv1Payload(NSData *sequenceHeader, NSUInteger *payloadStart, NSUInteger *payloadSize) {
+    const uint8_t *bytes = static_cast<const uint8_t *>(sequenceHeader.bytes);
+    const NSUInteger length = sequenceHeader.length;
+    if (length == 0 || (bytes[0] & 0x80) != 0) {
+        return false;
+    }
+    const uint8_t header = bytes[0];
+    NSUInteger offset = 1 + ((header & 0x04) != 0 ? 1 : 0);
+    if (offset >= length) {
+        return false;
+    }
+    if ((header & 0x02) != 0) {
+        NSUInteger size = 0;
+        if (!OrchardAv1ReadLeb128(bytes, length, &offset, &size) || size > length - offset) {
+            return false;
+        }
+        *payloadStart = offset;
+        *payloadSize = size;
+        return true;
+    }
+    *payloadStart = offset;
+    *payloadSize = length - offset;
+    return true;
+}
+
+bool OrchardAv1ParseSequence(NSData *sequenceHeader, OrchardAv1Parameters *parameters) {
+    NSUInteger payloadStart = 0;
+    NSUInteger payloadSize = 0;
+    if (!OrchardAv1Payload(sequenceHeader, &payloadStart, &payloadSize)) {
+        return false;
+    }
+    OrchardBitReader reader;
+    reader.bytes = static_cast<const uint8_t *>(sequenceHeader.bytes) + payloadStart;
+    reader.bitLength = payloadSize * 8;
+
+    uint32_t profile = 0;
+    uint32_t ignored = 0;
+    uint32_t reduced = 0;
+    if (!reader.read(3, &profile) || !reader.read(1, &ignored) ||
+        !reader.read(1, &reduced)) {
+        return false;
+    }
+    parameters->profile = static_cast<uint8_t>(profile);
+
+    if (reduced != 0) {
+        uint32_t level = 0;
+        if (!reader.read(5, &level)) {
+            return false;
+        }
+        parameters->level = static_cast<uint8_t>(level);
+        parameters->tier = 0;
+    } else {
+        bool decoderModelInfo = false;
+        NSUInteger bufferDelayLengthMinusOne = 0;
+        uint32_t timing = 0;
+        if (!reader.read(1, &timing)) {
+            return false;
+        }
+        if (timing != 0) {
+            if (!reader.skip(32) || !reader.skip(32)) {
+                return false;
+            }
+            uint32_t equalPictureInterval = 0;
+            if (!reader.read(1, &equalPictureInterval)) {
+                return false;
+            }
+            if (equalPictureInterval != 0 && !reader.skipUvlc()) {
+                return false;
+            }
+            uint32_t present = 0;
+            if (!reader.read(1, &present)) {
+                return false;
+            }
+            decoderModelInfo = present != 0;
+            if (decoderModelInfo) {
+                uint32_t bufferLength = 0;
+                if (!reader.read(5, &bufferLength) || !reader.skip(32) || !reader.skip(10)) {
+                    return false;
+                }
+                bufferDelayLengthMinusOne = bufferLength;
+            }
+        }
+        uint32_t initialDisplayDelay = 0;
+        if (!reader.read(1, &initialDisplayDelay)) {
+            return false;
+        }
+        uint32_t operatingPointsMinusOne = 0;
+        if (!reader.read(5, &operatingPointsMinusOne)) {
+            return false;
+        }
+        for (uint32_t index = 0; index <= operatingPointsMinusOne; index++) {
+            uint32_t level = 0;
+            if (!reader.skip(12) || !reader.read(5, &level)) {
+                return false;
+            }
+            uint32_t tier = 0;
+            if (level > 7 && !reader.read(1, &tier)) {
+                return false;
+            }
+            if (decoderModelInfo) {
+                uint32_t present = 0;
+                if (!reader.read(1, &present)) {
+                    return false;
+                }
+                if (present != 0 &&
+                    (!reader.skip(bufferDelayLengthMinusOne + 1) ||
+                     !reader.skip(bufferDelayLengthMinusOne + 1) || !reader.skip(1))) {
+                    return false;
+                }
+            }
+            if (initialDisplayDelay != 0) {
+                uint32_t present = 0;
+                if (!reader.read(1, &present)) {
+                    return false;
+                }
+                if (present != 0 && !reader.skip(4)) {
+                    return false;
+                }
+            }
+            if (index == 0) {
+                parameters->level = static_cast<uint8_t>(level);
+                parameters->tier = static_cast<uint8_t>(tier);
+            }
+        }
+    }
+
+    uint32_t widthBits = 0;
+    uint32_t heightBits = 0;
+    if (!reader.read(4, &widthBits) || !reader.read(4, &heightBits) ||
+        !reader.skip(widthBits + 1) || !reader.skip(heightBits + 1)) {
+        return false;
+    }
+    if (reduced == 0) {
+        uint32_t frameIds = 0;
+        if (!reader.read(1, &frameIds)) {
+            return false;
+        }
+        if (frameIds != 0 && !reader.skip(7)) {
+            return false;
+        }
+    }
+    if (!reader.skip(3)) {
+        return false;
+    }
+    if (reduced == 0) {
+        uint32_t orderHint = 0;
+        if (!reader.skip(4) || !reader.read(1, &orderHint)) {
+            return false;
+        }
+        if (orderHint != 0 && !reader.skip(2)) {
+            return false;
+        }
+        uint32_t chooseScreenContentTools = 0;
+        if (!reader.read(1, &chooseScreenContentTools)) {
+            return false;
+        }
+        uint32_t forceScreenContentTools = 2;
+        if (chooseScreenContentTools == 0 && !reader.read(1, &forceScreenContentTools)) {
+            return false;
+        }
+        if (forceScreenContentTools != 0) {
+            uint32_t chooseIntegerMv = 0;
+            if (!reader.read(1, &chooseIntegerMv)) {
+                return false;
+            }
+            if (chooseIntegerMv == 0) {
+                uint32_t forceIntegerMv = 0;
+                if (!reader.read(1, &forceIntegerMv)) {
+                    return false;
+                }
+            }
+        }
+        if (orderHint != 0 && !reader.skip(3)) {
+            return false;
+        }
+    }
+    if (!reader.skip(3)) {
+        return false;
+    }
+
+    uint32_t highBitDepth = 0;
+    if (!reader.read(1, &highBitDepth)) {
+        return false;
+    }
+    parameters->highBitDepth = highBitDepth != 0;
+    uint32_t twelveBit = 0;
+    if (parameters->profile == 2 && parameters->highBitDepth) {
+        if (!reader.read(1, &twelveBit)) {
+            return false;
+        }
+    }
+    parameters->twelveBit = twelveBit != 0;
+    uint32_t monochrome = 0;
+    if (parameters->profile == 1) {
+        monochrome = 0;
+    } else if (!reader.read(1, &monochrome)) {
+        return false;
+    }
+    parameters->monochrome = monochrome != 0;
+
+    uint32_t colorDescription = 0;
+    if (!reader.read(1, &colorDescription)) {
+        return false;
+    }
+    uint32_t colorPrimaries = 0;
+    uint32_t transferCharacteristics = 0;
+    uint32_t matrixCoefficients = 0;
+    if (colorDescription != 0) {
+        if (!reader.read(8, &colorPrimaries) ||
+            !reader.read(8, &transferCharacteristics) ||
+            !reader.read(8, &matrixCoefficients)) {
+            return false;
+        }
+    }
+
+    if (parameters->monochrome) {
+        if (!reader.skip(1)) {
+            return false;
+        }
+        parameters->chromaSubsamplingX = true;
+        parameters->chromaSubsamplingY = true;
+        parameters->chromaSamplePosition = 0;
+    } else if (colorDescription != 0 && colorPrimaries == 1 &&
+               transferCharacteristics == 13 && matrixCoefficients == 0) {
+        parameters->chromaSubsamplingX = false;
+        parameters->chromaSubsamplingY = false;
+    } else {
+        if (!reader.skip(1)) {
+            return false;
+        }
+        if (parameters->profile == 0) {
+            parameters->chromaSubsamplingX = true;
+            parameters->chromaSubsamplingY = true;
+        } else if (parameters->profile == 1) {
+            parameters->chromaSubsamplingX = false;
+            parameters->chromaSubsamplingY = false;
+        } else if (parameters->twelveBit) {
+            uint32_t x = 0;
+            if (!reader.read(1, &x)) {
+                return false;
+            }
+            parameters->chromaSubsamplingX = x != 0;
+            if (parameters->chromaSubsamplingX) {
+                uint32_t y = 0;
+                if (!reader.read(1, &y)) {
+                    return false;
+                }
+                parameters->chromaSubsamplingY = y != 0;
+            } else {
+                parameters->chromaSubsamplingY = false;
+            }
+        } else {
+            parameters->chromaSubsamplingX = true;
+            parameters->chromaSubsamplingY = false;
+        }
+        if (parameters->chromaSubsamplingX && parameters->chromaSubsamplingY) {
+            uint32_t position = 0;
+            if (!reader.read(2, &position)) {
+                return false;
+            }
+            parameters->chromaSamplePosition = static_cast<uint8_t>(position);
+        }
+    }
+    // separate_uv_delta_q and film_grain_params_present are not needed for av1C.
+    return true;
+}
+
+NSData *OrchardAv1ConfigurationRecord(NSData *sequenceHeader, const OrchardAv1Parameters &params) {
+    NSMutableData *record = [NSMutableData dataWithCapacity:4 + sequenceHeader.length];
+    const uint8_t version = 0x81; // marker = 1, version = 1
+    const uint8_t levelByte =
+        static_cast<uint8_t>((params.profile << 5) | (params.level & 0x1F));
+    uint8_t profileByte = static_cast<uint8_t>(params.tier << 7);
+    profileByte |= static_cast<uint8_t>((params.highBitDepth ? 1 : 0) << 6);
+    profileByte |= static_cast<uint8_t>((params.twelveBit ? 1 : 0) << 5);
+    profileByte |= static_cast<uint8_t>((params.monochrome ? 1 : 0) << 4);
+    profileByte |= static_cast<uint8_t>((params.chromaSubsamplingX ? 1 : 0) << 3);
+    profileByte |= static_cast<uint8_t>((params.chromaSubsamplingY ? 1 : 0) << 2);
+    profileByte |= static_cast<uint8_t>(params.chromaSamplePosition & 0x03);
+    const uint8_t padding = 0;
+    [record appendBytes:&version length:1];
+    [record appendBytes:&levelByte length:1];
+    [record appendBytes:&profileByte length:1];
+    [record appendBytes:&padding length:1];
+    [record appendData:sequenceHeader];
+    return record;
+}
+
+} // namespace
 
 static void OrchardSetupProbe(OrchardVideoHandle *handle) {
     if (!handle->probeEnabled || handle->probe != nullptr || handle->format == nullptr) {
@@ -167,11 +605,21 @@ static void OrchardSetupProbe(OrchardVideoHandle *handle) {
             @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
         (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{},
     };
+    NSDictionary *decoderSpecification = nil;
+    if (handle->codec == 3 && handle->av1cRecord != nil) {
+        NSDictionary *atoms = @{@"av1C": handle->av1cRecord};
+        decoderSpecification = @{
+            (__bridge NSString *)
+                kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder : @YES,
+            (__bridge NSString *)
+                kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms : atoms,
+        };
+    }
     VTDecompressionSessionRef session = nullptr;
     const OSStatus status = VTDecompressionSessionCreate(
         kCFAllocatorDefault,
         handle->format,
-        nullptr,
+        decoderSpecification != nil ? (__bridge CFDictionaryRef)decoderSpecification : nullptr,
         (__bridge CFDictionaryRef)attributes,
         nullptr,
         &session);
@@ -193,7 +641,8 @@ static void OrchardSaveProbeImage(OrchardVideoHandle *handle,
                                   size_t width,
                                   size_t height,
                                   size_t stride) {
-    if (handle->probeSaved || base == nullptr || width == 0 || height == 0) {
+    if (handle->probeSaved || base == nullptr || width == 0 || height == 0 ||
+        handle->probeFrames.load() < 30) {
         return;
     }
     handle->probeSaved = true;
@@ -385,6 +834,81 @@ static CMVideoFormatDescriptionRef OrchardCreateFormat(const std::vector<NSData 
     return format;
 }
 
+static CMVideoFormatDescriptionRef OrchardCreateAV1Format(NSData *data, int width, int height,
+                                                          NSData **recordOut) {
+    NSData *sequenceHeader = OrchardAv1SequenceHeader(data);
+    if (sequenceHeader == nil) {
+        OrchardLog(@"AV1 keyframe did not contain a sequence header OBU");
+        return nullptr;
+    }
+    OrchardAv1Parameters parameters;
+    if (!OrchardAv1ParseSequence(sequenceHeader, &parameters)) {
+        OrchardLog(@"AV1 sequence header OBU could not be parsed");
+        return nullptr;
+    }
+    NSData *record = OrchardAv1ConfigurationRecord(sequenceHeader, parameters);
+    if (recordOut != nullptr) {
+        *recordOut = record;
+    }
+    NSDictionary *atoms = @{@"av1C": record};
+    NSDictionary *extensions = @{
+        (__bridge NSString *)kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms : atoms,
+    };
+    CMVideoFormatDescriptionRef format = nullptr;
+    const OSStatus status = CMVideoFormatDescriptionCreate(
+        kCFAllocatorDefault,
+        static_cast<CMVideoCodecType>(0x61763031), // 'av01'
+        width,
+        height,
+        (__bridge CFDictionaryRef)extensions,
+        &format);
+    if (status != noErr) {
+        OrchardLog(@"AV1 format description failed: %d", static_cast<int>(status));
+        return nullptr;
+    }
+    return format;
+}
+
+// AVSampleBufferDisplayLayer wants sample data in the same shape as an
+// ISO-BMFF AV1 track: the OBUs needed to decode the frame, without the
+// temporal delimiter or padding OBUs. The sequence header stays in the sample
+// as well as in av1C; VideoToolbox accepts both.
+static NSData *OrchardAV1SampleData(NSData *data) {
+    const std::vector<OrchardAv1Obu> obus = OrchardAv1SplitObus(data);
+    if (obus.empty()) {
+        return data;
+    }
+    NSMutableData *sample = [NSMutableData dataWithCapacity:data.length];
+    for (const OrchardAv1Obu &obu : obus) {
+        switch (obu.type) {
+            case 2:  // temporal delimiter
+            case 7:  // redundant frame header
+            case 8:  // tile list
+            case 15: // padding
+                continue;
+            default:
+                [sample appendData:[data subdataWithRange:NSMakeRange(
+                                               obu.start, obu.end - obu.start)]];
+                break;
+        }
+    }
+    return sample.length > 0 ? sample : data;
+}
+
+static void OrchardLogStats(OrchardVideoHandle *handle, int layerStatus) {
+    const NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - handle->lastLog < 1.0) {
+        return;
+    }
+    handle->lastLog = now;
+    OrchardLog(@"frames=%llu keyframes=%llu status=%d ready=%d failures=%llu",
+               static_cast<unsigned long long>(handle->frames.load()),
+               static_cast<unsigned long long>(handle->keyframes.load()),
+               layerStatus,
+               handle->ready.load(),
+               static_cast<unsigned long long>(handle->failures.load()));
+}
+
 static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t ptsUs, bool keyframe) {
     if (handle == nullptr || handle->layer == nil) {
         return;
@@ -399,6 +923,104 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
         handle->failures.fetch_add(1);
         return;
     }
+    if (handle->codec == 3) {
+        if (keyframe && handle->format == nullptr) {
+            NSData *record = nil;
+            handle->format =
+                OrchardCreateAV1Format(data, handle->streamWidth, handle->streamHeight, &record);
+            handle->av1cRecord = record;
+            if (handle->format == nullptr) {
+                handle->failures.fetch_add(1);
+                OrchardLog(@"AV1 keyframe without a usable sequence header");
+                return;
+            }
+            OrchardLog(@"AV1 format description ready (%d x %d)", handle->streamWidth,
+                       handle->streamHeight);
+            OrchardSetupProbe(handle);
+        }
+        if (handle->format == nullptr) {
+            return;
+        }
+        NSData *encoded = OrchardAV1SampleData(data);
+        if (encoded.length == 0) {
+            return;
+        }
+        CMBlockBufferRef blockBuffer = nullptr;
+        OSStatus status = CMBlockBufferCreateWithMemoryBlock(
+            kCFAllocatorDefault,
+            nullptr,
+            encoded.length,
+            kCFAllocatorDefault,
+            nullptr,
+            0,
+            encoded.length,
+            0,
+            &blockBuffer);
+        if (status != kCMBlockBufferNoErr || blockBuffer == nullptr) {
+            handle->failures.fetch_add(1);
+            OrchardLog(@"AV1 CMBlockBufferCreate failed: %d", static_cast<int>(status));
+            return;
+        }
+        status = CMBlockBufferReplaceDataBytes(encoded.bytes, blockBuffer, 0, encoded.length);
+        if (status != kCMBlockBufferNoErr) {
+            CFRelease(blockBuffer);
+            handle->failures.fetch_add(1);
+            OrchardLog(@"AV1 CMBlockBufferReplaceDataBytes failed: %d", static_cast<int>(status));
+            return;
+        }
+
+        CMSampleTimingInfo timing = {};
+        timing.duration = CMTimeMake(1, static_cast<int32_t>(handle->fps > 0 ? handle->fps : 120));
+        timing.presentationTimeStamp = CMTimeMake(static_cast<int64_t>(ptsUs), 1000000);
+        timing.decodeTimeStamp = kCMTimeInvalid;
+        size_t sampleSize = encoded.length;
+        CMSampleBufferRef sampleBuffer = nullptr;
+        status = CMSampleBufferCreateReady(
+            kCFAllocatorDefault,
+            blockBuffer,
+            handle->format,
+            1,
+            1,
+            &timing,
+            1,
+            &sampleSize,
+            &sampleBuffer);
+        CFRelease(blockBuffer);
+        if (status != noErr || sampleBuffer == nullptr) {
+            handle->failures.fetch_add(1);
+            OrchardLog(@"AV1 CMSampleBufferCreateReady failed: %d", static_cast<int>(status));
+            return;
+        }
+        CMSetAttachment(
+            sampleBuffer,
+            kCMSampleAttachmentKey_DisplayImmediately,
+            kCFBooleanTrue,
+            kCMAttachmentMode_ShouldPropagate);
+        OrchardProbeFrame(handle, sampleBuffer);
+
+        [handle->layer.sampleBufferRenderer enqueueSampleBuffer:sampleBuffer];
+        CFRelease(sampleBuffer);
+
+        handle->frames.fetch_add(1);
+        if (keyframe) {
+            handle->keyframes.fetch_add(1);
+        }
+        const auto layerStatus = static_cast<int>(handle->layer.sampleBufferRenderer.status);
+        handle->lastStatus.store(layerStatus);
+        handle->ready.store(handle->layer.sampleBufferRenderer.readyForMoreMediaData ? 1 : 0);
+        if (handle->layer.sampleBufferRenderer.status ==
+            AVQueuedSampleBufferRenderingStatusFailed) {
+            handle->failures.fetch_add(1);
+            OrchardLog(@"AVSampleBufferDisplayLayer failed: %@",
+                       handle->layer.sampleBufferRenderer.error.localizedDescription ?: @"unknown");
+            [handle->layer.sampleBufferRenderer
+                flushWithRemovalOfDisplayedImage:YES
+                             completionHandler:^{}];
+        }
+        OrchardLogStats(handle, layerStatus);
+        return;
+    }
+
     const std::vector<NSData *> units = OrchardSplitAnnexB(data);
     if (units.empty()) {
         handle->failures.fetch_add(1);
@@ -412,7 +1034,7 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
             return;
         }
         OrchardLog(@"%@ format description ready (%d x %d)",
-                   handle->codec == 1 ? @"H.264" : @"HEVC", handle->streamWidth,
+                   OrchardCodecName(handle->codec), handle->streamWidth,
                    handle->streamHeight);
         OrchardSetupProbe(handle);
     }
@@ -508,16 +1130,7 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
         [handle->layer.sampleBufferRenderer flushWithRemovalOfDisplayedImage:YES completionHandler:^{}];
     }
 
-    const NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    if (now - handle->lastLog >= 1.0) {
-        handle->lastLog = now;
-        OrchardLog(@"frames=%llu keyframes=%llu status=%d ready=%d failures=%llu",
-                   static_cast<unsigned long long>(handle->frames.load()),
-                   static_cast<unsigned long long>(handle->keyframes.load()),
-                   layerStatus,
-                   handle->ready.load(),
-                   static_cast<unsigned long long>(handle->failures.load()));
-    }
+    OrchardLogStats(handle, layerStatus);
 }
 
 extern "C" {
@@ -634,10 +1247,35 @@ void orchard_native_video_configure(void *pointer, int codec, int width, int hei
     }
     // A codec change invalidates the format description; the subsequent reset
     // from Rust clears it and waits for the next IDR.
-    handle->codec = codec == 1 ? 1 : 2;
+    handle->codec = codec >= 1 && codec <= 3 ? codec : 2;
     handle->streamWidth = width;
     handle->streamHeight = height;
     handle->fps = fps > 0 ? fps : 120;
+}
+
+/// Whether this Mac can decode the requested codec with VideoToolbox. AV1 is
+/// hardware-only and needs an M3/A17 Pro or newer; H.264 and HEVC have
+/// software fallbacks, so they are always offered.
+int orchard_native_video_supports_codec(int codec) {
+    if (codec == 1 || codec == 2) {
+        return 1;
+    }
+    if (codec != 3) {
+        return 0;
+    }
+    // Avoid @available here: clang lowers it to ___isPlatformVersionAtLeast,
+    // which is not linked by the cc crate against this old deployment target.
+    NSOperatingSystemVersion av1System = {14, 0, 0};
+    if (![[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:av1System]) {
+        return 0;
+    }
+    using SupportsCodecFn = bool (*)(CMVideoCodecType);
+    static SupportsCodecFn supports = reinterpret_cast<SupportsCodecFn>(
+        dlsym(RTLD_DEFAULT, "VTIsHardwareDecodeSupported"));
+    if (supports == nullptr) {
+        return 0;
+    }
+    return supports(static_cast<CMVideoCodecType>(0x61763031)) ? 1 : 0;
 }
 
 void orchard_native_video_reset(void *pointer) {
@@ -650,6 +1288,7 @@ void orchard_native_video_reset(void *pointer) {
             CFRelease(handle->format);
             handle->format = nullptr;
         }
+        handle->av1cRecord = nil;
         if (handle->probe != nullptr) {
             VTDecompressionSessionWaitForAsynchronousFrames(handle->probe);
             VTDecompressionSessionInvalidate(handle->probe);

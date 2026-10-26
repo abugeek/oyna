@@ -1,7 +1,5 @@
 package dev.orchardpane.mobile
 
-import android.media.MediaCodecList
-import android.media.MediaFormat
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -52,7 +50,7 @@ class StreamClient(
     private val host: String,
     private val port: Int,
     udp: Boolean = true,
-    private val forceH264: Boolean = false,
+    private val preferredCodec: VideoCodec = VideoCodec.H264,
     pairingCode: String? = null,
     @Volatile private var requestedFps: Int = 60,
     private val telemetry: StreamTelemetry? = null,
@@ -73,7 +71,7 @@ class StreamClient(
         val width: Int,
         val height: Int,
         val fps: Int,
-        val codec: String,
+        val codec: VideoCodec,
         val transport: String,
         val pointWidth: Int = width,
         val pointHeight: Int = height,
@@ -302,7 +300,7 @@ class StreamClient(
     private var connected = false
 
     @Volatile
-    private var helloCodec = 0
+    private var helloCodec: VideoCodec? = null
 
     private var job: Job? = null
 
@@ -356,15 +354,6 @@ class StreamClient(
 
     @Volatile
     private var handshakeComplete = false
-
-    private val hevcSupported: Boolean by lazy {
-        val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-        codecs.codecInfos.any { info ->
-            !info.isEncoder && info.supportedTypes.any {
-                it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true)
-            }
-        }
-    }
 
     fun start() {
         Log.i(TAG, "start $host:$port")
@@ -709,9 +698,16 @@ class StreamClient(
         if (!applyAck(reply.payload)) {
             when (lastAckStatus) {
                 1 -> throw HostBusyException()
-                2 -> if (helloCodec == 2) {
-                    helloCodec = 1
-                    Log.w(TAG, "HEVC rejected by host; retrying with H.264")
+                2 -> {
+                    val rejected = helloCodec
+                    val next = rejected?.let(::fallbackCodec)
+                    if (rejected != null && next != null && next != rejected) {
+                        helloCodec = next
+                        Log.w(
+                            TAG,
+                            "${rejected.label} rejected by host; retrying with ${next.label}",
+                        )
+                    }
                 }
             }
             throw IOException("host rejected hello (status $lastAckStatus)")
@@ -825,7 +821,8 @@ class StreamClient(
         val pointInput = payload.size > 21 && payload[21].toInt() == 1
         val inputWidth = if (pointInput) pointWidth else width
         val inputHeight = if (pointInput) pointHeight else height
-        val codec = if (payload[1].toInt() == 2) "HEVC" else "H.264"
+        val codec = VideoCodec.fromWire(payload[1].toInt()) ?: VideoCodec.H264
+        helloCodec = codec
         val udpTransport = payload.size > 20 && payload[20].toInt() != 0
         lastUdpTransport = udpTransport
         udpSourcePort = if (udpTransport && payload.size >= 24) u16(payload, 22) else 0
@@ -850,7 +847,7 @@ class StreamClient(
             inputWidth,
             inputHeight,
         )
-        _status.value = "$codec ${width}x$height@$fps $transport"
+        _status.value = "${codec.label} ${width}x$height@$fps $transport"
         return true
     }
 
@@ -1268,11 +1265,28 @@ class StreamClient(
         return received
     }
 
+    /**
+     * The Android policy already chose a codec from measured decoder
+     * capability and thermal/presentation feedback. Pin that one codec with a
+     * one-bit mask instead of offering the host a set it might replace with
+     * the policy's least-preferred option.
+     */
+    private fun decoderAvailable(codec: VideoCodec): Boolean =
+        codec == VideoCodec.H264 ||
+            DecoderCapabilities.hasDecoder(codec, requestedWidth, requestedHeight)
+
+    private fun initialCodec(): VideoCodec {
+        val preferred = preferredCodec
+        if (decoderAvailable(preferred)) return preferred
+        Log.w(TAG, "${preferred.label} decoder unavailable; using H.264")
+        return VideoCodec.H264
+    }
+
+    private fun fallbackCodec(rejected: VideoCodec): VideoCodec? =
+        CodecNegotiation.nextAfterReject(rejected, ::decoderAvailable)
+
     private fun helloPacket(): ByteArray {
-        if (helloCodec == 0) {
-            helloCodec = if (forceH264) 1 else if (hevcSupported) 2 else 1
-        }
-        val requestedCodec = helloCodec
+        val requestedCodec = helloCodec ?: initialCodec().also { helloCodec = it }
         val hasUdp = udpPort != 0 && udpSessionId != 0
         val width = requestedWidth.coerceIn(2, 7680).and(-2)
         val height = requestedHeight.coerceIn(2, 4320).and(-2)
@@ -1281,14 +1295,15 @@ class StreamClient(
         val quality = requestedQualityPercent.coerceIn(50, 95)
         Log.i(
             TAG,
-            "requesting ${if (requestedCodec == 2) "HEVC" else "H.264"} " +
-                "${width}x${height}@${fps}, ${bitrateKbps}kbps, CQ${quality}" +
+            "requesting ${requestedCodec.label} " +
+                "${width}x${height}@${fps}, ${bitrateKbps}kbps, CQ${quality}, " +
+                "mask=0x${requestedCodec.mask.toString(16)}" +
                 if (hasUdp) " + OPV2 UDP" else "",
         )
-        val payload = ByteArrayOutputStream(if (hasUdp) 21 else 15).also { bytes ->
+        val payload = ByteArrayOutputStream(if (hasUdp) 22 else 16).also { bytes ->
             DataOutputStream(bytes).apply {
                 writeShort(1)
-                writeByte(requestedCodec)
+                writeByte(requestedCodec.wire)
                 writeByte(if (hasUdp) 2 else 0)
                 writeShort(width)
                 writeShort(height)
@@ -1299,6 +1314,9 @@ class StreamClient(
                     writeShort(udpPort)
                     writeInt(udpSessionId)
                 }
+                // Optional final byte understood by AV1-aware hosts. Older
+                // hosts ignore it and keep honoring the desired-codec byte.
+                writeByte(requestedCodec.mask)
                 flush()
             }
         }.toByteArray()

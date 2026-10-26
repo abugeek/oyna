@@ -5,9 +5,10 @@
 // reaching the webview, so the child returns HTTRANSPARENT from WM_NCHITTEST
 // and is created with WS_EX_NOACTIVATE.
 //
-// Decode uses the Media Foundation hardware decoder MFT (HEVC ES or H.264 ES,
-// Annex B with start codes) with a DXGI device manager. Output NV12 textures
-// are converted to BGRA by ID3D11VideoProcessor and presented on the swapchain.
+// Decode uses the Media Foundation decoder MFT (H.264 ES or HEVC ES Annex B
+// with start codes, or AV1 OBUs) with a DXGI device manager. Output NV12
+// textures are converted to BGRA by ID3D11VideoProcessor and presented on the
+// swapchain.
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -66,6 +67,39 @@ void Log(const char *format, ...) {
             return false;                                                               \
         }                                                                               \
     } while (0)
+
+const char *CodecName(int codec) {
+    switch (codec) {
+        case 1:
+            return "H.264";
+        case 2:
+            return "HEVC";
+        case 3:
+            return "AV1";
+        default:
+            return "unknown";
+    }
+}
+
+// FCC('AV01'). Declared here instead of relying on MFVideoFormat_AV1, which
+// mfapi.h only exposes when WDK_NTDDI_VERSION is set by a driver build.
+const GUID kAv1Subtype = {
+    0x31305641,
+    0x0000,
+    0x0010,
+    {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71},
+};
+
+GUID CodecSubtype(int codec) {
+    switch (codec) {
+        case 1:
+            return MFVideoFormat_H264_ES;
+        case 2:
+            return MFVideoFormat_HEVC_ES;
+        default:
+            return kAv1Subtype;
+    }
+}
 
 struct Frame {
     std::vector<uint8_t> data;
@@ -626,7 +660,7 @@ bool ApplyInputType(Handle *handle, const GUID &subtype, bool with_profile) {
                         static_cast<UINT32>(std::max(1, handle->fps)), 1);
     MFSetAttributeRatio(input.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     input->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-    if (with_profile) {
+    if (with_profile && handle->codec != 3) {
         input->SetUINT32(MF_MT_MPEG2_PROFILE,
                          handle->codec == 1 ? eAVEncH264VProfile_High
                                             : eAVEncH265VProfile_Main_420_8);
@@ -638,7 +672,7 @@ bool EnsureDecoder(Handle *handle) {
     if (handle->decoder) {
         return true;
     }
-    const GUID subtype = handle->codec == 1 ? MFVideoFormat_H264_ES : MFVideoFormat_HEVC_ES;
+    const GUID subtype = CodecSubtype(handle->codec);
     MFT_REGISTER_TYPE_INFO input_info = {MFMediaType_Video, subtype};
     MFT_REGISTER_TYPE_INFO output_info = {MFMediaType_Video, MFVideoFormat_NV12};
 
@@ -678,7 +712,7 @@ bool EnsureDecoder(Handle *handle) {
         }
     }
     if (count == 0) {
-        Log("no decoder MFT for %s (0x%08lx)", handle->codec == 1 ? "H.264" : "HEVC",
+        Log("no decoder MFT for %s (0x%08lx)", CodecName(handle->codec),
             static_cast<unsigned long>(hr));
         return false;
     }
@@ -716,11 +750,11 @@ bool EnsureDecoder(Handle *handle) {
     }
     CoTaskMemFree(activates);
     if (!activated || !handle->decoder) {
-        Log("no decoder accepted %s input", handle->codec == 1 ? "H.264" : "HEVC");
+        Log("no decoder accepted %s input", CodecName(handle->codec));
         ResetDecoder(handle);
         return false;
     }
-    Log("decoder MFT activated: %s", handle->codec == 1 ? "H.264" : "HEVC");
+    Log("decoder MFT activated: %s", CodecName(handle->codec));
     if (!ConfigureOutputType(handle)) {
         ResetDecoder(handle);
         return false;
@@ -1099,7 +1133,7 @@ void *orchard_native_video_win_create(void *parent_window,
     EnsureWindowClass();
     auto *handle = new Handle();
     handle->parent = static_cast<HWND>(parent_window);
-    handle->codec = codec == 1 ? 1 : 2;
+    handle->codec = codec >= 1 && codec <= 3 ? codec : 2;
     handle->stream_width = stream_width > 0 ? stream_width : 1920;
     handle->stream_height = stream_height > 0 ? stream_height : 1080;
     handle->fps = fps > 0 ? fps : 120;
@@ -1204,7 +1238,7 @@ void orchard_native_video_win_configure(void *pointer,
     if (handle == nullptr) {
         return;
     }
-    handle->codec = codec == 1 ? 1 : 2;
+    handle->codec = codec >= 1 && codec <= 3 ? codec : 2;
     handle->stream_width = stream_width > 0 ? stream_width : handle->stream_width;
     handle->stream_height = stream_height > 0 ? stream_height : handle->stream_height;
     handle->fps = fps > 0 ? fps : handle->fps;

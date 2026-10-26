@@ -16,6 +16,30 @@ and complete concurrency checking. Simulator signing is required for Keychain.
   complete workspace. No failures. Transport Clippy and workspace formatting pass.
 - Existing web UI typecheck, lint and production build pass. macOS Swift spike,
   macOS host, generic simulator (arm64/x86_64) and signed arm64 iPhone builds pass.
+- AV1 was verified on two physical M3/A17 Pro devices with Xcode 27.1 and
+  OS 27.0.1:
+  - **iPad Air 11-inch (M3):** 1280x720@60 TCP reported 240 decoded frames,
+    0 dropped, 0 reconnects; 2560x1440@60 UDP/OPV2 reported 450 decoded
+    frames, 0 dropped, 0 reconnects, decode p50 3.9 ms / p95 4.4 ms.
+  - **iPhone 15 Pro Max (A17 Pro):** 1280x720@60 TCP reported 12,780 decoded
+    frames, 0 dropped, 0 reconnect, decode p50 2.6 ms / p95 3.5 ms. A
+    2560x1440@60 TCP run at a 20 Mbps ceiling reported 4,108 decoded frames over
+    about 68 s with 0 dropped, 0 skipped, 0 reconnects, video 19.5 / total
+    19.5 Mbps, RTT 26.5 ms and decode p50 4.1 ms / p95 4.8 ms. The captured
+    screen matched the Windows desktop at 1440p60.
+  The Windows NVENC host selected AV1 in every case, and VideoToolbox created
+  the `av1C` format description and decode session (status 0).
+- An earlier 1280x720@60 UDP session lost one sender-side frame and AV1
+  concealed the broken reference chain into corrupt deltas. The host now
+  forces an IDR after a sender frame drop; the subsequent 1440p60 UDP run had
+  zero drops and was clean. A targeted single-drop recovery test is still
+  needed before treating AV1 over lossy UDP as reliable.
+- The macOS Tauri presenter was built and run on the Mac mini M4, macOS
+  27.0.1, Xcode 27.1. AV1 at 2560x1440@60 reached 366+ frames with zero
+  failures at both the 80 Mbps and 20 Mbps ceilings, and the opt-in probe
+  decoded and wrote a 1280x720 frame of the Windows desktop. The test used a
+  loopback TCP proxy because the locked GUI session could not grant Local
+  Network permission to the development bundle.
 - Nine native UI cases cover H.264 touch/drag/text/special keys/Control+A,
   HEVC, HEVC rejection/fallback, discovery, paired audio and both clipboard
   directions, display switching, trackpad/scroll/right click, pinch/reset,
@@ -78,10 +102,10 @@ lost audio buffers; decoder recovery counts do not count every network loss.
   round trip. Total ingress was 6.1–10.7 Mbps; decoded video payload was
   3.5–6.5 Mbps. Audio remained silent because the Windows host had no captured
   audio in this run.
-- 1440p60 HEVC on the same iPad decoded at about 24.6 ms and fell to 32 fps
-  under a high-motion test page. 1080p60 is the sustainable mode for this
-  device; the policy therefore starts at 1080p60 and only climbs to 1440p when
-  the measured p50/p95 budget allows it.
+- An early 1440p60 HEVC run on the same iPad decoded at about 24.6 ms and fell
+  to 32 fps under a high-motion test page. AV1 hardware decode is much cheaper
+  (p50 3.9 ms / p95 4.4 ms at 1440p60), so `Quality` now starts at 1440p30 and
+  climbs to 1440p60 after clean samples; `Balanced` keeps the 1080p60 start.
 - A reconnect loop was observed once: the host reported 244 frames per ~4 s
   session while the client showed 1 fps, 0 decoded frames, and 88 reconnects.
   The fixes are: request an IDR immediately after the hello ACK, reset a stale
@@ -105,12 +129,12 @@ lost audio buffers; decoder recovery counts do not count every network loss.
   performs a controlled reconnect and resumes the policy at the chosen mode.
 - `Balanced` on the same iPad held 1080p60 HEVC CQ84 8 Mbps at 60.5 fps,
   decode p50 6.9 / p95 11.0 ms, 0 dropped frames, 0 reconnects.
-- `Quality` exercised the live path: 1080p60 start, climb to 1440p60, then a
-  fallback to 1080p60 when the measured decode budget was exceeded. Both
-  geometry changes were controlled reconnects (2 total). The final 1080p60 run
-  held 57 fps, decode p50 7.0 / p95 20.0 ms, video 4.2 / total 6.9 Mbps, and
-  0 dropped frames. Audio played 344 buffers with 118 dropped during the two
-  reconnects.
+- An earlier `Quality` run, before the 1440p start change, exercised the live
+  path: 1080p60 start, climb to 1440p60, then a fallback to 1080p60 when the
+  measured decode budget was exceeded. Both geometry changes were controlled
+  reconnects (2 total). The final 1080p60 run held 57 fps, decode p50 7.0 /
+  p95 20.0 ms, video 4.2 / total 6.9 Mbps, and 0 dropped frames. Audio played
+  344 buffers with 118 dropped during the two reconnects.
 - The ladder is now sorted by pixel rate. Before the fix, a nominal down-step
   from 1440p30 to 1080p60 increased decode cost and the same client could
   backslide into 720p60. The cost-monotonic ladder and the presented-fps

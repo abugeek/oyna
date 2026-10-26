@@ -53,6 +53,8 @@
     <string name="quality_codec">Codec</string>
     <string name="quality_codec_h264">H.264 — safest at high resolution</string>
     <string name="quality_codec_hevc">HEVC — smaller, decoder-dependent</string>
+    <string name="quality_codec_av1">AV1 — best compression, newest decoders</string>
+    <string name="quality_codec_unavailable">%1$s cannot decode the selected resolution. Pick another codec or size.</string>
     <string name="quality_cq_efficient">Efficient (CQ 60)</string>
     <string name="quality_cq_balanced">Balanced (CQ 72)</string>
     <string name="quality_cq_sharp">Sharp (CQ 84)</string>

@@ -8,6 +8,7 @@
 
 #[cfg(target_os = "windows")]
 mod audio;
+mod av1;
 #[cfg(target_os = "windows")]
 mod capture;
 #[cfg(target_os = "windows")]

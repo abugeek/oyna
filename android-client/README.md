@@ -12,6 +12,9 @@ starts at **1080p60, H.264, CQ 84, 8 Mbps ceiling**; the host spends only the
 bits the scene needs. H.264 remains the automatic codec because the measured
 matrix found it the best quality-per-bit default; HEVC is still available in
 **Stream quality** or with `--ez h264 false` when manual quality is enabled.
+AV1 is a manual choice (`--es codec av1`, or the AV1 row in **Stream quality**):
+it is never selected by automatic quality until the reported
+bits-per-quality gap against HEVC is closed.
 
 The client is Kotlin 2.4.21 with coroutines/Flow and AndroidX. It uses classic
 Views rather than Compose because the screen is a single full-screen
@@ -20,9 +23,13 @@ would add a composition layer without helping the video/IME path.
 
 ## Features
 
-- HEVC and H.264 decoding. H.264 is the automatic default at high resolution;
-  HEVC is optional. A rejected 1440p decoder automatically steps down to 1080p
-  and then 720p instead of retrying keyframes on a black screen.
+- H.264, HEVC, and AV1 decoding through MediaCodec. H.264 is the automatic
+  default at high resolution; HEVC and AV1 are optional. AV1 uses the
+  sequence-header OBU carried in each keyframe, so no generated
+  `AV1CodecConfigurationRecord` is required. A rejected decoder automatically
+  steps down the codec ladder (AV1 -> HEVC -> H.264) and then the resolution
+  ladder (1440p -> 1080p -> 720p) instead of retrying keyframes on a black
+  screen.
 - Automatic quality through the same `orchardpane-policy` Rust crate as iOS:
   `Saver / Balanced / Quality / Latency`, runtime MediaCodec and display
   capabilities, presentation/drop/queue/thermal feedback, live fps and bitrate
@@ -139,7 +146,8 @@ The host defaults to `192.168.1.5:5901`. Optional extras:
 | `host` | string | `192.168.1.5` | Host address |
 | `port` | int | `5901` | Host TCP port |
 | `udp` | boolean | `true` on devices, `false` on emulators | Request OPV2/UDP |
-| `h264` | boolean | `true` | Manual-mode codec; pass `false` for HEVC |
+| `codec` | string | persisted, `h264` | Manual codec: `h264`, `hevc`, or `av1` |
+| `h264` | boolean | `true` | Legacy manual-mode codec switch; `false` selects HEVC |
 | `automaticQuality` | boolean | `true` | Let the shared policy choose the mode |
 | `intent` | string | `balanced` | `saver`, `balanced`, `quality`, or `latency`; keeps automatic quality on |
 | `width` / `height` | int | `1920` / `1080` | Manual requested capture size; one alone keeps 16:9 |
@@ -184,17 +192,20 @@ static desktop with no packet loss is distinguished from network loss. If the
 source catches up, or the host restarts with a new PTS base, both values and
 the telemetry/audio timelines reset automatically.
 
-Resolution choices are filtered by the selected codec's **hardware** decoder
-capabilities, not by an app limit. The Honor reports
-`size-range = 128x128-1920x1088` for both hardware H.264 and HEVC, and 1440p30
-fails exactly like 1440p60. Software decoders advertise 1440p but measure only
-8-12 fps at 1080p, so they are not a usable fallback. The dialog therefore shows
-540p/720p/1080p on this phone; a device with a larger hardware decoder will show
-1440p automatically. The decoder is selected from hardware codecs that advertise
-the requested size, not from the platform's default choice. A saved 1440p
-profile or test extra still falls back gracefully. A 1440p desktop captured by
-the host and downscaled to a 1080p stream keeps the high-quality resampling
-without a 1440p decode.
+Resolution choices are filtered by the selected codec's decoder capabilities,
+not by an app limit. H.264 and HEVC use **hardware** decoders. AV1 manual mode
+also accepts a software decoder, because many devices expose only
+`c2.android.av1-dav1d.decoder`; expect it to be usable at 720p but not at
+1080p60. The Honor reports `size-range = 128x128-1920x1088` for both hardware
+H.264 and HEVC, and 1440p30 fails exactly like 1440p60. Software H.264/HEVC
+decoders advertise 1440p but measure only 8-12 fps at 1080p, so they are not a
+usable fallback for those codecs. The dialog therefore shows 540p/720p/1080p on
+this phone; a device with a larger hardware decoder will show 1440p
+automatically. The decoder is selected from codecs that advertise the
+requested size, not from the platform's default choice. A saved 1440p profile
+or test extra still falls back gracefully. A 1440p desktop captured by the host
+and downscaled to a 1080p stream keeps the high-quality resampling without a
+1440p decode.
 
 Frame-rate choices come from the active display's native modes plus 30/60 and
 its current rate. A 60 Hz phone offers 30/60, a 90 Hz phone offers 90, and a
@@ -329,6 +340,13 @@ captured samples reproduces the same sequence within a few seconds.
 - HEVC 2560x1440@61 against the Windows NVENC host on a device/emulator whose
   decoder supports that size; MediaCodec configured from VPS+SPS+PPS and decoded
   continuously. H.264 remains a working fallback.
+- AV1 1280x720@30 against the Windows NVENC host (RTX 40-series, NVENC reports
+  `av1=true`) on the Pixel_10a emulator: the client offered a one-bit AV1 mask
+  (`mask=0x4`), the host selected AV1, `c2.android.av1-dav1d.decoder` configured
+  from the in-band sequence header, and a screenshot matched the H.264 session
+  (mean absolute pixel difference 2.3/255). At 1920x1080@60 the software decoder
+  stalls after configuring; that is a decoder-throughput limit, not a framing
+  failure. AV1 remains manual-only until rate control is tuned.
 - Real Honor TFY-LX1, 2.4 GHz channel 11, 1080p60 H.264 CQ 84: 60 fps
   arrived/decoded/presented, 2.6 Mbps p50, 1-2 queued decoder frames, ~141 ms
   barcode latency. Both hardware decoders stop at 1920x1088; 1440p is filtered
@@ -390,6 +408,10 @@ adb shell am start -n dev.orchardpane.mobile/.MainActivity --es host 10.0.2.2
 
 ## Current limits
 
+- AV1 is manual-only. Automatic quality still offers only H.264 and HEVC; the
+  host's AV1 rate control is not yet tuned to the same quality-per-bit target.
+  AV1 also needs a hardware decoder for 1080p60 on phones; the emulator's
+  software dav1d decoder is only practical at 720p and below.
 - Windows pinned TLS pairing is opt-in (`--pairing-key-file`). Legacy hosts
   without a pairing code still use unencrypted Compatibility mode.
 - Paired OPV2 is encrypted with AES-256-GCM when the host supports it. The

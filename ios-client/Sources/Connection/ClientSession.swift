@@ -134,11 +134,18 @@ final class ClientSession {
                 } catch {
                     guard generation == id, !Task.isCancelled else { return }
                     endAttempt()
-                    if case WireError.rejected(2) = error, attempt.codec == .hevc, !usedFallback {
-                        attempt.codec = .h264
-                        usedFallback = true
-                        notice = "The host uses H.264."
-                        continue
+                    if case WireError.rejected(2) = error, !usedFallback {
+                        let fallback: VideoCodec? = switch attempt.codec {
+                        case .av1: VideoCodec.hevc
+                        case .hevc: VideoCodec.h264
+                        case .h264: nil
+                        }
+                        if let fallback {
+                            attempt.codec = fallback
+                            usedFallback = true
+                            notice = "The host uses \(fallback.name)."
+                            continue
+                        }
                     }
                     let permanent: Bool
                     switch error {
