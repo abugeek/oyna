@@ -1,4 +1,4 @@
-# Pointer input: three bugs found by code review (2026-10-26)
+# Pointer input: four bugs found by code review (2026-10-26)
 
 Found while looking for the "pointer anomalies at some coordinates" noted earlier. All
 were fixed and unit-tested. Neither was tried with real input: the owner asked that no
@@ -34,10 +34,18 @@ therefore swapped right and middle against the macOS host as well. Fixed to the 
 order; the Kotlin compiles, but it was not run with a mouse attached. The desktop tile
 and the iOS viewer (left button only) were already consistent with the protocol.
 
+## 4. Wheel size was ignored
+
+The Windows host sent one fixed 120-unit notch per scroll event whatever the delta, so
+smooth (trackpad or touch) scrolling from any viewer was coarse and a large fling scrolled
+no further than a click. `inject_scroll` and `wheel_units`
+(`crates/input-injector/src/lib.rs`) now pass the stream's pixel delta through at one
+wheel unit per pixel, capped at ten notches, on both the normal and the pointer-lock path.
+The desktop tile's 120-pixel notch is still exactly one notch. Unit-tested; not tried
+with real input. The RFB host keeps its fixed notch (the VNC protocol has no magnitude).
+
 ## Still open
 
-- Mouse wheel: each scroll event sends one fixed 120-unit notch whatever the delta, so
-  smooth trackpad scrolling is coarse.
 - If the anomaly you saw was larger than one pixel, it has another cause (for example DPI
   virtualisation of `GetSystemMetrics`); reproduce it with `send_orchard_pointer` on a
   spare machine or a virtual desktop.

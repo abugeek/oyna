@@ -260,24 +260,20 @@ impl InputInjector {
                 inputs.push(make_relative_mouse_input(0, 0, MOUSEEVENTF_RIGHTUP, 0));
             }
 
-            if scroll_y > 0 {
-                inputs.push(make_relative_mouse_input(0, 0, MOUSEEVENTF_WHEEL, 120));
-            } else if scroll_y < 0 {
+            if scroll_y != 0 {
                 inputs.push(make_relative_mouse_input(
                     0,
                     0,
                     MOUSEEVENTF_WHEEL,
-                    (-120i32) as u32,
+                    wheel_units(scroll_y) as u32,
                 ));
             }
-            if scroll_x > 0 {
-                inputs.push(make_relative_mouse_input(0, 0, MOUSEEVENTF_HWHEEL, 120));
-            } else if scroll_x < 0 {
+            if scroll_x != 0 {
                 inputs.push(make_relative_mouse_input(
                     0,
                     0,
                     MOUSEEVENTF_HWHEEL,
-                    (-120i32) as u32,
+                    wheel_units(scroll_x) as u32,
                 ));
             }
 
@@ -293,6 +289,48 @@ impl InputInjector {
         }
 
         self.last_button_mask = button_mask;
+    }
+
+    /// Inject a scroll at the current cursor position, keeping the delta's size.
+    ///
+    /// Deltas are the stream protocol's pixels (positive = up / right); see
+    /// [`wheel_units`]. Does nothing when mouse input is not permitted.
+    pub fn inject_scroll(&mut self, scroll_x: i16, scroll_y: i16, permission: &GuestPermission) {
+        if !permission.allow_mouse || (scroll_x == 0 && scroll_y == 0) {
+            return;
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+                SendInput, INPUT, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_WHEEL,
+            };
+
+            let mut inputs = Vec::new();
+            if scroll_y != 0 {
+                inputs.push(make_relative_mouse_input(
+                    0,
+                    0,
+                    MOUSEEVENTF_WHEEL,
+                    wheel_units(scroll_y) as u32,
+                ));
+            }
+            if scroll_x != 0 {
+                inputs.push(make_relative_mouse_input(
+                    0,
+                    0,
+                    MOUSEEVENTF_HWHEEL,
+                    wheel_units(scroll_x) as u32,
+                ));
+            }
+            unsafe {
+                SendInput(
+                    inputs.len() as u32,
+                    inputs.as_mut_ptr(),
+                    std::mem::size_of::<INPUT>() as i32,
+                );
+            }
+        }
     }
 
     /// Inject an RFB key event (down/up + X11 keysym).
@@ -491,6 +529,15 @@ fn make_mouse_input(
     }
 }
 
+/// Converts a stream scroll delta (pixels) to Windows wheel units, where 120 is one
+/// notch. One pixel is one unit, so the 120-pixel notch the desktop viewer sends is
+/// exactly one notch and smaller deltas from smooth scrolling keep their size. Deltas
+/// are capped at ten notches so a stray large value cannot fling the page.
+#[must_use]
+pub fn wheel_units(delta: i16) -> i32 {
+    i32::from(delta).clamp(-1200, 1200)
+}
+
 /// Maps a pixel offset inside a span of `span` pixels to the 0..=65535 range that
 /// `SendInput` takes with `MOUSEEVENTF_ABSOLUTE`.
 ///
@@ -549,6 +596,16 @@ mod tests {
             .filter(|pixel| to_pixel(pixel * 65_535 / span, span, false) != *pixel)
             .count();
         assert!(missed > 0, "expected the old mapping to miss some pixels");
+    }
+
+    #[test]
+    fn wheel_units_keep_the_notch_and_smaller_deltas() {
+        assert_eq!(wheel_units(120), 120);
+        assert_eq!(wheel_units(-120), -120);
+        assert_eq!(wheel_units(15), 15);
+        assert_eq!(wheel_units(0), 0);
+        assert_eq!(wheel_units(i16::MAX), 1200);
+        assert_eq!(wheel_units(i16::MIN), -1200);
     }
 
     #[test]

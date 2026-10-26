@@ -757,20 +757,15 @@ where
                             );
                         }
                     } else {
-                        let mut mask = rfb_buttons(event.buttons);
+                        injector.inject_pointer(
+                            rfb_buttons(event.buttons),
+                            event.x,
+                            event.y,
+                            &permission,
+                        );
                         if event.action == 3 {
-                            if event.scroll_y > 0 {
-                                mask |= 8;
-                            } else if event.scroll_y < 0 {
-                                mask |= 16;
-                            }
-                            if event.scroll_x < 0 {
-                                mask |= 32;
-                            } else if event.scroll_x > 0 {
-                                mask |= 64;
-                            }
+                            injector.inject_scroll(event.scroll_x, event.scroll_y, &permission);
                         }
-                        injector.inject_pointer(mask, event.x, event.y, &permission);
                     }
                 }
             }
