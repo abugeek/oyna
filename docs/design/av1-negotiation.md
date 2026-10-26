@@ -27,15 +27,35 @@ their tests, and `macos-host/PROTOCOL.md` for the wire format.
 | --- | --- | --- |
 | Windows desktop | Media Foundation `MFVideoFormat_AV1` (`FCC('AV01')`) | In-band sequence-header OBU in each keyframe; the Microsoft AV1 Video Extension supplies the decoder MFT. No `MF_MT_USER_DATA`/CSD is required. |
 | Android | `c2.android.av1-dav1d.decoder` or a vendor decoder | In-band sequence-header OBU in each keyframe; no generated `AV1CodecConfigurationRecord`. |
-| iOS | VideoToolbox | `av1C` record built from the keyframe's sequence-header OBU; sample data is the temporal unit with delimiter/padding OBUs removed. Requires A17 Pro or newer at runtime. Verified on iPad Air 11-inch (M3), iPadOS 27.0.1, at 720p60. |
-| macOS desktop presenter | VideoToolbox + `AVSampleBufferDisplayLayer` | Same `av1C` construction as iOS, gated at runtime by `VTIsHardwareDecodeSupported('av01')` (M3 or newer). Compile-checked on macOS 27.0.1/Xcode 27.1; not yet run against an AV1 host. |
+| iOS | VideoToolbox | `av1C` record built from the keyframe's sequence-header OBU; sample data is the temporal unit with delimiter/padding OBUs removed. Requires A17 Pro or newer at runtime. Verified on iPad Air 11-inch (M3) and iPhone 15 Pro Max (A17 Pro), OS 27.0.1. |
+| macOS desktop presenter | VideoToolbox + `AVSampleBufferDisplayLayer` | Same `av1C` construction as iOS, gated at runtime by `VTIsHardwareDecodeSupported('av01')` (M3 or newer). Verified on a Mac mini M4, macOS 27.0.1. |
 
 AV1 stays manual-only on every client. The shared policy still decides only
 H.264/HEVC; the reported ~3.5x bitrate gap against HEVC must be closed before
-Auto can select AV1. Windows native AV1 was verified against the local NVENC
-host; the Android emulator path was verified end to end; iOS AV1 was verified
-on an iPad Air M3. The macOS desktop presenter path compiles but has not yet
-been run against an AV1 host.
+Auto can select AV1.
+
+## Verification matrix
+
+| Client | AV1 decoder | Transport | Result |
+| --- | --- | --- | --- |
+| Windows desktop presenter | Media Foundation AV1 extension on RTX 40 | TCP | 2560x1440@30, decoded/presented counters advanced, frame dump matched the desktop |
+| Mac mini M4 | VideoToolbox | TCP via loopback proxy | 2560x1440@30, 399+ frames, 0 failures, probe decoded a 1280x720 desktop frame |
+| iPad Air 11-inch (M3) | VideoToolbox | TCP, then UDP/OPV2 | 1280x720@60 TCP: 240 decoded, 0 dropped; 2560x1440@60 UDP: 450 decoded, 0 dropped, 0 reconnects |
+| iPhone 15 Pro Max (A17 Pro) | VideoToolbox | TCP | 1280x720@60, 12,780 decoded, 0 dropped, decode p50 2.6 ms / p95 3.5 ms |
+| Pixel_10a emulator | `c2.android.av1-dav1d.decoder` (software) | TCP | 1280x720@30 verified; 1080p60 software decode stalls, so this is not a hardware result |
+
+The Mac mini test used a loopback TCP proxy because a locked SSH GUI session
+could not grant Local Network permission to the development bundle. The native
+presenter was still the real VideoToolbox path; the opt-in probe decoded the
+same samples a second time and wrote `/tmp/orchard-native-probe.bmp`.
+
+An early 1280x720@60 UDP session lost one sender-side frame and AV1 concealed
+the broken reference chain, leaving corrupt deltas without a decoder error.
+The host now watches `SenderStats::dropped_frames` and forces an IDR on the
+next frame after a drop (`crates/windows-host/src/host.rs`). A subsequent
+2560x1440@60 UDP run had zero drops and was clean. A deliberate single-drop
+recovery test is still needed before recommending AV1 over lossy UDP; use TCP
+when AV1 must be reliable.
 
 ## Encode structure (no multi-encode needed today)
 

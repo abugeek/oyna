@@ -16,14 +16,25 @@ and complete concurrency checking. Simulator signing is required for Keychain.
   complete workspace. No failures. Transport Clippy and workspace formatting pass.
 - Existing web UI typecheck, lint and production build pass. macOS Swift spike,
   macOS host, generic simulator (arm64/x86_64) and signed arm64 iPhone builds pass.
-- AV1 was verified on a physical **iPad Air 11-inch (M3)**, iPadOS 27.0.1,
-  Xcode 27.1: the client built and installed, the Windows NVENC host selected
-  AV1, VideoToolbox created the `av1C` format description and decode session
-  (status 0), and the app reported **1280x720@60 AV1, 240 decoded frames,
-  0 dropped, 0 reconnects**. Continuous decode reported `VT status=0 image=true`.
-  The macOS Tauri presenter AV1 path was compile-checked on the same Mac
-  (`cargo check -p orchardpane-tauri`, macOS 27.0.1, Xcode 27.1) but has not
-  been run against an AV1 host.
+- AV1 was verified on two physical M3/A17 Pro devices with Xcode 27.1 and
+  OS 27.0.1:
+  - **iPad Air 11-inch (M3):** 1280x720@60 TCP reported 240 decoded frames,
+    0 dropped, 0 reconnects; 2560x1440@60 UDP/OPV2 reported 450 decoded
+    frames, 0 dropped, 0 reconnects, decode p50 3.9 ms / p95 4.4 ms.
+  - **iPhone 15 Pro Max (A17 Pro):** 1280x720@60 TCP reported 12,780 decoded
+    frames, 0 dropped, 0 reconnect, decode p50 2.6 ms / p95 3.5 ms.
+  The Windows NVENC host selected AV1 in every case, and VideoToolbox created
+  the `av1C` format description and decode session (status 0).
+- An earlier 1280x720@60 UDP session lost one sender-side frame and AV1
+  concealed the broken reference chain into corrupt deltas. The host now
+  forces an IDR after a sender frame drop; the subsequent 1440p60 UDP run had
+  zero drops and was clean. A targeted single-drop recovery test is still
+  needed before treating AV1 over lossy UDP as reliable.
+- The macOS Tauri presenter was built and run on the Mac mini M4, macOS
+  27.0.1, Xcode 27.1. AV1 at 2560x1440@30 reached 399+ frames with zero
+  failures, and the opt-in probe decoded and wrote a 1280x720 frame of the
+  Windows desktop. The test used a loopback TCP proxy because the locked GUI
+  session could not grant Local Network permission to the development bundle.
 - Nine native UI cases cover H.264 touch/drag/text/special keys/Control+A,
   HEVC, HEVC rejection/fallback, discovery, paired audio and both clipboard
   directions, display switching, trackpad/scroll/right click, pinch/reset,

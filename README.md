@@ -117,9 +117,11 @@ The Windows native presenter decodes AV1 with Media Foundation's
 `MFVideoFormat_AV1` decoder (Microsoft AV1 Video Extension) and presents it on
 the DXGI swapchain; the macOS presenter builds an `av1C` description from the
 keyframe's sequence-header OBU and feeds VideoToolbox. AV1 is manual-only on
-every client until the reported HEVC-vs-AV1 bitrate gap is addressed. See
-`docs/design/av1-negotiation.md` for the client decode matrix, the iPad Air M3
-verification, and the compile-checked but unrun macOS presenter status.
+every client until the reported HEVC-vs-AV1 bitrate gap is addressed. The
+client matrix was verified on the Windows RTX 40 viewer, a Mac mini M4, an
+iPad Air M3, and an iPhone 15 Pro Max (A17 Pro). See
+`docs/design/av1-negotiation.md` for the full matrix, the UDP loss caveat, and
+the host-side forced-IDR mitigation.
 
 ## Low-latency video: OrchardStream (macOS host)
 
