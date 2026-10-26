@@ -25,23 +25,32 @@ use nvenc::session::{InitParams, Session};
 use nvenc::sys::enums::{
     NVencBufferFormat, NVencParamsRcMode, NVencPicStruct, NVencPicType, NVencTuningInfo,
 };
-use nvenc::sys::guids::{NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_PRESET_P3_GUID};
+use nvenc::sys::guids::{
+    NV_ENC_CODEC_AV1_GUID, NV_ENC_CODEC_H264_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_PRESET_P3_GUID,
+};
+use nvenc::sys::structs::Guid;
 use nvenc::sys::structs::NVencRcParams;
+use orchardpane_transport::codec::{Codec, CodecSet, WIRE_AV1, WIRE_HEVC};
 use windows::core::PCSTR;
+use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
-use windows::Win32::Graphics::Direct3D::{ID3DBlob, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST};
+use windows::Win32::Graphics::Direct3D::{
+    ID3DBlob, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_DRIVER_TYPE_HARDWARE,
+};
 use windows::Win32::Graphics::Direct3D11::{
-    ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader, ID3D11RasterizerState,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader, ID3D11RasterizerState,
     ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D,
     ID3D11VertexShader, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX,
-    D3D11_COMPARISON_NEVER, D3D11_CPU_ACCESS_READ, D3D11_CULL_NONE, D3D11_FILL_SOLID,
-    D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
-    D3D11_RASTERIZER_DESC, D3D11_SAMPLER_DESC, D3D11_TEXTURE2D_DESC, D3D11_TEXTURE_ADDRESS_CLAMP,
-    D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11_VIEWPORT,
+    D3D11_COMPARISON_NEVER, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    D3D11_CULL_NONE, D3D11_FILL_SOLID, D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_MAP_READ, D3D11_RASTERIZER_DESC, D3D11_SAMPLER_DESC, D3D11_SDK_VERSION,
+    D3D11_TEXTURE2D_DESC, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
+    D3D11_VIEWPORT,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
 };
+use windows::Win32::Graphics::Dxgi::IDXGIAdapter;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_capture::capture::{Context, GraphicsCaptureApiHandler};
 use windows_capture::dxgi_duplication_api::{DxgiDuplicationApi, DxgiDuplicationFormat};
@@ -758,11 +767,7 @@ impl GraphicsCaptureApiHandler for WgcCapture {
 fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, WgcError> {
     let width = frame.width();
     let height = frame.height();
-    let codec_guid = if flags.codec == 2 {
-        NV_ENC_CODEC_HEVC_GUID
-    } else {
-        NV_ENC_CODEC_H264_GUID
-    };
+    let codec_guid = nvenc_codec_guid(flags.codec);
     let session: Session<nvenc::session::NeedsConfig> =
         Session::open_dx(frame.device()).map_err(wgc_nvenc_error)?;
     let (session, mut config) = session
@@ -854,6 +859,69 @@ fn configure_rate_control(rc: &mut NVencRcParams, bitrate_bps: u32, fps: u32) {
         fields.add(RC_VBV_BUFFER_SIZE_INDEX).write(vbv);
         fields.add(RC_VBV_INITIAL_DELAY_INDEX).write(vbv);
     }
+}
+
+/// NVENC codec GUID for a wire codec id; anything unknown encodes H.264.
+fn nvenc_codec_guid(codec: u8) -> Guid {
+    match codec {
+        WIRE_HEVC => NV_ENC_CODEC_HEVC_GUID,
+        WIRE_AV1 => NV_ENC_CODEC_AV1_GUID,
+        _ => NV_ENC_CODEC_H264_GUID,
+    }
+}
+
+/// Asks the NVENC driver which codecs the primary GPU can hardware-encode.
+///
+/// This is a capability query, not a GPU name list: NVENC only lists a codec
+/// when the installed GPU and driver can run it. H.264 is always reported so a
+/// host with a broken probe still serves the universal fallback.
+pub fn probe_hardware_encoders() -> CodecSet {
+    let supported = match query_nvenc_codecs() {
+        Ok(guids) => guids,
+        Err(error) => {
+            tracing::warn!(%error, "NVENC capability probe failed; offering H.264 only");
+            return CodecSet::EMPTY.with(Codec::H264);
+        }
+    };
+    let mut set = CodecSet::EMPTY.with(Codec::H264);
+    for (codec, guid) in [
+        (Codec::Hevc, NV_ENC_CODEC_HEVC_GUID),
+        (Codec::Av1, NV_ENC_CODEC_AV1_GUID),
+    ] {
+        if supported.contains(&guid) {
+            set = set.with(codec);
+        }
+    }
+    tracing::info!(
+        h264 = set.contains(Codec::H264),
+        hevc = set.contains(Codec::Hevc),
+        av1 = set.contains(Codec::Av1),
+        "NVENC hardware encoders"
+    );
+    set
+}
+
+fn query_nvenc_codecs() -> Result<Vec<Guid>, Box<dyn Error>> {
+    let mut device = None;
+    // SAFETY: `device` is a live out-pointer for the call's duration.
+    unsafe {
+        D3D11CreateDevice(
+            None::<&IDXGIAdapter>,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&raw mut device),
+            None,
+            None,
+        )
+    }?;
+    let device = device.ok_or("D3D11 did not create a device")?;
+    let session: Session<nvenc::session::NeedsConfig> =
+        Session::open_dx(&device).map_err(nvenc_error)?;
+    let guids = session.get_encode_codecs().map_err(nvenc_error)?;
+    Ok(guids.into_vec())
 }
 
 fn wgc_nvenc_error(error: nvenc::sys::result::NVencError) -> WgcError {
@@ -1246,11 +1314,7 @@ fn initialize_encoder(
 ) -> Result<EncoderState, Box<dyn Error>> {
     let width = width.max(2) & !1;
     let height = height.max(2) & !1;
-    let codec_guid = if codec == 2 {
-        NV_ENC_CODEC_HEVC_GUID
-    } else {
-        NV_ENC_CODEC_H264_GUID
-    };
+    let codec_guid = nvenc_codec_guid(codec);
     let session: Session<nvenc::session::NeedsConfig> =
         Session::open_dx(device).map_err(nvenc_error)?;
     let (session, mut config) = session

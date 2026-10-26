@@ -15,6 +15,7 @@ use std::time::Duration;
 use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_input_injector::{GuestPermission, InputInjector};
 use orchardpane_pairing::{accept_paired, HostIdentity, AUTH_TIMEOUT};
+use orchardpane_transport::codec::{self, ClientRequest, CodecSet};
 use orchardpane_transport::{
     NackRequest, ReceiverReport, SenderConfig, ThreadedSender, MAX_DATAGRAM_SIZE, UPLINK_NACK,
 };
@@ -23,8 +24,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
 use crate::audio::{AudioCapture, AudioOutput};
+use crate::av1;
 use crate::capture::{
-    host_monotonic_us, CaptureFlags, FrameSink, WindowsCapture, WindowsCaptureControl,
+    host_monotonic_us, probe_hardware_encoders, CaptureFlags, FrameSink, WindowsCapture,
+    WindowsCaptureControl,
 };
 use crate::protocol::AudioMode;
 use crate::protocol::{
@@ -68,6 +71,13 @@ impl Default for HostArgs {
     }
 }
 
+static HOST_CODECS: OnceLock<CodecSet> = OnceLock::new();
+
+/// Codecs this GPU can hardware-encode, probed once through NVENC.
+fn host_codecs() -> CodecSet {
+    *HOST_CODECS.get_or_init(probe_hardware_encoders)
+}
+
 pub async fn run(args: HostArgs) -> Result<(), String> {
     tracing::info!(
         fps = args.fps,
@@ -109,6 +119,9 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
         );
     }
 
+    // Probe before advertising so the mDNS record reflects the real encoders.
+    let advertised_codecs = host_codecs().txt_list();
+
     let instance_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_string());
     let host_uuid = format!("windows-{}", instance_name.to_ascii_lowercase());
     let _advertiser = match HostAdvertiser::register_orchard(
@@ -116,7 +129,7 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
         args.port,
         &host_uuid,
         "windows",
-        "hevc,h264",
+        &advertised_codecs,
         args.fps,
         pairing.is_some(),
     ) {
@@ -377,13 +390,24 @@ where
         send_ack(&packet_tx, 3, 1, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0).await;
         return Err(format!("unsupported protocol version {}", hello.version));
     }
-    let codec = match hello.codec {
-        1 | 2 => hello.codec,
-        other => {
-            send_ack(&packet_tx, 2, 1, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0).await;
-            return Err(format!("codec {other} is unsupported"));
-        }
+    let chosen = codec::select(
+        ClientRequest {
+            desired_wire: hello.codec,
+            mask: hello.codec_mask,
+        },
+        host_codecs(),
+    );
+    let Some(chosen) = chosen else {
+        send_ack(&packet_tx, 2, 1, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0).await;
+        return Err(format!(
+            "no common codec: client asked for {} (mask {:?}), host encodes {}",
+            hello.codec,
+            hello.codec_mask,
+            host_codecs().txt_list()
+        ));
     };
+    let codec = chosen.wire_id();
+    tracing::info!(%peer, codec = chosen.name(), "session codec selected");
 
     let monitor = if args.monitor == 0 {
         windows_capture::monitor::Monitor::primary()
@@ -422,11 +446,13 @@ where
             peer: peer_addr,
             target_bitrate_bps,
             data_shards: 10,
-            // HEVC is far less tolerant of a missing reference than H.264.
+            // HEVC and AV1 are far less tolerant of a missing reference than
+            // H.264; AV1 additionally loses the whole temporal unit's frame
+            // header with any lost shard.
             // Spend the extra Wi-Fi airtime on two additional parity shards;
             // the receiver still drops a bad frame and requests an IDR if even
             // this cannot reconstruct it.
-            parity_shards: if codec == 2 { 4 } else { 2 },
+            parity_shards: if codec == codec::WIRE_H264 { 2 } else { 4 },
             // Keep the interactive queue short. The old eight-frame queue
             // could hold ~133 ms of stale video after a drawing burst.
             queue_frames: 4,
@@ -934,6 +960,9 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
 }
 
 fn ensure_parameter_sets(data: &[u8], keyframe: bool, codec: u8) -> Option<Vec<u8>> {
+    if codec == codec::WIRE_AV1 {
+        return ensure_av1_sequence_header(data, keyframe);
+    }
     let units = parameter_set_ranges(data, codec);
     let cache = PARAMETER_SETS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut cache = cache.lock().ok()?;
@@ -964,6 +993,24 @@ fn ensure_parameter_sets(data: &[u8], keyframe: bool, codec: u8) -> Option<Vec<u
     }
     augmented.extend_from_slice(data);
     Some(augmented)
+}
+
+/// AV1 counterpart of [`ensure_parameter_sets`]: remembers the sequence header
+/// and re-inserts it into a keyframe that lacks one. A temporal unit that does
+/// not parse is forwarded untouched.
+fn ensure_av1_sequence_header(data: &[u8], keyframe: bool) -> Option<Vec<u8>> {
+    let cache = PARAMETER_SETS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache = cache.lock().ok()?;
+    let key = (codec::WIRE_AV1, av1::OBU_SEQUENCE_HEADER);
+    if let Some(header) = av1::find_sequence_header(data) {
+        cache.insert(key, header.to_vec());
+        return None;
+    }
+    if !keyframe {
+        return None;
+    }
+    let header = cache.get(&key)?;
+    av1::insert_sequence_header(data, header)
 }
 
 fn parameter_set_ranges(data: &[u8], codec: u8) -> Vec<(u8, usize, usize)> {
@@ -1091,6 +1138,28 @@ mod tests {
         assert_eq!(scaled_dimension(720, 100), 720);
         assert_eq!(scaled_dimension(720, 75), 540);
         assert_eq!(scaled_dimension(720, 50), 360);
+    }
+
+    #[test]
+    fn av1_keyframe_without_sequence_header_gets_the_cached_one() {
+        if let Some(cache) = PARAMETER_SETS.get() {
+            cache.lock().unwrap().clear();
+        }
+        let td = [0x12, 0x00];
+        let seq = [0x0A, 0x03, 0xAA, 0xBB, 0xCC];
+        let frame = [0x32, 0x02, 0x01, 0x02];
+        let first = [td.as_slice(), seq.as_slice(), frame.as_slice()].concat();
+        let bare = [td.as_slice(), frame.as_slice()].concat();
+
+        // Nothing cached yet, so a bare keyframe is forwarded untouched.
+        assert!(ensure_parameter_sets(&bare, true, 3).is_none());
+        assert!(ensure_parameter_sets(&first, true, 3).is_none());
+        let fixed = ensure_parameter_sets(&bare, true, 3).expect("cached header");
+        assert_eq!(fixed, first);
+        // Delta frames are never rewritten.
+        assert!(ensure_parameter_sets(&bare, false, 3).is_none());
+        // Unparseable data is passed through.
+        assert!(ensure_parameter_sets(&[0x80, 0x00], true, 3).is_none());
     }
 
     #[test]
