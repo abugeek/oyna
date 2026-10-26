@@ -1,4 +1,5 @@
-//! Single-client OrchardStream Windows host.
+//! OrchardStream Windows host. Each viewer gets its own capture and NVENC
+//! session, up to `--max-viewers`.
 //!
 //! WGC captures the primary monitor as BGRA8, NVENC encodes H.264 Annex-B,
 //! and the shared OPV2 Rust sender transports FEC-protected UDP datagrams. The
@@ -8,7 +9,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -29,6 +30,7 @@ use crate::capture::{
     host_monotonic_us, probe_hardware_encoders, CaptureFlags, FrameSink, WindowsCapture,
     WindowsCaptureControl,
 };
+use crate::consent;
 use crate::protocol::AudioMode;
 use crate::protocol::{
     self, ControlEvent, FeedbackEvent, Hello, KeyEvent, MouseEvent, NackEvent, ACK_STATUS_BUSY,
@@ -38,6 +40,7 @@ use crate::protocol::{
 };
 
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)] // independent command-line switches
 pub struct HostArgs {
     pub bind: String,
     pub port: u16,
@@ -54,6 +57,13 @@ pub struct HostArgs {
     pub audio_redundancy: u8,
     /// Use P6 + high-quality tuning and VBR instead of latency-first P3 + CBR.
     pub encode_quality: bool,
+    /// Concurrent viewers. Each one runs its own capture and NVENC session, so
+    /// this is bounded by GPU encoder sessions as well as bandwidth.
+    pub max_viewers: usize,
+    /// Ask the person at this PC before each viewer is served.
+    pub require_consent: bool,
+    /// Every viewer is watch-only, whatever the consent prompt says.
+    pub view_only: bool,
 }
 
 impl Default for HostArgs {
@@ -70,6 +80,9 @@ impl Default for HostArgs {
             audio_bitrate_kbps: 192,
             audio_redundancy: 0,
             encode_quality: false,
+            max_viewers: 4,
+            require_consent: false,
+            view_only: false,
         }
     }
 }
@@ -88,6 +101,9 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
         monitor = args.monitor,
         log_input = args.log_input,
         pairing = args.pairing_key_file.is_some(),
+        max_viewers = args.max_viewers,
+        require_consent = args.require_consent,
+        view_only = args.view_only,
         "host arguments"
     );
     let listener = TcpListener::bind((args.bind.as_str(), args.port))
@@ -146,7 +162,7 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
         }
     };
 
-    let busy = Arc::new(AtomicBool::new(false));
+    let active_viewers = Arc::new(AtomicUsize::new(0));
     loop {
         let (stream, peer) = listener
             .accept()
@@ -156,14 +172,14 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
         tracing::info!(%peer, "client connected");
         let connection_args = args.clone();
         let connection_pairing = pairing.clone();
-        let connection_busy = Arc::clone(&busy);
+        let connection_active = Arc::clone(&active_viewers);
         tokio::spawn(async move {
             let result = handle_connection(
                 stream,
                 peer,
                 connection_args,
                 connection_pairing,
-                connection_busy,
+                connection_active,
             )
             .await;
             if let Err(error) = result {
@@ -174,13 +190,55 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
     }
 }
 
-/// Owns the single active-session slot and releases it on every exit path.
-struct BusyGuard(Arc<AtomicBool>);
+/// Owns one viewer slot and releases it on every exit path.
+struct ViewerSlot(Arc<AtomicUsize>);
 
-impl Drop for BusyGuard {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+impl ViewerSlot {
+    /// Takes a slot unless `max` viewers are already being served.
+    fn acquire(active: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
+        active
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < max).then_some(count + 1)
+            })
+            .ok()
+            .map(|_| Self(Arc::clone(active)))
     }
+}
+
+impl Drop for ViewerSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// What the viewer may do once served.
+#[derive(Debug, Clone, Copy)]
+struct ViewerAccess {
+    view_only: bool,
+}
+
+/// Applies `--view-only` and the optional consent prompt. `None` refuses.
+async fn authorize_viewer(peer: SocketAddr, args: &HostArgs) -> Option<ViewerAccess> {
+    let mut access = ViewerAccess {
+        view_only: args.view_only,
+    };
+    if args.require_consent {
+        let decision = tokio::task::spawn_blocking(move || consent::ask(peer))
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "consent prompt task failed; refusing viewer");
+                consent::Decision::Deny
+            });
+        match decision {
+            consent::Decision::Deny => {
+                tracing::warn!(%peer, "host user refused the viewer");
+                return None;
+            }
+            consent::Decision::ViewOnly => access.view_only = true,
+            consent::Decision::Control => {}
+        }
+    }
+    Some(access)
 }
 
 async fn handle_connection(
@@ -188,52 +246,76 @@ async fn handle_connection(
     peer: SocketAddr,
     args: HostArgs,
     pairing: Option<Arc<HostIdentity>>,
-    busy: Arc<AtomicBool>,
+    active_viewers: Arc<AtomicUsize>,
 ) -> Result<(), String> {
-    // Reserve the host before the TLS/hello exchange so a second client cannot
-    // race the first one into the capture/encoder setup.
-    let active = busy
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_ok();
-    let _guard = active.then(|| BusyGuard(Arc::clone(&busy)));
+    // Reserve a slot before the TLS/hello exchange so clients beyond the cap
+    // cannot race the others into the capture/encoder setup.
+    let slot = ViewerSlot::acquire(&active_viewers, args.max_viewers.max(1));
 
-    match pairing {
-        Some(identity) => {
-            let acceptor = identity
-                .acceptor()
-                .map_err(|error| format!("TLS acceptor: {error}"))?;
-            let stream = match tokio::time::timeout(
-                AUTH_TIMEOUT,
-                accept_paired(&acceptor, stream, identity.pairing_key()),
-            )
-            .await
-            {
-                Ok(Ok(stream)) => {
-                    tracing::info!(%peer, "paired client authenticated");
-                    stream
-                }
-                Ok(Err(error)) => return Err(format!("paired handshake: {error}")),
-                Err(_) => return Err("paired handshake timed out".to_string()),
-            };
-            if active {
-                serve_client(stream, peer, &args, Some(identity.pairing_key().token())).await
-            } else {
-                reject_busy(stream, peer).await
+    if let Some(identity) = pairing {
+        let acceptor = identity
+            .acceptor()
+            .map_err(|error| format!("TLS acceptor: {error}"))?;
+        let stream = match tokio::time::timeout(
+            AUTH_TIMEOUT,
+            accept_paired(&acceptor, stream, identity.pairing_key()),
+        )
+        .await
+        {
+            Ok(Ok(stream)) => {
+                tracing::info!(%peer, "paired client authenticated");
+                stream
             }
-        }
-        None => {
-            if active {
-                serve_client(stream, peer, &args, None).await
-            } else {
-                reject_busy(stream, peer).await
-            }
-        }
+            Ok(Err(error)) => return Err(format!("paired handshake: {error}")),
+            Err(_) => return Err("paired handshake timed out".to_string()),
+        };
+        admit_and_serve(
+            stream,
+            peer,
+            &args,
+            slot.is_some(),
+            Some(identity.pairing_key().token()),
+        )
+        .await
+    } else {
+        admit_and_serve(stream, peer, &args, slot.is_some(), None).await
     }
+}
+
+/// Rejects the viewer when over the limit or refused by the host user,
+/// otherwise serves it. The caller keeps the viewer slot until this returns.
+async fn admit_and_serve<S>(
+    stream: S,
+    peer: SocketAddr,
+    args: &HostArgs,
+    has_slot: bool,
+    media_token: Option<&[u8; 32]>,
+) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    if !has_slot {
+        return reject_busy(stream, peer).await;
+    }
+    let Some(access) = authorize_viewer(peer, args).await else {
+        return reject_with(stream, peer, ACK_STATUS_BUSY).await;
+    };
+    serve_client(stream, peer, args, access, media_token).await
 }
 
 /// Reads the new client's hello and answers with the protocol's busy status
 /// instead of leaving the TCP connection queued behind the active session.
-async fn reject_busy<S>(mut stream: S, peer: SocketAddr) -> Result<(), String>
+async fn reject_busy<S>(stream: S, peer: SocketAddr) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    tracing::warn!(%peer, "host is at its viewer limit; rejecting client");
+    reject_with(stream, peer, ACK_STATUS_BUSY).await
+}
+
+/// Answers the hello with `status`. A viewer the host user declined also gets
+/// the busy status: no dedicated refusal code exists that old clients parse.
+async fn reject_with<S>(mut stream: S, peer: SocketAddr, status: u8) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -246,12 +328,8 @@ where
         return Err(format!("expected hello, got packet type {kind}"));
     }
     let hello = Hello::parse(&payload).ok_or_else(|| "malformed hello".to_string())?;
-    tracing::warn!(
-        %peer,
-        codec = hello.codec,
-        "host already has an active session; rejecting second client"
-    );
-    let ack = protocol::hello_ack(ACK_STATUS_BUSY, hello.codec, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0);
+    tracing::debug!(%peer, codec = hello.codec, status, "rejecting client");
+    let ack = protocol::hello_ack(status, hello.codec, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0);
     stream
         .write_all(&ack)
         .await
@@ -272,7 +350,6 @@ fn hex_fingerprint(bytes: &[u8]) -> String {
 }
 
 type ParameterSetCache = HashMap<(u8, u8), Vec<u8>>;
-static PARAMETER_SETS: OnceLock<Mutex<ParameterSetCache>> = OnceLock::new();
 
 struct MediaSink {
     sender: Option<Arc<ThreadedSender>>,
@@ -288,6 +365,9 @@ struct MediaSink {
     /// codec recovers, even when AV1 hides the damage from the decoder.
     force_keyframe: Arc<AtomicBool>,
     last_dropped_frames: AtomicU64,
+    /// Per session: concurrent viewers can run at different sizes, so their
+    /// SPS/PPS/VPS and sequence headers must never be shared.
+    parameter_sets: Mutex<ParameterSetCache>,
 }
 
 impl MediaSink {
@@ -312,7 +392,7 @@ impl FrameSink for MediaSink {
         capture_host_us: u64,
         send_host_us: u64,
     ) {
-        let augmented = ensure_parameter_sets(data, keyframe, self.codec);
+        let augmented = ensure_parameter_sets(&self.parameter_sets, data, keyframe, self.codec);
         let data = augmented.as_deref().unwrap_or(data);
         let pts_u32 = u32::try_from(pts_us).unwrap_or(0);
         if let Some(sender) = &self.sender {
@@ -353,6 +433,7 @@ async fn serve_client<S>(
     stream: S,
     peer: SocketAddr,
     args: &HostArgs,
+    access: ViewerAccess,
     media_token: Option<&[u8; 32]>,
 ) -> Result<(), String>
 where
@@ -512,6 +593,7 @@ where
         codec,
         force_keyframe: Arc::clone(&force_keyframe),
         last_dropped_frames: AtomicU64::new(0),
+        parameter_sets: Mutex::new(HashMap::new()),
     });
     send_ack(
         &packet_tx,
@@ -603,10 +685,13 @@ where
 
     let mut injector = InputInjector::new(0, 0, width, height);
     let permission = GuestPermission {
-        allow_mouse: true,
-        allow_keyboard: true,
-        allow_clipboard: true,
+        allow_mouse: !access.view_only,
+        allow_keyboard: !access.view_only,
+        allow_clipboard: !access.view_only,
     };
+    if access.view_only {
+        tracing::info!(%peer, "viewer is watch-only; input and clipboard are ignored");
+    }
     // Opt-in input diagnostics for end-to-end tests. Mouse movement is
     // high-rate, so only every 60th move is logged; clicks, wheel, and keys
     // are always logged.
@@ -730,7 +815,7 @@ where
                                 );
                             }
                         }
-                        CONTROL_CLIPBOARD_READ => {
+                        CONTROL_CLIPBOARD_READ if permission.allow_clipboard => {
                             let text = crate::clipboard::read_text().unwrap_or_default();
                             tracing::info!(bytes = text.len(), "clipboard read");
                             let _ = packet_tx.send(protocol::clipboard_packet(&text)).await;
@@ -739,7 +824,7 @@ where
                     }
                 }
             }
-            TYPE_CLIPBOARD => {
+            TYPE_CLIPBOARD if permission.allow_clipboard => {
                 if payload.len() <= protocol::CLIPBOARD_LIMIT {
                     match String::from_utf8(payload) {
                         Ok(text) => {
@@ -986,12 +1071,16 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
     Some(u64::from_be_bytes(value))
 }
 
-fn ensure_parameter_sets(data: &[u8], keyframe: bool, codec: u8) -> Option<Vec<u8>> {
+fn ensure_parameter_sets(
+    cache: &Mutex<ParameterSetCache>,
+    data: &[u8],
+    keyframe: bool,
+    codec: u8,
+) -> Option<Vec<u8>> {
     if codec == codec::WIRE_AV1 {
-        return ensure_av1_sequence_header(data, keyframe);
+        return ensure_av1_sequence_header(cache, data, keyframe);
     }
     let units = parameter_set_ranges(data, codec);
-    let cache = PARAMETER_SETS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut cache = cache.lock().ok()?;
     let required: &[u8] = if codec == 2 { &[32, 33, 34] } else { &[7, 8] };
     let mut present = [false; 3];
@@ -1025,8 +1114,11 @@ fn ensure_parameter_sets(data: &[u8], keyframe: bool, codec: u8) -> Option<Vec<u
 /// AV1 counterpart of [`ensure_parameter_sets`]: remembers the sequence header
 /// and re-inserts it into a keyframe that lacks one. A temporal unit that does
 /// not parse is forwarded untouched.
-fn ensure_av1_sequence_header(data: &[u8], keyframe: bool) -> Option<Vec<u8>> {
-    let cache = PARAMETER_SETS.get_or_init(|| Mutex::new(HashMap::new()));
+fn ensure_av1_sequence_header(
+    cache: &Mutex<ParameterSetCache>,
+    data: &[u8],
+    keyframe: bool,
+) -> Option<Vec<u8>> {
     let mut cache = cache.lock().ok()?;
     let key = (codec::WIRE_AV1, av1::OBU_SEQUENCE_HEADER);
     if let Some(header) = av1::find_sequence_header(data) {
@@ -1096,10 +1188,6 @@ fn nal_ranges(data: &[u8]) -> Vec<(usize, usize, usize)> {
 mod tests {
     use super::*;
 
-    /// `PARAMETER_SETS` is process-global and these two tests clear it. Keep
-    /// them from racing each other when cargo runs the suite in parallel.
-    static PARAMETER_SET_TEST_LOCK: Mutex<()> = Mutex::new(());
-
     #[tokio::test]
     async fn timing_packet_cannot_leave_before_the_ack_gate_opens() {
         let (tx, mut rx) = mpsc::channel(8);
@@ -1111,6 +1199,7 @@ mod tests {
             codec: 1,
             force_keyframe: Arc::new(AtomicBool::new(false)),
             last_dropped_frames: AtomicU64::new(0),
+            parameter_sets: Mutex::new(HashMap::new()),
         };
         send_ack(&tx, 0, 1, 1280, 720, 60, 0, 1280.0, 720.0, 0, 0, 0).await;
         sink.deliver(b"frame", true, 10, 100, 200);
@@ -1145,6 +1234,7 @@ mod tests {
                 codec: 1,
                 force_keyframe: Arc::new(AtomicBool::new(false)),
                 last_dropped_frames: AtomicU64::new(0),
+                parameter_sets: Mutex::new(HashMap::new()),
             }),
             fps: 30,
             bitrate_bps: 8_000_000,
@@ -1167,6 +1257,18 @@ mod tests {
     }
 
     #[test]
+    fn viewer_slots_cap_concurrency_and_free_on_drop() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let first = ViewerSlot::acquire(&active, 2).expect("first slot");
+        let second = ViewerSlot::acquire(&active, 2).expect("second slot");
+        assert!(ViewerSlot::acquire(&active, 2).is_none(), "cap reached");
+        drop(first);
+        let third = ViewerSlot::acquire(&active, 2).expect("slot freed by drop");
+        drop((second, third));
+        assert_eq!(active.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
     fn abr_resolution_ladder_matches_720p_rungs() {
         assert_eq!(scaled_dimension(1280, 100), 1280);
         assert_eq!(scaled_dimension(1280, 75), 960);
@@ -1178,10 +1280,7 @@ mod tests {
 
     #[test]
     fn av1_keyframe_without_sequence_header_gets_the_cached_one() {
-        let _serial = PARAMETER_SET_TEST_LOCK.lock().unwrap();
-        if let Some(cache) = PARAMETER_SETS.get() {
-            cache.lock().unwrap().clear();
-        }
+        let cache = Mutex::new(HashMap::new());
         let td = [0x12, 0x00];
         let seq = [0x0A, 0x03, 0xAA, 0xBB, 0xCC];
         let frame = [0x32, 0x02, 0x01, 0x02];
@@ -1189,22 +1288,19 @@ mod tests {
         let bare = [td.as_slice(), frame.as_slice()].concat();
 
         // Nothing cached yet, so a bare keyframe is forwarded untouched.
-        assert!(ensure_parameter_sets(&bare, true, 3).is_none());
-        assert!(ensure_parameter_sets(&first, true, 3).is_none());
-        let fixed = ensure_parameter_sets(&bare, true, 3).expect("cached header");
+        assert!(ensure_parameter_sets(&cache, &bare, true, 3).is_none());
+        assert!(ensure_parameter_sets(&cache, &first, true, 3).is_none());
+        let fixed = ensure_parameter_sets(&cache, &bare, true, 3).expect("cached header");
         assert_eq!(fixed, first);
         // Delta frames are never rewritten.
-        assert!(ensure_parameter_sets(&bare, false, 3).is_none());
+        assert!(ensure_parameter_sets(&cache, &bare, false, 3).is_none());
         // Unparseable data is passed through.
-        assert!(ensure_parameter_sets(&[0x80, 0x00], true, 3).is_none());
+        assert!(ensure_parameter_sets(&cache, &[0x80, 0x00], true, 3).is_none());
     }
 
     #[test]
     fn partial_keyframe_gets_missing_parameter_sets_prepended() {
-        let _serial = PARAMETER_SET_TEST_LOCK.lock().unwrap();
-        if let Some(cache) = PARAMETER_SETS.get() {
-            cache.lock().unwrap().clear();
-        }
+        let cache = Mutex::new(HashMap::new());
         // HEVC NAL headers: VPS=32, SPS=33, PPS=34, IDR=19.
         let vps: [u8; 6] = [0, 0, 0, 1, 0x40, 0x01];
         let sps: [u8; 6] = [0, 0, 0, 1, 0x42, 0x01];
@@ -1219,8 +1315,8 @@ mod tests {
         .concat();
         let partial = [vps.as_slice(), sps.as_slice(), idr.as_slice()].concat();
 
-        assert!(ensure_parameter_sets(&full, true, 2).is_none());
-        let augmented = ensure_parameter_sets(&partial, true, 2).expect("missing PPS");
+        assert!(ensure_parameter_sets(&cache, &full, true, 2).is_none());
+        let augmented = ensure_parameter_sets(&cache, &partial, true, 2).expect("missing PPS");
         assert!(augmented.starts_with(&pps));
         assert_eq!(&augmented[pps.len()..], partial.as_slice());
     }

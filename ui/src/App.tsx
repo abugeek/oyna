@@ -10,6 +10,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { FloatingHud } from "./components/FloatingHud";
 import type {
   DiscoveredPeer,
+  OrchardHostInfo,
   ServerInit,
   PeerDevice,
   SavedPeerProfile,
@@ -58,6 +59,7 @@ export function App() {
   const [mainTab, setMainTab] = useState<"viewer" | "host">("viewer");
   const [connectTarget, setConnectTarget] = useState<PeerDevice | null>(null);
   const [streamOpen, setStreamOpen] = useState(false);
+  const [streamTarget, setStreamTarget] = useState<{ host: string; port: number } | null>(null);
 
   // Automation hook: `ORCHARD_AUTO_STREAM=1` opens the OrchardStream panel at
   // startup so an end-to-end test can run without clicking the floating button.
@@ -433,7 +435,41 @@ export function App() {
   const handleScanLan = async () => {
     setScanning(true);
     try {
-      const discovered = await invoke<DiscoveredPeer[]>("discover_macs");
+      const [discovered, orchardHosts] = await Promise.all([
+        invoke<DiscoveredPeer[]>("discover_macs"),
+        invoke<OrchardHostInfo[]>("discover_orchard_hosts", { timeoutMs: 1800 }).catch((err: unknown) => {
+          console.warn("OrchardStream discovery failed:", err);
+          return [] as OrchardHostInfo[];
+        }),
+      ]);
+      if (orchardHosts.length > 0) {
+        setPeers((prev) => {
+          const nextList = [...prev];
+          for (const h of orchardHosts) {
+            const id = `orchard-${h.ip}:${h.port}`;
+            const idx = nextList.findIndex((p) => p.id === id);
+            const existing = idx >= 0 ? nextList[idx] : undefined;
+            if (existing) {
+              nextList[idx] = { ...existing, name: h.name || existing.name, paired: h.paired ?? false };
+            } else {
+              nextList.push({
+                id,
+                name: h.name || `OrchardPane Host (${h.ip})`,
+                host: h.ip,
+                port: h.port,
+                width: 1920,
+                height: 1080,
+                rttMs: null,
+                connected: false,
+                osKind: "unknown",
+                protocol: "orchard-stream",
+                paired: h.paired ?? false,
+              });
+            }
+          }
+          return nextList;
+        });
+      }
       if (discovered.length > 0) {
         setPeers((prev) => {
           const nextList = [...prev];
@@ -572,8 +608,27 @@ export function App() {
     window.dispatchEvent(new CustomEvent("orchard-snapshot"));
   };
 
+  /** One entry point for every device: OrchardStream hosts open the stream viewer, RFB hosts the connect dialog. */
+  const openPeer = (peer: PeerDevice) => {
+    if (peer.protocol === "orchard-stream") {
+      setStreamTarget({ host: peer.host, port: peer.port });
+      setStreamOpen(true);
+      return;
+    }
+    setConnectTarget(peer);
+  };
+
   const handleRemovePeer = async (peerId: string) => {
     cancelAutoReconnect(peerId);
+    const removed = peersRef.current.find((p) => p.id === peerId);
+    if (removed?.protocol === "orchard-stream") {
+      // Discovered, never saved or connected through the RFB session layer.
+      setPeers((prev) => prev.filter((p) => p.id !== peerId));
+      if (activePeerId === peerId) {
+        setActivePeerId(null);
+      }
+      return;
+    }
     try {
       await invoke("disconnect_mac", { macId: peerId }).catch(() => {});
       await invoke("remove_saved_peer", { peerId });
@@ -690,6 +745,12 @@ export function App() {
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       <span style={{ fontSize: 12 }}>{getOsBadge(peer.osKind)}</span>
                       <span style={{ fontWeight: 600, fontSize: 13 }}>{peer.name}</span>
+                      <span
+                        title={peer.protocol === "orchard-stream" ? "Low-latency OrchardStream (H.264/HEVC/AV1)" : "RFB / VNC / Apple Screen Sharing"}
+                        style={{ fontSize: 9, padding: "1px 5px", borderRadius: 4, background: "rgba(59,130,246,0.18)", color: "#93c5fd" }}
+                      >
+                        {peer.protocol === "orchard-stream" ? (peer.paired ? "STREAM · PAIRED" : "STREAM") : "RFB"}
+                      </span>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       <span style={{ fontSize: 10, padding: "2px 6px", borderRadius: 4, background: peer.connected ? "rgba(16,185,129,0.2)" : "rgba(107,114,128,0.2)", color: peer.connected ? "#34d399" : "#9ca3af" }}>
@@ -762,7 +823,7 @@ export function App() {
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            setConnectTarget(peer);
+                            openPeer(peer);
                           }}
                           style={{
                             padding: "3px 9px",
@@ -1158,7 +1219,15 @@ export function App() {
         OrchardStream β
       </button>
 
-      {streamOpen && <StreamView onClose={() => setStreamOpen(false)} />}
+      {streamOpen && (
+        <StreamView
+          target={streamTarget}
+          onClose={() => {
+            setStreamOpen(false);
+            setStreamTarget(null);
+          }}
+        />
+      )}
     </div>
   );
 }

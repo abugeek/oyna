@@ -530,12 +530,31 @@ async fn start_hosting(
     state: tauri::State<'_, AppState>,
     req: StartHostRequest,
 ) -> Result<HostStatus, String> {
+    if !host_supported() {
+        tracing::warn!("start_hosting rejected: no screen capture backend on this OS");
+        return Err(HOST_UNSUPPORTED_MESSAGE.to_string());
+    }
+
     #[cfg(target_os = "windows")]
     let hwnd = window.hwnd().map_or(0, |h| h.0 as isize);
     #[cfg(not(target_os = "windows"))]
     let hwnd = 0isize;
 
     state.host.start_hosting(app, req, hwnd).await
+}
+
+const HOST_UNSUPPORTED_MESSAGE: &str =
+    "Screen sharing from this app is only available on Windows for now. \
+On macOS, run the orchardpane-host CLI (macos-host/) and connect to it from here.";
+
+/// Only Windows has a real capture backend; elsewhere `screen-capture` returns synthetic frames.
+fn host_supported() -> bool {
+    cfg!(target_os = "windows")
+}
+
+#[tauri::command]
+async fn is_host_supported() -> Result<bool, String> {
+    Ok(host_supported())
 }
 
 #[tauri::command]
@@ -796,6 +815,7 @@ fn main() {
             remove_saved_peer,
             get_saved_password,
             list_local_displays,
+            is_host_supported,
             start_hosting,
             stop_hosting,
             get_host_status,
@@ -819,6 +839,7 @@ fn main() {
             stream_client::save_debug_frame,
             stream_client::start_orchard_windows_host,
             stream_client::stop_orchard_windows_host,
+            stream_client::orchard_windows_host_running,
             stream_client::send_orchard_pointer,
             stream_client::send_orchard_key,
             stream_client::send_orchard_keysym,

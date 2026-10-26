@@ -31,6 +31,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",

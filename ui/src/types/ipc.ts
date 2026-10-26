@@ -94,6 +94,20 @@ export interface PeerDevice {
   osKind?: PeerOsKind;
   hasSavedPassword?: boolean;
   savedUsername?: string | null;
+  /** Wire protocol the host speaks. Absent means RFB. */
+  protocol?: PeerProtocol;
+  /** OrchardStream hosts: true when the host requires a pairing code. */
+  paired?: boolean;
+}
+
+export interface OrchardHostInfo {
+  name: string;
+  ip: string;
+  port: number;
+  codecs?: string[];
+  security?: string;
+  paired?: boolean;
+  features?: string[];
 }
 
 export interface PeerConnectionStateEvent {

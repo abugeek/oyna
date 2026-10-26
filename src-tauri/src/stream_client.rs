@@ -1538,10 +1538,21 @@ pub(crate) async fn start_orchard_windows_host(
     port: Option<u16>,
     fps: Option<u32>,
     bitrate_kbps: Option<u32>,
+    max_viewers: Option<u8>,
+    require_consent: Option<bool>,
+    view_only: Option<bool>,
 ) -> Result<(), String> {
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (state, port, fps, bitrate_kbps);
+        let _ = (
+            state,
+            port,
+            fps,
+            bitrate_kbps,
+            max_viewers,
+            require_consent,
+            view_only,
+        );
         return Err("the Windows NVENC host is only available on Windows".to_string());
     }
 
@@ -1574,7 +1585,17 @@ pub(crate) async fn start_orchard_windows_host(
             let _ = previous.kill();
             let _ = previous.wait();
         }
-        let child = std::process::Command::new(host)
+        let mut command = std::process::Command::new(host);
+        if let Some(count) = max_viewers {
+            command.arg("--max-viewers").arg(count.to_string());
+        }
+        if require_consent.unwrap_or(false) {
+            command.arg("--require-consent");
+        }
+        if view_only.unwrap_or(false) {
+            command.arg("--view-only");
+        }
+        let child = command
             .arg("--port")
             .arg(port.unwrap_or(5901).to_string())
             .arg("--fps")
@@ -1588,6 +1609,28 @@ pub(crate) async fn start_orchard_windows_host(
         tracing::info!(path = %host.display(), "Windows NVENC host started");
         Ok(())
     }
+}
+
+#[tauri::command]
+pub(crate) async fn orchard_windows_host_running(
+    state: tauri::State<'_, StreamManager>,
+) -> Result<bool, String> {
+    let mut guard = state
+        .windows_host
+        .lock()
+        .map_err(|_| "Windows host state poisoned".to_string())?;
+    let exited = match guard.as_mut() {
+        Some(child) => child
+            .try_wait()
+            .map_err(|error| format!("poll Windows host: {error}"))?
+            .is_some(),
+        None => return Ok(false),
+    };
+    if exited {
+        tracing::warn!("Windows NVENC host exited on its own");
+        *guard = None;
+    }
+    Ok(!exited)
 }
 
 #[tauri::command]

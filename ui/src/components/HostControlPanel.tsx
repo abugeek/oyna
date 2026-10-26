@@ -3,6 +3,90 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { DisplayInfo, HostAuthMode, HostStatus } from "../types/ipc";
 
+const StreamHostCard: FC = () => {
+  const [running, setRunning] = useState<boolean>(false);
+  const [maxViewers, setMaxViewers] = useState<number>(4);
+  const [askFirst, setAskFirst] = useState<boolean>(true);
+  const [viewOnly, setViewOnly] = useState<boolean>(false);
+  const [busy, setBusy] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const poll = () => {
+      invoke<boolean>("orchard_windows_host_running")
+        .then(setRunning)
+        .catch((err: unknown) => {
+          console.warn("Failed to poll stream host:", err);
+        });
+    };
+    poll();
+    const timer = window.setInterval(poll, 3000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const toggle = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (running) {
+        await invoke("stop_orchard_windows_host");
+        setRunning(false);
+      } else {
+        await invoke("start_orchard_windows_host", {
+          port: 5901,
+          maxViewers,
+          requireConsent: askFirst,
+          viewOnly,
+        });
+        setRunning(true);
+      }
+    } catch (err: unknown) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ backgroundColor: "#111827", border: running ? "1px solid #10b981" : "1px solid #374151", borderRadius: "12px", padding: "24px", marginBottom: "24px", maxWidth: "600px" }}>
+      <h3 style={{ margin: "0 0 6px 0", fontSize: "1.125rem", color: "#fff" }}>Low-latency stream (recommended)</h3>
+      <p style={{ margin: "0 0 16px 0", color: "#9ca3af", fontSize: "0.8125rem" }}>
+        H.264 / HEVC / AV1 on port 5901. Works with this app, Android and iOS. Each viewer gets its own encoder.
+      </p>
+      {error && <div style={{ color: "#fecaca", fontSize: "0.8125rem", marginBottom: "12px" }}>{error}</div>}
+      <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginBottom: "16px", opacity: running ? 0.6 : 1 }}>
+        <label style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.875rem", color: "#d1d5db" }}>
+          Max viewers
+          <input
+            type="number"
+            min={1}
+            max={8}
+            value={maxViewers}
+            disabled={running}
+            onChange={(e) => setMaxViewers(Math.min(8, Math.max(1, Number(e.target.value) || 1)))}
+            style={{ width: "64px", padding: "4px 8px", backgroundColor: "#1f2937", color: "#fff", border: "1px solid #4b5563", borderRadius: "6px" }}
+          />
+        </label>
+        <label style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.875rem", color: "#d1d5db" }}>
+          <input type="checkbox" checked={askFirst} disabled={running} onChange={(e) => setAskFirst(e.target.checked)} />
+          Ask me before each viewer connects
+        </label>
+        <label style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.875rem", color: "#d1d5db" }}>
+          <input type="checkbox" checked={viewOnly} disabled={running} onChange={(e) => setViewOnly(e.target.checked)} />
+          Watch only (block remote mouse, keyboard and clipboard)
+        </label>
+      </div>
+      <button
+        onClick={() => void toggle()}
+        disabled={busy}
+        style={{ width: "100%", padding: "12px", backgroundColor: running ? "#dc2626" : "#2563eb", color: "#fff", border: "none", borderRadius: "8px", fontWeight: 600, fontSize: "1rem", cursor: "pointer" }}
+      >
+        {running ? "Stop sharing" : "Start sharing"}
+      </button>
+    </div>
+  );
+};
+
 export const HostControlPanel: FC = () => {
   const [displays, setDisplays] = useState<DisplayInfo[]>([]);
   const [selectedDisplayId, setSelectedDisplayId] = useState<number>(0);
@@ -16,6 +100,7 @@ export const HostControlPanel: FC = () => {
   const [copiedPin, setCopiedPin] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [hostSupported, setHostSupported] = useState<boolean>(true);
 
   // Generate random 6-digit PIN
   const generateNewPin = useCallback(() => {
@@ -33,6 +118,12 @@ export const HostControlPanel: FC = () => {
   }, []);
 
   useEffect(() => {
+    invoke<boolean>("is_host_supported")
+      .then(setHostSupported)
+      .catch((err: unknown) => {
+        console.warn("Failed to query host support:", err);
+      });
+
     invoke<DisplayInfo[]>("list_local_displays")
       .then((res) => {
         setDisplays(res);
@@ -161,7 +252,15 @@ export const HostControlPanel: FC = () => {
         </div>
       )}
 
-      {isHosting ? (
+      {hostSupported && <StreamHostCard />}
+
+      {!hostSupported ? (
+        <div style={{ backgroundColor: "#111827", border: "1px solid #374151", borderRadius: "12px", padding: "24px", maxWidth: "600px", color: "#d1d5db", fontSize: "0.875rem", lineHeight: 1.6 }}>
+          Screen sharing from this app is only available on Windows for now. On macOS, run the
+          <code> orchardpane-host </code> CLI from <code>macos-host/</code>, then connect to it from the
+          Connect screen.
+        </div>
+      ) : isHosting ? (
         // LIVE HOSTING STATUS CARD
         <div style={{ backgroundColor: "#111827", border: "1px solid #10b981", borderRadius: "12px", padding: "24px", marginBottom: "24px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "16px" }}>

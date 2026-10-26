@@ -315,7 +315,14 @@ function hevcCodec(width: number, height: number, fps: number): string {
   return `hev1.1.6.L${level}.B0`;
 }
 
-export function StreamView({ onClose }: { onClose: () => void }) {
+export function StreamView({
+  onClose,
+  target,
+}: {
+  onClose: () => void;
+  /** Host picked from the main device list; connects straight away. */
+  target?: { host: string; port: number } | null;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const decoderRef = useRef<VideoDecoder | null>(null);
   const pendingFramesRef = useRef<PendingFrame[]>([]);
@@ -335,11 +342,11 @@ export function StreamView({ onClose }: { onClose: () => void }) {
   const syntheticModifiersRef = useRef(new Set<string>());
   const releaseInputRef = useRef<() => void>(() => {});
 
-  const [host, setHost] = useState(SAVED.host ?? "");
-  const [port, setPort] = useState(String(SAVED.port ?? 5901));
+  const [host, setHost] = useState(target?.host ?? SAVED.host ?? "");
+  const [port, setPort] = useState(String(target?.port ?? SAVED.port ?? 5901));
   const [bitrateKbps, setBitrateKbps] = useState(SAVED.bitrateKbps ?? 20_000);
   const [quality, setQuality] = useState(SAVED.quality ?? 72);
-  const [autoConnect, setAutoConnect] = useState(SAVED.autoConnect ?? true);
+  const [autoConnect, setAutoConnect] = useState(target ? true : (SAVED.autoConnect ?? true));
   const [matchRefresh, setMatchRefresh] = useState(SAVED.matchRefresh ?? true);
   const [relativeMouse, setRelativeMouse] = useState(SAVED.relativeMouse ?? false);
   const [nativeWanted, setNativeWanted] = useState(SAVED.nativeVideo ?? NATIVE_SUPPORTED);
