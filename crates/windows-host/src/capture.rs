@@ -228,7 +228,8 @@ fn session_epoch(flags: &CaptureFlags, capture_host_us: u64) -> u64 {
 
 enum CaptureBackend {
     Dxgi {
-        join: JoinHandle<()>,
+        /// Set once the shared capture thread has dropped this viewer's encoder.
+        released: Arc<AtomicBool>,
     },
     WgcWorker {
         child: Child,
@@ -254,8 +255,11 @@ impl WindowsCaptureControl {
             return;
         };
         match backend {
-            CaptureBackend::Dxgi { join } => {
-                let _ = join.join();
+            CaptureBackend::Dxgi { released } => {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while !released.load(Ordering::Acquire) && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(5));
+                }
             }
             CaptureBackend::WgcWorker {
                 mut child,
@@ -319,34 +323,103 @@ impl WindowsCapture {
     }
 }
 
+/// Desktop Duplication allows one duplication of an output per process, so
+/// every DXGI viewer shares a single capture thread. Each viewer keeps its own
+/// NVENC session (own size, bitrate and codec) fed from the same frames.
+struct CaptureHub {
+    pending: Mutex<Vec<(Arc<CaptureFlags>, Arc<AtomicBool>)>>,
+}
+
+static HUB: Mutex<Option<Arc<CaptureHub>>> = Mutex::new(None);
+
 fn start_dxgi(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WindowsCaptureControl, String> {
-    let thread_flags = Arc::clone(&flags);
-    let join = thread::Builder::new()
-        .name("opv2-win-capture".to_string())
-        .spawn(move || {
-            while !thread_flags.stop.load(Ordering::Relaxed) {
-                match capture_loop(monitor, &thread_flags) {
-                    Ok(()) => break,
-                    Err(error) => {
-                        tracing::error!(
-                            %error,
-                            "capture lost; retrying (unlock the desktop / restore the display)"
-                        );
-                        thread_flags.force_keyframe.store(true, Ordering::Relaxed);
-                        let mut waited_ms = 0;
-                        while waited_ms < 1_000 && !thread_flags.stop.load(Ordering::Relaxed) {
-                            thread::sleep(Duration::from_millis(100));
-                            waited_ms += 100;
-                        }
+    let released = Arc::new(AtomicBool::new(false));
+    let mut registry = HUB
+        .lock()
+        .map_err(|_| "capture hub registry poisoned".to_string())?;
+    if let Some(hub) = registry.as_ref() {
+        hub.pending
+            .lock()
+            .map_err(|_| "capture hub queue poisoned".to_string())?
+            .push((Arc::clone(&flags), Arc::clone(&released)));
+    } else {
+        let hub = Arc::new(CaptureHub {
+            pending: Mutex::new(vec![(Arc::clone(&flags), Arc::clone(&released))]),
+        });
+        let thread_hub = Arc::clone(&hub);
+        thread::Builder::new()
+            .name("opv2-win-capture".to_string())
+            .spawn(move || run_hub(monitor, &thread_hub))
+            .map_err(|error| format!("spawn capture thread: {error}"))?;
+        *registry = Some(hub);
+    }
+    Ok(WindowsCaptureControl {
+        flags,
+        backend: Some(CaptureBackend::Dxgi { released }),
+    })
+}
+
+fn run_hub(monitor: Monitor, hub: &CaptureHub) {
+    let mut pipelines: Vec<SessionPipeline> = Vec::new();
+    loop {
+        match capture_loop(monitor, hub, &mut pipelines) {
+            Ok(()) => return,
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    "capture lost; retrying (unlock the desktop / restore the display)"
+                );
+                // The duplication's D3D device is gone, so every encoder built
+                // on it is too. Each viewer rebuilds its NVENC session.
+                for pipeline in &mut pipelines {
+                    pipeline.reset_after_capture_loss();
+                }
+                let mut waited_ms = 0;
+                while waited_ms < 1_000 {
+                    thread::sleep(Duration::from_millis(100));
+                    waited_ms += 100;
+                    if sync_sessions(hub, &mut pipelines) {
+                        return;
                     }
                 }
             }
-        })
-        .map_err(|error| format!("spawn capture thread: {error}"))?;
-    Ok(WindowsCaptureControl {
-        flags,
-        backend: Some(CaptureBackend::Dxgi { join }),
-    })
+        }
+    }
+}
+
+/// Adopts newly registered viewers and drops stopped ones. Returns true when
+/// no viewer is left and the hub has been unregistered, so the thread exits.
+fn sync_sessions(hub: &CaptureHub, pipelines: &mut Vec<SessionPipeline>) -> bool {
+    if let Ok(mut pending) = hub.pending.lock() {
+        pipelines.extend(
+            pending
+                .drain(..)
+                .map(|(flags, released)| SessionPipeline::new(flags, released)),
+        );
+    }
+    pipelines.retain(|pipeline| !pipeline.flags.stop.load(Ordering::Relaxed));
+    if !pipelines.is_empty() {
+        return false;
+    }
+    // Registration pushes under the registry lock, so re-checking under it
+    // cannot lose a viewer that arrives while the hub is retiring.
+    let Ok(mut registry) = HUB.lock() else {
+        return true;
+    };
+    let late = hub
+        .pending
+        .lock()
+        .map(|mut pending| std::mem::take(&mut *pending))
+        .unwrap_or_default();
+    if late.is_empty() {
+        *registry = None;
+        return true;
+    }
+    pipelines.extend(
+        late.into_iter()
+            .map(|(flags, released)| SessionPipeline::new(flags, released)),
+    );
+    false
 }
 
 fn start_wgc_worker(
@@ -1001,19 +1074,280 @@ struct EncoderState {
     encode_us_since_log: u64,
 }
 
-fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Error>> {
+/// One viewer's NVENC session on the shared desktop duplication.
+struct SessionPipeline {
+    flags: Arc<CaptureFlags>,
+    released: Arc<AtomicBool>,
+    state: Option<EncoderState>,
+    previous_acquisition_us: Option<u64>,
+    last_restart_attempt: Option<Instant>,
+    /// After an encoder failure, wait before rebuilding so a persistent error
+    /// cannot spin NVENC session creation at frame rate.
+    retry_after: Option<Instant>,
+}
+
+impl SessionPipeline {
+    fn new(flags: Arc<CaptureFlags>, released: Arc<AtomicBool>) -> Self {
+        Self {
+            flags,
+            released,
+            state: None,
+            previous_acquisition_us: None,
+            last_restart_attempt: None,
+            retry_after: None,
+        }
+    }
+
+    fn reset_after_capture_loss(&mut self) {
+        self.state = None;
+        self.previous_acquisition_us = None;
+        self.flags.force_keyframe.store(true, Ordering::Relaxed);
+    }
+
+    fn fail(&mut self, error: &dyn std::fmt::Display) {
+        tracing::warn!(%error, "viewer encoder failed; rebuilding its NVENC session");
+        self.state = None;
+        self.flags.force_keyframe.store(true, Ordering::Relaxed);
+        self.retry_after = Some(Instant::now() + Duration::from_secs(1));
+    }
+}
+
+impl Drop for SessionPipeline {
+    fn drop(&mut self) {
+        // Encoder resources go first (field order), then wake `stop()`.
+        self.state = None;
+        self.released.store(true, Ordering::Release);
+    }
+}
+
+/// What every viewer's pipeline needs from the shared duplication.
+struct SharedSource<'a> {
+    device: &'a ID3D11Device,
+    desc: &'a D3D11_TEXTURE2D_DESC,
+    /// Latest desktop frame, so a viewer that joins an idle desktop still gets
+    /// a picture (Desktop Duplication only delivers changes).
+    last_frame: Option<&'a ID3D11Texture2D>,
+}
+
+impl SessionPipeline {
+    fn step(
+        &mut self,
+        source: Option<&SharedSource<'_>>,
+        frame: Option<&windows_capture::dxgi_duplication_api::DxgiDuplicationFrame<'_>>,
+        capture_host_us: u64,
+    ) -> Result<(), Box<dyn Error>> {
+        if self.retry_after.is_some_and(|at| Instant::now() < at) {
+            return Ok(());
+        }
+        self.retry_after = None;
+        let flags = Arc::clone(&self.flags);
+        let flags = &*flags;
+        let desired_fps = flags.desired_fps.load(Ordering::Relaxed).clamp(1, 240);
+        let frame_interval_us = 1_000_000 / u64::from(desired_fps);
+
+        // ABR/client controls update these atomics from the TCP reader thread.
+        // Rebuilding the NVENC session is the only way the current nvenc
+        // wrapper can change bitrate, resolution, or frame rate on Windows.
+        // Keep the previously converted source texture so a static desktop
+        // continues streaming immediately instead of going black until the
+        // next desktop update.
+        let desired_width = flags.desired_width.load(Ordering::Relaxed).max(2) & !1;
+        let desired_height = flags.desired_height.load(Ordering::Relaxed).max(2) & !1;
+        let desired_bitrate = flags.desired_bitrate_bps.load(Ordering::Relaxed);
+        if let Some(current) = self.state.as_ref() {
+            let changed = current.width != desired_width
+                || current.height != desired_height
+                || current.bitrate_bps != desired_bitrate
+                || current.fps != desired_fps;
+            if changed
+                && self
+                    .last_restart_attempt
+                    .is_none_or(|last| last.elapsed() >= Duration::from_millis(500))
+            {
+                self.last_restart_attempt = Some(Instant::now());
+                if let Some(source) = source {
+                    let reused_source = if current.converter.direct_copy {
+                        current.converter.encoder_texture.clone()
+                    } else {
+                        current.converter.source.clone()
+                    };
+                    match initialize_encoder(
+                        source.device,
+                        source.desc,
+                        desired_fps,
+                        flags.codec,
+                        desired_width,
+                        desired_height,
+                        desired_bitrate,
+                        Some(&reused_source),
+                        flags.encode_quality,
+                    ) {
+                        Ok(mut next) => {
+                            if let Ok(context) = unsafe { source.device.GetImmediateContext() } {
+                                render_converter(&next.converter, &context);
+                                sync_encoder_texture(&next.converter, &context);
+                            }
+                            next.last_encoded_capture_us = Some(capture_host_us);
+                            next.last_copied_capture_us = Some(capture_host_us);
+                            flags.force_keyframe.store(true, Ordering::Relaxed);
+                            tracing::info!(
+                                width = next.width,
+                                height = next.height,
+                                bitrate_bps = next.bitrate_bps,
+                                fps = next.fps,
+                                "NVENC reconfigured by client/ABR control"
+                            );
+                            self.state = Some(next);
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "NVENC reconfigure failed; keeping current encoder");
+                        }
+                    }
+                }
+            }
+        }
+
+        let Some(frame) = frame else {
+            // Desktop Duplication only produces a frame when the desktop
+            // changes. Re-encode the last texture at the target cadence so a
+            // static desktop still streams instead of freezing after one frame.
+            if self.state.is_none() {
+                if let Some(source) = source {
+                    if let Some(last) = source.last_frame {
+                        // A viewer joining an idle desktop: seed from the
+                        // newest captured frame instead of waiting for a change.
+                        let mut state = initialize_encoder(
+                            source.device,
+                            source.desc,
+                            desired_fps,
+                            flags.codec,
+                            desired_width,
+                            desired_height,
+                            desired_bitrate,
+                            None,
+                            flags.encode_quality,
+                        )?;
+                        if let Ok(context) = unsafe { source.device.GetImmediateContext() } {
+                            copy_texture_to_encoder(&mut state, &context, last);
+                        }
+                        self.state = Some(state);
+                    }
+                }
+            }
+            if let Some(state) = self.state.as_mut() {
+                let due = state
+                    .last_encoded_capture_us
+                    .is_none_or(|last| capture_host_us.saturating_sub(last) >= frame_interval_us);
+                if due {
+                    state.last_encoded_capture_us = Some(capture_host_us);
+                    encode_and_send(state, flags, capture_host_us)?;
+                }
+            }
+            return Ok(());
+        };
+
+        let Some(source) = source else {
+            return Ok(());
+        };
+        if self.state.is_none() {
+            self.state = Some(initialize_encoder(
+                source.device,
+                source.desc,
+                desired_fps,
+                flags.codec,
+                desired_width,
+                desired_height,
+                desired_bitrate,
+                None,
+                flags.encode_quality,
+            )?);
+        }
+        let Some(state) = self.state.as_mut() else {
+            return Ok(());
+        };
+        let acquisition_gap_us = self
+            .previous_acquisition_us
+            .map_or(0, |previous| capture_host_us.saturating_sub(previous));
+        self.previous_acquisition_us = Some(capture_host_us);
+        state.captured_since_log = state.captured_since_log.saturating_add(1);
+        let encode_due = state
+            .last_encoded_capture_us
+            .is_none_or(|last| capture_host_us.saturating_sub(last) >= frame_interval_us);
+        // Keep the encoder input at the newest desktop frame even when this
+        // acquisition is not due for encoding. On 70 Hz desktops the next frame
+        // can always arrive just under the 60 Hz deadline; skipping the copy
+        // here leaves NVENC re-encoding a single stale frame forever. Copy at
+        // most slightly faster than the encode cadence so a 300 Hz desktop does
+        // not turn into a 300 Hz GPU copy loop.
+        let copy_due = state
+            .last_copied_capture_us
+            .is_none_or(|last| capture_host_us.saturating_sub(last) >= frame_interval_us * 3 / 4);
+        if copy_due || encode_due {
+            state.last_copied_capture_us = Some(capture_host_us);
+            copy_texture_to_encoder(state, frame.device_context(), frame.texture());
+        }
+        if !encode_due {
+            return Ok(());
+        }
+        state.last_encoded_capture_us = Some(capture_host_us);
+
+        // The caller keeps the duplication frame alive until every viewer has
+        // consumed its copy; releasing it first can let the GPU copy race with
+        // DXGI recycling the source and produce a black frame.
+        encode_and_send(state, flags, capture_host_us)?;
+        // Duplication can wake only when the desktop changes (for example at
+        // 60 Hz on a static test desktop). If the acquisition gap is longer than
+        // 1.5 frame intervals, encode a duplicate with the next frame's PTS so
+        // the stream still reaches the negotiated rate.
+        if acquisition_gap_us > frame_interval_us * 3 / 2 {
+            encode_and_send(
+                state,
+                flags,
+                capture_host_us.saturating_add(frame_interval_us),
+            )?;
+            state.last_encoded_capture_us = Some(capture_host_us);
+        }
+        Ok(())
+    }
+}
+
+fn create_last_frame_texture(
+    device: &ID3D11Device,
+    desc: &D3D11_TEXTURE2D_DESC,
+) -> Option<ID3D11Texture2D> {
+    let mut create = *desc;
+    create.BindFlags = 0;
+    create.Usage = D3D11_USAGE_DEFAULT;
+    create.CPUAccessFlags = 0;
+    create.MiscFlags = 0;
+    let mut texture = None;
+    let created =
+        unsafe { device.CreateTexture2D(&raw const create, None, Some(&raw mut texture)) };
+    if let Err(error) = created {
+        tracing::warn!(%error, "last-frame texture unavailable; late joiners wait for a desktop change");
+        return None;
+    }
+    texture
+}
+
+fn capture_loop(
+    monitor: Monitor,
+    hub: &CaptureHub,
+    pipelines: &mut Vec<SessionPipeline>,
+) -> Result<(), Box<dyn Error>> {
     let mut dup = DxgiDuplicationApi::new_options(monitor, &[DxgiDuplicationFormat::Bgra8])
         .map_err(|error| -> Box<dyn Error> { format!("DXGI duplication: {error:?}").into() })?;
-    let mut state: Option<EncoderState> = None;
     let mut source_device: Option<ID3D11Device> = None;
     let mut source_desc: Option<D3D11_TEXTURE2D_DESC> = None;
+    let mut last_frame: Option<ID3D11Texture2D> = None;
     let mut timeouts_since_log = 0u64;
     let mut acquired_since_log = 0u64;
     let mut last_acquire_log = Instant::now();
-    let mut previous_acquisition_us: Option<u64> = None;
-    let mut last_restart_attempt: Option<Instant> = None;
 
-    while !flags.stop.load(Ordering::Relaxed) {
+    loop {
+        if sync_sessions(hub, pipelines) {
+            return Ok(());
+        }
         // Wake before the frame deadline so a static desktop can be refreshed
         // from the last encoded texture. A full 16 ms wait would cap a static
         // 120 fps stream at roughly 60 fps.
@@ -1031,96 +1365,6 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
         };
 
         let capture_host_us = host_monotonic_us();
-        let desired_fps = flags.desired_fps.load(Ordering::Relaxed).clamp(1, 240);
-        let frame_interval_us = 1_000_000 / u64::from(desired_fps);
-
-        // ABR/client controls update these atomics from the TCP reader thread.
-        // Rebuilding the NVENC session is the only way the current nvenc
-        // wrapper can change bitrate, resolution, or frame rate on Windows.
-        // Keep the previously converted source texture so a static desktop
-        // continues streaming immediately instead of going black until the
-        // next desktop update.
-        let desired_width = flags.desired_width.load(Ordering::Relaxed).max(2) & !1;
-        let desired_height = flags.desired_height.load(Ordering::Relaxed).max(2) & !1;
-        let desired_bitrate = flags.desired_bitrate_bps.load(Ordering::Relaxed);
-        if let Some(current) = state.as_ref() {
-            let changed = current.width != desired_width
-                || current.height != desired_height
-                || current.bitrate_bps != desired_bitrate
-                || current.fps != desired_fps;
-            if changed
-                && last_restart_attempt
-                    .is_none_or(|last| last.elapsed() >= Duration::from_millis(500))
-            {
-                last_restart_attempt = Some(Instant::now());
-                if let (Some(device), Some(desc)) = (source_device.as_ref(), source_desc.as_ref()) {
-                    let reused_source = if current.converter.direct_copy {
-                        current.converter.encoder_texture.clone()
-                    } else {
-                        current.converter.source.clone()
-                    };
-                    match initialize_encoder(
-                        device,
-                        desc,
-                        desired_fps,
-                        flags.codec,
-                        desired_width,
-                        desired_height,
-                        desired_bitrate,
-                        Some(&reused_source),
-                        flags.encode_quality,
-                    ) {
-                        Ok(mut next) => {
-                            if let Ok(context) = unsafe { device.GetImmediateContext() } {
-                                render_converter(&next.converter, &context);
-                                sync_encoder_texture(&next.converter, &context);
-                            }
-                            next.last_encoded_capture_us = Some(capture_host_us);
-                            next.last_copied_capture_us = Some(capture_host_us);
-                            flags.force_keyframe.store(true, Ordering::Relaxed);
-                            tracing::info!(
-                                width = next.width,
-                                height = next.height,
-                                bitrate_bps = next.bitrate_bps,
-                                fps = next.fps,
-                                "NVENC reconfigured by client/ABR control"
-                            );
-                            state = Some(next);
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "NVENC reconfigure failed; keeping current encoder");
-                        }
-                    }
-                }
-            }
-        }
-
-        let Some(frame) = acquired else {
-            // Desktop Duplication only produces a frame when the desktop
-            // changes. Re-encode the last texture at the target cadence so a
-            // static desktop still streams instead of freezing after one frame.
-            if let Some(state) = state.as_mut() {
-                let due = state
-                    .last_encoded_capture_us
-                    .is_none_or(|last| capture_host_us.saturating_sub(last) >= frame_interval_us);
-                if due {
-                    state.last_encoded_capture_us = Some(capture_host_us);
-                    encode_and_send(state, flags, capture_host_us)?;
-                }
-            }
-            if last_acquire_log.elapsed() >= Duration::from_secs(1) {
-                tracing::debug!(
-                    timeouts = timeouts_since_log,
-                    acquired = acquired_since_log,
-                    "DXGI duplication reported no new frame for 1s"
-                );
-                timeouts_since_log = 0;
-                acquired_since_log = 0;
-                last_acquire_log = Instant::now();
-            }
-            continue;
-        };
-
         if last_acquire_log.elapsed() >= Duration::from_secs(1) {
             tracing::debug!(
                 acquired = acquired_since_log,
@@ -1132,86 +1376,46 @@ fn capture_loop(monitor: Monitor, flags: &CaptureFlags) -> Result<(), Box<dyn Er
             last_acquire_log = Instant::now();
         }
 
-        if source_device.is_none() {
-            source_device = Some(frame.device().clone());
-            source_desc = Some(*frame.texture_desc());
+        if let Some(frame) = acquired.as_ref() {
+            if source_device.is_none() {
+                source_device = Some(frame.device().clone());
+                source_desc = Some(*frame.texture_desc());
+                last_frame = create_last_frame_texture(frame.device(), frame.texture_desc());
+            }
+            if let Some(last) = last_frame.as_ref() {
+                unsafe {
+                    frame.device_context().CopyResource(last, frame.texture());
+                }
+            }
         }
-        if state.is_none() {
-            let (Some(device), Some(desc)) = (source_device.as_ref(), source_desc.as_ref()) else {
-                continue;
-            };
-            state = Some(initialize_encoder(
+
+        let source = match (source_device.as_ref(), source_desc.as_ref()) {
+            (Some(device), Some(desc)) => Some(SharedSource {
                 device,
                 desc,
-                desired_fps,
-                flags.codec,
-                desired_width,
-                desired_height,
-                desired_bitrate,
-                None,
-                flags.encode_quality,
-            )?);
-        }
-        let Some(state) = state.as_mut() else {
-            continue;
+                last_frame: last_frame.as_ref(),
+            }),
+            _ => None,
         };
-        let acquisition_gap_us =
-            previous_acquisition_us.map_or(0, |previous| capture_host_us.saturating_sub(previous));
-        previous_acquisition_us = Some(capture_host_us);
-        state.captured_since_log = state.captured_since_log.saturating_add(1);
-        let encode_due = state
-            .last_encoded_capture_us
-            .is_none_or(|last| capture_host_us.saturating_sub(last) >= frame_interval_us);
-        // Keep the encoder input at the newest desktop frame even when this
-        // acquisition is not due for encoding. On 70 Hz desktops the next frame
-        // can always arrive just under the 60 Hz deadline; skipping the copy
-        // here leaves NVENC re-encoding a single stale frame forever. Copy at
-        // most slightly faster than the encode cadence so a 300 Hz desktop does
-        // not turn into a 300 Hz GPU copy loop.
-        let copy_due = state
-            .last_copied_capture_us
-            .is_none_or(|last| capture_host_us.saturating_sub(last) >= frame_interval_us * 3 / 4);
-        if copy_due || encode_due {
-            state.last_copied_capture_us = Some(capture_host_us);
-            copy_frame_to_encoder(state, &frame);
+        for pipeline in pipelines.iter_mut() {
+            if let Err(error) = pipeline.step(source.as_ref(), acquired.as_ref(), capture_host_us) {
+                pipeline.fail(&error);
+            }
         }
-        if !encode_due {
-            drop(frame);
-            continue;
-        }
-        state.last_encoded_capture_us = Some(capture_host_us);
-
-        // Keep the duplication frame alive until the encoder has consumed the
-        // copied texture; releasing it first can let the GPU copy race with
-        // DXGI recycling the source and produce a black frame.
-        encode_and_send(state, flags, capture_host_us)?;
-        // Duplication can wake only when the desktop changes (for example at
-        // 60 Hz on a static test desktop). If the acquisition gap is longer than
-        // 1.5 frame intervals, encode a duplicate with the next frame's PTS so
-        // the stream still reaches the negotiated rate.
-        if acquisition_gap_us > frame_interval_us * 3 / 2 {
-            encode_and_send(
-                state,
-                flags,
-                capture_host_us.saturating_add(frame_interval_us),
-            )?;
-            state.last_encoded_capture_us = Some(capture_host_us);
-        }
-        drop(frame);
+        drop(acquired);
     }
-    Ok(())
 }
 
-fn copy_frame_to_encoder(
+fn copy_texture_to_encoder(
     state: &mut EncoderState,
-    frame: &windows_capture::dxgi_duplication_api::DxgiDuplicationFrame<'_>,
+    context: &ID3D11DeviceContext,
+    texture: &ID3D11Texture2D,
 ) {
     unsafe {
-        let context = frame.device_context();
         if state.converter.direct_copy {
-            context.CopyResource(&state.converter.encoder_texture, frame.texture());
+            context.CopyResource(&state.converter.encoder_texture, texture);
         } else {
-            context.CopyResource(&state.converter.source, frame.texture());
+            context.CopyResource(&state.converter.source, texture);
             render_converter(&state.converter, context);
         }
         sync_encoder_texture(&state.converter, context);
