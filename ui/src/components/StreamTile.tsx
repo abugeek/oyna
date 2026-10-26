@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FC } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { OrchardStreamInfo } from "../types/ipc";
+import { probeOpusDecoder } from "../lib/opusAudio";
+import { TileOpusPlayer } from "../lib/tileAudio";
+import type { OrchardStreamInfo, SetOrchardAudioArgs } from "../types/ipc";
 
 const VIDEO_MESSAGE_KIND = 1;
 const CODEC_H264 = 1;
@@ -56,6 +58,10 @@ export const StreamTile: FC<StreamTileProps> = ({
   const [message, setMessage] = useState<string>("");
   const [info, setInfo] = useState<OrchardStreamInfo | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [audioOn, setAudioOn] = useState(false);
+  const [audioAvailable, setAudioAvailable] = useState(false);
+  const audioOnRef = useRef(false);
+  const playerRef = useRef<TileOpusPlayer | null>(null);
 
   // Everything the connect closure needs, so reconnecting never re-subscribes.
   const aliveRef = useRef(true);
@@ -72,6 +78,47 @@ export const StreamTile: FC<StreamTileProps> = ({
     chainRef.current = chainRef.current.then(task).catch((error: unknown) => {
       console.warn("stream task failed", error);
     });
+  }, []);
+
+  const requestAudio = useCallback(
+    (enabled: boolean) => {
+      const args: SetOrchardAudioArgs = { enabled, opus: true };
+      void invoke("set_orchard_audio", { ...args, streamId }).catch((error: unknown) => {
+        console.warn(`stream ${streamId} audio request failed`, error);
+      });
+    },
+    [streamId],
+  );
+
+  const toggleAudio = useCallback(() => {
+    if (audioOnRef.current) {
+      audioOnRef.current = false;
+      setAudioOn(false);
+      requestAudio(false);
+      playerRef.current?.close();
+      playerRef.current = null;
+      return;
+    }
+    const player = new TileOpusPlayer();
+    player.start();
+    playerRef.current = player;
+    audioOnRef.current = true;
+    setAudioOn(true);
+    requestAudio(true);
+  }, [requestAudio]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void probeOpusDecoder().then((supported) => {
+      if (!cancelled) {
+        setAudioAvailable(supported);
+      }
+    });
+    return () => {
+      cancelled = true;
+      playerRef.current?.close();
+      playerRef.current = null;
+    };
   }, []);
 
   const drawLatest = useCallback(() => {
@@ -163,6 +210,9 @@ export const StreamTile: FC<StreamTileProps> = ({
     const channel = new Channel<ArrayBuffer>();
     channel.onmessage = (buffer: ArrayBuffer) => {
       const bytes = new Uint8Array(buffer);
+      if (playerRef.current?.handle(bytes)) {
+        return;
+      }
       if (bytes[0] !== VIDEO_MESSAGE_KIND || bytes.length < 13) {
         return;
       }
@@ -228,6 +278,9 @@ export const StreamTile: FC<StreamTileProps> = ({
       setStatus("live");
       setMessage("");
       void invoke("request_orchard_keyframe", { streamId }).catch(() => {});
+      if (audioOnRef.current) {
+        requestAudio(true);
+      }
     } catch (error: unknown) {
       closeDecoder();
       if (!aliveRef.current) {
@@ -244,7 +297,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       setStatus("error");
       setMessage(reason);
     }
-  }, [closeDecoder, drawLatest, host, pairingCode, port, scheduleReconnect, streamId]);
+  }, [closeDecoder, drawLatest, host, pairingCode, port, requestAudio, scheduleReconnect, streamId]);
 
   useEffect(() => {
     connectRef.current = connect;
@@ -432,10 +485,31 @@ export const StreamTile: FC<StreamTileProps> = ({
           textShadow: "0 1px 2px #000",
         }}
       >
-        <span title="Tiles decode H.264 only and have no audio. Open the host full-screen for sound, HEVC or AV1.">
+        <span title="Tiles decode H.264 only. Open the host full-screen for HEVC or AV1.">
           {name}
-          {info ? ` · ${info.width}×${info.height}@${info.fps} ${info.transport} · H.264, no audio` : ""}
+          {info ? ` · ${info.width}×${info.height}@${info.fps} ${info.transport} · H.264` : ""}
         </span>
+        <span style={{ display: "flex", gap: 4 }}>
+          {audioAvailable && status === "live" && (
+            <button
+              onClick={(event) => {
+                event.stopPropagation();
+                toggleAudio();
+              }}
+              style={{
+                pointerEvents: "auto",
+                background: audioOn ? "rgba(37,99,235,0.8)" : "rgba(0,0,0,0.45)",
+                color: "#e5e7eb",
+                border: "none",
+                borderRadius: 4,
+                cursor: "pointer",
+                padding: "1px 7px",
+              }}
+              title={audioOn ? "Mute this host" : "Play this host's sound (Opus)"}
+            >
+              {audioOn ? "🔊" : "🔇"}
+            </button>
+          )}
         <button
           onClick={(event) => {
             event.stopPropagation();
@@ -454,6 +528,7 @@ export const StreamTile: FC<StreamTileProps> = ({
         >
           ×
         </button>
+        </span>
       </div>
       {status !== "live" && (
         <div
