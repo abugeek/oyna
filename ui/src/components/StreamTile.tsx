@@ -432,9 +432,9 @@ export const StreamTile: FC<StreamTileProps> = ({
           textShadow: "0 1px 2px #000",
         }}
       >
-        <span>
+        <span title="Tiles decode H.264 only and have no audio. Open the host full-screen for sound, HEVC or AV1.">
           {name}
-          {info ? ` · ${info.width}×${info.height}@${info.fps} ${info.transport}` : ""}
+          {info ? ` · ${info.width}×${info.height}@${info.fps} ${info.transport} · H.264, no audio` : ""}
         </span>
         <button
           onClick={(event) => {
