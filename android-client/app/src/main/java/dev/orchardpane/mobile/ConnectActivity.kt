@@ -109,6 +109,16 @@ class ConnectActivity : Activity() {
             addView(pairingField)
             addView(errorView)
             addView(
+                Button(this@ConnectActivity).apply {
+                    text = "Share this screen (prototype)"
+                    setOnClickListener { startActivity(Intent(this@ConnectActivity, HostActivity::class.java)) }
+                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = 12.dp },
+            )
+            addView(
                 connect,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
