@@ -552,7 +552,7 @@ class MainActivity : ComponentActivity() {
             host = host,
             port = port,
             udp = udp,
-            forceH264 = quality.forceH264,
+            preferredCodec = quality.codec,
             pairingCode = pairingCode,
             requestedFps = quality.fps,
             telemetry = stats,
@@ -626,7 +626,7 @@ class MainActivity : ComponentActivity() {
                     }
                     statusView.text = getString(
                         R.string.status_stream,
-                        size.codec,
+                        size.codec.label,
                         size.width,
                         size.height,
                         size.fps,
@@ -809,7 +809,7 @@ class MainActivity : ComponentActivity() {
             fps = mode.fps,
             bitrateKbps = mode.bitrateCapBps / 1_000,
             qualityPercent = mode.cq,
-            forceH264 = mode.forceH264,
+            codec = mode.codec,
         ).normalized()
         policyTargetFps = mode.fps
         policyTargetBitrateKbps = mode.bitrateCapBps / 1_000
@@ -862,7 +862,7 @@ class MainActivity : ComponentActivity() {
         Log.i("OrchardMobile", "policy ${decision.reason} ${decision.mode.summary}")
         val geometryChanged = decision.mode.width != quality.width ||
             decision.mode.height != quality.height ||
-            decision.mode.forceH264 != quality.forceH264
+            decision.mode.codec != quality.codec
         if (geometryChanged) {
             quality = quality.copy(
                 width = decision.mode.width,
@@ -870,7 +870,7 @@ class MainActivity : ComponentActivity() {
                 fps = decision.mode.fps,
                 bitrateKbps = decision.mode.bitrateCapBps / 1_000,
                 qualityPercent = decision.mode.cq,
-                forceH264 = decision.mode.forceH264,
+                codec = decision.mode.codec,
             ).normalized()
             policyStartMode = decision.mode
             StreamQuality.save(this, quality)
@@ -954,7 +954,7 @@ class MainActivity : ComponentActivity() {
         lastVideoSize?.let { size ->
             statusView.text = getString(
                 R.string.status_stream,
-                size.codec,
+                size.codec.label,
                 size.width,
                 size.height,
                 fps,
@@ -1012,6 +1012,26 @@ class MainActivity : ComponentActivity() {
      * leaving the user on a black screen while keyframes loop.
      */
     private fun handleDecoderUnsupported() {
+        val nextCodec = CodecNegotiation.nextAfterReject(quality.codec) { option ->
+            DecoderCapabilities.manualSupports(option, quality.width, quality.height)
+        }
+        if (nextCodec != null) {
+            val rejected = quality.summary
+            val nextQuality = quality.copy(codec = nextCodec, automaticQuality = false)
+            policyStartMode = null
+            quality = nextQuality
+            StreamQuality.save(this, nextQuality)
+            updateQualityButton()
+            Toast.makeText(
+                this,
+                getString(R.string.decoder_fallback, rejected, nextQuality.summary),
+                Toast.LENGTH_LONG,
+            ).show()
+            if (sessionStarted) {
+                restartSession()
+            }
+            return
+        }
         val fallback = when {
             quality.width > 1920 || quality.height > 1080 ->
                 quality.copy(width = 1920, height = 1080).normalized()
@@ -1043,17 +1063,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showQuality() {
-        val hevc = !quality.forceH264
+        val codec = quality.codec
         val hardwareResolutions = StreamQuality.resolutions.filter {
-            DecoderCapabilities.hardwareSupports(hevc, it.width, it.height)
+            DecoderCapabilities.manualSupports(codec, it.width, it.height)
         }.ifEmpty { StreamQuality.resolutions }
         val resolutions = hardwareResolutions.toMutableList()
         val currentSupported = resolutions.any {
             it.width == quality.width && it.height == quality.height
         }
         if (!currentSupported) {
-            val label = if (DecoderCapabilities.hardwareSupports(
-                    hevc,
+            val label = if (DecoderCapabilities.manualSupports(
+                    codec,
                     quality.width,
                     quality.height,
                 )
@@ -1085,10 +1105,14 @@ class MainActivity : ComponentActivity() {
             else -> getString(R.string.quality_cq_value, value)
         }
         val qualityLabels = qualityValues.map(::qualityLabel)
-        val codecLabels = listOf(
-            getString(R.string.quality_codec_h264),
-            getString(R.string.quality_codec_hevc),
-        )
+        val codecOptions = VideoCodec.entries
+        val codecLabels = codecOptions.map { option ->
+            when (option) {
+                VideoCodec.H264 -> getString(R.string.quality_codec_h264)
+                VideoCodec.HEVC -> getString(R.string.quality_codec_hevc)
+                VideoCodec.AV1 -> getString(R.string.quality_codec_av1)
+            }
+        }
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1172,7 +1196,7 @@ class MainActivity : ComponentActivity() {
         )
         addRow(jitterSpinner)
         addLabel(getString(R.string.quality_codec))
-        val codecSpinner = spinner(codecLabels, if (quality.forceH264) 0 else 1)
+        val codecSpinner = spinner(codecLabels, codecOptions.indexOf(quality.codec).coerceAtLeast(0))
         addRow(codecSpinner)
         fun setManualEnabled(enabled: Boolean) {
             resolutionSpinner.isEnabled = enabled
@@ -1219,6 +1243,20 @@ class MainActivity : ComponentActivity() {
                     return@setOnClickListener
                 }
                 val resolution = resolutions[resolutionSpinner.selectedItemPosition]
+                val selectedCodec = codecOptions[codecSpinner.selectedItemPosition]
+                if (!automaticMode && !DecoderCapabilities.manualSupports(
+                        selectedCodec,
+                        resolution.width,
+                        resolution.height,
+                    )
+                ) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        getString(R.string.quality_codec_unavailable, selectedCodec.label),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    return@setOnClickListener
+                }
                 val updated = if (automaticMode) {
                     quality.copy(automaticQuality = true, intent = selectedIntent)
                 } else {
@@ -1228,7 +1266,7 @@ class MainActivity : ComponentActivity() {
                         fps = fpsValues[fpsSpinner.selectedItemPosition],
                         bitrateKbps = bitrate ?: quality.bitrateKbps,
                         qualityPercent = qualityValues[qualitySpinner.selectedItemPosition],
-                        forceH264 = codecSpinner.selectedItemPosition == 0,
+                        codec = selectedCodec,
                         maxJitterMs = jitterValues[jitterSpinner.selectedItemPosition],
                         automaticQuality = false,
                         intent = selectedIntent,

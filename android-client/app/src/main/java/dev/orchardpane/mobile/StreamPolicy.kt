@@ -39,8 +39,8 @@ data class PolicyCapabilities(
                 manager?.getDisplay(Display.DEFAULT_DISPLAY)?.mode?.refreshRate
                     ?.roundToInt() ?: 60
             }.getOrDefault(60).coerceIn(30, 120)
-            val h264 = DecoderCapabilities.limits(hevc = false).toPolicy()
-            val hevc = DecoderCapabilities.limits(hevc = true).toPolicy()
+            val h264 = DecoderCapabilities.limits(VideoCodec.H264).toPolicy()
+            val hevc = DecoderCapabilities.limits(VideoCodec.HEVC).toPolicy()
             // The Android quality matrix measured H.264 as the best
             // quality-per-bit default at 1080p60; many vendor HEVC decoders
             // fall behind at the same size. Automatic mode starts on H.264.
@@ -66,14 +66,12 @@ data class PolicyMode(
     val width: Int,
     val height: Int,
     val fps: Int,
-    val codec: Int,
+    val codec: VideoCodec,
     val cq: Int,
     val bitrateCapBps: Int,
 ) {
-    val forceH264: Boolean get() = codec != 2
-
     val summary: String
-        get() = "${width}x${height}@$fps ${if (forceH264) "H.264" else "HEVC"} " +
+        get() = "${width}x${height}@$fps ${codec.label} " +
             "CQ$cq ${bitrateCapBps / 1_000}kbps"
 }
 
@@ -188,7 +186,7 @@ class StreamPolicy private constructor(
                     startMode.width,
                     startMode.height,
                     startMode.fps,
-                    startMode.codec,
+                    startMode.codec.wire,
                     startMode.cq,
                     startMode.bitrateCapBps,
                     nowMs,
@@ -210,7 +208,7 @@ class StreamPolicy private constructor(
                 width = values[0].toInt(),
                 height = values[1].toInt(),
                 fps = values[2].toInt(),
-                codec = values[3].toInt(),
+                codec = VideoCodec.fromWire(values[3].toInt()) ?: VideoCodec.H264,
                 cq = values[4].toInt(),
                 bitrateCapBps = values[5].toInt(),
             )
