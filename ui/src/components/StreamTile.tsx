@@ -54,6 +54,11 @@ export const StreamTile: FC<StreamTileProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sizeRef = useRef({ width: 1920, height: 1080 });
   const buttonsRef = useRef(0);
+  // Keys currently held on the host, by DOM code, with the character sent on
+  // key-down. Key-up must repeat that character: with Shift released first the
+  // browser reports "1" for a key that went down as "!", and the host would
+  // never see the original key come up.
+  const heldKeysRef = useRef(new Map<string, string | null>());
   const [status, setStatus] = useState<TileStatus>("connecting");
   const [message, setMessage] = useState<string>("");
   const [info, setInfo] = useState<OrchardStreamInfo | null>(null);
@@ -400,19 +405,38 @@ export const StreamTile: FC<StreamTileProps> = ({
       send(x, y, buttonsRef.current, 3, event.deltaY > 0 ? -120 : 120);
     };
     const onContextMenu = (event: MouseEvent) => event.preventDefault();
-    const sendKey = (event: KeyboardEvent, down: boolean) => {
+    const held = heldKeysRef.current;
+    const sendKey = (domCode: string, keyChar: string | null, down: boolean) => {
+      void invoke("send_orchard_key", { domCode, keyChar, down, streamId }).catch(() => {});
+    };
+    const releaseAllKeys = () => {
+      for (const [domCode, keyChar] of held) {
+        sendKey(domCode, keyChar, false);
+      }
+      held.clear();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "F5" || event.key === "F12") return;
       event.preventDefault();
-      void invoke("send_orchard_key", {
-        domCode: event.code,
-        keyChar: event.key.length === 1 ? event.key : null,
-        down,
-        streamId,
-      }).catch(() => {});
+      const keyChar = event.key.length === 1 ? event.key : null;
+      // Auto-repeat re-sends the same character; only the first press records it.
+      if (!held.has(event.code)) {
+        held.set(event.code, keyChar);
+      }
+      sendKey(event.code, held.get(event.code) ?? keyChar, true);
     };
-    const onKeyDown = (event: KeyboardEvent) => sendKey(event, true);
-    const onKeyUp = (event: KeyboardEvent) => sendKey(event, false);
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "F5" || event.key === "F12") return;
+      event.preventDefault();
+      if (!held.has(event.code)) {
+        // Released without a recorded press (focus arrived mid-press): nothing to undo.
+        return;
+      }
+      sendKey(event.code, held.get(event.code) ?? null, false);
+      held.delete(event.code);
+    };
     const onBlur = () => {
+      releaseAllKeys();
       if (buttonsRef.current !== 0) {
         buttonsRef.current = 0;
         send(0, 0, 0, 2);
@@ -437,6 +461,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       canvas.removeEventListener("keydown", onKeyDown);
       canvas.removeEventListener("keyup", onKeyUp);
       canvas.removeEventListener("blur", onBlur);
+      releaseAllKeys();
     };
   }, [focused, status, streamId]);
 
