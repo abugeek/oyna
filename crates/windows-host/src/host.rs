@@ -1069,6 +1069,10 @@ fn nal_ranges(data: &[u8]) -> Vec<(usize, usize, usize)> {
 mod tests {
     use super::*;
 
+    /// `PARAMETER_SETS` is process-global and these two tests clear it. Keep
+    /// them from racing each other when cargo runs the suite in parallel.
+    static PARAMETER_SET_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[tokio::test]
     async fn timing_packet_cannot_leave_before_the_ack_gate_opens() {
         let (tx, mut rx) = mpsc::channel(8);
@@ -1142,6 +1146,7 @@ mod tests {
 
     #[test]
     fn av1_keyframe_without_sequence_header_gets_the_cached_one() {
+        let _serial = PARAMETER_SET_TEST_LOCK.lock().unwrap();
         if let Some(cache) = PARAMETER_SETS.get() {
             cache.lock().unwrap().clear();
         }
@@ -1164,6 +1169,7 @@ mod tests {
 
     #[test]
     fn partial_keyframe_gets_missing_parameter_sets_prepended() {
+        let _serial = PARAMETER_SET_TEST_LOCK.lock().unwrap();
         if let Some(cache) = PARAMETER_SETS.get() {
             cache.lock().unwrap().clear();
         }

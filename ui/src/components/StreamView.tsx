@@ -1340,12 +1340,21 @@ export function StreamView({ onClose }: { onClose: () => void }) {
     // the host from producing a stream this machine cannot display.
     const nativeRequested = NATIVE_SUPPORTED && nativeWanted && !nativeFailedRef.current;
     // The hello lists every codec this machine can hardware-decode; the host
-    // picks the best one it can also hardware-encode (AV1, HEVC, H.264). A
-    // pinned mode offers only that codec. The native presenter has no AV1
-    // decoder, so AV1 is offered on the WebCodecs path only.
+    // picks the best one it can also hardware-encode. Auto prefers HEVC then
+    // H.264; AV1 stays a manual choice until its rate control is tuned. The
+    // Windows presenter decodes AV1 through Media Foundation; on macOS
+    // VideoToolbox AV1 needs M3/A17 Pro or newer, so the native layer is
+    // probed before AV1 is offered.
     let canDecodeHevc = nativeRequested;
     let canDecodeAv1 = false;
-    if (!nativeRequested) {
+    if (nativeRequested) {
+      canDecodeAv1 =
+        codecMode === "av1" &&
+        (IS_WINDOWS ||
+          (await invoke<boolean>("native_video_supports_codec", { codec: 3 }).catch(
+            () => false,
+          )));
+    } else {
       canDecodeHevc =
         codecMode !== "h264" &&
         (await canHardwareDecode(
@@ -1354,7 +1363,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
           resolution.height,
         ));
       canDecodeAv1 =
-        (codecMode === "auto" || codecMode === "av1") &&
+        codecMode === "av1" &&
         (await canHardwareDecode(
           av1Codec(resolution.width, resolution.height, fps),
           resolution.width,
@@ -1365,7 +1374,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
       setStatus("error");
       setMessage(
         nativeRequested
-          ? "The native video path cannot decode AV1. Turn it off or choose another codec."
+          ? "The native presenter on this Mac cannot decode AV1 (VideoToolbox needs an M3/A17 Pro or newer). Turn it off or choose another codec."
           : "This WebView2 build has no hardware AV1 decoder. Install the AV1 Video Extension or choose another codec.",
       );
       return;
@@ -1814,7 +1823,7 @@ export function StreamView({ onClose }: { onClose: () => void }) {
           streamWidth: info.width,
           streamHeight: info.height,
           fps: info.fps,
-          codec: info.codec === "hevc" ? 2 : 1,
+          codec: info.codec === "av1" ? 3 : info.codec === "hevc" ? 2 : 1,
         });
         if (cancelled) {
           await invoke("disable_native_video").catch(() => {});
@@ -1835,15 +1844,18 @@ export function StreamView({ onClose }: { onClose: () => void }) {
         setNativeActive(false);
         setFallbackNotice(`Native video unavailable (${String(error)}); using WebCodecs.`);
         const decoder = decoderRef.current;
-        if (info.codec === "h264" && decoder) {
+        if ((info.codec === "h264" || info.codec === "av1") && decoder) {
           try {
             decoder.configure({
-              codec: avcCodec(info.width, info.height, info.fps),
+              codec:
+                info.codec === "av1"
+                  ? av1Codec(info.width, info.height, info.fps)
+                  : avcCodec(info.width, info.height, info.fps),
               optimizeForLatency: true,
               hardwareAcceleration: "prefer-hardware",
             });
             decoderReadyRef.current = true;
-            decoderKindRef.current = "h264";
+            decoderKindRef.current = info.codec;
           } catch {
             // Leave the error visible; the next manual connect can retry.
           }
@@ -2607,9 +2619,9 @@ export function StreamView({ onClose }: { onClose: () => void }) {
               value={codecMode}
               onChange={(event) => setCodecMode(event.target.value as CodecMode)}
               disabled={live || status === "connecting"}
-              title="Auto uses the best codec both sides can hardware-accelerate: AV1, then HEVC, then H.264. A pinned codec is never swapped for a better one."
+              title="Auto prefers HEVC, then H.264. AV1 stays a manual choice until its rate control is tuned. A pinned codec is never swapped for a better one."
             >
-              <option value="auto">Auto (AV1 → HEVC → H.264)</option>
+              <option value="auto">Auto (HEVC → H.264)</option>
               <option value="av1">AV1</option>
               <option value="hevc">HEVC</option>
               <option value="h264">H.264</option>
