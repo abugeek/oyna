@@ -2,7 +2,7 @@
 //!
 //! A full frame must not be serialized at 1.0x bitrate: that fills the access
 //! point queue for an entire frame interval and adds avoidable jitter. This
-//! token bucket sends a bounded microburst at 2.5x-3x the negotiated bitrate,
+//! token bucket sends a bounded microburst at 1.5x the negotiated bitrate,
 //! then waits. The burst cap is the important safety valve on Wi-Fi.
 
 use std::time::{Duration, Instant};
@@ -14,7 +14,7 @@ use thiserror::Error;
 pub struct PacerConfig {
     /// Negotiated video bitrate in bits per second.
     pub target_bitrate_bps: u32,
-    /// Multiplier over the negotiated bitrate. Production default: 2.75.
+    /// Multiplier over the negotiated bitrate. Production default: 1.5.
     pub multiplier: f64,
     /// Maximum bytes released in one burst before the bucket refills.
     pub max_burst_bytes: u32,

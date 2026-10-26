@@ -52,10 +52,10 @@ use crate::retransmit::{RetransmitCache, RetransmitError};
 use crate::uplink::UplinkOpener;
 
 const DEFAULT_MAX_DATAGRAM_SIZE: usize = crate::packet::MAX_DATAGRAM_SIZE;
-const DEFAULT_BURST_BYTES: u32 = 9_600;
+const DEFAULT_BURST_BYTES: u32 = 4_800;
 const DEFAULT_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_CACHE_FRAMES: usize = 120;
-const PACING_MULTIPLIER: f64 = 2.75;
+const PACING_MULTIPLIER: f64 = 1.5;
 const ABR_INCREASE_INTERVAL: Duration = Duration::from_millis(250);
 const ABR_MAX_PARITY: u8 = 4;
 const HEARTBEAT_PAYLOAD_SIZE: usize = 8;

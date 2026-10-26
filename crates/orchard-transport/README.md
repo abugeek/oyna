@@ -105,7 +105,7 @@ C ABI: `opv2_sender_send_audio`, `opv2_sender_set_audio_redundancy`,
 | `reassembler` | Bounded FEC-first frame assembly and completeness |
 | `nack` | Reorder/tail grace, deficit-only NACK requests, retry bounds |
 | `retransmit` | Bounded cache and retransmit-flagged NACK responses |
-| `pacer` | 2.5x-3x microburst token bucket with burst cap |
+| `pacer` | 1.5x microburst token bucket with burst cap |
 | `abr` | Receiver-report bitrate, parity, and resolution-rung controller |
 | `audio` | Opus audio datagram framing, sender repair cache, receiver jitter/NACK buffer |
 | `sender` | Bounded queue and background UDP sender, cache, pacer, and ABR |
