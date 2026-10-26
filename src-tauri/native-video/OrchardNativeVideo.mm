@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <dlfcn.h>
 #include <unistd.h>
 #include <vector>
 
@@ -68,6 +69,7 @@ public:
     __strong AVSampleBufferDisplayLayer *layer = nil;
     __strong dispatch_queue_t queue = nullptr;
     CMVideoFormatDescriptionRef format = nullptr;
+    __strong NSData *av1cRecord = nil;
     VTDecompressionSessionRef probe = nullptr;
     bool probeEnabled = false;
     std::atomic<uint64_t> probeFrames{0};
@@ -603,11 +605,21 @@ static void OrchardSetupProbe(OrchardVideoHandle *handle) {
             @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
         (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{},
     };
+    NSDictionary *decoderSpecification = nil;
+    if (handle->codec == 3 && handle->av1cRecord != nil) {
+        NSDictionary *atoms = @{@"av1C": handle->av1cRecord};
+        decoderSpecification = @{
+            (__bridge NSString *)
+                kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder : @YES,
+            (__bridge NSString *)
+                kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms : atoms,
+        };
+    }
     VTDecompressionSessionRef session = nullptr;
     const OSStatus status = VTDecompressionSessionCreate(
         kCFAllocatorDefault,
         handle->format,
-        nullptr,
+        decoderSpecification != nil ? (__bridge CFDictionaryRef)decoderSpecification : nullptr,
         (__bridge CFDictionaryRef)attributes,
         nullptr,
         &session);
@@ -629,7 +641,8 @@ static void OrchardSaveProbeImage(OrchardVideoHandle *handle,
                                   size_t width,
                                   size_t height,
                                   size_t stride) {
-    if (handle->probeSaved || base == nullptr || width == 0 || height == 0) {
+    if (handle->probeSaved || base == nullptr || width == 0 || height == 0 ||
+        handle->probeFrames.load() < 30) {
         return;
     }
     handle->probeSaved = true;
@@ -821,7 +834,8 @@ static CMVideoFormatDescriptionRef OrchardCreateFormat(const std::vector<NSData 
     return format;
 }
 
-static CMVideoFormatDescriptionRef OrchardCreateAV1Format(NSData *data, int width, int height) {
+static CMVideoFormatDescriptionRef OrchardCreateAV1Format(NSData *data, int width, int height,
+                                                          NSData **recordOut) {
     NSData *sequenceHeader = OrchardAv1SequenceHeader(data);
     if (sequenceHeader == nil) {
         OrchardLog(@"AV1 keyframe did not contain a sequence header OBU");
@@ -833,6 +847,9 @@ static CMVideoFormatDescriptionRef OrchardCreateAV1Format(NSData *data, int widt
         return nullptr;
     }
     NSData *record = OrchardAv1ConfigurationRecord(sequenceHeader, parameters);
+    if (recordOut != nullptr) {
+        *recordOut = record;
+    }
     NSDictionary *atoms = @{@"av1C": record};
     NSDictionary *extensions = @{
         (__bridge NSString *)kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms : atoms,
@@ -878,6 +895,20 @@ static NSData *OrchardAV1SampleData(NSData *data) {
     return sample.length > 0 ? sample : data;
 }
 
+static void OrchardLogStats(OrchardVideoHandle *handle, int layerStatus) {
+    const NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - handle->lastLog < 1.0) {
+        return;
+    }
+    handle->lastLog = now;
+    OrchardLog(@"frames=%llu keyframes=%llu status=%d ready=%d failures=%llu",
+               static_cast<unsigned long long>(handle->frames.load()),
+               static_cast<unsigned long long>(handle->keyframes.load()),
+               layerStatus,
+               handle->ready.load(),
+               static_cast<unsigned long long>(handle->failures.load()));
+}
+
 static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t ptsUs, bool keyframe) {
     if (handle == nullptr || handle->layer == nil) {
         return;
@@ -894,7 +925,10 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
     }
     if (handle->codec == 3) {
         if (keyframe && handle->format == nullptr) {
-            handle->format = OrchardCreateAV1Format(data, handle->streamWidth, handle->streamHeight);
+            NSData *record = nil;
+            handle->format =
+                OrchardCreateAV1Format(data, handle->streamWidth, handle->streamHeight, &record);
+            handle->av1cRecord = record;
             if (handle->format == nullptr) {
                 handle->failures.fetch_add(1);
                 OrchardLog(@"AV1 keyframe without a usable sequence header");
@@ -983,6 +1017,7 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
                 flushWithRemovalOfDisplayedImage:YES
                              completionHandler:^{}];
         }
+        OrchardLogStats(handle, layerStatus);
         return;
     }
 
@@ -1095,16 +1130,7 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
         [handle->layer.sampleBufferRenderer flushWithRemovalOfDisplayedImage:YES completionHandler:^{}];
     }
 
-    const NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    if (now - handle->lastLog >= 1.0) {
-        handle->lastLog = now;
-        OrchardLog(@"frames=%llu keyframes=%llu status=%d ready=%d failures=%llu",
-                   static_cast<unsigned long long>(handle->frames.load()),
-                   static_cast<unsigned long long>(handle->keyframes.load()),
-                   layerStatus,
-                   handle->ready.load(),
-                   static_cast<unsigned long long>(handle->failures.load()));
-    }
+    OrchardLogStats(handle, layerStatus);
 }
 
 extern "C" {
@@ -1237,10 +1263,19 @@ int orchard_native_video_supports_codec(int codec) {
     if (codec != 3) {
         return 0;
     }
-    if (@available(macOS 14.0, *)) {
-        return VTIsHardwareDecodeSupported(static_cast<CMVideoCodecType>(0x61763031)) ? 1 : 0;
+    // Avoid @available here: clang lowers it to ___isPlatformVersionAtLeast,
+    // which is not linked by the cc crate against this old deployment target.
+    NSOperatingSystemVersion av1System = {14, 0, 0};
+    if (![[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:av1System]) {
+        return 0;
     }
-    return 0;
+    using SupportsCodecFn = bool (*)(CMVideoCodecType);
+    static SupportsCodecFn supports = reinterpret_cast<SupportsCodecFn>(
+        dlsym(RTLD_DEFAULT, "VTIsHardwareDecodeSupported"));
+    if (supports == nullptr) {
+        return 0;
+    }
+    return supports(static_cast<CMVideoCodecType>(0x61763031)) ? 1 : 0;
 }
 
 void orchard_native_video_reset(void *pointer) {
@@ -1253,6 +1288,7 @@ void orchard_native_video_reset(void *pointer) {
             CFRelease(handle->format);
             handle->format = nullptr;
         }
+        handle->av1cRecord = nil;
         if (handle->probe != nullptr) {
             VTDecompressionSessionWaitForAsynchronousFrames(handle->probe);
             VTDecompressionSessionInvalidate(handle->probe);

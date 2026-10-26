@@ -312,7 +312,7 @@ mod imp {
         }
         if FIRST_PUSH.swap(false, Ordering::Relaxed) {
             super::append_file_log(&format!(
-                "routing first HEVC frame to native layer: {} bytes pts={pts_us} keyframe={keyframe}",
+                "routing first frame to native layer: {} bytes pts={pts_us} keyframe={keyframe}",
                 data.len()
             ));
         }
