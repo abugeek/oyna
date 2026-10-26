@@ -8,8 +8,8 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.hardware.display.DisplayManager
@@ -24,10 +24,14 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
+import android.util.DisplayMetrics
 import android.util.Log
-import android.view.WindowManager
+import android.view.Display
+import android.view.Surface
 import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
@@ -55,7 +59,7 @@ import kotlin.concurrent.thread
 class ScreenHostService : Service() {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
-    private var encoder: MediaCodec? = null
+    @Volatile private var encoder: MediaCodec? = null
     private var server: ServerSocket? = null
     private var pairing: PairingStore? = null
     private var audio: PlaybackAudioCapture? = null
@@ -65,8 +69,9 @@ class ScreenHostService : Service() {
 
     private class Frame(val data: ByteArray, val ptsUs: Long, val keyframe: Boolean)
 
-    private var width = 0
-    private var height = 0
+    @Volatile private var width = 0
+    @Volatile private var height = 0
+    private var densityDpi = 0
     private var streamStartUs = 0L
     private var codecConfig: ByteArray? = null
     private val clientLock = Any()
@@ -162,31 +167,19 @@ class ScreenHostService : Service() {
             }
         }, null)
 
-        val bounds = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-        val longSide = maxOf(bounds.width(), bounds.height())
-        val scale = minOf(1.0, MAX_LONG_SIDE.toDouble() / longSide)
-        width = (bounds.width() * scale).toInt() and 1.inv()
-        height = (bounds.height() * scale).toInt() and 1.inv()
-        val densityDpi = resources.displayMetrics.densityDpi
+        val (captureWidth, captureHeight) = captureSize()
+        width = captureWidth
+        height = captureHeight
+        densityDpi = resources.displayMetrics.densityDpi
         streamStartUs = SystemClock.elapsedRealtimeNanos() / 1000
 
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
-            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
-            setInteger(MediaFormat.KEY_PRIORITY, 0)
-        }
-        val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        val surface = codec.createInputSurface()
-        codec.start()
+        val (codec, surface) = createEncoder(width, height)
         encoder = codec
         display = projection.createVirtualDisplay(
             "orchardpane-host", width, height, densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null,
         )
+        getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
         audio = PlaybackAudioCapture(this, projection, streamStartUs) { opus, ptsUs ->
             val session = synchronized(clientLock) { client }
             if (session != null && session.ready && session.audioOn) {
@@ -209,6 +202,68 @@ class ScreenHostService : Service() {
         thread(name = "orchard-accept") { acceptLoop(socket) }
         advertise(store != null)
         Log.i(TAG, "listening on port $PORT, ${if (store != null) "pinned TLS pairing" else "unpaired LAN mode"}")
+    }
+
+    /** Capture size for the display's current rotation, scaled so the long side is at most [MAX_LONG_SIDE]. */
+    private fun captureSize(): Pair<Int, Int> {
+        val real = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(real)
+        val scale = minOf(1.0, MAX_LONG_SIDE.toDouble() / maxOf(real.widthPixels, real.heightPixels))
+        return Pair((real.widthPixels * scale).toInt() and 1.inv(), (real.heightPixels * scale).toInt() and 1.inv())
+    }
+
+    private fun createEncoder(w: Int, h: Int): Pair<MediaCodec, Surface> {
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
+            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
+            setInteger(MediaFormat.KEY_PRIORITY, 0)
+        }
+        val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val surface = codec.createInputSurface()
+        codec.start()
+        return Pair(codec, surface)
+    }
+
+    /**
+     * The picture size is part of the viewer handshake, so a rotation is handled
+     * by re-creating the encoder at the new size and ending the viewer's session;
+     * the viewer reconnects (same address, no new consent prompt) and gets the new
+     * size. The display listener runs on the main thread.
+     */
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId != Display.DEFAULT_DISPLAY || !running.get()) return
+            val (newWidth, newHeight) = captureSize()
+            if (newWidth == width && newHeight == height) return
+            Log.i(TAG, "display rotated: ${width}x$height -> ${newWidth}x$newHeight")
+            val previous = encoder
+            val (codec, surface) = try {
+                createEncoder(newWidth, newHeight)
+            } catch (error: Exception) {
+                Log.e(TAG, "could not re-create the encoder for the rotated display", error)
+                return
+            }
+            synchronized(clientLock) {
+                width = newWidth
+                height = newHeight
+                codecConfig = null
+                gop.clear()
+                encoder = codec
+                client?.let { runCatching { it.socket.close() } }
+            }
+            display?.resize(newWidth, newHeight, densityDpi)
+            display?.surface = surface
+            thread(name = "orchard-encode-drain") { drainEncoder(codec) }
+            runCatching { previous?.stop() }
+            runCatching { previous?.release() }
+        }
     }
 
     private fun advertise(paired: Boolean) {
@@ -500,7 +555,7 @@ class ScreenHostService : Service() {
             val index = try {
                 codec.dequeueOutputBuffer(info, 100_000)
             } catch (error: Exception) {
-                if (running.get()) Log.w(TAG, "encoder stopped", error)
+                if (running.get() && codec === encoder) Log.w(TAG, "encoder stopped", error)
                 return
             }
             if (index < 0) continue
@@ -586,6 +641,7 @@ class ScreenHostService : Service() {
     override fun onDestroy() {
         running.set(false)
         settings().unregisterOnSharedPreferenceChangeListener(viewOnlyListener)
+        runCatching { getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener) }
         runCatching { unregisterReceiver(consentReceiver) }
         runCatching { nsdListener?.let { nsd?.unregisterService(it) } }
         runCatching { server?.close() }

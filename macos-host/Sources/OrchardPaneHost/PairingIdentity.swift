@@ -13,6 +13,7 @@ struct PairingIdentity {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         let archive = directory.appendingPathComponent("identity.p12")
         let passwordFile = directory.appendingPathComponent("archive-password")
+        Self.retireLegacyIdentity(directory: directory, archive: archive, passwordFile: passwordFile, keyFile: keyFile)
         if !FileManager.default.fileExists(atPath: archive.path) {
             var passwordBytes = [UInt8](repeating: 0, count: 32)
             guard SecRandomCopyBytes(kSecRandomDefault, passwordBytes.count, &passwordBytes) == errSecSuccess else {
@@ -89,6 +90,55 @@ struct PairingIdentity {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keyFile)
         self.identity = identity
         self.credential = credential
+    }
+
+    /// Identities generated before the X.509 v3 fix hold a v1 certificate that
+    /// rustls rejects. Move them aside so a fresh v3 identity and pairing file are
+    /// made; clients then have to pair again, which is logged. The old files are
+    /// kept with a `.v1` suffix rather than deleted.
+    private static func retireLegacyIdentity(directory: URL, archive: URL, passwordFile: URL, keyFile: String) {
+        let manager = FileManager.default
+        let certificate = directory.appendingPathComponent("host.pem")
+        guard manager.fileExists(atPath: archive.path),
+              let pem = try? String(contentsOf: certificate, encoding: .utf8),
+              let der = derFromPEM(pem), isLegacyV1(der) else { return }
+        log("TLS identity uses an old X.509 v1 certificate; regenerating it. Clients must pair again with the new pairing file.")
+        for url in [archive, passwordFile, certificate] {
+            let backup = url.appendingPathExtension("v1")
+            try? manager.removeItem(at: backup)
+            do { try manager.moveItem(at: url, to: backup) } catch {
+                log("could not move \(url.lastPathComponent) aside: \(error.localizedDescription)")
+            }
+        }
+        if manager.fileExists(atPath: keyFile) {
+            let backup = URL(fileURLWithPath: keyFile + ".v1")
+            try? manager.removeItem(at: backup)
+            do { try manager.moveItem(at: URL(fileURLWithPath: keyFile), to: backup) } catch {
+                log("could not move the pairing file aside: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    static func derFromPEM(_ pem: String) -> Data? {
+        let body = pem.split(separator: "\n").filter { !$0.hasPrefix("-----") }.joined()
+        return Data(base64Encoded: body)
+    }
+
+    /// A v1 certificate's TBSCertificate starts with the serial INTEGER; v2/v3 start
+    /// with the explicit [0] version field.
+    static func isLegacyV1(_ der: Data) -> Bool {
+        let bytes = [UInt8](der)
+        func skipHeader(at index: Int) -> Int? {
+            guard index + 1 < bytes.count else { return nil }
+            let first = bytes[index + 1]
+            if first < 0x80 { return index + 2 }
+            let count = Int(first & 0x7F)
+            return index + 2 + count <= bytes.count ? index + 2 + count : nil
+        }
+        guard bytes.first == 0x30, let tbs = skipHeader(at: 0),
+              tbs < bytes.count, bytes[tbs] == 0x30, let inner = skipHeader(at: tbs),
+              inner < bytes.count else { return false }
+        return bytes[inner] == 0x02
     }
 
     private static func run(_ arguments: [String]) throws {
