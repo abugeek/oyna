@@ -10,6 +10,11 @@ final class VideoPresenter {
     private let clock: PlaybackClock
     private var timelineAnchorPtsUs: UInt64?
     private var started = false
+    /// Set when the renderer needs to restart at the next frame's PTS instead
+    /// of the session anchor. Re-anchoring at the session start after a decode
+    /// error rewinds the media clock by the whole session and freezes the
+    /// picture until it catches up.
+    private var rebaseOnNextFrame = false
     /// Frames handed to the synchronizer, with the local time each is due.
     private var frameMarks: [(ptsUs: UInt64, target: CFTimeInterval)] = []
 
@@ -36,16 +41,27 @@ final class VideoPresenter {
         if frameMarks.count > 16 {
             frameMarks.removeFirst(frameMarks.count - 16)
         }
-        if !started || anchorPts != timelineAnchorPtsUs {
+        if layer.status == .failed || layer.requiresFlushToResumeDecoding {
+            // A decode error leaves the layer failed and the synchronizer's
+            // timeline stale; flush it and restart at the next frame.
+            receiver.flush()
+            layer.flushAndRemoveImage()
+            started = false
+            rebaseOnNextFrame = true
+        }
+        if !started || rebaseOnNextFrame || anchorPts != timelineAnchorPtsUs {
             // Start the synchronizer slightly before the anchor so the first
             // frame is presented on the same schedule as the first audio
-            // packet rather than instantly.
-            let startPts = anchorPts > clock.startupDelayUs
-                ? anchorPts - clock.startupDelayUs
+            // packet rather than instantly. After a recovery, rebase on the
+            // live frame instead of rewinding to the session start.
+            let basePts = rebaseOnNextFrame ? frame.ptsMicroseconds : anchorPts
+            let startPts = basePts > clock.startupDelayUs
+                ? basePts - clock.startupDelayUs
                 : 0
             synchronizer.setRate(1, time: CMTime(value: Int64(startPts), timescale: 1_000_000))
             timelineAnchorPtsUs = anchorPts
             started = true
+            rebaseOnNextFrame = false
         }
         let ready = CMReadySampleBuffer<CMSampleBuffer.DynamicContent>(unsafeBuffer: sample)
         switch receiver.enqueueImmediately(ready) {
@@ -76,8 +92,10 @@ final class VideoPresenter {
 
     func reset() {
         receiver.flush()
+        layer.flushAndRemoveImage()
         started = false
         timelineAnchorPtsUs = nil
         frameMarks.removeAll()
+        rebaseOnNextFrame = true
     }
 }

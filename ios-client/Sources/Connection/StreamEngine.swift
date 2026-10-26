@@ -252,7 +252,11 @@ actor StreamEngine {
             decoder.reset()
             await callbacks.onNotice("Recovering video…")
             try await requestKeyframe()
-            if consecutiveErrors >= 5 { throw error }
+            // A burst of corrupt access units is normal when a few datagrams
+            // are lost. Keep the session and keep asking for an IDR; only tear
+            // the transport down when nothing has decoded for several seconds.
+            // The old five-error threshold reconnected on a 100 ms loss burst.
+            if ProcessInfo.processInfo.systemUptime - lastVideo > 5 { throw error }
         }
     }
 
@@ -290,7 +294,7 @@ actor StreamEngine {
             decoder?.reset()
             await callbacks.onNotice("Recovering video…")
         }
-        if videoStalled > 30 { throw ClientError.timeout }
+        if videoStalled > 10 { throw ClientError.timeout }
         if let receiver, streamDescription?.transport == 1 {
             let (keyframe, controls) = receiver.poll()
             let tcpControls = await sendUplink(controls, receiver: receiver)
