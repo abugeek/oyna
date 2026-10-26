@@ -276,6 +276,20 @@ HEVC uses `hev1.1.6.L150/L153/L156.B0` for 1080p60/1440p60/1440p120 and
 The log reports the negotiated size and a once-per-second line with fps,
 Mbps, frame count and keyframe count.
 
+## Several viewers, view-only and approval
+
+Each viewer gets its own ScreenCaptureKit stream and encoder, so one Mac can
+serve a phone and a laptop at the same time.
+
+- `--max-viewers N` sets the limit (default 4, maximum 8).
+- `--view-only` makes every viewer watch-only: mouse, keyboard and clipboard
+  are ignored.
+- `--require-consent` shows a dialog on this Mac for each viewer: *Allow
+  control*, *Watch only* or *Refuse*. No answer within 25 seconds refuses.
+
+Every viewer costs encoder time and bandwidth, and `--match-refresh` changes
+the display mode for everyone, so keep the limit low on a base-model Mac.
+
 ## Encoder notes
 
 - **HEVC Main** by default (H.264 High as the negotiated fallback), 4:2:0,
@@ -352,7 +366,7 @@ big-endian.
 | 1440p reverts to 1080p after idle | Set the mode with the persistent Core Graphics configuration API and keep the display awake |
 | Stream connects but mouse/keyboard do nothing | Accessibility permission missing |
 | `bind(:5901) failed` | Another host instance is running, or the port is taken |
-| `rejected client: a stream is already active` | Only one client per host process |
+| `rejected client: N viewer(s) already connected` | The `--max-viewers` limit is reached; raise it (max 8) or disconnect a viewer. A viewer refused at the consent prompt also sees "busy" |
 | Viewer says H.264 after choosing HEVC | The host is pinned with `--codec h264`, or this WebView2 has no HEVC decoder (it falls back automatically) |
 | Low fps but low CPU | The display is idle; ScreenCaptureKit only emits changed frames |
 | CQ bitrate is under 1 Mbps | Expected on a static desktop: changed frames only, and CQ spends nothing on unchanged pixels |

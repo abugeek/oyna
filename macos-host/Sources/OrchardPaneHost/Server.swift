@@ -191,10 +191,64 @@ private func writeAll(_ fd: Int32, _ data: Data) -> Bool {
     }
 }
 
+enum ViewerDecision {
+    case control
+    case watchOnly
+    case refuse
+}
+
+/// Remote address of a directly connected client, for the consent prompt.
+private func peerAddress(_ fd: Int32) -> String {
+    var address = sockaddr_in()
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let result = withUnsafeMutablePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getpeername(fd, $0, &length) }
+    }
+    guard result == 0, address.sin_family == sa_family_t(AF_INET) else { return "an unknown device" }
+    var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+    var raw = address.sin_addr
+    guard inet_ntop(AF_INET, &raw, &buffer, socklen_t(buffer.count)) != nil else {
+        return "an unknown device"
+    }
+    return String(cString: buffer)
+}
+
+/// Shows a dialog on this Mac and blocks until it is answered. No answer in
+/// 25 seconds counts as a refusal. Uses `osascript` so the command-line host
+/// needs no AppKit run loop.
+private func askHostUser(peer: String) -> ViewerDecision {
+    // Only characters an IP address can contain reach the AppleScript source.
+    let safePeer = String(peer.filter { $0.isHexDigit || $0 == "." || $0 == ":" })
+    let label = safePeer.isEmpty ? "A device" : safePeer
+    let script = "display dialog \"\(label) wants to view this screen.\" "
+        + "with title \"OrchardPane connection request\" "
+        + "buttons {\"Refuse\", \"Watch only\", \"Allow control\"} "
+        + "default button \"Refuse\" cancel button \"Refuse\" giving up after 25"
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    process.arguments = ["-e", script]
+    let output = Pipe()
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    do {
+        try process.run()
+    } catch {
+        log("consent prompt unavailable (\(error)); refusing viewer")
+        return .refuse
+    }
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    let answer = String(data: data, encoding: .utf8) ?? ""
+    if answer.contains("gave up:true") { return .refuse }
+    if answer.contains("button returned:Allow control") { return .control }
+    if answer.contains("button returned:Watch only") { return .watchOnly }
+    return .refuse
+}
+
 final class StreamServer {
     private let options: HostOptions
-    private let busyLock = NSLock()
-    private var busy = false
+    private let viewerLock = NSLock()
+    private var activeViewers = 0
     private var pairedListener: PairedListener?
 
     init(options: HostOptions) {
@@ -230,26 +284,26 @@ final class StreamServer {
                 continue
             }
 
-            busyLock.lock()
-            let alreadyBusy = busy
-            if !alreadyBusy { busy = true }
-            busyLock.unlock()
+            viewerLock.lock()
+            let alreadyBusy = activeViewers >= options.maxViewers
+            if !alreadyBusy { activeViewers += 1 }
+            viewerLock.unlock()
 
             if alreadyBusy {
                 let ack = encodeHelloAck(status: .busy, codec: 1, width: 0, height: 0,
                                          fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
                 _ = writeAll(clientFD, encodePacket(type: .helloAck, flags: 0, seq: 0, payload: ack))
                 close(clientFD)
-                log("rejected client: a stream is already active")
+                log("rejected client: \(options.maxViewers) viewer(s) already connected")
                 continue
             }
 
             let session = ClientSession(fd: clientFD, options: options, mediaToken: mediaToken)
             DispatchQueue.global(qos: .userInitiated).async {
                 session.run()
-                self.busyLock.lock()
-                self.busy = false
-                self.busyLock.unlock()
+                self.viewerLock.lock()
+                self.activeViewers -= 1
+                self.viewerLock.unlock()
             }
         }
     }
@@ -275,6 +329,8 @@ final class ClientSession {
     private let timingQueue = DispatchQueue(label: "orchardpane.opv2.timing", qos: .utility)
     private var lastHello: HelloRequest?
     private var peerOverride: String?
+    /// Set from `--view-only` or the consent prompt; input and clipboard are ignored.
+    private var viewOnly: Bool
     private var selectedDisplayID: UInt32 = 0
     /// Negotiated audio encoding; nil while the client has audio off.
     /// Guarded by writeLock.
@@ -318,6 +374,7 @@ final class ClientSession {
         self.fd = fd
         self.options = options
         self.mediaToken = mediaToken
+        self.viewOnly = options.viewOnly
     }
 
     func run() {
@@ -354,6 +411,25 @@ final class ClientSession {
             sendPacket(type: .helloAck, flags: 0, payload: ack)
             log("client: requested \(codec.label) but this host is pinned to \(forced.label)")
             return
+        }
+
+        if options.requireConsent {
+            let peer = peerOverride ?? peerAddress(fd)
+            switch askHostUser(peer: peer) {
+            case .refuse:
+                log("host user refused the viewer \(peer)")
+                let ack = encodeHelloAck(status: .busy, codec: hello.codec, width: 0, height: 0,
+                                         fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
+                sendPacket(type: .helloAck, flags: 0, payload: ack)
+                return
+            case .watchOnly:
+                viewOnly = true
+            case .control:
+                break
+            }
+        }
+        if viewOnly {
+            log("viewer is watch-only; input and clipboard are ignored")
         }
 
         do {
@@ -600,12 +676,12 @@ final class ClientSession {
 
             switch header.type {
             case .mouse:
-                if let event = MouseEvent.parse(payload) {
+                if !viewOnly, let event = MouseEvent.parse(payload) {
                     injector?.postMouse(event)
                     if options.mockStream != nil { log("MOCK MOUSE x=\(event.x) y=\(event.y) buttons=\(event.buttons) action=\(event.action.rawValue) scroll=\(event.scrollX),\(event.scrollY)") }
                 }
             case .key:
-                if let event = KeyEvent.parse(payload) {
+                if !viewOnly, let event = KeyEvent.parse(payload) {
                     injector?.postKey(event)
                     if options.mockStream != nil { log("MOCK KEY down=\(event.down) keysym=\(event.keysym)") }
                 }
@@ -673,7 +749,7 @@ final class ClientSession {
                     }
                 }
             case .clipboard:
-                guard payload.count <= 65_536, let text = String(data: payload, encoding: .utf8) else { continue }
+                guard !viewOnly, payload.count <= 65_536, let text = String(data: payload, encoding: .utf8) else { continue }
                 if options.mockStream == nil { HostClipboard.write(text) }
                 else { log("MOCK clipboard received bytes=\(payload.count)") }
             default:
@@ -726,6 +802,7 @@ final class ClientSession {
                 log("client audio: \(encoding.map { $0.capabilityName } ?? "off")\(route)")
             }
         case .clipboardRead:
+            guard !viewOnly else { return }
             let text = options.mockStream == nil ? HostClipboard.read() : "OrchardPane mock clipboard"
             sendPacket(type: .clipboard, flags: 0, payload: OPV1Packet.clipboard(text).payload)
         case .selectDisplay:

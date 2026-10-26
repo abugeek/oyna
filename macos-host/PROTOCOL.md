@@ -337,8 +337,10 @@ excludes Windows compositor and panel scanout.
 6. Either side closes the socket. The host stops capture and returns to the
    accept loop.
 
-The host serves **one client at a time**. A second connection receives a
-`helloAck` with status `1` (busy) and is closed immediately.
+The host serves up to `--max-viewers` clients at once (default 4, each with its
+own capture and encoder). A connection beyond that limit receives a `helloAck`
+with status `1` (busy) and is closed immediately. A viewer the host user
+refuses at the `--require-consent` prompt gets the same busy status.
 
 ## Discovery
 

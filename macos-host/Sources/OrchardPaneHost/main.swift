@@ -54,6 +54,12 @@ struct HostOptions {
     var outPath: String = "orchardpane-selftest.h264"
     var listDisplays: Bool = false
     var pairingKeyFile: String?
+    /// Simultaneous viewers. Each runs its own capture and encoder.
+    var maxViewers: Int = 4
+    /// Ask the person at this Mac before serving each viewer.
+    var requireConsent: Bool = false
+    /// Every viewer can watch but not control, whatever the prompt says.
+    var viewOnly: Bool = false
     var mockStream: String?
     var serviceName: String?
     var help: Bool = false
@@ -84,6 +90,9 @@ struct HostOptions {
       --hide-cursor       do not capture the pointer (default)
       --list-displays     print available displays and exit
       --pairing-key-file PATH  enable TLS 1.3 pairing; create a private key file if absent
+      --max-viewers N     simultaneous viewers, one capture+encoder each (default 4, max 8)
+      --require-consent   ask at this Mac before serving each viewer
+      --view-only         viewers can watch but not control
       --mock-stream PATH  replay an encodetest clip, synthetic stereo audio, and mock displays
       --selftest          capture and encode for --seconds, write an Annex-B file
       --encodetest        encode a synthetic pattern (no capture permission)
@@ -214,6 +223,16 @@ struct HostOptions {
                 options.listDisplays = true
             case "--pairing-key-file":
                 options.pairingKeyFile = try nextValue(argument)
+            case "--max-viewers":
+                let value = try nextValue(argument)
+                guard let count = Int(value), (1...8).contains(count) else {
+                    throw HostError.unsupported("invalid viewer limit: \(value)")
+                }
+                options.maxViewers = count
+            case "--require-consent":
+                options.requireConsent = true
+            case "--view-only":
+                options.viewOnly = true
             case "--mock-stream":
                 options.mockStream = try nextValue(argument)
             case "--help", "-h":
