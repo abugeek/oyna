@@ -386,7 +386,7 @@ export interface IpcCommands {
     result: void;
   };
   send_orchard_keysym: { args: { down: boolean; keysym: number; streamId?: string | null }; result: void };
-  set_orchard_audio: { args: SetOrchardAudioArgs & { streamId?: string | null }; result: void };
+  set_orchard_audio: { args: { enabled: boolean; opus: boolean; streamId?: string | null }; result: void };
   set_orchard_bitrate: { args: { bitrateKbps: number; streamId?: string | null }; result: void };
   get_orchard_stream_metrics: { args: { streamId?: string | null }; result: StreamMetrics };
   // Hosting from this PC

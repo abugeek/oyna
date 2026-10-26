@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "npm --prefix ui run dev",
     "build": "npm --prefix ui run build",
+    "check:ipc": "node scripts/check-ipc.mjs",
     "prepare:host": "node scripts/prepare-win-host.js",
     "prepare:win-host": "node scripts/prepare-win-host.js",
     "tauri": "node scripts/tauri.js",

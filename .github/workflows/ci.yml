@@ -47,3 +47,7 @@ jobs:
         run: npm run lint
       - name: Build UI Production Bundle
         run: npm run build
+      # The UI's command table must match the #[tauri::command] signatures.
+      - name: Check IPC table against Rust commands
+        working-directory: .
+        run: node scripts/check-ipc.mjs
