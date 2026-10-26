@@ -32,6 +32,10 @@ and three `request_orchard_keyframe` calls two seconds apart over about 17 s.
 | Before | 12 | 1 (the encoder's first frame); the 11 requested ones were NAL 1 |
 | After | 12 | 12 |
 
-Not measured: HEVC after the fix (the tile's HEVC code was reverted earlier, so the
-WebCodecs question is still open), and the macOS and Android hosts, which use their
-own encoders. The Android host's MediaCodec keyframe requests were not examined.
+Other hosts, read in code (not measured): the macOS host forces keyframes with
+`kVTEncodeFrameOptionKey_ForceKeyFrame` (`Encoder.swift`) and the Android host with
+`MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME` (`ScreenHostService.requestKeyframe`), both
+the documented mechanisms. The Windows wrapper was the odd one out.
+
+Not measured: HEVC through WebCodecs after the fix; see tile-hevc-webcodecs-2026-10-26.md.
+Anyone running the Windows host needs to rebuild it to pick the fix up.

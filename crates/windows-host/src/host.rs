@@ -748,7 +748,7 @@ where
                         // feedback loop, so require a remote client.
                         if !local_client {
                             injector.inject_relative_pointer(
-                                event.buttons,
+                                rfb_buttons(event.buttons),
                                 event.x.cast_signed(),
                                 event.y.cast_signed(),
                                 event.scroll_x,
@@ -757,7 +757,7 @@ where
                             );
                         }
                     } else {
-                        let mut mask = event.buttons;
+                        let mut mask = rfb_buttons(event.buttons);
                         if event.action == 3 {
                             if event.scroll_y > 0 {
                                 mask |= 8;
@@ -1071,6 +1071,13 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
     Some(u64::from_be_bytes(value))
 }
 
+/// Converts an OrchardStream mouse button mask (1 left, 2 right, 4 middle) to the
+/// VNC convention the input injector uses (1 left, 2 middle, 4 right). Passing the
+/// mask through unchanged swapped right and middle clicks.
+fn rfb_buttons(buttons: u8) -> u8 {
+    (buttons & 1) | ((buttons & 2) << 1) | ((buttons & 4) >> 1) | (buttons & !7)
+}
+
 fn ensure_parameter_sets(
     cache: &Mutex<ParameterSetCache>,
     data: &[u8],
@@ -1186,6 +1193,17 @@ fn nal_ranges(data: &[u8]) -> Vec<(usize, usize, usize)> {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
+    #[test]
+    fn stream_buttons_map_to_the_injector_convention() {
+        // left stays left
+        assert_eq!(rfb_buttons(1), 1);
+        // protocol right (2) becomes the injector's right (4), middle (4) becomes 2
+        assert_eq!(rfb_buttons(2), 4);
+        assert_eq!(rfb_buttons(4), 2);
+        assert_eq!(rfb_buttons(1 | 2 | 4), 7);
+        assert_eq!(rfb_buttons(0), 0);
+    }
+
     use super::*;
 
     #[tokio::test]

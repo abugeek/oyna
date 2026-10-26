@@ -113,9 +113,9 @@ impl InputInjector {
                 let abs_x = self.screen_x + i32::from(x).min(self.screen_width as i32 - 1);
                 let abs_y = self.screen_y + i32::from(y).min(self.screen_height as i32 - 1);
 
-                // Normalized 0..65535 coordinate space
-                let norm_x = ((abs_x - v_x) * 65535) / v_w;
-                let norm_y = ((abs_y - v_y) * 65535) / v_h;
+                // Normalized 0..65535 coordinate space, aimed inside the target pixel.
+                let norm_x = normalize_axis(abs_x - v_x, v_w);
+                let norm_y = normalize_axis(abs_y - v_y, v_h);
 
                 let mut inputs = Vec::new();
 
@@ -491,9 +491,72 @@ fn make_mouse_input(
     }
 }
 
+/// Maps a pixel offset inside a span of `span` pixels to the 0..=65535 range that
+/// `SendInput` takes with `MOUSEEVENTF_ABSOLUTE`.
+///
+/// Windows maps a normalized value back to a pixel by scaling it by `span / 65536`,
+/// and may floor or round the result. Aiming a quarter of the way into the pixel,
+/// `(4p + 1) * 65536 / (4 * span)`, lands on the intended pixel under either
+/// conversion (the exact centre would round up to the next pixel). The plain
+/// `p * 65535 / span` can land one pixel short, most visibly near the far edge of a
+/// large or multi-monitor desktop.
+#[must_use]
+pub fn normalize_axis(pixel: i32, span: i32) -> i32 {
+    let span = i64::from(span.max(1));
+    let pixel = i64::from(pixel).clamp(0, span - 1);
+    let target = ((4 * pixel + 1) * 65_536) / (4 * span);
+    i32::try_from(target.min(65_535)).unwrap_or(65_535)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How Windows turns a normalized value back into a pixel; both plausible
+    /// rounding behaviours are checked.
+    fn to_pixel(norm: i32, span: i32, round: bool) -> i32 {
+        let scaled = i64::from(norm) * i64::from(span);
+        let value = if round {
+            (scaled + 32_768) / 65_536
+        } else {
+            scaled / 65_536
+        };
+        i32::try_from(value).unwrap_or(i32::MAX)
+    }
+
+    #[test]
+    fn normalized_pointer_lands_on_the_intended_pixel() {
+        for span in [800, 1280, 1920, 2560, 3440, 3840, 5120, 7680, 11_520] {
+            for pixel in (0..span).step_by(1) {
+                let norm = normalize_axis(pixel, span);
+                assert!((0..=65_535).contains(&norm), "{norm} out of range");
+                for round in [false, true] {
+                    assert_eq!(
+                        to_pixel(norm, span, round),
+                        pixel,
+                        "span {span} pixel {pixel} round {round}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn old_formula_missed_pixels_that_the_new_mapping_hits() {
+        // The previous `pixel * 65535 / span` mapping, floored on the way back.
+        let span = 3840;
+        let missed = (0..span)
+            .filter(|pixel| to_pixel(pixel * 65_535 / span, span, false) != *pixel)
+            .count();
+        assert!(missed > 0, "expected the old mapping to miss some pixels");
+    }
+
+    #[test]
+    fn normalizing_clamps_out_of_range_pixels() {
+        assert_eq!(to_pixel(normalize_axis(-5, 1920), 1920, false), 0);
+        assert_eq!(to_pixel(normalize_axis(99_999, 1920), 1920, false), 1919);
+        assert_eq!(normalize_axis(10, 0), normalize_axis(0, 1));
+    }
 
     #[test]
     fn test_guest_permission_default_allows_all() {
