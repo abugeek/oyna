@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
@@ -131,7 +132,25 @@ class ScreenHostService : Service() {
 
     private fun settings() = getSharedPreferences(HostActivity.PREFS, Context.MODE_PRIVATE)
 
+    /**
+     * Applies a change of the "Watch only" option to the viewer that is already
+     * connected, not just to the next one. An owner's "watch only" answer to the
+     * consent prompt stays in force even when the option is unticked. Held in a
+     * field because SharedPreferences keeps its listeners weakly.
+     */
+    private val viewOnlyListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        if (key != HostActivity.KEY_VIEW_ONLY) return@OnSharedPreferenceChangeListener
+        val option = prefs.getBoolean(HostActivity.KEY_VIEW_ONLY, false)
+        synchronized(clientLock) {
+            client?.let { live ->
+                live.viewOnly = option || approvals[live.address] == "watch"
+                Log.i(TAG, "watch only ${if (live.viewOnly) "on" else "off"} for the connected viewer")
+            }
+        }
+    }
+
     private fun start(resultCode: Int, data: Intent) {
+        settings().registerOnSharedPreferenceChangeListener(viewOnlyListener)
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val projection = manager.getMediaProjection(resultCode, data)
             ?: throw IllegalStateException("screen capture was not granted")
@@ -566,6 +585,7 @@ class ScreenHostService : Service() {
 
     override fun onDestroy() {
         running.set(false)
+        settings().unregisterOnSharedPreferenceChangeListener(viewOnlyListener)
         runCatching { unregisterReceiver(consentReceiver) }
         runCatching { nsdListener?.let { nsd?.unregisterService(it) } }
         runCatching { server?.close() }

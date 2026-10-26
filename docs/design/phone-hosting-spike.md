@@ -33,9 +33,18 @@ Verified on a real phone (Honor, Android 13) from the desktop app: discovery,
 pairing code entry, TLS handshake, consent notification, live picture over
 `tls+udp`, adaptive bitrate reacting, and a same-address reconnect.
 
-**Not verified on a device**, because each needs a permission or setting only the
-phone's owner should grant: touch input (accessibility service enabled) and audio
-(microphone permission). They compile and are wired, nothing more is claimed.
+Verified later on the same phone, from the desktop tile (2026-10-26), once the
+owner had enabled the accessibility service and microphone: a swipe scrolled the
+host screen, a tap toggled a checkbox, Escape and Home each left the host app
+for the launcher (Back and Home land on the same screen, so they were not told
+apart), and Opus audio negotiated over UDP and delivered 388 packets in 10 s
+with no loss. Audio *content* was not checked (nothing was playing).
+
+Findings: reinstalling or force-stopping the app switches its accessibility
+service off, so it has to be re-enabled after every deploy. "Watch only" used to
+apply only to later viewers; the host now applies a change to the connected
+viewer at once (verified: ticking it blocked a remote swipe, unticking it let
+the next swipe scroll).
 
 Not built: clipboard, several viewers at once, HEVC/AV1, following screen
 rotation (capture size is fixed when sharing starts), and a UI to revoke a
