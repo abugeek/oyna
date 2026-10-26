@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "npm run prepare:win-host && npm run build",
+    "beforeBuildCommand": "npm run prepare:host && npm run build",
     "frontendDist": "../ui/dist"
   },
   "app": {

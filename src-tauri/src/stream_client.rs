@@ -1595,7 +1595,7 @@ pub(crate) async fn start_orchard_windows_host(
     require_consent: Option<bool>,
     view_only: Option<bool>,
 ) -> Result<(), String> {
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = (
             state,
@@ -1606,23 +1606,26 @@ pub(crate) async fn start_orchard_windows_host(
             require_consent,
             view_only,
         );
-        return Err("the Windows NVENC host is only available on Windows".to_string());
+        return Err("the bundled stream host is only available on Windows and macOS".to_string());
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
-        use std::os::windows::process::CommandExt;
+        #[cfg(target_os = "windows")]
+        const HOST_NAME: &str = "orchardpane-win-host.exe";
+        #[cfg(target_os = "macos")]
+        const HOST_NAME: &str = "orchardpane-host";
         let exe = std::env::current_exe().map_err(|error| format!("current exe: {error}"))?;
         let mut candidates = Vec::new();
         if let Some(parent) = exe.parent() {
-            candidates.push(parent.join("orchardpane-win-host.exe"));
+            candidates.push(parent.join(HOST_NAME));
             if let Some(target_dir) = parent.parent() {
-                candidates.push(target_dir.join("release").join("orchardpane-win-host.exe"));
+                candidates.push(target_dir.join("release").join(HOST_NAME));
             }
         }
         let host = candidates.iter().find(|path| path.exists()).ok_or_else(|| {
             format!(
-                "Windows host binary not found. Tried {}. Run `npm run prepare:win-host` or build with cargo build -p orchardpane-windows-host --release.",
+                "Stream host binary not found. Tried {}. Run `npm run prepare:host` or build the host from source.",
                 candidates
                     .iter()
                     .map(|path| path.display().to_string())
@@ -1633,10 +1636,14 @@ pub(crate) async fn start_orchard_windows_host(
         let mut guard = state
             .windows_host
             .lock()
-            .map_err(|_| "Windows host state poisoned".to_string())?;
+            .map_err(|_| "stream host state poisoned".to_string())?;
         if let Some(mut previous) = guard.take() {
-            let _ = previous.kill();
-            let _ = previous.wait();
+            if let Err(error) = previous.kill() {
+                tracing::warn!(%error, "previous stream host did not stop cleanly");
+            }
+            if let Err(error) = previous.wait() {
+                tracing::warn!(%error, "waiting for previous stream host failed");
+            }
         }
         let mut command = std::process::Command::new(host);
         if let Some(count) = max_viewers {
@@ -1648,18 +1655,34 @@ pub(crate) async fn start_orchard_windows_host(
         if view_only.unwrap_or(false) {
             command.arg("--view-only");
         }
-        let child = command
+        command
             .arg("--port")
             .arg(port.unwrap_or(5901).to_string())
             .arg("--fps")
-            .arg(fps.unwrap_or(120).to_string())
+            .arg(
+                fps.unwrap_or(if cfg!(target_os = "windows") { 120 } else { 60 })
+                    .to_string(),
+            )
             .arg("--bitrate")
-            .arg(bitrate_kbps.unwrap_or(80_000).to_string())
-            .creation_flags(0x0800_0000)
+            .arg(
+                bitrate_kbps
+                    .unwrap_or(if cfg!(target_os = "windows") {
+                        80_000
+                    } else {
+                        20_000
+                    })
+                    .to_string(),
+            );
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        let child = command
             .spawn()
             .map_err(|error| format!("spawn {}: {error}", host.display()))?;
         *guard = Some(child);
-        tracing::info!(path = %host.display(), "Windows NVENC host started");
+        tracing::info!(path = %host.display(), "stream host started");
         Ok(())
     }
 }

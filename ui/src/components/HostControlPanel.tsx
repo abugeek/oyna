@@ -252,13 +252,12 @@ export const HostControlPanel: FC = () => {
         </div>
       )}
 
-      {hostSupported && <StreamHostCard />}
+      <StreamHostCard />
 
       {!hostSupported ? (
         <div style={{ backgroundColor: "#111827", border: "1px solid #374151", borderRadius: "12px", padding: "24px", maxWidth: "600px", color: "#d1d5db", fontSize: "0.875rem", lineHeight: 1.6 }}>
-          Screen sharing from this app is only available on Windows for now. On macOS, run the
-          <code> orchardpane-host </code> CLI from <code>macos-host/</code>, then connect to it from the
-          Connect screen.
+          Classic VNC-style sharing is only available on Windows. Use the low-latency stream card above to share this
+          computer; macOS needs Screen Recording permission for the OrchardPane host the first time.
         </div>
       ) : isHosting ? (
         // LIVE HOSTING STATUS CARD

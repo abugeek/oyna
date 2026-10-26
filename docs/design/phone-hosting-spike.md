@@ -79,6 +79,25 @@ Risk: the memory ceiling and the lifecycle rules, not the encoding. A first
 spike should confirm that a Broadcast Upload Extension can hold a VideoToolbox
 session and a TCP listener under 50 MB on a current device.
 
+### iOS spike result (iPhone 15 Pro Max, iOS 27, 2026-10-26)
+
+`docs/ios-client/BroadcastSpike` is an app plus a Broadcast Upload Extension
+that encodes the screen with VideoToolbox H.264 (native 886x1918, 8 Mbps) and
+serves it from an `NWListener` on TCP 5905, advertised over Bonjour, with a
+stats line on 5906. Started from the system picker, it ran on a real device:
+
+- **Memory:** `phys_footprint` stayed at about 4.7 MB, peak 7.3 MB, with the
+  encoder, the listener and one connected viewer. The 50 MB ceiling is not a
+  problem at this resolution.
+- **LAN serving:** the extension's listener and Bonjour entry were reachable
+  from the Mac after Local Network was allowed for the app.
+- **Not checked:** that the received stream decodes, behaviour over many
+  minutes, motion-heavy content (the screen was mostly static; frames only
+  arrive when it changes), HEVC, and the OPV1/OPV2 protocol itself.
+- Gotchas: the system picker's own button is nearly invisible in dark mode, so
+  the app needs its own visible button; the extension needs `CFBundleVersion`
+  or installation fails.
+
 ## Recommendation
 
 1. Finish the Android host: verify touch input and audio on a device, then add
