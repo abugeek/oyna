@@ -280,6 +280,24 @@ struct MediaSink {
     /// relying on the channel race.
     ready: AtomicBool,
     codec: u8,
+    /// Shared with [`CaptureFlags`]. A sender-side frame drop leaves a hole in
+    /// the reference chain; ask NVENC for an IDR on the next frame so every
+    /// codec recovers, even when AV1 hides the damage from the decoder.
+    force_keyframe: Arc<AtomicBool>,
+    last_dropped_frames: AtomicU64,
+}
+
+impl MediaSink {
+    fn note_sender_drops(&self) {
+        let Some(sender) = &self.sender else {
+            return;
+        };
+        let dropped = sender.stats().dropped_frames;
+        let previous = self.last_dropped_frames.swap(dropped, Ordering::Relaxed);
+        if dropped > previous {
+            self.force_keyframe.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 impl FrameSink for MediaSink {
@@ -295,9 +313,11 @@ impl FrameSink for MediaSink {
         let data = augmented.as_deref().unwrap_or(data);
         let pts_u32 = u32::try_from(pts_us).unwrap_or(0);
         if let Some(sender) = &self.sender {
+            self.note_sender_drops();
             if let Err(error) = sender.send_frame(data, pts_u32, keyframe) {
                 tracing::debug!(?error, "OPV2 sender queue rejected a frame");
             }
+            self.note_sender_drops();
         } else {
             let _ = self
                 .write_tx
@@ -480,12 +500,15 @@ where
     } else {
         0
     };
+    let force_keyframe = Arc::new(AtomicBool::new(false));
     let sink = Arc::new(MediaSink {
         sender: sender.clone(),
         write_tx: packet_tx.clone(),
         last_timing_us: AtomicU64::new(0),
         ready: AtomicBool::new(false),
         codec,
+        force_keyframe: Arc::clone(&force_keyframe),
+        last_dropped_frames: AtomicU64::new(0),
     });
     send_ack(
         &packet_tx,
@@ -542,7 +565,7 @@ where
 
     let flags = Arc::new(CaptureFlags {
         stop: Arc::new(AtomicBool::new(false)),
-        force_keyframe: Arc::new(AtomicBool::new(false)),
+        force_keyframe,
         wgc_closed: Arc::new(AtomicBool::new(false)),
         epoch_us: Arc::clone(&epoch_us),
         sink,
@@ -1082,6 +1105,8 @@ mod tests {
             last_timing_us: AtomicU64::new(0),
             ready: AtomicBool::new(false),
             codec: 1,
+            force_keyframe: Arc::new(AtomicBool::new(false)),
+            last_dropped_frames: AtomicU64::new(0),
         };
         send_ack(&tx, 0, 1, 1280, 720, 60, 0, 1280.0, 720.0, 0, 0, 0).await;
         sink.deliver(b"frame", true, 10, 100, 200);
@@ -1114,6 +1139,8 @@ mod tests {
                 last_timing_us: AtomicU64::new(0),
                 ready: AtomicBool::new(false),
                 codec: 1,
+                force_keyframe: Arc::new(AtomicBool::new(false)),
+                last_dropped_frames: AtomicU64::new(0),
             }),
             fps: 30,
             bitrate_bps: 8_000_000,
