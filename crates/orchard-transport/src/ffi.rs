@@ -18,6 +18,7 @@ use std::slice;
 
 use crate::abr::{AbrDecision, AbrReason, ReceiverReport};
 use crate::audio::AudioFormat;
+use crate::crypto::SESSION_NONCE_LEN;
 use crate::nack::NackRequest;
 use crate::packet::MAX_DATAGRAM_SIZE;
 use crate::sender::{SenderConfig, SenderError, SenderStatsSnapshot, ThreadedSender};
@@ -166,6 +167,74 @@ pub unsafe extern "C" fn opv2_sender_new_authenticated(
     match ThreadedSender::new_authenticated(config, &key) {
         Ok(sender) => Box::into_raw(Box::new(sender)).cast::<c_void>(),
         Err(_) => ptr::null_mut(),
+    }
+}
+
+/// Like [`opv2_sender_new_authenticated`], but the media and uplink keys also depend on
+/// a 16-byte per-session `nonce` the host sends the viewer in the hello ack.
+///
+/// # Safety
+///
+/// `peer_ip` must be a valid NUL-terminated UTF-8 string, `token` must point to 32
+/// readable bytes and `nonce` to 16 readable bytes for the duration of the call. The
+/// returned handle must be released with [`opv2_sender_free`].
+#[no_mangle]
+pub unsafe extern "C" fn opv2_sender_new_authenticated_session(
+    session_id: u32,
+    peer_ip: *const c_char,
+    peer_port: u16,
+    bitrate_bps: u32,
+    data_shards: u8,
+    parity_shards: u8,
+    queue_frames: u32,
+    token: *const u8,
+    token_len: usize,
+    nonce: *const u8,
+    nonce_len: usize,
+) -> *mut c_void {
+    if token.is_null() || token_len != 32 || nonce.is_null() || nonce_len != SESSION_NONCE_LEN {
+        return ptr::null_mut();
+    }
+    let Some(config) = sender_config(
+        session_id,
+        peer_ip,
+        peer_port,
+        bitrate_bps,
+        data_shards,
+        parity_shards,
+        queue_frames,
+    ) else {
+        return ptr::null_mut();
+    };
+    let mut key = [0u8; 32];
+    key.copy_from_slice(slice::from_raw_parts(token, 32));
+    let mut session_nonce = [0u8; SESSION_NONCE_LEN];
+    session_nonce.copy_from_slice(slice::from_raw_parts(nonce, SESSION_NONCE_LEN));
+    match ThreadedSender::new_authenticated_session(config, &key, &session_nonce) {
+        Ok(sender) => Box::into_raw(Box::new(sender)).cast::<c_void>(),
+        Err(_) => ptr::null_mut(),
+    }
+}
+
+/// Fills `out` with a fresh random per-session nonce for the hello ack.
+///
+/// Returns `true` on success; `false` if `out` is null, `len` is not 16, or the system
+/// random source fails.
+///
+/// # Safety
+///
+/// `out` must point to `len` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn opv2_new_session_nonce(out: *mut u8, len: usize) -> bool {
+    if out.is_null() || len != SESSION_NONCE_LEN {
+        return false;
+    }
+    match crate::new_session_nonce() {
+        Ok(nonce) => {
+            slice::from_raw_parts_mut(out, SESSION_NONCE_LEN).copy_from_slice(&nonce);
+            true
+        }
+        Err(_) => false,
     }
 }
 

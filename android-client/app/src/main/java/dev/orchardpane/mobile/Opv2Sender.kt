@@ -4,7 +4,9 @@ package dev.orchardpane.mobile
  * Thin JNI owner for the repository's Rust OPV2 UDP sender (FEC, pacing,
  * retransmit cache). One instance per viewer; the sender runs its own worker
  * thread, so [sendFrame] only queues. A null [token] gives a plaintext sender;
- * a 32-byte pairing token authenticates and encrypts every datagram.
+ * a 32-byte pairing token authenticates and encrypts every datagram. With a 16-byte
+ * [sessionNonce] as well, the keys also depend on that per-session value, which the host
+ * sends the viewer in the hello ack (see docs/design/opv2-session-keys.md).
  */
 class Opv2Sender(
     sessionId: Int,
@@ -15,9 +17,10 @@ class Opv2Sender(
     parityShards: Int,
     queueFrames: Int,
     token: ByteArray?,
+    sessionNonce: ByteArray? = null,
 ) : AutoCloseable {
     private var handle: Long =
-        nativeNew(sessionId, peerIp, peerPort, bitrateBps, dataShards, parityShards, queueFrames, token)
+        nativeNew(sessionId, peerIp, peerPort, bitrateBps, dataShards, parityShards, queueFrames, token, sessionNonce)
 
     /** False when the native sender could not start (bad address, socket error). */
     val isOpen: Boolean get() = handle != 0L
@@ -78,7 +81,7 @@ class Opv2Sender(
 
     private external fun nativeNew(
         sessionId: Int, peerIp: String, peerPort: Int, bitrateBps: Int,
-        dataShards: Int, parityShards: Int, queueFrames: Int, token: ByteArray?,
+        dataShards: Int, parityShards: Int, queueFrames: Int, token: ByteArray?, sessionNonce: ByteArray?,
     ): Long
 
     private external fun nativeSendFrame(handle: Long, data: ByteArray, length: Int, ptsUs: Int, keyframe: Boolean): Int

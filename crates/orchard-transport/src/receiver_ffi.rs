@@ -196,6 +196,41 @@ pub unsafe extern "C" fn opv2_receiver_new_authenticated(
     Box::into_raw(Box::new(ReceiverHandle::new(receiver))).cast()
 }
 
+/// Creates a receiver for a session whose media key comes from the pairing token and
+/// the host's 16-byte per-session nonce (hello-ack flag `SESSION_KEYS`).
+///
+/// # Safety
+///
+/// `token` must point to 32 readable bytes and `nonce` to 16. The returned handle must be
+/// freed with [`opv2_receiver_free`].
+#[no_mangle]
+pub unsafe extern "C" fn opv2_receiver_new_authenticated_session(
+    session_id: u32,
+    token: *const u8,
+    token_len: usize,
+    nonce: *const u8,
+    nonce_len: usize,
+) -> *mut c_void {
+    if token.is_null()
+        || token_len != 32
+        || nonce.is_null()
+        || nonce_len != crate::SESSION_NONCE_LEN
+    {
+        return std::ptr::null_mut();
+    }
+    let mut key = [0u8; 32];
+    // SAFETY: The caller supplies 32 readable bytes at `token` (checked non-null above).
+    key.copy_from_slice(unsafe { slice::from_raw_parts(token, 32) });
+    let mut session_nonce = [0u8; crate::SESSION_NONCE_LEN];
+    // SAFETY: The caller supplies 16 readable bytes at `nonce` (checked non-null above).
+    session_nonce
+        .copy_from_slice(unsafe { slice::from_raw_parts(nonce, crate::SESSION_NONCE_LEN) });
+    let Ok(receiver) = Receiver::with_session_keys(session_id, &key, &session_nonce) else {
+        return std::ptr::null_mut();
+    };
+    Box::into_raw(Box::new(ReceiverHandle::new(receiver))).cast()
+}
+
 /// # Safety
 /// Handle must be live, exclusively accessed, and bytes must name len readable bytes.
 #[no_mangle]

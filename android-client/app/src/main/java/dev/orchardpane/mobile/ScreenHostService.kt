@@ -37,6 +37,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.SecureRandom
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.SynchronousQueue
@@ -359,18 +360,32 @@ class ScreenHostService : Service() {
                 session.currentBitrate = session.bitrateCap
                 // OPV2 UDP when the viewer asks for it; TCP video otherwise or on any failure.
                 if (request.udpPort != null && request.udpSession != null) {
+                    val token = mediaToken()
+                    // A paired viewer that asked for session keys gets a fresh nonce; it goes to the
+                    // viewer inside the TLS-protected ack. Older viewers keep the token-only key.
+                    val nonce = if (token != null && request.wantsSessionKeys) {
+                        ByteArray(SESSION_NONCE_LEN).also { SecureRandom().nextBytes(it) }
+                    } else {
+                        null
+                    }
                     val sender = Opv2Sender(
                         request.udpSession, socket.inetAddress.hostAddress ?: "", request.udpPort,
-                        session.bitrateCap, DATA_SHARDS, PARITY_SHARDS, QUEUE_FRAMES, mediaToken(),
+                        session.bitrateCap, DATA_SHARDS, PARITY_SHARDS, QUEUE_FRAMES, token, nonce,
                     )
-                    if (sender.isOpen) session.sender = sender else sender.close()
+                    if (sender.isOpen) {
+                        session.sender = sender
+                        session.sessionNonce = nonce
+                    } else {
+                        sender.close()
+                    }
                 }
                 session.send(packet(TYPE_ACK, helloAck(STATUS_OK, session)))
                 session.send(capabilitiesPacket())
                 Log.i(
                     TAG,
                     "viewer ${request.width}x${request.height} ${if (session.sender != null) "OPV2 UDP" else "TCP"} " +
-                        "${session.bitrateCap / 1000} kbps${if (session.viewOnly) ", watch only" else ""}",
+                        "${session.bitrateCap / 1000} kbps${if (session.viewOnly) ", watch only" else ""}" +
+                        if (session.sessionNonce != null) ", per-session key" else "",
                 )
                 // Start the viewer from the newest keyframe; live frames follow in order.
                 for (frame in gop) sendVideo(session, frame)
@@ -625,7 +640,8 @@ class ScreenHostService : Service() {
 
     private fun helloAck(status: Int, session: ClientSession): ByteArray {
         val sender = session.sender
-        val ack = ByteBuffer.allocate(25)
+        val nonce = if (sender != null) session.sessionNonce else null
+        val ack = ByteBuffer.allocate(25 + (nonce?.size ?: 0))
         ack.put(status.toByte())
         ack.put(1) // H.264
         ack.putShort(width.toShort()).putShort(height.toShort()).putShort(FPS.toShort())
@@ -634,7 +650,10 @@ class ScreenHostService : Service() {
         ack.put(if (sender != null) 1 else 0) // transport: 1 = OPV2 UDP
         ack.put(0) // pointer coordinates are video pixels
         ack.putShort((sender?.localPort ?: 0).toShort())
-        ack.put(if (sender != null && mediaToken() != null) UPLINK_NACK.toByte() else 0)
+        var flags = if (sender != null && mediaToken() != null) UPLINK_NACK else 0
+        if (nonce != null) flags = flags or SESSION_KEYS
+        ack.put(flags.toByte())
+        if (nonce != null) ack.put(nonce)
         return ack.array()
     }
 
@@ -661,6 +680,9 @@ class ScreenHostService : Service() {
         @Volatile var audioOn = false
         @Volatile var address = ""
         var sender: Opv2Sender? = null
+
+        /** Per-session key nonce sent in the ack, or null when media uses the token-only key. */
+        var sessionNonce: ByteArray? = null
         var bitrateCap = BITRATE
         var currentBitrate = BITRATE
         private val out: OutputStream = socket.getOutputStream()
@@ -675,6 +697,8 @@ class ScreenHostService : Service() {
     private class HelloRequest(
         val version: Int, val width: Int, val height: Int, val bitrateKbps: Int,
         val udpPort: Int?, val udpSession: Int?,
+        /** The viewer can use per-session media keys (hello flags bit 2). */
+        val wantsSessionKeys: Boolean,
     ) {
         companion object {
             fun parse(payload: ByteArray): HelloRequest? {
@@ -692,6 +716,7 @@ class ScreenHostService : Service() {
                 return HelloRequest(
                     b.getShort(0).toInt() and 0xFFFF, b.getShort(4).toInt() and 0xFFFF,
                     b.getShort(6).toInt() and 0xFFFF, b.getInt(10), port, session,
+                    flags and 0x04 != 0,
                 )
             }
         }
@@ -759,6 +784,10 @@ class ScreenHostService : Service() {
         private const val TYPE_FEEDBACK = 10
         private const val TYPE_CAPABILITIES = 12
         private const val CONTROL_KEYFRAME = 1
+
+        /** Hello-ack flag: media is sealed with a per-session key (the 16-byte nonce follows). */
+        private const val SESSION_KEYS = 0x02
+        private const val SESSION_NONCE_LEN = 16
         private const val CONTROL_CAPABILITIES = 20
         private const val CONTROL_AUDIO = 21
         private const val STATUS_OK = 0

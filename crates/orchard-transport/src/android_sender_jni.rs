@@ -20,8 +20,9 @@ use jni::JNIEnv;
 
 use crate::ffi::{
     opv2_sender_feedback, opv2_sender_free, opv2_sender_get_stats, opv2_sender_local_port,
-    opv2_sender_nack, opv2_sender_new, opv2_sender_new_authenticated, opv2_sender_send_audio,
-    opv2_sender_send_frame, opv2_sender_set_bitrate, Opv2Decision, Opv2SenderStats,
+    opv2_sender_nack, opv2_sender_new, opv2_sender_new_authenticated,
+    opv2_sender_new_authenticated_session, opv2_sender_send_audio, opv2_sender_send_frame,
+    opv2_sender_set_bitrate, Opv2Decision, Opv2SenderStats,
 };
 
 const INVALID: jint = -1;
@@ -39,6 +40,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeNew(
     parity_shards: jint,
     queue_frames: jint,
     token: JByteArray<'_>,
+    nonce: JByteArray<'_>,
 ) -> jlong {
     let Ok(ip) = env.get_string(&peer_ip) else {
         return 0;
@@ -64,10 +66,32 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeNew(
             _ => return 0,
         }
     };
-    // SAFETY: `ip` and `token_bytes` outlive the calls; lengths were checked.
+    // A non-null nonce (with a token) keys the session per session.
+    let nonce_bytes = if nonce.is_null() {
+        None
+    } else {
+        match env.convert_byte_array(&nonce) {
+            Ok(bytes) if bytes.len() == 16 && token_bytes.is_some() => Some(bytes),
+            _ => return 0,
+        }
+    };
+    // SAFETY: `ip`, `token_bytes` and `nonce_bytes` outlive the calls; lengths were checked.
     let handle = unsafe {
-        match token_bytes {
-            Some(bytes) => opv2_sender_new_authenticated(
+        match (token_bytes, nonce_bytes) {
+            (Some(bytes), Some(nonce)) => opv2_sender_new_authenticated_session(
+                session_id as u32,
+                ip.as_ptr(),
+                port,
+                bitrate,
+                data_shards,
+                parity_shards,
+                queue_frames,
+                bytes.as_ptr(),
+                bytes.len(),
+                nonce.as_ptr(),
+                nonce.len(),
+            ),
+            (Some(bytes), None) => opv2_sender_new_authenticated(
                 session_id as u32,
                 ip.as_ptr(),
                 port,
@@ -78,7 +102,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeNew(
                 bytes.as_ptr(),
                 bytes.len(),
             ),
-            None => opv2_sender_new(
+            (None, _) => opv2_sender_new(
                 session_id as u32,
                 ip.as_ptr(),
                 port,

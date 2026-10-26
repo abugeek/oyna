@@ -1,9 +1,9 @@
 # OPV2 per-session keys
 
-Status: **implemented for the Windows host and the desktop viewer** (2026-10-26),
-verified end to end with a paired host and tile on one PC. The macOS host, the Android
-host and viewer, and the iOS viewer still use the pairing-token key and must be ported
-(see the work list). The transport crate has the derivation and session-keyed
+Status: **implemented for the Windows host, the Android host and the desktop viewer**
+(2026-10-26). Verified end to end with a paired Windows host and tile on one PC, and with
+the desktop tile against the Android host on a real phone. The macOS host and the Android
+and iOS viewers still use the pairing-token key and must be ported (see the work list). The transport crate has the derivation and session-keyed
 constructors (`crates/orchard-transport/src/crypto.rs`, `sender.rs`, `receiver.rs`,
 `uplink.rs`).
 
@@ -61,10 +61,10 @@ larger change to pairing and is not covered here.
 
 | Stack | Change |
 | --- | --- |
-| `orchard-transport` | Done: derivation, `ThreadedSender::new_authenticated_session`, `Receiver::with_session_keys`, `UplinkSealer`/`UplinkOpener::from_session`, constants. Next: C FFI and JNI entry points that take the nonce (`receiver_ffi.rs`, `android_jni.rs`, `android_sender_jni.rs`, the macOS C API). |
+| `orchard-transport` | Done: derivation, `ThreadedSender::new_authenticated_session`, `Receiver::with_session_keys`, `UplinkSealer`/`UplinkOpener::from_session`, constants. C entry points: `opv2_sender_new_authenticated_session`, `opv2_receiver_new_authenticated_session`, `opv2_new_session_nonce`; JNI sender takes an optional nonce. Still missing: the Android viewer's receiver JNI (`android_jni.rs`) and the Swift wrappers. |
 | Windows host (`crates/windows-host`) | Done: reads the hello flag, generates the nonce, builds the session-keyed sender, appends the nonce to the ack. |
 | macOS host (Swift, `macos-host`) | Read the hello flag, generate the nonce, pass it to the sender through a new C API in `COPV2`, append it to the ack. |
-| Android host (`ScreenHostService.kt`) | Same, through a JNI sender entry point that takes the nonce. |
+| Android host (`ScreenHostService.kt`) | Done: reads the hello flag, generates the nonce with `SecureRandom`, passes it to `Opv2Sender` (JNI `nativeNew` takes an optional nonce), appends it to the ack. Verified on a Honor phone against the desktop tile. |
 | Desktop viewer (`stream_client.rs`) | Done: sets the hello flag for paired UDP, parses the nonce, builds the session-keyed receiver. |
 | Android viewer, iOS viewer | Same through their FFI/JNI receiver constructors. iOS cannot be verified without a device build. |
 
