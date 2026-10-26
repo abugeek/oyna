@@ -1195,7 +1195,11 @@ export function StreamView({
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
-    listen("orchard-stream-closed", () => {
+    listen<string>("orchard-stream-closed", (event) => {
+      // Tiles in the main grid use other stream ids; this overlay owns "default".
+      if (event.payload !== "default") {
+        return;
+      }
       nativeActiveRef.current = false;
       setNativeActive(false);
       setNativeStats(null);

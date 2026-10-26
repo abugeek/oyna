@@ -1,6 +1,6 @@
 import { useState, useEffect, type FC, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { PeerOsKind } from "../types/ipc";
+import type { PeerOsKind, PeerProtocol } from "../types/ipc";
 
 export interface ConnectFormValues {
   name: string;
@@ -10,6 +10,7 @@ export interface ConnectFormValues {
   password: string;
   osKind: PeerOsKind;
   rememberPassword: boolean;
+  protocol: PeerProtocol;
 }
 
 interface Props {
@@ -26,6 +27,7 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
   const [username, setUsername] = useState(initial?.username ?? "");
   const [password, setPassword] = useState(initial?.password ?? "");
   const [rememberPassword, setRememberPassword] = useState(true);
+  const [protocol, setProtocol] = useState<PeerProtocol>("rfb");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -57,6 +59,7 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
         password,
         osKind,
         rememberPassword,
+        protocol,
       });
       onClose();
     } catch (err: unknown) {
@@ -80,6 +83,25 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
         <div style={{ fontSize: 12, color: "#9ca3af", lineHeight: 1.45 }}>
           Connect to any Windows PC, macOS Mac, Linux workstation, or VNC server. Enter account credentials for native Apple Remote Desktop (ARD Type 30 DH) or standard VNC authentication.
         </div>
+
+        {!isReconnecting && (
+          <div style={{ display: "flex", gap: 8 }}>
+            {(["rfb", "orchard-stream"] as const).map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                onClick={() => {
+                  setProtocol(kind);
+                  setPort(kind === "rfb" ? 5900 : 5901);
+                }}
+                className={protocol === kind ? "primary" : undefined}
+                style={{ flex: 1 }}
+              >
+                {kind === "rfb" ? "Screen Sharing / VNC" : "OrchardStream (low latency)"}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div>
           <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>Device Label</label>
@@ -111,6 +133,7 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
           </div>
         </div>
 
+        {protocol === "rfb" && (
         <div>
           <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>Target OS Profile</label>
           <select
@@ -132,7 +155,9 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
             <option value="linux">Linux (WayVNC / x11vnc / TigerVNC)</option>
           </select>
         </div>
+        )}
 
+        {protocol === "rfb" && (
         <div>
           <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
             Username (Required for macOS ARD / OS Login, optional for standard VNC)
@@ -143,10 +168,11 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
             placeholder="e.g. alex (leave blank for VNC-only)"
           />
         </div>
+        )}
 
         <div>
           <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
-            Password / Access PIN (Optional for Open Hosts)
+            {protocol === "rfb" ? "Password / Access PIN (Optional for Open Hosts)" : "Pairing code (only for hosts started with a pairing key; kept in memory)"}
           </label>
           <input
             type="password"
@@ -156,6 +182,7 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
           />
         </div>
 
+        {protocol === "rfb" && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: -4 }}>
           <input
             id="remember-keychain"
@@ -168,6 +195,7 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
             Remember credentials in native OS Keychain
           </label>
         </div>
+        )}
 
         {error && (
           <div style={{ padding: 10, borderRadius: 8, background: "rgba(239,68,68,0.16)", border: "1px solid #ef4444", color: "#fca5a5", fontSize: 12 }}>

@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { MacViewport } from "./components/MacViewport";
 import { StreamView } from "./components/StreamView";
+import { StreamTile } from "./components/StreamTile";
 import { ConnectModal, ConnectFormValues } from "./components/ConnectModal";
 import { HostControlPanel } from "./components/HostControlPanel";
 import { CommandPalette } from "./components/CommandPalette";
@@ -60,6 +61,10 @@ export function App() {
   const [connectTarget, setConnectTarget] = useState<PeerDevice | null>(null);
   const [streamOpen, setStreamOpen] = useState(false);
   const [streamTarget, setStreamTarget] = useState<{ host: string; port: number } | null>(null);
+  /** Pairing codes for OrchardStream hosts, kept in memory only. */
+  const [streamPairing, setStreamPairing] = useState<Record<string, string>>({});
+  const [pairingPeer, setPairingPeer] = useState<PeerDevice | null>(null);
+  const [pairingInput, setPairingInput] = useState<string>("");
 
   // Automation hook: `ORCHARD_AUTO_STREAM=1` opens the OrchardStream panel at
   // startup so an end-to-end test can run without clicking the floating button.
@@ -527,6 +532,35 @@ export function App() {
   };
 
   const handleConnectSubmit = async (values: ConnectFormValues) => {
+    if (values.protocol === "orchard-stream") {
+      const id = `orchard-${values.host}:${values.port}`;
+      const code = values.password.trim();
+      setPeers((prev) =>
+        prev.some((p) => p.id === id)
+          ? prev.map((p) => (p.id === id ? { ...p, connected: true, paired: code.length > 0 } : p))
+          : [
+              ...prev,
+              {
+                id,
+                name: values.name || values.host,
+                host: values.host,
+                port: values.port,
+                width: 1920,
+                height: 1080,
+                rttMs: null,
+                connected: true,
+                osKind: values.osKind,
+                protocol: "orchard-stream",
+                paired: code.length > 0,
+              },
+            ],
+      );
+      if (code) {
+        setStreamPairing((prev) => ({ ...prev, [id]: code }));
+      }
+      setActivePeerId(id);
+      return;
+    }
     const targetId = connectTarget?.id ?? `peer-${Date.now()}`;
     cancelAutoReconnect(targetId);
     try {
@@ -594,6 +628,11 @@ export function App() {
 
   const handleDisconnectPeer = async (peerId: string) => {
     cancelAutoReconnect(peerId);
+    if (peersRef.current.find((p) => p.id === peerId)?.protocol === "orchard-stream") {
+      // The tile disconnects its own stream when it unmounts.
+      setPeers((prev) => prev.map((p) => (p.id === peerId ? { ...p, connected: false } : p)));
+      return;
+    }
     try {
       await invoke("disconnect_mac", { macId: peerId });
       setPeers((prev) =>
@@ -608,14 +647,52 @@ export function App() {
     window.dispatchEvent(new CustomEvent("orchard-snapshot"));
   };
 
-  /** One entry point for every device: OrchardStream hosts open the stream viewer, RFB hosts the connect dialog. */
+  /** One entry point for every device: OrchardStream hosts become tiles in the grid, RFB hosts open the connect dialog. */
   const openPeer = (peer: PeerDevice) => {
     if (peer.protocol === "orchard-stream") {
-      setStreamTarget({ host: peer.host, port: peer.port });
-      setStreamOpen(true);
+      if (peer.paired && !streamPairing[peer.id]) {
+        setPairingInput("");
+        setPairingPeer(peer);
+        return;
+      }
+      setPeers((prev) => prev.map((p) => (p.id === peer.id ? { ...p, connected: true } : p)));
+      setActivePeerId(peer.id);
       return;
     }
     setConnectTarget(peer);
+  };
+
+  /** Advanced: the full-screen overlay with codec, native video and tuning options. */
+  const openStreamOverlay = (peer: PeerDevice) => {
+    setStreamTarget({ host: peer.host, port: peer.port });
+    setStreamOpen(true);
+  };
+
+  const renderViewport = (peer: PeerDevice, onEdgePortalTrigger?: () => void) => {
+    if (peer.protocol === "orchard-stream") {
+      return (
+        <StreamTile
+          key={peer.id}
+          streamId={`tile-${peer.id}`}
+          name={peer.name}
+          host={peer.host}
+          port={peer.port}
+          pairingCode={streamPairing[peer.id]}
+          focused={peer.id === activePeerId}
+          onFocus={() => setActivePeerId(peer.id)}
+          onClose={() => void handleDisconnectPeer(peer.id)}
+        />
+      );
+    }
+    return (
+      <MacViewport
+        macId={peer.id}
+        width={peer.width}
+        height={peer.height}
+        connected={peer.connected}
+        onEdgePortalTrigger={onEdgePortalTrigger}
+      />
+    );
   };
 
   const handleRemovePeer = async (peerId: string) => {
@@ -802,6 +879,7 @@ export function App() {
                             Disconnect
                           </button>
                           <button
+                            hidden={peer.protocol === "orchard-stream"}
                             onClick={(e) => {
                               e.stopPropagation();
                               setConnectTarget(peer);
@@ -820,6 +898,19 @@ export function App() {
                           </button>
                         </>
                       ) : (
+                        <>
+                        {peer.protocol === "orchard-stream" && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openStreamOverlay(peer);
+                            }}
+                            style={{ padding: "3px 7px", fontSize: 11, background: "#374151", color: "#e5e7eb", border: "1px solid #4b5563", borderRadius: 4, cursor: "pointer" }}
+                            title="Full-screen viewer with codec, native video and tuning options"
+                          >
+                            Full
+                          </button>
+                        )}
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -837,6 +928,7 @@ export function App() {
                         >
                           Connect
                         </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -1027,23 +1119,17 @@ export function App() {
               </div>
             </header>
 
-            {layoutMode === "1x1" && (
-              <MacViewport
-                macId={activePeer.id}
-                width={activePeer.width}
-                height={activePeer.height}
-                connected={activePeer.connected}
-                onEdgePortalTrigger={
-                  edgePortal
-                    ? () => {
-                        const idx = peers.findIndex((p) => p.id === activePeer.id);
-                        const next = peers[(idx + 1) % peers.length];
-                        if (next) setActivePeerId(next.id);
-                      }
-                    : undefined
-                }
-              />
-            )}
+            {layoutMode === "1x1" &&
+              renderViewport(
+                activePeer,
+                edgePortal
+                  ? () => {
+                      const idx = peers.findIndex((p) => p.id === activePeer.id);
+                      const next = peers[(idx + 1) % peers.length];
+                      if (next) setActivePeerId(next.id);
+                    }
+                  : undefined,
+              )}
 
             {layoutMode === "1x2" && (
               <div style={{ flex: 1, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, background: "#06080c", padding: 6 }}>
@@ -1067,7 +1153,7 @@ export function App() {
                         <span>{getOsBadge(peer.osKind)} <strong>{peer.name}</strong></span>
                         <span style={{ color: "#64748b" }}>{peer.width}×{peer.height}</span>
                       </div>
-                      <MacViewport macId={peer.id} width={peer.width} height={peer.height} connected={peer.connected} />
+                      {renderViewport(peer)}
                     </div>
                   ))}
               </div>
@@ -1095,7 +1181,7 @@ export function App() {
                         <span>{getOsBadge(peer.osKind)} <strong>{peer.name}</strong></span>
                         <span style={{ color: "#64748b" }}>{peer.width}×{peer.height}</span>
                       </div>
-                      <MacViewport macId={peer.id} width={peer.width} height={peer.height} connected={peer.connected} />
+                      {renderViewport(peer)}
                     </div>
                   ))}
               </div>
@@ -1180,6 +1266,45 @@ export function App() {
           })
         }
       />
+
+      {pairingPeer && (
+        <div
+          style={{ position: "fixed", inset: 0, zIndex: 2000, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center" }}
+          onClick={() => setPairingPeer(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const code = pairingInput.trim();
+              if (!code) return;
+              const target = pairingPeer;
+              setStreamPairing((prev) => ({ ...prev, [target.id]: code }));
+              setPairingPeer(null);
+              setPeers((prev) => prev.map((p) => (p.id === target.id ? { ...p, connected: true } : p)));
+              setActivePeerId(target.id);
+            }}
+            style={{ background: "#111827", border: "1px solid #374151", borderRadius: 12, padding: 20, width: 340, display: "flex", flexDirection: "column", gap: 12 }}
+          >
+            <strong style={{ fontSize: 14 }}>Pairing code for {pairingPeer.name}</strong>
+            <span style={{ fontSize: 12, color: "#9ca3af" }}>
+              This host requires a pairing code. It is kept in memory only and asked again after a restart.
+            </span>
+            <input
+              autoFocus
+              type="password"
+              value={pairingInput}
+              onChange={(e) => setPairingInput(e.target.value)}
+              placeholder="Paste the pairing code"
+              style={{ padding: "8px 10px", background: "#1f2937", color: "#fff", border: "1px solid #4b5563", borderRadius: 6 }}
+            />
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" onClick={() => setPairingPeer(null)}>Cancel</button>
+              <button type="submit" className="primary">Connect</button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {connectTarget && (
         <ConnectModal

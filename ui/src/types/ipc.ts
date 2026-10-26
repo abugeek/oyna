@@ -100,6 +100,18 @@ export interface PeerDevice {
   paired?: boolean;
 }
 
+/** Handshake result of `connect_orchard_stream` (camelCase on the wire). */
+export interface OrchardStreamInfo {
+  width: number;
+  height: number;
+  fps: number;
+  displayId: number;
+  pointWidth: number;
+  pointHeight: number;
+  codec: string;
+  transport: string;
+}
+
 export interface OrchardHostInfo {
   name: string;
   ip: string;

@@ -395,9 +395,19 @@ struct Connection {
     metrics: MetricsHandle,
 }
 
+/// Stream id used by the full-screen OrchardStream overlay. Only this stream may
+/// use the process-wide native video presenter; tiles use WebCodecs.
+const DEFAULT_STREAM: &str = "default";
+
+fn stream_key(stream_id: Option<String>) -> String {
+    stream_id
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| DEFAULT_STREAM.to_string())
+}
+
 #[derive(Default)]
 pub(crate) struct StreamManager {
-    inner: Mutex<Option<Connection>>,
+    inner: Mutex<HashMap<String, Connection>>,
     windows_host: std::sync::Mutex<Option<Child>>,
 }
 
@@ -654,9 +664,10 @@ fn control_packet(command: u8, value: u32) -> Vec<u8> {
     packet(TYPE_CONTROL, 0, &payload)
 }
 
-async fn enqueue(manager: &StreamManager, packet: Vec<u8>) {
+async fn enqueue(manager: &StreamManager, stream_id: Option<String>, packet: Vec<u8>) {
+    let key = stream_key(stream_id);
     let guard = manager.inner.lock().await;
-    if let Some(connection) = guard.as_ref() {
+    if let Some(connection) = guard.get(&key) {
         // Input must never block the UI thread; a short bound keeps a wedged
         // socket from freezing pointer movement.
         let _ = tokio::time::timeout(Duration::from_millis(500), connection.tx.send(packet)).await;
@@ -968,12 +979,13 @@ fn emit_frames(
     on_frame: &Channel<InvokeResponseBody>,
     unwrapper: &mut PtsUnwrapper,
     frames: Vec<CompletedFrame>,
+    native: bool,
 ) {
     for frame in frames {
         let pts = unwrapper.unwrap(frame.pts_us);
         // Native presentation bypasses WebCodecs entirely. The frame is copied
         // into the AVSampleBufferDisplayLayer queue before this call returns.
-        if crate::native_video::push_frame(&frame.data, pts, frame.keyframe) {
+        if native && crate::native_video::push_frame(&frame.data, pts, frame.keyframe) {
             continue;
         }
         let _ = on_frame.send(InvokeResponseBody::Raw(frame_message(&frame, pts)));
@@ -1008,6 +1020,7 @@ fn note_capabilities(audio: &AudioHandle, tx: &mpsc::Sender<Vec<u8>>, payload: &
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_tcp_reader(
     app: AppHandle,
     mut read_half: BoxedReadHalf,
@@ -1016,7 +1029,9 @@ fn spawn_tcp_reader(
     audio: AudioHandle,
     tx: mpsc::Sender<Vec<u8>>,
     video_over_tcp: bool,
+    stream_id: String,
 ) -> JoinHandle<()> {
+    let native = stream_id == DEFAULT_STREAM;
     tokio::spawn(async move {
         let mut first_packet = true;
         let mut logged_audio = false;
@@ -1053,7 +1068,7 @@ fn spawn_tcp_reader(
 
                 // In native mode the compressed access unit goes straight to
                 // the native presenter; the webview channel stays idle.
-                if crate::native_video::push_frame(&payload[12..], pts, flags & 1 != 0) {
+                if native && crate::native_video::push_frame(&payload[12..], pts, flags & 1 != 0) {
                     continue;
                 }
 
@@ -1106,7 +1121,7 @@ fn spawn_tcp_reader(
                 break;
             }
         }
-        let _ = app.emit("orchard-stream-closed", ());
+        let _ = app.emit("orchard-stream-closed", stream_id.as_str());
     })
 }
 
@@ -1150,7 +1165,9 @@ fn spawn_udp_reader(
     tx: mpsc::Sender<Vec<u8>>,
     on_frame: Channel<InvokeResponseBody>,
     metrics: MetricsHandle,
+    stream_id: String,
 ) -> JoinHandle<()> {
+    let native = stream_id == DEFAULT_STREAM;
     tokio::spawn(async move {
         let mut receiver = if let Some(token) = udp.media_token {
             match Receiver::with_token(udp.session_id, &token) {
@@ -1201,7 +1218,7 @@ fn spawn_udp_reader(
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .record_receipt(frame.pts_us, client_monotonic_us());
                             let output = reorderer.push(frame, now);
-                            emit_frames(&on_frame, &mut unwrapper, output.frames);
+                            emit_frames(&on_frame, &mut unwrapper, output.frames, native);
                             if output.needs_keyframe {
                                 request_keyframe(&tx);
                             }
@@ -1241,7 +1258,7 @@ fn spawn_udp_reader(
                         }
                     }
                     let output = reorderer.flush(now);
-                    emit_frames(&on_frame, &mut unwrapper, output.frames);
+                    emit_frames(&on_frame, &mut unwrapper, output.frames, native);
                     if output.needs_keyframe {
                         request_keyframe(&tx);
                     }
@@ -1284,7 +1301,7 @@ fn spawn_udp_reader(
                 }
             }
         }
-        let _ = app.emit("orchard-stream-closed", ());
+        let _ = app.emit("orchard-stream-closed", stream_id.as_str());
     })
 }
 
@@ -1327,8 +1344,11 @@ pub(crate) async fn connect_orchard_stream(
     match_refresh: Option<bool>,
     transport: Option<String>,
     pairing_key: Option<String>,
+    stream_id: Option<String>,
     on_frame: Channel<InvokeResponseBody>,
 ) -> Result<StreamInfo, String> {
+    let stream_id = stream_key(stream_id);
+    let native = stream_id == DEFAULT_STREAM;
     let address = format!("{host}:{port}");
     let pairing_key = pairing_key
         .as_deref()
@@ -1378,8 +1398,10 @@ pub(crate) async fn connect_orchard_stream(
         transport = %info.transport,
         "OrchardStream host connected"
     );
-    crate::native_video::set_stream_codec(&info.codec);
-    crate::native_video::reset_stream();
+    if native {
+        crate::native_video::set_stream_codec(&info.codec);
+        crate::native_video::reset_stream();
+    }
     crate::app_log::append(&format!(
         "connected {}x{}@{} codec={} transport={}",
         info.width, info.height, info.fps, info.codec, info.transport
@@ -1407,8 +1429,16 @@ pub(crate) async fn connect_orchard_stream(
             Arc::clone(&audio),
             tx.clone(),
             false,
+            stream_id.clone(),
         );
-        let udp_reader = spawn_udp_reader(app, udp, tx.clone(), on_frame, Arc::clone(&metrics));
+        let udp_reader = spawn_udp_reader(
+            app,
+            udp,
+            tx.clone(),
+            on_frame,
+            Arc::clone(&metrics),
+            stream_id.clone(),
+        );
         (tcp_reader, Some(udp_reader))
     } else {
         (
@@ -1420,6 +1450,7 @@ pub(crate) async fn connect_orchard_stream(
                 Arc::clone(&audio),
                 tx.clone(),
                 true,
+                stream_id.clone(),
             ),
             None,
         )
@@ -1431,14 +1462,18 @@ pub(crate) async fn connect_orchard_stream(
         tracing::warn!(%error, "could not request host capabilities");
     }
 
-    if let Some(previous) = state.inner.lock().await.replace(Connection {
-        tx,
-        audio,
-        reader,
-        udp_reader,
-        clock_reader,
-        metrics,
-    }) {
+    let replaced = state.inner.lock().await.insert(
+        stream_id,
+        Connection {
+            tx,
+            audio,
+            reader,
+            udp_reader,
+            clock_reader,
+            metrics,
+        },
+    );
+    if let Some(previous) = replaced {
         previous.reader.abort();
         previous.clock_reader.abort();
         if let Some(udp_reader) = previous.udp_reader {
@@ -1452,15 +1487,20 @@ pub(crate) async fn connect_orchard_stream(
 #[tauri::command]
 pub(crate) async fn disconnect_orchard_stream(
     state: tauri::State<'_, StreamManager>,
+    stream_id: Option<String>,
 ) -> Result<(), String> {
-    if let Some(connection) = state.inner.lock().await.take() {
+    let key = stream_key(stream_id);
+    let native = key == DEFAULT_STREAM;
+    if let Some(connection) = state.inner.lock().await.remove(&key) {
         connection.reader.abort();
         connection.clock_reader.abort();
         if let Some(udp_reader) = connection.udp_reader {
             udp_reader.abort();
         }
     }
-    crate::native_video::reset_stream();
+    if native {
+        crate::native_video::reset_stream();
+    }
     Ok(())
 }
 
@@ -1469,10 +1509,12 @@ pub(crate) async fn set_orchard_audio(
     state: tauri::State<'_, StreamManager>,
     enabled: bool,
     opus: Option<bool>,
+    stream_id: Option<String>,
 ) -> Result<(), String> {
+    let key = stream_key(stream_id.clone());
     let pending = {
         let guard = state.inner.lock().await;
-        let Some(connection) = guard.as_ref() else {
+        let Some(connection) = guard.get(&key) else {
             return Ok(());
         };
         let mut audio = connection
@@ -1485,7 +1527,7 @@ pub(crate) async fn set_orchard_audio(
     };
     if let Some(value) = pending {
         tracing::info!(value, "host audio control");
-        enqueue(&state, control_packet(CONTROL_AUDIO, value)).await;
+        enqueue(&state, stream_id, control_packet(CONTROL_AUDIO, value)).await;
     }
     Ok(())
 }
@@ -1493,8 +1535,9 @@ pub(crate) async fn set_orchard_audio(
 #[tauri::command]
 pub(crate) async fn request_orchard_clipboard(
     state: tauri::State<'_, StreamManager>,
+    stream_id: Option<String>,
 ) -> Result<(), String> {
-    enqueue(&state, control_packet(CONTROL_CLIPBOARD_READ, 0)).await;
+    enqueue(&state, stream_id, control_packet(CONTROL_CLIPBOARD_READ, 0)).await;
     Ok(())
 }
 
@@ -1502,6 +1545,7 @@ pub(crate) async fn request_orchard_clipboard(
 pub(crate) async fn send_orchard_clipboard(
     state: tauri::State<'_, StreamManager>,
     text: Option<String>,
+    stream_id: Option<String>,
 ) -> Result<usize, String> {
     let text = match text {
         Some(text) => text,
@@ -1513,7 +1557,12 @@ pub(crate) async fn send_orchard_clipboard(
             text.len()
         ));
     }
-    enqueue(&state, packet(TYPE_CLIPBOARD, 0, text.as_bytes())).await;
+    enqueue(
+        &state,
+        stream_id,
+        packet(TYPE_CLIPBOARD, 0, text.as_bytes()),
+    )
+    .await;
     Ok(text.len())
 }
 
@@ -1714,9 +1763,11 @@ pub(crate) fn save_debug_frame(width: u32, height: u32, rgba: Vec<u8>) -> Result
 #[tauri::command]
 pub(crate) async fn get_orchard_stream_metrics(
     state: tauri::State<'_, StreamManager>,
+    stream_id: Option<String>,
 ) -> Result<StreamMetricsSnapshot, String> {
+    let key = stream_key(stream_id);
     let guard = state.inner.lock().await;
-    let Some(connection) = guard.as_ref() else {
+    let Some(connection) = guard.get(&key) else {
         return Ok(StreamMetricsSnapshot::default());
     };
     let snapshot = connection
@@ -1737,9 +1788,11 @@ pub(crate) async fn send_orchard_pointer(
     action: u8,
     scroll_x: i16,
     scroll_y: i16,
+    stream_id: Option<String>,
 ) -> Result<(), String> {
     enqueue(
         &state,
+        stream_id,
         mouse_packet(x, y, buttons, action, scroll_x, scroll_y),
     )
     .await;
@@ -1753,6 +1806,7 @@ pub(crate) async fn send_orchard_key(
     dom_code: String,
     key_char: Option<String>,
     down: bool,
+    stream_id: Option<String>,
 ) -> Result<(), String> {
     // Honour the same Ctrl/Cmd swap setting the RFB viewport uses, so the
     // toggle stays meaningful inside the OrchardStream overlay.
@@ -1761,7 +1815,7 @@ pub(crate) async fn send_orchard_key(
     let keysym =
         bridge.translate_windows_key(&dom_code, key_char.and_then(|value| value.chars().next()));
     if let Some(keysym) = keysym {
-        enqueue(&state, key_packet(down, keysym)).await;
+        enqueue(&state, stream_id, key_packet(down, keysym)).await;
     }
     Ok(())
 }
@@ -1771,16 +1825,18 @@ pub(crate) async fn send_orchard_keysym(
     state: tauri::State<'_, StreamManager>,
     down: bool,
     keysym: u32,
+    stream_id: Option<String>,
 ) -> Result<(), String> {
-    enqueue(&state, key_packet(down, keysym)).await;
+    enqueue(&state, stream_id, key_packet(down, keysym)).await;
     Ok(())
 }
 
 #[tauri::command]
 pub(crate) async fn request_orchard_keyframe(
     state: tauri::State<'_, StreamManager>,
+    stream_id: Option<String>,
 ) -> Result<(), String> {
-    enqueue(&state, control_packet(1, 0)).await;
+    enqueue(&state, stream_id, control_packet(1, 0)).await;
     Ok(())
 }
 
@@ -1788,8 +1844,9 @@ pub(crate) async fn request_orchard_keyframe(
 pub(crate) async fn set_orchard_bitrate(
     state: tauri::State<'_, StreamManager>,
     bitrate_kbps: u32,
+    stream_id: Option<String>,
 ) -> Result<(), String> {
-    enqueue(&state, control_packet(2, bitrate_kbps)).await;
+    enqueue(&state, stream_id, control_packet(2, bitrate_kbps)).await;
     Ok(())
 }
 
