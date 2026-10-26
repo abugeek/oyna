@@ -217,7 +217,11 @@ export const StreamTile: FC<StreamTileProps> = ({
         optimizeForLatency: true,
         hardwareAcceleration: "prefer-hardware",
       });
-      sizeRef.current = { width: result.width, height: result.height };
+      // Windows hosts take pointer positions in desktop points, macOS hosts in
+      // video pixels; the handshake says which.
+      sizeRef.current = result.pointerInPoints
+        ? { width: result.pointWidth, height: result.pointHeight }
+        : { width: result.width, height: result.height };
       reconnectsRef.current = 0;
       setAttempt(0);
       setInfo(result);

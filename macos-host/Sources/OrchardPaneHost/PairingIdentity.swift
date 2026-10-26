@@ -25,8 +25,29 @@ struct PairingIdentity {
             let certificate = directory.appendingPathComponent("host.pem")
             let privateKey = directory.appendingPathComponent("private.pem")
             defer { try? FileManager.default.removeItem(at: privateKey) }
+            // macOS ships LibreSSL, whose default `req -x509` output is an X.509 v1
+            // certificate. rustls (the desktop client) rejects v1, so ask for a v3
+            // certificate by giving it an extension section.
+            let config = directory.appendingPathComponent("openssl.cnf")
+            defer { try? FileManager.default.removeItem(at: config) }
+            let configText = """
+            [req]
+            distinguished_name = dn
+            x509_extensions = v3
+            prompt = no
+            [dn]
+            CN = OrchardPane Paired Host
+            [v3]
+            basicConstraints = critical,CA:FALSE
+            keyUsage = critical,digitalSignature,keyEncipherment
+            extendedKeyUsage = serverAuth
+            """
+            guard FileManager.default.createFile(atPath: config.path, contents: Data(configText.utf8),
+                                                 attributes: [.posixPermissions: 0o600]) else {
+                throw HostError.network("could not write the certificate request configuration")
+            }
             try Self.run(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", privateKey.path,
-                "-out", certificate.path, "-days", "3650", "-subj", "/CN=OrchardPane Paired Host"])
+                "-out", certificate.path, "-days", "3650", "-config", config.path])
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: privateKey.path)
             try Self.run(["pkcs12", "-export", "-in", certificate.path, "-inkey", privateKey.path,
                 "-out", archive.path, "-passout", "file:" + passwordFile.path])

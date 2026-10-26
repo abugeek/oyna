@@ -26,6 +26,7 @@ type StreamInfo = {
   displayId: number;
   pointWidth: number;
   pointHeight: number;
+  pointerInPoints?: boolean;
   codec: string;
   transport?: string;
 };
@@ -1709,7 +1710,9 @@ export function StreamView({
           return;
         }
       }
-      sizeRef.current = { width: result.width, height: result.height };
+      sizeRef.current = result.pointerInPoints
+        ? { width: result.pointWidth, height: result.pointHeight }
+        : { width: result.width, height: result.height };
       frameIntervalMsRef.current = 1000 / Math.max(1, result.fps);
       setInfo(result);
       setStatus("live");

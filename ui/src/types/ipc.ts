@@ -108,6 +108,8 @@ export interface OrchardStreamInfo {
   displayId: number;
   pointWidth: number;
   pointHeight: number;
+  /** Pointer events use desktop points (Windows host) instead of video pixels (macOS host). */
+  pointerInPoints: boolean;
   codec: string;
   transport: string;
 }

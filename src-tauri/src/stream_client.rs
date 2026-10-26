@@ -197,6 +197,9 @@ pub(crate) struct StreamInfo {
     pub display_id: u32,
     pub point_width: f32,
     pub point_height: f32,
+    /// Host ack byte 21: pointer events are in desktop points (Windows) rather
+    /// than in video pixels (macOS).
+    pub pointer_in_points: bool,
     pub codec: String,
     pub transport: String,
 }
@@ -592,6 +595,7 @@ fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
             display_id,
             point_width,
             point_height,
+            pointer_in_points: payload.get(21).copied() == Some(1),
             codec: codec_name(payload[1]).to_string(),
             transport: if udp { "udp" } else { "tcp" }.to_string(),
         },
@@ -2021,6 +2025,21 @@ mod tests {
     }
 
     #[test]
+    fn mac_ack_reports_video_pixel_pointer_space() {
+        let mut payload = vec![0, 1];
+        payload.extend_from_slice(&1280u16.to_be_bytes());
+        payload.extend_from_slice(&720u16.to_be_bytes());
+        payload.extend_from_slice(&60u16.to_be_bytes());
+        payload.extend_from_slice(&2u32.to_be_bytes());
+        payload.extend_from_slice(&2560.0f32.to_be_bytes());
+        payload.extend_from_slice(&1440.0f32.to_be_bytes());
+        payload.push(0); // TCP
+        payload.push(0); // macOS input space: video pixels
+        let parsed = parse_ack(&payload).expect("ack should parse");
+        assert!(!parsed.info.pointer_in_points);
+    }
+
+    #[test]
     fn ack_parses_the_host_reply() {
         let mut payload = Vec::new();
         payload.push(0); // ok
@@ -2045,6 +2064,7 @@ mod tests {
         assert_eq!(info.display_id, 7);
         assert_eq!(info.point_width, 1920.0);
         assert_eq!(info.point_height, 1080.0);
+        assert!(info.pointer_in_points, "Windows replies use desktop points");
         assert_eq!(info.codec, "hevc");
         assert_eq!(info.transport, "udp");
     }

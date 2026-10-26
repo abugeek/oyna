@@ -1119,73 +1119,70 @@ export function App() {
               </div>
             </header>
 
-            {layoutMode === "1x1" &&
-              renderViewport(
-                activePeer,
-                edgePortal
-                  ? () => {
-                      const idx = peers.findIndex((p) => p.id === activePeer.id);
-                      const next = peers[(idx + 1) % peers.length];
-                      if (next) setActivePeerId(next.id);
-                    }
-                  : undefined,
-              )}
-
-            {layoutMode === "1x2" && (
-              <div style={{ flex: 1, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, background: "#06080c", padding: 6 }}>
-                {[activePeer, ...peers.filter((p) => p.id !== activePeer.id && p.connected)]
-                  .slice(0, 2)
-                  .map((peer) => (
+            {/* One stable grid for every layout. OrchardStream tiles stay mounted
+                (hidden with display:none) when a layout does not show them, so
+                switching between 1x1, 1x2 and 2x2 never drops a live stream. */}
+            {(() => {
+              const slots = layoutMode === "1x1" ? 1 : layoutMode === "1x2" ? 2 : 4;
+              const visible = [activePeer, ...peers.filter((p) => p.id !== activePeer.id && p.connected)].slice(0, slots);
+              const visibleIds = new Set(visible.map((p) => p.id));
+              const mounted = peers.filter(
+                (p) => visibleIds.has(p.id) || (p.protocol === "orchard-stream" && p.connected),
+              );
+              const edgePortalTrigger = edgePortal
+                ? () => {
+                    const idx = peers.findIndex((p) => p.id === activePeer.id);
+                    const next = peers[(idx + 1) % peers.length];
+                    if (next) setActivePeerId(next.id);
+                  }
+                : undefined;
+              return (
+                <div
+                  style={{
+                    flex: 1,
+                    minHeight: 0,
+                    display: "grid",
+                    gridTemplateColumns: layoutMode === "1x1" ? "1fr" : "1fr 1fr",
+                    gridTemplateRows: layoutMode === "2x2" ? "1fr 1fr" : "1fr",
+                    gap: layoutMode === "1x1" ? 0 : 6,
+                    padding: layoutMode === "1x1" ? 0 : 6,
+                    background: layoutMode === "1x1" ? undefined : "#06080c",
+                  }}
+                >
+                  {mounted.map((peer) => (
                     <div
                       key={peer.id}
                       onClick={() => setActivePeerId(peer.id)}
                       style={{
-                        display: "flex",
+                        display: visibleIds.has(peer.id) ? "flex" : "none",
                         flexDirection: "column",
-                        border: peer.id === activePeer.id ? "2px solid #3b82f6" : "1px solid #1e2536",
-                        borderRadius: 8,
+                        minHeight: 0,
+                        border:
+                          layoutMode === "1x1"
+                            ? "none"
+                            : peer.id === activePeer.id
+                              ? "2px solid #3b82f6"
+                              : "1px solid #1e2536",
+                        borderRadius: layoutMode === "1x1" ? 0 : 8,
                         overflow: "hidden",
                         position: "relative",
                         background: "#0c101a",
                       }}
                     >
-                      <div style={{ height: 26, background: "#0f172a", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 10px", fontSize: 11, borderBottom: "1px solid #1e2536" }}>
-                        <span>{getOsBadge(peer.osKind)} <strong>{peer.name}</strong></span>
-                        <span style={{ color: "#64748b" }}>{peer.width}×{peer.height}</span>
+                      {layoutMode !== "1x1" && (
+                        <div style={{ height: 26, background: "#0f172a", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 10px", fontSize: 11, borderBottom: "1px solid #1e2536" }}>
+                          <span>{getOsBadge(peer.osKind)} <strong>{peer.name}</strong></span>
+                          <span style={{ color: "#64748b" }}>{peer.width}×{peer.height}</span>
+                        </div>
+                      )}
+                      <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+                        {renderViewport(peer, layoutMode === "1x1" ? edgePortalTrigger : undefined)}
                       </div>
-                      {renderViewport(peer)}
                     </div>
                   ))}
-              </div>
-            )}
-
-            {layoutMode === "2x2" && (
-              <div style={{ flex: 1, display: "grid", gridTemplateColumns: "1fr 1fr", gridTemplateRows: "1fr 1fr", gap: 6, background: "#06080c", padding: 6 }}>
-                {[activePeer, ...peers.filter((p) => p.id !== activePeer.id && p.connected)]
-                  .slice(0, 4)
-                  .map((peer) => (
-                    <div
-                      key={peer.id}
-                      onClick={() => setActivePeerId(peer.id)}
-                      style={{
-                        display: "flex",
-                        flexDirection: "column",
-                        border: peer.id === activePeer.id ? "2px solid #3b82f6" : "1px solid #1e2536",
-                        borderRadius: 8,
-                        overflow: "hidden",
-                        position: "relative",
-                        background: "#0c101a",
-                      }}
-                    >
-                      <div style={{ height: 26, background: "#0f172a", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 10px", fontSize: 11, borderBottom: "1px solid #1e2536" }}>
-                        <span>{getOsBadge(peer.osKind)} <strong>{peer.name}</strong></span>
-                        <span style={{ color: "#64748b" }}>{peer.width}×{peer.height}</span>
-                      </div>
-                      {renderViewport(peer)}
-                    </div>
-                  ))}
-              </div>
-            )}
+                </div>
+              );
+            })()}
           </>
         ) : (
           <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#9ca3af", gap: 16 }}>
