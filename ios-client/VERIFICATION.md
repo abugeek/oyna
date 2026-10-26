@@ -16,10 +16,14 @@ and complete concurrency checking. Simulator signing is required for Keychain.
   complete workspace. No failures. Transport Clippy and workspace formatting pass.
 - Existing web UI typecheck, lint and production build pass. macOS Swift spike,
   macOS host, generic simulator (arm64/x86_64) and signed arm64 iPhone builds pass.
-- AV1 is implemented but **unverified**: this change was written on a Windows
-  host with no Swift toolchain, Apple simulator, or AV1-capable Apple hardware.
-  The `av1C` builder and VideoToolbox path have unit tests only; they have not
-  been compiled. Run the A17 Pro / M3 live check before claiming AV1 support.
+- AV1 was verified on a physical **iPad Air 11-inch (M3)**, iPadOS 27.0.1,
+  Xcode 27.1: the client built and installed, the Windows NVENC host selected
+  AV1, VideoToolbox created the `av1C` format description and decode session
+  (status 0), and the app reported **1280x720@60 AV1, 240 decoded frames,
+  0 dropped, 0 reconnects**. Continuous decode reported `VT status=0 image=true`.
+  The macOS Tauri presenter AV1 path was compile-checked on the same Mac
+  (`cargo check -p orchardpane-tauri`, macOS 27.0.1, Xcode 27.1) but has not
+  been run against an AV1 host.
 - Nine native UI cases cover H.264 touch/drag/text/special keys/Control+A,
   HEVC, HEVC rejection/fallback, discovery, paired audio and both clipboard
   directions, display switching, trackpad/scroll/right click, pinch/reset,

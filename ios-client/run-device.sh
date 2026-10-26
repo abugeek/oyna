@@ -40,4 +40,4 @@ if [[ "${ORCHARD_DIAGNOSTICS:-0}" == "1" ]]; then
   APP_ARGS+=(--diagnostics)
 fi
 xcrun devicectl device process launch --device "$DEVICE_ID" --terminate-existing \
-  dev.orchardpane.mobile "${APP_ARGS[@]}"
+  dev.orchardpane.mobile -- "${APP_ARGS[@]}"

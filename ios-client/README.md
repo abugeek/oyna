@@ -27,8 +27,8 @@ uses the repository's existing Rust OPV2 receiver. No third-party Swift framewor
   sequence-header OBU in the first keyframe and sends the temporal unit's OBUs
   directly to VideoToolbox. It requires an A17 Pro / M3-class decoder; on older
   hardware the session fails with the VideoToolbox error. AV1 is never selected
-  by automatic quality, and the Apple AV1 path is uncompiled/unverified in this
-  repository because the development machine has no Apple toolchain.
+  by automatic quality. Verified on an iPad Air 11-inch (M3) at 720p60 against
+  the Windows NVENC host; pre-M3 hardware is not yet tested.
 - Stereo host audio scheduled on the shared video PTS playout clock, with a
   bounded queue, mute, explicit text clipboard transfer in both directions, and
   display switching on capable hosts.

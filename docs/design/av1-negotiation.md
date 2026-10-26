@@ -27,15 +27,15 @@ their tests, and `macos-host/PROTOCOL.md` for the wire format.
 | --- | --- | --- |
 | Windows desktop | Media Foundation `MFVideoFormat_AV1` (`FCC('AV01')`) | In-band sequence-header OBU in each keyframe; the Microsoft AV1 Video Extension supplies the decoder MFT. No `MF_MT_USER_DATA`/CSD is required. |
 | Android | `c2.android.av1-dav1d.decoder` or a vendor decoder | In-band sequence-header OBU in each keyframe; no generated `AV1CodecConfigurationRecord`. |
-| iOS | VideoToolbox | `av1C` record built from the keyframe's sequence-header OBU; sample data is the temporal unit with delimiter/padding OBUs removed. Requires A17 Pro or newer at runtime. |
-| macOS desktop presenter | VideoToolbox + `AVSampleBufferDisplayLayer` | Same `av1C` construction as iOS, gated at runtime by `VTIsHardwareDecodeSupported('av01')` (M3 or newer). |
+| iOS | VideoToolbox | `av1C` record built from the keyframe's sequence-header OBU; sample data is the temporal unit with delimiter/padding OBUs removed. Requires A17 Pro or newer at runtime. Verified on iPad Air 11-inch (M3), iPadOS 27.0.1, at 720p60. |
+| macOS desktop presenter | VideoToolbox + `AVSampleBufferDisplayLayer` | Same `av1C` construction as iOS, gated at runtime by `VTIsHardwareDecodeSupported('av01')` (M3 or newer). Compile-checked on macOS 27.0.1/Xcode 27.1; not yet run against an AV1 host. |
 
 AV1 stays manual-only on every client. The shared policy still decides only
 H.264/HEVC; the reported ~3.5x bitrate gap against HEVC must be closed before
 Auto can select AV1. Windows native AV1 was verified against the local NVENC
-host; the Android emulator path was verified end to end. The Apple paths are
-implemented but uncompiled and unverified because this workspace has no Apple
-toolchain or simulator.
+host; the Android emulator path was verified end to end; iOS AV1 was verified
+on an iPad Air M3. The macOS desktop presenter path compiles but has not yet
+been run against an AV1 host.
 
 ## Encode structure (no multi-encode needed today)
 
