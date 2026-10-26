@@ -68,6 +68,8 @@ pub struct UplinkSealer {
     cipher: MediaCipher,
     session_id: u32,
     counter: u64,
+    /// Random start of the nonce counter; see [`crate::crypto::random_counter_base`].
+    nonce_base: u64,
 }
 
 impl UplinkSealer {
@@ -81,6 +83,7 @@ impl UplinkSealer {
             cipher: MediaCipher::uplink_from_token(token)?,
             session_id,
             counter: 0,
+            nonce_base: crate::crypto::random_counter_base(),
         })
     }
 
@@ -114,7 +117,11 @@ impl UplinkSealer {
             frame_checksum: 0,
         };
         let plain = header.encode(&payload)?;
-        let sealed = self.cipher.seal(self.session_id, self.counter, &plain)?;
+        let sealed = self.cipher.seal(
+            self.session_id,
+            self.nonce_base.wrapping_add(self.counter),
+            &plain,
+        )?;
         self.counter = self.counter.wrapping_add(1);
         Ok(sealed)
     }

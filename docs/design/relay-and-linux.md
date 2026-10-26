@@ -34,9 +34,23 @@ port forwarding, and run hosts/viewers on Linux.
 ### Work items
 - Wire: add a `candidates` exchange and a `relay_token` field to the OPV2
   handshake; keep OPV1/LAN paths unchanged (feature-gated by capability bit).
-- Verify OPV2 packet encryption exists end to end; if payloads are cleartext
-  over UDP today, add AEAD (ChaCha20-Poly1305 with keys from the TLS exporter)
-  before any relay is exposed. This is a prerequisite, not optional.
+- OPV2 packet encryption (audited 2026-10-26, `crates/orchard-transport/src/crypto.rs`):
+  paired sessions already seal every UDP datagram with AES-256-GCM. The header and
+  counter are authenticated but not encrypted, so a relay would see packet types,
+  sizes, timing and PTS, never the picture or audio. Findings:
+  - **Fixed:** the key comes from the long-lived pairing token and the nonce is a
+    viewer-chosen 32-bit session id plus a counter that restarted at zero. The
+    desktop client's session id has about 30 bits of entropy, so two sessions under
+    one token could eventually reuse nonces (fatal for GCM). Senders and the uplink
+    sealer now start the counter at a random 63-bit value; the counter is already on
+    the wire and the replay window accepts any first value, so no protocol change.
+  - **Open:** no forward secrecy. Anyone who learns the pairing token can decrypt
+    recorded traffic. A per-session key (a random salt returned in the handshake ACK,
+    or the TLS exporter on stacks that expose it) should replace the token-only key
+    before a relay carries traffic. That needs a handshake change in every host and
+    client, so it is design work, not a patch.
+  - **Open:** the same token is shared by all viewers of a host, so a relay cannot
+    tell viewers apart cryptographically. Per-viewer tokens would fix this.
 - Crate `orchard-rendezvous` (server) and client module in `orchard-transport`.
 - Abuse limits: per-account rate limits, relay bandwidth quotas, host consent
   still enforced host-side (`--require-consent`).

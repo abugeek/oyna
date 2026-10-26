@@ -8,6 +8,7 @@
 
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use ring::hkdf::{KeyType, Salt, HKDF_SHA256};
+use ring::rand::{SecureRandom, SystemRandom};
 use thiserror::Error;
 
 use crate::packet::{PacketError, PacketHeader, HEADER_SIZE};
@@ -42,6 +43,28 @@ impl From<ring::error::Unspecified> for CryptoError {
     fn from(_: ring::error::Unspecified) -> Self {
         Self::Authentication
     }
+}
+
+/// A random starting value for a sender's nonce counter, below 2^63.
+///
+/// The key is derived from the long-lived pairing token and the session id is
+/// chosen by the viewer, so two sessions can share a key and a session id. With
+/// every counter starting at zero they would then reuse AES-GCM nonces. A random
+/// 63-bit start makes an overlap of counter ranges negligible. The counter is
+/// sent in each datagram and the replay window accepts any first value, so
+/// receivers need no change.
+#[must_use]
+pub fn random_counter_base() -> u64 {
+    let mut bytes = [0u8; 8];
+    if SystemRandom::new().fill(&mut bytes).is_err() {
+        // The system RNG failing is not expected; fall back to the clock so that
+        // sessions still differ, rather than silently restarting at zero.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |elapsed| elapsed.as_nanos());
+        bytes = (nanos as u64).rotate_left(20).to_be_bytes();
+    }
+    u64::from_be_bytes(bytes) >> 1
 }
 
 /// Derives the per-session media key from a pairing token.
@@ -333,5 +356,44 @@ mod tests {
         assert!(window.accept(130));
         assert!(window.accept(129));
         assert!(!window.accept(1));
+    }
+
+    #[test]
+    fn random_counter_bases_differ_and_stay_below_two_to_the_63() {
+        let bases: Vec<u64> = (0..16).map(|_| random_counter_base()).collect();
+        assert!(bases.iter().all(|base| *base < 1 << 63));
+        let mut unique = bases.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert!(unique.len() > 1, "bases should not all be equal: {bases:?}");
+    }
+
+    #[test]
+    fn a_large_starting_counter_round_trips_and_is_replay_checked() {
+        let cipher = MediaCipher::from_token(&[5u8; 32]).expect("cipher");
+        let mut packet = header(2);
+        packet.extend_from_slice(b"hi");
+        let start = (1u64 << 62) + 12_345;
+        let sealed = cipher.seal(7, start, &packet).expect("seal");
+        let (counter, opened) = cipher.open(7, &sealed).expect("open");
+        assert_eq!(counter, start);
+        assert_eq!(&opened[opened.len() - 2..], b"hi");
+        let mut window = ReplayWindow::default();
+        assert!(window.accept(counter));
+        assert!(!window.accept(counter));
+        assert!(window.accept(counter + 1));
+    }
+
+    #[test]
+    fn same_session_id_with_different_counter_bases_uses_different_nonces() {
+        let cipher = MediaCipher::from_token(&[5u8; 32]).expect("cipher");
+        let mut packet = header(2);
+        packet.extend_from_slice(b"hi");
+        let first = cipher.seal(7, 1_000, &packet).expect("seal");
+        let second = cipher.seal(7, 9_999_000, &packet).expect("seal");
+        let header_len = usize::from(u16::from_be_bytes([packet[6], packet[7]]));
+        // Same plaintext, session id and key: only the counter makes the
+        // ciphertexts differ.
+        assert_ne!(first[header_len + 8..], second[header_len + 8..]);
     }
 }

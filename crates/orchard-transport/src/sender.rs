@@ -794,7 +794,7 @@ fn sender_loop(
     heartbeat_interval: Duration,
     cipher: Option<&MediaCipher>,
 ) {
-    let mut crypto_counter = 0u64;
+    let mut crypto_counter = crate::crypto::random_counter_base();
     let mut heartbeat_sequence = 0u32;
     let started = Instant::now();
     let mut next_heartbeat = started;
