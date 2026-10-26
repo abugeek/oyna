@@ -209,8 +209,9 @@ from its media UDP socket to the sender UDP source port:
 - Sealed exactly like media (`AUTHENTICATED` flag, 8-byte counter, AES-256-GCM,
   header + counter as AAD) but with a separate key: HKDF-SHA256 over the
   pairing token with salt `orchardpane-opv2-v1` and info
-  `opv2-udp-uplink-aes256gcm`. The client counter starts at 0 per session and
-  never shares the host's nonce space.
+  `opv2-udp-uplink-aes256gcm`. The client counter starts at a random
+  63-bit value per session (the receiver accepts any first counter), and the
+  host's media counter does the same; neither shares the other's nonce space.
 - The host drops datagrams that are plaintext, fail authentication, name
   another session, replay a counter (128-entry window), or exceed 512 NACKs per
   second. Answers come only from the bounded retransmit cache, so a NACK cannot

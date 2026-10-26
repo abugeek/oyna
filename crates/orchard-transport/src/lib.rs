@@ -46,8 +46,8 @@ pub use control::{
     decode_feedback, decode_nack, encode_feedback, encode_nack, ControlError, MAX_NACK_INDICES,
 };
 pub use crypto::{
-    derive_media_key, derive_uplink_key, CryptoError, MediaCipher, ReplayWindow,
-    AUTHENTICATED_FLAG, AUTH_OVERHEAD,
+    derive_media_key, derive_session_media_key, derive_session_uplink_key, derive_uplink_key,
+    CryptoError, MediaCipher, ReplayWindow, AUTHENTICATED_FLAG, AUTH_OVERHEAD, SESSION_NONCE_LEN,
 };
 pub use fec::{FecConfig, FecDecoder, FecEncoder, FecError};
 pub use fragment::{FragmentError, Fragmenter, FrameRef};
