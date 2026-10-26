@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.roundToInt
 
@@ -115,7 +116,14 @@ class ConnectActivity : Activity() {
                 ).apply { topMargin = 20.dp },
             )
         }
-        setContentView(column.apply { setBackgroundColor(0xFF111827.toInt()) })
+        // Phones are often in landscape here; scroll so Connect stays reachable.
+        setContentView(
+            ScrollView(this).apply {
+                isFillViewport = true
+                setBackgroundColor(0xFF111827.toInt())
+                addView(column)
+            },
+        )
     }
 
     private companion object {

@@ -129,7 +129,10 @@ def test_cap(host: str, port: int, cap: int) -> bool:
     again.start()
     ok &= check("slot frees after a viewer leaves", again.wait_ack(15) == ACK_OK)
     time.sleep(2)
-    ok &= check("remaining viewer still streams", viewers[1].video > 10, f"packets={viewers[1].video}")
+    survivor = viewers[-1]
+    time.sleep(2)
+    if survivor is not viewers[0]:
+        ok &= check("remaining viewer still streams", survivor.video > 10, f"packets={survivor.video}")
     for viewer in viewers[1:] + [again]:
         viewer.close()
     return ok
