@@ -16,7 +16,8 @@ use orchardpane_pairing::{open_paired, PairingKey};
 use orchardpane_transport::codec::{self, Codec};
 use orchardpane_transport::{
     encode_feedback, encode_nack, AudioDatagram, AudioJitter, CompletedFrame, FrameReorderer,
-    NackPolicy, Receiver, ReleasedAudio, AUDIO_ENCODING_OPUS, HELLO_ACK_UPLINK_OFFSET, UPLINK_NACK,
+    NackPolicy, Receiver, ReleasedAudio, AUDIO_ENCODING_OPUS, HELLO_ACK_UPLINK_OFFSET,
+    HELLO_SESSION_KEYS, SESSION_KEYS, SESSION_NONCE_LEN, UPLINK_NACK,
 };
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -559,6 +560,8 @@ struct ParsedAck {
     /// The host reads sealed NACK datagrams on `udp_source_port`
     /// (hello-ack byte 24 bit 0). Older hosts send a 24-byte ACK.
     uplink_nack: bool,
+    /// The host's per-session key nonce (hello-ack byte 24 bit 1, then 16 bytes).
+    session_nonce: Option<[u8; SESSION_NONCE_LEN]>,
 }
 
 fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
@@ -591,6 +594,22 @@ fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
             .get(HELLO_ACK_UPLINK_OFFSET)
             .is_some_and(|flags| flags & UPLINK_NACK != 0);
 
+    let session_nonce = if udp_source_port != 0
+        && payload
+            .get(HELLO_ACK_UPLINK_OFFSET)
+            .is_some_and(|flags| flags & SESSION_KEYS != 0)
+    {
+        let start = HELLO_ACK_UPLINK_OFFSET + 1;
+        let bytes = payload
+            .get(start..start + SESSION_NONCE_LEN)
+            .ok_or_else(|| "hello ack announces session keys but carries no nonce".to_string())?;
+        let mut nonce = [0u8; SESSION_NONCE_LEN];
+        nonce.copy_from_slice(bytes);
+        Some(nonce)
+    } else {
+        None
+    };
+
     Ok(ParsedAck {
         info: StreamInfo {
             width,
@@ -606,6 +625,7 @@ fn parse_ack(payload: &[u8]) -> Result<ParsedAck, String> {
         udp,
         udp_source_port,
         uplink_nack,
+        session_nonce,
     })
 }
 
@@ -690,6 +710,8 @@ struct UdpSession {
     socket: UdpSocket,
     session_id: u32,
     media_token: Option<[u8; 32]>,
+    /// Per-session key nonce from the hello ack; `None` keys media from the token alone.
+    session_nonce: Option<[u8; SESSION_NONCE_LEN]>,
     /// Host sender address for sealed NACK datagrams. Set only for paired
     /// sessions whose host advertised the uplink; otherwise NACKs use TCP.
     uplink_target: Option<SocketAddr>,
@@ -841,7 +863,13 @@ async fn open_session(
             request.bitrate_kbps,
             request.codec,
             request.quality_percent,
-            request.flags,
+            // A paired UDP session asks the host for per-session media keys.
+            request.flags
+                | if pairing_key.is_some() && udp_port.is_some() {
+                    HELLO_SESSION_KEYS
+                } else {
+                    0
+                },
             udp_port,
             udp_session_id,
             request.codec_mask,
@@ -893,6 +921,7 @@ async fn open_session(
             socket,
             session_id: udp_session_id,
             media_token,
+            session_nonce: media_token.and(parsed.session_nonce),
             uplink_target,
         })
     } else {
@@ -1188,7 +1217,11 @@ fn spawn_udp_reader(
     let native = stream_id == DEFAULT_STREAM;
     tokio::spawn(async move {
         let mut receiver = if let Some(token) = udp.media_token {
-            match Receiver::with_token(udp.session_id, &token) {
+            let keyed = match udp.session_nonce {
+                Some(nonce) => Receiver::with_session_keys(udp.session_id, &token, &nonce),
+                None => Receiver::with_token(udp.session_id, &token),
+            };
+            match keyed {
                 Ok(receiver) => receiver,
                 Err(error) => {
                     crate::app_log::append(&format!("authenticated UDP receiver failed: {error}"));
@@ -2148,6 +2181,28 @@ mod tests {
     }
 
     #[test]
+    fn ack_parses_the_session_key_nonce() {
+        let mut payload = vec![0u8; 20];
+        payload[1] = 1;
+        payload.extend_from_slice(&[1, 1, 0x9C, 0x40]); // udp, pointer points, port 40000
+        payload.push(UPLINK_NACK | SESSION_KEYS);
+        let nonce = [9u8; SESSION_NONCE_LEN];
+        let mut full = payload.clone();
+        full.extend_from_slice(&nonce);
+        assert_eq!(
+            parse_ack(&full).expect("session ack").session_nonce,
+            Some(nonce)
+        );
+        // The flag without the nonce is malformed, not a silent downgrade.
+        assert!(parse_ack(&payload).is_err());
+        // A flag-free ACK from an older host has no nonce.
+        let mut legacy = vec![0u8; 20];
+        legacy[1] = 1;
+        legacy.extend_from_slice(&[1, 1, 0x9C, 0x40, UPLINK_NACK]);
+        assert_eq!(parse_ack(&legacy).expect("legacy ack").session_nonce, None);
+    }
+
+    #[test]
     fn ack_parses_the_uplink_nack_flag() {
         // Older hosts send 24 bytes: NACKs stay on TCP.
         let mut payload = udp_ack(42000);
@@ -2158,7 +2213,7 @@ mod tests {
         assert!(parse_ack(&payload).expect("uplink ACK").uplink_nack);
 
         // Unknown flag bits alone do not enable it.
-        payload[HELLO_ACK_UPLINK_OFFSET] = 0xFE;
+        payload[HELLO_ACK_UPLINK_OFFSET] = 0xFC; // bit 1 is now SESSION_KEYS
         assert!(!parse_ack(&payload).expect("other flags").uplink_nack);
 
         // Without a sender port there is nowhere to send it.

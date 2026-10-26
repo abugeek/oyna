@@ -1,9 +1,11 @@
 # OPV2 per-session keys
 
-Status: key derivation is implemented and tested in
-`crates/orchard-transport/src/crypto.rs` (`derive_session_media_key`,
-`MediaCipher::from_session`, ...). **Nothing uses it on the wire yet.** This note
-describes the handshake change that would.
+Status: **implemented for the Windows host and the desktop viewer** (2026-10-26),
+verified end to end with a paired host and tile on one PC. The macOS host, the Android
+host and viewer, and the iOS viewer still use the pairing-token key and must be ported
+(see the work list). The transport crate has the derivation and session-keyed
+constructors (`crates/orchard-transport/src/crypto.rs`, `sender.rs`, `receiver.rs`,
+`uplink.rs`).
 
 ## Problem
 
@@ -17,35 +19,37 @@ Today the OPV2 media key is `HKDF(pairing token)` and nothing else (see
 
 ## Design
 
-Mix a fresh random value from each side into the key. The values travel inside the
-pinned TLS 1.3 channel that already carries the OPV1 control traffic, so someone
-who later steals the pairing token still cannot recompute old keys: they would also
-need the recorded TLS session, which uses ephemeral keys.
+The host picks a fresh random 16-byte nonce per session and mixes it into the key.
+The nonce travels in the hello ack, inside the pinned TLS 1.3 channel that already
+carries the OPV1 control traffic, so someone who later steals the pairing token still
+cannot recompute old keys: they would also need the recorded TLS session, which uses
+ephemeral keys. One host-chosen nonce is enough for per-session keys and forward
+secrecy; a client contribution would only matter against a malicious host, and the host
+is the authenticated party here.
 
 ```
 key_down = HKDF-SHA256(salt = "orchardpane-opv2-v2", ikm = token,
-                       info = "opv2-udp-media-aes256gcm"  || client_nonce || host_nonce)
+                       info = "opv2-udp-media-aes256gcm"  || host_nonce)
 key_up   = same with info "opv2-udp-uplink-aes256gcm"
 ```
 
-`client_nonce` and `host_nonce` are 16 random bytes each.
+### Wire change (backward compatible, no extra round trip)
 
-### Wire change, backward compatible
-
-A longer `hello` is not safe: hosts reject payload sizes they do not know. Use a
-new packet type instead, which older peers ignore ("unknown packet types are
-ignored"):
-
-1. `helloAck` byte 24 (transport flags) gets **bit 1 = session keys supported**
-   (bit 0 is already UDP uplink NACKs; confirm bit 1 is free in each host).
-2. A client that sees the bit sends `keyx` (new type, payload `client_nonce`) right
-   after the ack. The host answers `keyx` with `host_nonce`.
-3. Both derive the session keys. The host does not start sending UDP media until
-   it has the client's `keyx`, or until 2 s pass without one.
-4. If no `keyx` arrives (an older client), the host falls back to the v1 key.
-   A client that sees no bit uses the v1 key. Both downgrades happen only
-   inside the authenticated TLS channel, so a network attacker cannot force them.
-5. Hosts may later refuse v1 (`--require-session-keys`) once all clients updated.
+1. **hello flags byte**: bit 2 (`0x04`, `HELLO_SESSION_KEYS`) means "this client can use
+   per-session keys". It sits in the reserved bits, which older hosts ignore. A client
+   sets it only for a paired UDP session.
+2. **helloAck**: a host that sees the bit, with a pairing token and UDP, generates the
+   nonce and sets byte 24 bit 1 (`SESSION_KEYS`, next to bit 0 = uplink NACKs). It appends
+   the 16 nonce bytes after byte 24, making the ack payload 41 bytes. Older clients read
+   at most 24 bytes and ignore the rest.
+3. Both sides derive the keys from the token and the nonce. The sealer's counter still
+   starts at a random value.
+4. A host never sets the bit unless the client asked, so an old client with a new host
+   keeps the token-only key, and a new client with an old host sees no bit and does the
+   same. A client that sees the bit but no nonce treats the ack as malformed instead of
+   guessing, so a truncated ack cannot silently leave the two sides on different keys.
+5. Hosts may later refuse the token-only key (`--require-session-keys`) once every client
+   is updated.
 
 ### Per viewer
 
@@ -57,17 +61,20 @@ larger change to pairing and is not covered here.
 
 | Stack | Change |
 | --- | --- |
-| `orchard-transport` | Done: derivation + tests. Next: `Sender`/`Receiver`/`UplinkSealer` constructors that take the nonces, FFI/JNI entry points for them. |
-| Windows host (`crates/windows-host`) | Parse `keyx`, generate `host_nonce` with `ring`, delay UDP start, pass nonces to `SenderConfig`. |
-| macOS host (Swift, `macos-host`) | Same, through the new C API in `COPV2`. |
-| Android host (`ScreenHostService.kt`) | Same, through JNI. |
-| Desktop viewer (`stream_client.rs`) | Send `keyx`, build the receiver with the nonces. |
+| `orchard-transport` | Done: derivation, `ThreadedSender::new_authenticated_session`, `Receiver::with_session_keys`, `UplinkSealer`/`UplinkOpener::from_session`, constants. Next: C FFI and JNI entry points that take the nonce (`receiver_ffi.rs`, `android_jni.rs`, `android_sender_jni.rs`, the macOS C API). |
+| Windows host (`crates/windows-host`) | Done: reads the hello flag, generates the nonce, builds the session-keyed sender, appends the nonce to the ack. |
+| macOS host (Swift, `macos-host`) | Read the hello flag, generate the nonce, pass it to the sender through a new C API in `COPV2`, append it to the ack. |
+| Android host (`ScreenHostService.kt`) | Same, through a JNI sender entry point that takes the nonce. |
+| Desktop viewer (`stream_client.rs`) | Done: sets the hello flag for paired UDP, parses the nonce, builds the session-keyed receiver. |
 | Android viewer, iOS viewer | Same through their FFI/JNI receiver constructors. iOS cannot be verified without a device build. |
 
-Test plan: unit tests in the transport crate (derivation, mismatch fails), the
-existing paired smoke tests per host (`scripts/multi-viewer-smoke.py`), a v1 client
-against a new host and the reverse, and a captured-token check: record a session,
-then confirm the token alone no longer decrypts it.
+Tests so far: unit tests in the transport crate (derivation; a session cipher and uplink
+fail to open each other's traffic or the token-only key's), the hello flag and ack layout
+in the Windows host, the nonce parsing and the malformed-ack case in the desktop client,
+and a paired end-to-end run on one PC (paired view-only host, tile connected as `tls+udp`,
+host log "OPV2 media sealed with a per-session key", decoded 1280x720 picture). Still to
+run: an old client against the new host and the reverse on real builds, and a captured-token
+check (record a session, confirm the token alone no longer decrypts it).
 
 ## Why not the TLS exporter
 

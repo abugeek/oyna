@@ -47,7 +47,8 @@ pub use control::{
 };
 pub use crypto::{
     derive_media_key, derive_session_media_key, derive_session_uplink_key, derive_uplink_key,
-    CryptoError, MediaCipher, ReplayWindow, AUTHENTICATED_FLAG, AUTH_OVERHEAD, SESSION_NONCE_LEN,
+    new_session_nonce, CryptoError, MediaCipher, ReplayWindow, AUTHENTICATED_FLAG, AUTH_OVERHEAD,
+    SESSION_NONCE_LEN,
 };
 pub use fec::{FecConfig, FecDecoder, FecEncoder, FecError};
 pub use fragment::{FragmentError, Fragmenter, FrameRef};
@@ -60,4 +61,7 @@ pub use reassembler::{CompletedFrame, FrameAssembler, Ingest, ReassemblyError};
 pub use receiver::{FrameReorderer, Receiver, ReorderOutput};
 pub use retransmit::{RetransmitCache, RetransmitError};
 pub use sender::{SenderConfig, SenderError, SenderStatsSnapshot, ThreadedSender};
-pub use uplink::{UplinkError, UplinkOpener, UplinkSealer, HELLO_ACK_UPLINK_OFFSET, UPLINK_NACK};
+pub use uplink::{
+    UplinkError, UplinkOpener, UplinkSealer, HELLO_ACK_UPLINK_OFFSET, HELLO_SESSION_KEYS,
+    SESSION_KEYS, UPLINK_NACK,
+};

@@ -37,6 +37,15 @@ pub const HELLO_ACK_UPLINK_OFFSET: usize = 24;
 /// port.
 pub const UPLINK_NACK: u8 = 0x01;
 
+/// Hello-ack flag: the host sealed this session's media with a per-session key
+/// derived from the pairing token and the nonce appended to the ack. Only set when
+/// the client asked for it with [`HELLO_SESSION_KEYS`].
+pub const SESSION_KEYS: u8 = 0x02;
+
+/// Hello flag (in the otherwise reserved bits of the flags byte): the client can
+/// use per-session keys.
+pub const HELLO_SESSION_KEYS: u8 = 0x04;
+
 /// Accepted uplink NACKs per [`RATE_WINDOW`]. A healthy receiver queues at
 /// most 64 NACKs per 5 ms poll and usually a handful per second; this bound
 /// only matters for a misbehaving peer.
@@ -81,6 +90,25 @@ impl UplinkSealer {
     pub fn from_token(session_id: u32, token: &[u8; 32]) -> Result<Self, CryptoError> {
         Ok(Self {
             cipher: MediaCipher::uplink_from_token(token)?,
+            session_id,
+            counter: 0,
+            nonce_base: crate::crypto::random_counter_base(),
+        })
+    }
+
+    /// Creates a sealer keyed for one session from the pairing token and the
+    /// host's session nonce.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the derived uplink key is invalid.
+    pub fn from_session(
+        session_id: u32,
+        token: &[u8; 32],
+        nonce: &[u8; crate::crypto::SESSION_NONCE_LEN],
+    ) -> Result<Self, CryptoError> {
+        Ok(Self {
+            cipher: MediaCipher::uplink_from_session(token, nonce)?,
             session_id,
             counter: 0,
             nonce_base: crate::crypto::random_counter_base(),
@@ -164,6 +192,25 @@ impl UplinkOpener {
         })
     }
 
+    /// Creates an opener keyed for one session (see [`UplinkSealer::from_session`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the derived uplink key is invalid.
+    pub fn from_session(
+        session_id: u32,
+        token: &[u8; 32],
+        nonce: &[u8; crate::crypto::SESSION_NONCE_LEN],
+    ) -> Result<Self, CryptoError> {
+        Ok(Self {
+            cipher: MediaCipher::uplink_from_session(token, nonce)?,
+            session_id,
+            replay: ReplayWindow::default(),
+            window_start: None,
+            window_count: 0,
+        })
+    }
+
     /// Opens one datagram received on the sender socket.
     ///
     /// Plaintext datagrams (including the client's one-byte UDP punch) are
@@ -223,6 +270,25 @@ mod tests {
             fec_group_id: 2,
             indices: vec![0, 3],
         }
+    }
+
+    #[test]
+    fn session_keyed_uplink_round_trips_and_rejects_other_keys() {
+        let nonce = [5u8; crate::crypto::SESSION_NONCE_LEN];
+        let mut sealer = UplinkSealer::from_session(11, &TOKEN, &nonce).unwrap();
+        let mut opener = UplinkOpener::from_session(11, &TOKEN, &nonce).unwrap();
+        let datagram = sealer.seal_nack(&request(4)).unwrap();
+        let received = opener
+            .open(&datagram, Instant::now())
+            .expect("same session key opens");
+        assert_eq!(received.frame_id, 4);
+
+        // Another session's nonce, and the token-only key, both fail to open it.
+        let other = [6u8; crate::crypto::SESSION_NONCE_LEN];
+        let mut wrong_nonce = UplinkOpener::from_session(11, &TOKEN, &other).unwrap();
+        assert!(wrong_nonce.open(&datagram, Instant::now()).is_err());
+        let mut legacy = UplinkOpener::from_token(11, &TOKEN).unwrap();
+        assert!(legacy.open(&datagram, Instant::now()).is_err());
     }
 
     #[test]

@@ -21,7 +21,7 @@ pub const AUTH_OVERHEAD: usize = 24;
 const HKDF_SALT: &[u8] = b"orchardpane-opv2-v1";
 /// Salt for per-session keys; see [`derive_session_media_key`].
 const HKDF_SESSION_SALT: &[u8] = b"orchardpane-opv2-v2";
-/// Length of each side's random contribution to a per-session key.
+/// Length of the host's random per-session value.
 pub const SESSION_NONCE_LEN: usize = 16;
 const HKDF_INFO: &[u8] = b"opv2-udp-media-aes256gcm";
 /// Client-to-host datagrams use their own key so they never share the host's
@@ -83,38 +83,35 @@ pub fn derive_uplink_key(token: &[u8; 32]) -> [u8; 32] {
     derive_key(token, HKDF_UPLINK_INFO)
 }
 
+/// Generates a fresh random per-session nonce for the host to hand to the viewer.
+///
+/// # Errors
+///
+/// Returns [`CryptoError::InvalidKey`] if the system random source fails.
+pub fn new_session_nonce() -> Result<[u8; SESSION_NONCE_LEN], CryptoError> {
+    let mut nonce = [0u8; SESSION_NONCE_LEN];
+    SystemRandom::new()
+        .fill(&mut nonce)
+        .map_err(|_| CryptoError::InvalidKey)?;
+    Ok(nonce)
+}
+
 /// Derives the host-to-client media key for one session.
 ///
-/// Unlike [`derive_media_key`], the key also depends on a random value from each
-/// side, exchanged inside the pinned TLS channel. Two sessions never share a key,
-/// and a leaked pairing token does not unlock recorded sessions, because the
-/// nonces were only ever sent under TLS 1.3's ephemeral keys. Not yet used on the
-/// wire: see docs/design/opv2-session-keys.md.
+/// Unlike [`derive_media_key`], the key also depends on a random value the host
+/// picks per session and sends in the hello ack, inside the pinned TLS channel.
+/// Two sessions never share a key, and a leaked pairing token does not unlock
+/// recorded sessions, because the nonce only ever travelled under TLS 1.3's
+/// ephemeral keys. See docs/design/opv2-session-keys.md.
 #[must_use]
-pub fn derive_session_media_key(
-    token: &[u8; 32],
-    client_nonce: &[u8; SESSION_NONCE_LEN],
-    host_nonce: &[u8; SESSION_NONCE_LEN],
-) -> [u8; 32] {
-    derive_with_salt(
-        HKDF_SESSION_SALT,
-        token,
-        &[HKDF_INFO, client_nonce, host_nonce],
-    )
+pub fn derive_session_media_key(token: &[u8; 32], nonce: &[u8; SESSION_NONCE_LEN]) -> [u8; 32] {
+    derive_with_salt(HKDF_SESSION_SALT, token, &[HKDF_INFO, nonce])
 }
 
 /// Derives the client-to-host key for one session (see [`derive_session_media_key`]).
 #[must_use]
-pub fn derive_session_uplink_key(
-    token: &[u8; 32],
-    client_nonce: &[u8; SESSION_NONCE_LEN],
-    host_nonce: &[u8; SESSION_NONCE_LEN],
-) -> [u8; 32] {
-    derive_with_salt(
-        HKDF_SESSION_SALT,
-        token,
-        &[HKDF_UPLINK_INFO, client_nonce, host_nonce],
-    )
+pub fn derive_session_uplink_key(token: &[u8; 32], nonce: &[u8; SESSION_NONCE_LEN]) -> [u8; 32] {
+    derive_with_salt(HKDF_SESSION_SALT, token, &[HKDF_UPLINK_INFO, nonce])
 }
 
 fn derive_key(token: &[u8; 32], info: &[u8]) -> [u8; 32] {
@@ -166,17 +163,16 @@ impl MediaCipher {
     }
 
     /// Builds the host-to-client cipher for one session from the pairing token and
-    /// both sides' session nonces.
+    /// the host's session nonce.
     ///
     /// # Errors
     ///
     /// Returns [`CryptoError::InvalidKey`] if ring rejects the derived key.
     pub fn from_session(
         token: &[u8; 32],
-        client_nonce: &[u8; SESSION_NONCE_LEN],
-        host_nonce: &[u8; SESSION_NONCE_LEN],
+        nonce: &[u8; SESSION_NONCE_LEN],
     ) -> Result<Self, CryptoError> {
-        Self::from_key(&derive_session_media_key(token, client_nonce, host_nonce))
+        Self::from_key(&derive_session_media_key(token, nonce))
     }
 
     /// Builds the client-to-host cipher for one session.
@@ -186,10 +182,9 @@ impl MediaCipher {
     /// Returns [`CryptoError::InvalidKey`] if ring rejects the derived key.
     pub fn uplink_from_session(
         token: &[u8; 32],
-        client_nonce: &[u8; SESSION_NONCE_LEN],
-        host_nonce: &[u8; SESSION_NONCE_LEN],
+        nonce: &[u8; SESSION_NONCE_LEN],
     ) -> Result<Self, CryptoError> {
-        Self::from_key(&derive_session_uplink_key(token, client_nonce, host_nonce))
+        Self::from_key(&derive_session_uplink_key(token, nonce))
     }
 
     fn from_key(key: &[u8; 32]) -> Result<Self, CryptoError> {
@@ -467,31 +462,27 @@ mod tests {
     }
 
     #[test]
-    fn session_keys_depend_on_both_nonces_and_direction() {
+    fn session_keys_depend_on_the_nonce_and_direction() {
         let token = [9u8; 32];
-        let (c1, c2) = ([1u8; SESSION_NONCE_LEN], [2u8; SESSION_NONCE_LEN]);
-        let (h1, h2) = ([3u8; SESSION_NONCE_LEN], [4u8; SESSION_NONCE_LEN]);
-        let base = derive_session_media_key(&token, &c1, &h1);
-        assert_ne!(base, derive_session_media_key(&token, &c2, &h1));
-        assert_ne!(base, derive_session_media_key(&token, &c1, &h2));
-        assert_ne!(base, derive_session_uplink_key(&token, &c1, &h1));
+        let (n1, n2) = ([1u8; SESSION_NONCE_LEN], [2u8; SESSION_NONCE_LEN]);
+        let base = derive_session_media_key(&token, &n1);
+        assert_ne!(base, derive_session_media_key(&token, &n2));
+        assert_ne!(base, derive_session_uplink_key(&token, &n1));
         assert_ne!(
             base,
             derive_media_key(&token),
             "must differ from the v1 key"
         );
-        assert_eq!(base, derive_session_media_key(&token, &c1, &h1));
+        assert_eq!(base, derive_session_media_key(&token, &n1));
     }
 
     #[test]
-    fn session_ciphers_interoperate_only_with_the_same_nonces() {
+    fn session_ciphers_interoperate_only_with_the_same_nonce() {
         let token = [9u8; 32];
-        let client = [1u8; SESSION_NONCE_LEN];
-        let host = [3u8; SESSION_NONCE_LEN];
-        let sender = MediaCipher::from_session(&token, &client, &host).expect("sender");
-        let receiver = MediaCipher::from_session(&token, &client, &host).expect("receiver");
-        let other =
-            MediaCipher::from_session(&token, &[2u8; SESSION_NONCE_LEN], &host).expect("other");
+        let nonce = [3u8; SESSION_NONCE_LEN];
+        let sender = MediaCipher::from_session(&token, &nonce).expect("sender");
+        let receiver = MediaCipher::from_session(&token, &nonce).expect("receiver");
+        let other = MediaCipher::from_session(&token, &[4u8; SESSION_NONCE_LEN]).expect("other");
         let mut packet = header(2);
         packet.extend_from_slice(b"hi");
         let sealed = sender.seal(7, 5, &packet).expect("seal");
@@ -499,5 +490,12 @@ mod tests {
         assert!(other.open(7, &sealed).is_err());
         let legacy = MediaCipher::from_token(&token).expect("legacy");
         assert!(legacy.open(7, &sealed).is_err());
+    }
+
+    #[test]
+    fn fresh_session_nonces_differ() {
+        let a = new_session_nonce().expect("nonce");
+        let b = new_session_nonce().expect("nonce");
+        assert_ne!(a, b);
     }
 }

@@ -327,10 +327,27 @@ impl ThreadedSender {
     ///
     /// Returns [`SenderError::Crypto`] when the key cannot be initialized.
     pub fn new_authenticated(config: SenderConfig, token: &[u8; 32]) -> Result<Self, SenderError> {
-        Self::new_inner(config, Some(*token))
+        Self::new_inner(config, Some((*token, None)))
     }
 
-    fn new_inner(config: SenderConfig, token: Option<[u8; 32]>) -> Result<Self, SenderError> {
+    /// Like [`Self::new_authenticated`], but the media and uplink keys also depend on
+    /// a per-session nonce the host sends the viewer in the hello ack.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SenderError::Crypto`] when the key cannot be initialized.
+    pub fn new_authenticated_session(
+        config: SenderConfig,
+        token: &[u8; 32],
+        nonce: &[u8; crate::crypto::SESSION_NONCE_LEN],
+    ) -> Result<Self, SenderError> {
+        Self::new_inner(config, Some((*token, Some(*nonce))))
+    }
+
+    fn new_inner(
+        config: SenderConfig,
+        keys: Option<([u8; 32], Option<[u8; crate::crypto::SESSION_NONCE_LEN]>)>,
+    ) -> Result<Self, SenderError> {
         if config.target_bitrate_bps == 0 {
             return Err(SenderError::InvalidConfig("bitrate is zero"));
         }
@@ -349,10 +366,19 @@ impl ThreadedSender {
             ));
         }
 
-        let cipher = token.as_ref().map(MediaCipher::from_token).transpose()?;
-        let opener = token
+        let cipher = keys
             .as_ref()
-            .map(|token| UplinkOpener::from_token(config.session_id, token))
+            .map(|(token, nonce)| match nonce {
+                Some(nonce) => MediaCipher::from_session(token, nonce),
+                None => MediaCipher::from_token(token),
+            })
+            .transpose()?;
+        let opener = keys
+            .as_ref()
+            .map(|(token, nonce)| match nonce {
+                Some(nonce) => UplinkOpener::from_session(config.session_id, token, nonce),
+                None => UplinkOpener::from_token(config.session_id, token),
+            })
             .transpose()?;
         let datagram_limit = if cipher.is_some() {
             config.max_datagram_size.saturating_sub(AUTH_OVERHEAD)

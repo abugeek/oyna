@@ -95,6 +95,11 @@ impl Hello {
         })
     }
 
+    /// The client asked for per-session media keys (reserved hello flag bit 2).
+    pub fn wants_session_keys(self) -> bool {
+        self.flags & orchardpane_transport::HELLO_SESSION_KEYS != 0
+    }
+
     pub fn use_udp(self) -> bool {
         self.udp_port.is_some_and(|port| port != 0)
             && self.udp_session.is_some_and(|session| session != 0)
@@ -115,7 +120,40 @@ pub fn hello_ack(
     udp_source_port: u16,
     uplink_flags: u8,
 ) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(25);
+    hello_ack_with_nonce(
+        status,
+        codec,
+        width,
+        height,
+        fps,
+        display_id,
+        point_width,
+        point_height,
+        transport,
+        udp_source_port,
+        uplink_flags,
+        None,
+    )
+}
+
+/// Like [`hello_ack`], with the host's per-session nonce appended after the uplink
+/// flags byte (payload 41 bytes) when the session uses per-session media keys.
+#[allow(clippy::too_many_arguments)]
+pub fn hello_ack_with_nonce(
+    status: u8,
+    codec: u8,
+    width: u16,
+    height: u16,
+    fps: u16,
+    display_id: u32,
+    point_width: f32,
+    point_height: f32,
+    transport: u8,
+    udp_source_port: u16,
+    uplink_flags: u8,
+    session_nonce: Option<&[u8; orchardpane_transport::SESSION_NONCE_LEN]>,
+) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(41);
     payload.push(status);
     payload.push(codec);
     payload.extend_from_slice(&width.to_be_bytes());
@@ -131,6 +169,9 @@ pub fn hello_ack(
     // Byte 24: UDP uplink capabilities (orchardpane_transport::UPLINK_NACK).
     // Older clients read at most 24 bytes and ignore it.
     payload.push(uplink_flags);
+    if let Some(nonce) = session_nonce {
+        payload.extend_from_slice(nonce);
+    }
     packet(TYPE_ACK, 0, &payload)
 }
 
@@ -567,6 +608,42 @@ mod tests {
         assert_eq!(payload[20], 1, "UDP transport flag");
         assert_eq!(payload[21], 1, "Windows input space is desktop points");
         assert_eq!(&payload[22..24], &42_000u16.to_be_bytes());
+    }
+
+    #[test]
+    fn hello_ack_carries_the_session_nonce_after_the_flags() {
+        let nonce = [7u8; 16];
+        let packet = hello_ack_with_nonce(
+            0,
+            1,
+            1280,
+            720,
+            60,
+            0,
+            1280.0,
+            720.0,
+            1,
+            40_000,
+            3,
+            Some(&nonce),
+        );
+        let payload = &packet[HEADER_SIZE..];
+        assert_eq!(payload.len(), 41);
+        assert_eq!(payload[24], 3, "uplink NACK and session keys");
+        assert_eq!(&payload[25..], &nonce);
+        let plain = hello_ack(0, 1, 1280, 720, 60, 0, 1280.0, 720.0, 1, 40_000, 1);
+        assert_eq!(plain[HEADER_SIZE..].len(), 25, "no nonce unless asked");
+    }
+
+    #[test]
+    fn hello_flag_bit_two_requests_session_keys() {
+        let mut hello = Hello::parse(&[
+            0, 1, 1, 0b110, 5, 0, 2, 208, 0, 60, 0, 0, 78, 32, 80, 0, 0, 0, 0, 0, 0, 7, 1,
+        ])
+        .expect("hello");
+        assert!(hello.wants_session_keys());
+        hello.flags = 0b010;
+        assert!(!hello.wants_session_keys());
     }
 
     #[test]

@@ -30,6 +30,14 @@ const AUDIO_INBOX: usize = 50;
 const UPLINK_GIVE_UP_NACKS: u32 = 48;
 const UPLINK_GIVE_UP_AFTER: Duration = Duration::from_secs(3);
 
+/// Where a paired session's media keys come from: the pairing token alone (older
+/// peers) or the token plus the host's per-session nonce.
+#[derive(Clone, Copy)]
+struct SessionKeys<'a> {
+    token: &'a [u8; 32],
+    nonce: Option<&'a [u8; crate::crypto::SESSION_NONCE_LEN]>,
+}
+
 /// Runtime receive state for one OPV2 session.
 #[derive(Debug)]
 pub struct Receiver {
@@ -68,7 +76,34 @@ impl Receiver {
     ///
     /// Returns an error when the derived media key is invalid.
     pub fn with_token(session_id: u32, token: &[u8; 32]) -> Result<Self, CryptoError> {
-        Self::build(session_id, 8, crate::packet::MAX_FRAME_SIZE, Some(token))
+        Self::build(
+            session_id,
+            8,
+            crate::packet::MAX_FRAME_SIZE,
+            Some(SessionKeys { token, nonce: None }),
+        )
+    }
+
+    /// Creates a receiver for a session whose media key was derived from the pairing
+    /// token and the host's per-session nonce (see `SESSION_KEYS`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the derived media key is invalid.
+    pub fn with_session_keys(
+        session_id: u32,
+        token: &[u8; 32],
+        nonce: &[u8; crate::crypto::SESSION_NONCE_LEN],
+    ) -> Result<Self, CryptoError> {
+        Self::build(
+            session_id,
+            8,
+            crate::packet::MAX_FRAME_SIZE,
+            Some(SessionKeys {
+                token,
+                nonce: Some(nonce),
+            }),
+        )
     }
 
     /// Creates an authenticated receiver with platform-specific memory bounds.
@@ -82,18 +117,31 @@ impl Receiver {
         max_frame_size: usize,
         token: &[u8; 32],
     ) -> Result<Self, CryptoError> {
-        Self::build(session_id, max_frames, max_frame_size, Some(token))
+        Self::build(
+            session_id,
+            max_frames,
+            max_frame_size,
+            Some(SessionKeys { token, nonce: None }),
+        )
     }
 
     fn build(
         session_id: u32,
         max_frames: usize,
         max_frame_size: usize,
-        token: Option<&[u8; 32]>,
+        keys: Option<SessionKeys<'_>>,
     ) -> Result<Self, CryptoError> {
-        let cipher = token.map(MediaCipher::from_token).transpose()?;
-        let uplink = token
-            .map(|token| UplinkSealer::from_token(session_id, token))
+        let cipher = keys
+            .map(|keys| match keys.nonce {
+                Some(nonce) => MediaCipher::from_session(keys.token, nonce),
+                None => MediaCipher::from_token(keys.token),
+            })
+            .transpose()?;
+        let uplink = keys
+            .map(|keys| match keys.nonce {
+                Some(nonce) => UplinkSealer::from_session(session_id, keys.token, nonce),
+                None => UplinkSealer::from_token(session_id, keys.token),
+            })
             .transpose()?;
         Ok(Self {
             session_id,

@@ -546,6 +546,22 @@ where
     if let (Some(_), true) = (media_token, hello.use_udp()) {
         tracing::info!(%peer, "paired session using authenticated OPV2 UDP");
     }
+    // A client that asked for per-session keys gets a fresh nonce; the ack carries it
+    // inside the pinned TLS channel. Older clients keep the token-only key.
+    let session_nonce = if media_token.is_some() && hello.use_udp() && hello.wants_session_keys() {
+        match orchardpane_transport::new_session_nonce() {
+            Ok(nonce) => Some(nonce),
+            Err(error) => {
+                tracing::warn!(
+                    ?error,
+                    "session nonce unavailable; using the pairing-token key"
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
     let sender = if hello.use_udp() {
         let udp_port = hello.udp_port.unwrap_or(0);
         let session_id = hello.udp_session.unwrap_or(0);
@@ -568,9 +584,12 @@ where
             max_datagram_size: MAX_DATAGRAM_SIZE,
             heartbeat_interval: SenderConfig::default_heartbeat_interval(),
         };
-        let created = match media_token {
-            Some(token) => ThreadedSender::new_authenticated(config, token),
-            None => ThreadedSender::new(config),
+        let created = match (media_token, session_nonce.as_ref()) {
+            (Some(token), Some(nonce)) => {
+                ThreadedSender::new_authenticated_session(config, token, nonce)
+            }
+            (Some(token), None) => ThreadedSender::new_authenticated(config, token),
+            (None, _) => ThreadedSender::new(config),
         };
         match created {
             Ok(sender) => Some(Arc::new(sender)),
@@ -586,9 +605,19 @@ where
     // An authenticated sender reads sealed client NACKs from its UDP socket.
     let uplink_flags = if sender.is_some() && media_token.is_some() {
         UPLINK_NACK
+            | if session_nonce.is_some() {
+                orchardpane_transport::SESSION_KEYS
+            } else {
+                0
+            }
     } else {
         0
     };
+    // Only advertise the nonce when a sender exists to use it.
+    let session_nonce = session_nonce.filter(|_| sender.is_some());
+    if session_nonce.is_some() {
+        tracing::info!(%peer, "OPV2 media sealed with a per-session key");
+    }
     let force_keyframe = Arc::new(AtomicBool::new(false));
     let sink = Arc::new(MediaSink {
         sender: sender.clone(),
@@ -600,7 +629,7 @@ where
         last_dropped_frames: AtomicU64::new(0),
         parameter_sets: Mutex::new(HashMap::new()),
     });
-    send_ack(
+    send_ack_with_nonce(
         &packet_tx,
         0,
         codec,
@@ -613,6 +642,7 @@ where
         transport,
         sender.as_ref().map_or(0, |sender| sender.local_port()),
         uplink_flags,
+        session_nonce.as_ref(),
     )
     .await;
     // The ACK is now queued ahead of every timing/video packet. Arm the gate
@@ -1064,7 +1094,8 @@ async fn send_ack(
     udp_source_port: u16,
     uplink_flags: u8,
 ) {
-    let packet = protocol::hello_ack(
+    send_ack_with_nonce(
+        tx,
         status,
         codec,
         width,
@@ -1076,6 +1107,40 @@ async fn send_ack(
         transport,
         udp_source_port,
         uplink_flags,
+        None,
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_ack_with_nonce(
+    tx: &mpsc::Sender<Vec<u8>>,
+    status: u8,
+    codec: u8,
+    width: u16,
+    height: u16,
+    fps: u16,
+    display_id: u32,
+    point_width: f32,
+    point_height: f32,
+    transport: u8,
+    udp_source_port: u16,
+    uplink_flags: u8,
+    session_nonce: Option<&[u8; orchardpane_transport::SESSION_NONCE_LEN]>,
+) {
+    let packet = protocol::hello_ack_with_nonce(
+        status,
+        codec,
+        width,
+        height,
+        fps,
+        display_id,
+        point_width,
+        point_height,
+        transport,
+        udp_source_port,
+        uplink_flags,
+        session_nonce,
     );
     if let Err(error) = tx.send(packet).await {
         tracing::debug!(?error, "tx.send failed");

@@ -48,7 +48,7 @@ A TCP frame is exactly `16 + payload length` bytes.
 | --- | --- | --- |
 | 0 | 2 | protocol version (`1`) |
 | 2 | 1 | desired codec: `1` = H.264 Annex-B, `2` = HEVC Annex-B, `3` = AV1 (low-overhead OBU temporal units) |
-| 3 | 1 | flags: bit 0 = match the display refresh rate; bit 1 = request OPV2 UDP media; other bits reserved |
+| 3 | 1 | flags: bit 0 = match the display refresh rate; bit 1 = request OPV2 UDP media; bit 2 = the client supports per-session media keys (paired UDP only; see the helloAck extension); other bits reserved |
 | 4 | 2 | desired width in pixels (`0` = native display) |
 | 6 | 2 | desired height in pixels (`0` = native display) |
 | 8 | 2 | maximum fps |
@@ -83,7 +83,7 @@ rounds both dimensions down to even numbers, and reports the result in
 `helloAck`. It never upscales: a 1080p desktop stays 1080p even if the client
 asks for 1440p.
 
-## helloAck (type 2, payload 25)
+## helloAck (type 2, payload 25 or 41)
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -98,7 +98,8 @@ asks for 1440p.
 | 20 | 1 | transport: 0 = OPV1 TCP video, 1 = OPV2 UDP video |
 | 21 | 1 | input space: 0 = video pixels, 1 = display points |
 | 22 | 2 | sender UDP source port (0 when TCP video) |
-| 24 | 1 | UDP uplink flags: bit 0 = host accepts sealed NACK datagrams |
+| 24 | 1 | UDP uplink flags: bit 0 = host accepts sealed NACK datagrams; bit 1 = this session's media is sealed with a per-session key (only if the hello set flags bit 2) |
+| 25 | 16 | *only when flags bit 1 is set* the host's random per-session key nonce |
 
 The point size and input-space byte tell the client which coordinate space
 absolute mouse packets use. macOS reports `input_space=0`, so input coordinates
