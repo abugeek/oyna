@@ -151,8 +151,27 @@ pub fn hello_codecs(decodable: CodecSet, pinned: Option<Codec>) -> (u8, u8) {
     (desired.wire_id(), offered.mask())
 }
 
-/// Offset of the capability mask in a hello payload, or `None` if absent.
-/// The mask is the final byte: 15 without OPV2 fields, 21 with them.
+/// After a host rejects `rejected_wire`, the `(desired, mask)` for the next
+/// hello: the offered set minus the rejected codec, with H.264 as the floor.
+/// `None` once H.264 itself was rejected, so a retry loop always ends.
+pub fn fallback_after_reject(offered_mask: u8, rejected_wire: u8) -> Option<(u8, u8)> {
+    if rejected_wire == WIRE_H264 {
+        return None;
+    }
+    let mut remaining = CodecSet::from_mask(offered_mask);
+    if let Some(rejected) = Codec::from_wire(rejected_wire) {
+        remaining = CodecSet(remaining.0 & !rejected.mask_bit());
+    }
+    let remaining = remaining.with(Codec::H264);
+    let desired = PREFERENCE
+        .into_iter()
+        .find(|codec| remaining.contains(*codec))
+        .unwrap_or(Codec::H264);
+    Some((desired.wire_id(), remaining.mask()))
+}
+
+/// The capability mask in a hello payload, if present. It is the final byte:
+/// offset 15 without the OPV2 fields, 21 with them.
 pub fn mask_from_hello(payload: &[u8], udp: bool) -> Option<u8> {
     payload.get(if udp { 21 } else { 15 }).copied()
 }
@@ -273,6 +292,19 @@ mod tests {
         assert_eq!(mask_from_hello(&udp, true), None);
         udp.push(0b110);
         assert_eq!(mask_from_hello(&udp, true), Some(0b110));
+    }
+
+    #[test]
+    fn rejection_walks_down_to_h264_then_stops() {
+        let all = CodecSet::ALL.mask();
+        let (desired, mask) = fallback_after_reject(all, WIRE_AV1).unwrap();
+        assert_eq!((desired, mask), (WIRE_HEVC, MASK_H264 | MASK_HEVC));
+        let (desired, mask) = fallback_after_reject(mask, WIRE_HEVC).unwrap();
+        assert_eq!((desired, mask), (WIRE_H264, MASK_H264));
+        assert_eq!(fallback_after_reject(mask, WIRE_H264), None);
+        // A pinned codec falls back to H.264 rather than failing outright.
+        let (desired, mask) = fallback_after_reject(MASK_HEVC, WIRE_HEVC).unwrap();
+        assert_eq!((desired, mask), (WIRE_H264, MASK_H264));
     }
 
     #[test]

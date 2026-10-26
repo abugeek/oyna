@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use orchardpane_mac_input_bridge::MacInputBridge;
 use orchardpane_pairing::{open_paired, PairingKey};
+use orchardpane_transport::codec::{self, Codec};
 use orchardpane_transport::{
     encode_feedback, encode_nack, AudioDatagram, AudioJitter, CompletedFrame, FrameReorderer,
     NackPolicy, Receiver, ReleasedAudio, AUDIO_ENCODING_OPUS, HELLO_ACK_UPLINK_OFFSET, UPLINK_NACK,
@@ -434,10 +435,11 @@ fn hello_packet(
     flags: u8,
     udp_port: Option<u16>,
     udp_session: u32,
+    codec_mask: Option<u8>,
 ) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(if udp_port.is_some() { 21 } else { 15 });
+    let mut payload = Vec::with_capacity(if udp_port.is_some() { 22 } else { 16 });
     payload.extend_from_slice(&1u16.to_be_bytes()); // protocol version
-    payload.push(codec); // 1 = H.264 Annex-B, 2 = HEVC Annex-B
+    payload.push(codec); // 1 = H.264 Annex-B, 2 = HEVC Annex-B, 3 = AV1 OBUs
     payload.push(if udp_port.is_some() {
         flags | HELLO_FLAG_UDP
     } else {
@@ -453,12 +455,18 @@ fn hello_packet(
         payload.extend_from_slice(&port.to_be_bytes());
         payload.extend_from_slice(&udp_session.to_be_bytes());
     }
+    // Optional trailing codec mask (see `orchardpane_transport::codec`). Older
+    // hosts ignore it and honour the desired-codec byte.
+    if let Some(mask) = codec_mask {
+        payload.push(mask);
+    }
     packet(TYPE_HELLO, 0, &payload)
 }
 
 fn codec_name(id: u8) -> &'static str {
     match id {
-        2 => "hevc",
+        codec::WIRE_AV1 => "av1",
+        codec::WIRE_HEVC => "hevc",
         _ => "h264",
     }
 }
@@ -734,6 +742,8 @@ struct StreamRequest {
     fps: u16,
     bitrate_kbps: u32,
     codec: u8,
+    /// Codecs the client offers; `None` sends a legacy single-codec hello.
+    codec_mask: Option<u8>,
     quality_percent: u8,
     flags: u8,
     udp: bool,
@@ -811,6 +821,7 @@ async fn open_session(
             request.flags,
             udp_port,
             udp_session_id,
+            request.codec_mask,
         ))
         .await
         .map_err(|e| OpenFailure::Message(format!("send hello: {e}")))?;
@@ -884,33 +895,40 @@ async fn open_session(
     })
 }
 
-/// Opens a session, retrying once with H.264 when an HEVC-capable client asks
-/// for HEVC but the Mac's encoder cannot provide it (or the operator pinned
-/// the host to H.264).
+/// Opens a session, stepping down AV1 -> HEVC -> H.264 when the host rejects
+/// the requested codec (an older host does not know AV1, a Mac may have no
+/// HEVC encoder, or the operator pinned the host to H.264).
 async fn open_with_fallback(
     address: &str,
     request: &StreamRequest,
     pairing_key: Option<&PairingKey>,
 ) -> Result<OpenedSession, String> {
-    match open_session(address, request, pairing_key).await {
-        Ok(session) => Ok(session),
-        Err(OpenFailure::Unsupported) if request.codec == 2 => {
-            tracing::info!(%address, "host rejected HEVC; retrying with H.264");
-            let fallback = StreamRequest {
-                codec: 1,
-                ..*request
-            };
-            open_session(address, &fallback, pairing_key)
-                .await
-                .map_err(|failure| match failure {
-                    OpenFailure::Unsupported => {
-                        "the host does not support H.264 either".to_string()
-                    }
-                    OpenFailure::Message(message) => message,
-                })
+    let mut attempt = *request;
+    loop {
+        match open_session(address, &attempt, pairing_key).await {
+            Ok(session) => return Ok(session),
+            Err(OpenFailure::Unsupported) => {
+                let offered = attempt
+                    .codec_mask
+                    .unwrap_or_else(|| Codec::from_wire(attempt.codec).map_or(0, Codec::mask_bit));
+                let Some((codec, mask)) = codec::fallback_after_reject(offered, attempt.codec)
+                else {
+                    return Err("the host rejected the stream request".to_string());
+                };
+                tracing::info!(
+                    %address,
+                    rejected = codec_name(attempt.codec),
+                    retry = codec_name(codec),
+                    "host rejected the codec; retrying"
+                );
+                attempt = StreamRequest {
+                    codec,
+                    codec_mask: Some(mask),
+                    ..attempt
+                };
+            }
+            Err(OpenFailure::Message(message)) => return Err(message),
         }
-        Err(OpenFailure::Unsupported) => Err("the host rejected the stream request".to_string()),
-        Err(OpenFailure::Message(message)) => Err(message),
     }
 }
 
@@ -1304,6 +1322,7 @@ pub(crate) async fn connect_orchard_stream(
     fps: Option<u16>,
     bitrate_kbps: Option<u32>,
     codec: Option<u8>,
+    codec_mask: Option<u8>,
     quality: Option<u8>,
     match_refresh: Option<bool>,
     transport: Option<String>,
@@ -1328,6 +1347,7 @@ pub(crate) async fn connect_orchard_stream(
         fps: fps.unwrap_or(60),
         bitrate_kbps: bitrate_kbps.unwrap_or(20_000),
         codec: codec.unwrap_or(1),
+        codec_mask,
         quality_percent: quality.unwrap_or(72).min(95),
         flags: if match_refresh.unwrap_or(false) {
             HELLO_FLAG_MATCH_REFRESH
@@ -1831,7 +1851,7 @@ mod tests {
 
     #[test]
     fn hello_matches_the_wire_format() {
-        let packet = hello_packet(1920, 1080, 60, 20_000, 2, 72, 1, None, 0);
+        let packet = hello_packet(1920, 1080, 60, 20_000, 2, 72, 1, None, 0, None);
         assert_eq!(&packet[0..4], MAGIC);
         assert_eq!(packet[4], TYPE_HELLO);
         assert_eq!(
@@ -1854,7 +1874,18 @@ mod tests {
 
     #[test]
     fn hello_advertises_the_udp_endpoint() {
-        let packet = hello_packet(1920, 1080, 60, 20_000, 2, 72, 1, Some(42000), 0x1234_5678);
+        let packet = hello_packet(
+            1920,
+            1080,
+            60,
+            20_000,
+            2,
+            72,
+            1,
+            Some(42000),
+            0x1234_5678,
+            None,
+        );
         assert_eq!(packet.len(), 37);
         assert_eq!(packet[19], HELLO_FLAG_MATCH_REFRESH | HELLO_FLAG_UDP);
         assert_eq!(u16::from_be_bytes([packet[31], packet[32]]), 42000);
@@ -1862,6 +1893,31 @@ mod tests {
             u32::from_be_bytes([packet[33], packet[34], packet[35], packet[36]]),
             0x1234_5678
         );
+    }
+
+    #[test]
+    fn hello_appends_the_codec_mask_as_the_final_byte() {
+        let plain = hello_packet(1920, 1080, 60, 20_000, 3, 72, 1, None, 0, Some(0b111));
+        assert_eq!(plain.len(), 32);
+        assert_eq!(plain[18], 3);
+        assert_eq!(plain[31], 0b111);
+        let udp = hello_packet(
+            1920,
+            1080,
+            60,
+            20_000,
+            3,
+            72,
+            1,
+            Some(42000),
+            7,
+            Some(0b101),
+        );
+        assert_eq!(udp.len(), 38);
+        assert_eq!(udp[37], 0b101);
+        // The host reads the mask from the same offsets the client writes.
+        assert_eq!(codec::mask_from_hello(&plain[16..], false), Some(0b111));
+        assert_eq!(codec::mask_from_hello(&udp[16..], true), Some(0b101));
     }
 
     #[test]
