@@ -9,7 +9,8 @@ packets. The same connection carries mouse and keyboard packets back to the
 host.
 
 The host also publishes `_orchardpane._tcp` over Bonjour. Its TXT record has
-`name`, `codec=h264,hevc`, `ver=1` and `path=orchardstream`. Clients may use
+`name`, `codec` (comma-separated, best first, e.g. `av1,hevc,h264` on a Windows host
+with an AV1-capable NVIDIA GPU, `hevc,h264` on a Mac), `ver=1` and `path=orchardstream`. Clients may use
 that to discover the address and port; the protocol itself is unchanged.
 
 ## Header (16 bytes)
@@ -41,12 +42,12 @@ Packet types:
 
 A TCP frame is exactly `16 + payload length` bytes.
 
-## hello (type 1, payload 14, 15, or 21)
+## hello (type 1, payload 14, 15, 16, 21, or 22)
 
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 2 | protocol version (`1`) |
-| 2 | 1 | desired codec: `1` = H.264 Annex-B, `2` = HEVC Annex-B |
+| 2 | 1 | desired codec: `1` = H.264 Annex-B, `2` = HEVC Annex-B, `3` = AV1 (low-overhead OBU temporal units) |
 | 3 | 1 | flags: bit 0 = match the display refresh rate; bit 1 = request OPV2 UDP media; other bits reserved |
 | 4 | 2 | desired width in pixels (`0` = native display) |
 | 6 | 2 | desired height in pixels (`0` = native display) |
@@ -55,6 +56,7 @@ A TCP frame is exactly `16 + payload length` bytes.
 | 14 | 1 | *optional* constant-quality target, `0` or absent = host default, otherwise `50`-`95` |
 | 15 | 2 | *OPV2 only* client UDP port |
 | 17 | 4 | *OPV2 only* client media session id |
+| 15 or 21 | 1 | *optional* codec mask, the final byte: offset 15 without OPV2 fields, 21 with them. Bit 0 = H.264, bit 1 = HEVC, bit 2 = AV1; unknown bits are ignored |
 
 When flag bit 1 is set the two OPV2 fields are mandatory; a malformed hello is
 rejected. An older host ignores the trailing fields and answers without the
@@ -114,13 +116,30 @@ failures use status `3`.
 
 ## Codec negotiation
 
-1. The client probes its own decoder (WebCodecs reports HEVC support through
-   `VideoDecoder.isConfigSupported`) and sends its preferred codec.
-2. If the host cannot start that codec, it answers `helloAck` with status `2`
-   and closes the connection.
-3. The client reconnects once with codec `1` (H.264) and uses the codec echoed
-   in the successful ack to build the WebCodecs configuration string
-   (`avc1.*` or `hev1.*`).
+The mask lists every codec the client can **hardware-decode**; a host
+advertises the codecs it can **hardware-encode** (the Windows host asks NVENC at
+startup; the Mac host offers H.264 and HEVC). H.264 is always available.
+
+1. The client probes its decoders at runtime (WebCodecs
+   `VideoDecoder.isConfigSupported` with `hardwareAcceleration:
+   "prefer-hardware"`; MediaCodec and VideoToolbox availability checks on
+   mobile). It sends the best offered codec in the desired-codec byte and the
+   full set in the trailing mask. A user-pinned codec is a mask with one bit.
+2. A host that understands the mask picks the best codec in
+   `client mask ∩ host encoders`, in the order AV1, HEVC, H.264, and echoes it
+   in `helloAck`. It never picks a codec outside the mask.
+3. A hello without a mask comes from a client that predates AV1. The host
+   honours the desired-codec byte exactly, so those clients behave unchanged.
+4. If no common codec exists, or the host does not recognise the desired byte
+   (an older host given `3`), it answers status `2` and closes. The client
+   reconnects with the rejected codec removed from its set, stepping AV1, HEVC,
+   H.264, and stops after H.264 is refused. Older hosts ignore the trailing
+   mask byte.
+5. The client builds its decoder from the codec echoed in the ack (`avc1.*`,
+   `hev1.*` or `av01.*`).
+
+The selection rule is one pure function, `orchardpane_transport::codec::select`,
+with unit tests.
 
 ## video (type 3)
 
@@ -139,6 +158,13 @@ for HEVC it is preceded by VPS, SPS and PPS. A decoder can therefore start at
 any keyframe without an `avcC`/`hvcC` description. The codec is the one
 negotiated in `helloAck`.
 
+For AV1 the rest of the payload is one **temporal unit** in the low-overhead
+bitstream format (OBUs with size fields), starting with a temporal delimiter.
+Every keyframe carries the sequence header OBU; the Windows host caches the
+last one across reconnects and reinserts it when the encoder omits it. WebCodecs
+needs no `av1C` description. The OPV2 UDP path is codec-agnostic: it carries
+the temporal unit as an opaque, FEC-protected frame with a keyframe flag.
+
 Timestamps are monotonically increasing. A client that drops frames must not
 rewind the timestamp.
 
@@ -148,7 +174,7 @@ When `helloAck` transport is `1`, video and parity leave the TCP connection and
 travel as OPV2 datagrams to the client UDP port advertised in `hello`. The
 wire format is documented in
 [`crates/orchard-transport/README.md`](../crates/orchard-transport/README.md):
-a 44-byte header with a per-frame FNV checksum, per-frame Reed-Solomon groups (default 10 data + 2 parity; HEVC UDP uses 4 parity),
+a 44-byte header with a per-frame FNV checksum, per-frame Reed-Solomon groups (default 10 data + 2 parity; HEVC and AV1 UDP use 4 parity),
 and a 1200-byte datagram budget. The TCP connection remains the control plane
 for input, keyframe requests, NACKs, and receiver reports.
 
@@ -302,7 +328,8 @@ excludes Windows compositor and panel scanout.
 1. Client connects.
 2. Client sends `hello` with its preferred codec, size, fps and bitrate.
 3. Host sends `helloAck` with the actual codec, negotiated parameters, and the
-   transport byte. On status `2` the client may retry once with H.264.
+   transport byte. On status `2` the client retries with the rejected codec removed (see
+   Codec negotiation).
 4. Host starts capture. With transport `0` it streams `video` packets on TCP;
    with transport `1` it streams OPV2 media on UDP and keeps TCP for control.
 5. Input, control, NACK, and feedback packets flow on TCP at any time (NACKs
@@ -321,7 +348,7 @@ The host serves **one client at a time**. A second connection receives a
 | Instance name | the Mac's localized name (for example `Abdullah's Mac mini`) |
 | Port | the host's TCP port (default `5901`) |
 | TXT `name` | instance name, for clients that do not resolve the full name |
-| TXT `codec` | `h264,hevc` |
+| TXT `codec` | encoders offered, best first (`h264,hevc` on a Mac; `av1,hevc,h264` on a Windows host with AV1) |
 | TXT `ver` | `1` |
 | TXT `path` | `orchardstream` |
 

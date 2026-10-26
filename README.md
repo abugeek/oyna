@@ -94,6 +94,11 @@ supports:
 - WASAPI loopback system audio converted to 48 kHz stereo PCM (type 13);
 - HEVC parameter-set caching across reconnects, so a second session gets
   VPS/SPS/PPS even when NVENC omits them from a new IDR;
+- NVENC capability probing at startup and per-session codec selection
+  (AV1, then HEVC, then H.264) from the client's hardware-decode mask. AV1
+  (RTX 40-series and newer, per the driver's own codec list) sequence headers
+  are cached across reconnects like HEVC parameter sets. See
+  `docs/design/av1-negotiation.md`;
 - OPV2/UDP media and the existing Windows absolute/relative input;
 - receiver-report ABR with a 100/75/50% resolution ladder, plus live client
   bitrate and frame-rate controls. Because the NVENC wrapper has no in-place
