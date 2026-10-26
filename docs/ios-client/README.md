@@ -73,18 +73,18 @@ replay window. Legacy Compatibility mode keeps plaintext OPV2 for older hosts.
 ## Simulator
 
 ```sh
-bash ios-client/build.sh
+bash docs/ios-client/build.sh
 xcrun simctl list devices available
 xcrun simctl boot SIMULATOR_ID
 xcrun simctl bootstatus SIMULATOR_ID -b
-xcrun simctl install SIMULATOR_ID ios-client/.build/Build/Products/Debug-iphonesimulator/OrchardMobile.app
+xcrun simctl install SIMULATOR_ID docs/ios-client/.build/Build/Products/Debug-iphonesimulator/OrchardMobile.app
 xcrun simctl launch SIMULATOR_ID dev.orchardpane.mobile
 ```
 
 Open `OrchardMobile.xcodeproj` to run/debug in Xcode. Keep simulator signing
 **enabled**: the app needs its simulated application identifier for Keychain.
 The transport build produces arm64 device and universal arm64/x86_64 simulator
-libraries. Regenerate the project with `xcodegen generate --spec ios-client/project.yml`
+libraries. Regenerate the project with `xcodegen generate --spec docs/ios-client/project.yml`
 after changing the source layout or project settings.
 
 ## Mock tests
@@ -94,7 +94,7 @@ isolated fixtures, imports a temporary credential, tests, and stops its fixtures
 It requires free TCP ports 15901–15905, 15907, and 15909.
 
 ```sh
-bash ios-client/test-mock.sh SIMULATOR_ID
+bash docs/ios-client/test-mock.sh SIMULATOR_ID
 cargo test -p orchardpane-transport
 ```
 
@@ -129,10 +129,10 @@ Xcode is signed in to that account.
 ```sh
 # Paired host: import through the app's container, then delete the import file.
 PAIRING_FILE='/absolute/private/pairing.key' \
-  bash ios-client/run-device.sh DEVICE_ID 192.168.1.4 5901 h264
+  bash docs/ios-client/run-device.sh DEVICE_ID 192.168.1.4 5901 h264
 
 # Explicit compatibility connection to the existing Windows host:
-bash ios-client/run-device.sh DEVICE_ID 192.168.1.5 5901 hevc
+bash docs/ios-client/run-device.sh DEVICE_ID 192.168.1.5 5901 hevc
 ```
 
 The helper uses Compatibility mode when `PAIRING_FILE` is absent. The connection

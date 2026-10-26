@@ -30,7 +30,7 @@ negotiated bitrate as an average target; no client change is required.
 
 ## Native iOS client and paired hosting
 
-The [iPhone/iPad client](../ios-client/README.md) can use a pinned TLS connection
+The [iPhone/iPad client](../docs/ios-client/README.md) can use a pinned TLS connection
 with a secret client token. On macOS 15+, start the host with:
 
 ```sh

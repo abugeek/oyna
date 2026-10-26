@@ -515,7 +515,7 @@ $env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
 ```bash
 # macOS/iOS
 cd ~/projects/orchardpane-nightly
-bash ios-client/build.sh
+bash docs/ios-client/build.sh
 bash macos-host/build.sh
-bash ios-client/test-mock.sh <SIMULATOR_UDID>
+bash docs/ios-client/test-mock.sh <SIMULATOR_UDID>
 ```

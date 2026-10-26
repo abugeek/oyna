@@ -301,7 +301,7 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
   presented fps, decoder queue, and the policy decision in its existing
   diagnostics JSON.
 - `crates/orchard-transport/src/policy_ffi.rs` exposes the policy through a
-  narrow C ABI. `ios-client/Sources/Transport/StreamPolicy.swift` maps
+  narrow C ABI. `docs/ios-client/Sources/Transport/StreamPolicy.swift` maps
   VideoToolbox display/codec capabilities and measurements across the boundary.
 - Automatic quality is the iOS default. The form exposes `Saver / Balanced /
   Quality / Latency`; manual resolution/fps/CQ/bitrate moved under Advanced.

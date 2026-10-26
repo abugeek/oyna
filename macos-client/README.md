@@ -45,7 +45,7 @@ CODE_SIGN_IDENTITY="Apple Development: ..." bash build.sh
 The render layer logs received/decode cadence to `/tmp/orchard-native.log`.
 
 OPV1 framing/input packets and Annex-B splitting are shared with the new
-[iOS SwiftUI client](../ios-client/README.md) through `apple-client-core`.
+[iOS SwiftUI client](../docs/ios-client/README.md) through `apple-client-core`.
 Building now requires Swift 6.4 (Xcode 27); the macOS app retains its existing
 deployment target and Swift language mode. Core framing, NAL boundary, input,
 and coordinate tests run with `swift test --package-path ../apple-client-core`.

@@ -88,7 +88,7 @@
 		9C73158C1E95066478BC9048 /* ConnectionSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionSettings.swift; sourceTree = "<group>"; };
 		A4DC72F82BEB292BF2830925 /* StreamCallbacks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamCallbacks.swift; sourceTree = "<group>"; };
 		A6980C49D7F5429E13EA944D /* StreamPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamPolicy.swift; sourceTree = "<group>"; };
-		A7DD0A1117A637A1E6AC1A91 /* apple-client-core */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "apple-client-core"; path = "../apple-client-core"; sourceTree = SOURCE_ROOT; };
+		A7DD0A1117A637A1E6AC1A91 /* apple-client-core */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "apple-client-core"; path = "../../apple-client-core"; sourceTree = SOURCE_ROOT; };
 		ACF171758EF70AEEE857BE1D /* HostTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostTransport.swift; sourceTree = "<group>"; };
 		B244FCCD9914BC411DDA9939 /* RemoteKeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteKeyboardView.swift; sourceTree = "<group>"; };
 		B693C162C6DFC09232ED3004 /* StreamStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamStatsView.swift; sourceTree = "<group>"; };
@@ -338,7 +338,7 @@
 			mainGroup = FDF16409BE77CD51D5D58501;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				A0C5292D5894C353B2A2C0BC /* XCLocalSwiftPackageReference "../apple-client-core" */,
+				A0C5292D5894C353B2A2C0BC /* XCLocalSwiftPackageReference "../../apple-client-core" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 208F0A34F68FE77905F454DB /* Products */;
@@ -664,9 +664,9 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		A0C5292D5894C353B2A2C0BC /* XCLocalSwiftPackageReference "../apple-client-core" */ = {
+		A0C5292D5894C353B2A2C0BC /* XCLocalSwiftPackageReference "../../apple-client-core" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = "../apple-client-core";
+			relativePath = "../../apple-client-core";
 		};
 /* End XCLocalSwiftPackageReference section */
 

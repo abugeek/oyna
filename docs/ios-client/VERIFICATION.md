@@ -92,7 +92,7 @@ lost audio buffers; decoder recovery counts do not count every network loss.
 
 ## iPad Air 11-inch (M3), iPadOS 27.0.1 — 26 October 2026
 
-- Installed and launched over USB with `ios-client/run-device.sh`; the iPad UDID
+- Installed and launched over USB with `docs/ios-client/run-device.sh`; the iPad UDID
   was registered in the team profile automatically. Developer Mode and Local
   Network access were already enabled. The iPad panel is 60 Hz, so the 120 fps
   request negotiates to 60.
@@ -160,4 +160,4 @@ lost audio buffers; decoder recovery counts do not count every network loss.
 
 Evidence is retained locally in `.build/verification/`, `.build/Logs/Test/`,
 `.build-signed/UpgradeFinal.xcresult`, and temporary build/test logs. These are
-ignored by Git. Reproduce with `bash ios-client/test-mock.sh SIMULATOR_ID`.
+ignored by Git. Reproduce with `bash docs/ios-client/test-mock.sh SIMULATOR_ID`.

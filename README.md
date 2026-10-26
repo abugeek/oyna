@@ -71,9 +71,9 @@ Without the native library the app still works over TCP. See
 [`android-client/README.md`](android-client/README.md) for controls, extras,
 mock-host verification, and limits.
 
-### 4. iPhone and iPad Presenter (`ios-client/`)
+### 4. iPhone and iPad Presenter (`docs/ios-client/`)
 
-The [SwiftUI + VideoToolbox client](ios-client/README.md) supports paired TLS,
+The [SwiftUI + VideoToolbox client](docs/ios-client/README.md) supports paired TLS,
 H.264/HEVC/AV1, reconnect and decoder recovery, touch/trackpad/zoom, keyboard input,
 saved hosts, Bonjour discovery, live metrics, adaptive local decode/thermal
 bitrate, audio, text clipboard, and display switching. The Stream quality view
@@ -84,7 +84,7 @@ low-power/thermal pressure so the two do not lower bitrate for the same event.
 OPV2 UDP supports AES-256-GCM authenticated datagrams in paired mode and
 plaintext in explicit Compatibility mode. It shares framing and Annex-B code
 with the macOS Swift spike.
-Build with `bash ios-client/build.sh`; see the client README for mock-host
+Build with `bash docs/ios-client/build.sh`; see the client README for mock-host
 tests and signed iPhone deployment. Requires Xcode 27 / Swift 6.4 and iOS 27+.
 
 ### 5. Windows NVENC host enhancements

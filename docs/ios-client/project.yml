@@ -5,7 +5,7 @@ options:
     iOS: '27.0'
 packages:
   OrchardStreamCore:
-    path: ../apple-client-core
+    path: ../../apple-client-core
 settings:
   base:
     SWIFT_VERSION: '6.0'

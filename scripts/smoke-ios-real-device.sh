@@ -7,7 +7,7 @@
 #   DEVICE_ID=... HOST=192.168.1.4 PORT=5901 bash scripts/smoke-ios-real-device.sh
 #   UDP=0 ...   # force TCP (default requests UDP)
 #
-# The script builds/installs through ios-client/run-device.sh, waits for the app
+# The script builds/installs through docs/ios-client/run-device.sh, waits for the app
 # to write its diagnostics file, then checks that frames were decoded and which
 # transport was negotiated. It does not replace the camera latency probe.
 set -euo pipefail
@@ -36,7 +36,7 @@ fi
 echo "TCP listener reachable."
 
 echo "Building, installing, and launching the app..."
-ORCHARD_DIAGNOSTICS=1 ORCHARD_UDP="${UDP:-1}" bash "$ROOT/ios-client/run-device.sh" \
+ORCHARD_DIAGNOSTICS=1 ORCHARD_UDP="${UDP:-1}" bash "$ROOT/docs/ios-client/run-device.sh" \
   "$DEVICE_ID" "$HOST" "$PORT" "$CODEC"
 
 echo "Waiting ${DURATION}s for stream metrics..."
