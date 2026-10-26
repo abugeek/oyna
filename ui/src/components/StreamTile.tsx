@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { probeOpusDecoder } from "../lib/opusAudio";
 import { TileOpusPlayer } from "../lib/tileAudio";
 import type { OrchardStreamInfo, SetOrchardAudioArgs } from "../types/ipc";
+import { warnOnReject } from "../lib/ipc";
 
 const VIDEO_MESSAGE_KIND = 1;
 const CODEC_H264 = 1;
@@ -206,7 +207,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       },
       error: (error) => {
         console.warn(`stream ${streamId} decoder error`, error);
-        void invoke("request_orchard_keyframe", { streamId }).catch(() => {});
+        void invoke("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
       },
     });
     decoderRef.current = decoder;
@@ -242,7 +243,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       } catch (error: unknown) {
         console.warn(`stream ${streamId} decode failed`, error);
         needKeyframe = true;
-        void invoke("request_orchard_keyframe", { streamId }).catch(() => {});
+        void invoke("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
       }
     };
 
@@ -282,7 +283,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       setInfo(result);
       setStatus("live");
       setMessage("");
-      void invoke("request_orchard_keyframe", { streamId }).catch(() => {});
+      void invoke("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
       if (audioOnRef.current) {
         requestAudio(true);
       }
@@ -364,7 +365,7 @@ export const StreamTile: FC<StreamTileProps> = ({
         scrollX: 0,
         scrollY: sy,
         streamId,
-      }).catch(() => {});
+      }).catch(warnOnReject("send_orchard_pointer"));
     };
     const toFramebuffer = (event: { clientX: number; clientY: number }) => {
       const rect = canvas.getBoundingClientRect();
@@ -407,7 +408,7 @@ export const StreamTile: FC<StreamTileProps> = ({
     const onContextMenu = (event: MouseEvent) => event.preventDefault();
     const held = heldKeysRef.current;
     const sendKey = (domCode: string, keyChar: string | null, down: boolean) => {
-      void invoke("send_orchard_key", { domCode, keyChar, down, streamId }).catch(() => {});
+      void invoke("send_orchard_key", { domCode, keyChar, down, streamId }).catch(warnOnReject("send_orchard_key"));
     };
     const releaseAllKeys = () => {
       for (const [domCode, keyChar] of held) {

@@ -136,7 +136,9 @@ impl HostAdvertiser {
     /// Unregisters all advertised services.
     pub fn unregister(&mut self) {
         for fullname in &self.registered_fullnames {
-            let _ = self.daemon.unregister(fullname);
+            if let Err(error) = self.daemon.unregister(fullname) {
+                tracing::debug!(?error, "daemon.unregister failed");
+            }
         }
         self.registered_fullnames.clear();
     }

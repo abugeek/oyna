@@ -202,7 +202,9 @@ pub async fn scan_mac_minis(timeout_ms: u64) -> Vec<DiscoveredMac> {
                 }
             }
         }
-        let _ = mdns.shutdown();
+        if let Err(error) = mdns.shutdown() {
+            tracing::debug!(?error, "mdns.shutdown failed");
+        }
     }
 
     // 2. Subnet /24 Prober Phase (Bounded concurrency)
@@ -285,7 +287,9 @@ pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
         return hosts;
     };
     let Ok(receiver) = mdns.browse(ORCHARD_MDNS_SERVICE) else {
-        let _ = mdns.shutdown();
+        if let Err(error) = mdns.shutdown() {
+            tracing::debug!(?error, "mdns.shutdown failed");
+        }
         return hosts;
     };
 
@@ -355,7 +359,9 @@ pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
         }
     }
 
-    let _ = mdns.shutdown();
+    if let Err(error) = mdns.shutdown() {
+        tracing::debug!(?error, "mdns.shutdown failed");
+    }
 
     // Some APs deliver multicast in one direction only (or block wired-to-
     // wireless mDNS). A short TCP sweep for the default OrchardStream port

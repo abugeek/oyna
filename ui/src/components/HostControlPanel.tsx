@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, type FC } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { DisplayInfo, HostAuthMode, HostStatus } from "../types/ipc";
+import { warnOnReject } from "../lib/ipc";
 
 const StreamHostCard: FC = () => {
   const [running, setRunning] = useState<boolean>(false);
@@ -157,9 +158,9 @@ export const HostControlPanel: FC = () => {
     });
 
     return () => {
-      unlistenConnected.then((fn) => fn()).catch(() => {});
-      unlistenDisconnected.then((fn) => fn()).catch(() => {});
-      unlistenSwitched.then((fn) => fn()).catch(() => {});
+      unlistenConnected.then((fn) => fn()).catch(warnOnReject("get_host_status"));
+      unlistenDisconnected.then((fn) => fn()).catch(warnOnReject("event unlisten"));
+      unlistenSwitched.then((fn) => fn()).catch(warnOnReject("event unlisten"));
     };
   }, [refreshStatus]);
 

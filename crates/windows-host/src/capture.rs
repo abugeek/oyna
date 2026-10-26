@@ -268,8 +268,12 @@ impl WindowsCaptureControl {
                 controller,
             } => {
                 if let Ok(mut stdin) = stdin.lock() {
-                    let _ = stdin.write_all(b"Q\n");
-                    let _ = stdin.flush();
+                    if let Err(error) = stdin.write_all(b"Q\n") {
+                        tracing::warn!(?error, "stdin.write_all failed");
+                    }
+                    if let Err(error) = stdin.flush() {
+                        tracing::warn!(?error, "stdin.flush failed");
+                    }
                 }
                 let deadline = Instant::now() + Duration::from_secs(2);
                 let mut exited = false;
@@ -284,11 +288,19 @@ impl WindowsCaptureControl {
                     }
                 }
                 if !exited {
-                    let _ = child.kill();
+                    if let Err(error) = child.kill() {
+                        tracing::debug!(?error, "child.kill failed");
+                    }
                 }
-                let _ = child.wait();
-                let _ = reader.join();
-                let _ = controller.join();
+                if let Err(error) = child.wait() {
+                    tracing::debug!(?error, "child.wait failed");
+                }
+                if let Err(error) = reader.join() {
+                    tracing::debug!(?error, "reader.join failed");
+                }
+                if let Err(error) = controller.join() {
+                    tracing::debug!(?error, "controller.join failed");
+                }
             }
         }
     }
@@ -484,25 +496,39 @@ fn start_wgc_worker(
             Ok((stream, _)) => break stream,
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 if Instant::now() >= accept_deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    if let Err(error) = child.kill() {
+                        tracing::debug!(?error, "child.kill failed");
+                    }
+                    if let Err(error) = child.wait() {
+                        tracing::debug!(?error, "child.wait failed");
+                    }
                     return Err("WGC worker did not connect to its channel".to_string());
                 }
                 thread::sleep(Duration::from_millis(20));
             }
             Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                if let Err(error) = child.kill() {
+                    tracing::debug!(?error, "child.kill failed");
+                }
+                if let Err(error) = child.wait() {
+                    tracing::debug!(?error, "child.wait failed");
+                }
                 return Err(format!("accept WGC worker channel: {error}"));
             }
         }
     };
-    let _ = worker_stream.set_nodelay(true);
+    if let Err(error) = worker_stream.set_nodelay(true) {
+        tracing::debug!(?error, "worker_stream.set_nodelay failed");
+    }
     // On Windows the accepted socket inherits the listener's non-blocking
     // mode. The reader wants a normal blocking stream.
     if let Err(error) = worker_stream.set_nonblocking(false) {
-        let _ = child.kill();
-        let _ = child.wait();
+        if let Err(error) = child.kill() {
+            tracing::debug!(?error, "child.kill failed");
+        }
+        if let Err(error) = child.wait() {
+            tracing::debug!(?error, "child.wait failed");
+        }
         return Err(format!("configure WGC worker socket: {error}"));
     }
 
@@ -536,8 +562,12 @@ fn start_wgc_worker(
     let reader = match reader {
         Ok(reader) => reader,
         Err(error) => {
-            let _ = child.kill();
-            let _ = child.wait();
+            if let Err(error) = child.kill() {
+                tracing::debug!(?error, "child.kill failed");
+            }
+            if let Err(error) = child.wait() {
+                tracing::debug!(?error, "child.wait failed");
+            }
             return Err(format!("spawn WGC worker reader: {error}"));
         }
     };
@@ -557,8 +587,12 @@ fn start_wgc_worker(
                     .swap(false, Ordering::Relaxed)
                 {
                     if let Ok(mut stdin) = controller_stdin.lock() {
-                        let _ = stdin.write_all(b"K\n");
-                        let _ = stdin.flush();
+                        if let Err(error) = stdin.write_all(b"K\n") {
+                            tracing::warn!(?error, "stdin.write_all failed");
+                        }
+                        if let Err(error) = stdin.flush() {
+                            tracing::warn!(?error, "stdin.flush failed");
+                        }
                     }
                 }
                 let width = controller_flags.desired_width.load(Ordering::Relaxed);
@@ -566,8 +600,12 @@ fn start_wgc_worker(
                 let bitrate = controller_flags.desired_bitrate_bps.load(Ordering::Relaxed);
                 if (width, height, bitrate) != (last_width, last_height, last_bitrate) {
                     if let Ok(mut stdin) = controller_stdin.lock() {
-                        let _ = writeln!(stdin, "R {width} {height} {bitrate}");
-                        let _ = stdin.flush();
+                        if let Err(error) = writeln!(stdin, "R {width} {height} {bitrate}") {
+                            tracing::warn!(?error, "writeln! failed");
+                        }
+                        if let Err(error) = stdin.flush() {
+                            tracing::warn!(?error, "stdin.flush failed");
+                        }
                     }
                     last_width = width;
                     last_height = height;
@@ -579,9 +617,15 @@ fn start_wgc_worker(
     let controller = match controller {
         Ok(controller) => controller,
         Err(error) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = reader.join();
+            if let Err(error) = child.kill() {
+                tracing::debug!(?error, "child.kill failed");
+            }
+            if let Err(error) = child.wait() {
+                tracing::debug!(?error, "child.wait failed");
+            }
+            if let Err(error) = reader.join() {
+                tracing::debug!(?error, "reader.join failed");
+            }
             return Err(format!("spawn WGC worker controller: {error}"));
         }
     };
@@ -612,7 +656,9 @@ struct WgcCaptureControl {
 impl WgcCaptureControl {
     fn stop(self) {
         self.flags.stop.store(true, Ordering::Relaxed);
-        let _ = self.join.join();
+        if let Err(error) = self.join.join() {
+            tracing::debug!(?error, "join.join failed");
+        }
     }
 }
 
@@ -637,7 +683,9 @@ pub fn run_wgc_worker(
         .map_err(|error| format!("monitor {monitor_index}: {error:?}"))?;
     let stream = TcpStream::connect(("127.0.0.1", worker_port))
         .map_err(|error| format!("connect to WGC parent on port {worker_port}: {error}"))?;
-    let _ = stream.set_nodelay(true);
+    if let Err(error) = stream.set_nodelay(true) {
+        tracing::debug!(?error, "stream.set_nodelay failed");
+    }
     let flags = Arc::new(CaptureFlags {
         stop: Arc::new(AtomicBool::new(false)),
         force_keyframe: Arc::new(AtomicBool::new(false)),
@@ -734,7 +782,9 @@ fn start_wgc(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WgcCaptureCon
                         {
                             thread::sleep(Duration::from_millis(100));
                         }
-                        let _ = control.stop();
+                        if let Err(error) = control.stop() {
+                            tracing::debug!(?error, "control.stop failed");
+                        }
                         if thread_flags.stop.load(Ordering::Relaxed) {
                             break;
                         }

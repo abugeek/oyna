@@ -5,6 +5,7 @@ import type { CursorUpdatePayload, StreamingQualityMode, StreamingMetrics } from
 import retinaShaderCode from "../shaders/retina_lanczos.wgsl?raw";
 import { TelemetryOverlay } from "./TelemetryOverlay";
 import { FileDropOverlay } from "./FileDropOverlay";
+import { warnOnReject } from "../lib/ipc";
 
 interface Props {
   macId: string;
@@ -168,7 +169,7 @@ export const MacViewport: FC<Props> = ({
     const fetchMetrics = () => {
       invoke<StreamingMetrics>("get_streaming_metrics", { macId })
         .then((m) => setMetrics(m))
-        .catch(() => {});
+        .catch(warnOnReject("get_streaming_metrics"));
     };
     fetchMetrics();
     const intervalId = setInterval(fetchMetrics, 1000);
@@ -192,7 +193,7 @@ export const MacViewport: FC<Props> = ({
   useEffect(() => {
     return () => {
       if (audioCtxRef.current) {
-        void audioCtxRef.current.close().catch(() => {});
+        void audioCtxRef.current.close().catch(warnOnReject("set_streaming_quality_mode"));
         audioCtxRef.current = null;
       }
     };
@@ -260,7 +261,7 @@ export const MacViewport: FC<Props> = ({
     });
 
     return () => {
-      unlistenAudio.then((u) => u()).catch(() => {});
+      unlistenAudio.then((u) => u()).catch(warnOnReject("event unlisten"));
       nextAudioTimeRef.current = 0;
     };
   }, [connected, macId, audioMuted]);
@@ -282,7 +283,7 @@ export const MacViewport: FC<Props> = ({
     });
 
     return () => {
-      unlistenDisplays.then((u) => u()).catch(() => {});
+      unlistenDisplays.then((u) => u()).catch(warnOnReject("event unlisten"));
     };
   }, [connected, macId]);
 
@@ -310,7 +311,7 @@ export const MacViewport: FC<Props> = ({
     });
 
     return () => {
-      unlistenCursorMoved.then((u) => u()).catch(() => {});
+      unlistenCursorMoved.then((u) => u()).catch(warnOnReject("event unlisten"));
       if (cursorFrameRef.current !== null) {
         window.cancelAnimationFrame(cursorFrameRef.current);
         cursorFrameRef.current = null;
@@ -387,7 +388,7 @@ export const MacViewport: FC<Props> = ({
     });
 
     return () => {
-      unlisten.then((fn) => fn()).catch(() => {});
+      unlisten.then((fn) => fn()).catch(warnOnReject("event unlisten"));
     };
   }, [macId]);
 
@@ -766,7 +767,7 @@ export const MacViewport: FC<Props> = ({
       console.warn("Failed to subscribe to binary frame channel:", err);
     });
     return () => {
-      invoke("detach_frame_stream", { macId, channelId }).catch(() => {});
+      invoke("detach_frame_stream", { macId, channelId }).catch(warnOnReject("detach_frame_stream"));
     };
   }, [connected, macId, handleBinaryFrame, rendererReady]);
 

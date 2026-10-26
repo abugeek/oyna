@@ -2861,6 +2861,7 @@ dependencies = [
  "mdns-sd",
  "serde",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2925,6 +2926,7 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]

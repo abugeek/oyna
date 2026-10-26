@@ -418,8 +418,12 @@ impl Drop for StreamManager {
     fn drop(&mut self) {
         if let Ok(mut guard) = self.windows_host.lock() {
             if let Some(mut child) = guard.take() {
-                let _ = child.kill();
-                let _ = child.wait();
+                if let Err(error) = child.kill() {
+                    tracing::debug!(?error, "child.kill failed");
+                }
+                if let Err(error) = child.wait() {
+                    tracing::debug!(?error, "child.wait failed");
+                }
             }
         }
     }
@@ -674,7 +678,11 @@ async fn enqueue(manager: &StreamManager, stream_id: Option<String>, packet: Vec
     if let Some(connection) = guard.get(&key) {
         // Input must never block the UI thread; a short bound keeps a wedged
         // socket from freezing pointer movement.
-        let _ = tokio::time::timeout(Duration::from_millis(500), connection.tx.send(packet)).await;
+        if let Err(error) =
+            tokio::time::timeout(Duration::from_millis(500), connection.tx.send(packet)).await
+        {
+            tracing::debug!(?error, "tokio::time::timeout failed");
+        }
     }
 }
 
@@ -992,12 +1000,16 @@ fn emit_frames(
         if native && crate::native_video::push_frame(&frame.data, pts, frame.keyframe) {
             continue;
         }
-        let _ = on_frame.send(InvokeResponseBody::Raw(frame_message(&frame, pts)));
+        if let Err(error) = on_frame.send(InvokeResponseBody::Raw(frame_message(&frame, pts))) {
+            tracing::debug!(?error, "on_frame.send failed");
+        }
     }
 }
 
 fn request_keyframe(tx: &mpsc::Sender<Vec<u8>>) {
-    let _ = tx.try_send(control_packet(1, 0));
+    if let Err(error) = tx.try_send(control_packet(1, 0)) {
+        tracing::debug!(?error, "tx.try_send failed");
+    }
 }
 
 /// Records the host's audio codecs and renegotiates if Opus became possible.
@@ -1125,7 +1137,9 @@ fn spawn_tcp_reader(
                 break;
             }
         }
-        let _ = app.emit("orchard-stream-closed", stream_id.as_str());
+        if let Err(error) = app.emit("orchard-stream-closed", stream_id.as_str()) {
+            tracing::debug!(?error, "app.emit failed");
+        }
     })
 }
 
@@ -1287,7 +1301,9 @@ fn spawn_udp_reader(
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .record_receiver_report(report.received_packets, report.lost_packets);
                     let payload = encode_feedback(&report);
-                    let _ = tx.try_send(packet(TYPE_FEEDBACK, 0, &payload));
+                    if let Err(error) = tx.try_send(packet(TYPE_FEEDBACK, 0, &payload)) {
+                        tracing::debug!(?error, "tx.try_send failed");
+                    }
                     let stats = audio.jitter.stats();
                     if stats.received > 0 && audio_logged_at.elapsed() >= Duration::from_secs(10) {
                         audio_logged_at = Instant::now();
@@ -1305,7 +1321,9 @@ fn spawn_udp_reader(
                 }
             }
         }
-        let _ = app.emit("orchard-stream-closed", stream_id.as_str());
+        if let Err(error) = app.emit("orchard-stream-closed", stream_id.as_str()) {
+            tracing::debug!(?error, "app.emit failed");
+        }
     })
 }
 
@@ -1326,7 +1344,9 @@ fn spawn_clock(tx: mpsc::Sender<Vec<u8>>) -> JoinHandle<()> {
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             tick.tick().await;
-            let _ = tx.try_send(ping_packet(client_monotonic_us()));
+            if let Err(error) = tx.try_send(ping_packet(client_monotonic_us())) {
+                tracing::debug!(?error, "tx.try_send failed");
+            }
         }
     })
 }
@@ -1718,8 +1738,12 @@ pub(crate) async fn stop_orchard_windows_host(
         .lock()
         .map_err(|_| "Windows host state poisoned".to_string())?;
     if let Some(mut child) = guard.take() {
-        let _ = child.kill();
-        let _ = child.wait();
+        if let Err(error) = child.kill() {
+            tracing::debug!(?error, "child.kill failed");
+        }
+        if let Err(error) = child.wait() {
+            tracing::debug!(?error, "child.wait failed");
+        }
         tracing::info!("Windows NVENC host stopped");
     }
     Ok(())

@@ -18,6 +18,7 @@ import {
   type OpusFrame,
 } from "../lib/opusAudio";
 import type { SetOrchardAudioArgs } from "../types/ipc";
+import { warnOnReject } from "../lib/ipc";
 
 type StreamInfo = {
   width: number;
@@ -446,7 +447,7 @@ export function StreamView({
     void invoke("ui_trace", {
       event: "stream-view-mounted",
       detail: `savedHost=${SAVED.host ?? ""} autoConnect=${SAVED.autoConnect ?? true} native=${SAVED.nativeVideo ?? IS_MACOS}`,
-    }).catch(() => {});
+    }).catch(warnOnReject("ui_trace"));
     // Test-only overrides: host, transport, codec, fps, and bitrate can be
     // seeded from /tmp files or ORCHARD_STREAM_* variables without GUI clicks.
     void invoke<{
@@ -473,7 +474,7 @@ export function StreamView({
         if (config.bitrateKbps) setBitrateKbps(config.bitrateKbps);
         if (config.pairingKey) setPairingCode(config.pairingKey);
       })
-      .catch(() => {})
+      .catch(warnOnReject("StreamView.tsx:476"))
       .finally(() => setTestConfigLoaded(true));
   }, []);
 
@@ -517,7 +518,7 @@ export function StreamView({
     }
     const context = audioContextRef.current;
     if (context.state === "suspended") {
-      void context.resume().catch(() => {});
+      void context.resume().catch(warnOnReject("StreamView.tsx:520"));
     }
     return context;
   }, []);
@@ -1175,11 +1176,11 @@ export function StreamView({
 
   const disconnect = useCallback(async () => {
     releaseInputRef.current();
-    await invoke("disable_native_video").catch(() => {});
+    await invoke("disable_native_video").catch(warnOnReject("disable_native_video"));
     nativeActiveRef.current = false;
     setNativeActive(false);
     setNativeStats(null);
-    await invoke("disconnect_orchard_stream").catch(() => {});
+    await invoke("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
     decoderRef.current?.close();
     decoderRef.current = null;
     clearPendingFrames();
@@ -1204,7 +1205,7 @@ export function StreamView({
       nativeActiveRef.current = false;
       setNativeActive(false);
       setNativeStats(null);
-      void invoke("disable_native_video").catch(() => {});
+      void invoke("disable_native_video").catch(warnOnReject("disable_native_video"));
       decoderRef.current?.close();
       decoderRef.current = null;
       clearPendingFrames();
@@ -1216,7 +1217,7 @@ export function StreamView({
       .then((fn) => {
         unlisten = fn;
       })
-      .catch(() => {});
+      .catch(warnOnReject("disable_native_video"));
     return () => {
       unlisten?.();
     };
@@ -1256,7 +1257,7 @@ export function StreamView({
               performance.now() - nativeKeyframeAtRef.current > 250
             ) {
               nativeKeyframeAtRef.current = performance.now();
-              void invoke("request_orchard_keyframe").catch(() => {});
+              void invoke("request_orchard_keyframe").catch(warnOnReject("request_orchard_keyframe"));
             }
           }
         }
@@ -1275,13 +1276,13 @@ export function StreamView({
   useEffect(() => {
     return () => {
       releaseInputRef.current();
-      void invoke("disable_native_video").catch(() => {});
-      void invoke("disconnect_orchard_stream").catch(() => {});
+      void invoke("disable_native_video").catch(warnOnReject("disable_native_video"));
+      void invoke("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
       decoderRef.current?.close();
       decoderRef.current = null;
       clearPendingFrames();
       stopAudioSources();
-      void audioContextRef.current?.close().catch(() => {});
+      void audioContextRef.current?.close().catch(warnOnReject("disconnect_orchard_stream"));
       audioContextRef.current = null;
       audioGainRef.current = null;
     };
@@ -1291,7 +1292,7 @@ export function StreamView({
     void invoke("ui_trace", {
       event: "connect",
       detail: `host=${host} port=${port} codecMode=${codecMode} native=${nativeWanted}`,
-    }).catch(() => {});
+    }).catch(warnOnReject("ui_trace"));
     if (!supported && !(NATIVE_SUPPORTED && nativeWanted)) {
       setStatus("error");
       setMessage("This WebView2 build does not expose WebCodecs.");
@@ -1314,11 +1315,11 @@ export function StreamView({
     // Clear any stale Rust/TCP session left by a decoder failure before
     // opening a new one. Without this the single-client host is still serving
     // the old connection and the new connect appears to hang.
-    await invoke("disable_native_video").catch(() => {});
+    await invoke("disable_native_video").catch(warnOnReject("disable_native_video"));
     nativeActiveRef.current = false;
     setNativeActive(false);
     setNativeStats(null);
-    await invoke("disconnect_orchard_stream").catch(() => {});
+    await invoke("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
     setStatus("connecting");
     setMessage("");
     setInfo(null);
@@ -1423,7 +1424,7 @@ export function StreamView({
         output: (frame) => {
           if (!firstFrameLogged) {
             firstFrameLogged = true;
-            void invoke("ui_trace", { event: "webcodecs-first-frame" }).catch(() => {});
+            void invoke("ui_trace", { event: "webcodecs-first-frame" }).catch(warnOnReject("ui_trace"));
           }
           frameCountRef.current += 1;
         const now = performance.now();
@@ -1461,7 +1462,7 @@ export function StreamView({
         }
         decoderRef.current = null;
         clearPendingFrames();
-        void invoke("disconnect_orchard_stream").catch(() => {});
+        void invoke("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
         if (activeTransport === "udp") {
           // HEVC's WebCodecs decoder treats one unrecoverable UDP frame as
           // fatal. Keep the selected codec/quality and move the session to
@@ -1527,7 +1528,7 @@ export function StreamView({
       if (!description || !codec) {
         setStatus("error");
         setMessage("HEVC keyframe did not contain usable VPS/SPS/PPS");
-        void invoke("disconnect_orchard_stream").catch(() => {});
+        void invoke("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
         return false;
       }
       try {
@@ -1540,7 +1541,7 @@ export function StreamView({
       } catch (error) {
         setStatus("error");
         setMessage(`HEVC decoder setup failed: ${String(error)}`);
-        void invoke("disconnect_orchard_stream").catch(() => {});
+        void invoke("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
         return false;
       }
       decoderReadyRef.current = true;
@@ -1680,7 +1681,7 @@ export function StreamView({
         if (!configured) {
           // The first keyframe may still be in flight; buffer it and ask the
           // host for a fresh one instead of dropping the session.
-          void invoke("request_orchard_keyframe").catch(() => {});
+          void invoke("request_orchard_keyframe").catch(warnOnReject("request_orchard_keyframe"));
         }
       } else {
         try {
@@ -1702,7 +1703,7 @@ export function StreamView({
             decodeChunk(chunk);
           }
         } catch (error) {
-          await invoke("disconnect_orchard_stream").catch(() => {});
+          await invoke("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
           decoder?.close();
           decoderRef.current = null;
           setStatus("error");
@@ -1775,10 +1776,10 @@ export function StreamView({
     setNativeStats(null);
     setFallbackNotice("Native video stalled; reconnected with WebCodecs.");
     /* eslint-enable react-hooks/set-state-in-effect */
-    void invoke("ui_trace", { event: "native-fallback" }).catch(() => {});
+    void invoke("ui_trace", { event: "native-fallback" }).catch(warnOnReject("ui_trace"));
     void (async () => {
-      await invoke("disable_native_video").catch(() => {});
-      await invoke("disconnect_orchard_stream").catch(() => {});
+      await invoke("disable_native_video").catch(warnOnReject("disable_native_video"));
+      await invoke("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
       decoderRef.current?.close();
       decoderRef.current = null;
       clearPendingFrames();
@@ -1810,8 +1811,8 @@ export function StreamView({
     setNativeActive(false);
     setNativeStats(null);
     setRelativeLocked(false);
-    await invoke("set_native_relative", { enabled: false }).catch(() => {});
-    await invoke("disable_native_video").catch(() => {});
+    await invoke("set_native_relative", { enabled: false }).catch(warnOnReject("set_native_relative"));
+    await invoke("disable_native_video").catch(warnOnReject("disable_native_video"));
   }, []);
 
   // Enable the AppKit video surface once the handshake has fixed the stream
@@ -1840,7 +1841,7 @@ export function StreamView({
           codec: info.codec === "av1" ? 3 : info.codec === "hevc" ? 2 : 1,
         });
         if (cancelled) {
-          await invoke("disable_native_video").catch(() => {});
+          await invoke("disable_native_video").catch(warnOnReject("disable_native_video"));
           return;
         }
         nativeActiveRef.current = true;
@@ -1851,7 +1852,7 @@ export function StreamView({
         clearPendingFrames();
         // The renderer reset its format description; ask for a fresh IDR so
         // AVSampleBufferDisplayLayer starts on a decodable frame.
-        await invoke("request_orchard_keyframe").catch(() => {});
+        await invoke("request_orchard_keyframe").catch(warnOnReject("request_orchard_keyframe"));
         window.setTimeout(() => canvasRef.current?.focus(), 0);
       } catch (error) {
         nativeActiveRef.current = false;
@@ -1877,14 +1878,14 @@ export function StreamView({
         // WebCodecs was not configured for a native session. Ask for a fresh
         // IDR so the buffered HEVC path configures immediately instead of
         // waiting for the next two-second GOP.
-        void invoke("request_orchard_keyframe").catch(() => {});
+        void invoke("request_orchard_keyframe").catch(warnOnReject("request_orchard_keyframe"));
       }
     })();
 
     const sync = () => {
       const next = nativeRect();
       if (next) {
-        void invoke("set_native_video_frame", next).catch(() => {});
+        void invoke("set_native_video_frame", next).catch(warnOnReject("set_native_video_frame"));
       }
     };
     const observer = new ResizeObserver(sync);
@@ -1958,7 +1959,7 @@ export function StreamView({
         void invoke("ui_trace", {
           event: "native-pointer-received",
           detail: `${payload.x},${payload.y} action=${payload.action}`,
-        }).catch(() => {});
+        }).catch(warnOnReject("ui_trace"));
       }
       if (payload.action === 1) {
         canvasRef.current?.focus();
@@ -1981,7 +1982,7 @@ export function StreamView({
         action: payload.action,
         scrollX: 0,
         scrollY,
-      }).catch(() => {});
+      }).catch(warnOnReject("send_orchard_pointer"));
     })
       .then((fn) => {
         if (disposed) {
@@ -1990,7 +1991,7 @@ export function StreamView({
           unlisten = fn;
         }
       })
-      .catch(() => {});
+      .catch(warnOnReject("send_orchard_pointer"));
     return () => {
       disposed = true;
       unlisten?.();
@@ -2007,7 +2008,7 @@ export function StreamView({
       void invoke("send_orchard_keysym", {
         down: event.payload.down,
         keysym: event.payload.keysym,
-      }).catch(() => {});
+      }).catch(warnOnReject("send_orchard_keysym"));
     })
       .then((fn) => {
         if (disposed) {
@@ -2016,7 +2017,7 @@ export function StreamView({
           unlisten = fn;
         }
       })
-      .catch(() => {});
+      .catch(warnOnReject("send_orchard_keysym"));
     return () => {
       disposed = true;
       unlisten?.();
@@ -2030,9 +2031,9 @@ export function StreamView({
       return;
     }
     const enabled = relativeMouse && relativeMouseAvailable;
-    void invoke("set_native_relative", { enabled }).catch(() => {});
+    void invoke("set_native_relative", { enabled }).catch(warnOnReject("set_native_relative"));
     return () => {
-      void invoke("set_native_relative", { enabled: false }).catch(() => {});
+      void invoke("set_native_relative", { enabled: false }).catch(warnOnReject("set_native_relative"));
     };
   }, [nativeActive, relativeMouse, relativeMouseAvailable]);
 
@@ -2053,7 +2054,7 @@ export function StreamView({
           unlisten = fn;
         }
       })
-      .catch(() => {});
+      .catch(warnOnReject("set_native_relative"));
     return () => {
       disposed = true;
       unlisten?.();
@@ -2083,7 +2084,7 @@ export function StreamView({
         action,
         scrollX: sx,
         scrollY: sy,
-      }).catch(() => {});
+      }).catch(warnOnReject("send_orchard_pointer"));
     };
 
     const pointerLocked = () => document.pointerLockElement === canvas;
@@ -2122,7 +2123,7 @@ export function StreamView({
       void invoke("ui_trace", {
         event: "pointer-down",
         detail: `x=${event.clientX} y=${event.clientY} relative=${relativeMouse}`,
-      }).catch(() => {});
+      }).catch(warnOnReject("ui_trace"));
       event.preventDefault();
       canvas.focus();
       if (relativeMouse && relativeMouseAvailable && !pointerLocked() && event.isTrusted) {
@@ -2182,7 +2183,7 @@ export function StreamView({
     const onContextMenu = (event: MouseEvent) => event.preventDefault();
 
     const sendKey = (domCode: string, keyChar: string | null, down: boolean) => {
-      void invoke("send_orchard_key", { domCode, keyChar, down }).catch(() => {});
+      void invoke("send_orchard_key", { domCode, keyChar, down }).catch(warnOnReject("send_orchard_key"));
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2262,7 +2263,7 @@ export function StreamView({
           action: relativeActive() ? 4 : 2,
           scrollX: 0,
           scrollY: 0,
-        }).catch(() => {});
+        }).catch(warnOnReject("send_orchard_pointer"));
       }
     };
     releaseInputRef.current = releaseAll;
@@ -2599,7 +2600,7 @@ export function StreamView({
                 const next = Number(event.target.value);
                 setBitrateKbps(next);
                 if (live) {
-                  void invoke("set_orchard_bitrate", { bitrateKbps: next }).catch(() => {});
+                  void invoke("set_orchard_bitrate", { bitrateKbps: next }).catch(warnOnReject("set_orchard_bitrate"));
                 }
               }}
               disabled={status === "connecting"}

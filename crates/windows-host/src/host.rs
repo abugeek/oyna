@@ -168,7 +168,9 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
             .accept()
             .await
             .map_err(|error| format!("accept: {error}"))?;
-        let _ = stream.set_nodelay(true);
+        if let Err(error) = stream.set_nodelay(true) {
+            tracing::debug!(?error, "stream.set_nodelay failed");
+        }
         tracing::info!(%peer, "client connected");
         let connection_args = args.clone();
         let connection_pairing = pairing.clone();
@@ -401,10 +403,11 @@ impl FrameSink for MediaSink {
                 tracing::debug!(?error, "OPV2 sender queue rejected a frame");
             }
             self.note_sender_drops();
-        } else {
-            let _ = self
-                .write_tx
-                .try_send(protocol::video_packet(pts_us, keyframe, data));
+        } else if let Err(error) = self
+            .write_tx
+            .try_send(protocol::video_packet(pts_us, keyframe, data))
+        {
+            tracing::debug!(?error, "TCP video queue rejected a frame");
         }
 
         if !self.ready.load(Ordering::Acquire) {
@@ -419,12 +422,14 @@ impl FrameSink for MediaSink {
         {
             let encode_us =
                 u32::try_from(send_host_us.saturating_sub(capture_host_us)).unwrap_or(u32::MAX);
-            let _ = self.write_tx.try_send(protocol::timing_packet(
+            if let Err(error) = self.write_tx.try_send(protocol::timing_packet(
                 pts_u32,
                 capture_host_us,
                 send_host_us,
                 encode_us,
-            ));
+            )) {
+                tracing::debug!(?error, "write_tx.try_send failed");
+            }
         }
     }
 }
@@ -646,7 +651,9 @@ where
         audio_available,
         opus_offered,
     );
-    let _ = packet_tx.send(capabilities).await;
+    if let Err(error) = packet_tx.send(capabilities).await {
+        tracing::debug!(?error, "packet_tx.send failed");
+    }
 
     let flags = Arc::new(CaptureFlags {
         stop: Arc::new(AtomicBool::new(false)),
@@ -792,7 +799,9 @@ where
                                 audio_available,
                                 opus_offered,
                             );
-                            let _ = packet_tx.send(capabilities).await;
+                            if let Err(error) = packet_tx.send(capabilities).await {
+                                tracing::debug!(?error, "packet_tx.send failed");
+                            }
                         }
                         CONTROL_AUDIO => {
                             let mode = AudioMode::from_control(event.value, opus_offered);
@@ -813,7 +822,11 @@ where
                         CONTROL_CLIPBOARD_READ if permission.allow_clipboard => {
                             let text = crate::clipboard::read_text().unwrap_or_default();
                             tracing::info!(bytes = text.len(), "clipboard read");
-                            let _ = packet_tx.send(protocol::clipboard_packet(&text)).await;
+                            if let Err(error) =
+                                packet_tx.send(protocol::clipboard_packet(&text)).await
+                            {
+                                tracing::debug!(?error, "packet_tx.send failed");
+                            }
                         }
                         _ => handle_control(event, &flags, sender.as_ref(), fps, bitrate_kbps),
                     }
@@ -827,11 +840,14 @@ where
                                 tracing::info!(bytes = text.len(), "clipboard updated");
                             } else {
                                 tracing::warn!("clipboard update failed");
-                                let _ = packet_tx
+                                if let Err(error) = packet_tx
                                     .send(protocol::notice_packet(
                                         "Could not update the host clipboard",
                                     ))
-                                    .await;
+                                    .await
+                                {
+                                    tracing::debug!(?error, "packet_tx.send failed");
+                                }
                             }
                         }
                         Err(error) => {
@@ -843,20 +859,24 @@ where
             TYPE_PING => {
                 let client_send = read_u64(&payload, 0).unwrap_or(0);
                 let recv = host_monotonic_us();
-                let _ = packet_tx.try_send(protocol::pong_packet(
+                if let Err(error) = packet_tx.try_send(protocol::pong_packet(
                     client_send,
                     recv,
                     host_monotonic_us(),
-                ));
+                )) {
+                    tracing::debug!(?error, "packet_tx.try_send failed");
+                }
             }
             TYPE_NACK => {
                 if let (Some(sender), Some(event)) = (&sender, NackEvent::parse(&payload)) {
-                    let _ = sender.nack(NackRequest {
+                    if let Err(error) = sender.nack(NackRequest {
                         frame_id: event.frame_id,
                         pts_us: 0,
                         fec_group_id: event.group_id,
                         indices: event.indices,
-                    });
+                    }) {
+                        tracing::debug!(?error, "sender.nack failed");
+                    }
                 }
             }
             TYPE_FEEDBACK => {
@@ -1057,7 +1077,9 @@ async fn send_ack(
         udp_source_port,
         uplink_flags,
     );
-    let _ = tx.send(packet).await;
+    if let Err(error) = tx.send(packet).await {
+        tracing::debug!(?error, "tx.send failed");
+    }
 }
 
 fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {

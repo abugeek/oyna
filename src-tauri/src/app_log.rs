@@ -20,7 +20,9 @@ pub(crate) fn append(line: &str) {
         .append(true)
         .open(path)
     {
-        let _ = writeln!(file, "{line}");
+        if let Err(error) = writeln!(file, "{line}") {
+            tracing::warn!(?error, "writeln! failed");
+        }
     }
 }
 

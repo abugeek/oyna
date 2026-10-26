@@ -336,7 +336,7 @@ pub fn encode_zrle_rect_stream(
         in_offset += consumed;
     }
     compressed.reserve(16384);
-    let _ = compressor
+    compressor
         .compress_vec(&[], &mut compressed, flate2::FlushCompress::Sync)
         .map_err(|e| RfbError::Decode(format!("ZRLE zlib sync flush failed: {e}")))?;
 
@@ -463,7 +463,9 @@ impl HostServerHandle {
     }
 
     pub fn broadcast_clipboard(&self, text: String) {
-        let _ = self.clipboard_tx.send(text);
+        if let Err(error) = self.clipboard_tx.send(text) {
+            tracing::debug!(?error, "clipboard_tx.send failed");
+        }
     }
 
     pub fn broadcast_control(&self, msg: OrchardWireControl) {
@@ -472,11 +474,15 @@ impl HostServerHandle {
                 *guard = Some(msg.clone());
             }
         }
-        let _ = self.control_tx.send(msg);
+        if let Err(error) = self.control_tx.send(msg) {
+            tracing::debug!(?error, "control_tx.send failed");
+        }
     }
 
     pub fn broadcast_audio(&self, pkt: crate::AudioPacket) {
-        let _ = self.audio_tx.send(pkt);
+        if let Err(error) = self.audio_tx.send(pkt) {
+            tracing::debug!(?error, "audio_tx.send failed");
+        }
     }
 }
 
@@ -587,7 +593,9 @@ pub async fn start_rfb_server(
 
                                 session_kickers_map.lock().await.remove(&session_guest_id);
                                 session_guests_map.lock().await.remove(&session_guest_id);
-                                let _ = ev_tx.send(GuestEvent::ClientDisconnected { guest_id: session_guest_id }).await;
+                                if let Err(error) = ev_tx.send(GuestEvent::ClientDisconnected { guest_id: session_guest_id }).await {
+                                    tracing::debug!(?error, "ev_tx.send failed");
+                                }
                             });
 
                             let now_secs = std::time::SystemTime::now()
@@ -605,10 +613,12 @@ pub async fn start_rfb_server(
                                 },
                             );
 
-                            let _ = guest_event_tx.send(GuestEvent::ClientConnected {
+                            if let Err(error) = guest_event_tx.send(GuestEvent::ClientConnected {
                                 guest_id: gid,
                                 addr: session_guest_addr,
-                            }).await;
+                            }).await {
+                                tracing::debug!(?error, "guest_event_tx.send failed");
+                            }
                         }
                         Err(err) => {
                             tracing::warn!("RFB accept error: {err}");
@@ -836,13 +846,16 @@ async fn handle_client_session(
                         .is_some_and(|g| g.view_only);
 
                     if !is_view_only {
-                        let _ = ev_tx
+                        if let Err(error) = ev_tx
                             .send(GuestEvent::Key {
                                 guest_id: gid_str.clone(),
                                 down,
                                 keysym,
                             })
-                            .await;
+                            .await
+                        {
+                            tracing::debug!(?error, "ev_tx.send failed");
+                        }
                     }
                 }
                 5 => {
@@ -864,14 +877,17 @@ async fn handle_client_session(
                         .is_some_and(|g| g.view_only);
 
                     if !is_view_only {
-                        let _ = ev_tx
+                        if let Err(error) = ev_tx
                             .send(GuestEvent::Pointer {
                                 guest_id: gid_str.clone(),
                                 button_mask,
                                 x,
                                 y,
                             })
-                            .await;
+                            .await
+                        {
+                            tracing::debug!(?error, "ev_tx.send failed");
+                        }
                     }
                 }
                 6 => {
@@ -896,12 +912,15 @@ async fn handle_client_session(
 
                     if !is_view_only {
                         let text = String::from_utf8_lossy(&text_buf).to_string();
-                        let _ = ev_tx
+                        if let Err(error) = ev_tx
                             .send(GuestEvent::Clipboard {
                                 guest_id: gid_str.clone(),
                                 text,
                             })
-                            .await;
+                            .await
+                        {
+                            tracing::debug!(?error, "ev_tx.send failed");
+                        }
                     }
                 }
                 150 => {
@@ -921,7 +940,7 @@ async fn handle_client_session(
                         break;
                     }
                     if let Ok(chunk) = serde_json::from_slice::<WireChunk>(&payload) {
-                        let _ = ev_tx
+                        if let Err(error) = ev_tx
                             .send(GuestEvent::FileChunk {
                                 guest_id: gid_str.clone(),
                                 transfer_id: chunk.transfer_id,
@@ -931,7 +950,10 @@ async fn handle_client_session(
                                 data: chunk.data,
                                 is_last: chunk.is_last,
                             })
-                            .await;
+                            .await
+                        {
+                            tracing::debug!(?error, "ev_tx.send failed");
+                        }
                     }
                 }
                 252 => {
@@ -946,16 +968,21 @@ async fn handle_client_session(
                     if let Ok(ctrl) = serde_json::from_slice::<OrchardWireControl>(&payload) {
                         match ctrl {
                             OrchardWireControl::Ping { timestamp_us } => {
-                                let _ = pong_tx.send(timestamp_us).await;
+                                if let Err(error) = pong_tx.send(timestamp_us).await {
+                                    tracing::debug!(?error, "pong_tx.send failed");
+                                }
                             }
                             OrchardWireControl::SetQualityMode { mode } => {
                                 use_lz4_reader.store(mode == "HighFramerate", Ordering::SeqCst);
-                                let _ = ev_tx
+                                if let Err(error) = ev_tx
                                     .send(GuestEvent::QualityModeChanged {
                                         guest_id: gid_str.clone(),
                                         mode,
                                     })
-                                    .await;
+                                    .await
+                                {
+                                    tracing::debug!(?error, "ev_tx.send failed");
+                                }
                             }
                             OrchardWireControl::SwitchDisplay { display_id } => {
                                 let is_view_only = guests_perm
@@ -964,12 +991,15 @@ async fn handle_client_session(
                                     .get(&gid_str)
                                     .is_some_and(|g| g.view_only);
                                 if !is_view_only {
-                                    let _ = ev_tx
+                                    if let Err(error) = ev_tx
                                         .send(GuestEvent::SwitchDisplay {
                                             guest_id: gid_str.clone(),
                                             display_id,
                                         })
-                                        .await;
+                                        .await
+                                    {
+                                        tracing::debug!(?error, "ev_tx.send failed");
+                                    }
                                 }
                             }
                             OrchardWireControl::Pong { .. }

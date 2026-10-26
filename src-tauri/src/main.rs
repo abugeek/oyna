@@ -94,7 +94,9 @@ async fn connect_mac(
         let mut sessions = state.sessions.lock().await;
         if let Some(old) = sessions.remove(&mac_id) {
             tracing::info!(%mac_id, "Cleanly disconnecting previous session before replacing on reconnect");
-            let _ = old.cmd_tx.send(SessionCommand::Disconnect).await;
+            if let Err(error) = old.cmd_tx.send(SessionCommand::Disconnect).await {
+                tracing::debug!(?error, "old.cmd_tx.send failed");
+            }
         }
         sessions.insert(mac_id.clone(), handle);
     }
@@ -283,14 +285,17 @@ async fn send_wheel_event(
     };
 
     if initial_x != 0 || initial_y != 0 {
-        let _ = cmd_tx
+        if let Err(error) = cmd_tx
             .send(SessionCommand::WheelSteps {
                 x,
                 y,
                 steps_x: initial_x,
                 steps_y: initial_y,
             })
-            .await;
+            .await
+        {
+            tracing::debug!(?error, "cmd_tx.send failed");
+        }
     }
 
     if state
@@ -411,7 +416,7 @@ async fn transfer_file_to_peer(
             100
         };
 
-        let _ = app.emit(
+        if let Err(error) = app.emit(
             "file-transfer-progress",
             serde_json::json!({
                 "mac_id": mac_id,
@@ -419,7 +424,9 @@ async fn transfer_file_to_peer(
                 "pct": pct,
                 "completed": is_last,
             }),
-        );
+        ) {
+            tracing::debug!(?error, "app.emit failed");
+        }
 
         tokio::task::yield_now().await;
 
@@ -503,12 +510,16 @@ async fn remove_saved_peer(
     peer_id: String,
 ) -> Result<(), String> {
     if let Some(handle) = state.sessions.lock().await.remove(&peer_id) {
-        let _ = handle.cmd_tx.send(SessionCommand::Disconnect).await;
+        if let Err(error) = handle.cmd_tx.send(SessionCommand::Disconnect).await {
+            tracing::debug!(?error, "handle.cmd_tx.send failed");
+        }
     }
     let mut peers = storage::load_saved_peers();
     peers.retain(|p| p.id != peer_id);
     storage::save_saved_peers(&peers)?;
-    let _ = storage::delete_keyring_password(&peer_id);
+    if let Err(error) = storage::delete_keyring_password(&peer_id) {
+        tracing::warn!(?error, "storage::delete_keyring_password failed");
+    }
     tracing::info!(%peer_id, "Removed saved peer profile and closed any active session");
     Ok(())
 }
@@ -738,9 +749,11 @@ fn main() {
                             std::thread::sleep(std::time::Duration::from_secs(3));
                             crate::app_log::append("auto-stream: dispatching DOM event");
                             for _ in 0..3 {
-                                let _ = window.eval(
+                                if let Err(error) = window.eval(
                                     "window.dispatchEvent(new CustomEvent('orchard-open-stream'))",
-                                );
+                                ) {
+                                    tracing::debug!(?error, "window.eval failed");
+                                }
                                 std::thread::sleep(std::time::Duration::from_secs(3));
                             }
                             std::thread::sleep(std::time::Duration::from_secs(2));
@@ -769,7 +782,9 @@ fn main() {
   canvas.dispatchEvent(make('pointerup', 0));
 })();
 ";
-                            let _ = window.eval(script);
+                            if let Err(error) = window.eval(script) {
+                                tracing::debug!(?error, "window.eval failed");
+                            }
                         });
                     } else {
                         app_log::append("auto-stream: main webview not found");
@@ -779,7 +794,9 @@ fn main() {
             #[cfg(target_os = "windows")]
             if let Some(window) = app.get_webview_window("main") {
                 if let Ok(hwnd) = window.hwnd() {
-                    let _ = exclude_window_from_capture(hwnd.0 as isize, true);
+                    if !exclude_window_from_capture(hwnd.0 as isize, true) {
+                        tracing::warn!("could not exclude the app window from screen capture");
+                    }
                 }
             }
             Ok(())

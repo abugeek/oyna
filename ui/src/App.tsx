@@ -20,6 +20,7 @@ import type {
   PeerDisconnectedPayload,
   ClipboardPayload,
 } from "./types/ipc";
+import { warnOnReject } from "./lib/ipc";
 
 function detectOsKind(isApple: boolean, desktopName: string, selectedKind: PeerOsKind): PeerOsKind {
   if (selectedKind && selectedKind !== "unknown") return selectedKind;
@@ -76,15 +77,15 @@ export function App() {
       .then((fn) => {
         unlisten = fn;
       })
-      .catch(() => {});
-    void invoke("ui_trace", { event: "app-mounted" }).catch(() => {});
+      .catch(warnOnReject("event unlisten"));
+    void invoke("ui_trace", { event: "app-mounted" }).catch(warnOnReject("ui_trace"));
     void invoke<{ autoOpen?: boolean }>("stream_test_config")
       .then((config) => {
         if (config.autoOpen) {
           setStreamOpen(true);
         }
       })
-      .catch(() => {});
+      .catch(warnOnReject("stream_test_config"));
     return () => {
       window.removeEventListener("orchard-open-stream", open);
       unlisten?.();
@@ -339,7 +340,7 @@ export function App() {
           domCode: payload.dom_code,
           keyChar: null,
           down: payload.down,
-        }).catch(() => {});
+        }).catch(warnOnReject("send_windows_key"));
       }
     });
 
@@ -368,7 +369,7 @@ export function App() {
 
   // Auto-sync terminal passthrough (Ctrl vs Cmd swap) to native backend
   useEffect(() => {
-    invoke("set_terminal_passthrough", { enabled: terminalPassthrough }).catch(() => {});
+    invoke("set_terminal_passthrough", { enabled: terminalPassthrough }).catch(warnOnReject("set_terminal_passthrough"));
   }, [terminalPassthrough]);
 
   // Sync local clipboard to remote peer on window focus
@@ -399,7 +400,7 @@ export function App() {
         e.preventDefault();
         const currentActive = activePeerIdRef.current;
         if (currentActive) {
-          invoke("release_all_keys", { macId: currentActive }).catch(() => {});
+          invoke("release_all_keys", { macId: currentActive }).catch(warnOnReject("release_all_keys"));
         }
         const currentPeers = peersRef.current;
         if (currentPeers.length > 0) {
@@ -709,7 +710,7 @@ export function App() {
       return;
     }
     try {
-      await invoke("disconnect_mac", { macId: peerId }).catch(() => {});
+      await invoke("disconnect_mac", { macId: peerId }).catch(warnOnReject("disconnect_mac"));
       await invoke("remove_saved_peer", { peerId });
       setPeers((prev) => prev.filter((p) => p.id !== peerId));
       if (activePeerId === peerId) {

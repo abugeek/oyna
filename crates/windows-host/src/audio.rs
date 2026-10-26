@@ -166,7 +166,9 @@ impl AudioCapture {
             }),
             Ok(Err(error)) => {
                 stop.store(true, Ordering::Relaxed);
-                let _ = join.join();
+                if let Err(error) = join.join() {
+                    tracing::debug!(?error, "join.join failed");
+                }
                 Err(error)
             }
             Err(RecvTimeoutError::Timeout) => {
@@ -183,7 +185,9 @@ impl AudioCapture {
     pub fn stop(mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(join) = self.join.take() {
-            let _ = join.join();
+            if let Err(error) = join.join() {
+                tracing::debug!(?error, "join.join failed");
+            }
         }
     }
 }
@@ -192,7 +196,9 @@ impl Drop for AudioCapture {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(join) = self.join.take() {
-            let _ = join.join();
+            if let Err(error) = join.join() {
+                tracing::debug!(?error, "join.join failed");
+            }
         }
     }
 }
@@ -205,11 +211,17 @@ fn capture_thread(
     bitrate_bps: i32,
     ready: mpsc::Sender<Result<(), String>>,
 ) {
-    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    // S_FALSE (already initialised on this thread) is not an error.
+    let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    if com.is_err() {
+        tracing::warn!(?com, "CoInitializeEx failed for the audio capture thread");
+    }
     let initialized = initialize_capture();
     match initialized {
         Ok((client, capture, format)) => {
-            let _ = ready.send(Ok(()));
+            if let Err(error) = ready.send(Ok(())) {
+                tracing::debug!(?error, "ready.send failed");
+            }
             run_capture(
                 client,
                 capture,
@@ -222,7 +234,9 @@ fn capture_thread(
             );
         }
         Err(error) => {
-            let _ = ready.send(Err(error));
+            if let Err(error) = ready.send(Err(error)) {
+                tracing::debug!(?error, "ready.send failed");
+            }
         }
     }
 }
@@ -500,11 +514,15 @@ fn run_capture(
                     }
                 }
             }
-            let _ = unsafe { capture.ReleaseBuffer(frames) };
+            if let Err(error) = unsafe { capture.ReleaseBuffer(frames) } {
+                tracing::warn!(?error, "capture.ReleaseBuffer failed");
+            }
             packet_frames = unsafe { capture.GetNextPacketSize() }.unwrap_or(0);
         }
     }
-    let _ = unsafe { client.Stop() };
+    if let Err(error) = unsafe { client.Stop() } {
+        tracing::warn!(?error, "client.Stop failed");
+    }
 }
 
 /// 32-bit xorshift generator for TPDF (triangular) dither.

@@ -72,7 +72,9 @@ pub(crate) fn append_file_log(line: &str) {
         .append(true)
         .open("/tmp/orchard-native.log")
     {
-        let _ = writeln!(file, "{line}");
+        if let Err(error) = writeln!(file, "{line}") {
+            tracing::warn!(?error, "writeln! failed");
+        }
     }
 }
 
@@ -239,7 +241,9 @@ mod imp {
                         },
                     )
                 };
-                let _ = sender.send(result);
+                if let Err(error) = sender.send(result) {
+                    tracing::debug!(?error, "sender.send failed");
+                }
             })
             .map_err(|error| format!("run_on_main_thread: {error}"))?;
         let handle = receiver

@@ -273,7 +273,9 @@ impl HostManager {
                             cursor_pos,
                         };
 
-                        let _ = frame_broadcast.send(server_frame);
+                        if let Err(error) = frame_broadcast.send(server_frame) {
+                            tracing::debug!(?error, "frame_broadcast.send failed");
+                        }
                     }
                     Err(e) => {
                         tracing::warn!("Screen capture frame error: {e}");
@@ -303,14 +305,16 @@ impl HostManager {
             while let Some(event) = guest_event_rx.recv().await {
                 match event {
                     GuestEvent::ClientConnected { guest_id, addr } => {
-                        let _ = app_handle.emit(
+                        if let Err(error) = app_handle.emit(
                             "host-guest-connected",
                             serde_json::json!({
                                 "guest_id": guest_id,
                                 "addr": addr,
                                 "view_only": req.default_view_only,
                             }),
-                        );
+                        ) {
+                            tracing::debug!(?error, "app_handle.emit failed");
+                        }
                         let all_displays = enumerate_displays();
                         let active_id = active_display_id_event.load(Ordering::Relaxed);
                         let wire_displays: Vec<WireDisplayInfo> = all_displays
@@ -330,12 +334,14 @@ impl HostManager {
                     }
                     GuestEvent::ClientDisconnected { guest_id } => {
                         injector_events.lock().await.release_all();
-                        let _ = app_handle.emit(
+                        if let Err(error) = app_handle.emit(
                             "host-guest-disconnected",
                             serde_json::json!({
                                 "guest_id": guest_id,
                             }),
-                        );
+                        ) {
+                            tracing::debug!(?error, "app_handle.emit failed");
+                        }
                     }
                     GuestEvent::Pointer {
                         guest_id,
@@ -384,15 +390,19 @@ impl HostManager {
                             (*guard).clone_from(&text);
                         }
                         if let Ok(mut cb) = arboard::Clipboard::new() {
-                            let _ = cb.set_text(text.clone());
+                            if let Err(error) = cb.set_text(text.clone()) {
+                                tracing::warn!(?error, "cb.set_text failed");
+                            }
                         }
-                        let _ = app_handle.emit(
+                        if let Err(error) = app_handle.emit(
                             "host-clipboard-update",
                             serde_json::json!({
                                 "guest_id": guest_id,
                                 "text": text,
                             }),
-                        );
+                        ) {
+                            tracing::debug!(?error, "app_handle.emit failed");
+                        }
                     }
                     GuestEvent::SwitchDisplay {
                         guest_id,
@@ -426,7 +436,7 @@ impl HostManager {
                                     displays: wire_displays,
                                 },
                             );
-                            let _ = app_handle.emit(
+                            if let Err(error) = app_handle.emit(
                                 "host-display-switched",
                                 serde_json::json!({
                                     "guest_id": guest_id,
@@ -435,7 +445,9 @@ impl HostManager {
                                     "width": target.width,
                                     "height": target.height,
                                 }),
-                            );
+                            ) {
+                                tracing::debug!(?error, "app_handle.emit failed");
+                            }
                         }
                     }
                     GuestEvent::FileChunk {
@@ -457,7 +469,9 @@ impl HostManager {
                             .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
                             .unwrap_or_else(|| std::path::PathBuf::from("."));
                         let target_dir = download_dir.join("OrchardPane");
-                        let _ = std::fs::create_dir_all(&target_dir);
+                        if let Err(error) = std::fs::create_dir_all(&target_dir) {
+                            tracing::warn!(?error, "std::fs::create_dir_all failed");
+                        }
                         let dest_path = target_dir.join(&clean_name);
 
                         if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -466,11 +480,15 @@ impl HostManager {
                             .truncate(offset == 0)
                             .open(&dest_path)
                         {
-                            let _ = file.seek(SeekFrom::Start(offset));
-                            let _ = file.write_all(&data);
+                            if let Err(error) = file.seek(SeekFrom::Start(offset)) {
+                                tracing::warn!(?error, "file.seek failed");
+                            }
+                            if let Err(error) = file.write_all(&data) {
+                                tracing::warn!(?error, "file.write_all failed");
+                            }
                         }
 
-                        let _ = app_handle.emit(
+                        if let Err(error) = app_handle.emit(
                             "host-file-transfer-progress",
                             serde_json::json!({
                                 "guest_id": guest_id,
@@ -480,7 +498,9 @@ impl HostManager {
                                 "total_bytes": total_bytes,
                                 "is_last": is_last,
                             }),
-                        );
+                        ) {
+                            tracing::debug!(?error, "app_handle.emit failed");
+                        }
                     }
                     GuestEvent::QualityModeChanged { guest_id, mode } => {
                         tracing::info!(%guest_id, %mode, "Guest requested streaming quality mode change");
@@ -722,7 +742,7 @@ impl HostManager {
                         active_display_id: display_id,
                         displays: wire_displays,
                     });
-                let _ = session.app_handle.emit(
+                if let Err(error) = session.app_handle.emit(
                     "host-display-switched",
                     serde_json::json!({
                         "guest_id": "host",
@@ -731,7 +751,9 @@ impl HostManager {
                         "width": target.width,
                         "height": target.height,
                     }),
-                );
+                ) {
+                    tracing::debug!(?error, "session.app_handle.emit failed");
+                }
                 Ok(())
             } else {
                 Err(format!("Display {display_id} not found"))

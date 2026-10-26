@@ -340,9 +340,11 @@ impl MacSessionHandle {
                                         tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to renegotiate Apple encodings");
                                         continue;
                                     }
-                                    let _ = writer
+                                    if let Err(error) = writer
                                         .send_auto_framebuffer_update(0, 0, writer.width, writer.height)
-                                        .await;
+                                        .await {
+                                        tracing::warn!(?error, "writer.send_auto_framebuffer_update failed");
+                                    }
                                     tracing::info!(
                                         mac_id = %write_mac_id,
                                         %mode,
@@ -400,7 +402,8 @@ impl MacSessionHandle {
                                                                 let mut eng = engine_for_mcast.lock().await;
                                                                 eng.record_incoming_frame(payload_len, 0.5, 1);
                                                             }
-                                                            let _ = broadcast_frame(
+                                                            // Returns the receiver count; zero is normal with no viewers.
+                                                            broadcast_frame(
                                                                 &channel_for_mcast,
                                                                 std::mem::take(&mut frame_payload),
                                                             )
@@ -459,14 +462,18 @@ impl MacSessionHandle {
                                     if let Err(e) = writer.send_pointer_event(v_mask, x, y).await {
                                         tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to send vertical scroll wheel event");
                                     }
-                                    let _ = writer.send_pointer_event(0, x, y).await;
+                                    if let Err(error) = writer.send_pointer_event(0, x, y).await {
+                                        tracing::warn!(?error, "writer.send_pointer_event failed");
+                                    }
                                 }
                                 let h_mask = if steps_x < 0 { 32u8 } else { 64u8 };
                                 for _ in 0..steps_x.unsigned_abs().min(8) {
                                     if let Err(e) = writer.send_pointer_event(h_mask, x, y).await {
                                         tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to send horizontal scroll wheel event");
                                     }
-                                    let _ = writer.send_pointer_event(0, x, y).await;
+                                    if let Err(error) = writer.send_pointer_event(0, x, y).await {
+                                        tracing::warn!(?error, "writer.send_pointer_event failed");
+                                    }
                                 }
                             }
                             SessionCommand::ClientClipboard(text) => {
@@ -532,9 +539,11 @@ impl MacSessionHandle {
                         pending_full_refresh |= barrier.full_refresh;
 
                         if is_apple_server && barrier.resized {
-                            let _ = writer
+                            if let Err(error) = writer
                                 .send_auto_framebuffer_update(0, 0, writer.width, writer.height)
-                                .await;
+                                .await {
+                                tracing::warn!(?error, "writer.send_auto_framebuffer_update failed");
+                            }
                         }
 
                         let mut lossless_settle_completed = false;
@@ -763,13 +772,15 @@ impl MacSessionHandle {
                         );
                         let delivered = broadcast_frame(&dispatch_channels, packed).await;
                         if delivered == 0 {
-                            let _ = dispatch_app.emit(
+                            if let Err(error) = dispatch_app.emit(
                                 "mac-frame-update",
                                 FrameBatchPayload {
                                     mac_id: dispatch_mac_id.clone(),
                                     rects,
                                 },
-                            );
+                            ) {
+                                tracing::debug!(?error, "dispatch_app.emit failed");
+                            }
                         }
                         frame_w = next_w;
                         frame_h = next_h;
@@ -949,7 +960,9 @@ impl MacSessionHandle {
                                     engine.record_rtt(turnaround_ms);
                                 }
                             }
-                            let _ = dispatch_tx.send((current_w, current_h, rects));
+                            if let Err(error) = dispatch_tx.send((current_w, current_h, rects)) {
+                                tracing::debug!(?error, "dispatch_tx.send failed");
+                            }
                         }
 
                         if !header_barrier_sent || resized_in_frame || raw_encoding.is_some() {
@@ -1052,7 +1065,9 @@ impl MacSessionHandle {
             }
 
             tracing::info!(mac_id = %read_mac_id, "RFB reader loop finished, notifying writer and UI");
-            let _ = cmd_tx_clone.send(SessionCommand::Disconnect).await;
+            if let Err(error) = cmd_tx_clone.send(SessionCommand::Disconnect).await {
+                tracing::debug!(?error, "cmd_tx_clone.send failed");
+            }
             if local_disconnect_reader.load(std::sync::atomic::Ordering::SeqCst) {
                 // Session was intentionally torn down (replaced on reconnect,
                 // explicit disconnect, or shutdown); the UI already owns the

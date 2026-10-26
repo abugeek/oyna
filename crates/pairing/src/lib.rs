@@ -324,7 +324,9 @@ fn restrict_directory(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+        if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(0o700)) {
+            tracing::warn!(?error, "fs::set_permissions failed");
+        }
     }
     #[cfg(not(unix))]
     {
@@ -336,7 +338,9 @@ fn restrict_file(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
+            tracing::warn!(?error, "fs::set_permissions failed");
+        }
     }
     #[cfg(not(unix))]
     {

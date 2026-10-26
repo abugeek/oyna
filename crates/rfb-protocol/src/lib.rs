@@ -265,7 +265,9 @@ pub async fn connect_split(
     if sec_result != 0 {
         let reason_len = stream.read_u32().await.unwrap_or(0) as usize;
         let mut reason = vec![0u8; reason_len.min(4096)];
-        let _ = stream.read_exact(&mut reason).await;
+        if let Err(error) = stream.read_exact(&mut reason).await {
+            tracing::warn!(?error, "stream.read_exact failed");
+        }
         return Err(RfbError::AuthFailed(
             String::from_utf8_lossy(&reason).to_string(),
         ));

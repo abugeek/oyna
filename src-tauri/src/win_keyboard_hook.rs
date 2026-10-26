@@ -34,7 +34,9 @@ pub(crate) fn set_viewport_capture_active(active: bool) {
 }
 
 pub(crate) fn init_keyboard_hook(app: AppHandle) {
-    let _ = APP_HANDLE.set(app);
+    if let Err(error) = APP_HANDLE.set(app) {
+        tracing::debug!(?error, "APP_HANDLE.set failed");
+    }
 
     #[cfg(target_os = "windows")]
     {
@@ -77,12 +79,14 @@ pub(crate) fn init_keyboard_hook(app: AppHandle) {
                     if vk == 0x09 && alt_down {
                         if is_down {
                             if let Some(app) = APP_HANDLE.get() {
-                                let _ = app.emit(
+                                if let Err(error) = app.emit(
                                     "hook-key-event",
                                     HookKeyEvent::Gesture {
                                         gesture: "AppSwitcherNext".into(),
                                     },
-                                );
+                                ) {
+                                    tracing::debug!(?error, "app.emit failed");
+                                }
                             }
                         }
                         return 1;
@@ -92,12 +96,14 @@ pub(crate) fn init_keyboard_hook(app: AppHandle) {
                     if vk == 0x20 && WIN_HELD.load(Ordering::Relaxed) {
                         if is_down {
                             if let Some(app) = APP_HANDLE.get() {
-                                let _ = app.emit(
+                                if let Err(error) = app.emit(
                                     "hook-key-event",
                                     HookKeyEvent::Gesture {
                                         gesture: "Spotlight".into(),
                                     },
-                                );
+                                ) {
+                                    tracing::debug!(?error, "app.emit failed");
+                                }
                             }
                         }
                         return 1;
@@ -110,24 +116,28 @@ pub(crate) fn init_keyboard_hook(app: AppHandle) {
                         if is_down {
                             WIN_HELD.store(true, Ordering::Relaxed);
                             if let Some(app) = APP_HANDLE.get() {
-                                let _ = app.emit(
+                                if let Err(error) = app.emit(
                                     "hook-key-event",
                                     HookKeyEvent::Key {
                                         dom_code: dom_code.into(),
                                         down: true,
                                     },
-                                );
+                                ) {
+                                    tracing::debug!(?error, "app.emit failed");
+                                }
                             }
                         } else if is_up {
                             WIN_HELD.store(false, Ordering::Relaxed);
                             if let Some(app) = APP_HANDLE.get() {
-                                let _ = app.emit(
+                                if let Err(error) = app.emit(
                                     "hook-key-event",
                                     HookKeyEvent::Key {
                                         dom_code: dom_code.into(),
                                         down: false,
                                     },
-                                );
+                                ) {
+                                    tracing::debug!(?error, "app.emit failed");
+                                }
                             }
                         }
                         return 1;

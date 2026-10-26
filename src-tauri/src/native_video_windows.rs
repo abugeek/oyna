@@ -96,7 +96,9 @@ fn append_log(line: &str) {
         .append(true)
         .open(log_path())
     {
-        let _ = writeln!(file, "{line}");
+        if let Err(error) = writeln!(file, "{line}") {
+            tracing::warn!(?error, "writeln! failed");
+        }
     }
 }
 
@@ -133,7 +135,9 @@ extern "C" fn native_input(action: i32, x: i32, y: i32, buttons: i32, wheel: i32
             "wheel": wheel,
             "id": id,
         });
-        let _ = window.emit("native-pointer", payload);
+        if let Err(error) = window.emit("native-pointer", payload) {
+            tracing::debug!(?error, "window.emit failed");
+        }
         FIRST_INPUT_LOGGED.call_once(|| {
             append_log(&format!(
                 "first native pointer event action={action} framebuffer={x},{y}"
@@ -145,10 +149,12 @@ extern "C" fn native_key(down: i32, keysym: u32) {
     let window = WINDOW.lock().ok().and_then(|guard| guard.as_ref().cloned());
     if let Some(window) = window {
         use tauri::Emitter;
-        let _ = window.emit(
+        if let Err(error) = window.emit(
             "native-key",
             serde_json::json!({ "down": down != 0, "keysym": keysym }),
-        );
+        ) {
+            tracing::debug!(?error, "window.emit failed");
+        }
     }
 }
 
@@ -157,7 +163,9 @@ extern "C" fn native_relative_released() {
     let window = WINDOW.lock().ok().and_then(|guard| guard.as_ref().cloned());
     if let Some(window) = window {
         use tauri::Emitter;
-        let _ = window.emit("native-relative-released", ());
+        if let Err(error) = window.emit("native-relative-released", ()) {
+            tracing::debug!(?error, "window.emit failed");
+        }
     }
 }
 
@@ -290,7 +298,9 @@ pub(crate) fn enable(
                     }
                 },
             );
-            let _ = sender.send(result);
+            if let Err(error) = sender.send(result) {
+                tracing::debug!(?error, "sender.send failed");
+            }
         })
         .map_err(|error| format!("run_on_main_thread: {error}"))?;
     let handle = receiver
