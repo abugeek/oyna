@@ -1734,8 +1734,9 @@ class MainActivity : ComponentActivity() {
     private fun hostButtonMask(state: Int): Int {
         var mask = 0
         if (state and MotionEvent.BUTTON_PRIMARY != 0) mask = mask or 1
-        if (state and MotionEvent.BUTTON_TERTIARY != 0) mask = mask or 2
-        if (state and MotionEvent.BUTTON_SECONDARY != 0) mask = mask or 4
+        // OrchardStream mouse mask: 1 left, 2 right, 4 middle (macos-host/PROTOCOL.md).
+        if (state and MotionEvent.BUTTON_SECONDARY != 0) mask = mask or 2
+        if (state and MotionEvent.BUTTON_TERTIARY != 0) mask = mask or 4
         return mask
     }
 

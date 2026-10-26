@@ -1,6 +1,6 @@
-# Windows host pointer: two bugs found by code review (2026-10-26)
+# Pointer input: three bugs found by code review (2026-10-26)
 
-Found while looking for the "pointer anomalies at some coordinates" noted earlier. Both
+Found while looking for the "pointer anomalies at some coordinates" noted earlier. All
 were fixed and unit-tested. Neither was tried with real input: the owner asked that no
 synthetic mouse input be sent to this PC's real desktop, so the effect on a live
 desktop is unverified.
@@ -24,6 +24,15 @@ back one short, most noticeably near the far edge of a wide or multi-monitor des
 pixel, which lands on the intended pixel whether Windows floors or rounds. A test
 sweeps every pixel of nine desktop widths (800 to 11520) under both conversions, and
 another shows the old formula missed pixels at 3840 wide.
+
+## 3. Android viewer sent the VNC order for a physical mouse
+
+`MainActivity.hostButtonMask` mapped `BUTTON_TERTIARY` (middle) to 2 and
+`BUTTON_SECONDARY` (right) to 4, the VNC order, though the stream protocol (and the macOS
+host's `MouseButton`) uses 2 = right, 4 = middle. A mouse attached to an Android viewer
+therefore swapped right and middle against the macOS host as well. Fixed to the protocol
+order; the Kotlin compiles, but it was not run with a mouse attached. The desktop tile
+and the iOS viewer (left button only) were already consistent with the protocol.
 
 ## Still open
 
