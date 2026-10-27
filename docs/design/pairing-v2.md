@@ -284,8 +284,9 @@ installation and so the host can store it.
 | Attempts before rotation | 5 (`PinPolicy::max_attempts`) |
 | Single use | a successful pairing consumes the PIN |
 | Failure log | `tracing::warn!` with the peer address and remaining attempts; never the PIN |
-| Rotation | on the 5th failure: new PIN, counter reset, `regenerations += 1`; on success the PIN stays consumed until the host explicitly regenerates |
-| Expiry | after the lifetime, attempts return `PinExpired`; the host UI regenerates it |
+| Rotation | on the 5th failure, a successful pairing, explicit `rotate_host_pin`, or expiry: new PIN, counter reset, `regenerations += 1` |
+| Expiry | after the lifetime, the host timer rotates it; attempts in the meantime return `PinExpired` |
+| UI update | every rotation sends the new state through the host's latest-wins `watch` channel |
 
 `PinTracker::begin_attempt` is called before the PAKE so an expired, consumed,
 or locked-out PIN is rejected early. A failed confirmation calls
@@ -296,6 +297,41 @@ by forcing v1.
 
 An attacker can still make five guesses per PIN. That is the designed bound: the
 PIN rotates and the user must read the new one; there is no offline oracle.
+
+### 2.6.1 Host PIN updates (WS-03c)
+
+The initial PIN is still supplied by the host UI as `auth_mode: { Pin: ... }`
+and becomes a `PinTracker` (`PinTracker::from_pin`). While hosting in PIN mode
+the host now keeps a valid PIN at all times and publishes it to its own UI:
+
+- Emit `host-pin-updated` once at startup and after every rotation.
+- Rotate automatically when the current PIN is consumed by a successful
+  pairing, when `DEFAULT_PIN_LIFETIME` (120 s) expires, or when
+  `DEFAULT_MAX_ATTEMPTS` (5) failed confirmations are reached.
+- Expose `rotate_host_pin` (Tauri command, no arguments, result `void`) to
+  rotate immediately. It returns an error when no host is running or the host is
+  not in PIN mode.
+- `src-tauri/src/host.rs` re-emits the update as the `host-pin-updated` event;
+  the payload is snake_case:
+  `{ pin: string | null, attempts_remaining: number, expires_at_ms: number | null, active: boolean }`.
+- The host-to-Tauri channel is a `tokio::sync::watch` carried in
+  `HostArgs.pin_updates`/`PairingConfig.pin_updates`. Latest value wins: a slow
+  or absent UI must never queue stale PINs or block pairing. The same watch
+  sender is kept in the Tauri host session so `rotate_host_pin` can publish the
+  new value.
+- The expired case is driven by a one-second `tokio::time::interval` in the
+  host accept loop (`pin_tick`), which calls `PinTracker::expire_if_needed` and
+  publishes only when a rotation happened.
+- The PIN is secret. It is only inside this in-process event and the zeroizing
+  `PinUpdate`; it is never put in tracing fields, error strings, panic messages,
+  or `Debug` output. `PinUpdate` redacts `pin` in `Debug` and zeroizes it on
+  drop.
+
+For clients, a legacy-only host produces an error whose message starts with the
+single constant prefix `legacy_pairing_required:` (defined in
+`src-tauri/src/stream_client.rs`). The UI may use that prefix to show the legacy
+warning, but the retry still requires explicitly passing
+`allowLegacyPairing: true`; there is no automatic fallback.
 
 ### 2.7 Test vectors
 
