@@ -37,9 +37,10 @@ pub mod ffi;
 pub mod v2;
 
 pub use v2::{
-    accept_pairing, open_paired_v2, pair_v2_client, pair_v2_server, PairV2Client,
-    PairV2ClientState, PairV2Server, PairV2ServerState, PairingPolicy, PairingProtocol, PinPolicy,
-    PinTracker, ServerAuth, ServerPairing, MAX_CLIENT_ID_LEN, OPA2_VERSION,
+    accept_pairing, generate_client_id, open_paired_v2, pair_v2_client, pair_v2_server,
+    validate_client_id, PairV2Client, PairV2ClientState, PairV2Server, PairV2ServerState,
+    PairingPolicy, PairingProtocol, PinPolicy, PinTracker, ServerAuth, ServerPairing,
+    MAX_CLIENT_ID_LEN, OPA2_VERSION,
 };
 
 /// The TLS server name used only to satisfy the client connector. The custom

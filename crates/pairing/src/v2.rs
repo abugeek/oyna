@@ -20,6 +20,7 @@ use hmac::{Hmac, Mac};
 use pake_cpace::CPace;
 use rand::rngs::OsRng;
 use rand::Rng as _;
+use rand::RngCore as _;
 use rustls::pki_types::ServerName;
 use sha2::Sha256;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -233,8 +234,17 @@ impl PinTracker {
 pub enum ServerAuth<'a> {
     /// PIN mode, with expiry and attempt limiting.
     Pin(&'a mut PinTracker),
-    /// An existing long-term pairing token.
+    /// One existing long-term pairing token.
     Token(&'a [u8; 32]),
+    /// Any of several stored long-term tokens (v2-enrolled clients).
+    Tokens(&'a [[u8; 32]]),
+    /// PIN mode that also accepts stored v2 tokens for reconnects.
+    PinOrTokens {
+        /// The current PIN state.
+        pin: &'a mut PinTracker,
+        /// Tokens from v2 enrolments.
+        tokens: &'a [[u8; 32]],
+    },
 }
 
 impl fmt::Debug for ServerAuth<'_> {
@@ -242,6 +252,10 @@ impl fmt::Debug for ServerAuth<'_> {
         match self {
             Self::Pin(tracker) => formatter.debug_tuple("Pin").field(tracker).finish(),
             Self::Token(_) => formatter.write_str("Token(<redacted>)"),
+            Self::Tokens(tokens) | Self::PinOrTokens { tokens, .. } => formatter
+                .debug_tuple("Tokens")
+                .field(&format_args!("{} token(s)", tokens.len()))
+                .finish(),
         }
     }
 }
@@ -769,7 +783,7 @@ where
     match &magic {
         LEGACY_MAGIC => accept_legacy(stream, auth, policy, peer).await,
         CLIENT_HELLO_MAGIC => match auth {
-            ServerAuth::Pin(tracker) => {
+            ServerAuth::Pin(tracker) | ServerAuth::PinOrTokens { pin: tracker, .. } => {
                 let v2 = pair_v2_server_after_magic(stream, tracker, channel_binding, peer).await?;
                 Ok(ServerPairing {
                     protocol: PairingProtocol::V2,
@@ -777,7 +791,7 @@ where
                     token: v2.into_token(),
                 })
             }
-            ServerAuth::Token(_) => {
+            ServerAuth::Token(_) | ServerAuth::Tokens(_) => {
                 send_abort(stream, AbortReason::UnexpectedProtocol, 0).await;
                 Err(PairingError::UnexpectedProtocol)
             }
@@ -810,6 +824,64 @@ where
                 protocol: PairingProtocol::V1,
                 client_id: None,
                 token: *expected,
+            })
+        }
+        ServerAuth::Tokens(expected_tokens) => {
+            read_exact_timeout(stream, &mut token).await?;
+            let mut matched: Option<[u8; 32]> = None;
+            for expected in expected_tokens {
+                if constant_time_eq(&token, expected) {
+                    matched = Some(*expected);
+                }
+            }
+            let Some(matched) = matched else {
+                return Err(PairingError::AuthenticationRejected);
+            };
+            write_all_timeout(stream, b"OPA1\x01").await?;
+            Ok(ServerPairing {
+                protocol: PairingProtocol::V1,
+                client_id: None,
+                token: matched,
+            })
+        }
+        ServerAuth::PinOrTokens {
+            pin: tracker,
+            tokens: expected_tokens,
+        } => {
+            read_exact_timeout(stream, &mut token).await?;
+            let mut matched: Option<[u8; 32]> = None;
+            for expected in expected_tokens {
+                if constant_time_eq(&token, expected) {
+                    matched = Some(*expected);
+                }
+            }
+            if let Some(matched) = matched {
+                write_all_timeout(stream, b"OPA1\x01").await?;
+                return Ok(ServerPairing {
+                    protocol: PairingProtocol::V1,
+                    client_id: None,
+                    token: matched,
+                });
+            }
+            if !policy.allow_legacy_pairing {
+                return Err(PairingError::LegacyRejected);
+            }
+            tracker.begin_attempt()?;
+            let expected = PairingKey::from_pin(tracker.pin());
+            if !constant_time_eq(&token, expected.token()) {
+                let limit = tracker.record_failure(peer);
+                return Err(if matches!(limit, Err(PairingError::TooManyAttempts)) {
+                    PairingError::TooManyAttempts
+                } else {
+                    PairingError::AuthenticationRejected
+                });
+            }
+            tracker.record_success();
+            write_all_timeout(stream, b"OPA1\x01").await?;
+            Ok(ServerPairing {
+                protocol: PairingProtocol::V1,
+                client_id: None,
+                token: *expected.token(),
             })
         }
         ServerAuth::Pin(tracker) => {
@@ -846,7 +918,7 @@ fn validate_pin(pin: &str) -> Result<&str, PairingError> {
     Ok(pin)
 }
 
-fn validate_client_id(client_id: &str) -> Result<(), PairingError> {
+pub fn validate_client_id(client_id: &str) -> Result<(), PairingError> {
     if client_id.is_empty() || client_id.len() > MAX_CLIENT_ID_LEN {
         return Err(PairingError::InvalidCode);
     }
@@ -854,6 +926,21 @@ fn validate_client_id(client_id: &str) -> Result<(), PairingError> {
         return Err(PairingError::InvalidCode);
     }
     Ok(())
+}
+
+/// Generates a printable client installation id (`client-` plus 16 random bytes).
+#[must_use]
+pub fn generate_client_id() -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut bytes = [0u8; 16];
+    OsRng.fill_bytes(&mut bytes);
+    let mut out = String::with_capacity(7 + bytes.len() * 2);
+    out.push_str("client-");
+    for byte in bytes {
+        out.push(char::from(HEX[usize::from(byte >> 4)]));
+        out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    out
 }
 
 fn generate_pin() -> String {
