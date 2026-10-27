@@ -100,9 +100,26 @@ public enum PairingV2ClientHandshake {
             throw PairingV2SessionError.protocolViolation("server reply rejected")
         }
         try await stream.send(finished.confirm)
-        let confirm = try await stream.receive(exactly: PairingV2Limits.confirmLength)
+        // The host answers with OPS2, or aborts when the confirmation failed (a
+        // wrong PIN or a certificate swap). Read the magic first so an abort is
+        // reported as such instead of hanging on a 36-byte read.
+        let confirmMagic: Data
         do {
-            try client.verify(serverConfirm: confirm)
+            confirmMagic = try await stream.receive(exactly: 4)
+        } catch PairingV2SessionError.connectionClosed {
+            throw PairingV2SessionError.abort(.confirmMismatch)
+        }
+        if confirmMagic == PairingV2Limits.abortMagic {
+            let detail = try await stream.receive(exactly: 2)
+            let reason = PairingV2AbortReason(rawValue: detail[detail.startIndex])
+            throw PairingV2SessionError.abort(reason ?? .malformed)
+        }
+        guard confirmMagic == PairingV2Limits.serverConfirmMagic else {
+            throw PairingV2SessionError.protocolViolation("unexpected server confirmation magic")
+        }
+        let confirmTail = try await stream.receive(exactly: PairingV2Limits.confirmLength - 4)
+        do {
+            try client.verify(serverConfirm: confirmMagic + confirmTail)
         } catch {
             // The host accepted our confirmation but its own does not verify:
             // a wrong PIN on a confused peer, or a man in the middle.
