@@ -1,0 +1,127 @@
+# SwiftLint for the Apple targets (WS-09).
+#
+# Run from the repository root: `swiftlint lint`.
+# WS-01 adds the report-only CI job; WS-14 flips `force_unwrapping` and
+# `force_try` to errors once their violation count is zero.
+
+included:
+  - apple-client-core/Sources
+  - apple-client-core/Tests
+  - macos-host/Sources/OrchardPaneHost
+  - macos-client/Sources
+  - docs/ios-client/Sources
+  - docs/ios-client/BroadcastSpike
+  - docs/ios-client/UITests
+
+excluded:
+  # SwiftPM output.
+  - "**/.build"
+  # The OPV2 C shim for the Rust transport is owned by WS-07.
+  - macos-host/Sources/COPV2
+  # Generated project file, not Swift source.
+  - docs/ios-client/OrchardMobile.xcodeproj
+
+# Braces, commas and line breaks belong to swift-format (WS-14), so do not
+# report them twice.
+disabled_rules:
+  - opening_brace
+  - trailing_comma
+  - todo
+  - trailing_whitespace
+
+opt_in_rules:
+  - array_init
+  - closure_spacing
+  - collection_alignment
+  - contains_over_filter_count
+  - contains_over_first_not_nil
+  - contains_over_range_nil_comparison
+  - empty_count
+  - empty_string
+  - explicit_init
+  - fatal_error_message
+  - first_where
+  - force_try
+  - force_unwrapping
+  - identical_operands
+  - implicit_return
+  - last_where
+  - legacy_multiple
+  - lower_acl_than_parent
+  - modifier_order
+  - operator_usage_whitespace
+  - prefer_zero_over_explicit_init
+  - redundant_nil_coalescing
+  - redundant_type_annotation
+  - sorted_first_last
+  - toggle_bool
+  - unavailable_function
+  - unneeded_parentheses_in_closure_argument
+  - vertical_parameter_alignment_on_call
+  - yoda_condition
+
+# A force unwrap is a crash waiting for the wrong input, so it is a warning on
+# every build now and an error once the remaining count is zero (WS-14).
+force_unwrapping:
+  severity: warning
+force_try:
+  severity: warning
+
+line_length:
+  warning: 140
+  error: 200
+  ignores_comments: true
+  ignores_urls: true
+
+file_length:
+  warning: 1200
+  error: 2000
+  # StreamServer / StreamEngine are the two god files; WS-14 splits them.
+  ignore_comment_only_lines: true
+
+type_body_length:
+  warning: 900
+  error: 1500
+
+function_body_length:
+  warning: 200
+  error: 400
+
+cyclomatic_complexity:
+  warning: 40
+  error: 60
+
+function_parameter_count:
+  warning: 10
+  error: 14
+
+identifier_name:
+  min_length:
+    warning: 2
+  excluded:
+    - id
+    - x
+    - y
+    - dx
+    - dy
+    - v
+    - w
+    - h
+    - i
+    - j
+    - k
+    - n
+    - up
+    - p
+
+type_name:
+  min_length:
+    warning: 3
+  max_length:
+    warning: 50
+
+nesting:
+  type_level:
+    warning: 3
+
+reporter: "xcode"
