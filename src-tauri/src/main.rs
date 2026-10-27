@@ -21,7 +21,9 @@ use orchardpane_orchard_stream::{
     ControlMessage, StreamEngine, StreamingMetrics, StreamingQualityMode,
 };
 use orchardpane_rfb_protocol::{Credentials, ServerInit};
-use orchardpane_screen_capture::{DisplayInfo, exclude_window_from_capture};
+use orchardpane_screen_capture::DisplayInfo;
+#[cfg(target_os = "windows")]
+use orchardpane_screen_capture::exclude_window_from_capture;
 use session::{MacSessionHandle, SessionCommand};
 use tauri::Manager;
 
@@ -781,7 +783,10 @@ async fn start_hosting(
     #[cfg(target_os = "windows")]
     let hwnd = window.hwnd().map_or(0, |h| h.0 as isize);
     #[cfg(not(target_os = "windows"))]
-    let hwnd = 0isize;
+    let hwnd = {
+        let _ = window;
+        0isize
+    };
 
     state
         .host

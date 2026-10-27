@@ -3,10 +3,12 @@
 
 #![allow(unsafe_code)]
 
+#[cfg(target_os = "windows")]
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use tauri::AppHandle;
 
+#[cfg(target_os = "windows")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub(crate) enum HookKeyEvent {

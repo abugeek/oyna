@@ -8,13 +8,19 @@
 //! - In-process Tokio task execution (no external .exe required)
 
 use crate::AppError;
-use orchardpane_pairing::{PinPolicy, PinTracker, PinUpdate};
+#[cfg(target_os = "windows")]
+use orchardpane_pairing::PinPolicy;
+use orchardpane_pairing::{PinTracker, PinUpdate};
 use orchardpane_rfb_protocol::{GuestInfo, HostAuthMode};
-use orchardpane_screen_capture::{DisplayInfo, enumerate_displays, exclude_window_from_capture};
+#[cfg(target_os = "windows")]
+use orchardpane_screen_capture::exclude_window_from_capture;
+use orchardpane_screen_capture::{DisplayInfo, enumerate_displays};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+#[cfg(target_os = "windows")]
+use tauri::Emitter;
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
@@ -50,6 +56,7 @@ pub(crate) struct HostStatus {
 }
 
 /// Event payload for `host-pin-updated` (snake_case on the wire).
+#[cfg(target_os = "windows")]
 #[derive(Clone, Serialize)]
 struct HostPinUpdated {
     pin: Option<String>,
@@ -138,6 +145,13 @@ impl HostManager {
         req: StartHostRequest,
         window_hwnd: isize,
     ) -> Result<HostStatus, AppError> {
+        #[cfg_attr(
+            not(target_os = "windows"),
+            expect(
+                unused_mut,
+                reason = "the active-session guard is only written on Windows"
+            )
+        )]
         let mut guard = self.active_session.lock().await;
         if guard.is_some() {
             return Err(AppError::Message(
@@ -145,35 +159,50 @@ impl HostManager {
             ));
         }
 
-        let displays = tokio::task::spawn_blocking(enumerate_displays)
-            .await
-            .map_err(|error| AppError::Message(format!("display enumeration failed: {error}")))?;
-        let display = displays
-            .iter()
-            .find(|display| display.id == req.display_id)
-            .or_else(|| displays.first())
-            .cloned()
-            .ok_or_else(|| AppError::Message("No display found".to_string()))?;
-
-        let disp_name = display.name.clone();
-        let disp_width = display.width;
-        let disp_height = display.height;
-
-        #[cfg(target_os = "windows")]
-        if window_hwnd != 0 {
-            // `exclude_window_from_capture` walks the Win32 window list.
-            if let Err(error) =
-                tokio::task::spawn_blocking(move || exclude_window_from_capture(window_hwnd, true))
-                    .await
-            {
-                tracing::warn!(%error, "exclude_window_from_capture task failed");
-            }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (app, req, window_hwnd);
+            return Err(AppError::Message(
+                "Consolidated host is currently available on Windows".to_string(),
+            ));
         }
 
-        let bound_port = if req.port == 0 || req.port == 5900 {
-            5901
-        } else {
-            req.port
+        #[cfg(target_os = "windows")]
+        let (disp_name, disp_width, disp_height, bound_port) = {
+            let displays = tokio::task::spawn_blocking(enumerate_displays)
+                .await
+                .map_err(|error| {
+                    AppError::Message(format!("display enumeration failed: {error}"))
+                })?;
+            let display = displays
+                .iter()
+                .find(|display| display.id == req.display_id)
+                .or_else(|| displays.first())
+                .cloned()
+                .ok_or_else(|| AppError::Message("No display found".to_string()))?;
+
+            if window_hwnd != 0 {
+                // `exclude_window_from_capture` walks the Win32 window list.
+                if let Err(error) = tokio::task::spawn_blocking(move || {
+                    exclude_window_from_capture(window_hwnd, true)
+                })
+                .await
+                {
+                    tracing::warn!(%error, "exclude_window_from_capture task failed");
+                }
+            }
+
+            let bound_port = if req.port == 0 || req.port == 5900 {
+                5901
+            } else {
+                req.port
+            };
+            (
+                display.name.clone(),
+                display.width,
+                display.height,
+                bound_port,
+            )
         };
 
         #[cfg(target_os = "windows")]
@@ -278,23 +307,18 @@ impl HostManager {
             tracing::info!(bound_port, %disp_name, "Consolidated Windows Host active");
         }
 
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "windows")]
         {
-            let _ = (app, req, window_hwnd);
-            return Err(AppError::Message(
-                "Consolidated host is currently available on Windows".to_string(),
-            ));
+            Ok(HostStatus {
+                is_hosting: true,
+                bound_port,
+                display_name: disp_name,
+                display_width: disp_width,
+                display_height: disp_height,
+                auth_mode: req.auth_mode,
+                guests: Vec::new(),
+            })
         }
-
-        Ok(HostStatus {
-            is_hosting: true,
-            bound_port,
-            display_name: disp_name,
-            display_width: disp_width,
-            display_height: disp_height,
-            auth_mode: req.auth_mode,
-            guests: Vec::new(),
-        })
     }
 
     /// Stops hosting.

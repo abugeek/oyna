@@ -79,6 +79,7 @@ fn restrict_file(path: &Path) {
 }
 
 /// Path of the host identity used when this app hosts a stream.
+#[cfg(target_os = "windows")]
 pub(crate) fn host_identity_path() -> PathBuf {
     config_directory().join("host-identity.key")
 }
