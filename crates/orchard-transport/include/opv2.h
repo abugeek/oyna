@@ -55,6 +55,17 @@ int32_t opv2_sender_send_frame(Opv2SenderHandle sender,
                                uint32_t pts_us,
                                uint8_t keyframe);
 
+/* Retained-buffer handoff: Rust calls release(context) exactly once after the
+ * frame is sent, evicted, or the queue closes. The bytes must stay readable
+ * until that callback runs. */
+int32_t opv2_sender_send_frame_borrowed(Opv2SenderHandle sender,
+                                        const uint8_t *data,
+                                        size_t len,
+                                        uint32_t pts_us,
+                                        uint8_t keyframe,
+                                        void *context,
+                                        void (*release)(void *context));
+
 int32_t opv2_sender_nack(Opv2SenderHandle sender,
                          uint32_t frame_id,
                          uint16_t fec_group_id,
