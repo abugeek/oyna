@@ -1,8 +1,7 @@
 //! OrchardPane Windows NVENC game host library.
-#![expect(
-    clippy::cast_precision_loss,
-    reason = "metrics intentionally convert integers to floating point"
-)]
+// Windows capture/metrics code converts integer counters to f64; it is compiled
+// out on other targets, so an `expect` would be unfulfilled there.
+#![allow(clippy::cast_precision_loss)]
 
 #[cfg(target_os = "windows")]
 pub mod audio;
