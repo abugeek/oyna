@@ -79,6 +79,71 @@ export const HostControlPanel: FC = () => {
     void refreshStatus();
   }, [refreshStatus]);
 
+  useIpcEvent("host-guest-connected", () => {
+    void refreshStatus();
+  }, [refreshStatus]);
+
+  useIpcEvent("host-guest-disconnected", () => {
+    void refreshStatus();
+  }, [refreshStatus]);
+
+  useIpcEvent("host-display-switched", () => {
+    void refreshStatus();
+  }, [refreshStatus]);
+
+  const handleKickGuest = async (guestId: string) => {
+    setError(null);
+    try {
+      await ipc("kick_guest", { guestId });
+      await refreshStatus();
+    } catch (err: unknown) {
+      setError(String(err));
+    }
+  };
+
+  const handleToggleGuestPermission = async (guestId: string, currentViewOnly: boolean) => {
+    setError(null);
+    try {
+      await ipc("set_guest_permission", {
+        guestId,
+        viewOnly: !currentViewOnly,
+      });
+      await refreshStatus();
+    } catch (err: unknown) {
+      setError(String(err));
+    }
+  };
+
+  const handleSwitchDisplay = async (newId: number) => {
+    if (running) {
+      setError(null);
+      try {
+        await ipc("switch_host_display", { displayId: newId });
+        setSelectedDisplayId(newId);
+        await refreshStatus();
+      } catch (err: unknown) {
+        setError(String(err));
+        // Reset selected display back to the active one; do not leave optimistic UI state
+        if (hostStatus) {
+          const active = displays.find((d) => d.name === hostStatus.display_name);
+          if (active) setSelectedDisplayId(active.id);
+        }
+      }
+    } else {
+      setSelectedDisplayId(newId);
+    }
+  };
+
+  const handleSendHostClipboard = async () => {
+    setError(null);
+    try {
+      const text = await navigator.clipboard.readText();
+      await ipc("send_host_clipboard", { text });
+    } catch (err: unknown) {
+      setError(String(err));
+    }
+  };
+
   const toggleHosting = async () => {
     setBusy(true);
     setError(null);
@@ -286,21 +351,40 @@ export const HostControlPanel: FC = () => {
               <span style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px" }}>
                 Network IP Addresses
               </span>
-              <button
-                onClick={() => void copyInviteLink()}
-                style={{
-                  background: copiedLink ? "#10b981" : "rgba(59, 130, 246, 0.15)",
-                  border: copiedLink ? "1px solid #10b981" : "1px solid rgba(59, 130, 246, 0.3)",
-                  color: copiedLink ? "#fff" : "#60a5fa",
-                  borderRadius: "6px",
-                  padding: "4px 10px",
-                  fontSize: "0.75rem",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                {copiedLink ? "✓ Invite Copied" : "📋 Copy Invite Link"}
-              </button>
+              <div style={{ display: "flex", gap: "8px" }}>
+                <button
+                  onClick={() => void copyInviteLink()}
+                  style={{
+                    background: copiedLink ? "#10b981" : "rgba(59, 130, 246, 0.15)",
+                    border: copiedLink ? "1px solid #10b981" : "1px solid rgba(59, 130, 246, 0.3)",
+                    color: copiedLink ? "#fff" : "#60a5fa",
+                    borderRadius: "6px",
+                    padding: "4px 10px",
+                    fontSize: "0.75rem",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {copiedLink ? "✓ Invite Copied" : "📋 Copy Invite Link"}
+                </button>
+                {running && (
+                  <button
+                    onClick={() => void handleSendHostClipboard()}
+                    style={{
+                      background: "rgba(59, 130, 246, 0.15)",
+                      border: "1px solid rgba(59, 130, 246, 0.3)",
+                      color: "#60a5fa",
+                      borderRadius: "6px",
+                      padding: "4px 10px",
+                      fontSize: "0.75rem",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    📋 Send Clipboard to Viewers
+                  </button>
+                )}
+              </div>
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
               {hostAddresses.map((addr) => (
@@ -325,6 +409,68 @@ export const HostControlPanel: FC = () => {
                     <span style={{ fontSize: "0.6875rem", opacity: 0.8 }}>({addr.name})</span>
                   )}
                 </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Connected Viewers */}
+        {running && hostStatus && hostStatus.guests.length > 0 && (
+          <div style={{ marginBottom: "20px" }}>
+            <div style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: "8px" }}>
+              Connected Viewers ({hostStatus.guests.length})
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              {hostStatus.guests.map((guest) => (
+                <div
+                  key={guest.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "10px 14px",
+                    backgroundColor: "#080c14",
+                    border: "1px solid #1e293b",
+                    borderRadius: "8px",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, color: "#f8fafc", fontSize: "0.875rem" }}>{guest.id}</div>
+                    <div style={{ fontSize: "0.75rem", color: "#64748b" }}>IP: {guest.addr}</div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <button
+                      onClick={() => void handleToggleGuestPermission(guest.id, guest.view_only)}
+                      style={{
+                        backgroundColor: guest.view_only ? "#1e293b" : "#2563eb",
+                        color: "#fff",
+                        border: "1px solid #334155",
+                        borderRadius: "6px",
+                        padding: "6px 10px",
+                        fontSize: "0.75rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {guest.view_only ? "View Only" : "Control Allowed"}
+                    </button>
+                    <button
+                      onClick={() => void handleKickGuest(guest.id)}
+                      style={{
+                        backgroundColor: "#1e293b",
+                        color: "#f87171",
+                        border: "1px solid #334155",
+                        borderRadius: "6px",
+                        padding: "6px 10px",
+                        fontSize: "0.75rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Kick
+                    </button>
+                  </div>
+                </div>
               ))}
             </div>
           </div>
@@ -378,7 +524,7 @@ export const HostControlPanel: FC = () => {
             </label>
             <select
               value={selectedDisplayId}
-              onChange={(e) => setSelectedDisplayId(Number(e.target.value))}
+              onChange={(e) => void handleSwitchDisplay(Number(e.target.value))}
               style={{
                 width: "100%",
                 padding: "10px 14px",
@@ -387,6 +533,8 @@ export const HostControlPanel: FC = () => {
                 border: "1px solid #334155",
                 borderRadius: "8px",
                 fontSize: "0.875rem",
+                pointerEvents: "auto",
+                cursor: "pointer",
               }}
             >
               {displays.map((d) => (

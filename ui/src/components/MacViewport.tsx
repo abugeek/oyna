@@ -1047,10 +1047,13 @@ export const MacViewport: FC<Props> = ({
   };
 
   const handleSwitchDisplay = (displayId: number) => {
-    setActiveDisplayId(displayId);
-    ipc("switch_remote_display", { macId, displayId }).catch((err: unknown) => {
-      console.warn("Failed to switch remote display:", err);
-    });
+    ipc("switch_remote_display", { macId, displayId })
+      .then(() => {
+        setActiveDisplayId(displayId);
+      })
+      .catch((err: unknown) => {
+        console.warn("Failed to switch remote display:", err);
+      });
   };
 
   const handleFocus = () => {
