@@ -358,7 +358,7 @@ describe("StreamTile legacy pairing consent", () => {
     expect(container.textContent).not.toContain("Legacy Pairing Required");
   });
 
-  it("shows legacy dialog for the temporary fallback phrase", async () => {
+  it("does not show legacy dialog for the old phrase without prefix", async () => {
     mockIpc.mockImplementation((cmd: string) => {
       if (cmd === "connect_orchard_stream") {
         return Promise.reject(new Error("192.168.1.55:5901 may only support legacy pairing; ask user"));
@@ -385,7 +385,7 @@ describe("StreamTile legacy pairing consent", () => {
       await Promise.resolve();
     });
 
-    expect(container.textContent).toContain("Legacy Pairing Required");
+    expect(container.textContent).not.toContain("Legacy Pairing Required");
   });
 });
 
