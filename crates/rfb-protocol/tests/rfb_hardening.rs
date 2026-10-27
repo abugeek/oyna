@@ -12,8 +12,8 @@ use orchardpane_rfb_protocol::limits::{
     MAX_CUT_TEXT_LEN, MAX_FILE_CHUNK_LEN, MAX_WIRE_CONTROL_LEN,
 };
 use orchardpane_rfb_protocol::{
-    start_rfb_server_with_timeouts, GuestEvent, HostAuthMode, HostConfig, HostServerHandle,
-    OrchardWireControl,
+    start_rfb_server_shared, start_rfb_server_with_timeouts, GuestEvent, HostAuthMode, HostConfig,
+    HostServerHandle, OrchardWireControl, SharedServerFrame,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -315,6 +315,56 @@ async fn view_only_rejects_key_and_pointer() {
         .unwrap();
     writer.flush().await.unwrap();
     read_pong(&mut reader).await;
+    server.handle.stop();
+}
+
+#[tokio::test]
+async fn shared_frames_reach_viewers() {
+    let (frame_tx, _frame_rx) = broadcast::channel(4);
+    let (event_tx, events) = mpsc::channel(32);
+    let config = HostConfig {
+        bind_addr: "127.0.0.1".to_string(),
+        port: 0,
+        auth_mode: HostAuthMode::None,
+        name: "RFB-Shared-Frame-Test".to_string(),
+        width: 64,
+        height: 48,
+        default_view_only: false,
+    };
+    let handle = start_rfb_server_shared(config, frame_tx.clone(), event_tx)
+        .await
+        .expect("server start failed");
+    let mut server = TestServer { handle, events };
+    let client = server.connect().await;
+    server.drain_connected().await;
+
+    let rgba = vec![123u8; 64 * 48 * 4];
+    frame_tx
+        .send(SharedServerFrame::new(
+            64,
+            48,
+            rgba.clone(),
+            Vec::new(),
+            None,
+        ))
+        .expect("frame send failed");
+
+    let (mut reader, _writer) = client.into_split();
+    assert_eq!(reader.read_u8().await.unwrap(), 0, "FramebufferUpdate");
+    assert_eq!(reader.read_u8().await.unwrap(), 0, "padding");
+    assert_eq!(reader.read_u16().await.unwrap(), 1, "one rectangle");
+    let rect = (
+        reader.read_u16().await.unwrap(),
+        reader.read_u16().await.unwrap(),
+        reader.read_u16().await.unwrap(),
+        reader.read_u16().await.unwrap(),
+        reader.read_i32().await.unwrap(),
+    );
+    assert_eq!(rect, (0, 0, 64, 48, 0), "full raw rectangle");
+    let mut pixels = vec![0u8; rgba.len()];
+    reader.read_exact(&mut pixels).await.unwrap();
+    assert_eq!(pixels, rgba);
+
     server.handle.stop();
 }
 

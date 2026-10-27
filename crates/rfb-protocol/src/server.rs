@@ -53,6 +53,91 @@ pub struct ServerFrame {
     pub cursor_pos: Option<(u16, u16)>,
 }
 
+/// A frame whose pixel buffer is shared between viewers instead of cloned.
+///
+/// `tokio::sync::broadcast` clones the value once per receiver, so the old
+/// `ServerFrame` copied the full RGBA frame for every connected guest. With
+/// `Arc<[u8]>` the clone only bumps a reference count.
+#[derive(Debug, Clone)]
+pub struct SharedServerFrame {
+    pub width: u16,
+    pub height: u16,
+    pub rgba: Arc<[u8]>,
+    pub dirty_rects: Vec<ServerRect>,
+    pub cursor_pos: Option<(u16, u16)>,
+}
+
+impl SharedServerFrame {
+    /// Builds a shared frame from any pixel buffer that converts into `Arc<[u8]>`.
+    pub fn new(
+        width: u16,
+        height: u16,
+        rgba: impl Into<Arc<[u8]>>,
+        dirty_rects: Vec<ServerRect>,
+        cursor_pos: Option<(u16, u16)>,
+    ) -> Self {
+        Self {
+            width,
+            height,
+            rgba: rgba.into(),
+            dirty_rects,
+            cursor_pos,
+        }
+    }
+}
+
+trait FrameView: Clone + Send + 'static {
+    fn width(&self) -> u16;
+    fn height(&self) -> u16;
+    fn rgba(&self) -> &[u8];
+    fn dirty_rects(&self) -> &[ServerRect];
+    fn cursor_pos(&self) -> Option<(u16, u16)>;
+}
+
+impl FrameView for ServerFrame {
+    fn width(&self) -> u16 {
+        self.width
+    }
+
+    fn height(&self) -> u16 {
+        self.height
+    }
+
+    fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+
+    fn dirty_rects(&self) -> &[ServerRect] {
+        &self.dirty_rects
+    }
+
+    fn cursor_pos(&self) -> Option<(u16, u16)> {
+        self.cursor_pos
+    }
+}
+
+impl FrameView for SharedServerFrame {
+    fn width(&self) -> u16 {
+        self.width
+    }
+
+    fn height(&self) -> u16 {
+        self.height
+    }
+
+    fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+
+    fn dirty_rects(&self) -> &[ServerRect] {
+        &self.dirty_rects
+    }
+
+    fn cursor_pos(&self) -> Option<(u16, u16)> {
+        self.cursor_pos
+    }
+}
+
 /// Damaged rectangle coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerRect {
@@ -708,6 +793,60 @@ pub async fn start_rfb_server_with_timeouts(
     handshake_timeout: std::time::Duration,
     idle_timeout: Option<std::time::Duration>,
 ) -> Result<Arc<HostServerHandle>, RfbError> {
+    start_rfb_server_impl(
+        config,
+        frame_tx,
+        guest_event_tx,
+        handshake_timeout,
+        idle_timeout,
+    )
+    .await
+}
+
+/// Starts the RFB host server with shared (zero-copy per viewer) frames.
+///
+/// The broadcast channel clones a `SharedServerFrame` per guest, but that clone
+/// only increments the pixel buffer's `Arc` reference count.
+pub async fn start_rfb_server_shared(
+    config: HostConfig,
+    frame_tx: broadcast::Sender<SharedServerFrame>,
+    guest_event_tx: mpsc::Sender<GuestEvent>,
+) -> Result<Arc<HostServerHandle>, RfbError> {
+    start_rfb_server_shared_with_timeouts(
+        config,
+        frame_tx,
+        guest_event_tx,
+        HANDSHAKE_TIMEOUT,
+        Some(DEFAULT_IDLE_TIMEOUT),
+    )
+    .await
+}
+
+/// Shared-frame variant of [`start_rfb_server_with_timeouts`].
+pub async fn start_rfb_server_shared_with_timeouts(
+    config: HostConfig,
+    frame_tx: broadcast::Sender<SharedServerFrame>,
+    guest_event_tx: mpsc::Sender<GuestEvent>,
+    handshake_timeout: std::time::Duration,
+    idle_timeout: Option<std::time::Duration>,
+) -> Result<Arc<HostServerHandle>, RfbError> {
+    start_rfb_server_impl(
+        config,
+        frame_tx,
+        guest_event_tx,
+        handshake_timeout,
+        idle_timeout,
+    )
+    .await
+}
+
+async fn start_rfb_server_impl<F: FrameView>(
+    config: HostConfig,
+    frame_tx: broadcast::Sender<F>,
+    guest_event_tx: mpsc::Sender<GuestEvent>,
+    handshake_timeout: std::time::Duration,
+    idle_timeout: Option<std::time::Duration>,
+) -> Result<Arc<HostServerHandle>, RfbError> {
     let mut bound_listener = None;
     let mut final_port = config.port;
 
@@ -943,11 +1082,11 @@ where
 }
 
 #[allow(clippy::too_many_arguments, clippy::chunks_exact_to_as_chunks)]
-async fn handle_client_session<S>(
+async fn handle_client_session<S, F>(
     mut stream: S,
     guest_id: &str,
     config: Arc<HostConfig>,
-    mut frame_rx: broadcast::Receiver<ServerFrame>,
+    mut frame_rx: broadcast::Receiver<F>,
     mut clip_rx: broadcast::Receiver<String>,
     mut control_rx: broadcast::Receiver<OrchardWireControl>,
     mut audio_rx: broadcast::Receiver<crate::AudioPacket>,
@@ -961,6 +1100,7 @@ async fn handle_client_session<S>(
 ) -> Result<(), RfbError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    F: FrameView,
 {
     tokio::time::timeout(handshake_timeout, server_handshake(&mut stream, &config))
         .await
@@ -1261,10 +1401,13 @@ where
                 }
                 res = frame_rx.recv() => {
                     let Ok(frame) = res else { break; };
+                    let frame_width = frame.width();
+                    let frame_height = frame.height();
+                    let frame_cursor = frame.cursor_pos();
 
-                    if (frame.width, frame.height) != last_frame_dim {
-                        last_frame_dim = (frame.width, frame.height);
-                        prev_client_rgba = vec![0u8; (frame.width as usize) * (frame.height as usize) * 4];
+                    if (frame_width, frame_height) != last_frame_dim {
+                        last_frame_dim = (frame_width, frame_height);
+                        prev_client_rgba = vec![0u8; (frame_width as usize) * (frame_height as usize) * 4];
                         force_full_writer.store(true, Ordering::SeqCst);
 
                         if desktop_size_writer.load(Ordering::Relaxed) {
@@ -1274,32 +1417,32 @@ where
                             ds_hdr[2..4].copy_from_slice(&1u16.to_be_bytes()); // rect_count = 1
                             ds_hdr[4..6].copy_from_slice(&0u16.to_be_bytes()); // x = 0
                             ds_hdr[6..8].copy_from_slice(&0u16.to_be_bytes()); // y = 0
-                            ds_hdr[8..10].copy_from_slice(&frame.width.to_be_bytes()); // width
-                            ds_hdr[10..12].copy_from_slice(&frame.height.to_be_bytes()); // height
+                            ds_hdr[8..10].copy_from_slice(&frame_width.to_be_bytes()); // width
+                            ds_hdr[10..12].copy_from_slice(&frame_height.to_be_bytes()); // height
                             ds_hdr[12..16].copy_from_slice(&(-223i32).to_be_bytes()); // DesktopSize pseudo-encoding
                             if writer.write_all(&ds_hdr).await.is_err() || writer.flush().await.is_err() {
                                 break;
                             }
                         }
-                    } else if prev_client_rgba.len() != (frame.width as usize) * (frame.height as usize) * 4 {
-                        prev_client_rgba.resize((frame.width as usize) * (frame.height as usize) * 4, 0u8);
+                    } else if prev_client_rgba.len() != (frame_width as usize) * (frame_height as usize) * 4 {
+                        prev_client_rgba.resize((frame_width as usize) * (frame_height as usize) * 4, 0u8);
                     }
 
                     let send_full = force_full_writer.swap(false, Ordering::SeqCst);
                     let full_rect = [ServerRect {
                         x: 0,
                         y: 0,
-                        width: frame.width,
-                        height: frame.height,
+                        width: frame_width,
+                        height: frame_height,
                     }];
                     let rects_to_send: &[ServerRect] = if send_full {
                         &full_rect
                     } else {
-                        &frame.dirty_rects
+                        frame.dirty_rects()
                     };
 
                     let has_cursor_support = cursor_pos_writer.load(Ordering::Relaxed);
-                    let cursor_changed = frame.cursor_pos.is_some() && frame.cursor_pos != last_cursor_pos;
+                    let cursor_changed = frame_cursor.is_some() && frame_cursor != last_cursor_pos;
                     let send_cursor = has_cursor_support && cursor_changed;
 
                     if rects_to_send.is_empty() && !send_cursor {
@@ -1309,7 +1452,7 @@ where
                         continue;
                     }
 
-                    if frame.rgba.is_empty() && !rects_to_send.is_empty() {
+                    if frame.rgba().is_empty() && !rects_to_send.is_empty() {
                         if send_full {
                             force_full_writer.store(true, Ordering::SeqCst);
                         }
@@ -1328,7 +1471,7 @@ where
                     }
 
                     if send_cursor {
-                        if let Some((cx, cy)) = frame.cursor_pos {
+                        if let Some((cx, cy)) = frame_cursor {
                             let mut cursor_hdr = [0u8; 12];
                             cursor_hdr[0..2].copy_from_slice(&cx.to_be_bytes());
                             cursor_hdr[2..4].copy_from_slice(&cy.to_be_bytes());
@@ -1358,9 +1501,9 @@ where
                         if use_orchard {
                             rect_hdr[8..12].copy_from_slice(&(-320i32).to_be_bytes());
                             match encode_orchard_xor_rect(
-                                &frame.rgba,
+                                frame.rgba(),
                                 &mut prev_client_rgba,
-                                frame.width,
+                                frame_width,
                                 rect.x,
                                 rect.y,
                                 rect.width,
@@ -1393,8 +1536,8 @@ where
                             rect_hdr[8..12].copy_from_slice(&16i32.to_be_bytes()); // Encoding 16 = ZRLE
                             match encode_zrle_rect_stream(
                                 &mut zrle_compressor,
-                                &frame.rgba,
-                                frame.width,
+                                frame.rgba(),
+                                frame_width,
                                 rect.x,
                                 rect.y,
                                 rect.width,
@@ -1419,8 +1562,8 @@ where
                         } else {
                             rect_hdr[8..12].copy_from_slice(&0i32.to_be_bytes()); // Encoding 0 = Raw
                             let encoded_pixels = encode_raw_rect_with_format(
-                                &frame.rgba,
-                                frame.width,
+                                frame.rgba(),
+                                frame_width,
                                 rect.x,
                                 rect.y,
                                 rect.width,
@@ -2034,6 +2177,28 @@ mod tests {
             !ClientMessage::Control(OrchardWireControl::Ping { timestamp_us: 0 })
                 .requires_control()
         );
+    }
+
+    #[test]
+    fn shared_frame_clone_does_not_copy_pixels() {
+        let rgba: Arc<[u8]> = vec![7u8; 64 * 48 * 4].into();
+        let frame = SharedServerFrame::new(
+            64,
+            48,
+            Arc::clone(&rgba),
+            vec![ServerRect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            }],
+            Some((3, 4)),
+        );
+        let clone = frame.clone();
+        assert!(Arc::ptr_eq(&frame.rgba, &clone.rgba));
+        assert_eq!(clone.rgba.len(), 64 * 48 * 4);
+        assert_eq!(clone.dirty_rects, frame.dirty_rects);
+        assert_eq!(clone.cursor_pos, Some((3, 4)));
     }
 
     #[test]
