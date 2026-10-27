@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import OrchardStreamCore
 
@@ -12,51 +13,62 @@ private func hex(_ data: Data) -> String {
 
 /// Bytes the server or client will read, fed by the test.
 private final class Pipe: @unchecked Sendable {
-    private let lock = NSLock()
-    private var buffer = Data()
-    private var closed = false
-    private var waiter: CheckedContinuation<Void, Error>?
+    private struct State: Sendable {
+        var buffer = Data()
+        var closed = false
+        var waiter: CheckedContinuation<Void, Error>?
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     func write(_ data: Data) {
-        lock.lock()
-        buffer.append(data)
-        let waiter = self.waiter
-        self.waiter = nil
-        lock.unlock()
+        let waiter = state.withLock { state -> CheckedContinuation<Void, Error>? in
+            state.buffer.append(data)
+            defer { state.waiter = nil }
+            return state.waiter
+        }
         waiter?.resume()
     }
 
     func close() {
-        lock.lock()
-        closed = true
-        let waiter = self.waiter
-        self.waiter = nil
-        lock.unlock()
+        let waiter = state.withLock { state -> CheckedContinuation<Void, Error>? in
+            state.closed = true
+            defer { state.waiter = nil }
+            return state.waiter
+        }
         waiter?.resume()
     }
 
     func read(_ count: Int) async throws -> Data {
         while true {
-            lock.lock()
-            if buffer.count >= count {
-                let prefix = Data(buffer.prefix(count))
-                buffer.removeFirst(count)
-                lock.unlock()
-                return prefix
+            enum Step {
+                case ready(Data)
+                case closed
+                case wait
             }
-            if closed {
-                lock.unlock()
+            let step = state.withLock { state -> Step in
+                if state.buffer.count >= count {
+                    let prefix = Data(state.buffer.prefix(count))
+                    state.buffer.removeFirst(count)
+                    return .ready(prefix)
+                }
+                return state.closed ? .closed : .wait
+            }
+            switch step {
+            case .ready(let data):
+                return data
+            case .closed:
                 throw PairingV2SessionError.connectionClosed
-            }
-            lock.unlock()
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                lock.lock()
-                if buffer.count >= count || closed {
-                    lock.unlock()
-                    continuation.resume()
-                } else {
-                    waiter = continuation
-                    lock.unlock()
+            case .wait:
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    let resumeNow = state.withLock { state -> Bool in
+                        if state.buffer.count >= count || state.closed {
+                            return true
+                        }
+                        state.waiter = continuation
+                        return false
+                    }
+                    if resumeNow { continuation.resume() }
                 }
             }
         }
@@ -65,49 +77,43 @@ private final class Pipe: @unchecked Sendable {
 
 /// Frames the code under test wrote, in order.
 private final class Outbox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var frames: [Data] = []
-    private var waiter: CheckedContinuation<Void, Never>?
+    private struct State: Sendable {
+        var frames: [Data] = []
+        var waiter: CheckedContinuation<Void, Never>?
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     func append(_ data: Data) {
-        lock.lock()
-        frames.append(data)
-        let waiter = self.waiter
-        self.waiter = nil
-        lock.unlock()
+        let waiter = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.frames.append(data)
+            defer { state.waiter = nil }
+            return state.waiter
+        }
         waiter?.resume()
     }
 
     func count() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return frames.count
+        state.withLock { $0.frames.count }
     }
 
     func frame(_ index: Int) -> Data {
-        lock.lock()
-        defer { lock.unlock() }
-        return frames[index]
+        state.withLock { $0.frames[index] }
     }
 
     func waitForFrame(_ index: Int) async -> Data {
         while true {
-            lock.lock()
-            if frames.count > index {
-                let frame = frames[index]
-                lock.unlock()
-                return frame
+            let ready = state.withLock { state -> Data? in
+                state.frames.count > index ? state.frames[index] : nil
             }
-            lock.unlock()
+            if let ready { return ready }
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                lock.lock()
-                if frames.count > index {
-                    lock.unlock()
-                    continuation.resume()
-                } else {
-                    waiter = continuation
-                    lock.unlock()
+                let resumeNow = state.withLock { state -> Bool in
+                    if state.frames.count > index { return true }
+                    state.waiter = continuation
+                    return false
                 }
+                if resumeNow { continuation.resume() }
             }
         }
     }
