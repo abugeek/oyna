@@ -73,17 +73,30 @@
 #include <unistd.h>
 #include <vector>
 
-static void (*g_log_fn)(const char *) = nullptr;
+using OrchardLogFn = void (*)(const char *);
 
-static void OrchardLog(NSString *format, ...) {
-    if (g_log_fn == nullptr) {
+// The Rust side installs this once, before the first surface is created, and
+// the native queues read it from then on. A function-local static keeps the
+// publication out of the global namespace and the atomic makes the one-time
+// write visible to every queue.
+static std::atomic<OrchardLogFn> &OrchardLogHook() {
+    static std::atomic<OrchardLogFn> hook{nullptr};
+    return hook;
+}
+
+static void OrchardLog(NSString *format, ...) { // NOLINT(cert-dcl50-cpp): printf-style internal logging with an NSString format.
+    OrchardLogFn logFn = OrchardLogHook().load(std::memory_order_acquire);
+    if (logFn == nullptr) {
         return;
     }
     va_list args;
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start initialises
+    // `args`; an initialiser would be overwritten and is not valid for va_list
+    // on every Apple ABI.
     va_start(args, format);
     NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
-    g_log_fn([message UTF8String]);
+    logFn([message UTF8String]);
 }
 
 @interface OrchardPassThroughView : NSView
@@ -136,6 +149,12 @@ struct OrchardVideoState {
     // Set by destroy() before it waits for the queue; every async block checks
     // it before touching AppKit or the decoder.
     std::atomic<bool> alive{true};
+
+    OrchardVideoState() = default;
+    OrchardVideoState(const OrchardVideoState &) = delete;
+    OrchardVideoState &operator=(const OrchardVideoState &) = delete;
+    OrchardVideoState(OrchardVideoState &&) = delete;
+    OrchardVideoState &operator=(OrchardVideoState &&) = delete;
 
     ~OrchardVideoState() {
         if (probe != nullptr) {
@@ -1216,7 +1235,7 @@ static void OrchardEnqueue(OrchardVideoState *state, NSData *data, uint64_t ptsU
 // Upper bound for one access unit crossing the C ABI. The encoder never emits
 // anything close to this; rejecting larger inputs keeps the NSData allocation
 // bounded before it happens.
-static constexpr size_t OrchardMaxAccessUnitBytes = 64 * 1024 * 1024;
+static constexpr size_t OrchardMaxAccessUnitBytes = static_cast<size_t>(64) * 1024 * 1024;
 
 static bool OrchardValidateAccessUnit(const uint8_t *bytes, size_t length) {
     return bytes != nullptr && length > 0 && length <= OrchardMaxAccessUnitBytes;
@@ -1230,7 +1249,7 @@ static bool OrchardValidatePts(uint64_t ptsUs) {
 extern "C" {
 
 void orchard_native_video_set_log_fn(void (*function)(const char *)) {
-    g_log_fn = function;
+    OrchardLogHook().store(function, std::memory_order_release);
 }
 
 void *orchard_native_video_create(void *windowPointer,
@@ -1248,7 +1267,7 @@ void *orchard_native_video_create(void *windowPointer,
             OrchardLog(@"window has no contentView");
             return nullptr;
         }
-        auto *handle = new OrchardVideoHandle();
+        auto handle = std::make_unique<OrchardVideoHandle>();
         handle->queue = dispatch_queue_create("dev.orchardpane.native-video", DISPATCH_QUEUE_SERIAL);
         handle->state->probeEnabled = access("/tmp/orchard-native-probe", F_OK) == 0;
         handle->state->failAfterFrames =
@@ -1271,7 +1290,7 @@ void *orchard_native_video_create(void *windowPointer,
 
         [content addSubview:view positioned:NSWindowAbove relativeTo:nil];
         OrchardLog(@"native video view attached at %.0f,%.0f %.0fx%.0f", x, y, width, height);
-        return handle;
+        return handle.release();
     }
 }
 
@@ -1313,9 +1332,8 @@ void orchard_native_video_destroy(void *pointer) {
     } else {
         dispatch_sync(dispatch_get_main_queue(), remove);
     }
-    auto *handle = static_cast<OrchardVideoHandle *>(pointer);
+    std::unique_ptr<OrchardVideoHandle> handle(static_cast<OrchardVideoHandle *>(pointer));
     handle->queue = nullptr;
-    delete handle;
 }
 
 void orchard_native_video_set_frame(void *pointer,
