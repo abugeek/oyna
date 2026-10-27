@@ -72,10 +72,10 @@ Line numbers are the audit's, and are only hints. Find the code by the symbol in
 
 | ID | Sev | WS | Where | Issue | Check |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| CPP-01 | Critical | 07 | `OrchardNativeVideoWindows.cpp`: `configure`, `RenderLoop`, `SurfaceWindowProc`, `CreateVideoProcessor` | `codec`, `stream_width`/`height` and `fps` are written on the IPC thread and read on the render thread without synchronization. `queue.size()` is read outside the lock. The video processor is not recreated on a resolution change. | ⬜ |
-| CPP-02 | High | 07 | same file: `DrainOutputs`, `RenderLoop`, `create` | `pEvents` leaked on stream change and error paths. `CoInitializeEx` and `MFStartup` leaked on early failure. | ⬜ |
-| CPP-03 | High | 07 | `OrchardNativeVideo.mm`: `reset`, `configure`, `destroy` | An async main-queue block captures the raw `handle`. If `destroy` runs first, the block uses freed memory. `configure` mutates handle fields off `handle->queue`. | ⬜ (`destroy` does `dispatch_sync` on the queue and on main, but async blocks dispatched to main at lines 1224/1239/1305 still need checking) |
-| CPP-04 | Medium | 07 | `OrchardNativeVideoWindows.cpp`, `orchard-transport/include/opv2.h`, `docs/ios-client/Transport/opv2_receiver.h` | Unchecked `size_t → DWORD` and `pts * 10` overflow. Header drift: `opv2_sender_send_frame_borrowed` missing. No `#pragma once` / `extern "C"`. | ⬜ |
+| CPP-01 | Critical | 07 | `OrchardNativeVideoWindows.cpp`: `configure`, `RenderLoop`, `SurfaceWindowProc`, `CreateVideoProcessor` | `codec`, `stream_width`/`height` and `fps` are written on the IPC thread and read on the render thread without synchronization. `queue.size()` is read outside the lock. The video processor is not recreated on a resolution change. | ⬜ · **✅ FIXED on Windows (WS-07 merged); callback-pointer sub-claim disputed; no live stream test yet** · **✅ FIXED on Windows (WS-07 merged); callback-pointer sub-claim disputed; no live stream test yet** |
+| CPP-02 | High | 07 | same file: `DrainOutputs`, `RenderLoop`, `create` | `pEvents` leaked on stream change and error paths. `CoInitializeEx` and `MFStartup` leaked on early failure. | ⬜ · **✅ FIXED on Windows (WS-07 merged); teardown path is unexercised because Rust never calls destroy** · **✅ FIXED on Windows (WS-07 merged); teardown path unexercised because Rust never calls destroy** |
+| CPP-03 | High | 07 | `OrchardNativeVideo.mm`: `reset`, `configure`, `destroy` | An async main-queue block captures the raw `handle`. If `destroy` runs first, the block uses freed memory. `configure` mutates handle fields off `handle->queue`. | ⬜ (`destroy` does `dispatch_sync` on the queue and on main, but async blocks dispatched to main at lines 1224/1239/1305 still need checking) · **⬜ NOT DONE — needs the Mac; WS-07 report lists the 4 captured-handle blocks (lines ~1224,1239,1305,1429)** · **⬜ NOT DONE: needs the Mac; WS-07 report lists the 4 captured-handle blocks (about lines 1224, 1239, 1305, 1429)** |
+| CPP-04 | Medium | 07 | `OrchardNativeVideoWindows.cpp`, `orchard-transport/include/opv2.h`, `docs/ios-client/Transport/opv2_receiver.h` | Unchecked `size_t → DWORD` and `pts * 10` overflow. Header drift: `opv2_sender_send_frame_borrowed` missing. No `#pragma once` / `extern "C"`. | ⬜ · **Windows FIXED (WS-07); opv2_receiver.h guards remain (macOS lane)** · **Windows FIXED (WS-07); opv2_receiver.h guards remain (macOS lane)** |
 
 ## CI, scripts, tooling
 
@@ -86,7 +86,7 @@ Line numbers are the audit's, and are only hints. Find the code by the symbol in
 | TOOL-01 | — | 01 | `deny.toml`, `clippy.toml` | Bring `deny.toml` to the current cargo-deny schema, and add a layering ban (only `orchardpane-tauri` may depend on `tauri`). Add `clippy.toml`. | ✅ `deny.toml` exists, no `clippy.toml` · **✅ FIXED (WS-01 merged; CI run only checkable on GitHub)** |
 | TOOL-02 | — | 08 | `ui/eslint.config.js`, `ui/tsconfig.json` | Adopt type-checked strict rules and `no-restricted-imports` for raw Tauri APIs. Add stricter compiler flags, introduced gradually. | ⬜ · **✅ FIXED (WS-08 merged)** |
 | TOOL-03 | — | 01 / 09 / 10 | — | No `.editorconfig`, SwiftLint, detekt/ktlint, ruff, PSScriptAnalyzer, gitleaks or pre-commit hooks. | ✅ files absent · **✅ FIXED (WS-01 merged; CI run only checkable on GitHub)** |
-| TOOL-04 | — | 07 | `src-tauri/build.rs` | No warning flags (`/W4`, `-Wall`) and no sanitizer build switch for the native video code. | ⬜ |
+| TOOL-04 | — | 07 | `src-tauri/build.rs` | No warning flags (`/W4`, `-Wall`) and no sanitizer build switch for the native video code. | ⬜ · **Windows /W4 /WX and opt-in ASan done; macOS flags and clang-tidy run remain** |
 
 ## Performance items (from the audit's §5.2, ranked by its estimates)
 
