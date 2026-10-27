@@ -65,8 +65,10 @@ struct PairingIdentity {
               let first = (items as? [[String: Any]])?.first,
               let reference = first[kSecImportItemIdentity as String] else { throw HostError.network("could not load private TLS identity (\(status))") }
         guard CFGetTypeID(reference as CFTypeRef) == SecIdentityGetTypeID() else { throw HostError.network("invalid imported TLS identity") }
-        // Security returns an untyped CF reference; the type ID is checked above.
-        let identity = reference as! SecIdentity
+        // SecPKCS12Import returns untyped CF references. The type ID is checked
+        // above, so this downcast cannot fail; `unsafeDowncast` says that
+        // without a force cast that SwiftLint has to allow.
+        let identity = unsafeDowncast(reference as AnyObject, to: SecIdentity.self)
         var certificate: SecCertificate?
         guard SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess, let certificate else {
             throw HostError.network("TLS identity has no certificate")

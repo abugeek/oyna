@@ -48,15 +48,15 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
             }
             v.start(queue: queue)
             video = v
-            let s = try NWListener(using: .tcp, on: 5906)
-            s.newConnectionHandler = { [weak self] connection in
+            let statsListener = try NWListener(using: .tcp, on: 5906)
+            statsListener.newConnectionHandler = { [weak self] connection in
                 guard let self else { return }
                 connection.start(queue: self.queue)
                 let line = self.statsLine() + "\n"
                 connection.send(content: Data(line.utf8), completion: .contentProcessed { _ in connection.cancel() })
             }
-            s.start(queue: queue)
-            stats = s
+            statsListener.start(queue: queue)
+            stats = statsListener
         } catch {
             log.error("listener failed: \(error.localizedDescription)")
         }
@@ -131,19 +131,35 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
                 }
             }
         }
+        var lengthAtOffset = 0
         var length = 0
         var data: UnsafeMutablePointer<Int8>?
-        guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &data) == noErr,
-              let data else { return }
+        guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: &lengthAtOffset,
+                                          totalLengthOut: &length, dataPointerOut: &data) == noErr,
+              let data, length > 0 else { return }
+
+        // `data` covers `lengthAtOffset` bytes, which is shorter than `length`
+        // for a chained block buffer; reading `length` bytes from it over-reads.
+        // Read a contiguous copy whenever the first run is not the whole buffer.
+        var accessUnit = Data()
+        if lengthAtOffset >= length {
+            accessUnit.append(Data(bytes: data, count: length))
+        } else {
+            var copy = [UInt8](repeating: 0, count: length)
+            guard CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length,
+                                             destination: &copy) == kCMBlockBufferNoErr else { return }
+            accessUnit = Data(copy)
+        }
         var offset = 0
-        while offset + 4 <= length {
-            var nalLength: UInt32 = 0
-            memcpy(&nalLength, data + offset, 4)
-            nalLength = UInt32(bigEndian: nalLength)
+        while offset + 4 <= accessUnit.count {
+            let prefix = accessUnit.startIndex + offset
+            let nalLength = UInt32(accessUnit[prefix]) << 24 | UInt32(accessUnit[prefix + 1]) << 16
+                | UInt32(accessUnit[prefix + 2]) << 8 | UInt32(accessUnit[prefix + 3])
             offset += 4
-            guard offset + Int(nalLength) <= length else { break }
+            guard nalLength > 0, Int(nalLength) <= accessUnit.count - offset else { break }
             annexB.append(contentsOf: start)
-            annexB.append(Data(bytes: data + offset, count: Int(nalLength)))
+            let nalStart = accessUnit.startIndex + offset
+            annexB.append(accessUnit[nalStart..<(nalStart + Int(nalLength))])
             offset += Int(nalLength)
         }
         frames += 1

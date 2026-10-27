@@ -4,6 +4,7 @@ import Darwin
 import CoreGraphics
 import CoreMedia
 import CoreVideo
+import CryptoKit
 import COPV2
 import OrchardStreamCore
 import ScreenCaptureKit
@@ -164,7 +165,8 @@ private func readExact(_ fd: Int32, _ count: Int) -> Data? {
     var offset = 0
     while offset < count {
         let received = buffer.withUnsafeMutableBytes { raw -> Int in
-            Darwin.read(fd, raw.baseAddress!.advanced(by: offset), count - offset)
+            guard let base = raw.baseAddress else { return 0 }
+            return Darwin.read(fd, base.advanced(by: offset), count - offset)
         }
         if received <= 0 {
             return nil
@@ -832,21 +834,15 @@ final class ClientSession {
 
     private func selectedDisplay() throws -> SCDisplay {
         if selectedDisplayID == 0 { return try syncMainDisplay() }
-        let result = ResultBox<SCDisplay>()
-        let semaphore = DispatchSemaphore(value: 0)
-        Task {
-            do {
-                guard let display = try await ScreenCapturer.availableDisplays().first(where: { $0.displayID == selectedDisplayID }) else {
-                    throw HostError.capture("selected display is unavailable")
-                }
-                result.set(.success(display))
-            } catch { result.set(.failure(error)) }
-            semaphore.signal()
-        }
-        guard semaphore.wait(timeout: .now() + 10) == .success, let completed = result.get() else {
-            throw HostError.capture("display lookup timed out")
-        }
-        return try completed.get()
+        let id = selectedDisplayID
+        // The session's socket thread is a dedicated blocking thread, so the
+        // async lookup is bridged here rather than made async all the way up.
+        return try SyncBridge.await(timeout: 10) {
+            guard let display = try await ScreenCapturer.availableDisplays().first(where: { $0.displayID == id }) else {
+                throw HostError.capture("selected display is unavailable")
+            }
+            return DisplayResult(display)
+        }.display
     }
 
     private func availableDisplayList() throws -> [RemoteDisplay] {
@@ -854,20 +850,13 @@ final class ClientSession {
             return [RemoteDisplay(id: 1, name: "Mock primary", width: 1280, height: 720),
                     RemoteDisplay(id: 2, name: "Mock secondary", width: 1280, height: 720)]
         }
-        let result = ResultBox<[RemoteDisplay]>()
-        let semaphore = DispatchSemaphore(value: 0)
-        Task {
-            do {
-                let displays = try await ScreenCapturer.availableDisplays()
-                result.set(.success(displays.map { RemoteDisplay(id: $0.displayID, name: "Display \($0.displayID)",
-                    width: Int(CGDisplayPixelsWide($0.displayID)), height: Int(CGDisplayPixelsHigh($0.displayID))) }))
-            } catch { result.set(.failure(error)) }
-            semaphore.signal()
+        return try SyncBridge.await(timeout: 10) {
+            try await ScreenCapturer.availableDisplays().map {
+                RemoteDisplay(id: $0.displayID, name: "Display \($0.displayID)",
+                              width: Int(CGDisplayPixelsWide($0.displayID)),
+                              height: Int(CGDisplayPixelsHigh($0.displayID)))
+            }
         }
-        guard semaphore.wait(timeout: .now() + 10) == .success, let completed = result.get() else {
-            throw HostError.capture("display list timed out")
-        }
-        return try completed.get()
     }
 
     private func sendCapabilities() {

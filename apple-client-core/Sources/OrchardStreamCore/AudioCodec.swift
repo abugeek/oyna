@@ -74,6 +74,7 @@ public struct OpusAudioPacket: Equatable, Sendable {
     public init(payload: Data) throws {
         guard payload.count > 16,
               let pts: UInt64 = payload.unsignedBE(0),
+              HostTimestamp.isSchedulable(pts),
               let rate: UInt32 = payload.unsignedBE(8), [8_000, 12_000, 16_000, 24_000, 48_000].contains(rate),
               [1, 2].contains(payload[payload.startIndex + 12]),
               payload[payload.startIndex + 13] == AudioEncoding.opus.rawValue,

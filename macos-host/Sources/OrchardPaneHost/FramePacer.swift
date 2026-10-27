@@ -22,7 +22,10 @@ final class FramePacer {
     private var lastRealNs: UInt64 = 0
     private var emitted: UInt64 = 0
     private var encoded: UInt64 = 0
+    /// Written on `queue` and read on the capture queue (`submit`), so every
+    /// access holds `lock`.
     private var running = false
+    /// Owned by `encodeQueue` (`copyBuffer`); reset on `encodeQueue` in `stop`.
     private var pool: CVPixelBufferPool?
     private var poolWidth = 0
     private var poolHeight = 0
@@ -44,7 +47,7 @@ final class FramePacer {
         )
         queue.async { [weak self] in
             guard let self else { return }
-            self.running = true
+            self.setRunning(true)
             self.restartTimer()
         }
     }
@@ -73,14 +76,14 @@ final class FramePacer {
         queue.async { [weak self] in
             guard let self else { return }
             self.fps = max(1, fps)
-            guard self.running else { return }
+            guard self.isRunning else { return }
             self.restartTimer()
         }
     }
 
     func stop() {
         queue.sync {
-            running = false
+            setRunning(false)
             timer?.cancel()
             timer = nil
             lock.lock()
@@ -89,18 +92,42 @@ final class FramePacer {
             lastRealNs = 0
             lock.unlock()
         }
-        encodeQueue.sync {}
-        pool = nil
+        // The pool is only read and written on the encode queue. Reset it
+        // there, after the queued encodes have drained, instead of from this
+        // thread while `copyBuffer` may still read it (SWIFT-03).
+        encodeQueue.sync {
+            pool = nil
+            poolWidth = 0
+            poolHeight = 0
+            poolFormat = 0
+        }
         if let activity {
             ProcessInfo.processInfo.endActivity(activity)
             self.activity = nil
         }
     }
 
+    private func setRunning(_ value: Bool) {
+        lock.lock()
+        running = value
+        lock.unlock()
+    }
+
+    private var isRunning: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return running
+    }
+
     private func restartTimer() {
         timer?.cancel()
         timer = nil
-        guard running, fps <= 60 else { return }
+        // Deliberate second guard, not a bug: Server.startStream only creates a
+        // pacer for `steadyCadence && fps <= 60`, and above 60 fps the capture
+        // callbacks drive the encoder directly. This also stops a pacer that
+        // was running at 60 Hz before a rate change, so one frame is never
+        // emitted twice. Do not remove it.
+        guard isRunning, fps <= 60 else { return }
         let intervalNs = 1_000_000_000 / max(1, fps)
         let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
         timer.schedule(

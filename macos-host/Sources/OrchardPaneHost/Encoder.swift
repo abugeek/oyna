@@ -2,6 +2,7 @@ import Foundation
 import VideoToolbox
 import CoreMedia
 import CoreVideo
+import OrchardStreamCore
 
 enum HostError: Error, CustomStringConvertible {
     case capture(String)
@@ -386,37 +387,25 @@ final class VideoEncoder {
         let parameterSets = layout.sets
         let lengthSize = max(1, min(4, Int(layout.headerLength)))
 
-        var totalLength = 0
-        var dataPointer: UnsafeMutablePointer<Int8>?
-        let blockStatus = CMBlockBufferGetDataPointer(
-            block,
-            atOffset: 0,
-            lengthAtOffsetOut: nil,
-            totalLengthOut: &totalLength,
-            dataPointerOut: &dataPointer
-        )
-        guard blockStatus == kCMBlockBufferNoErr, let base = dataPointer, totalLength > 0 else { return }
-
-        let bytes = UnsafeRawPointer(base).assumingMemoryBound(to: UInt8.self)
-        var nalRanges: [(offset: Int, length: Int)] = []
-        var avccOffset = 0
-        var total = parameterSets.reduce(0) { $0 + 4 + $1.1 }
-        while avccOffset + lengthSize <= totalLength {
-            var length = 0
-            for index in 0..<lengthSize {
-                length = (length << 8) | Int(bytes[avccOffset + index])
-            }
-            avccOffset += lengthSize
-            guard length > 0, avccOffset + length <= totalLength else { break }
-            nalRanges.append((avccOffset, length))
-            total += 4 + length
-            avccOffset += length
+        // `CMBlockBufferGetDataPointer` only guarantees the first contiguous
+        // run, which is shorter than the buffer for a chained block; reading
+        // the total length from it over-reads. BlockBufferBytes borrows a
+        // contiguous buffer and copies a chained one once.
+        guard let accessUnit = try? BlockBufferBytes(block: block) else {
+            log("dropped encoded frame: block buffer has no data")
+            return
         }
+        let nalUnits = AVCC.nalUnits(in: accessUnit.bytes, count: accessUnit.count, lengthSize: lengthSize)
+
+        var total = parameterSets.reduce(0) { $0 + 4 + $1.1 }
+        for unit in nalUnits { total += 4 + unit.length }
         guard total > 0, let (staging, destination) = makeStagingBlock(length: total) else {
             return
         }
 
         var writeOffset = 0
+        // SE-0349: since Swift 5.7 a raw-pointer storeBytes may target an
+        // unaligned address, so these 4-byte start codes are safe anywhere.
         for (pointer, size) in parameterSets {
             destination.advanced(by: writeOffset)
                 .storeBytes(of: UInt32(1).bigEndian, as: UInt32.self)
@@ -424,15 +413,16 @@ final class VideoEncoder {
             destination.advanced(by: writeOffset).copyMemory(from: pointer, byteCount: size)
             writeOffset += size
         }
-        for range in nalRanges {
+        for unit in nalUnits {
             destination.advanced(by: writeOffset)
                 .storeBytes(of: UInt32(1).bigEndian, as: UInt32.self)
             writeOffset += 4
             destination.advanced(by: writeOffset)
-                .copyMemory(from: bytes.advanced(by: range.offset), byteCount: range.length)
-            writeOffset += range.length
+                .copyMemory(from: accessUnit.bytes.advanced(by: unit.offset), byteCount: unit.length)
+            writeOffset += unit.length
         }
         guard writeOffset == total, let buffer = RetainedFrameBlock(block: staging) else {
+            log("dropped encoded frame: staging block is not one contiguous range")
             return
         }
 

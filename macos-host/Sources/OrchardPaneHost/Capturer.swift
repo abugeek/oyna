@@ -4,6 +4,7 @@ import ScreenCaptureKit
 import CoreMedia
 import CoreVideo
 import CoreGraphics
+import OrchardStreamCore
 
 final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
@@ -135,47 +136,25 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 }
 
+// Synchronous entry points for the host's blocking threads: the startup path
+// in `main.swift` and each client session's socket thread. ScreenCaptureKit is
+// async, so these hand the work to a detached task and wait (SWIFT-02). The
+// caller must never be a Swift-concurrency cooperative thread; see
+// `SyncBridge`.
+
 func startCaptureSync(_ capturer: ScreenCapturer, width: Int, height: Int, fps: Int, showCursor: Bool) throws {
-    let semaphore = DispatchSemaphore(value: 0)
-    let result = ResultBox<Void>()
-    Task {
-        do {
-            try await capturer.start(width: width, height: height, fps: fps, showCursor: showCursor)
-            result.set(.success(()))
-        } catch {
-            result.set(.failure(error))
-        }
-        semaphore.signal()
-    }
-    semaphore.wait()
-    if let finished = result.get() {
-        try finished.get()
-    } else {
-        throw HostError.capture("capture start did not complete")
+    try SyncBridge.await(timeout: 15) {
+        try await capturer.start(width: width, height: height, fps: fps, showCursor: showCursor)
     }
 }
 
 func stopCaptureSync(_ capturer: ScreenCapturer) {
-    let semaphore = DispatchSemaphore(value: 0)
-    Task {
-        await capturer.stop()
-        semaphore.signal()
-    }
-    _ = semaphore.wait(timeout: .now() + 3)
+    // Best effort at teardown: a stuck stop must not hold the session open.
+    _ = try? SyncBridge.await(timeout: 3) { await capturer.stop() }
 }
 
 func updateCaptureFpsSync(_ capturer: ScreenCapturer, fps: Int) throws {
-    let semaphore = DispatchSemaphore(value: 0)
-    let result = ResultBox<Void>()
-    Task {
-        do { try await capturer.setFrameRate(fps); result.set(.success(())) }
-        catch { result.set(.failure(error)) }
-        semaphore.signal()
-    }
-    guard semaphore.wait(timeout: .now() + 5) == .success, let completed = result.get() else {
-        throw HostError.capture("frame rate update timed out")
-    }
-    try completed.get()
+    try SyncBridge.await(timeout: 5) { try await capturer.setFrameRate(fps) }
 }
 
 func fitSize(display: SCDisplay, maxWidth: Int, maxHeight: Int) -> (Int, Int) {

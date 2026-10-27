@@ -11,13 +11,17 @@ struct StreamStatsView: View {
                     Text("\(session.metrics.fps, format: .number.precision(.fractionLength(0))) fps")
                     Text("V \(session.metrics.videoMegabits, format: .number.precision(.fractionLength(1))) / T \(session.metrics.megabits, format: .number.precision(.fractionLength(1))) Mb/s")
                     Text("RTT \(session.metrics.rttMilliseconds, format: .number.precision(.fractionLength(0))) ms")
-                    Text("Dec \(session.metrics.decodeP50Milliseconds, format: .number.precision(.fractionLength(1))) / \(session.metrics.decodeP95Milliseconds, format: .number.precision(.fractionLength(1))) ms")
+                    Text("Dec \(session.metrics.decodeP50Milliseconds, format: .number.precision(.fractionLength(1)))")
+                        + Text(" / \(session.metrics.decodeP95Milliseconds, format: .number.precision(.fractionLength(1))) ms")
                     Text("Dropped \(session.metrics.droppedFrames)")
                 }
                 VStack {
                     Text("\(session.metrics.transport) · \(session.metrics.fps, format: .number.precision(.fractionLength(0))) fps")
-                    Text("video \(session.metrics.videoMegabits, format: .number.precision(.fractionLength(1))) / total \(session.metrics.megabits, format: .number.precision(.fractionLength(1))) Mb/s")
-                    Text("RTT \(session.metrics.rttMilliseconds, format: .number.precision(.fractionLength(0))) ms · Decode p50 \(session.metrics.decodeP50Milliseconds, format: .number.precision(.fractionLength(1))) / p95 \(session.metrics.decodeP95Milliseconds, format: .number.precision(.fractionLength(1))) ms")
+                    Text("video \(session.metrics.videoMegabits, format: .number.precision(.fractionLength(1)))")
+                        + Text(" / total \(session.metrics.megabits, format: .number.precision(.fractionLength(1))) Mb/s")
+                    Text("RTT \(session.metrics.rttMilliseconds, format: .number.precision(.fractionLength(0))) ms ")
+                        + Text("· Decode p50 \(session.metrics.decodeP50Milliseconds, format: .number.precision(.fractionLength(1)))")
+                        + Text(" / p95 \(session.metrics.decodeP95Milliseconds, format: .number.precision(.fractionLength(1))) ms")
                     Text("Dropped \(session.metrics.droppedFrames) · Skipped \(session.metrics.skippedFrames)")
                 }
             }

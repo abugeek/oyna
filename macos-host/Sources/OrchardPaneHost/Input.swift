@@ -13,6 +13,13 @@ final class InputInjector {
     private let pointSize: CGSize
     private let frameSize: CGSize
     private let origin: CGPoint
+    /// One event source for every event this injector posts.
+    ///
+    /// Building a `CGEventSource` per event allocated and initialized a fresh
+    /// HID source for each mouse move or key press (SWIFT-05, PERF-7). The
+    /// injector is created on, and only used from, the client session's socket
+    /// thread, so the source never crosses a thread.
+    private let eventSource: CGEventSource?
 
     private var pressedButtons: UInt8 = 0
     private var modifiers: Set<CGKeyCode> = []
@@ -23,6 +30,7 @@ final class InputInjector {
         self.pointSize = pointSize
         self.frameSize = frameSize
         self.origin = origin
+        self.eventSource = CGEventSource(stateID: .hidSystemState)
         log("input injector: \(Int(frameSize.width))x\(Int(frameSize.height)) px -> \(Int(pointSize.width))x\(Int(pointSize.height)) pt")
     }
 
@@ -172,7 +180,7 @@ final class InputInjector {
     }
 
     private func postKeyEvent(code: CGKeyCode, down: Bool, flags: CGEventFlags) {
-        guard let cgEvent = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
+        guard let cgEvent = CGEvent(keyboardEventSource: eventSource,
                                     virtualKey: code,
                                     keyDown: down)
         else {
@@ -183,7 +191,7 @@ final class InputInjector {
     }
 
     private func postUnicode(_ scalar: Unicode.Scalar, down: Bool) {
-        guard let cgEvent = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
+        guard let cgEvent = CGEvent(keyboardEventSource: eventSource,
                                     virtualKey: 0,
                                     keyDown: down)
         else {
@@ -207,7 +215,7 @@ final class InputInjector {
     }
 
     private func postMouseEvent(type: CGEventType, point: CGPoint, button: CGMouseButton) {
-        guard let cgEvent = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState),
+        guard let cgEvent = CGEvent(mouseEventSource: eventSource,
                                     mouseType: type,
                                     mouseCursorPosition: point,
                                     mouseButton: button)
@@ -222,7 +230,7 @@ final class InputInjector {
 
     private func postScroll(dx: Int16, dy: Int16, point: CGPoint) {
         postMouseEvent(type: .mouseMoved, point: point, button: .left)
-        guard let cgEvent = CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .hidSystemState),
+        guard let cgEvent = CGEvent(scrollWheelEvent2Source: eventSource,
                                     units: .pixel,
                                     wheelCount: 1,
                                     wheel1: Int32(dy),

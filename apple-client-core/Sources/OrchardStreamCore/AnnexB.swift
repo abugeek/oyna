@@ -95,7 +95,8 @@ public enum AnnexB {
             if codec.parameterSetTypes.contains(codec.nalType(byte)) { return }
             var bigEndianLength = UInt32(length).bigEndian
             withUnsafeBytes(of: &bigEndianLength) { bytes in
-                destination.advanced(by: offset).copyMemory(from: bytes.baseAddress!, byteCount: 4)
+                guard let base = bytes.baseAddress else { return }
+                destination.advanced(by: offset).copyMemory(from: base, byteCount: 4)
             }
             destination.advanced(by: offset + 4).copyMemory(from: pointer, byteCount: length)
             offset += 4 + length
