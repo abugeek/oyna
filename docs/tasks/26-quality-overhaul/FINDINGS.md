@@ -43,11 +43,11 @@ Line numbers are the audit's, and are only hints. Find the code by the symbol in
 
 | ID | Sev | WS | Where | Issue | Check |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| UI-01 | High | 08 | `UnifiedStreamPlayer.tsx` | `setDecodeLatencyMs` runs on every decoded frame (60–120 re-renders/s). `pendingEncodedRef` is filled before `configure()` and never replayed, so the first keyframe is lost. The Annex-B → length-prefixed conversion for `hev1` may be wrong. | ✅ first two (`pendingEncodedRef` only pushed/shifted; `setDecodeLatencyMs` at line 325) · ⬜ hev1 |
-| UI-02 | High | 08 | `MacViewport.tsx`: WebGPU init/cleanup, `renderWebGpu`, file drop | `GPUDevice` never destroyed on unmount or cancelled init. New typed arrays for uniforms every frame. Dropped files are boxed into `number[]`. | ⬜ |
-| UI-03 | Medium | 08 | `StreamView.tsx` | Race when an `onIpcEvent` listener resolves after unmount. Duplicated IPC types. **Mojibake** (`â€¦`, `Ã—`). Swallowing `catch` blocks. | ✅ mojibake · 🟡 the catches are not *empty* (17 in `StreamView.tsx`, mostly commented "already stopped" cases); review each, don't blanket-change · ⬜ listener race |
-| UI-04 | Medium | 08 | `ui/src/types/ipc.ts` | `report_qos_feedback` and `send_host_clipboard` are registered in `main.rs` but missing from `IpcCommands`. `SavedPeerProfile.osKind`/`protocol` are typed as `string`. | ✅ commands missing |
-| SCRIPT-01 | Medium | 08 | `scripts/check-ipc.mjs` | Checks one direction only (TS → Rust). Doesn't check `IpcEvents` against `.emit()`, or ban raw `invoke`/`listen`. | ✅ (explains how UI-04 got through) |
+| UI-01 | High | 08 | `UnifiedStreamPlayer.tsx` | `setDecodeLatencyMs` runs on every decoded frame (60–120 re-renders/s). `pendingEncodedRef` is filled before `configure()` and never replayed, so the first keyframe is lost. The Annex-B → length-prefixed conversion for `hev1` may be wrong. | ✅ first two (`pendingEncodedRef` only pushed/shifted; `setDecodeLatencyMs` at line 325) · ⬜ hev1 · **✅ FIXED (WS-08 merged)** |
+| UI-02 | High | 08 | `MacViewport.tsx`: WebGPU init/cleanup, `renderWebGpu`, file drop | `GPUDevice` never destroyed on unmount or cancelled init. New typed arrays for uniforms every frame. Dropped files are boxed into `number[]`. | ⬜ · **✅ FIXED (WS-08 merged)** |
+| UI-03 | Medium | 08 | `StreamView.tsx` | Race when an `onIpcEvent` listener resolves after unmount. Duplicated IPC types. **Mojibake** (`â€¦`, `Ã—`). Swallowing `catch` blocks. | ✅ mojibake · 🟡 the catches are not *empty* (17 in `StreamView.tsx`, mostly commented "already stopped" cases); review each, don't blanket-change · ⬜ listener race · **✅ FIXED (WS-08 merged)** |
+| UI-04 | Medium | 08 | `ui/src/types/ipc.ts` | `report_qos_feedback` and `send_host_clipboard` are registered in `main.rs` but missing from `IpcCommands`. `SavedPeerProfile.osKind`/`protocol` are typed as `string`. | ✅ commands missing · **✅ FIXED (WS-08 merged)** |
+| SCRIPT-01 | Medium | 08 | `scripts/check-ipc.mjs` | Checks one direction only (TS → Rust). Doesn't check `IpcEvents` against `.emit()`, or ban raw `invoke`/`listen`. | ✅ (explains how UI-04 got through) · **✅ FIXED (WS-08 merged)** |
 
 ## Swift
 
@@ -84,7 +84,7 @@ Line numbers are the audit's, and are only hints. Find the code by the symbol in
 | CI-01 | High | 01 | `.github/workflows/*.yml` | Actions pinned by mutable tag (`@v4`), not SHA. No `permissions:`. No Cargo cache. No `cargo deny`, `swift test` or Android job. `release.yml` uses `npm install`. | ✅ mutable tags · ⬜ rest |
 | SCRIPT-02 | Medium | 01 | `smoke-wgc-restart.ps1`, `prepare-win-host.js`, `mock-opv1-host.py` | Infinite loop on EOF. Ignores `CARGO_TARGET_DIR` / `CARGO_BUILD_TARGET`. Leaks file handles. | ⬜ |
 | TOOL-01 | — | 01 | `deny.toml`, `clippy.toml` | Bring `deny.toml` to the current cargo-deny schema, and add a layering ban (only `orchardpane-tauri` may depend on `tauri`). Add `clippy.toml`. | ✅ `deny.toml` exists, no `clippy.toml` |
-| TOOL-02 | — | 08 | `ui/eslint.config.js`, `ui/tsconfig.json` | Adopt type-checked strict rules and `no-restricted-imports` for raw Tauri APIs. Add stricter compiler flags, introduced gradually. | ⬜ |
+| TOOL-02 | — | 08 | `ui/eslint.config.js`, `ui/tsconfig.json` | Adopt type-checked strict rules and `no-restricted-imports` for raw Tauri APIs. Add stricter compiler flags, introduced gradually. | ⬜ · **✅ FIXED (WS-08 merged)** |
 | TOOL-03 | — | 01 / 09 / 10 | — | No `.editorconfig`, SwiftLint, detekt/ktlint, ruff, PSScriptAnalyzer, gitleaks or pre-commit hooks. | ✅ files absent |
 | TOOL-04 | — | 07 | `src-tauri/build.rs` | No warning flags (`/W4`, `-Wall`) and no sanitizer build switch for the native video code. | ⬜ |
 
@@ -95,7 +95,7 @@ Line numbers are the audit's, and are only hints. Find the code by the symbol in
 | PERF-1 | 04 | Compare tiles in place, row by row, with a reusable scratch tile (RUST-05). **FIXED (WS-04)** |
 | PERF-2 | 05 | Wait until the next pipeline deadline instead of spinning in the DXGI loop (RUST-06). Measure idle CPU and 120 Hz pacing. |
 | PERF-3 | 05 / 02 | Double-buffer the GDI capturer. Share frames as `Arc<[u8]>`/`Bytes` across RFB viewers instead of cloning per viewer. |
-| PERF-4 | 08 | Keep per-frame values in refs instead of React state. Reuse the WebGPU uniform buffer. |
+| PERF-4 | 08 | Keep per-frame values in refs instead of React state. Reuse the WebGPU uniform buffer. **FIXED (WS-08)** |
 | PERF-5 | 04 | Cache the Reed–Solomon encoder and shard buffers in `Fragmenter`. · **✅ FIXED (WS-04 merged)** |
 | PERF-6 | 10 / 05 | Write the header first and the payload directly on Android (no 4× copy). Use a zero-copy bitstream slice on Windows NVENC. |
 | PERF-7 | 02 / 09 | Stop the ZRLE palette scan early once there are more than 16 colors. Cache `CGEventSource`. |
