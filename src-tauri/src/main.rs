@@ -34,6 +34,48 @@ struct AppState {
     inertia_running: Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// Errors surfaced to the webview.
+///
+/// Commands used to collapse every failure into a free-form `String`, which
+/// made it impossible to tell "not implemented" from "I/O failed" on the UI
+/// side. Variants are converted to their `Display` text at the Tauri boundary
+/// so the IPC contract stays `string`.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum AppError {
+    /// A plain failure with an already user-readable message.
+    #[error("{0}")]
+    Message(String),
+    /// The operation is understood but the in-process host runtime cannot
+    /// perform it yet (see the cross-workstream note in `host.rs`).
+    #[error("not supported by the in-process host runtime: {0}")]
+    Unsupported(&'static str),
+    /// A filesystem, clipboard or socket operation failed.
+    #[error("{context}: {source}")]
+    Io {
+        context: String,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+impl From<AppError> for String {
+    fn from(error: AppError) -> Self {
+        error.to_string()
+    }
+}
+
+/// Runs blocking work (filesystem, OS keychain, Win32 enumeration) on the
+/// blocking pool instead of stalling an async worker thread.
+async fn run_blocking<T, F>(work: F) -> Result<T, AppError>
+where
+    F: FnOnce() -> Result<T, AppError> + Send + 'static,
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|error| AppError::Message(format!("blocking task failed: {error}")))?
+}
+
 #[tauri::command]
 async fn discover_macs() -> Result<Vec<DiscoveredMac>, String> {
     tracing::info!("Starting LAN discovery scan");
@@ -481,27 +523,35 @@ async fn send_clipboard_to_mac(
 
 #[tauri::command]
 async fn list_saved_peers() -> Result<Vec<storage::SavedPeerProfile>, String> {
-    Ok(storage::load_saved_peers())
+    run_blocking(|| Ok::<_, AppError>(storage::load_saved_peers()))
+        .await
+        .map_err(String::from)
 }
 
 #[tauri::command]
 async fn upsert_saved_peer(
-    mut profile: storage::SavedPeerProfile,
+    profile: storage::SavedPeerProfile,
     password: Option<String>,
 ) -> Result<storage::SavedPeerProfile, String> {
-    if let Some(pwd) = password {
-        if !pwd.is_empty() {
-            storage::save_keyring_password(&profile.id, &pwd)?;
-            profile.has_saved_password = true;
+    let profile = run_blocking(move || {
+        let mut profile = profile;
+        if let Some(pwd) = password {
+            if !pwd.is_empty() {
+                storage::save_keyring_password(&profile.id, &pwd)?;
+                profile.has_saved_password = true;
+            }
         }
-    }
-    let mut peers = storage::load_saved_peers();
-    if let Some(idx) = peers.iter().position(|p| p.id == profile.id) {
-        peers[idx] = profile.clone();
-    } else {
-        peers.push(profile.clone());
-    }
-    storage::save_saved_peers(&peers)?;
+        let mut peers = storage::load_saved_peers();
+        if let Some(idx) = peers.iter().position(|p| p.id == profile.id) {
+            peers[idx] = profile.clone();
+        } else {
+            peers.push(profile.clone());
+        }
+        storage::save_saved_peers(&peers)?;
+        Ok(profile)
+    })
+    .await
+    .map_err(String::from)?;
     tracing::info!(peer_id = %profile.id, name = %profile.name, "Upserted saved peer profile");
     Ok(profile)
 }
@@ -518,24 +568,35 @@ async fn remove_saved_peer(
         }
         handle.shutdown().await;
     }
-    let mut peers = storage::load_saved_peers();
-    peers.retain(|p| p.id != peer_id);
-    storage::save_saved_peers(&peers)?;
-    if let Err(error) = storage::delete_keyring_password(&peer_id) {
-        tracing::warn!(?error, "storage::delete_keyring_password failed");
-    }
-    tracing::info!(%peer_id, "Removed saved peer profile and closed any active session");
+    let log_peer_id = peer_id.clone();
+    run_blocking(move || {
+        let mut peers = storage::load_saved_peers();
+        peers.retain(|p| p.id != peer_id);
+        storage::save_saved_peers(&peers)?;
+        if let Err(error) = storage::delete_keyring_password(&peer_id) {
+            tracing::warn!(?error, "storage::delete_keyring_password failed");
+        }
+        Ok(())
+    })
+    .await
+    .map_err(String::from)?;
+    tracing::info!(%log_peer_id, "Removed saved peer profile and closed any active session");
     Ok(())
 }
 
 #[tauri::command]
 async fn get_saved_password(peer_id: String) -> Result<Option<String>, String> {
-    storage::get_keyring_password(&peer_id)
+    run_blocking(move || storage::get_keyring_password(&peer_id))
+        .await
+        .map_err(String::from)
 }
 
 #[tauri::command]
 async fn list_local_displays() -> Result<Vec<DisplayInfo>, String> {
-    Ok(HostManager::list_displays())
+    // Display enumeration is a synchronous Win32/AppKit walk.
+    run_blocking(|| Ok::<_, AppError>(HostManager::list_displays()))
+        .await
+        .map_err(String::from)
 }
 
 #[tauri::command]
@@ -555,7 +616,11 @@ async fn start_hosting(
     #[cfg(not(target_os = "windows"))]
     let hwnd = 0isize;
 
-    state.host.start_hosting(app, req, hwnd).await
+    state
+        .host
+        .start_hosting(app, req, hwnd)
+        .await
+        .map_err(String::from)
 }
 
 const HOST_UNSUPPORTED_MESSAGE: &str =
@@ -574,7 +639,7 @@ async fn is_host_supported() -> Result<bool, String> {
 
 #[tauri::command]
 async fn stop_hosting(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    state.host.stop_hosting().await
+    state.host.stop_hosting().await.map_err(String::from)
 }
 
 #[tauri::command]
@@ -589,7 +654,7 @@ fn get_host_addresses() -> Vec<orchardpane_bonjour_discovery::HostAddressInfo> {
 
 #[tauri::command]
 async fn kick_guest(state: tauri::State<'_, AppState>, guest_id: String) -> Result<(), String> {
-    state.host.kick_guest(&guest_id).await
+    state.host.kick_guest(&guest_id).await.map_err(String::from)
 }
 
 #[tauri::command]
@@ -598,7 +663,11 @@ async fn set_guest_permission(
     guest_id: String,
     view_only: bool,
 ) -> Result<(), String> {
-    state.host.set_guest_permission(&guest_id, view_only).await
+    state
+        .host
+        .set_guest_permission(&guest_id, view_only)
+        .await
+        .map_err(String::from)
 }
 
 #[tauri::command]
@@ -709,7 +778,11 @@ async fn switch_host_display(
     state: tauri::State<'_, AppState>,
     display_id: u32,
 ) -> Result<(), String> {
-    state.host.switch_display(display_id).await
+    state
+        .host
+        .switch_display(display_id)
+        .await
+        .map_err(String::from)
 }
 
 #[tauri::command]
@@ -717,7 +790,11 @@ async fn send_host_clipboard(
     state: tauri::State<'_, AppState>,
     text: String,
 ) -> Result<(), String> {
-    state.host.send_host_clipboard(text).await
+    state
+        .host
+        .send_host_clipboard(text)
+        .await
+        .map_err(String::from)
 }
 
 fn main() {
