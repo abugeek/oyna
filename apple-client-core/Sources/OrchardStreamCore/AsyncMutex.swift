@@ -1,5 +1,5 @@
-import Darwin
 import Foundation
+import os
 
 /// An async mutex: one holder at a time, waiters wake in order.
 ///
@@ -7,44 +7,39 @@ import Foundation
 /// and pairing is rare and user-driven, so serializing whole handshakes is the
 /// simplest correct choice. Waiting is async: no thread is parked.
 ///
-/// `pthread_mutex_t` rather than `NSLock` because Foundation marks
-/// `lock`/`unlock` unavailable in async contexts, even when the critical section
-/// contains no suspension point.
+/// `OSAllocatedUnfairLock` is the lock the SDK allows in async contexts; the
+/// critical sections here contain no suspension point.
 public final class AsyncMutex: @unchecked Sendable {
-    private var mutex = pthread_mutex_t()
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var held = false
-
-    public init() {
-        pthread_mutex_init(&mutex, nil)
+    private struct WaiterState: Sendable {
+        var held = false
+        var waiters: [CheckedContinuation<Void, Never>] = []
     }
 
-    deinit {
-        pthread_mutex_destroy(&mutex)
-    }
+    private let state = OSAllocatedUnfairLock(initialState: WaiterState())
+
+    public init() {}
 
     public func lock() async {
-        pthread_mutex_lock(&mutex)
-        if !held {
-            held = true
-            pthread_mutex_unlock(&mutex)
-            return
-        }
-        await withCheckedContinuation { continuation in
-            waiters.append(continuation)
-            pthread_mutex_unlock(&mutex)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            state.withLock { waiter in
+                if waiter.held {
+                    waiter.waiters.append(continuation)
+                } else {
+                    waiter.held = true
+                    continuation.resume()
+                }
+            }
         }
     }
 
     public func unlock() {
-        pthread_mutex_lock(&mutex)
-        if !waiters.isEmpty {
-            let next = waiters.removeFirst()
-            pthread_mutex_unlock(&mutex)
-            next.resume()
-        } else {
-            held = false
-            pthread_mutex_unlock(&mutex)
+        let next = state.withLock { waiter -> CheckedContinuation<Void, Never>? in
+            if !waiter.waiters.isEmpty {
+                return waiter.waiters.removeFirst()
+            }
+            waiter.held = false
+            return nil
         }
+        next?.resume()
     }
 }
