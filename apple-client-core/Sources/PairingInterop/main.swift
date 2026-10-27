@@ -300,12 +300,16 @@ private func runHost(_ options: [String: String], printToken: Bool) async throws
         throw PairingV2SessionError.protocolViolation("bad --port")
     }
     let tls = try loadIdentity(keyFile: keyFile)
+    debugStep("identity loaded")
     var credentials = PairingV2HostCredentials(
         pin: try PairingPinTracker(pin: pin),
         tokens: loadTokens(clientsFile: clientsFile))
     let queue = makeQueue("host")
     let parameters = TLSParameters.server(identity: tls.identity)
-    let listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: requestedPort) ?? .any)
+    debugStep("server parameters built")
+    let listener: NWListener
+    do { listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: requestedPort) ?? .any) } catch { debugStep("NWListener threw \(error)"); throw error }
+    debugStep("listener created")
     defer { listener.cancel() }
     try await awaitListening(listener: listener, queue: queue, timeout: 10)
     let port = listener.port?.rawValue ?? requestedPort
