@@ -8,21 +8,24 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_input_injector::{GuestPermission, InputInjector};
-use orchardpane_pairing::{accept_paired, HostIdentity, AUTH_TIMEOUT};
+use orchardpane_pairing::{
+    accept_pairing, HostIdentity, PairingPolicy, PinPolicy, PinTracker, ServerAuth, AUTH_TIMEOUT,
+};
 use orchardpane_transport::codec::{self, ClientRequest, CodecSet};
 use orchardpane_transport::{
     NackRequest, ReceiverReport, SenderConfig, ThreadedSender, MAX_DATAGRAM_SIZE, UPLINK_NACK,
 };
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Mutex as AsyncMutex};
 
 use crate::audio::{AudioCapture, AudioOutput};
 use crate::av1;
@@ -51,6 +54,8 @@ pub struct HostArgs {
     pub log_input: bool,
     pub pairing_key_file: Option<String>,
     pub pairing_pin: Option<String>,
+    /// Accept OPA1 PIN pairing as well as OPA2. Default on until WS-03b.
+    pub allow_legacy_pairing: bool,
     /// Offer Opus audio when the encoder is available (`--no-opus` clears it).
     pub opus: bool,
     /// Target audio bitrate in kbps (default 192).
@@ -79,6 +84,7 @@ impl Default for HostArgs {
             log_input: false,
             pairing_key_file: None,
             pairing_pin: None,
+            allow_legacy_pairing: true,
             opus: true,
             audio_bitrate_kbps: 192,
             audio_redundancy: 0,
@@ -99,6 +105,133 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 
 static HOST_CODECS: OnceLock<CodecSet> = OnceLock::new();
+
+/// Per-client token store for v2-enrolled clients.
+///
+/// The token is stored as lowercase hex, keyed by the client installation id.
+/// The file sits beside the host identity and is restricted to the owner.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct TokenStore {
+    clients: HashMap<String, String>,
+}
+
+impl TokenStore {
+    fn load(path: &Path) -> Self {
+        match std::fs::read_to_string(path) {
+            Ok(contents) => serde_json::from_str(&contents).unwrap_or_else(|error| {
+                tracing::warn!(%error, path = %path.display(), "ignoring malformed pairing token store");
+                Self::default()
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(error) => {
+                tracing::warn!(%error, path = %path.display(), "failed to read pairing token store");
+                Self::default()
+            }
+        }
+    }
+
+    fn save(&self, path: &Path) -> std::io::Result<()> {
+        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        std::fs::write(path, json)?;
+        restrict_token_file(path);
+        Ok(())
+    }
+
+    fn insert(&mut self, client_id: &str, token: &[u8; 32]) {
+        self.clients.insert(client_id.to_string(), hex(token));
+    }
+
+    fn tokens(&self) -> Vec<[u8; 32]> {
+        self.clients
+            .values()
+            .filter_map(|encoded| decode_hex(encoded))
+            .collect()
+    }
+}
+
+fn restrict_token_file(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if let Err(error) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
+            tracing::warn!(%error, path = %path.display(), "failed to restrict pairing token store");
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+fn decode_hex(encoded: &str) -> Option<[u8; 32]> {
+    if encoded.len() != 64 {
+        return None;
+    }
+    let mut token = [0u8; 32];
+    for (index, chunk) in encoded.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+        let high = hex_digit(chunk[0])?;
+        let low = hex_digit(chunk[1])?;
+        token[index] = (high << 4) | low;
+    }
+    Some(token)
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn token_store_path(identity_path: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.clients.json", identity_path.display()))
+}
+
+fn default_identity_path() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
+    base.join("orchardpane").join("host-identity.key")
+}
+
+async fn load_identity(path: PathBuf) -> Result<HostIdentity, String> {
+    let display = path.display().to_string();
+    tokio::task::spawn_blocking(move || HostIdentity::load_or_create(&path))
+        .await
+        .map_err(|error| format!("pairing identity task: {error}"))?
+        .map_err(|error| format!("pairing identity {display}: {error}"))
+}
+
+async fn load_token_store(path: PathBuf) -> TokenStore {
+    tokio::task::spawn_blocking(move || TokenStore::load(&path))
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "pairing token store task failed");
+            TokenStore::default()
+        })
+}
+
+/// Pairing state shared by every viewer connection.
+struct PairingConfig {
+    identity: Arc<HostIdentity>,
+    /// Present in PIN mode. A v2-enrolled client reconnects with its stored token,
+    /// so this is paired with `tokens` in [`ServerAuth::PinOrTokens`].
+    pin: Option<Arc<AsyncMutex<PinTracker>>>,
+    tokens: Arc<AsyncMutex<TokenStore>>,
+    token_store_path: PathBuf,
+    /// The OPA1 token from the host's pairing code file, when one exists.
+    primary_token: Option<[u8; 32]>,
+    allow_legacy_pairing: bool,
+}
 
 /// Codecs this GPU can hardware-encode, probed once through NVENC.
 fn host_codecs() -> CodecSet {
@@ -130,13 +263,34 @@ pub async fn run_with_shutdown(
         .map_err(|error| format!("bind {}:{}: {error}", args.bind, args.port))?;
 
     let pairing = if let Some(pin) = args.pairing_pin.as_deref() {
-        let identity =
-            HostIdentity::from_pin(pin).map_err(|error| format!("PIN identity: {error}"))?;
-        tracing::info!(pin, "6-digit PIN pairing enabled for OrchardStream");
-        Some(Arc::new(identity))
+        let key_file = args
+            .pairing_key_file
+            .as_deref()
+            .map_or_else(default_identity_path, PathBuf::from);
+        let identity = load_identity(key_file.clone()).await?;
+        let tracker = PinTracker::from_pin(pin, PinPolicy::default())
+            .map_err(|error| format!("PIN: {error}"))?;
+        let store_path = token_store_path(&key_file);
+        let store = load_token_store(store_path.clone()).await;
+        tracing::info!(
+            pin = %tracker.pin(),
+            fingerprint = %hex_fingerprint(identity.fingerprint()),
+            allow_legacy_pairing = args.allow_legacy_pairing,
+            "6-digit PIN pairing enabled for OrchardStream"
+        );
+        Some(Arc::new(PairingConfig {
+            identity: Arc::new(identity),
+            pin: Some(Arc::new(AsyncMutex::new(tracker))),
+            tokens: Arc::new(AsyncMutex::new(store)),
+            token_store_path: store_path,
+            primary_token: None,
+            allow_legacy_pairing: args.allow_legacy_pairing,
+        }))
     } else if let Some(path) = args.pairing_key_file.as_deref() {
-        let identity = HostIdentity::load_or_create(Path::new(path))
-            .map_err(|error| format!("pairing identity {path}: {error}"))?;
+        let key_file = PathBuf::from(path);
+        let identity = load_identity(key_file.clone()).await?;
+        let store_path = token_store_path(&key_file);
+        let store = load_token_store(store_path.clone()).await;
         tracing::info!(
             key_file = path,
             fingerprint = %hex_fingerprint(identity.fingerprint()),
@@ -145,7 +299,15 @@ pub async fn run_with_shutdown(
         if let Ok(code) = std::fs::read_to_string(path) {
             tracing::info!(pairing_code = %code.trim(), "pairing code for clients");
         }
-        Some(Arc::new(identity))
+        let primary_token = *identity.pairing_key().token();
+        Some(Arc::new(PairingConfig {
+            identity: Arc::new(identity),
+            pin: None,
+            tokens: Arc::new(AsyncMutex::new(store)),
+            token_store_path: store_path,
+            primary_token: Some(primary_token),
+            allow_legacy_pairing: args.allow_legacy_pairing,
+        }))
     } else {
         None
     };
@@ -278,38 +440,94 @@ async fn handle_connection(
     stream: TcpStream,
     peer: SocketAddr,
     args: HostArgs,
-    pairing: Option<Arc<HostIdentity>>,
+    pairing: Option<Arc<PairingConfig>>,
     active_viewers: Arc<AtomicUsize>,
 ) -> Result<(), HostError> {
     // Reserve a slot before the TLS/hello exchange so clients beyond the cap
     // cannot race the others into the capture/encoder setup.
     let slot = ViewerSlot::acquire(&active_viewers, args.max_viewers.max(1));
 
-    if let Some(identity) = pairing {
-        let acceptor = identity
+    if let Some(config) = pairing {
+        let acceptor = config
+            .identity
             .acceptor()
             .map_err(|error| format!("TLS acceptor: {error}"))?;
-        let stream = match tokio::time::timeout(
-            AUTH_TIMEOUT,
-            accept_paired(&acceptor, stream, identity.pairing_key()),
-        )
-        .await
-        {
-            Ok(Ok(stream)) => {
-                tracing::info!(%peer, "paired client authenticated");
-                stream
+        let mut tls = match tokio::time::timeout(AUTH_TIMEOUT, acceptor.accept(stream)).await {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(error)) => return Err(HostError::Pairing(format!("TLS accept: {error}"))),
+            Err(_) => return Err(HostError::Timeout("TLS accept")),
+        };
+
+        let mut pin_guard = match &config.pin {
+            Some(pin) => Some(pin.lock().await),
+            None => None,
+        };
+        let stored = config.tokens.lock().await.tokens();
+        let mut token_snapshot = stored.clone();
+        if pin_guard.is_none() {
+            if let Some(primary) = config.primary_token {
+                token_snapshot.push(primary);
             }
-            Ok(Err(error)) => return Err(HostError::Pairing(error.to_string())),
+        }
+        let policy = PairingPolicy {
+            allow_legacy_pairing: config.allow_legacy_pairing,
+            ..PairingPolicy::default()
+        };
+        let peer_text = peer.to_string();
+        let result = {
+            let auth = match pin_guard.as_mut() {
+                Some(tracker) => ServerAuth::PinOrTokens {
+                    pin: tracker,
+                    tokens: &stored,
+                },
+                None => ServerAuth::Tokens(&token_snapshot),
+            };
+            tokio::time::timeout(
+                AUTH_TIMEOUT,
+                accept_pairing(
+                    &mut tls,
+                    auth,
+                    config.identity.fingerprint(),
+                    &policy,
+                    &peer_text,
+                ),
+            )
+            .await
+        };
+        let paired = match result {
+            Ok(Ok(paired)) => paired,
+            Ok(Err(error)) => {
+                if let Some(tracker) = pin_guard.as_ref() {
+                    tracing::info!(
+                        pin = %tracker.pin(),
+                        remaining = tracker.attempts_remaining(),
+                        %error,
+                        "pairing PIN state after a failed attempt"
+                    );
+                }
+                return Err(HostError::Pairing(error.to_string()));
+            }
             Err(_) => return Err(HostError::Timeout("paired handshake")),
         };
-        admit_and_serve(
-            stream,
-            peer,
-            &args,
-            slot.is_some(),
-            Some(identity.pairing_key().token()),
-        )
-        .await
+        tracing::info!(%peer, protocol = ?paired.protocol(), "paired client authenticated");
+        if let Some(tracker) = pin_guard.as_ref() {
+            tracing::info!(pin = %tracker.pin(), "pairing PIN after a completed pairing");
+        }
+        drop(pin_guard);
+
+        if let Some(client_id) = paired.client_id() {
+            let token = *paired.token();
+            let mut store = config.tokens.lock().await;
+            store.insert(client_id, &token);
+            let snapshot = store.clone();
+            drop(store);
+            let path = config.token_store_path.clone();
+            if let Err(error) = tokio::task::spawn_blocking(move || snapshot.save(&path)).await {
+                tracing::warn!(%error, "failed to save the pairing token store");
+            }
+        }
+        let media_token = *paired.token();
+        admit_and_serve(tls, peer, &args, slot.is_some(), Some(&media_token)).await
     } else {
         admit_and_serve(stream, peer, &args, slot.is_some(), None).await
     }
@@ -1410,6 +1628,163 @@ mod tests {
     }
 
     use super::*;
+    use orchardpane_pairing::{open_paired, open_paired_v2, PairingKey};
+
+    const E2E_PIN: &str = "482190";
+
+    async fn free_port() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind free port");
+        listener.local_addr().expect("free port address").port()
+    }
+
+    struct TestHost {
+        port: u16,
+        key_file: PathBuf,
+        shutdown: tokio::sync::watch::Sender<bool>,
+        task: tokio::task::JoinHandle<Result<(), HostError>>,
+    }
+
+    async fn start_test_host(allow_legacy_pairing: bool) -> TestHost {
+        let port = free_port().await;
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let key_file = std::env::temp_dir().join(format!(
+            "orchardpane-e2e-{}-{unique}.key",
+            std::process::id()
+        ));
+        let args = HostArgs {
+            bind: "127.0.0.1".to_string(),
+            port,
+            fps: 5,
+            bitrate_kbps: 1000,
+            monitor: 1,
+            log_input: false,
+            pairing_key_file: Some(key_file.display().to_string()),
+            pairing_pin: Some(E2E_PIN.to_string()),
+            allow_legacy_pairing,
+            opus: false,
+            audio_bitrate_kbps: 64,
+            audio_redundancy: 0,
+            encode_quality: false,
+            max_viewers: 4,
+            require_consent: false,
+            view_only: true,
+        };
+        let (shutdown, rx) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(async move { run_with_shutdown(args, rx).await });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        TestHost {
+            port,
+            key_file,
+            shutdown,
+            task,
+        }
+    }
+
+    async fn stop_test_host(host: TestHost) {
+        let _ = host.shutdown.send(true);
+        let _ = tokio::time::timeout(Duration::from_secs(2), host.task).await;
+        let _ = std::fs::remove_file(&host.key_file);
+        let _ = std::fs::remove_file(format!("{}.clients.json", host.key_file.display()));
+        let _ = std::fs::remove_dir_all(format!("{}.identity", host.key_file.display()));
+    }
+
+    #[tokio::test]
+    async fn e2e_v2_client_pairs_with_the_host_and_token_reconnects() {
+        let host = start_test_host(false).await;
+        let stream = TcpStream::connect(("127.0.0.1", host.port))
+            .await
+            .expect("connect");
+        let (tls, key) = open_paired_v2(stream, E2E_PIN, "client-e2e-v2")
+            .await
+            .expect("OPA2 pairing");
+        assert_ne!(key.token(), &[0u8; 32]);
+        drop(tls);
+
+        // The PIN is consumed, but the PAKE-derived token reconnects with OPA1
+        // even though legacy *PIN* pairing is disabled.
+        let stream = TcpStream::connect(("127.0.0.1", host.port))
+            .await
+            .expect("reconnect");
+        let tls = open_paired(stream, &key)
+            .await
+            .expect("token reconnect after OPA2 enrolment");
+        drop(tls);
+        stop_test_host(host).await;
+    }
+
+    #[tokio::test]
+    async fn e2e_existing_pairing_code_still_reconnects() {
+        let port = free_port().await;
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let key_file = std::env::temp_dir().join(format!(
+            "orchardpane-e2e-token-{}-{unique}.key",
+            std::process::id()
+        ));
+        let args = HostArgs {
+            bind: "127.0.0.1".to_string(),
+            port,
+            fps: 5,
+            bitrate_kbps: 1000,
+            monitor: 1,
+            log_input: false,
+            pairing_key_file: Some(key_file.display().to_string()),
+            pairing_pin: None,
+            allow_legacy_pairing: true,
+            opus: false,
+            audio_bitrate_kbps: 64,
+            audio_redundancy: 0,
+            encode_quality: false,
+            max_viewers: 4,
+            require_consent: false,
+            view_only: true,
+        };
+        let (shutdown, rx) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(async move { run_with_shutdown(args, rx).await });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let code = std::fs::read_to_string(&key_file).expect("pairing code");
+        let key = PairingKey::parse(&code).expect("parse pairing code");
+        let stream = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connect");
+        let tls = open_paired(stream, &key)
+            .await
+            .expect("stored token reconnect");
+        drop(tls);
+        let _ = shutdown.send(true);
+        let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
+        let _ = std::fs::remove_file(&key_file);
+        let _ = std::fs::remove_file(format!("{}.clients.json", key_file.display()));
+        let _ = std::fs::remove_dir_all(format!("{}.identity", key_file.display()));
+    }
+
+    #[tokio::test]
+    async fn e2e_v1_client_works_when_legacy_is_allowed() {
+        let host = start_test_host(true).await;
+        let stream = TcpStream::connect(("127.0.0.1", host.port))
+            .await
+            .expect("connect");
+        let key = PairingKey::from_pin(E2E_PIN);
+        let tls = open_paired(stream, &key).await.expect("OPA1 pairing");
+        drop(tls);
+        stop_test_host(host).await;
+    }
+
+    #[tokio::test]
+    async fn e2e_v1_client_is_rejected_when_legacy_is_disallowed() {
+        let host = start_test_host(false).await;
+        let stream = TcpStream::connect(("127.0.0.1", host.port))
+            .await
+            .expect("connect");
+        let key = PairingKey::from_pin(E2E_PIN);
+        assert!(open_paired(stream, &key).await.is_err());
+        stop_test_host(host).await;
+    }
 
     #[tokio::test]
     async fn timing_packet_cannot_leave_before_the_ack_gate_opens() {
