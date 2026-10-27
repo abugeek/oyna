@@ -320,7 +320,11 @@ final class RetainedFrameBlock {
             totalLengthOut: &length,
             dataPointerOut: &pointer
         )
-        guard status == kCMBlockBufferNoErr, let pointer, length > 0 else { return nil }
+        // The pointer only covers `lengthAtOffset` bytes. This frame sends
+        // `length` bytes from it, so refuse a chained buffer: the encoder's
+        // staging block is one contiguous allocation, and anything else would
+        // over-read here.
+        guard status == kCMBlockBufferNoErr, let pointer, length > 0, lengthAtOffset == length else { return nil }
         self.block = block
         self.length = length
         self.pointer = UnsafeRawPointer(pointer)
