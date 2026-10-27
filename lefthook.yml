@@ -1,0 +1,18 @@
+# Lefthook Git hooks configuration
+# Install hooks with: npx lefthook install
+
+pre-commit:
+  parallel: true
+  commands:
+    rust-fmt:
+      glob: "*.rs"
+      run: cargo fmt -- --check {staged_files}
+    ui-lint:
+      root: "ui/"
+      glob: "*.{ts,tsx,js,jsx}"
+      run: npm run lint
+    python-lint:
+      glob: "scripts/*.py"
+      run: ruff check {staged_files}
+    gitleaks:
+      run: gitleaks protect --staged --verbose

@@ -1,0 +1,12 @@
+# Gitleaks configuration extending default rules
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allowlist test fixtures, fuzzing corpora, and mock test keys"
+paths = [
+    '''(^|/)tests/fixtures/''',
+    '''(^|/)test_data/''',
+    '''(^|/)crates/pairing/tests/''',
+    '''(^|/)fuzz/corpus/''',
+]
