@@ -4,7 +4,6 @@ import Darwin
 import CoreGraphics
 import CoreMedia
 import CoreVideo
-import CryptoKit
 import COPV2
 import OrchardStreamCore
 import ScreenCaptureKit
@@ -133,19 +132,32 @@ private func peerIPv4(_ fd: Int32) -> String? {
 }
 
 /// The paired macOS listener terminates TLS and proxies plaintext to a
-/// loopback backend, so `getpeername` reports 127.0.0.1. The bridge prefixes
-/// the backend stream with `OPIP` + the real client IPv4 address; consume it
-/// only when present, leaving legacy direct connections untouched.
-private func readPeerOverride(_ fd: Int32) -> String? {
-    var prefix = [UInt8](repeating: 0, count: 8)
-    let peeked = prefix.withUnsafeMutableBytes { raw -> Int in
-        recv(fd, raw.baseAddress, raw.count, MSG_PEEK)
+/// loopback backend, so `getpeername` reports 127.0.0.1. The bridge prefixes the
+/// backend stream with the real client's IPv4 address, and for a pairing v2
+/// enrolment also the accepted 32-byte token:
+///
+///     OPI2 ‖ ipv4[4] ‖ token[32]      (40 bytes, current bridge)
+///     OPIP ‖ ipv4[4]                  (8 bytes, legacy bridge)
+///
+/// Anything else is a direct connection and must not be consumed.
+private struct BridgePreamble {
+    let peer: String?
+    let token: Data?
+}
+
+private func readBridgePreamble(_ fd: Int32) -> BridgePreamble {
+    var magic = [UInt8](repeating: 0, count: 4)
+    let peeked = magic.withUnsafeMutableBytes { raw -> Int in
+        recv(fd, raw.baseAddress, raw.count, MSG_PEEK | MSG_WAITALL)
     }
-    guard peeked == 8, Data(prefix.prefix(4)) == Data("OPIP".utf8) else {
-        return nil
+    guard peeked == 4 else { return BridgePreamble(peer: nil, token: nil) }
+    let kind = Data(magic)
+    let length = kind == Data("OPI2".utf8) ? 40 : 8
+    guard kind == Data("OPI2".utf8) || kind == Data("OPIP".utf8) else {
+        return BridgePreamble(peer: nil, token: nil)
     }
-    guard let consumed = readExact(fd, 8), consumed.count == 8 else {
-        return nil
+    guard let consumed = readExact(fd, length), consumed.count == length else {
+        return BridgePreamble(peer: nil, token: nil)
     }
     var address = in_addr()
     withUnsafeMutableBytes(of: &address) { raw in
@@ -153,10 +165,12 @@ private func readPeerOverride(_ fd: Int32) -> String? {
     }
     var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
     var rawAddress = address
-    guard inet_ntop(AF_INET, &rawAddress, &buffer, socklen_t(buffer.count)) != nil else {
-        return nil
+    var peer: String?
+    if inet_ntop(AF_INET, &rawAddress, &buffer, socklen_t(buffer.count)) != nil {
+        peer = String(cString: buffer)
     }
-    return String(cString: buffer)
+    let token = length == 40 ? Data(consumed.suffix(32)) : nil
+    return BridgePreamble(peer: peer, token: token)
 }
 
 private func readExact(_ fd: Int32, _ count: Int) -> Data? {
@@ -261,7 +275,6 @@ final class StreamServer {
         let isPaired = options.pairingKeyFile != nil || options.pairingPin != nil
         let listener = try makeListener(port: !isPaired ? options.port : 0,
                                         loopback: isPaired)
-        var mediaToken: Data?
         if isPaired {
             var address = sockaddr_in()
             var length = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -269,19 +282,20 @@ final class StreamServer {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &length) }
             }
             guard result == 0 else { throw HostError.network("cannot locate private listener") }
-            let secure = try PairedListener(port: options.port, backendPort: UInt16(bigEndian: address.sin_port), keyFile: options.pairingKeyFile, pin: options.pairingPin)
+            // Each connection authenticates on its own and the bridge hands the
+            // accepted token to the backend session; there is no host-wide media
+            // token any more (OPA2 derives one per pairing).
+            let secure = try PairedListener(port: options.port,
+                                            backendPort: UInt16(bigEndian: address.sin_port),
+                                            keyFile: options.pairingKeyFile,
+                                            pin: options.pairingPin,
+                                            allowLegacyPairing: options.allowLegacyPairing)
             pairedListener = secure
             secure.start()
-            if let pin = options.pairingPin {
-                let token = Data(SHA256.hash(data: Data(("orchardpane-token-pin:" + pin).utf8)))
-                mediaToken = token
-                log("TLS 1.3 PIN pairing enabled; numeric PIN active")
+            if options.pairingPin != nil {
+                log("TLS 1.3 pairing enabled; PIN pairing active (OPA2, OPA1 allowed: \(options.allowLegacyPairing))")
             } else if let keyFile = options.pairingKeyFile {
-                if let code = try? String(contentsOfFile: keyFile, encoding: .utf8),
-                   let credential = PairingCode.key(from: code), credential.count == 64 {
-                    mediaToken = Data(credential.suffix(32))
-                }
-                log("TLS 1.3 pairing enabled; pairing key stored in \(keyFile)")
+                log("TLS 1.3 pairing enabled; pairing key stored in \(keyFile) (OPA2, OPA1 allowed: \(options.allowLegacyPairing))")
             }
         }
         log("OrchardPane host listening on 0.0.0.0:\(options.port)")
@@ -307,7 +321,7 @@ final class StreamServer {
                 continue
             }
 
-            let session = ClientSession(fd: clientFD, options: options, mediaToken: mediaToken)
+            let session = ClientSession(fd: clientFD, options: options)
             DispatchQueue.global(qos: .userInitiated).async {
                 session.run()
                 self.viewerLock.lock()
@@ -321,7 +335,10 @@ final class StreamServer {
 final class ClientSession {
     private let fd: Int32
     private let options: HostOptions
-    private let mediaToken: Data?
+    /// OPV2 sealing key for this session. A paired connection gets it from the
+    /// bridge preamble (the PAKE-derived or stored pairing token); a direct
+    /// connection has none and sends plaintext UDP.
+    private var mediaToken: Data?
     private let writeLock = NSLock()
     private let stats = StreamStats()
 
@@ -379,16 +396,18 @@ final class ClientSession {
         log("OPV2 UDP uplink\(final ? " (session end)" : ""): \(accepted) NACKs accepted, \(rejected) datagrams rejected")
     }
 
-    init(fd: Int32, options: HostOptions, mediaToken: Data?) {
+    init(fd: Int32, options: HostOptions) {
         self.fd = fd
         self.options = options
-        self.mediaToken = mediaToken
         self.viewOnly = options.viewOnly
+        self.mediaToken = nil
     }
 
     func run() {
         configureSocket()
-        peerOverride = readPeerOverride(fd)
+        let preamble = readBridgePreamble(fd)
+        peerOverride = preamble.peer
+        mediaToken = preamble.token
         defer { cleanup() }
 
         guard let headerData = readExact(fd, packetHeaderSize),

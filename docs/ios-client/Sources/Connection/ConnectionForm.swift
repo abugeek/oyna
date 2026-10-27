@@ -25,11 +25,19 @@ struct ConnectionForm: View {
                     Text("Compatibility · unencrypted").tag(false)
                 }
                 if session.settings.paired {
-                    SecureField("Host pairing code", text: $session.pairingCode)
+                    SecureField("Host pairing code or 6-digit PIN", text: $session.pairingCode)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("pairingCode")
-                    Text("Paste the pairing code from your host. Saved keys stay in this device's Keychain.")
+                    Text("A 6-digit PIN pairs with pairing v2: the host proves it holds the certificate "
+                        + "you see, and a new key is saved in this device's Keychain. "
+                        + "A pairing code from an older host is used as-is.")
+                        .foregroundStyle(.secondary)
+                    Toggle("Allow legacy PIN pairing (OPA1)", isOn: $session.allowLegacyPinPairing)
+                        .accessibilityIdentifier("allowLegacyPairing")
+                    Text("Only for hosts older than pairing v2. OPA1 derives the key from the PIN alone, "
+                        + "so an attacker who learns the PIN keeps access. "
+                        + "Leave this off unless the host refuses to pair.")
                         .foregroundStyle(.secondary)
                 } else {
                     Text("Compatibility connections have no encryption or host authentication. Use a trusted private network.")

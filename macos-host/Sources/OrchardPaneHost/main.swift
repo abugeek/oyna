@@ -74,6 +74,9 @@ struct HostOptions {
     var listDisplays: Bool = false
     var pairingKeyFile: String?
     var pairingPin: String?
+    /// Accept the legacy OPA1 `SHA-256(pin)` credential on the paired listener.
+    /// On by default until every platform port ships pairing v2 (design 2.8).
+    var allowLegacyPairing: Bool = true
     /// Simultaneous viewers. Each runs its own capture and encoder.
     var maxViewers: Int = 4
     /// Ask the person at this Mac before serving each viewer.
@@ -111,6 +114,7 @@ struct HostOptions {
       --list-displays     print available displays and exit
       --pairing-key-file PATH  enable TLS 1.3 pairing; create a private key file if absent
       --pairing-pin PIN        enable TLS 1.3 pairing with a 6-digit numeric PIN
+      --no-legacy-pairing      reject the legacy OPA1 PIN handshake (OPA2 only)
       --max-viewers N     simultaneous viewers, one capture+encoder each (default 4, max 8)
       --require-consent   ask at this Mac before serving each viewer
       --view-only         viewers can watch but not control
@@ -246,6 +250,8 @@ struct HostOptions {
                 options.pairingKeyFile = try nextValue(argument)
             case "--pairing-pin":
                 options.pairingPin = try nextValue(argument)
+            case "--no-legacy-pairing":
+                options.allowLegacyPairing = false
             case "--max-viewers":
                 let value = try nextValue(argument)
                 guard let count = Int(value), (1...8).contains(count) else {

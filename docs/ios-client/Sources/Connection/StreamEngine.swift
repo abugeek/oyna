@@ -33,7 +33,9 @@ actor StreamEngine {
     private var lastPing: UInt64 = 0
     private var audioEnabled: Bool
     private var hostAudioCodecs: [String]?
-    private let mediaToken: Data?
+    /// OPV2 sealing key. For a stored pairing it is known up front; for a PIN it
+    /// arrives with the OPA2 enrolment in `run`.
+    private var mediaToken: Data?
     /// Second copies of the previous tick's sealed UDP NACKs. Uplink loss is
     /// bursty, so each goes out twice 5-10 ms apart; the host drops whichever
     /// copy arrives second as a replay.
@@ -45,16 +47,17 @@ actor StreamEngine {
     private var policyTargetBitrateKbps: Int
     private let policyLogger = Logger(subsystem: "dev.orchardpane.mobile", category: "policy")
 
-    init(settings: ConnectionSettings, policyCapabilities: PolicyCapabilities? = nil,
+    init(settings: ConnectionSettings, credential: HostTransport.Credential? = nil,
+         policyCapabilities: PolicyCapabilities? = nil,
          policyIntent: StreamIntent = .balanced, policyActive: Bool = false,
          policyStartMode: PolicyMode? = nil) throws {
         self.settings = settings
-        transport = try HostTransport(settings: settings)
+        transport = try HostTransport(settings: settings, credential: credential)
         quality = QualityController(bitrate: settings.bitrate)
         audioEnabled = settings.audio
         policyTargetFPS = settings.fps
         policyTargetBitrateKbps = settings.bitrate
-        if settings.paired, let credential = PairingStore.load(id: settings.id), credential.count == 64 {
+        if case .stored(let credential) = credential, credential.count == 64 {
             mediaToken = Data(credential.suffix(32))
         } else {
             mediaToken = nil
@@ -74,6 +77,12 @@ actor StreamEngine {
     func run(callbacks: StreamCallbacks) async throws {
         do {
             try await transport.open()
+            // An OPA2 enrolment returns the pin and the PAKE token; persist both
+            // before the first OPV1 byte, so a dropped connection does not lose it.
+            if let enrolled = await transport.enrolledPairing(), enrolled.count == 64 {
+                try? PairingStore.save(enrolled, id: settings.id)
+                mediaToken = Data(enrolled.suffix(32))
+            }
             var udpPort: UInt16 = 0
             let sessionID = UInt32.random(in: 1...UInt32.max)
             udpSessionID = sessionID
