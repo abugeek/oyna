@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod decoder;
 pub mod encodings;
+pub mod limits;
 pub mod server;
 
 pub use server::{
