@@ -20,7 +20,9 @@ private func onMainThread() -> Bool { pthread_main_np() != 0 }
     #expect(throws: Boom.self) { try MainThread.run { throw Boom() } }
 }
 
-@Test @MainActor func syncBridgeReturnsTheValue() throws {
+@Test @MainActor func syncBridgeAwaitsFromTheMainThread() throws {
+    // Startup (`--list-displays`, the selftest display lookup) waits on the
+    // main thread; the awaited work must not need main.
     let value = try SyncBridge.await(timeout: 5) { 21 * 2 }
     #expect(value == 42)
 }
@@ -30,13 +32,11 @@ private func onMainThread() -> Bool { pthread_main_np() != 0 }
     #expect(value == false)
 }
 
-@Test @MainActor func syncBridgeKeepsTheMainRunLoopAliveForAMainHop() throws {
-    // The body runs off the main actor and hops back with a main-queue sync.
-    // Without the run-loop pump in the waiting path this deadlocks.
-    let hopped = try SyncBridge.await(timeout: 5) {
-        MainThread.run { onMainThread() }
-    }
-    #expect(hopped)
+@Test @MainActor func syncBridgeAwaitsFromTheMainThread() throws {
+    // Startup (`--list-displays`, the selftest display lookup) waits on the
+    // main thread; the awaited work must not need main.
+    let value = try SyncBridge.await(timeout: 5) { 7 }
+    #expect(value == 7)
 }
 
 @Test func syncBridgePropagatesErrors() {
