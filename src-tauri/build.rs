@@ -45,6 +45,9 @@ fn main() {
                     }
                     "thread" => {
                         build.flag("-fsanitize=thread");
+                        // TSan's runtime plus the uninstrumented Rust std exceeds
+                        // ld64's compact-unwind personality limit.
+                        println!("cargo:rustc-link-arg=-Wl,-no_compact_unwind");
                         Some("clang_rt.tsan_osx_dynamic")
                     }
                     "undefined" => {
