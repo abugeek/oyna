@@ -51,7 +51,10 @@ function splitParams(text) {
   return parts.map((part) => part.trim()).filter(Boolean);
 }
 
-const INJECTED = /^(tauri::)?(State|AppHandle|Window|WebviewWindow)\b/;
+// Tauri injects these parameters from the invocation context; they are not part
+// of the JSON argument object, so they are excluded from the arity comparison.
+// `Request` carries the raw body and headers (see `transfer_file_to_peer_bytes`).
+const INJECTED = /^(?:(?:tauri::)?(?:State|AppHandle|Window|WebviewWindow)|(?:tauri::)?(?:ipc::)?Request)\b/;
 
 /** Rust command name -> sorted camelCase argument names. */
 function rustCommands() {
