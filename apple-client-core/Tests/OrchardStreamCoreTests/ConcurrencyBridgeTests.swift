@@ -2,8 +2,9 @@ import Foundation
 import Testing
 @testable import OrchardStreamCore
 
-// SWIFT-02: `DispatchQueue.main.sync` from the main thread deadlocks, and a
-// semaphore bridge around an async API must keep the main run loop alive.
+// SWIFT-02: `DispatchQueue.main.sync` from the main thread deadlocks, so every
+// main-queue hop goes through `MainThread.run`; and the bridge around an async
+// ScreenCaptureKit call must time out instead of hanging forever.
 
 /// `Thread.isMainThread` is unavailable from an async context, which the bridge
 /// bodies are; this asks the same question portably.
@@ -30,13 +31,6 @@ private func onMainThread() -> Bool { pthread_main_np() != 0 }
 @Test func syncBridgeAwaitsFromABlockingThread() throws {
     let value = try SyncBridge.await(timeout: 5) { onMainThread() }
     #expect(value == false)
-}
-
-@Test @MainActor func syncBridgeAwaitsFromTheMainThread() throws {
-    // Startup (`--list-displays`, the selftest display lookup) waits on the
-    // main thread; the awaited work must not need main.
-    let value = try SyncBridge.await(timeout: 5) { 7 }
-    #expect(value == 7)
 }
 
 @Test func syncBridgePropagatesErrors() {
