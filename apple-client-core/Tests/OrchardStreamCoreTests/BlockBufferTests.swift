@@ -10,14 +10,14 @@ private final class BlockStorage {
 
     /// A block of `count` bytes at `offset` inside a fresh, generously padded
     /// allocation, so two blocks are never adjacent in memory.
-    func block(_ bytes: [UInt8], count: Int = 4096, offset: Int = 0) -> UnsafeMutableRawPointer {
+    func block(_ bytes: [UInt8], count: Int = 4096, offset: Int = 1024) -> UnsafeMutableRawPointer {
         let pointer = UnsafeMutableRawPointer.allocate(byteCount: count, alignment: 16)
         pointer.initializeMemory(as: UInt8.self, repeating: 0, count: count)
         bytes.withUnsafeBytes { source in
             pointer.advanced(by: offset).copyMemory(from: source.baseAddress!, byteCount: bytes.count)
         }
         pointers.append(pointer)
-        return pointer
+        return pointer.advanced(by: offset)
     }
 
     deinit { pointers.forEach { $0.deallocate() } }
@@ -33,9 +33,11 @@ private func makeChainedBlock(parts: [[UInt8]]) throws -> (CMBlockBuffer, BlockS
     #expect(create == kCMBlockBufferNoErr)
     let buffer = try #require(block)
     for part in parts {
-        let memory = storage.block(part, offset: 1024)
+        let memory = storage.block(part)
+        // A nil block allocator means "do not take ownership": the storage
+        // above keeps the bytes alive for the whole test.
         let append = CMBlockBufferAppendMemoryBlock(buffer, memoryBlock: memory, length: part.count,
-                                                    blockAllocator: kCFAllocatorNull, customBlockSource: nil,
+                                                    blockAllocator: nil, customBlockSource: nil,
                                                     offsetToData: 0, dataLength: part.count, flags: 0)
         #expect(append == kCMBlockBufferNoErr)
     }
