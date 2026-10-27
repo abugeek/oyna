@@ -21,6 +21,11 @@
 //! `{"event":"identity","fingerprint_hex":...,"cert_der":...,"key_der":...}`
 //! instead, which the interop driver uses to build a certificate-swapping proxy.
 
+#![expect(
+    clippy::indexing_slicing,
+    reason = "the interop example slices fixed-size command arguments"
+)]
+
 use std::env;
 use std::error::Error;
 use std::path::{Path, PathBuf};

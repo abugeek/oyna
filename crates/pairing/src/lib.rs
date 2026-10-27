@@ -126,8 +126,11 @@ impl PairingKey {
         }
         let mut fingerprint = [0u8; 32];
         let mut token = [0u8; 32];
-        fingerprint.copy_from_slice(&decoded[..32]);
-        token.copy_from_slice(&decoded[32..]);
+        let (fingerprint_bytes, token_bytes) = decoded
+            .split_at_checked(32)
+            .ok_or(PairingError::InvalidCode)?;
+        fingerprint.copy_from_slice(fingerprint_bytes);
+        token.copy_from_slice(token_bytes);
         Ok(Self {
             fingerprint,
             token,

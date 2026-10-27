@@ -16,6 +16,11 @@
 //! {"event":"result","ok":false,"error":"confirm_mismatch"}
 //! ```
 
+#![expect(
+    clippy::indexing_slicing,
+    reason = "the interop example slices fixed-size command arguments"
+)]
+
 use std::env;
 use std::error::Error;
 use std::process::ExitCode;
