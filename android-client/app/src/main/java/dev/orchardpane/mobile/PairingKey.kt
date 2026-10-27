@@ -37,6 +37,9 @@ class PairingKey private constructor(
     companion object {
         const val LENGTH = 64
 
+        fun fromParts(fingerprint: ByteArray, token: ByteArray): PairingKey =
+            PairingKey(fingerprint = fingerprint.copyOf(), token = token.copyOf(), isPin = false)
+
         fun parse(code: String?): PairingKey? {
             val trimmed = code?.trim().orEmpty()
             if (trimmed.isEmpty()) {
