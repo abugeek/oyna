@@ -5,7 +5,10 @@
 //! pointer. A context is only valid for one pairing run and must be released
 //! with [`pair_v2_ctx_free`].
 
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -382,7 +385,6 @@ pub unsafe extern "C" fn pair_v2_ctx_free(context: *mut PairV2Context) {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use std::ffi::CString;

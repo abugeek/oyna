@@ -225,7 +225,6 @@ pub(crate) struct StreamInfo {
 
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-#[allow(clippy::struct_field_names)]
 pub(crate) struct StreamMetricsSnapshot {
     pub rtt_ms: f64,
     pub encode_ms: f64,
@@ -243,7 +242,10 @@ pub(crate) struct StreamMetricsSnapshot {
 }
 
 #[derive(Debug, Clone, Copy)]
-#[allow(clippy::struct_field_names)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the field names mirror the IPC payload"
+)]
 struct TimingSample {
     pts_us: u32,
     capture_host_us: u64,
@@ -374,7 +376,10 @@ impl StreamMetricsState {
         push_metric(&mut self.encode_samples, self.encode_us);
     }
 
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "metrics intentionally convert integers to floating point"
+    )]
     fn snapshot(&self) -> StreamMetricsSnapshot {
         let total_packets = self.received_packets.saturating_add(self.lost_packets);
         let packet_loss_pct = if total_packets == 0 {
@@ -500,7 +505,10 @@ fn packet(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 fn hello_packet(
     width: u16,
     height: u16,
@@ -765,7 +773,10 @@ fn mouse_packet(x: u16, y: u16, buttons: u8, action: u8, scroll_x: i16, scroll_y
     packet(TYPE_MOUSE, 0, &payload)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 fn gamepad_packet(
     id: u8,
     buttons: u16,
@@ -1284,7 +1295,10 @@ fn note_capabilities(audio: &AudioHandle, tx: &mpsc::Sender<Vec<u8>>, payload: &
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 fn spawn_tcp_reader(
     app: AppHandle,
     mut read_half: BoxedReadHalf,
@@ -1627,7 +1641,10 @@ fn spawn_clock(tx: mpsc::Sender<Vec<u8>>, cancel: CancellationToken) -> JoinHand
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 pub(crate) async fn connect_orchard_stream(
     app: AppHandle,
     state: tauri::State<'_, StreamManager>,
@@ -2040,7 +2057,10 @@ pub(crate) async fn stop_orchard_windows_host(
 }
 
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the API deliberately takes ownership"
+)]
 pub(crate) fn save_debug_frame(width: u32, height: u32, rgba: Vec<u8>) -> Result<String, String> {
     if width == 0 || height == 0 || width > 2048 || height > 2048 {
         return Err("invalid debug frame size".to_string());
@@ -2120,7 +2140,10 @@ pub(crate) async fn get_orchard_stream_metrics(
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 pub(crate) async fn send_orchard_pointer(
     state: tauri::State<'_, StreamManager>,
     x: u16,
@@ -2173,7 +2196,10 @@ pub(crate) async fn send_orchard_keysym(
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 pub(crate) async fn send_orchard_gamepad(
     state: tauri::State<'_, StreamManager>,
     id: u8,
@@ -2224,7 +2250,6 @@ pub(crate) async fn set_orchard_bitrate(
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use orchardpane_transport::AudioFrame;

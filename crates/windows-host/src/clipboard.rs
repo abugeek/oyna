@@ -4,7 +4,10 @@
 //! operations retry briefly because another process can hold the clipboard
 //! open while the user copies text.
 
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use std::time::Duration;
 

@@ -3,12 +3,13 @@
 //! Synthesizes mouse movements, clicks, wheel scrolls, and keyboard events using
 //! OS-native input APIs (Win32 `SendInput`), with stateful tracking to release all keys on exit.
 
-#![allow(
+#![expect(
     unsafe_code,
     clippy::borrow_as_ptr,
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap,
-    clippy::unnecessary_mut_passed
+    clippy::unnecessary_mut_passed,
+    reason = "this module implements the platform FFI boundary"
 )]
 
 pub mod keysym;

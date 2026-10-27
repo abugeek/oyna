@@ -218,7 +218,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[allow(clippy::unwrap_used, clippy::expect_used)]
     fn pairing_keyring_account_namespaces_and_round_trips_the_address() {
         let address = "192.168.1.50:5901";
         let account = pairing_keyring_account(address);
@@ -231,7 +230,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::unwrap_used, clippy::expect_used)]
     fn test_saved_peer_profile_serialization() {
         let profile = SavedPeerProfile {
             id: "peer-test-1".into(),

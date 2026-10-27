@@ -45,7 +45,10 @@ use crate::protocol::{
 };
 
 #[derive(Debug, Clone)]
-#[allow(clippy::struct_excessive_bools)] // independent command-line switches
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent configuration switches are clearer as booleans"
+)] // independent command-line switches
 pub struct HostArgs {
     pub bind: String,
     pub port: u16,
@@ -1523,7 +1526,10 @@ fn handle_audio_control(
     true
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 async fn send_ack(
     tx: &mpsc::Sender<Vec<u8>>,
     status: u8,
@@ -1556,7 +1562,10 @@ async fn send_ack(
     .await;
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 async fn send_ack_with_nonce(
     tx: &mpsc::Sender<Vec<u8>>,
     status: u8,
@@ -1717,7 +1726,6 @@ fn nal_ranges(data: &[u8]) -> Vec<(usize, usize, usize)> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     #[test]
     fn stream_buttons_map_to_the_injector_convention() {

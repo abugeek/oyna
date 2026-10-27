@@ -15,7 +15,10 @@
 //! * Context handles are owned by a Kotlin `AutoCloseable` wrapper and freed
 //!   deterministically via [`Java_dev_orchardpane_mobile_PairingV2Native_nativeCtxFree`].
 
-#![allow(unsafe_code, clippy::missing_safety_doc, unreachable_pub)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -392,7 +395,6 @@ pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeServerR
 /// `client_id_out` (with its length in `client_id_len_out[0]`), and returns the
 /// 36-byte `OPS2` server confirmation frame.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeServerVerify(
     env: JNIEnv<'_>,
     _class: JObject<'_>,
@@ -633,7 +635,6 @@ fn derive_vector_bytes(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #[expect(
     clippy::indexing_slicing,
     reason = "the JNI golden-vector test slices a fixed packed result"

@@ -373,7 +373,10 @@ pub fn encode_raw_rect(
 }
 
 /// Encodes a rectangular region with optional Red/Blue swap when client requests BGRA.
-#[allow(clippy::chunks_exact_to_as_chunks)]
+#[expect(
+    clippy::chunks_exact_to_as_chunks,
+    reason = "the 4-byte chunk maps directly to the pixel loop"
+)]
 pub fn encode_raw_rect_with_format(
     frame_rgba: &[u8],
     frame_width: u16,
@@ -616,7 +619,11 @@ pub fn encode_zrle_rect_stream(
 /// Encodes a dirty rectangle using OrchardStream SIMD 64-bit XOR delta + LZ4 or Zstd level 1 compression.
 /// When `is_keyframe` is true, sends raw frame pixels without XOR delta (flags & 0x01 == 0),
 /// allowing late joiners or resolution resizes to heal their canvas immediately.
-#[allow(clippy::too_many_arguments, clippy::chunks_exact_to_as_chunks)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::chunks_exact_to_as_chunks,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 #[expect(
     clippy::indexing_slicing,
     reason = "the rectangle was validated against the frame and previous-frame buffers with checked arithmetic above"
@@ -1107,7 +1114,10 @@ where
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments, clippy::chunks_exact_to_as_chunks)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 async fn handle_client_session<S, F>(
     mut stream: S,
     guest_id: &str,
@@ -1730,12 +1740,7 @@ where
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::manual_assert
-)]
+#[expect(clippy::manual_assert, reason = "test code may use unwrap")]
 mod tests {
     use super::*;
     use tokio::net::TcpStream;

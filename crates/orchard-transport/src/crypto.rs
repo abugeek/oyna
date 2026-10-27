@@ -384,7 +384,6 @@ fn nonce(session_id: u32, counter: u64) -> Nonce {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::panic)]
 #[expect(
     clippy::indexing_slicing,
     reason = "tests index fixed-size packet fixtures and use small literal casts"

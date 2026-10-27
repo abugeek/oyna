@@ -9,15 +9,12 @@
 //! 6. Input Injector keysym translation and guest permissions gating.
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::panic,
+#[expect(
     clippy::cast_sign_loss,
     clippy::unnecessary_wraps,
     clippy::assert_is_empty,
-    clippy::bool_assert_comparison,
-    clippy::ignored_unit_patterns,
-    clippy::collapsible_match
+    clippy::collapsible_match,
+    reason = "test code may use unwrap"
 )]
 mod tests {
     use std::net::IpAddr;

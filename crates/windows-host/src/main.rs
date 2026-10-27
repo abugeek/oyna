@@ -3,9 +3,6 @@
 //! Run `orchardpane-win-host --port 5901 --fps 120 --bitrate 80000`, then
 //! connect from the OrchardPane viewer with `Transport: UDP OPV2`.
 
-#![allow(unreachable_pub)]
-#![allow(clippy::cast_precision_loss)]
-
 #[cfg(target_os = "windows")]
 use std::env;
 use std::error::Error;

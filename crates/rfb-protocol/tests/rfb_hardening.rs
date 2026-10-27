@@ -4,7 +4,12 @@
 //! tests exercise the same framing path as a remote client. Each test asserts
 //! both the absence of an injected event and that the host closed the session.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code may use unwrap"
+)]
 
 use std::time::Duration;
 

@@ -179,7 +179,6 @@ pub fn pad_be_bytes(raw: &[u8], target_len: usize) -> Vec<u8> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 

@@ -14,7 +14,10 @@
 //! state is shared across threads except the atomics used for statistics and the
 //! ABR controller.
 
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -808,7 +811,10 @@ enum Command {
     SetAudioRedundancy(u8),
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 fn sender_loop(
     queue: &CommandQueue,
     socket: &UdpSocket,
@@ -1040,7 +1046,10 @@ fn seal_packet<'a>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 fn send_paced(
     socket: &UdpSocket,
     pacer: &mut Pacer,
@@ -1119,7 +1128,6 @@ pub enum SenderError {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #[expect(
     clippy::indexing_slicing,
     reason = "tests index fixed-size packet fixtures and use small literal casts"

@@ -1252,7 +1252,10 @@ impl MacSessionHandle {
                                     .as_micros(),
                             )
                             .unwrap_or(0);
-                            #[allow(clippy::cast_precision_loss)]
+                            #[expect(
+                                clippy::cast_precision_loss,
+                                reason = "metrics intentionally convert integers to floating point"
+                            )]
                             let turnaround_ms = (now_us.saturating_sub(sent_us)) as f64 / 1000.0;
                             {
                                 let mut engine = engine_reader.lock().await;
@@ -1333,7 +1336,10 @@ impl MacSessionHandle {
                                 .as_micros(),
                         )
                         .unwrap_or(0);
-                        #[allow(clippy::cast_precision_loss)]
+                        #[expect(
+                            clippy::cast_precision_loss,
+                            reason = "metrics intentionally convert integers to floating point"
+                        )]
                         let rtt_ms = (now_us.saturating_sub(timestamp_us)) as f64 / 1000.0;
                         let mut engine = engine_reader.lock().await;
                         let fps = engine.metrics.stream_fps;

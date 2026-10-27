@@ -385,7 +385,6 @@ impl WindowsGdiCapturer {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use windows_sys::Win32::System::Threading::{

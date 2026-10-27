@@ -9,7 +9,10 @@
 //! from a matching `opv2_sender_new`; the caller must stop using a handle before
 //! calling `opv2_sender_free`.
 
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use std::ffi::{CStr, c_char, c_void};
 use std::net::IpAddr;
@@ -499,7 +502,6 @@ pub unsafe extern "C" fn opv2_sender_nack(
 /// `sender` must be a live handle. `out_decision` must be null or point to
 /// writable storage for [`Opv2Decision`].
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn opv2_sender_feedback(
     sender: *mut c_void,
     received_packets: u32,

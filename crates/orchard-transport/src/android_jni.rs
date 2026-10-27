@@ -2,7 +2,11 @@
 //!
 //! The Android client owns one handle per connection and calls every method
 //! from a single UDP coroutine, matching the iOS adapter's confinement rules.
-#![allow(unsafe_code, clippy::missing_safety_doc, unreachable_pub)]
+#![expect(
+    unsafe_code,
+    unreachable_pub,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use std::ffi::c_void;
 use std::slice;

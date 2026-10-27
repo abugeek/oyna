@@ -3,13 +3,13 @@
 //! The Kotlin class `dev.orchardpane.mobile.Opv2Sender` owns one handle per
 //! viewer. The sender runs its own worker thread (FEC, pacing, retransmit
 //! cache), so Kotlin only hands over encoded access units and control reports.
-#![allow(
+#![expect(
     unsafe_code,
-    clippy::missing_safety_doc,
     unreachable_pub,
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap,
-    clippy::cast_possible_truncation
+    clippy::cast_possible_truncation,
+    reason = "this module implements the platform FFI boundary"
 )]
 
 use std::ffi::{CString, c_void};
@@ -28,7 +28,6 @@ use crate::ffi::{
 const INVALID: jint = -1;
 
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeNew(
     mut env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -147,7 +146,6 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeSendFrame(
 }
 
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeSendAudio(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -217,7 +215,6 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeNack(
 /// Applies a receiver report. `out` receives four ints: target bitrate (bps),
 /// FEC parity shards, `changed | reason << 8`, and resolution percent.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeFeedback(
     env: JNIEnv<'_>,
     _this: JObject<'_>,

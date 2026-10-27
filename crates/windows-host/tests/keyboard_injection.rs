@@ -18,7 +18,10 @@
 //! ```
 
 #![cfg(target_os = "windows")]
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

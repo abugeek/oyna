@@ -3,7 +3,11 @@
 //! The policy owns no platform state. Swift supplies runtime capabilities and
 //! one-sample measurements; the adapter returns the mode the policy would
 //! choose. Handles are confined to the caller's stream actor.
-#![allow(unsafe_code, clippy::missing_safety_doc)]
+#![expect(
+    unsafe_code,
+    clippy::missing_safety_doc,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use std::ffi::c_void;
 use std::ptr;

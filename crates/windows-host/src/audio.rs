@@ -4,7 +4,7 @@
 //! format to 48 kHz stereo signed 16-bit PCM, and emits 20 ms frames: PCM as
 //! OPV1 type 13 on the writer channel, or (when the client negotiated it)
 //! Opus as OPV2 audio datagrams when UDP is active, else type 13 encoding 2.
-#![allow(
+#![expect(
     unsafe_code,
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -12,7 +12,8 @@
     clippy::manual_let_else,
     clippy::needless_pass_by_value,
     clippy::too_many_arguments,
-    clippy::uninlined_format_args
+    clippy::uninlined_format_args,
+    reason = "this module implements the platform FFI boundary"
 )]
 
 use std::sync::Arc;

@@ -3,9 +3,18 @@
 //! Provides H.264 Annex-B encoding for non-Nvidia GPUs (AMD Radeon, Intel Arc / Iris / UHD,
 //! Qualcomm Snapdragon, and Microsoft software CPU fallback).
 
-#![allow(unsafe_code)]
-#![allow(clippy::cast_sign_loss)]
-#![allow(clippy::cast_possible_wrap)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
+#![expect(
+    clippy::cast_sign_loss,
+    reason = "the Win32 field is a bit pattern, not a signed quantity"
+)]
+#![expect(
+    clippy::cast_possible_wrap,
+    reason = "the Win32 field is a bit pattern, not a signed quantity"
+)]
 
 use std::mem::ManuallyDrop;
 
@@ -342,7 +351,6 @@ pub fn is_h264_keyframe(data: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 

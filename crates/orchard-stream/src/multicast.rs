@@ -490,7 +490,6 @@ impl MulticastReceiver {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::nonminimal_bool)]
 mod tests {
     use super::*;
 

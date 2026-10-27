@@ -164,7 +164,10 @@ pub(crate) fn stream_default_host() -> Option<String> {
 /// unconditional on macOS; it is the only observability channel a packaged
 /// webview exposes.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the API deliberately takes ownership"
+)]
 pub(crate) fn ui_trace(event: String, detail: Option<String>) {
     append(&format!(
         "[ui] {event}{}",

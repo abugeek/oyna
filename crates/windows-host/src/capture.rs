@@ -5,9 +5,15 @@
 //! native refresh. The duplication texture is BGRA8; NVENC consumes it
 //! directly through a registered D3D11 resource.
 
-#![allow(unsafe_code)]
-#![allow(clippy::borrow_as_ptr)]
-#![allow(clippy::needless_pass_by_value)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
+#![expect(clippy::borrow_as_ptr, reason = "the Win32 FFI requires a raw pointer")]
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "the API deliberately takes ownership"
+)]
 
 use std::io::{self, BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -691,7 +697,10 @@ impl WgcCaptureControl {
 
 /// Runs the WGC capture side of the worker pipe. The parent starts one child
 /// per session, so even a WinRT teardown fault cannot poison the next stream.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 pub fn run_wgc_worker(
     monitor_index: usize,
     fps: u32,
@@ -1802,7 +1811,10 @@ fn encode_and_send(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 fn initialize_encoder(
     device: &ID3D11Device,
     source_desc: &D3D11_TEXTURE2D_DESC,
@@ -2228,7 +2240,6 @@ pub fn qpc_us(qpc: u64) -> u64 {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use std::io::Cursor;

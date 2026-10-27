@@ -1391,7 +1391,6 @@ fn abort_error(reason: u8, detail: u8) -> PairingError {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[expect(
     clippy::indexing_slicing,
     reason = "tests slice fixed-size pairing frames"

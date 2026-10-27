@@ -3,13 +3,13 @@
 //! Provides cross-platform monitor enumeration, hardware/GDI frame capture,
 //! 64x64 SIMD dirty-tile damage tracking, and anti-mirror window exclusion.
 
-#![allow(
+#![expect(
     unsafe_code,
     clippy::borrow_as_ptr,
     clippy::cast_sign_loss,
     clippy::chunks_exact_to_as_chunks,
-    clippy::assigning_clones,
-    clippy::map_unwrap_or
+    clippy::map_unwrap_or,
+    reason = "this module implements the platform FFI boundary"
 )]
 
 pub mod differ;
@@ -253,7 +253,6 @@ pub fn create_capturer(display: &DisplayInfo) -> Result<Box<dyn ScreenCapturer>,
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 

@@ -80,7 +80,10 @@ pub fn available() -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::cast_precision_loss, clippy::unwrap_used)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "metrics intentionally convert integers to floating point"
+)]
 mod tests {
     use super::*;
 

@@ -8,8 +8,6 @@
 //! Rust routes complete HEVC access units here instead of the webview channel
 //! when native presentation is active. WebCodecs remains the fallback.
 
-#![allow(unsafe_code)]
-
 use serde::Serialize;
 #[cfg(target_os = "macos")]
 use std::sync::Once;
@@ -20,7 +18,6 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 #[path = "native_video_windows.rs"]
 mod win;
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VideoRect {
     pub x: f64,
@@ -29,7 +26,10 @@ pub(crate) struct VideoRect {
     pub height: f64,
 }
 
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent configuration switches are clearer as booleans"
+)]
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NativeVideoStats {
@@ -480,7 +480,10 @@ pub(crate) use stub::{
 };
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 pub(crate) async fn enable_native_video(
     window: tauri::WebviewWindow,
     x: f64,

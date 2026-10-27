@@ -132,7 +132,10 @@ impl Hello {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 pub fn hello_ack(
     status: u8,
     codec: u8,
@@ -164,7 +167,10 @@ pub fn hello_ack(
 
 /// Like [`hello_ack`], with the host's per-session nonce appended after the uplink
 /// flags byte (payload 41 bytes) when the session uses per-session media keys.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 pub fn hello_ack_with_nonce(
     status: u8,
     codec: u8,
@@ -556,7 +562,6 @@ fn read_i16(bytes: &[u8], offset: usize) -> Option<i16> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 

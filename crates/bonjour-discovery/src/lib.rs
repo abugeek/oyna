@@ -600,7 +600,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[allow(clippy::unwrap_used)]
     fn test_local_ip_set_contains_loopback_and_primary_nic() {
         let local_ips = get_local_ip_set();
         assert!(local_ips.contains(&IpAddr::V4(Ipv4Addr::LOCALHOST)));
@@ -611,7 +610,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::unwrap_used)]
     fn test_pick_primary_ip_prefers_routable_ipv4() {
         let fe80: IpAddr = "fe80::1ff:fe00:1".parse().unwrap();
         let ipv4: IpAddr = "192.168.1.42".parse().unwrap();
@@ -668,7 +666,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::unwrap_used, clippy::expect_used)]
     fn test_deduplicate_mdns_ipv6_and_subnet_ipv4() {
         let mut map = HashMap::new();
         let mdns_peer = DiscoveredMac {
@@ -698,7 +695,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::unwrap_used, clippy::expect_used)]
     fn test_multi_homed_host_deduplication() {
         let mut map = HashMap::new();
         let ethernet = DiscoveredMac {

@@ -3,7 +3,10 @@
 //! A viewer that passed pairing (or connected on a legacy LAN host) still has
 //! to be approved by whoever sits at the host before any capture starts.
 
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use std::net::SocketAddr;
 use std::time::Duration;

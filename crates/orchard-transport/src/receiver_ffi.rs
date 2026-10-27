@@ -1,6 +1,9 @@
 //! C adapter for the existing FEC/reordering receiver. Handles are confined to
 //! the caller's decoder actor. Returned frame storage lives until the next pop.
-#![allow(unsafe_code, clippy::missing_safety_doc)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use crate::{
     AudioJitter, CompletedFrame, FrameReorderer, NackPolicy, Receiver, ReleasedAudio,
@@ -532,7 +535,6 @@ pub unsafe extern "C" fn opv2_receiver_free(handle: *mut c_void) {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 #[expect(
     clippy::cast_possible_truncation,
     reason = "tests index fixed-size packet fixtures and use small literal casts"

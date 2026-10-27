@@ -831,7 +831,10 @@ fn fill_tile(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 fn fill_run(
     out: &mut [u8],
     stride: usize,
@@ -1025,7 +1028,6 @@ pub fn decode_zrle_tiles(data: &[u8], width: u16, height: u16) -> Result<Vec<u8>
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use flate2::{Compress, Compression, FlushCompress};

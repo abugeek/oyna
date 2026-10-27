@@ -1,6 +1,8 @@
 //! OrchardPane Windows NVENC game host library.
-#![allow(unreachable_pub)]
-#![allow(clippy::cast_precision_loss)]
+#![expect(
+    clippy::cast_precision_loss,
+    reason = "metrics intentionally convert integers to floating point"
+)]
 
 #[cfg(target_os = "windows")]
 pub mod audio;

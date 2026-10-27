@@ -6,7 +6,10 @@
 //! captured by the overlay and emitted as a Tauri event; the React canvas
 //! dispatches a matching pointer event so the normal input path is preserved.
 
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
@@ -131,7 +134,6 @@ fn ensure_log_hook() {
     });
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 extern "C" fn native_input(action: i32, x: i32, y: i32, buttons: i32, wheel: i32) {
     let window = WINDOW.lock().ok().and_then(|guard| guard.as_ref().cloned());
     if let Some(window) = window {
@@ -217,7 +219,10 @@ fn physical(value: f64, scale: f64) -> i32 {
     (value * scale).round() as i32
 }
 
-#[allow(clippy::bool_to_int_with_if)]
+#[expect(
+    clippy::bool_to_int_with_if,
+    reason = "the C API expects an integer boolean"
+)]
 pub(crate) fn set_stream_codec(codec: &str) {
     let id = if codec.eq_ignore_ascii_case("av1") {
         3
@@ -454,7 +459,10 @@ pub(crate) fn stats() -> NativeVideoStats {
         layer_status: status,
         ready: status == 1,
         needs_keyframe: needs_keyframe != 0,
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "metrics intentionally convert integers to floating point"
+        )]
         present_latency_ms: (PRESENT_LATENCY_US.load(Ordering::Relaxed) as f64) / 1_000.0,
     }
 }

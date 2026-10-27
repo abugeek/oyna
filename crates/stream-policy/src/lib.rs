@@ -715,7 +715,6 @@ impl Policy {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::{
         Capabilities, Codec, CodecCapability, Decision, Intent, Measurements, Mode, Policy,
