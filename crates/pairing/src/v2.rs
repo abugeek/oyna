@@ -535,6 +535,8 @@ impl PairV2ServerState {
             Some(context.as_slice()),
         )
         .map_err(|_| PairingError::MalformedMessage("invalid PAKE point"))?;
+        // The PIN is not needed after this run; clear our copy.
+        self.pin = Zeroizing::new(String::new());
         let pake_s = step2.packet();
         let mut shared = step2.shared_keys();
         let mut k1 = shared.k1;
@@ -674,6 +676,10 @@ where
     hello.push(header[1]);
     hello.extend_from_slice(&rest);
 
+    if let Err(error) = pins.begin_attempt() {
+        send_abort_for(stream, &error).await;
+        return Err(error);
+    }
     let mut state = PairV2ServerState::new(pins.pin(), channel_binding)?;
     let reply = match state.respond(&hello) {
         Ok(reply) => reply,
@@ -682,7 +688,6 @@ where
             return Err(error);
         }
     };
-    pins.begin_attempt()?;
     write_all_timeout(stream, &reply).await?;
 
     let mut confirm_head = [0u8; 4];
@@ -709,11 +714,12 @@ where
             Ok(PairV2Server { client_id, token })
         }
         Err(error) => {
-            send_abort_for(stream, &error).await;
             let limit = pins.record_failure(peer);
             if matches!(limit, Err(PairingError::TooManyAttempts)) {
+                send_abort(stream, AbortReason::TooManyAttempts, 0).await;
                 Err(PairingError::TooManyAttempts)
             } else {
+                send_abort_for(stream, &error).await;
                 Err(error)
             }
         }
@@ -803,6 +809,7 @@ where
             if !policy.allow_legacy_pairing {
                 return Err(PairingError::LegacyRejected);
             }
+            tracker.begin_attempt()?;
             read_exact_timeout(stream, &mut token).await?;
             let expected = PairingKey::from_pin(tracker.pin());
             if !constant_time_eq(&token, expected.token()) {
@@ -1027,7 +1034,19 @@ where
     S: AsyncRead + Unpin,
 {
     let mut head = [0u8; 5];
-    read_exact_timeout(stream, &mut head).await?;
+    let first = timeout(AUTH_TIMEOUT, stream.read(&mut head[..1]))
+        .await
+        .map_err(|_| {
+            PairingError::Io(std::io::Error::new(
+                ErrorKind::TimedOut,
+                "pairing read timed out",
+            ))
+        })??;
+    if first == 0 {
+        // A v1 host rejects the OPA2 hello by closing without a reply.
+        return Err(PairingError::LegacyRejected);
+    }
+    read_exact_timeout(stream, &mut head[1..]).await?;
     let magic = &head[..4];
     if magic == SERVER_REPLY_MAGIC {
         let mut rest = [0u8; PAKE_STEP2_LEN];
@@ -1342,6 +1361,19 @@ mod tests {
             let mut hello = [0u8; MAX_CLIENT_HELLO_LEN];
             let _ = server_io.read(&mut hello).await;
             server_io.write_all(b"OPA1\x01").await.expect("v1 reply");
+        };
+        let client = pair_v2_client(&mut client_io, PIN, CLIENT_ID, &BINDING);
+        let (client, ()) = tokio::join!(client, server);
+        assert!(matches!(client, Err(PairingError::LegacyRejected)));
+    }
+
+    #[tokio::test]
+    async fn v2_client_maps_silent_v1_host_to_legacy_rejected() {
+        let (mut client_io, mut server_io) = duplex(4096);
+        let server = async {
+            let mut hello = [0u8; MAX_CLIENT_HELLO_LEN];
+            let _ = server_io.read(&mut hello).await;
+            drop(server_io);
         };
         let client = pair_v2_client(&mut client_io, PIN, CLIENT_ID, &BINDING);
         let (client, ()) = tokio::join!(client, server);

@@ -364,6 +364,12 @@ Host dispatch (`accept_pairing`) reads the 4-byte magic with a timeout:
 | `OPA2`, other version | any | any | `OPAE` reason 5 + `UnsupportedVersion(v)` |
 | anything else | any | any | `OPAE` reason 6 + `MalformedMessage` |
 
+The legacy OPA1 PIN path keeps the old deterministic `SHA-256(pin)` token, so it
+remains brute-forceable offline. It is acceptable only as a temporary
+compatibility window: it is behind `allow_legacy_pairing`, still governed by the
+PIN tracker, and must be turned off when WS-03b ships. v2 clients never select
+it automatically.
+
 Client side:
 
 - `open_paired` (existing) is the v1 path.
