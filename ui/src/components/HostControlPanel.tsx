@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, type FC } from "react";
 import type { DisplayInfo, HostAddressInfo, HostStatus } from "../types/ipc";
-import { ipc, onIpcEvent, warnOnReject } from "../lib/ipc";
+import { ipc, useIpcEvent } from "../lib/ipc";
 
 export const HostControlPanel: FC = () => {
   const [running, setRunning] = useState<boolean>(false);
@@ -66,18 +66,17 @@ export const HostControlPanel: FC = () => {
         console.warn("Failed to get host addresses:", err);
       });
 
-    const unlistenStarted = onIpcEvent("host-started", () => {
-      void refreshStatus();
-    });
-    const unlistenStopped = onIpcEvent("host-stopped", () => {
-      void refreshStatus();
-    });
-
     return () => {
       cancelled = true;
-      unlistenStarted.then((fn) => fn()).catch(warnOnReject("unlisten host-started"));
-      unlistenStopped.then((fn) => fn()).catch(warnOnReject("unlisten host-stopped"));
     };
+  }, [refreshStatus]);
+
+  useIpcEvent("host-started", () => {
+    void refreshStatus();
+  }, [refreshStatus]);
+
+  useIpcEvent("host-stopped", () => {
+    void refreshStatus();
   }, [refreshStatus]);
 
   const toggleHosting = async () => {

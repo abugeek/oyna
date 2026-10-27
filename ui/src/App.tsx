@@ -12,7 +12,7 @@ import type {
   SavedPeerProfile,
   PeerOsKind,
 } from "./types/ipc";
-import { ipc, onIpcEvent, warnOnReject } from "./lib/ipc";
+import { ipc, useIpcEvent, warnOnReject } from "./lib/ipc";
 
 function detectOsKind(isApple: boolean, desktopName: string, selectedKind: PeerOsKind): PeerOsKind {
   if (selectedKind && selectedKind !== "unknown") return selectedKind;
@@ -347,85 +347,62 @@ export function App() {
   }, [handleScanLan]);
 
   // Listen to remote resize, disconnect, and clipboard updates
-  useEffect(() => {
-    const unlistenResized = onIpcEvent("peer-resized", (event) => {
-      const { mac_id, width, height } = event.payload;
-      setPeers((prev) =>
-        prev.map((p) => (p.id === mac_id ? { ...p, width, height } : p))
-      );
-    });
+  useIpcEvent("peer-resized", (payload) => {
+    const { mac_id, width, height } = payload;
+    setPeers((prev) =>
+      prev.map((p) => (p.id === mac_id ? { ...p, width, height } : p))
+    );
+  }, []);
 
-    const unlistenDisconnected = onIpcEvent("peer-disconnected", (event) => {
-      const { mac_id, reason } = event.payload;
-      setPeers((prev) =>
-        prev.map((p) => (p.id === mac_id ? { ...p, connected: false } : p))
-      );
-      if (reason && !reason.includes("cleanly")) {
-        setConnectionError(`Peer ${mac_id} disconnected: ${reason}`);
+  useIpcEvent("peer-disconnected", (payload) => {
+    const { mac_id, reason } = payload;
+    setPeers((prev) =>
+      prev.map((p) => (p.id === mac_id ? { ...p, connected: false } : p))
+    );
+    if (reason && !reason.includes("cleanly")) {
+      setConnectionError(`Peer ${mac_id} disconnected: ${reason}`);
+    }
+    scheduleAutoReconnect(mac_id);
+  }, [scheduleAutoReconnect]);
+
+  useIpcEvent("mac-clipboard-update", (payload) => {
+    if (payload.text) {
+      lastCopiedTextRef.current = payload.text;
+      navigator.clipboard.writeText(payload.text).catch((err: unknown) => {
+        console.warn("Failed to write to local clipboard:", err);
+      });
+    }
+  }, []);
+
+  useIpcEvent("host-clipboard-update", (payload) => {
+    if (payload.text) {
+      lastCopiedTextRef.current = payload.text;
+      navigator.clipboard.writeText(payload.text).catch((err: unknown) => {
+        console.warn("Failed to write to local clipboard from host update:", err);
+      });
+    }
+  }, []);
+
+  useIpcEvent("hook-key-event", (payload) => {
+    const currentActive = activePeerIdRef.current;
+    if (!currentActive) return;
+    if (payload.type === "gesture" && payload.gesture) {
+      const peerOs = peersRef.current.find((p) => p.id === currentActive)?.osKind;
+      let mappedGesture: MacSystemGesture = payload.gesture;
+      if (peerOs === "windows" || peerOs === "linux") {
+        if (payload.gesture === "Spotlight") mappedGesture = "WinSearch";
+        if (payload.gesture === "AppSwitcherNext") mappedGesture = "WinTaskView";
       }
-      scheduleAutoReconnect(mac_id);
-    });
-
-    const unlistenClipboard = onIpcEvent("mac-clipboard-update", (event) => {
-      if (event.payload.text) {
-        lastCopiedTextRef.current = event.payload.text;
-        navigator.clipboard.writeText(event.payload.text).catch((err: unknown) => {
-          console.warn("Failed to write to local clipboard:", err);
-        });
-      }
-    });
-
-
-    const unlistenHostClipboard = onIpcEvent("host-clipboard-update", (event) => {
-      if (event.payload.text) {
-        lastCopiedTextRef.current = event.payload.text;
-        navigator.clipboard.writeText(event.payload.text).catch((err: unknown) => {
-          console.warn("Failed to write to local clipboard from host update:", err);
-        });
-      }
-    });
-
-
-    const unlistenHook = onIpcEvent("hook-key-event", (event) => {
-      const payload = event.payload;
-      const currentActive = activePeerIdRef.current;
-      if (!currentActive) return;
-      if (payload.type === "gesture" && payload.gesture) {
-        const peerOs = peersRef.current.find((p) => p.id === currentActive)?.osKind;
-        let mappedGesture: MacSystemGesture = payload.gesture;
-        if (peerOs === "windows" || peerOs === "linux") {
-          if (payload.gesture === "Spotlight") mappedGesture = "WinSearch";
-          if (payload.gesture === "AppSwitcherNext") mappedGesture = "WinTaskView";
-        }
-        triggerGesture(mappedGesture);
-      } else if (payload.type === "key" && payload.dom_code !== undefined && payload.down !== undefined) {
-        ipc("send_windows_key", {
-          macId: currentActive,
-          domCode: payload.dom_code,
-          keyChar: null,
-          down: payload.down,
-        }).catch(warnOnReject("send_windows_key"));
-      }
-    });
-
-    return () => {
-      unlistenResized.then((fn) => fn()).catch((err: unknown) => {
-        console.warn("Failed to unlisten from peer-resized:", err);
-      });
-      unlistenDisconnected.then((fn) => fn()).catch((err: unknown) => {
-        console.warn("Failed to unlisten from peer-disconnected:", err);
-      });
-      unlistenClipboard.then((fn) => fn()).catch((err: unknown) => {
-        console.warn("Failed to unlisten from mac-clipboard-update:", err);
-      });
-      unlistenHostClipboard.then((fn) => fn()).catch((err: unknown) => {
-        console.warn("Failed to unlisten from host-clipboard-update:", err);
-      });
-      unlistenHook.then((fn) => fn()).catch((err: unknown) => {
-        console.warn("Failed to unlisten from hook-key-event:", err);
-      });
-    };
-  }, [triggerGesture, scheduleAutoReconnect]);
+      triggerGesture(mappedGesture);
+    } else if (payload.type === "key" && payload.dom_code !== undefined && payload.down !== undefined) {
+      ipc("send_windows_key", {
+        macId: currentActive,
+        domCode: payload.dom_code,
+        keyChar: null,
+        down: payload.down,
+      }).catch(warnOnReject("send_windows_key"));
+    }
+  }, [triggerGesture]);
 
   const activePeer = peers.find((p) => p.id === activePeerId) ?? peers[0] ?? null;
   const isWindowsOrLinux = activePeer?.osKind === "windows" || activePeer?.osKind === "linux";

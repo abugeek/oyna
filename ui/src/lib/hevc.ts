@@ -123,7 +123,8 @@ export function parseHevcSps(sps: Uint8Array): HevcSpsInfo | null {
       levelIdc,
       numTemporalLayers: maxSubLayersMinusOne + 1,
     };
-  } catch {
+  } catch (err: unknown) {
+    console.debug("Malformed or truncated SPS bitstream:", err);
     return null;
   }
 }

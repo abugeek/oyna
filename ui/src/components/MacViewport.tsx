@@ -4,7 +4,7 @@ import type { StreamingQualityMode, StreamingMetrics } from "../types/ipc";
 import retinaShaderCode from "../shaders/retina_lanczos.wgsl?raw";
 import { TelemetryOverlay } from "./TelemetryOverlay";
 import { FileDropOverlay } from "./FileDropOverlay";
-import { ipc, onIpcEvent, warnOnReject } from "../lib/ipc";
+import { ipc, useIpcEvent, warnOnReject } from "../lib/ipc";
 
 interface Props {
   macId: string;
@@ -216,8 +216,8 @@ export const MacViewport: FC<Props> = ({
   }, []);
 
   // WebAudio API real-time audio playback listener
-  useEffect(() => {
-    if (!connected) return;
+  useIpcEvent("peer-audio-frame", (payload) => {
+    if (!connected || payload.mac_id !== macId || audioMuted) return;
     const decodeBase64 = (value: string): Uint8Array => {
       const binary = atob(value);
       const bytes = new Uint8Array(binary.length);
@@ -226,95 +226,69 @@ export const MacViewport: FC<Props> = ({
       }
       return bytes;
     };
-    const unlistenAudio = onIpcEvent("peer-audio-frame", (event) => {
-      if (event.payload.mac_id !== macId || audioMuted) return;
-      try {
-        if (!audioCtxRef.current) {
-          const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-          audioCtxRef.current = new AudioContextClass();
-        }
-        const ctx = audioCtxRef.current;
-        if (ctx.state === "suspended") {
-          void ctx.resume();
-        }
-        const rawBytes = decodeBase64(event.payload.pcm_i16_le_base64);
-        const sampleCount = Math.floor(rawBytes.length / 2);
-        if (sampleCount === 0) return;
-        const int16 = new Int16Array(rawBytes.buffer, rawBytes.byteOffset, sampleCount);
-        const channels = event.payload.channels || 1;
-        const sampleRate = event.payload.sample_rate || 44100;
-        const frames = Math.floor(sampleCount / channels);
-        if (frames === 0) return;
-        const audioBuffer = ctx.createBuffer(channels, frames, sampleRate);
-        for (let ch = 0; ch < channels; ch++) {
-          const channelData = audioBuffer.getChannelData(ch);
-          for (let i = 0; i < frames; i++) {
-            const sample = int16[i * channels + ch] ?? 0;
-            channelData[i] = sample / 32768.0;
-          }
-        }
-        const source = ctx.createBufferSource();
-        source.buffer = audioBuffer;
-        source.connect(ctx.destination);
-        const now = ctx.currentTime;
-        if (nextAudioTimeRef.current < now || nextAudioTimeRef.current > now + 0.35) {
-          nextAudioTimeRef.current = now + 0.015;
-        }
-        const startTime = nextAudioTimeRef.current;
-        source.start(startTime);
-        nextAudioTimeRef.current = startTime + audioBuffer.duration;
-      } catch (err: unknown) {
-        console.warn("Audio playback error:", err);
+    try {
+      if (!audioCtxRef.current) {
+        const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        audioCtxRef.current = new AudioContextClass();
       }
-    });
-
-    return () => {
-      unlistenAudio.then((u) => u()).catch(warnOnReject("event unlisten"));
-      nextAudioTimeRef.current = 0;
-    };
+      const ctx = audioCtxRef.current;
+      if (ctx.state === "suspended") {
+        void ctx.resume();
+      }
+      const rawBytes = decodeBase64(payload.pcm_i16_le_base64);
+      const sampleCount = Math.floor(rawBytes.length / 2);
+      if (sampleCount === 0) return;
+      const int16 = new Int16Array(rawBytes.buffer, rawBytes.byteOffset, sampleCount);
+      const channels = payload.channels || 1;
+      const sampleRate = payload.sample_rate || 44100;
+      const frames = Math.floor(sampleCount / channels);
+      if (frames === 0) return;
+      const audioBuffer = ctx.createBuffer(channels, frames, sampleRate);
+      for (let ch = 0; ch < channels; ch++) {
+        const channelData = audioBuffer.getChannelData(ch);
+        for (let i = 0; i < frames; i++) {
+          const sample = int16[i * channels + ch] ?? 0;
+          channelData[i] = sample / 32768.0;
+        }
+      }
+      const source = ctx.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(ctx.destination);
+      const now = ctx.currentTime;
+      if (nextAudioTimeRef.current < now || nextAudioTimeRef.current > now + 0.35) {
+        nextAudioTimeRef.current = now + 0.015;
+      }
+      const startTime = nextAudioTimeRef.current;
+      source.start(startTime);
+      nextAudioTimeRef.current = startTime + audioBuffer.duration;
+    } catch (err: unknown) {
+      console.warn("Audio playback error:", err);
+    }
   }, [connected, macId, audioMuted]);
 
   // Listen for remote multi-display list updates
-  useEffect(() => {
-    if (!connected) return;
-    const unlistenDisplays = onIpcEvent("peer-displays-updated", (event) => {
-      if (event.payload.mac_id !== macId) return;
-      setRemoteDisplays(event.payload.displays);
-      if (event.payload.active_display_id !== undefined) {
-        setActiveDisplayId(event.payload.active_display_id);
-      }
-    });
-
-    return () => {
-      unlistenDisplays.then((u) => u()).catch(warnOnReject("event unlisten"));
-    };
+  useIpcEvent("peer-displays-updated", (payload) => {
+    if (!connected || payload.mac_id !== macId) return;
+    setRemoteDisplays(payload.displays);
+    if (payload.active_display_id !== undefined) {
+      setActiveDisplayId(payload.active_display_id);
+    }
   }, [connected, macId]);
 
   // Listen for remote cursor position updates (CursorPos -232). Coalesce to
   // one React update per animation frame to avoid re-render storms.
-  useEffect(() => {
-    if (!connected) return;
-    const unlistenCursorMoved = onIpcEvent("peer-cursor-moved", (event) => {
-      if (event.payload.peerId !== macId) return;
-      pendingCursorRef.current = { x: event.payload.x, y: event.payload.y };
-      if (cursorFrameRef.current !== null) return;
-      cursorFrameRef.current = window.requestAnimationFrame(() => {
-        cursorFrameRef.current = null;
-        const pending = pendingCursorRef.current;
-        pendingCursorRef.current = null;
-        if (pending) {
-          setRemoteCursor(pending);
-        }
-      });
-    });
-
-    return () => {
-      unlistenCursorMoved.then((u) => u()).catch(warnOnReject("event unlisten"));
-      if (cursorFrameRef.current !== null) {
-        window.cancelAnimationFrame(cursorFrameRef.current);
-        cursorFrameRef.current = null;
+  useIpcEvent("peer-cursor-moved", (payload) => {
+    if (!connected || payload.peerId !== macId) return;
+    pendingCursorRef.current = { x: payload.x, y: payload.y };
+    if (cursorFrameRef.current !== null) return;
+    cursorFrameRef.current = window.requestAnimationFrame(() => {
+      cursorFrameRef.current = null;
+      const pending = pendingCursorRef.current;
+      pendingCursorRef.current = null;
+      if (pending) {
+        setRemoteCursor(pending);
       }
-    };
+    });
   }, [connected, macId]);
 
   // Preset changes are applied by the effect above, which keeps a single code
@@ -364,24 +338,17 @@ export const MacViewport: FC<Props> = ({
     [cancelEdgeDwell, edgeGlow, onEdgePortalTrigger]
   );
 
-  useEffect(() => {
-
-    const unlisten = onIpcEvent("file-transfer-progress", (event) => {
-      if (event.payload.mac_id === macId) {
-        setTransferProgress(event.payload.pct);
-        if (event.payload.completed) {
-          setTimeout(() => {
-            setTransferProgress(null);
-            setTransferFileName(null);
-            setIsDragging(false);
-          }, 800);
-        }
+  useIpcEvent("file-transfer-progress", (payload) => {
+    if (payload.mac_id === macId) {
+      setTransferProgress(payload.pct);
+      if (payload.completed) {
+        setTimeout(() => {
+          setTransferProgress(null);
+          setTransferFileName(null);
+          setIsDragging(false);
+        }, 800);
       }
-    });
-
-    return () => {
-      unlisten.then((fn) => fn()).catch(warnOnReject("event unlisten"));
-    };
+    }
   }, [macId]);
 
   const handleDropFiles = async (files: FileList) => {
@@ -784,39 +751,31 @@ export const MacViewport: FC<Props> = ({
   }, [connected, macId, handleBinaryFrame, rendererReady]);
 
   // Hardware cursor synchronization
-  useEffect(() => {
-    const unlistenCursor = onIpcEvent("mac-cursor-update", (event) => {
-      if (event.payload.mac_id !== macId) return;
-      const { width: cWidth, height: cHeight, hotspot_x, hotspot_y, rgba_base64 } = event.payload.cursor;
-      if (cWidth === 0 || cHeight === 0) {
-        setCursorStyle("none");
-        return;
+  useIpcEvent("mac-cursor-update", (payload) => {
+    if (payload.mac_id !== macId) return;
+    const { width: cWidth, height: cHeight, hotspot_x, hotspot_y, rgba_base64 } = payload.cursor;
+    if (cWidth === 0 || cHeight === 0) {
+      setCursorStyle("none");
+      return;
+    }
+    try {
+      const offscreen = document.createElement("canvas");
+      offscreen.width = cWidth;
+      offscreen.height = cHeight;
+      const oCtx = offscreen.getContext("2d");
+      if (!oCtx) return;
+      const binary = atob(rgba_base64);
+      const bytes = new Uint8ClampedArray(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
       }
-      try {
-        const offscreen = document.createElement("canvas");
-        offscreen.width = cWidth;
-        offscreen.height = cHeight;
-        const oCtx = offscreen.getContext("2d");
-        if (!oCtx) return;
-        const binary = atob(rgba_base64);
-        const bytes = new Uint8ClampedArray(binary.length);
-        for (let i = 0; i < binary.length; i++) {
-          bytes[i] = binary.charCodeAt(i);
-        }
-        const imgData = new ImageData(bytes, cWidth, cHeight);
-        oCtx.putImageData(imgData, 0, 0);
-        const dataUrl = offscreen.toDataURL("image/png");
-        setCursorStyle(`url(${dataUrl}) ${hotspot_x} ${hotspot_y}, default`);
-      } catch (err: unknown) {
-        console.warn("Failed to render hardware cursor:", err);
-      }
-    });
-
-    return () => {
-      unlistenCursor.then((unlisten) => unlisten()).catch((err: unknown) => {
-        console.warn("Failed to unlisten from cursor updates:", err);
-      });
-    };
+      const imgData = new ImageData(bytes, cWidth, cHeight);
+      oCtx.putImageData(imgData, 0, 0);
+      const dataUrl = offscreen.toDataURL("image/png");
+      setCursorStyle(`url(${dataUrl}) ${hotspot_x} ${hotspot_y}, default`);
+    } catch (err: unknown) {
+      console.warn("Failed to render hardware cursor:", err);
+    }
   }, [macId]);
 
   const toRemoteCoords = (e: MouseEvent<HTMLCanvasElement>): [number, number] => {

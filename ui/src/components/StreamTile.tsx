@@ -3,7 +3,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { probeOpusDecoder } from "../lib/opusAudio";
 import { TileOpusPlayer } from "../lib/tileAudio";
 import type { OrchardStreamInfo, SetOrchardAudioArgs } from "../types/ipc";
-import { ipc, onIpcEvent, warnOnReject } from "../lib/ipc";
+import { ipc, useIpcEvent, warnOnReject } from "../lib/ipc";
 
 const VIDEO_MESSAGE_KIND = 1;
 const CODEC_H264 = 1;
@@ -322,32 +322,18 @@ export const StreamTile: FC<StreamTileProps> = ({
   }, [closeDecoder, runSerial, streamId]);
 
   // The host or network dropped this stream: retry with backoff.
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-    onIpcEvent("orchard-stream-closed", (event) => {
-      if (event.payload !== streamId || !aliveRef.current) {
+  useIpcEvent(
+    "orchard-stream-closed",
+    (payload) => {
+      if (payload !== streamId || !aliveRef.current) {
         return;
       }
       closeDecoder();
       reconnectsRef.current = Math.max(reconnectsRef.current, 0);
       scheduleReconnect("The host closed the stream");
-    })
-      .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      })
-      .catch((error: unknown) => {
-        console.warn("stream-closed listener failed", error);
-      });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, [closeDecoder, scheduleReconnect, streamId]);
+    },
+    [closeDecoder, scheduleReconnect, streamId]
+  );
 
   // Pointer and keyboard input go to the tile that has focus.
   useEffect(() => {

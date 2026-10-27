@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import {
   buildHevcDescription,
@@ -16,20 +16,14 @@ import {
   probeOpusDecoder,
   type OpusFrame,
 } from "../lib/opusAudio";
-import type { SetOrchardAudioArgs } from "../types/ipc";
-import { ipc, onIpcEvent, warnOnReject } from "../lib/ipc";
-
-type StreamInfo = {
-  width: number;
-  height: number;
-  fps: number;
-  displayId: number;
-  pointWidth: number;
-  pointHeight: number;
-  pointerInPoints?: boolean;
-  codec: string;
-  transport?: string;
-};
+import type {
+  OrchardStreamInfo as StreamInfo,
+  OrchardHostInfo as OrchardHost,
+  StreamMetrics,
+  NativeVideoStats,
+  SetOrchardAudioArgs,
+} from "../types/ipc";
+import { ipc, useIpcEvent, warnOnReject } from "../lib/ipc";
 
 type PendingFrame = {
   frame: VideoFrame;
@@ -49,29 +43,6 @@ type Status = "idle" | "connecting" | "live" | "error";
 type CodecMode = "auto" | "av1" | "hevc" | "h264";
 type TransportMode = "tcp" | "udp";
 type LatencyMode = "smooth" | "low";
-
-type StreamMetrics = {
-  rttMs: number;
-  encodeMs: number;
-  transitMs: number;
-  captureAgeMs: number;
-  rttP95Ms: number;
-  encodeP95Ms: number;
-  transitP95Ms: number;
-  captureAgeP95Ms: number;
-  packetLossPct: number;
-  packetLossP95Pct: number;
-};
-
-type OrchardHost = {
-  name: string;
-  ip: string;
-  port: number;
-  codecs?: string[];
-  security?: string;
-  paired?: boolean;
-  features?: string[];
-};
 
 type HostCapabilities = {
   version?: number;
@@ -102,21 +73,6 @@ type SavedSettings = {
   matchRefresh?: boolean;
   relativeMouse?: boolean;
   nativeVideo?: boolean;
-};
-
-type NativeVideoStats = {
-  available: boolean;
-  active: boolean;
-  frames: number;
-  keyframes: number;
-  decoded: number;
-  presented: number;
-  codec: number;
-  failures: number;
-  layerStatus: number;
-  ready: boolean;
-  needsKeyframe: boolean;
-  presentLatencyMs: number;
 };
 
 const IS_MACOS = /Macintosh|Mac OS X/.test(navigator.userAgent);
@@ -174,7 +130,8 @@ function loadSettings(): SavedSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     return raw ? (JSON.parse(raw) as SavedSettings) : {};
-  } catch {
+  } catch (err: unknown) {
+    console.debug("Failed to read saved settings, using defaults:", err);
     return {};
   }
 }
@@ -358,6 +315,7 @@ export function StreamView({
   const nativeStallRef = useRef(0);
   const nativeKeyframeAtRef = useRef(0);
   const lastNativeEventIdRef = useRef(0);
+  const nativePointerLoggedRef = useRef(false);
   const [nativeStalled, setNativeStalled] = useState(false);
   const [nativeStats, setNativeStats] = useState<NativeVideoStats | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -465,7 +423,7 @@ export function StreamView({
         if (config.bitrateKbps) setBitrateKbps(config.bitrateKbps);
         if (config.pairingKey) setPairingCode(config.pairingKey);
       })
-      .catch(warnOnReject("StreamView.tsx:476"))
+      .catch(warnOnReject("loadTestConfig"))
       .finally(() => setTestConfigLoaded(true));
   }, []);
 
@@ -503,13 +461,14 @@ export function StreamView({
         gain.connect(context.destination);
         audioContextRef.current = context;
         audioGainRef.current = gain;
-      } catch {
+      } catch (err: unknown) {
+        console.warn("Failed to create AudioContext:", err);
         return null;
       }
     }
     const context = audioContextRef.current;
     if (context.state === "suspended") {
-      void context.resume().catch(warnOnReject("StreamView.tsx:520"));
+      void context.resume().catch(warnOnReject("audioContext.resume"));
     }
     return context;
   }, []);
@@ -519,8 +478,8 @@ export function StreamView({
     void probeOpusDecoder().then((supported) => {
       if (active) {
         opusSupportedRef.current = supported;
-        void ipc("ui_trace", { event: "opus-decoder-probe", detail: `supported=${supported}` }).catch((error: unknown) =>
-          console.warn("ui_trace failed", error),
+        void ipc("ui_trace", { event: "opus-decoder-probe", detail: `supported=${supported}` }).catch(
+          warnOnReject("ui_trace"),
         );
       }
     });
@@ -561,7 +520,7 @@ export function StreamView({
           void ipc("ui_trace", {
             event: "opus-decoded",
             detail: `outputs=${opusOutputsRef.current} frames=${data.numberOfFrames} rate=${data.sampleRate} channels=${data.numberOfChannels} format=${data.format ?? "none"} dropped=${audioDroppedRef.current} played=${audioPlayedRef.current}`,
-          }).catch((error: unknown) => console.warn("ui_trace failed", error));
+          }).catch(warnOnReject("ui_trace"));
         }
         const queue = audioQueueRef.current;
         const inputPts = opusPtsRef.current.shift() ?? data.timestamp;
@@ -645,13 +604,15 @@ export function StreamView({
     for (const source of audioSourcesRef.current) {
       try {
         source.stop();
-      } catch {
+      } catch (err: unknown) {
         // Already stopped by the audio clock.
+        console.debug("Audio source stop ignored:", err);
       }
       try {
         source.disconnect();
-      } catch {
+      } catch (err: unknown) {
         // The destination may already be gone.
+        console.debug("Audio source disconnect ignored:", err);
       }
     }
     audioSourcesRef.current = [];
@@ -711,7 +672,8 @@ export function StreamView({
       let buffer: AudioBuffer;
       try {
         buffer = context.createBuffer(channels, frames, sampleRate);
-      } catch {
+      } catch (err: unknown) {
+        console.warn("AudioContext createBuffer failed:", err);
         return;
       }
       const pcm = new DataView(
@@ -787,14 +749,16 @@ export function StreamView({
         }
         try {
           source.disconnect();
-        } catch {
+        } catch (err: unknown) {
           // Already disconnected during teardown.
+          console.debug("Audio source disconnect ignored:", err);
         }
       };
       try {
         source.start(context.currentTime + Math.max(0, remaining) / 1_000);
-      } catch {
+      } catch (err: unknown) {
         audioDroppedRef.current += 1;
+        console.warn("Audio source start failed:", err);
         continue;
       }
       audioSourcesRef.current.push(source);
@@ -802,8 +766,9 @@ export function StreamView({
         const oldest = audioSourcesRef.current.shift();
         try {
           oldest?.stop();
-        } catch {
+        } catch (err: unknown) {
           // The oldest source may have already ended.
+          console.debug("Oldest audio source stop ignored:", err);
         }
       }
       audioPlayedRef.current += 1;
@@ -838,7 +803,7 @@ export function StreamView({
         void ipc("ui_trace", {
           event: "audio-stats",
           detail: `played=${audioPlayedRef.current} dropped=${audioDroppedRef.current} late=${audioLateRef.current} overflow=${audioOverflowRef.current} queued=${audioQueueRef.current.length} headLeadMs=${leadMs.toFixed(0)}`,
-        }).catch((error: unknown) => console.warn("ui_trace failed", error));
+        }).catch(warnOnReject("ui_trace"));
       }
     }, 500);
     return () => window.clearInterval(timer);
@@ -854,9 +819,7 @@ export function StreamView({
         ensureAudioContext();
       }
       if (status === "live") {
-        await ipc("set_orchard_audio", audioArgs(enabled)).catch((error: unknown) =>
-          console.warn("set_orchard_audio failed", error),
-        );
+        await ipc("set_orchard_audio", audioArgs(enabled)).catch(warnOnReject("set_orchard_audio"));
       }
     },
     [audioArgs, ensureAudioContext, status, stopAudioPlayback],
@@ -922,8 +885,9 @@ export function StreamView({
           nativeVideo: nativeWanted,
         }),
       );
-    } catch {
+    } catch (err: unknown) {
       // Storage can be unavailable in hardened webviews; settings are a nicety.
+      console.debug("Failed to save settings to localStorage:", err);
     }
   }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, transportMode, latencyMode, quality, autoConnect, matchRefresh, relativeMouse, nativeWanted]);
 
@@ -987,8 +951,9 @@ export function StreamView({
         setHost(only.ip);
         setPort(String(only.port));
       }
-    } catch {
+    } catch (err: unknown) {
       // Discovery is only a shortcut; typing the address still works.
+      console.warn("Host discovery failed:", err);
     } finally {
       setScanning(false);
     }
@@ -1186,11 +1151,11 @@ export function StreamView({
     setStatus("idle");
   }, [clearPendingFrames, stopAudioPlayback]);
 
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    onIpcEvent("orchard-stream-closed", (event) => {
+  useIpcEvent(
+    "orchard-stream-closed",
+    (payload) => {
       // Tiles in the main grid use other stream ids; this overlay owns "default".
-      if (event.payload !== "default") {
+      if (payload !== "default") {
         return;
       }
       nativeActiveRef.current = false;
@@ -1204,15 +1169,9 @@ export function StreamView({
       setHostCapabilities(null);
       setStatus("idle");
       setMessage("the host closed the stream");
-    })
-      .then((fn) => {
-        unlisten = fn;
-      })
-      .catch(warnOnReject("disable_native_video"));
-    return () => {
-      unlisten?.();
-    };
-  }, [clearPendingFrames, stopAudioPlayback]);
+    },
+    [clearPendingFrames, stopAudioPlayback]
+  );
 
   useEffect(() => {
     if (status !== "live") {
@@ -1252,8 +1211,9 @@ export function StreamView({
             }
           }
         }
-      } catch {
+      } catch (err: unknown) {
         // The command is best-effort; the video path must keep running.
+        console.debug("Native video stats poll ignored:", err);
       }
     };
     void poll();
@@ -1273,7 +1233,7 @@ export function StreamView({
       decoderRef.current = null;
       clearPendingFrames();
       stopAudioSources();
-      void audioContextRef.current?.close().catch(warnOnReject("disconnect_orchard_stream"));
+      void audioContextRef.current?.close().catch(warnOnReject("audioContext.close"));
       audioContextRef.current = null;
       audioGainRef.current = null;
     };
@@ -1433,9 +1393,10 @@ export function StreamView({
         try {
           owned = frame.clone();
           frame.close();
-        } catch {
+        } catch (err: unknown) {
           // If cloning is unavailable, keep the original and close it after
           // presentation. This path is only a fallback.
+          console.debug("VideoFrame clone fallback:", err);
         }
 
         while (queue.length >= playoutProfileRef.current.maxPending) {
@@ -1448,8 +1409,9 @@ export function StreamView({
       error: (error) => {
         try {
           decoderRef.current?.close();
-        } catch {
+        } catch (err: unknown) {
           // The decoder is already failed; close is best-effort.
+          console.debug("Failed decoder close ignored:", err);
         }
         decoderRef.current = null;
         clearPendingFrames();
@@ -1489,8 +1451,9 @@ export function StreamView({
             data,
           }),
         );
-      } catch {
+      } catch (err: unknown) {
         // A frame that arrives just as the decoder resets is safe to drop.
+        console.debug("decodeChunk dropped frame on reset:", err);
       }
     };
 
@@ -1584,8 +1547,9 @@ export function StreamView({
           setHostCapabilities(capabilities);
           setAudioAvailable(capabilities.audio !== false);
           setClipboardAvailable(capabilities.clipboard !== false);
-        } catch {
+        } catch (err: unknown) {
           // Older hosts may send a capability shape this client does not know.
+          console.debug("Failed to parse host capabilities:", err);
         }
         return;
       }
@@ -1862,8 +1826,9 @@ export function StreamView({
             });
             decoderReadyRef.current = true;
             decoderKindRef.current = info.codec;
-          } catch {
+          } catch (err: unknown) {
             // Leave the error visible; the next manual connect can retry.
+            console.warn("WebCodecs fallback configuration failed:", err);
           }
         }
         // WebCodecs was not configured for a native session. Ask for a fresh
@@ -1925,21 +1890,15 @@ export function StreamView({
   // window-scoped render host for synthetic messages. Rust emits these events;
   // dispatching them on the canvas feeds the same React input path as a real
   // pointer event.
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-    let logged = false;
-    onIpcEvent("native-pointer", (event) => {
-      if (disposed) {
-        return;
-      }
-      const payload = event.payload;
+  useIpcEvent(
+    "native-pointer",
+    (payload) => {
       if (payload.id === lastNativeEventIdRef.current) {
         return;
       }
       lastNativeEventIdRef.current = payload.id;
-      if (!logged) {
-        logged = true;
+      if (!nativePointerLoggedRef.current) {
+        nativePointerLoggedRef.current = true;
         void ipc("ui_trace", {
           event: "native-pointer-received",
           detail: `${payload.x},${payload.y} action=${payload.action}`,
@@ -1967,46 +1926,20 @@ export function StreamView({
         scrollX: 0,
         scrollY,
       }).catch(warnOnReject("send_orchard_pointer"));
-    })
-      .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      })
-      .catch(warnOnReject("send_orchard_pointer"));
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
+    },
+    []
+  );
 
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-    onIpcEvent("native-key", (event) => {
-      if (disposed) {
-        return;
-      }
+  useIpcEvent(
+    "native-key",
+    (payload) => {
       void ipc("send_orchard_keysym", {
-        down: event.payload.down,
-        keysym: event.payload.keysym,
+        down: payload.down,
+        keysym: payload.keysym,
       }).catch(warnOnReject("send_orchard_keysym"));
-    })
-      .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      })
-      .catch(warnOnReject("send_orchard_keysym"));
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
+    },
+    []
+  );
 
   // Native relative mouse: the overlay captures and recenters the cursor, then
   // sends action-4 deltas. Esc (or focus loss) releases it and unchecks the UI.
@@ -2021,29 +1954,14 @@ export function StreamView({
     };
   }, [nativeActive, relativeMouse, relativeMouseAvailable]);
 
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-    onIpcEvent("native-relative-released", () => {
-      if (disposed) {
-        return;
-      }
+  useIpcEvent(
+    "native-relative-released",
+    () => {
       setRelativeMouse(false);
       setRelativeLocked(false);
-    })
-      .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      })
-      .catch(warnOnReject("set_native_relative"));
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
+    },
+    []
+  );
 
   // Pointer and wheel input. Coordinates are mapped from the rendered canvas
   // to framebuffer pixels; the host scales those to CGEvent points.
@@ -2116,8 +2034,9 @@ export function StreamView({
         ).catch(() => {
           try {
             canvas.requestPointerLock();
-          } catch {
+          } catch (err: unknown) {
             // Pointer lock is unavailable; leave absolute input in control.
+            console.debug("requestPointerLock fallback rejected:", err);
           }
         });
         return;
@@ -2324,7 +2243,7 @@ export function StreamView({
               disabled={scanning}
               title="Find Macs advertising OrchardStream on the LAN"
             >
-              {scanning ? "Scanningâ€¦" : "Scan"}
+              {scanning ? "Scanning…" : "Scan"}
             </button>
             <button
               style={buttonStyle}
@@ -2377,7 +2296,7 @@ export function StreamView({
                 </option>
                 {hosts.map((found) => (
                   <option key={`${found.ip}:${found.port}`} value={`${found.ip}:${found.port}`}>
-                    {found.name} â€” {found.ip}:{found.port}
+                    {found.name} — {found.ip}:{found.port}
                   </option>
                 ))}
               </select>
@@ -2470,7 +2389,7 @@ export function StreamView({
                 onClick={() => void connect()}
                 disabled={status === "connecting"}
               >
-                {status === "connecting" ? "Connectingâ€¦" : "Connect"}
+                {status === "connecting" ? "Connecting…" : "Connect"}
               </button>
             )}
             <button style={{ ...buttonStyle, marginLeft: "auto" }} onClick={onClose}>
@@ -2556,7 +2475,7 @@ export function StreamView({
             >
               {RESOLUTIONS.map((preset, index) => (
                 <option key={preset.label} value={index}>
-                  {preset.label} ({preset.width}Ã—{preset.height})
+                  {preset.label} ({preset.width}×{preset.height})
                 </option>
               ))}
             </select>
@@ -2651,7 +2570,7 @@ export function StreamView({
 
             <span
               style={statusStyle}
-              title="decoded = WebCodecs output; shown = frames actually drawn; rAF = WebView animation-callback rate (not necessarily the panel refresh rate); Â± = p95 cadence jitter; lag = p50/p95 receive-to-draw; net Â± = p95 packet-arrival jitter; q = playout queue depth; drop = encoder/decoder drops"
+              title="decoded = WebCodecs output; shown = frames actually drawn; rAF = WebView animation-callback rate (not necessarily the panel refresh rate); ± = p95 cadence jitter; lag = p50/p95 receive-to-draw; net ± = p95 packet-arrival jitter; q = playout queue depth; drop = encoder/decoder drops"
             >
               {live && info
                 ? `${info.width}×${info.height} @ ${info.fps} · ${
