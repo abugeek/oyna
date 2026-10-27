@@ -85,7 +85,7 @@ private func makeChainedBlock(parts: [[UInt8]]) throws -> (CMBlockBuffer, BlockS
 
     let view = try BlockBufferBytes(block: block)
     let units = AVCC.nalUnits(in: view.bytes, count: view.count, lengthSize: 4)
-    #expect(units == [AVCC.NALUnit(offset: 4, length: 3), AVCC.NALUnit(offset: 9, length: 2)])
+    #expect(units == [AVCC.NALUnit(offset: 4, length: 3), AVCC.NALUnit(offset: 11, length: 2)])
     #expect(Array(UnsafeRawBufferPointer(start: view.bytes + units[1].offset, count: units[1].length)) == [0x41, 0xAA])
 }
 
