@@ -23,7 +23,8 @@ import type {
   NativeVideoStats,
   SetOrchardAudioArgs,
 } from "../types/ipc";
-import { ipc, useIpcEvent, warnOnReject } from "../lib/ipc";
+import { ipc, isLegacyPairingRequired, useIpcEvent, warnOnReject } from "../lib/ipc";
+import { LegacyPairingModal } from "./LegacyPairingModal";
 
 type PendingFrame = {
   frame: VideoFrame;
@@ -335,6 +336,7 @@ export function StreamView({
   const autoConnectTriedRef = useRef(false);
   const [status, setStatus] = useState<Status>("idle");
   const [message, setMessage] = useState("");
+  const [showLegacyConsent, setShowLegacyConsent] = useState(false);
   const [fallbackPending, setFallbackPending] = useState(false);
   const [fallbackNotice, setFallbackNotice] = useState("");
   const [info, setInfo] = useState<StreamInfo | null>(null);
@@ -1241,7 +1243,7 @@ export function StreamView({
     };
   }, [clearPendingFrames, stopAudioSources]);
 
-  const connect = useCallback(async (transportOverride?: TransportMode) => {
+  const connect = useCallback(async (transportOverride?: TransportMode, allowLegacyOnce = false) => {
     void ipc("ui_trace", {
       event: "connect",
       detail: `host=${host} port=${port} codecMode=${codecMode} native=${nativeWanted}`,
@@ -1620,6 +1622,7 @@ export function StreamView({
         matchRefresh,
         transport: activeTransport,
         pairingKey: paired ? pairingCode.trim() : null,
+        allowLegacyPairing: allowLegacyOnce ? true : null,
         onFrame: channel,
       });
       // Configure after the handshake so the level matches the real frame size
@@ -1685,6 +1688,9 @@ export function StreamView({
     } catch (error) {
       decoder?.close();
       decoderRef.current = null;
+      if (!allowLegacyOnce && isLegacyPairingRequired(error)) {
+        setShowLegacyConsent(true);
+      }
       setStatus("error");
       setMessage(String(error));
     }
@@ -1713,7 +1719,7 @@ export function StreamView({
   // Keep a reference to the newest connect callback. The fallback effect is
   // triggered while status is still "live"; calling the captured callback
   // would hit its live-session guard and silently do nothing.
-  const connectRef = useRef<((transportOverride?: TransportMode) => Promise<void>) | null>(null);
+  const connectRef = useRef<((transportOverride?: TransportMode, allowLegacyOnce?: boolean) => Promise<void>) | null>(null);
   useEffect(() => {
     connectRef.current = connect;
   }, [connect]);
@@ -2778,6 +2784,18 @@ export function StreamView({
           )}
         </div>
       </div>
+      {showLegacyConsent && (
+        <LegacyPairingModal
+          host={host.trim() || undefined}
+          onConfirm={() => {
+            setShowLegacyConsent(false);
+            void connect(undefined, true);
+          }}
+          onCancel={() => {
+            setShowLegacyConsent(false);
+          }}
+        />
+      )}
     </div>
   );
 }
