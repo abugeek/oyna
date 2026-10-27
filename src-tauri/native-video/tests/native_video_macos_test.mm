@@ -22,6 +22,7 @@
 #include "../OrchardNativeVideo.mm"
 
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -70,23 +71,67 @@ OrchardVideoHandle *MakeHandle() {
 
 void TestAnnexBSplit() {
     const uint8_t bytes[] = {
-        0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x00, 0x00, 0x01, 0x68, 0xce, 0x00, 0x01,
-        0x65, 0x88,
+        0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x01,
+        0x68, 0xce, 0x3c, 0x80, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84,
     };
     NSData *data = [NSData dataWithBytes:bytes length:sizeof(bytes)];
     const std::vector<NSData *> units = OrchardSplitAnnexB(data);
-    ORCHARD_CHECK(units.size() == 2);
-    if (units.size() == 2) {
-        ORCHARD_CHECK(units[0].length == 3);
+    ORCHARD_CHECK(units.size() == 3);
+    if (units.size() == 3) {
+        ORCHARD_CHECK(units[0].length == 5);
         ORCHARD_CHECK(OrchardH264NalType(units[0]) == 7);
-        ORCHARD_CHECK(units[1].length == 5);
-        ORCHARD_CHECK(OrchardH264NalType(units[1]) == 5);
+        ORCHARD_CHECK(units[1].length == 4);
+        ORCHARD_CHECK(OrchardH264NalType(units[1]) == 8);
+        ORCHARD_CHECK(units[2].length == 3);
+        ORCHARD_CHECK(OrchardH264NalType(units[2]) == 5);
     }
     ORCHARD_CHECK(OrchardSplitAnnexB([NSData data]).empty());
-
-    // A NAL unit longer than UINT32_MAX is impossible after the push size
-    // cap; this checks the length-prefix helper's bound rather than allocating.
     ORCHARD_CHECK(OrchardSplitAnnexB(nil).empty());
+}
+
+void TestAccessUnitValidation() {
+    const uint8_t byte = 0x65;
+    ORCHARD_CHECK(!OrchardValidateAccessUnit(nullptr, 0));
+    ORCHARD_CHECK(!OrchardValidateAccessUnit(nullptr, 1));
+    ORCHARD_CHECK(!OrchardValidateAccessUnit(&byte, 0));
+    ORCHARD_CHECK(OrchardValidateAccessUnit(&byte, 1));
+    ORCHARD_CHECK(OrchardValidateAccessUnit(&byte, OrchardMaxAccessUnitBytes));
+    ORCHARD_CHECK(!OrchardValidateAccessUnit(&byte, OrchardMaxAccessUnitBytes + 1));
+
+    ORCHARD_CHECK(OrchardValidatePts(0));
+    ORCHARD_CHECK(OrchardValidatePts(1));
+    ORCHARD_CHECK(OrchardValidatePts(static_cast<uint64_t>(INT64_MAX)));
+    ORCHARD_CHECK(!OrchardValidatePts(static_cast<uint64_t>(INT64_MAX) + 1));
+    ORCHARD_CHECK(!OrchardValidatePts(UINT64_MAX));
+}
+
+void TestPushRejectsInvalidInput() {
+    OrchardVideoHandle *handle = MakeHandle();
+    const uint8_t byte = 0x65;
+    // Null, empty, oversized and overflowing-PTS inputs are all rejected
+    // before a block reaches the queue.
+    orchard_native_video_push(handle, nullptr, 1, 0, 1);
+    orchard_native_video_push(handle, &byte, 0, 0, 1);
+    orchard_native_video_push(handle, &byte, OrchardMaxAccessUnitBytes + 1, 0, 1);
+    orchard_native_video_push(handle, &byte, 1, UINT64_MAX, 1);
+    orchard_native_video_push(handle, &byte, 1, 0, 1);
+
+    std::atomic<bool> done{false};
+    std::thread worker([&] {
+        uint64_t frames = 0;
+        uint64_t keyframes = 0;
+        uint64_t failures = 0;
+        int status = 0;
+        int ready = 0;
+        orchard_native_video_stats(handle, &frames, &keyframes, &failures, &status, &ready);
+        ORCHARD_CHECK(frames == 0);
+        orchard_native_video_destroy(handle);
+        done.store(true);
+    });
+    while (!done.load()) {
+        DrainMainQueue(0.005);
+    }
+    worker.join();
 }
 
 struct ConfigSnapshot {
@@ -99,10 +144,10 @@ struct ConfigSnapshot {
 ConfigSnapshot SnapshotConfig(OrchardVideoHandle *handle) {
     __block ConfigSnapshot snapshot;
     dispatch_sync(handle->queue, ^{
-        snapshot.codec = handle->codec;
-        snapshot.width = handle->streamWidth;
-        snapshot.height = handle->streamHeight;
-        snapshot.fps = handle->fps;
+        snapshot.codec = handle->state->codec;
+        snapshot.width = handle->state->streamWidth;
+        snapshot.height = handle->state->streamHeight;
+        snapshot.fps = handle->state->fps;
     });
     return snapshot;
 }
@@ -219,6 +264,8 @@ int main() {
     @autoreleasepool {
         orchard_native_video_set_log_fn(OrchardTestLog);
         TestAnnexBSplit();
+        TestAccessUnitValidation();
+        TestPushRejectsInvalidInput();
         TestLifecycle();
         TestDestroyWithPendingMainQueueBlocks();
         TestConfigureSerialized();

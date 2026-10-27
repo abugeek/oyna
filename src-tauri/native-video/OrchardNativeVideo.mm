@@ -8,6 +8,51 @@
 // The view is added above the WKWebView and returns nil from -hitTest:, so all
 // mouse, wheel, keyboard, and pointer-lock input continues to reach the React
 // UI underneath while the video itself is composited by AVFoundation.
+//
+// Threads and queues
+// ------------------
+// | Thread / queue            | What runs there                                      |
+// | ------------------------- | ---------------------------------------------------- |
+// | Tauri IPC / Tauri tasks   | Every extern "C" entry point except the main-thread  |
+// |                           | fast paths. Owns nothing and retains nothing.        |
+// | handle->queue (serial)    | push, reset and configure. The only writer of the    |
+// |                           | decoder state (format, probe, codec, size, fps).     |
+// | main queue (AppKit)       | set_frame, set_visible, reset's layer flush. The     |
+// |                           | only writer of view/layer geometry (destroy clears   |
+// |                           | them here too).                                      |
+// | VideoToolbox callback     | OrchardProbeFrame's output handler. Reads the probe  |
+// |                           | fields the queue wrote before decoding the frame.    |
+//
+// Field ownership
+// ---------------
+// `OrchardVideoState` lives in a std::shared_ptr. Every block that can run
+// after its entry point returns captures that shared_ptr and checks `alive`
+// before touching a field, so a queued main-queue block can never reach a
+// freed handle.
+//
+// | Field                      | Written by                    | Read by                 |
+// | -------------------------- | ----------------------------- | ----------------------- |
+// | alive                      | destroy (any thread)          | every async block       |
+// | view                       | create (main), destroy (main) | main queue              |
+// | layer                      | create (main), destroy (main) | main queue + queue      |
+// | format                     | queue                         | queue                   |
+// | av1cRecord                 | queue                         | queue, probe setup      |
+// | probe                      | queue                         | queue, VT callback      |
+// | probeEnabled               | create (before publication)   | queue                   |
+// | probeFrames/probeLastMean/ |
+// |   probeSaved               | queue, VT callback            | queue, VT callback      |
+// | codec/fps/streamWidth/     |                               |                         |
+// |   streamHeight             | queue (configure)             | queue                   |
+// | failAfterFrames            | create (before publication)   | queue                   |
+// | frames/keyframes/failures/ |                               |                         |
+// |   lastStatus/ready         | queue (atomics)               | any thread (stats)      |
+// | lastLog                    | queue                         | queue                   |
+// | handle->queue              | create, destroy               | entry points (one read) |
+//
+// destroy() sets `alive` false, drains handle->queue, then removes the view and
+// layer on the main queue. Blocks already queued on the main queue then see
+// `alive == false` and return without touching AppKit. The caller must not race
+// any other entry point against destroy(); that contract is unchanged.
 
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
@@ -23,6 +68,8 @@
 #include <cstdint>
 #include <cstring>
 #include <dlfcn.h>
+#include <limits>
+#include <memory>
 #include <unistd.h>
 #include <vector>
 
@@ -63,11 +110,11 @@ static void OrchardLog(NSString *format, ...) {
 
 @end
 
-class OrchardVideoHandle {
-public:
+// All mutable state for one surface. Blocks capture a std::shared_ptr to this
+// object, so the memory outlives the C handle they were created from.
+struct OrchardVideoState {
     __strong OrchardPassThroughView *view = nil;
     __strong AVSampleBufferDisplayLayer *layer = nil;
-    __strong dispatch_queue_t queue = nullptr;
     CMVideoFormatDescriptionRef format = nullptr;
     __strong NSData *av1cRecord = nil;
     VTDecompressionSessionRef probe = nullptr;
@@ -86,8 +133,11 @@ public:
     std::atomic<int> lastStatus{0};
     std::atomic<int> ready{1};
     NSTimeInterval lastLog = 0;
+    // Set by destroy() before it waits for the queue; every async block checks
+    // it before touching AppKit or the decoder.
+    std::atomic<bool> alive{true};
 
-    ~OrchardVideoHandle() {
+    ~OrchardVideoState() {
         if (probe != nullptr) {
             VTDecompressionSessionWaitForAsynchronousFrames(probe);
             VTDecompressionSessionInvalidate(probe);
@@ -100,6 +150,31 @@ public:
         }
     }
 };
+
+// The opaque C handle. Entry points copy the shared state and the queue out of
+// it immediately; the handle itself is freed by destroy().
+class OrchardVideoHandle {
+public:
+    std::shared_ptr<OrchardVideoState> state = std::make_shared<OrchardVideoState>();
+    __strong dispatch_queue_t queue = nullptr;
+};
+
+// A snapshot of the two things an entry point needs. The strong queue reference
+// keeps the dispatch queue alive for the duration of the call.
+struct OrchardVideoRef {
+    std::shared_ptr<OrchardVideoState> state;
+    __strong dispatch_queue_t queue = nullptr;
+};
+
+static OrchardVideoRef OrchardAcquire(void *pointer) {
+    OrchardVideoRef ref;
+    auto *handle = static_cast<OrchardVideoHandle *>(pointer);
+    if (handle != nullptr) {
+        ref.state = handle->state;
+        ref.queue = handle->queue;
+    }
+    return ref;
+}
 
 static std::vector<NSData *> OrchardSplitAnnexB(NSData *data) {
     std::vector<NSData *> units;
@@ -596,8 +671,8 @@ NSData *OrchardAv1ConfigurationRecord(NSData *sequenceHeader, const OrchardAv1Pa
 
 } // namespace
 
-static void OrchardSetupProbe(OrchardVideoHandle *handle) {
-    if (!handle->probeEnabled || handle->probe != nullptr || handle->format == nullptr) {
+static void OrchardSetupProbe(OrchardVideoState *state) {
+    if (!state->probeEnabled || state->probe != nullptr || state->format == nullptr) {
         return;
     }
     NSDictionary *attributes = @{
@@ -606,8 +681,8 @@ static void OrchardSetupProbe(OrchardVideoHandle *handle) {
         (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{},
     };
     NSDictionary *decoderSpecification = nil;
-    if (handle->codec == 3 && handle->av1cRecord != nil) {
-        NSDictionary *atoms = @{@"av1C": handle->av1cRecord};
+    if (state->codec == 3 && state->av1cRecord != nil) {
+        NSDictionary *atoms = @{@"av1C": state->av1cRecord};
         decoderSpecification = @{
             (__bridge NSString *)
                 kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder : @YES,
@@ -618,17 +693,17 @@ static void OrchardSetupProbe(OrchardVideoHandle *handle) {
     VTDecompressionSessionRef session = nullptr;
     const OSStatus status = VTDecompressionSessionCreate(
         kCFAllocatorDefault,
-        handle->format,
+        state->format,
         decoderSpecification != nil ? (__bridge CFDictionaryRef)decoderSpecification : nullptr,
         (__bridge CFDictionaryRef)attributes,
         nullptr,
         &session);
     if (status != noErr || session == nullptr) {
         OrchardLog(@"VT probe session creation failed: %d", static_cast<int>(status));
-        handle->probeEnabled = false;
+        state->probeEnabled = false;
         return;
     }
-    handle->probe = session;
+    state->probe = session;
     OrchardLog(@"VT decode probe enabled");
 }
 
@@ -636,16 +711,16 @@ static void OrchardSetupProbe(OrchardVideoHandle *handle) {
 // Every 30th enqueued access unit is decoded a second time with VideoToolbox
 // and the luma plane is sampled, proving the HEVC bitstream produces real
 // pixels without relying on a screen recording permission.
-static void OrchardSaveProbeImage(OrchardVideoHandle *handle,
+static void OrchardSaveProbeImage(OrchardVideoState *state,
                                   const uint8_t *base,
                                   size_t width,
                                   size_t height,
                                   size_t stride) {
-    if (handle->probeSaved || base == nullptr || width == 0 || height == 0 ||
-        handle->probeFrames.load() < 30) {
+    if (state->probeSaved || base == nullptr || width == 0 || height == 0 ||
+        state->probeFrames.load() < 30) {
         return;
     }
-    handle->probeSaved = true;
+    state->probeSaved = true;
     const size_t maxWidth = 1280;
     const size_t step = width > maxWidth ? (width + maxWidth - 1) / maxWidth : 1;
     const size_t outWidth = (width + step - 1) / step;
@@ -694,17 +769,17 @@ static void OrchardSaveProbeImage(OrchardVideoHandle *handle,
     }
 }
 
-static void OrchardProbeFrame(OrchardVideoHandle *handle, CMSampleBufferRef sampleBuffer) {
-    if (handle->probe == nullptr) {
+static void OrchardProbeFrame(OrchardVideoState *state, CMSampleBufferRef sampleBuffer) {
+    if (state->probe == nullptr) {
         return;
     }
     // Every frame must be fed so the probe decoder has the same reference
     // chain as the display layer; only one in thirty is sampled and logged.
-    const bool sample = handle->probeFrames.load() % 30 == 0;
-    handle->probeFrames.fetch_add(1);
-    const uint64_t index = handle->frames.load();
+    const bool sample = state->probeFrames.load() % 30 == 0;
+    state->probeFrames.fetch_add(1);
+    const uint64_t index = state->frames.load();
     VTDecompressionSessionDecodeFrameWithOutputHandler(
-        handle->probe,
+        state->probe,
         sampleBuffer,
         0,
         nullptr,
@@ -746,11 +821,11 @@ static void OrchardProbeFrame(OrchardVideoHandle *handle, CMSampleBufferRef samp
                     }
                 }
                 const double mean = static_cast<double>(sum) / static_cast<double>(count);
-                const double delta = handle->probeLastMean < 0.0
+                const double delta = state->probeLastMean < 0.0
                                          ? 0.0
-                                         : std::fabs(mean - handle->probeLastMean);
-                handle->probeLastMean = mean;
-                OrchardSaveProbeImage(handle, base, width, height, stride);
+                                         : std::fabs(mean - state->probeLastMean);
+                state->probeLastMean = mean;
+                OrchardSaveProbeImage(state, base, width, height, stride);
                 OrchardLog(
                     @"probe frame=%llu pts=%lld mean=%.1f min=%u max=%u delta=%.2f",
                     static_cast<unsigned long long>(index),
@@ -895,50 +970,50 @@ static NSData *OrchardAV1SampleData(NSData *data) {
     return sample.length > 0 ? sample : data;
 }
 
-static void OrchardLogStats(OrchardVideoHandle *handle, int layerStatus) {
+static void OrchardLogStats(OrchardVideoState *state, int layerStatus) {
     const NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    if (now - handle->lastLog < 1.0) {
+    if (now - state->lastLog < 1.0) {
         return;
     }
-    handle->lastLog = now;
+    state->lastLog = now;
     OrchardLog(@"frames=%llu keyframes=%llu status=%d ready=%d failures=%llu",
-               static_cast<unsigned long long>(handle->frames.load()),
-               static_cast<unsigned long long>(handle->keyframes.load()),
+               static_cast<unsigned long long>(state->frames.load()),
+               static_cast<unsigned long long>(state->keyframes.load()),
                layerStatus,
-               handle->ready.load(),
-               static_cast<unsigned long long>(handle->failures.load()));
+               state->ready.load(),
+               static_cast<unsigned long long>(state->failures.load()));
 }
 
-static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t ptsUs, bool keyframe) {
-    if (handle == nullptr || handle->layer == nil) {
+static void OrchardEnqueue(OrchardVideoState *state, NSData *data, uint64_t ptsUs, bool keyframe) {
+    if (state == nullptr || state->layer == nil) {
         return;
     }
     // Test-only controlled stall: lets the client-side fallback be exercised
     // without waiting for a real decoder failure.
-    if (handle->failAfterFrames > 0 && handle->frames.load() >= handle->failAfterFrames) {
-        if (handle->failures.load() % 120 == 0) {
+    if (state->failAfterFrames > 0 && state->frames.load() >= state->failAfterFrames) {
+        if (state->failures.load() % 120 == 0) {
             OrchardLog(@"simulated native failure at frame %llu",
-                       static_cast<unsigned long long>(handle->frames.load()));
+                       static_cast<unsigned long long>(state->frames.load()));
         }
-        handle->failures.fetch_add(1);
+        state->failures.fetch_add(1);
         return;
     }
-    if (handle->codec == 3) {
-        if (keyframe && handle->format == nullptr) {
+    if (state->codec == 3) {
+        if (keyframe && state->format == nullptr) {
             NSData *record = nil;
-            handle->format =
-                OrchardCreateAV1Format(data, handle->streamWidth, handle->streamHeight, &record);
-            handle->av1cRecord = record;
-            if (handle->format == nullptr) {
-                handle->failures.fetch_add(1);
+            state->format =
+                OrchardCreateAV1Format(data, state->streamWidth, state->streamHeight, &record);
+            state->av1cRecord = record;
+            if (state->format == nullptr) {
+                state->failures.fetch_add(1);
                 OrchardLog(@"AV1 keyframe without a usable sequence header");
                 return;
             }
-            OrchardLog(@"AV1 format description ready (%d x %d)", handle->streamWidth,
-                       handle->streamHeight);
-            OrchardSetupProbe(handle);
+            OrchardLog(@"AV1 format description ready (%d x %d)", state->streamWidth,
+                       state->streamHeight);
+            OrchardSetupProbe(state);
         }
-        if (handle->format == nullptr) {
+        if (state->format == nullptr) {
             return;
         }
         NSData *encoded = OrchardAV1SampleData(data);
@@ -957,20 +1032,20 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
             0,
             &blockBuffer);
         if (status != kCMBlockBufferNoErr || blockBuffer == nullptr) {
-            handle->failures.fetch_add(1);
+            state->failures.fetch_add(1);
             OrchardLog(@"AV1 CMBlockBufferCreate failed: %d", static_cast<int>(status));
             return;
         }
         status = CMBlockBufferReplaceDataBytes(encoded.bytes, blockBuffer, 0, encoded.length);
         if (status != kCMBlockBufferNoErr) {
             CFRelease(blockBuffer);
-            handle->failures.fetch_add(1);
+            state->failures.fetch_add(1);
             OrchardLog(@"AV1 CMBlockBufferReplaceDataBytes failed: %d", static_cast<int>(status));
             return;
         }
 
         CMSampleTimingInfo timing = {};
-        timing.duration = CMTimeMake(1, static_cast<int32_t>(handle->fps > 0 ? handle->fps : 120));
+        timing.duration = CMTimeMake(1, static_cast<int32_t>(state->fps > 0 ? state->fps : 120));
         timing.presentationTimeStamp = CMTimeMake(static_cast<int64_t>(ptsUs), 1000000);
         timing.decodeTimeStamp = kCMTimeInvalid;
         size_t sampleSize = encoded.length;
@@ -978,7 +1053,7 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
         status = CMSampleBufferCreateReady(
             kCFAllocatorDefault,
             blockBuffer,
-            handle->format,
+            state->format,
             1,
             1,
             &timing,
@@ -987,7 +1062,7 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
             &sampleBuffer);
         CFRelease(blockBuffer);
         if (status != noErr || sampleBuffer == nullptr) {
-            handle->failures.fetch_add(1);
+            state->failures.fetch_add(1);
             OrchardLog(@"AV1 CMSampleBufferCreateReady failed: %d", static_cast<int>(status));
             return;
         }
@@ -996,49 +1071,49 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
             kCMSampleAttachmentKey_DisplayImmediately,
             kCFBooleanTrue,
             kCMAttachmentMode_ShouldPropagate);
-        OrchardProbeFrame(handle, sampleBuffer);
+        OrchardProbeFrame(state, sampleBuffer);
 
-        [handle->layer.sampleBufferRenderer enqueueSampleBuffer:sampleBuffer];
+        [state->layer.sampleBufferRenderer enqueueSampleBuffer:sampleBuffer];
         CFRelease(sampleBuffer);
 
-        handle->frames.fetch_add(1);
+        state->frames.fetch_add(1);
         if (keyframe) {
-            handle->keyframes.fetch_add(1);
+            state->keyframes.fetch_add(1);
         }
-        const auto layerStatus = static_cast<int>(handle->layer.sampleBufferRenderer.status);
-        handle->lastStatus.store(layerStatus);
-        handle->ready.store(handle->layer.sampleBufferRenderer.readyForMoreMediaData ? 1 : 0);
-        if (handle->layer.sampleBufferRenderer.status ==
+        const auto layerStatus = static_cast<int>(state->layer.sampleBufferRenderer.status);
+        state->lastStatus.store(layerStatus);
+        state->ready.store(state->layer.sampleBufferRenderer.readyForMoreMediaData ? 1 : 0);
+        if (state->layer.sampleBufferRenderer.status ==
             AVQueuedSampleBufferRenderingStatusFailed) {
-            handle->failures.fetch_add(1);
+            state->failures.fetch_add(1);
             OrchardLog(@"AVSampleBufferDisplayLayer failed: %@",
-                       handle->layer.sampleBufferRenderer.error.localizedDescription ?: @"unknown");
-            [handle->layer.sampleBufferRenderer
+                       state->layer.sampleBufferRenderer.error.localizedDescription ?: @"unknown");
+            [state->layer.sampleBufferRenderer
                 flushWithRemovalOfDisplayedImage:YES
                              completionHandler:^{}];
         }
-        OrchardLogStats(handle, layerStatus);
+        OrchardLogStats(state, layerStatus);
         return;
     }
 
     const std::vector<NSData *> units = OrchardSplitAnnexB(data);
     if (units.empty()) {
-        handle->failures.fetch_add(1);
+        state->failures.fetch_add(1);
         return;
     }
-    if (keyframe && handle->format == nullptr) {
-        handle->format = OrchardCreateFormat(units, handle->codec);
-        if (handle->format == nullptr) {
-            handle->failures.fetch_add(1);
-            OrchardLog(@"keyframe without usable parameter sets (codec=%d)", handle->codec);
+    if (keyframe && state->format == nullptr) {
+        state->format = OrchardCreateFormat(units, state->codec);
+        if (state->format == nullptr) {
+            state->failures.fetch_add(1);
+            OrchardLog(@"keyframe without usable parameter sets (codec=%d)", state->codec);
             return;
         }
         OrchardLog(@"%@ format description ready (%d x %d)",
-                   OrchardCodecName(handle->codec), handle->streamWidth,
-                   handle->streamHeight);
-        OrchardSetupProbe(handle);
+                   OrchardCodecName(state->codec), state->streamWidth,
+                   state->streamHeight);
+        OrchardSetupProbe(state);
     }
-    if (handle->format == nullptr) {
+    if (state->format == nullptr) {
         // Wait for the first IDR. Feeding delta frames without a format
         // description would make AVSampleBufferDisplayLayer fail permanently.
         return;
@@ -1046,8 +1121,8 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
 
     NSMutableData *encoded = [NSMutableData data];
     for (NSData *unit : units) {
-        const uint8_t type = OrchardNalTypeForCodec(unit, handle->codec);
-        const bool parameterSet = handle->codec == 1 ? (type == 7 || type == 8)
+        const uint8_t type = OrchardNalTypeForCodec(unit, state->codec);
+        const bool parameterSet = state->codec == 1 ? (type == 7 || type == 8)
                                                      : (type == 32 || type == 33 || type == 34);
         if (parameterSet) {
             continue;
@@ -1072,20 +1147,20 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
         0,
         &blockBuffer);
     if (status != kCMBlockBufferNoErr || blockBuffer == nullptr) {
-        handle->failures.fetch_add(1);
+        state->failures.fetch_add(1);
         OrchardLog(@"CMBlockBufferCreate failed: %d", static_cast<int>(status));
         return;
     }
     status = CMBlockBufferReplaceDataBytes(encoded.bytes, blockBuffer, 0, encoded.length);
     if (status != kCMBlockBufferNoErr) {
         CFRelease(blockBuffer);
-        handle->failures.fetch_add(1);
+        state->failures.fetch_add(1);
         OrchardLog(@"CMBlockBufferReplaceDataBytes failed: %d", static_cast<int>(status));
         return;
     }
 
     CMSampleTimingInfo timing = {};
-    timing.duration = CMTimeMake(1, static_cast<int32_t>(handle->fps > 0 ? handle->fps : 120));
+    timing.duration = CMTimeMake(1, static_cast<int32_t>(state->fps > 0 ? state->fps : 120));
     timing.presentationTimeStamp = CMTimeMake(static_cast<int64_t>(ptsUs), 1000000);
     timing.decodeTimeStamp = kCMTimeInvalid;
     size_t sampleSize = encoded.length;
@@ -1093,7 +1168,7 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
     status = CMSampleBufferCreateReady(
         kCFAllocatorDefault,
         blockBuffer,
-        handle->format,
+        state->format,
         1,
         1,
         &timing,
@@ -1102,7 +1177,7 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
         &sampleBuffer);
     CFRelease(blockBuffer);
     if (status != noErr || sampleBuffer == nullptr) {
-        handle->failures.fetch_add(1);
+        state->failures.fetch_add(1);
         OrchardLog(@"CMSampleBufferCreateReady failed: %d", static_cast<int>(status));
         return;
     }
@@ -1111,26 +1186,40 @@ static void OrchardEnqueue(OrchardVideoHandle *handle, NSData *data, uint64_t pt
         kCMSampleAttachmentKey_DisplayImmediately,
         kCFBooleanTrue,
         kCMAttachmentMode_ShouldPropagate);
-    OrchardProbeFrame(handle, sampleBuffer);
+    OrchardProbeFrame(state, sampleBuffer);
 
-    [handle->layer.sampleBufferRenderer enqueueSampleBuffer:sampleBuffer];
+    [state->layer.sampleBufferRenderer enqueueSampleBuffer:sampleBuffer];
     CFRelease(sampleBuffer);
 
-    handle->frames.fetch_add(1);
+    state->frames.fetch_add(1);
     if (keyframe) {
-        handle->keyframes.fetch_add(1);
+        state->keyframes.fetch_add(1);
     }
-    const auto layerStatus = static_cast<int>(handle->layer.sampleBufferRenderer.status);
-    handle->lastStatus.store(layerStatus);
-    handle->ready.store(handle->layer.sampleBufferRenderer.readyForMoreMediaData ? 1 : 0);
-    if (handle->layer.sampleBufferRenderer.status == AVQueuedSampleBufferRenderingStatusFailed) {
-        handle->failures.fetch_add(1);
+    const auto layerStatus = static_cast<int>(state->layer.sampleBufferRenderer.status);
+    state->lastStatus.store(layerStatus);
+    state->ready.store(state->layer.sampleBufferRenderer.readyForMoreMediaData ? 1 : 0);
+    if (state->layer.sampleBufferRenderer.status == AVQueuedSampleBufferRenderingStatusFailed) {
+        state->failures.fetch_add(1);
         OrchardLog(@"AVSampleBufferDisplayLayer failed: %@",
-                   handle->layer.sampleBufferRenderer.error.localizedDescription ?: @"unknown");
-        [handle->layer.sampleBufferRenderer flushWithRemovalOfDisplayedImage:YES completionHandler:^{}];
+                   state->layer.sampleBufferRenderer.error.localizedDescription ?: @"unknown");
+        [state->layer.sampleBufferRenderer flushWithRemovalOfDisplayedImage:YES completionHandler:^{}];
     }
 
-    OrchardLogStats(handle, layerStatus);
+    OrchardLogStats(state, layerStatus);
+}
+
+// Upper bound for one access unit crossing the C ABI. The encoder never emits
+// anything close to this; rejecting larger inputs keeps the NSData allocation
+// bounded before it happens.
+static constexpr size_t OrchardMaxAccessUnitBytes = 64 * 1024 * 1024;
+
+static bool OrchardValidateAccessUnit(const uint8_t *bytes, size_t length) {
+    return bytes != nullptr && length > 0 && length <= OrchardMaxAccessUnitBytes;
+}
+
+static bool OrchardValidatePts(uint64_t ptsUs) {
+    // CMTime's value is int64_t; larger inputs cannot be represented.
+    return ptsUs <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
 }
 
 extern "C" {
@@ -1156,8 +1245,8 @@ void *orchard_native_video_create(void *windowPointer,
         }
         auto *handle = new OrchardVideoHandle();
         handle->queue = dispatch_queue_create("dev.orchardpane.native-video", DISPATCH_QUEUE_SERIAL);
-        handle->probeEnabled = access("/tmp/orchard-native-probe", F_OK) == 0;
-        handle->failAfterFrames =
+        handle->state->probeEnabled = access("/tmp/orchard-native-probe", F_OK) == 0;
+        handle->state->failAfterFrames =
             access("/tmp/orchard-native-force-fail", F_OK) == 0 ? 240 : 0;
         OrchardPassThroughView *view =
             [[OrchardPassThroughView alloc] initWithFrame:NSMakeRect(x, y, width, height)];
@@ -1172,8 +1261,8 @@ void *orchard_native_video_create(void *windowPointer,
         layer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
         [view.layer addSublayer:layer];
         view.displayLayer = layer;
-        handle->view = view;
-        handle->layer = layer;
+        handle->state->view = view;
+        handle->state->layer = layer;
 
         [content addSubview:view positioned:NSWindowAbove relativeTo:nil];
         OrchardLog(@"native video view attached at %.0f,%.0f %.0fx%.0f", x, y, width, height);
@@ -1182,25 +1271,44 @@ void *orchard_native_video_create(void *windowPointer,
 }
 
 void orchard_native_video_destroy(void *pointer) {
-    auto *handle = static_cast<OrchardVideoHandle *>(pointer);
-    if (handle == nullptr) {
+    const OrchardVideoRef ref = OrchardAcquire(pointer);
+    if (!ref.state) {
         return;
     }
-    // Drain queued frames before releasing the layer.
-    if (handle->queue != nullptr) {
-        dispatch_sync(handle->queue, ^{
+    const std::shared_ptr<OrchardVideoState> state = ref.state;
+    // Blocks that were already enqueued on the main queue must not touch
+    // AppKit or the decoder after this point.
+    state->alive.store(false, std::memory_order_release);
+    // Drain queued frames before releasing the layer. Anything that was queued
+    // before this call has finished when dispatch_sync returns.
+    if (ref.queue != nullptr) {
+        dispatch_sync(ref.queue, ^{
         });
     }
+    // Release decoder resources here, on the draining thread, rather than in
+    // the last block's shared_ptr destructor.
+    if (state->format != nullptr) {
+        CFRelease(state->format);
+        state->format = nullptr;
+    }
+    if (state->probe != nullptr) {
+        VTDecompressionSessionWaitForAsynchronousFrames(state->probe);
+        VTDecompressionSessionInvalidate(state->probe);
+        CFRelease(state->probe);
+        state->probe = nullptr;
+    }
+    state->av1cRecord = nil;
     void (^remove)(void) = ^{
-        [handle->view removeFromSuperview];
-        handle->view = nil;
-        handle->layer = nil;
+        [state->view removeFromSuperview];
+        state->view = nil;
+        state->layer = nil;
     };
     if ([NSThread isMainThread]) {
         remove();
     } else {
         dispatch_sync(dispatch_get_main_queue(), remove);
     }
+    auto *handle = static_cast<OrchardVideoHandle *>(pointer);
     handle->queue = nullptr;
     delete handle;
 }
@@ -1210,13 +1318,17 @@ void orchard_native_video_set_frame(void *pointer,
                                     double y,
                                     double width,
                                     double height) {
-    auto *handle = static_cast<OrchardVideoHandle *>(pointer);
-    if (handle == nullptr) {
+    const OrchardVideoRef ref = OrchardAcquire(pointer);
+    if (!ref.state) {
         return;
     }
+    const std::shared_ptr<OrchardVideoState> state = ref.state;
     void (^apply)(void) = ^{
-        [handle->view setFrame:NSMakeRect(x, y, width, height)];
-        handle->layer.frame = handle->view.bounds;
+        if (!state->alive.load(std::memory_order_acquire)) {
+            return;
+        }
+        [state->view setFrame:NSMakeRect(x, y, width, height)];
+        state->layer.frame = state->view.bounds;
     };
     if ([NSThread isMainThread]) {
         apply();
@@ -1226,12 +1338,16 @@ void orchard_native_video_set_frame(void *pointer,
 }
 
 void orchard_native_video_set_visible(void *pointer, int visible) {
-    auto *handle = static_cast<OrchardVideoHandle *>(pointer);
-    if (handle == nullptr) {
+    const OrchardVideoRef ref = OrchardAcquire(pointer);
+    if (!ref.state) {
         return;
     }
+    const std::shared_ptr<OrchardVideoState> state = ref.state;
     void (^apply)(void) = ^{
-        handle->view.hidden = visible == 0;
+        if (!state->alive.load(std::memory_order_acquire)) {
+            return;
+        }
+        state->view.hidden = visible == 0;
     };
     if ([NSThread isMainThread]) {
         apply();
@@ -1241,16 +1357,25 @@ void orchard_native_video_set_visible(void *pointer, int visible) {
 }
 
 void orchard_native_video_configure(void *pointer, int codec, int width, int height, int fps) {
-    auto *handle = static_cast<OrchardVideoHandle *>(pointer);
-    if (handle == nullptr) {
+    const OrchardVideoRef ref = OrchardAcquire(pointer);
+    if (!ref.state || ref.queue == nullptr) {
         return;
     }
+    const std::shared_ptr<OrchardVideoState> state = ref.state;
+    const int resolvedCodec = codec >= 1 && codec <= 3 ? codec : 2;
+    const int resolvedFps = fps > 0 ? fps : 120;
     // A codec change invalidates the format description; the subsequent reset
-    // from Rust clears it and waits for the next IDR.
-    handle->codec = codec >= 1 && codec <= 3 ? codec : 2;
-    handle->streamWidth = width;
-    handle->streamHeight = height;
-    handle->fps = fps > 0 ? fps : 120;
+    // from Rust clears it and waits for the next IDR. The fields are read by the
+    // queue blocks, so they are written on the queue as well.
+    dispatch_sync(ref.queue, ^{
+        if (!state->alive.load(std::memory_order_acquire)) {
+            return;
+        }
+        state->codec = resolvedCodec;
+        state->streamWidth = width;
+        state->streamHeight = height;
+        state->fps = resolvedFps;
+    });
 }
 
 /// Whether this Mac can decode the requested codec with VideoToolbox. AV1 is
@@ -1279,33 +1404,47 @@ int orchard_native_video_supports_codec(int codec) {
 }
 
 void orchard_native_video_reset(void *pointer) {
-    auto *handle = static_cast<OrchardVideoHandle *>(pointer);
-    if (handle == nullptr) {
+    const OrchardVideoRef ref = OrchardAcquire(pointer);
+    if (!ref.state || ref.queue == nullptr) {
         return;
     }
-    dispatch_async(handle->queue, ^{
-        if (handle->format != nullptr) {
-            CFRelease(handle->format);
-            handle->format = nullptr;
+    const std::shared_ptr<OrchardVideoState> state = ref.state;
+    dispatch_async(ref.queue, ^{
+        @autoreleasepool {
+            if (!state->alive.load(std::memory_order_acquire)) {
+                return;
+            }
+            if (state->format != nullptr) {
+                CFRelease(state->format);
+                state->format = nullptr;
+            }
+            state->av1cRecord = nil;
+            if (state->probe != nullptr) {
+                VTDecompressionSessionWaitForAsynchronousFrames(state->probe);
+                VTDecompressionSessionInvalidate(state->probe);
+                CFRelease(state->probe);
+                state->probe = nullptr;
+            }
+            state->probeLastMean = -1.0;
+            state->probeSaved = false;
+            state->probeFrames.store(0);
+            state->frames.store(0);
+            state->keyframes.store(0);
+            state->failures.store(0);
+            state->lastStatus.store(0);
+            // Keep a strong reference to the layer: the state may be marked
+            // dead before this block reaches the main queue.
+            AVSampleBufferDisplayLayer *layer = state->layer;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!state->alive.load(std::memory_order_acquire)) {
+                    return;
+                }
+                [layer.sampleBufferRenderer flushWithRemovalOfDisplayedImage:YES
+                                                            completionHandler:^{
+                                                            }];
+            });
+            OrchardLog(@"native video reset; waiting for IDR");
         }
-        handle->av1cRecord = nil;
-        if (handle->probe != nullptr) {
-            VTDecompressionSessionWaitForAsynchronousFrames(handle->probe);
-            VTDecompressionSessionInvalidate(handle->probe);
-            CFRelease(handle->probe);
-            handle->probe = nullptr;
-        }
-        handle->probeLastMean = -1.0;
-        handle->probeSaved = false;
-        handle->probeFrames.store(0);
-        handle->frames.store(0);
-        handle->keyframes.store(0);
-        handle->failures.store(0);
-        handle->lastStatus.store(0);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [handle->layer.sampleBufferRenderer flushWithRemovalOfDisplayedImage:YES completionHandler:^{}];
-        });
-        OrchardLog(@"native video reset; waiting for IDR");
     });
 }
 
@@ -1315,17 +1454,26 @@ void orchard_native_video_push(void *pointer,
                                uint64_t ptsUs,
                                int keyframe) {
     @autoreleasepool {
-    auto *handle = static_cast<OrchardVideoHandle *>(pointer);
-    if (handle == nullptr || bytes == nullptr || length == 0) {
-        return;
-    }
-    // Copy before returning: the Rust buffer is only valid for this call.
-    NSData *data = [NSData dataWithBytes:bytes length:length];
-    dispatch_async(handle->queue, ^{
-        @autoreleasepool {
-        OrchardEnqueue(handle, data, ptsUs, keyframe != 0);
+        const OrchardVideoRef ref = OrchardAcquire(pointer);
+        if (!ref.state || ref.queue == nullptr) {
+            return;
         }
-    });
+        if (!OrchardValidateAccessUnit(bytes, length) || !OrchardValidatePts(ptsUs)) {
+            OrchardLog(@"native video push rejected: %zu bytes pts=%llu", length,
+                       static_cast<unsigned long long>(ptsUs));
+            return;
+        }
+        const std::shared_ptr<OrchardVideoState> state = ref.state;
+        // Copy before returning: the Rust buffer is only valid for this call.
+        NSData *data = [NSData dataWithBytes:bytes length:length];
+        dispatch_async(ref.queue, ^{
+            @autoreleasepool {
+                if (!state->alive.load(std::memory_order_acquire)) {
+                    return;
+                }
+                OrchardEnqueue(state.get(), data, ptsUs, keyframe != 0);
+            }
+        });
     }
 }
 
@@ -1437,8 +1585,9 @@ void orchard_native_video_stats(void *pointer,
                                 uint64_t *failures,
                                 int *status,
                                 int *ready) {
-    auto *handle = static_cast<OrchardVideoHandle *>(pointer);
-    if (handle == nullptr) {
+    const OrchardVideoRef ref = OrchardAcquire(pointer);
+    const std::shared_ptr<OrchardVideoState> state = ref.state;
+    if (!state) {
         if (frames != nullptr) {
             *frames = 0;
         }
@@ -1457,19 +1606,19 @@ void orchard_native_video_stats(void *pointer,
         return;
     }
     if (frames != nullptr) {
-        *frames = handle->frames.load();
+        *frames = state->frames.load();
     }
     if (keyframes != nullptr) {
-        *keyframes = handle->keyframes.load();
+        *keyframes = state->keyframes.load();
     }
     if (failures != nullptr) {
-        *failures = handle->failures.load();
+        *failures = state->failures.load();
     }
     if (status != nullptr) {
-        *status = handle->lastStatus.load();
+        *status = state->lastStatus.load();
     }
     if (ready != nullptr) {
-        *ready = handle->ready.load();
+        *ready = state->ready.load();
     }
 }
 
