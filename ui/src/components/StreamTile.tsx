@@ -3,7 +3,8 @@ import { Channel } from "@tauri-apps/api/core";
 import { probeOpusDecoder } from "../lib/opusAudio";
 import { TileOpusPlayer } from "../lib/tileAudio";
 import type { OrchardStreamInfo, SetOrchardAudioArgs } from "../types/ipc";
-import { ipc, useIpcEvent, warnOnReject } from "../lib/ipc";
+import { ipc, isLegacyPairingRequired, useIpcEvent, warnOnReject } from "../lib/ipc";
+import { LegacyPairingModal } from "./LegacyPairingModal";
 
 const VIDEO_MESSAGE_KIND = 1;
 const CODEC_H264 = 1;
@@ -61,6 +62,7 @@ export const StreamTile: FC<StreamTileProps> = ({
   const heldKeysRef = useRef(new Map<string, string | null>());
   const [status, setStatus] = useState<TileStatus>("connecting");
   const [message, setMessage] = useState<string>("");
+  const [showLegacyConsent, setShowLegacyConsent] = useState(false);
   const [info, setInfo] = useState<OrchardStreamInfo | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [audioOn, setAudioOn] = useState(false);
@@ -76,7 +78,7 @@ export const StreamTile: FC<StreamTileProps> = ({
   const drawRequestedRef = useRef(false);
   const reconnectsRef = useRef(0);
   const reconnectTimerRef = useRef<number | undefined>(undefined);
-  const connectRef = useRef<() => Promise<void>>(async () => {});
+  const connectRef = useRef<(allowLegacyOnce?: boolean) => Promise<void>>(async () => {});
   // Connects and disconnects for one stream id must never overlap: a late
   // disconnect would otherwise tear down the connection that replaced it.
   const chainRef = useRef<Promise<void>>(Promise.resolve());
@@ -183,7 +185,7 @@ export const StreamTile: FC<StreamTileProps> = ({
     }, delayMs);
   }, [runSerial]);
 
-  const connect = useCallback(async () => {
+  const connect = useCallback(async (allowLegacyOnce = false) => {
     if (!aliveRef.current) {
       return;
     }
@@ -261,6 +263,7 @@ export const StreamTile: FC<StreamTileProps> = ({
         matchRefresh: false,
         transport: "udp",
         pairingKey: pairingCode?.trim() ? pairingCode.trim() : null,
+        allowLegacyPairing: allowLegacyOnce ? true : null,
         streamId,
         onFrame: channel,
       });
@@ -293,6 +296,12 @@ export const StreamTile: FC<StreamTileProps> = ({
         return;
       }
       const reason = String(error);
+      if (!allowLegacyOnce && isLegacyPairingRequired(error)) {
+        setShowLegacyConsent(true);
+        setStatus("error");
+        setMessage(reason);
+        return;
+      }
       // A busy host (which is also how a refused viewer is reported) or a bad
       // pairing code will not change in a few seconds. Network errors such as
       // "connection refused" while a host restarts are retried.
@@ -581,6 +590,18 @@ export const StreamTile: FC<StreamTileProps> = ({
             </button>
           )}
         </div>
+      )}
+      {showLegacyConsent && (
+        <LegacyPairingModal
+          host={host}
+          onConfirm={() => {
+            setShowLegacyConsent(false);
+            runSerial(() => connectRef.current(true));
+          }}
+          onCancel={() => {
+            setShowLegacyConsent(false);
+          }}
+        />
       )}
     </div>
   );

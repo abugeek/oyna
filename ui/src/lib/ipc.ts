@@ -104,3 +104,45 @@ export function uploadFileToPeer(
     },
   });
 }
+
+/**
+ * Exact prefix returned by connect_orchard_stream when a host requires legacy
+ * OPA1 pairing rather than OPA2.
+ */
+export const LEGACY_PAIRING_REQUIRED_PREFIX = "legacy_pairing_required:";
+
+/**
+ * Temporary fallback phrase emitted by stream_client.rs prior to WS-03c merging.
+ * TODO: Remove this fallback after WS-03c merges and the backend strictly uses
+ * LEGACY_PAIRING_REQUIRED_PREFIX.
+ */
+export const TEMPORARY_LEGACY_PAIRING_FALLBACK_PHRASE = "may only support legacy pairing";
+
+/**
+ * Returns true if an error from connect_orchard_stream indicates that the host
+ * requires legacy (OPA1) pairing rather than the secure OPA2 protocol.
+ */
+export function isLegacyPairingRequired(error: unknown): boolean {
+  let message = "";
+  if (typeof error === "string") {
+    message = error;
+  } else if (error instanceof Error) {
+    message = error.message;
+  } else if (typeof error === "object" && error !== null && "message" in error) {
+    const candidate = (error as Record<string, unknown>).message;
+    if (typeof candidate === "string") {
+      message = candidate;
+    }
+  }
+
+  if (!message) {
+    return false;
+  }
+
+  return (
+    message.startsWith(LEGACY_PAIRING_REQUIRED_PREFIX) ||
+    // Temporary fallback phrase from src-tauri/src/stream_client.rs prior to WS-03c merge.
+    // TODO: remove after WS-03c merges.
+    message.includes(TEMPORARY_LEGACY_PAIRING_FALLBACK_PHRASE)
+  );
+}

@@ -1,7 +1,13 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { warnOnReject, useIpcEvent, uploadFileToPeer } from "./ipc";
+import {
+  warnOnReject,
+  useIpcEvent,
+  uploadFileToPeer,
+  isLegacyPairingRequired,
+  LEGACY_PAIRING_REQUIRED_PREFIX,
+} from "./ipc";
 import * as eventApi from "@tauri-apps/api/event";
 
 // @ts-expect-error configure react act environment
@@ -124,6 +130,39 @@ describe("ipc library helpers", () => {
       expect(callArgs[1]).toBe(rawBytes);
       expect(callArgs[1]).toBeInstanceOf(Uint8Array);
       expect(result).toBe("File test doc [1].pdf transferred successfully");
+    });
+  });
+
+  describe("isLegacyPairingRequired", () => {
+    it("exports LEGACY_PAIRING_REQUIRED_PREFIX", () => {
+      expect(LEGACY_PAIRING_REQUIRED_PREFIX).toBe("legacy_pairing_required:");
+    });
+
+    it("matches exact prefix legacy_pairing_required: on strings", () => {
+      expect(isLegacyPairingRequired("legacy_pairing_required: host only speaks OPA1")).toBe(true);
+      expect(isLegacyPairingRequired("legacy_pairing_required:prompt user")).toBe(true);
+    });
+
+    it("matches temporary fallback phrase for unmerged WS-03c backend", () => {
+      expect(
+        isLegacyPairingRequired("192.168.1.10:5901 may only support legacy pairing; ask the user before allowing legacy pairing"),
+      ).toBe(true);
+    });
+
+    it("matches Error instances with prefix or fallback phrase in message", () => {
+      expect(new Error("legacy_pairing_required: host requires legacy pairing")).toBeInstanceOf(Error);
+      expect(isLegacyPairingRequired(new Error("legacy_pairing_required: host requires legacy pairing"))).toBe(true);
+      expect(isLegacyPairingRequired(new Error("host may only support legacy pairing; ask user"))).toBe(true);
+    });
+
+    it("rejects unrelated errors and non-error values", () => {
+      expect(isLegacyPairingRequired("connection refused")).toBe(false);
+      expect(isLegacyPairingRequired("timeout waiting for frame")).toBe(false);
+      expect(isLegacyPairingRequired(new Error("broken pipe"))).toBe(false);
+      expect(isLegacyPairingRequired(null)).toBe(false);
+      expect(isLegacyPairingRequired(undefined)).toBe(false);
+      expect(isLegacyPairingRequired(42)).toBe(false);
+      expect(isLegacyPairingRequired({})).toBe(false);
     });
   });
 });
