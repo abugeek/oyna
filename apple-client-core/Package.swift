@@ -6,8 +6,22 @@ import PackageDescription
 // Rust cannot drift. `Package.swift` links its static library exactly as
 // `macos-host/Package.swift` links liborchardpane_transport: an absolute -L path,
 // because SwiftPM has no notion of a Cargo build directory.
-let packageDirectory = URL(fileURLWithPath: #file).deletingLastPathComponent()
-let repositoryRoot = packageDirectory.deletingLastPathComponent()
+//
+// `#file` arrives in different shapes depending on how SwiftPM was invoked, so
+// find the repository root by walking up to the Cargo workspace instead of
+// assuming a fixed depth.
+func repositoryRoot(from file: String) -> URL {
+    var url = URL(fileURLWithPath: file).deletingLastPathComponent()
+    for _ in 0..<4 {
+        if FileManager.default.fileExists(atPath: url.appendingPathComponent("Cargo.toml").path) {
+            return url
+        }
+        url.deleteLastPathComponent()
+    }
+    return url
+}
+
+let repositoryRootURL = repositoryRoot(from: #file)
 
 /// Where `liborchardpane_pairing.a` was built.
 ///
@@ -15,7 +29,7 @@ let repositoryRoot = packageDirectory.deletingLastPathComponent()
 /// at the device or simulator archive, e.g.
 /// `docs/ios-client/.build/transport/iphoneos`.
 let pairingLibraryDirectory = ProcessInfo.processInfo.environment["ORCHARDPANE_PAIRING_LIB"]
-    ?? repositoryRoot.appendingPathComponent("target/release").path
+    ?? repositoryRootURL.appendingPathComponent("target/release").path
 
 let package = Package(
     name: "OrchardStreamCore",
