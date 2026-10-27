@@ -432,12 +432,25 @@ struct ViewerSlot(Arc<AtomicUsize>);
 impl ViewerSlot {
     /// Takes a slot unless `max` viewers are already being served.
     fn acquire(active: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
-        active
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                (count < max).then_some(count + 1)
-            })
-            .ok()
-            .map(|_| Self(Arc::clone(active)))
+        // `fetch_update` is deprecated on toolchains that have `try_update`,
+        // and `try_update` is too new for the workspace MSRV. A CAS loop is
+        // stable everywhere and keeps the same "increment only below max"
+        // semantics.
+        let mut current = active.load(Ordering::Acquire);
+        loop {
+            if current >= max {
+                return None;
+            }
+            match active.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Self(Arc::clone(active))),
+                Err(observed) => current = observed,
+            }
+        }
     }
 }
 

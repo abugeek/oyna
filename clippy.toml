@@ -2,5 +2,8 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-dbg-in-tests = true
+# Oldest toolchain supported by the workspace: the highest rust-version
+# declared by a resolved dependency is 1.90 (tauri 2.12 / tray-icon 0.25).
+msrv = "1.90"
 # Grows in WS-11 once violations are fixed:
 disallowed-methods = []
