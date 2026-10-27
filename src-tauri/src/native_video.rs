@@ -9,7 +9,6 @@
 //! when native presentation is active. WebCodecs remains the fallback.
 
 #![allow(unsafe_code)]
-#![allow(clippy::undocumented_unsafe_blocks)]
 
 use serde::Serialize;
 #[cfg(target_os = "macos")]
@@ -108,6 +107,10 @@ mod imp {
     use std::sync::mpsc;
     use std::time::Duration;
 
+    // SAFETY: these are the C ABI entry points implemented in
+    // native-video/OrchardNativeVideo.mm. Pointer arguments are only values
+    // returned by orchard_native_video_create or borrowed from a live Rust
+    // slice for the duration of the call.
     unsafe extern "C" {
         fn orchard_native_video_set_log_fn(function: Option<extern "C" fn(*const c_char)>);
         fn orchard_native_video_create(
@@ -156,12 +159,16 @@ mod imp {
         if message.is_null() {
             return;
         }
+        // SAFETY: the C++ Log() helper never passes null and hands over a
+        // NUL-terminated buffer valid for this call; we copy it immediately.
         let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
         tracing::info!(target: "orchardpane::native_video", "{text}");
         super::append_file_log(&text);
     }
 
     fn ensure_log_hook() {
+        // SAFETY: `native_log` is an extern "C" fn with static lifetime; the
+        // native layer stores it once and calls it from its own queue.
         LOG_INIT.call_once(|| unsafe {
             orchard_native_video_set_log_fn(Some(native_log));
         });
@@ -188,6 +195,9 @@ mod imp {
         ));
         if HANDLE.load(Ordering::Relaxed) != 0 {
             let handle = HANDLE.load(Ordering::Relaxed) as *mut c_void;
+            // SAFETY: the handle was returned by orchard_native_video_create
+            // and lives until process exit. All arguments are plain values; no
+            // Rust pointer is retained.
             unsafe {
                 orchard_native_video_configure(
                     handle,
@@ -215,6 +225,10 @@ mod imp {
         let window_for_thread = window.clone();
         window
             .run_on_main_thread(move || {
+                // SAFETY: this runs on the main thread, where ns_window() is
+                // legal; the returned NSView pointer belongs to the live Tauri
+                // window and outlives the call. On success the native view
+                // takes ownership of the pointer we store in HANDLE.
                 let result = unsafe {
                     window_for_thread.ns_window().map_or_else(
                         |error| Err(format!("ns_window: {error}")),
@@ -251,6 +265,8 @@ mod imp {
             .map_err(|error| format!("native video creation timed out: {error}"))??;
         HANDLE.store(handle, Ordering::Relaxed);
         ACTIVE.store(true, Ordering::Relaxed);
+        // SAFETY: just created on the main thread and stored in HANDLE; the
+        // reset only schedules work on the native queue.
         unsafe {
             orchard_native_video_reset(handle as *mut c_void);
         }
@@ -272,6 +288,8 @@ mod imp {
         if handle == 0 {
             return;
         }
+        // SAFETY: HANDLE is the live view created by enable(); the call copies
+        // four floats and retains nothing.
         unsafe {
             orchard_native_video_set_frame(
                 handle as *mut c_void,
@@ -290,6 +308,8 @@ mod imp {
             return;
         }
         super::append_file_log("disable request");
+        // SAFETY: HANDLE is the live view created by enable(); this only hides
+        // the layer.
         unsafe {
             orchard_native_video_set_visible(handle as *mut c_void, 0);
         }
@@ -301,6 +321,8 @@ mod imp {
             return;
         }
         FIRST_PUSH.store(true, Ordering::Relaxed);
+        // SAFETY: HANDLE is the live view created by enable(); reset schedules
+        // work on the native queue and retains no Rust pointer.
         unsafe {
             orchard_native_video_reset(handle as *mut c_void);
         }
@@ -320,6 +342,9 @@ mod imp {
                 data.len()
             ));
         }
+        // SAFETY: `data` is a live borrowed slice for the whole call and the
+        // native layer retains it only through a block that keeps a strong
+        // reference; HANDLE is the live view created by enable().
         unsafe {
             orchard_native_video_push(
                 handle as *mut c_void,
@@ -346,6 +371,8 @@ mod imp {
         let window_for_thread = window.clone();
         let result = window.run_on_main_thread(move || {
             if let Ok(pointer) = window_for_thread.ns_window() {
+                // SAFETY: runs on the main thread and uses the live window's
+                // NSView pointer only for the duration of the call.
                 unsafe {
                     orchard_native_video_post_test_input(pointer, x, y);
                 }
@@ -360,6 +387,7 @@ mod imp {
         if codec == 0 || codec > 3 {
             return false;
         }
+        // SAFETY: pure query with an integer argument; no pointers are passed.
         unsafe { orchard_native_video_supports_codec(i32::from(codec)) != 0 }
     }
 
@@ -373,6 +401,9 @@ mod imp {
         let mut failures = 0u64;
         let mut status = 0i32;
         let mut ready = 0i32;
+        // SAFETY: HANDLE is the live view created by enable(); every out
+        // pointer refers to a local initialised above and the native side only
+        // writes u64/i32 values through them.
         unsafe {
             orchard_native_video_stats(
                 handle as *mut c_void,

@@ -7,7 +7,6 @@
 //! dispatches a matching pointer event so the normal input path is preserved.
 
 #![allow(unsafe_code)]
-#![allow(clippy::undocumented_unsafe_blocks)]
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
@@ -31,6 +30,10 @@ static LAST_RECT: std::sync::Mutex<Option<VideoRect>> = std::sync::Mutex::new(No
 static EVENT_ID: AtomicU64 = AtomicU64::new(1);
 static FIRST_INPUT_LOGGED: Once = Once::new();
 
+// SAFETY: these are the C ABI entry points implemented in
+// native-video-windows/OrchardNativeVideoWindows.cpp. Pointer arguments are
+// only ever values obtained from orchard_native_video_win_create or borrowed
+// from a live Rust slice for the duration of the call.
 unsafe extern "C" {
     fn orchard_native_video_win_set_log_fn(function: Option<extern "C" fn(*const c_char)>);
     fn orchard_native_video_win_create(
@@ -106,18 +109,26 @@ extern "C" fn native_log(message: *const c_char) {
     if message.is_null() {
         return;
     }
+    // SAFETY: the C++ Log() helper never passes null and hands over a
+    // NUL-terminated buffer that is valid for the duration of this call; we
+    // copy it into a String immediately.
     let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
     tracing::info!(target: "orchardpane::native_video_win", "{text}");
     append_log(&text);
 }
 
 fn ensure_log_hook() {
-    LOG_INIT.call_once(|| unsafe {
-        orchard_native_video_win_set_log_fn(Some(native_log));
-        orchard_native_video_win_set_input_callback(Some(native_input));
-        orchard_native_video_win_set_key_callback(Some(native_key));
-        orchard_native_video_win_set_relative_callback(Some(native_relative_released));
-        orchard_native_video_win_set_present_callback(Some(native_present));
+    LOG_INIT.call_once(|| {
+        // SAFETY: the callbacks are plain extern "C" functions with static
+        // lifetime. The native layer stores them once and only calls them from
+        // its own threads while the process is alive.
+        unsafe {
+            orchard_native_video_win_set_log_fn(Some(native_log));
+            orchard_native_video_win_set_input_callback(Some(native_input));
+            orchard_native_video_win_set_key_callback(Some(native_key));
+            orchard_native_video_win_set_relative_callback(Some(native_relative_released));
+            orchard_native_video_win_set_present_callback(Some(native_present));
+        }
     });
 }
 
@@ -185,6 +196,10 @@ pub(crate) fn set_relative(enabled: bool) {
     if handle == 0 {
         return;
     }
+    // SAFETY: HANDLE is only ever a pointer returned by
+    // orchard_native_video_win_create. The C++ side posts a window message and
+    // does not retain the pointer, and enable() never clears it (the surface
+    // lives for the app lifetime), so it stays valid here.
     unsafe {
         orchard_native_video_win_set_relative(handle as *mut c_void, i32::from(enabled));
     }
@@ -255,6 +270,10 @@ pub(crate) fn enable(
 
     if HANDLE.load(Ordering::Relaxed) != 0 {
         let handle = HANDLE.load(Ordering::Relaxed) as *mut c_void;
+        // SAFETY: the handle was returned by orchard_native_video_win_create
+        // and is kept alive for the app lifetime. Every argument is a plain
+        // integer; the C++ side copies them into its own config and never
+        // stores a Rust pointer.
         unsafe {
             orchard_native_video_win_configure(
                 handle,
@@ -278,6 +297,10 @@ pub(crate) fn enable(
             let result = window_for_thread.hwnd().map_or_else(
                 |error| Err(format!("hwnd: {error}")),
                 |hwnd| {
+                    // SAFETY: `hwnd` belongs to the live Tauri window on the
+                    // main thread and outlives this synchronous call. On
+                    // success the returned pointer is owned by this module and
+                    // stored in HANDLE; on failure nothing is retained.
                     let handle = unsafe {
                         orchard_native_video_win_create(
                             hwnd.0 as isize as *mut c_void,
@@ -320,6 +343,8 @@ pub(crate) fn set_frame(rect: VideoRect) {
         return;
     }
     let scale = scale_factor();
+    // SAFETY: HANDLE is the live presenter pointer returned by create; the
+    // call copies four integers and does not retain anything.
     unsafe {
         orchard_native_video_win_set_frame(
             handle as *mut c_void,
@@ -349,6 +374,8 @@ pub(crate) fn disable() {
     if handle == 0 {
         return;
     }
+    // SAFETY: the pointer is the live surface created by enable(); this call
+    // only posts a message and shows/hides the window.
     unsafe {
         orchard_native_video_win_set_visible(handle as *mut c_void, 0);
     }
@@ -359,6 +386,8 @@ pub(crate) fn reset_stream() {
     if handle == 0 {
         return;
     }
+    // SAFETY: the pointer is the live surface created by enable(); reset sets
+    // an atomic flag and notifies the decode thread.
     unsafe {
         orchard_native_video_win_reset(handle as *mut c_void);
     }
@@ -378,6 +407,9 @@ pub(crate) fn push_frame(data: &[u8], pts_us: u64, keyframe: bool) -> bool {
         }
         receipts.insert(pts_us, Instant::now());
     }
+    // SAFETY: `data` is a live borrowed slice for the whole call and the C++
+    // side copies it into its queue synchronously; the pointer is never stored.
+    // HANDLE is the live surface created by enable().
     unsafe {
         orchard_native_video_win_push(
             handle as *mut c_void,
@@ -401,6 +433,9 @@ pub(crate) fn stats() -> NativeVideoStats {
     let mut failures = 0u64;
     let mut status = 0i32;
     let mut needs_keyframe = 0i32;
+    // SAFETY: HANDLE is the live surface created by enable(); each out pointer
+    // points at a local initialised above, and the C++ side only writes the six
+    // u64/i32 values through them.
     unsafe {
         orchard_native_video_win_stats(
             handle as *mut c_void,
