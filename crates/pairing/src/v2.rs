@@ -1243,6 +1243,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn v2_locks_out_after_five_failures() {
+        let mut tracker = PinTracker::from_pin(PIN, PinPolicy::default()).expect("tracker");
+        for attempt in 1..=5 {
+            let (mut client_io, mut server_io) = duplex(4096);
+            let (client, server) = tokio::join!(
+                pair_v2_client(&mut client_io, "123456", CLIENT_ID, &BINDING),
+                pair_v2_server(&mut server_io, &mut tracker, &BINDING, "127.0.0.1:1"),
+            );
+            if attempt < 5 {
+                assert!(matches!(client, Err(PairingError::ConfirmMismatch)));
+                assert!(matches!(server, Err(PairingError::ConfirmMismatch)));
+            } else {
+                assert!(matches!(client, Err(PairingError::TooManyAttempts)));
+                assert!(matches!(server, Err(PairingError::TooManyAttempts)));
+            }
+        }
+        assert_eq!(tracker.regenerations(), 1);
+        assert_ne!(tracker.pin(), PIN);
+        assert!(tracker.begin_attempt().is_ok());
+    }
+
+    #[tokio::test]
     async fn v2_token_independent_of_pin() {
         let mut tokens = Vec::new();
         for _ in 0..2 {
