@@ -6,8 +6,7 @@ use des::Des;
 use md5::{Digest, Md5};
 use num_bigint::BigUint;
 use rand::RngCore;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::RfbError;
 
@@ -37,7 +36,10 @@ pub fn compute_vnc_response(challenge: &[u8; 16], password: &str) -> Result<[u8;
     Ok(response)
 }
 
-pub async fn authenticate_vnc_des(stream: &mut TcpStream, password: &str) -> Result<(), RfbError> {
+pub async fn authenticate_vnc_des<S>(stream: &mut S, password: &str) -> Result<(), RfbError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let mut challenge = [0u8; 16];
     stream.read_exact(&mut challenge).await?;
 
@@ -47,11 +49,14 @@ pub async fn authenticate_vnc_des(stream: &mut TcpStream, password: &str) -> Res
     Ok(())
 }
 
-pub async fn authenticate_apple_ard(
-    stream: &mut TcpStream,
+pub async fn authenticate_apple_ard<S>(
+    stream: &mut S,
     username: &str,
     password: &str,
-) -> Result<(), RfbError> {
+) -> Result<(), RfbError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let generator = stream.read_u16().await?;
     let key_len = stream.read_u16().await? as usize;
     if key_len == 0 || key_len > 1024 {
