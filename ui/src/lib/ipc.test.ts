@@ -1,14 +1,22 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { warnOnReject, useIpcEvent, prepareFileTransferPayload } from "./ipc";
+import { warnOnReject, useIpcEvent, uploadFileToPeer } from "./ipc";
 import * as eventApi from "@tauri-apps/api/event";
 
 // @ts-expect-error configure react act environment
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+const { mockInvoke } = vi.hoisted(() => ({
+  mockInvoke: vi.fn(),
+}));
+
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: mockInvoke,
 }));
 
 describe("ipc library helpers", () => {
@@ -87,14 +95,35 @@ describe("ipc library helpers", () => {
     });
   });
 
-  describe("prepareFileTransferPayload", () => {
-    it("serializes payload as a JSON sequence for Serde Vec<u8> compatibility", () => {
-      const bytes = new Uint8Array([10, 20, 30]);
-      const payload = prepareFileTransferPayload("mac-1", "test.bin", bytes);
-      const json = JSON.stringify(payload);
-      const parsed = JSON.parse(json) as { data: unknown };
-      expect(Array.isArray(parsed.data)).toBe(true);
-      expect(parsed.data).toEqual([10, 20, 30]);
+  describe("uploadFileToPeer", () => {
+    it("invokes transfer_file_to_peer_bytes with raw body at top level and percent-encoded headers", async () => {
+      mockInvoke.mockResolvedValueOnce("File test doc [1].pdf transferred successfully");
+
+      const rawBytes = new Uint8Array([1, 2, 3, 4, 5]);
+      const macId = "mac:studio/1";
+      const fileName = "test doc [1].pdf";
+
+      const result = await uploadFileToPeer(macId, fileName, rawBytes);
+
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+      expect(mockInvoke).toHaveBeenCalledWith(
+        "transfer_file_to_peer_bytes",
+        rawBytes,
+        {
+          headers: {
+            "x-orchard-mac-id": "mac%3Astudio%2F1",
+            "x-orchard-file-name": "test%20doc%20%5B1%5D.pdf",
+          },
+        },
+      );
+      // Verify raw body is top level, not wrapped in an object
+      const callArgs = mockInvoke.mock.calls[0];
+      expect(callArgs).toBeDefined();
+      if (!callArgs) throw new Error("Expected callArgs to be defined");
+      expect(callArgs[0]).toBe("transfer_file_to_peer_bytes");
+      expect(callArgs[1]).toBe(rawBytes);
+      expect(callArgs[1]).toBeInstanceOf(Uint8Array);
+      expect(result).toBe("File test doc [1].pdf transferred successfully");
     });
   });
 });

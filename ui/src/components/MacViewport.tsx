@@ -4,7 +4,7 @@ import type { StreamingQualityMode, StreamingMetrics } from "../types/ipc";
 import retinaShaderCode from "../shaders/retina_lanczos.wgsl?raw";
 import { TelemetryOverlay } from "./TelemetryOverlay";
 import { FileDropOverlay } from "./FileDropOverlay";
-import { ipc, prepareFileTransferPayload, useIpcEvent, warnOnReject } from "../lib/ipc";
+import { ipc, uploadFileToPeer, useIpcEvent, warnOnReject } from "../lib/ipc";
 
 interface Props {
   macId: string;
@@ -360,12 +360,7 @@ export const MacViewport: FC<Props> = ({
         setTransferProgress(0);
 
         const buffer = await file.arrayBuffer();
-        // WS-06 cross-workstream request: binary streaming channel for transfer_file_to_peer.
-        // Tauri JSON-serializes args; serde Vec<u8> requires a JSON number[] array.
-        await ipc(
-          "transfer_file_to_peer",
-          prepareFileTransferPayload(macId, file.name, new Uint8Array(buffer)),
-        );
+        await uploadFileToPeer(macId, file.name, new Uint8Array(buffer));
       }
       setTransferProgress(100);
       setTimeout(() => {
@@ -1052,10 +1047,13 @@ export const MacViewport: FC<Props> = ({
   };
 
   const handleSwitchDisplay = (displayId: number) => {
-    setActiveDisplayId(displayId);
-    ipc("switch_remote_display", { macId, displayId }).catch((err: unknown) => {
-      console.warn("Failed to switch remote display:", err);
-    });
+    ipc("switch_remote_display", { macId, displayId })
+      .then(() => {
+        setActiveDisplayId(displayId);
+      })
+      .catch((err: unknown) => {
+        console.warn("Failed to switch remote display:", err);
+      });
   };
 
   const handleFocus = () => {
