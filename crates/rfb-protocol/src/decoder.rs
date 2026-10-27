@@ -22,8 +22,6 @@ use crate::{DirtyRect, RfbError};
 const MAX_FRAMEBUFFER_PIXELS: usize = 16_384 * 8_192;
 /// Largest width or height accepted for a framebuffer or resize.
 const MAX_FRAMEBUFFER_DIMENSION: u16 = 16_384;
-const MAX_FRAME_BYTES: usize = MAX_FRAMEBUFFER_PIXELS * 4;
-const MAX_COMPRESSED_RECT_BYTES: usize = MAX_FRAME_BYTES + (1024 * 1024);
 /// Largest cursor shape accepted from a peer. Real cursors are at most
 /// 256x256 (Retina), so anything larger is a memory bomb.
 const MAX_CURSOR_PIXELS: usize = 256 * 256;
@@ -231,8 +229,9 @@ impl FrameDecoder {
                 Ok(self.emit_rect(x, y, w, h, copied))
             }
             6 => {
-                let compressed = read_blob(stream, "Zlib", MAX_COMPRESSED_RECT_BYTES).await?;
                 let expected_len = rgba_byte_len(w, h)?;
+                let compressed =
+                    read_blob(stream, "Zlib", compressed_rect_limit(expected_len)).await?;
                 let decomp = self.select_zlib_stream(6, &compressed);
                 let mut out = decompress_stream_chunk(decomp, &compressed, expected_len)?;
                 if out.len() != expected_len {
@@ -245,7 +244,6 @@ impl FrameDecoder {
                 Ok(self.emit_rect(x, y, w, h, out))
             }
             16 => {
-                let compressed = read_blob(stream, "ZRLE", MAX_COMPRESSED_RECT_BYTES).await?;
                 let expected_len = rgba_byte_len(w, h)?;
                 let tiles = tile_count(w, h);
                 let max_uncompressed = expected_len
@@ -253,6 +251,8 @@ impl FrameDecoder {
                     .ok_or_else(|| {
                         RfbError::Decode(format!("ZRLE rectangle {w}x{h} is too large"))
                     })?;
+                let compressed =
+                    read_blob(stream, "ZRLE", compressed_rect_limit(max_uncompressed)).await?;
                 let decompressed =
                     decompress_stream_chunk(&mut self.zrle_stream, &compressed, max_uncompressed)?;
                 let rgba = decode_zrle_tiles(&decompressed, w, h)?;
@@ -262,9 +262,9 @@ impl FrameDecoder {
                 // Apple "High Quality" still-image codec: 16-bit RGB 5-5-5
                 // pixels over its dedicated zlib slot (u32 length prefix +
                 // deflate stream, matching Zlib encoding 6).
-                let compressed =
-                    read_blob(stream, "AppleRGB565", MAX_COMPRESSED_RECT_BYTES).await?;
                 let expected_len = rgba_byte_len(w, h)? / 2;
+                let compressed =
+                    read_blob(stream, "AppleRGB565", compressed_rect_limit(expected_len)).await?;
                 let decomp = self.select_zlib_stream(0x3ea, &compressed);
                 let raw = decompress_stream_chunk(decomp, &compressed, expected_len)?;
                 if raw.len() != expected_len {
@@ -347,7 +347,9 @@ impl FrameDecoder {
             }
             -320 => {
                 // OrchardStream SIMD XOR + Zstd/LZ4 Tile Encoding
-                let payload = read_blob(stream, "OrchardStream", MAX_COMPRESSED_RECT_BYTES).await?;
+                let expected_len = rgba_byte_len(w, h)?;
+                let payload =
+                    read_blob(stream, "OrchardStream", compressed_rect_limit(expected_len)).await?;
 
                 if payload.len() < 5 {
                     return Err(RfbError::Protocol(
@@ -364,7 +366,6 @@ impl FrameDecoder {
                         RfbError::Protocol("Invalid uncompressed length header".to_string())
                     })?) as usize;
 
-                let expected_len = rgba_byte_len(w, h)?;
                 if uncompressed_len != expected_len {
                     return Err(RfbError::Protocol(format!(
                         "OrchardStream uncompressed length mismatch: got {uncompressed_len}, expected {expected_len}"
@@ -625,6 +626,11 @@ fn crop_rgba(
         }
     }
     out
+}
+
+/// Allow a little compression/framing overhead above the uncompressed size.
+fn compressed_rect_limit(uncompressed: usize) -> usize {
+    uncompressed.saturating_add(64 * 1024)
 }
 
 async fn read_blob<R: AsyncReadExt + Unpin>(
@@ -1357,6 +1363,21 @@ mod tests {
         let err = decoder
             .resize_canvas(255, 65_450)
             .expect_err("absurd resize dimension must be rejected");
+        assert!(matches!(err, RfbError::Decode(_)), "got {err:?}");
+    }
+
+    #[tokio::test]
+    async fn rejects_compressed_blob_far_larger_than_rect() {
+        let mut decoder = FrameDecoder::new(64, 48);
+        // 8x8 RGBA is 256 uncompressed bytes; a 1 MiB compressed blob for it
+        // must be rejected from the length prefix, before any allocation.
+        let mut wire = Vec::new();
+        wire.extend_from_slice(&(1024u32 * 1024).to_be_bytes());
+        let mut cursor = std::io::Cursor::new(wire);
+        let err = decoder
+            .decode_rect(&mut cursor, 0, 0, 8, 8, 6)
+            .await
+            .expect_err("oversized zlib blob must be rejected");
         assert!(matches!(err, RfbError::Decode(_)), "got {err:?}");
     }
 
