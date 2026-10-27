@@ -1,0 +1,34 @@
+# clang-tidy configuration for the native video translation units (WS-07).
+#
+# Run manually on the two files:
+#   clang-tidy src-tauri/native-video-windows/OrchardNativeVideoWindows.cpp
+#   clang-tidy src-tauri/native-video/OrchardNativeVideo.mm
+# (the .mm file needs a macOS SDK and a compile_commands.json entry).
+#
+# clang-tidy is not installed on the Windows WS-07 machine, so these checks
+# have NOT been executed yet; see the WS-07 report.
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  cppcoreguidelines-*,
+  performance-*,
+  concurrency-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -cert-err33-c,
+  -cppcoreguidelines-avoid-c-arrays,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -cppcoreguidelines-pro-type-union-access,
+  -cppcoreguidelines-pro-type-vararg
+
+# The presenter is an FFI shim: Win32 varargs (Log), raw buffers from the Rust
+# caller, and reinterpret_cast for GWLP_USERDATA are part of the ABI, so the
+# noisy checks above are disabled with the reasons inline. Everything else
+# should be fixed or justified in a NOLINT comment that says why.
+HeaderFilterRegex: 'src-tauri/native-video(-windows)?/.*'
+WarningsAsErrors: ''
+FormatStyle: file
