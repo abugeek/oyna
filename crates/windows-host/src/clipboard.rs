@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::Foundation::{GlobalFree, HANDLE};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     SetClipboardData,
@@ -95,6 +95,12 @@ unsafe fn write_locked(wide: &[u16]) -> bool {
     }
     let pointer = unsafe { GlobalLock(handle) };
     if pointer.is_null() {
+        // Nothing else owns the block yet, so free it before returning.
+        // SAFETY: `handle` is the block allocated above and has not been
+        // handed to the clipboard.
+        unsafe {
+            GlobalFree(handle);
+        }
         return false;
     }
     // SAFETY: `handle` is a moveable global block of `bytes`; `wide` contains
@@ -103,9 +109,14 @@ unsafe fn write_locked(wide: &[u16]) -> bool {
         std::ptr::copy_nonoverlapping(wide.as_ptr(), pointer.cast::<u16>(), wide.len());
         GlobalUnlock(handle);
         if SetClipboardData(u32::from(CF_UNICODETEXT), handle).is_null() {
+            // On failure the clipboard did not take ownership, so we still
+            // own the handle and must free it.
+            GlobalFree(handle);
             return false;
         }
     }
+    // On success the clipboard owns `handle`; freeing it here would be a
+    // use-after-free when another application reads the clipboard.
     true
 }
 

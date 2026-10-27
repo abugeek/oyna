@@ -35,7 +35,7 @@ use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
 };
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 
 use crate::protocol;
@@ -242,6 +242,23 @@ fn capture_thread(
     }
 }
 
+/// Owns the `WAVEFORMATEX` returned by `IAudioClient::GetMixFormat`.
+///
+/// The COM allocator owns that block, so every path (including an `Initialize`
+/// failure) must release it with `CoTaskMemFree` (RUST-12).
+#[derive(Debug)]
+struct MixFormatPtr(*mut windows::Win32::Media::Audio::WAVEFORMATEX);
+
+impl Drop for MixFormatPtr {
+    fn drop(&mut self) {
+        // SAFETY: the pointer came from `GetMixFormat`, which allocates with
+        // `CoTaskMemAlloc`, and it is freed exactly once by this guard.
+        unsafe {
+            CoTaskMemFree(Some(self.0.cast()));
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct MixFormat {
     sample_rate: u32,
@@ -268,7 +285,10 @@ fn initialize_capture() -> Result<(IAudioClient, IAudioCaptureClient, MixFormat)
         if format_ptr.is_null() {
             return Err("audio mix format is null".to_string());
         }
-        let format = &*format_ptr;
+        // Free the COM-allocated mix format on every return path, including a
+        // failed `Initialize` below.
+        let format_guard = MixFormatPtr(format_ptr);
+        let format = &*format_guard.0;
         let format_tag = format.wFormatTag;
         let bits_per_sample = format.wBitsPerSample;
         let channels = format.nChannels;

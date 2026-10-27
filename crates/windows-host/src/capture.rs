@@ -1559,6 +1559,23 @@ fn capture_loop(
     }
 }
 
+/// Keeps a staging texture mapped until the guard drops, so an early `?` from
+/// the encoder cannot skip `Unmap` (RUST-12).
+struct MappedTexture<'a> {
+    context: &'a ID3D11DeviceContext,
+    texture: &'a ID3D11Texture2D,
+}
+
+impl Drop for MappedTexture<'_> {
+    fn drop(&mut self) {
+        // SAFETY: the texture was mapped by the matching `Map` call and this
+        // guard is the only owner of that mapping. Unmap is called once.
+        unsafe {
+            self.context.Unmap(self.texture, 0);
+        }
+    }
+}
+
 fn copy_texture_to_encoder(
     state: &mut EncoderState,
     context: &ID3D11DeviceContext,
@@ -1686,13 +1703,23 @@ fn encode_and_send(
             staging_texture,
         } => {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            // SAFETY: `staging_texture` is a CPU-readable staging texture owned
+            // by `state`; `mapped` is a valid out-pointer. The returned pointer
+            // is read only until `MappedTexture` drops.
             unsafe {
                 let context = state.converter.source.GetDevice()?.GetImmediateContext()?;
-                context.CopyResource(&*staging_texture, &state.converter.encoder_texture);
-                context.Map(&*staging_texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                let staging_texture: &ID3D11Texture2D = staging_texture;
+                context.CopyResource(staging_texture, &state.converter.encoder_texture);
+                context.Map(staging_texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                let mapping = MappedTexture {
+                    context: &context,
+                    texture: staging_texture,
+                };
                 let row_pitch = mapped.RowPitch as usize;
                 let height = state.height as usize;
                 let width = state.width as usize;
+                // SAFETY: `Map` returned a readable buffer of at least
+                // `RowPitch * height` bytes, and `mapping` keeps it mapped.
                 let bgra_slice =
                     std::slice::from_raw_parts(mapped.pData.cast::<u8>(), row_pitch * height);
                 let (bytes, is_key) = if row_pitch == width * 4 {
@@ -1707,7 +1734,7 @@ fn encode_and_send(
                     }
                     encoder.encode(&contiguous, pts_us, keyframe)?
                 };
-                context.Unmap(&*staging_texture, 0);
+                drop(mapping);
                 (bytes, is_key)
             }
         }
