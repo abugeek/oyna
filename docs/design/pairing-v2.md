@@ -168,7 +168,7 @@ C → S  client hello     "OPA2" | version:u8 | id_len:u8 | client_id[id_len] | 
 S → C  server reply     "OPA2" | version:u8 | pake_msg_s[32]
 C → S  client confirm   "OPC2" | confirm_c[32]
 S → C  server confirm   "OPS2" | confirm_s[32]
-S → C  abort (any time) "OPAE" | reason:u8
+S → C  abort (any time) "OPAE" | reason:u8 | detail:u8
 ```
 
 - `version = 1` for this document.
@@ -177,6 +177,7 @@ S → C  abort (any time) "OPAE" | reason:u8
   token by the host.
 - `pake_msg_c` is the 48-byte CPace step-1 message (16-byte session id +
   32-byte compressed point). `pake_msg_s` is the 32-byte step-2 point.
+- `detail` carries the rejected version for reason 5 and is zero otherwise.
 - The server sends its reply only after the client hello parses and the PIN has
   not expired. It verifies `confirm_c` in constant time before sending
   `confirm_s`.
@@ -191,7 +192,7 @@ Sizes (named constants in `crates/pairing`):
 | `MAX_CLIENT_HELLO_LEN` | 6 + 64 + 48 = 118 |
 | `SERVER_REPLY_LEN` | 5 + 32 = 37 |
 | `CONFIRM_FRAME_LEN` | 4 + 32 = 36 |
-| `ABORT_FRAME_LEN` | 5 |
+| `ABORT_FRAME_LEN` | 4 + 1 + 1 = 6 |
 
 Every read is preceded by a length check against these constants and wrapped in
 `tokio::time::timeout(AUTH_TIMEOUT, ...)`.

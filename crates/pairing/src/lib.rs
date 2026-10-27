@@ -12,7 +12,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
@@ -30,6 +30,17 @@ use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::server::TlsStream as ServerTlsStream;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
+use zeroize::Zeroize;
+
+#[cfg(feature = "ffi")]
+pub mod ffi;
+pub mod v2;
+
+pub use v2::{
+    accept_pairing, open_paired_v2, pair_v2_client, pair_v2_server, PairV2Client,
+    PairV2ClientState, PairV2Server, PairV2ServerState, PairingPolicy, PairingProtocol, PinPolicy,
+    PinTracker, ServerAuth, ServerPairing, MAX_CLIENT_ID_LEN, OPA2_VERSION,
+};
 
 /// The TLS server name used only to satisfy the client connector. The custom
 /// verifier replaces hostname validation with the certificate pin.
@@ -49,6 +60,26 @@ pub enum PairingError {
     KeyMismatch,
     #[error("client authentication rejected")]
     AuthenticationRejected,
+    #[error("pairing confirmation mismatch")]
+    ConfirmMismatch,
+    #[error("pairing PIN expired or already used")]
+    PinExpired,
+    #[error("too many pairing attempts")]
+    TooManyAttempts,
+    #[error("legacy pairing rejected")]
+    LegacyRejected,
+    #[error("pairing PIN must be exactly 6 ASCII digits")]
+    InvalidPin,
+    #[error("unsupported pairing version {0}")]
+    UnsupportedVersion(u8),
+    #[error("malformed pairing message: {0}")]
+    MalformedMessage(&'static str),
+    #[error("unexpected pairing protocol")]
+    UnexpectedProtocol,
+    #[error("the TLS channel did not expose a certificate binding")]
+    ChannelBindingUnavailable,
+    #[error("pairing key derivation failed")]
+    KeyDerivation,
     #[error("TLS error: {0}")]
     Tls(#[from] rustls::Error),
     #[error("certificate generation failed: {0}")]
@@ -154,6 +185,12 @@ impl PairingKey {
     }
 }
 
+impl Drop for PairingKey {
+    fn drop(&mut self) {
+        self.token.zeroize();
+    }
+}
+
 /// A persistent host identity and pairing credential.
 #[derive(Debug)]
 pub struct HostIdentity {
@@ -232,10 +269,13 @@ impl HostIdentity {
         let generated = generate_simple_self_signed(vec![SERVER_NAME.to_string()])?;
         let cert_der = generated.cert.der().to_vec();
         let key_der = generated.key_pair.serialize_der();
+        let fingerprint: [u8; 32] = Sha256::digest(&cert_der).into();
+        let mut key = PairingKey::from_pin(pin);
+        key.fingerprint = fingerprint;
         Ok(Self {
             cert_der,
             key_der,
-            key: PairingKey::from_pin(pin),
+            key,
         })
     }
 
@@ -276,16 +316,47 @@ impl HostIdentity {
 
 /// Builds a TLS 1.3-only client configuration pinned to one certificate.
 pub fn client_config(key: &PairingKey) -> Result<ClientConfig, PairingError> {
+    pinned_client_config(*key.fingerprint(), key.is_pin(), None)
+}
+
+/// Builds a PIN-mode client configuration that accepts any certificate but
+/// records the observed leaf hash for pairing v2 channel binding.
+pub fn pin_mode_client_config() -> Result<(ClientConfig, ObservedCertificate), PairingError> {
+    let observed = ObservedCertificate::default();
+    let config = pinned_client_config([0u8; 32], true, Some(observed.clone()))?;
+    Ok((config, observed))
+}
+
+fn pinned_client_config(
+    fingerprint: [u8; 32],
+    is_pin: bool,
+    observed: Option<ObservedCertificate>,
+) -> Result<ClientConfig, PairingError> {
     let config = ClientConfig::builder_with_provider(provider())
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(PinnedVerifier {
-            fingerprint: *key.fingerprint(),
-            is_pin: key.is_pin(),
+            fingerprint,
+            is_pin,
+            observed,
             provider: provider(),
         }))
         .with_no_client_auth();
     Ok(config)
+}
+
+/// The leaf certificate hash seen by the PIN-mode TLS client.
+#[derive(Debug, Clone, Default)]
+pub struct ObservedCertificate {
+    fingerprint: Arc<OnceLock<[u8; 32]>>,
+}
+
+impl ObservedCertificate {
+    /// Returns the SHA-256 of the server leaf certificate once TLS has run.
+    #[must_use]
+    pub fn get(&self) -> Option<[u8; 32]> {
+        self.fingerprint.get().copied()
+    }
 }
 
 /// Connects, completes TLS 1.3, and authenticates a paired host.
@@ -408,6 +479,7 @@ fn hex_prefix(bytes: &[u8]) -> String {
 struct PinnedVerifier {
     fingerprint: [u8; 32],
     is_pin: bool,
+    observed: Option<ObservedCertificate>,
     provider: Arc<CryptoProvider>,
 }
 
@@ -420,10 +492,13 @@ impl ServerCertVerifier for PinnedVerifier {
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
+        let actual: [u8; 32] = Sha256::digest(end_entity.as_ref()).into();
+        if let Some(observed) = &self.observed {
+            let _ = observed.fingerprint.set(actual);
+        }
         if self.is_pin {
             return Ok(ServerCertVerified::assertion());
         }
-        let actual: [u8; 32] = Sha256::digest(end_entity.as_ref()).into();
         if constant_time_eq(&actual, &self.fingerprint) {
             Ok(ServerCertVerified::assertion())
         } else {

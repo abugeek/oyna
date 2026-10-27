@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
 [dependencies]
 tracing = { workspace = true }
 thiserror.workspace = true
@@ -14,9 +17,18 @@ sha2 = "0.10"
 rcgen = "0.13"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+pake-cpace = "0.1.7"
+hkdf = "0.12.4"
+hmac = "0.12.1"
+zeroize = "1.9.1"
+
+[features]
+default = []
+ffi = []
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+tracing-subscriber = { workspace = true }
 
 [lints]
 workspace = true
