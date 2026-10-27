@@ -9,6 +9,70 @@
 // with start codes, or AV1 OBUs) with a DXGI device manager. Output NV12
 // textures are converted to BGRA by ID3D11VideoProcessor and presented on the
 // swapchain.
+//
+// ---------------------------------------------------------------------------
+// Threads and field ownership (WS-07)
+// ---------------------------------------------------------------------------
+// There are four kinds of threads that touch a Handle:
+//
+//   * Tauri command threads. enable/configure/reset/push/set_frame/
+//     set_visible/set_relative/stats/destroy may be called from any of them;
+//     push runs once per encoded frame on the stream task. These threads only
+//     use the atomics, the queue (under `mutex`), and the Win32 APIs.
+//   * The main/UI thread. It creates and owns `child`; SurfaceWindowProc runs
+//     here. Relative-mouse and keyboard state lives here and is never touched
+//     by another thread. DestroyWindow must run on this thread, so `destroy`
+//     asks it to destroy the window with a synchronous message before the
+//     Handle is freed.
+//   * The decode/present thread (`thread`, RenderLoop). It is the only thread
+//     that calls Media Foundation or D3D11, and the only writer of the decode
+//     side of the Handle.
+//   * Media Foundation/DXGI worker threads. They are internal to the MFT and
+//     the device; they only see COM objects after the decode thread hands
+//     them over.
+//
+// Handle fields and who may read/write them:
+//
+//   parent, child              Written once by create before the thread starts;
+//                              `child` read by the window proc, the command
+//                              threads' Win32 calls, and CreateSwapchain.
+//                              Set to null only after the thread joined and the
+//                              window was destroyed.
+//   config (ConfigStore)       Written by configure/create (command) and by
+//                              ConfigureOutputType (decode thread, the decoded
+//                              frame size). Read by the window proc and the
+//                              decode thread. The store has its own mutex and
+//                              publishes a whole StreamConfig with a
+//                              generation counter, so a reader never mixes a
+//                              new width with an old height.
+//   frames, decoded, presented, skipped, failures, status, needs_keyframe,
+//   stop, reset_requested, last_presented_pts
+//                              std::atomic; any thread.
+//   mutex, condition, queue    Producers: push/destroy/configure. Consumer:
+//                              the decode thread. `queue.size()` is only read
+//                              while holding `mutex`; the queue is bounded to
+//                              kMaxQueuedFrames and drops the oldest frame on
+//                              overflow.
+//   thread                     Started and joined by create/destroy only.
+//   device, context, swapchain, swap_width/swap_height,
+//   video_device, video_context, processor_enum, processor,
+//   processor_input_width/height, processor_output_width/height,
+//   device_manager, reset_token, decoder,
+//   dump_requested, dumped, dump_staging, dump_width/height
+//                              Decode thread only (dump_requested is written
+//                              once by create before the thread starts).
+//   key_chars, relative_mode, cursor_hidden, relative_last
+//                              Main/UI thread only.
+//   webview, offset_x/offset_y Written by create on the main thread and by
+//                              set_frame on a command thread; read only by
+//                              those Win32 positioning paths, never by the
+//                              decode thread.
+//   media_foundation (scope)   Started by create, stopped when the Handle is
+//                              destroyed; MFShutdown is ordered after every
+//                              decoder/device COM pointer is released.
+//   g_* callbacks              Installed once by the Rust side before create
+//                              and never changed afterwards.
+// ---------------------------------------------------------------------------
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
