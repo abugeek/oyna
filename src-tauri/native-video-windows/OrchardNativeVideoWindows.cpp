@@ -99,15 +99,22 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <limits>
+#include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
 
+#include "OrchardNativeVideoWindowsSupport.h"
+
 using Microsoft::WRL::ComPtr;
 
 namespace {
+
+using namespace ovwin;
 
 void (*g_log_fn)(const char *) = nullptr;
 
@@ -171,13 +178,55 @@ struct Frame {
     bool keyframe = false;
 };
 
+// CoInitializeEx/CoUninitialize for the decode thread: one call, one matching
+// uninitialize on every exit path.
+class ComScope {
+public:
+    explicit ComScope(DWORD model) : result_(CoInitializeEx(nullptr, model)) {}
+    ~ComScope() {
+        if (SUCCEEDED(result_)) {
+            CoUninitialize();
+        }
+    }
+    ComScope(const ComScope &) = delete;
+    ComScope &operator=(const ComScope &) = delete;
+
+    bool ok() const { return SUCCEEDED(result_); }
+    HRESULT result() const { return result_; }
+
+private:
+    HRESULT result_;
+};
+
+// MFStartup/MFShutdown for the whole Handle lifetime. Must be declared before
+// the COM members in Handle so it is destroyed after them.
+class MediaFoundationScope {
+public:
+    MediaFoundationScope() = default;
+    ~MediaFoundationScope() {
+        if (started_) {
+            MFShutdown();
+        }
+    }
+    MediaFoundationScope(const MediaFoundationScope &) = delete;
+    MediaFoundationScope &operator=(const MediaFoundationScope &) = delete;
+
+    bool Start() {
+        if (!started_) {
+            started_ = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
+        }
+        return started_;
+    }
+
+private:
+    bool started_ = false;
+};
+
 struct Handle {
     HWND parent = nullptr;
     HWND child = nullptr;
-    int codec = 2;
-    int stream_width = 0;
-    int stream_height = 0;
-    int fps = 120;
+
+    ConfigStore config;
 
     std::atomic<uint64_t> frames{0};
     std::atomic<uint64_t> decoded{0};
@@ -195,6 +244,8 @@ struct Handle {
 
     std::thread thread;
 
+    MediaFoundationScope media_foundation;
+
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<IDXGISwapChain1> swapchain;
@@ -202,6 +253,10 @@ struct Handle {
     ComPtr<ID3D11VideoContext> video_context;
     ComPtr<ID3D11VideoProcessorEnumerator> processor_enum;
     ComPtr<ID3D11VideoProcessor> processor;
+    int processor_input_width = 0;
+    int processor_input_height = 0;
+    int processor_output_width = 0;
+    int processor_output_height = 0;
     ComPtr<IMFDXGIDeviceManager> device_manager;
     ComPtr<IMFTransform> decoder;
     UINT reset_token = 0;
@@ -220,12 +275,12 @@ struct Handle {
     ComPtr<ID3D11Texture2D> dump_staging;
     int dump_width = 0;
     int dump_height = 0;
-    bool media_foundation_started = false;
 };
 
 std::once_flag g_class_once;
 constexpr wchar_t kClassName[] = L"OrchardNativeVideoSurface";
 constexpr UINT kRelativeMessage = WM_APP + 1;
+constexpr UINT kDestroyMessage = WM_APP + 2;
 constexpr LPARAM kInjectedExtraInfo = 0x4F524348;
 
 void (*g_input_fn)(int kind, int x, int y, int buttons, int wheel) = nullptr;
@@ -357,12 +412,19 @@ LRESULT CALLBACK SurfaceWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARA
     case kRelativeMessage:
         SetRelativeMode(handle, wparam != 0);
         return 0;
+    case kDestroyMessage:
+        // DestroyWindow runs on the thread that created the window (the main
+        // thread). destroy() sends this synchronously and only frees the
+        // Handle afterwards, so the window proc can never see a dangling
+        // pointer.
+        DestroyWindow(hwnd);
+        return 0;
     case WM_SETCURSOR:
         if (handle != nullptr && handle->relative_mode) {
             SetCursor(nullptr);
             return TRUE;
         }
-        break;
+        return DefWindowProcW(hwnd, message, wparam, lparam);
     case WM_KILLFOCUS:
     case WM_CAPTURECHANGED:
         ReleaseRelative(handle);
@@ -473,25 +535,31 @@ LRESULT CALLBACK SurfaceWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARA
             int framebuffer_y = point.y;
             RECT client = {};
             GetClientRect(hwnd, &client);
-            const int client_width = std::max(1L, client.right - client.left);
-            const int client_height = std::max(1L, client.bottom - client.top);
-            if (handle->stream_width > 0 && handle->stream_height > 0) {
+            const int client_width =
+                static_cast<int>(std::max(1L, client.right - client.left));
+            const int client_height =
+                static_cast<int>(std::max(1L, client.bottom - client.top));
+            // The stream size is published by configure()/the decoder with a
+            // generation counter; one snapshot keeps width and height from the
+            // same publication.
+            const StreamConfig config = handle->config.Snapshot();
+            if (config.stream_width > 0 && config.stream_height > 0) {
                 const double scale = std::min(
-                    static_cast<double>(client_width) / handle->stream_width,
-                    static_cast<double>(client_height) / handle->stream_height);
+                    static_cast<double>(client_width) / config.stream_width,
+                    static_cast<double>(client_height) / config.stream_height);
                 if (scale > 0.0) {
                     const int content_width =
-                        static_cast<int>(std::lround(handle->stream_width * scale));
+                        static_cast<int>(std::lround(config.stream_width * scale));
                     const int content_height =
-                        static_cast<int>(std::lround(handle->stream_height * scale));
+                        static_cast<int>(std::lround(config.stream_height * scale));
                     const int offset_x = (client_width - content_width) / 2;
                     const int offset_y = (client_height - content_height) / 2;
                     framebuffer_x = static_cast<int>(
                         std::lround((point.x - offset_x) / scale));
                     framebuffer_y = static_cast<int>(
                         std::lround((point.y - offset_y) / scale));
-                    framebuffer_x = std::clamp(framebuffer_x, 0, handle->stream_width - 1);
-                    framebuffer_y = std::clamp(framebuffer_y, 0, handle->stream_height - 1);
+                    framebuffer_x = std::clamp(framebuffer_x, 0, config.stream_width - 1);
+                    framebuffer_y = std::clamp(framebuffer_y, 0, config.stream_height - 1);
                 }
             }
             g_input_fn(action, framebuffer_x, framebuffer_y, buttons, wheel);
@@ -576,8 +644,8 @@ bool CreateDevice(Handle *handle) {
 bool CreateSwapchain(Handle *handle) {
     RECT client = {};
     GetClientRect(handle->child, &client);
-    const int width = std::max(2L, client.right - client.left);
-    const int height = std::max(2L, client.bottom - client.top);
+    const int width = static_cast<int>(std::max(2L, client.right - client.left));
+    const int height = static_cast<int>(std::max(2L, client.bottom - client.top));
 
     if (handle->swapchain) {
         if (width == handle->swap_width && height == handle->swap_height) {
@@ -627,24 +695,41 @@ bool CreateSwapchain(Handle *handle) {
     return true;
 }
 
-bool CreateVideoProcessor(Handle *handle) {
-    if (handle->processor && handle->stream_width > 0 && handle->stream_height > 0) {
+bool CreateVideoProcessor(Handle *handle, const StreamConfig &config) {
+    const int input_width = std::clamp(config.stream_width, 16, kMaxStreamDimension);
+    const int input_height = std::clamp(config.stream_height, 16, kMaxStreamDimension);
+    const int output_width = std::clamp(handle->swap_width, 16, kMaxWindowExtent);
+    const int output_height = std::clamp(handle->swap_height, 16, kMaxWindowExtent);
+    const int fps = std::clamp(config.fps, 1, kMaxFps);
+
+    // The processor fixes its input/output sizes at creation time, so a
+    // resolution change has to recreate it.
+    if (handle->processor && handle->processor_enum &&
+        handle->processor_input_width == input_width &&
+        handle->processor_input_height == input_height &&
+        handle->processor_output_width == output_width &&
+        handle->processor_output_height == output_height) {
         return true;
     }
+
     D3D11_VIDEO_PROCESSOR_CONTENT_DESC content = {};
     content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
-    content.InputWidth = static_cast<UINT>(std::max(16, handle->stream_width));
-    content.InputHeight = static_cast<UINT>(std::max(16, handle->stream_height));
-    content.InputFrameRate.Numerator = static_cast<UINT>(std::max(1, handle->fps));
+    content.InputWidth = static_cast<UINT>(input_width);
+    content.InputHeight = static_cast<UINT>(input_height);
+    content.InputFrameRate.Numerator = static_cast<UINT>(fps);
     content.InputFrameRate.Denominator = 1;
-    content.OutputWidth = static_cast<UINT>(std::max(16, handle->swap_width));
-    content.OutputHeight = static_cast<UINT>(std::max(16, handle->swap_height));
-    content.OutputFrameRate.Numerator = static_cast<UINT>(std::max(1, handle->fps));
+    content.OutputWidth = static_cast<UINT>(output_width);
+    content.OutputHeight = static_cast<UINT>(output_height);
+    content.OutputFrameRate.Numerator = static_cast<UINT>(fps);
     content.OutputFrameRate.Denominator = 1;
     content.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
 
     handle->processor.Reset();
     handle->processor_enum.Reset();
+    handle->processor_input_width = 0;
+    handle->processor_input_height = 0;
+    handle->processor_output_width = 0;
+    handle->processor_output_height = 0;
     CHECK_HR(handle->video_device->CreateVideoProcessorEnumerator(&content,
                                                                  &handle->processor_enum));
     CHECK_HR(handle->video_device->CreateVideoProcessor(handle->processor_enum.Get(), 0,
@@ -666,6 +751,10 @@ bool CreateVideoProcessor(Handle *handle) {
     output_space.Nominal_Range = 0;
     handle->video_context->VideoProcessorSetOutputColorSpace(handle->processor.Get(),
                                                              &output_space);
+    handle->processor_input_width = input_width;
+    handle->processor_input_height = input_height;
+    handle->processor_output_width = output_width;
+    handle->processor_output_height = output_height;
     Log("video processor ready %dx%d -> %dx%d", content.InputWidth, content.InputHeight,
         content.OutputWidth, content.OutputHeight);
     return true;
@@ -676,7 +765,7 @@ void ResetDecoder(Handle *handle) {
     handle->status.store(0);
 }
 
-bool ConfigureOutputType(Handle *handle) {
+bool ConfigureOutputType(Handle *handle, StreamConfig *config) {
     for (DWORD index = 0;; index++) {
         ComPtr<IMFMediaType> output;
         HRESULT hr = handle->decoder->GetOutputAvailableType(0, index, &output);
@@ -697,8 +786,15 @@ bool ConfigureOutputType(Handle *handle) {
             UINT32 height = 0;
             MFGetAttributeSize(output.Get(), MF_MT_FRAME_SIZE, &width, &height);
             if (width > 0 && height > 0) {
-                handle->stream_width = static_cast<int>(width);
-                handle->stream_height = static_cast<int>(height);
+                // The decoder's actual output size wins over the configure()
+                // hint. Publish it so the window proc maps pointer coordinates
+                // against the real frame, not the requested one.
+                config->stream_width = std::clamp(static_cast<int>(width), 1,
+                                                  kMaxStreamDimension);
+                config->stream_height = std::clamp(static_cast<int>(height), 1,
+                                                   kMaxStreamDimension);
+                handle->config.PublishStreamSize(config->stream_width,
+                                                 config->stream_height);
             }
             Log("decoder output NV12 %ux%u", width, height);
             return true;
@@ -708,7 +804,10 @@ bool ConfigureOutputType(Handle *handle) {
     return false;
 }
 
-bool ApplyInputType(Handle *handle, const GUID &subtype, bool with_profile) {
+bool ApplyInputType(Handle *handle,
+                    const StreamConfig &config,
+                    const GUID &subtype,
+                    bool with_profile) {
     ComPtr<IMFMediaType> input;
     if (FAILED(MFCreateMediaType(&input))) {
         return false;
@@ -718,38 +817,36 @@ bool ApplyInputType(Handle *handle, const GUID &subtype, bool with_profile) {
         return false;
     }
     MFSetAttributeSize(input.Get(), MF_MT_FRAME_SIZE,
-                       static_cast<UINT32>(std::max(16, handle->stream_width)),
-                       static_cast<UINT32>(std::max(16, handle->stream_height)));
+                       static_cast<UINT32>(std::clamp(config.stream_width, 16,
+                                                      kMaxStreamDimension)),
+                       static_cast<UINT32>(std::clamp(config.stream_height, 16,
+                                                      kMaxStreamDimension)));
     MFSetAttributeRatio(input.Get(), MF_MT_FRAME_RATE,
-                        static_cast<UINT32>(std::max(1, handle->fps)), 1);
+                        static_cast<UINT32>(std::clamp(config.fps, 1, kMaxFps)), 1);
     MFSetAttributeRatio(input.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     input->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-    if (with_profile && handle->codec != 3) {
+    if (with_profile && config.codec != 3) {
         input->SetUINT32(MF_MT_MPEG2_PROFILE,
-                         handle->codec == 1 ? eAVEncH264VProfile_High
-                                            : eAVEncH265VProfile_Main_420_8);
+                         config.codec == 1 ? eAVEncH264VProfile_High
+                                           : eAVEncH265VProfile_Main_420_8);
     }
     return SUCCEEDED(handle->decoder->SetInputType(0, input.Get(), 0));
 }
 
-bool EnsureDecoder(Handle *handle) {
-    if (handle->decoder) {
-        return true;
-    }
-    const GUID subtype = CodecSubtype(handle->codec);
-    MFT_REGISTER_TYPE_INFO input_info = {MFMediaType_Video, subtype};
-    MFT_REGISTER_TYPE_INFO output_info = {MFMediaType_Video, MFVideoFormat_NV12};
-
-    IMFActivate **activates = nullptr;
-    UINT32 count = 0;
+std::vector<ComPtr<IMFActivate>> EnumerateDecoders(const MFT_REGISTER_TYPE_INFO &input_info,
+                                                   const MFT_REGISTER_TYPE_INFO *output_info,
+                                                   HRESULT *last_result) {
+    std::vector<ComPtr<IMFActivate>> result;
     const UINT32 flag_sets[] = {
         MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
         MFT_ENUM_FLAG_SORTANDFILTER,
         0,
     };
+    IMFActivate **activates = nullptr;
+    UINT32 count = 0;
     HRESULT hr = E_FAIL;
     for (UINT32 flags : flag_sets) {
-        hr = MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, flags, &input_info, &output_info,
+        hr = MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, flags, &input_info, output_info,
                        &activates, &count);
         if (SUCCEEDED(hr) && count > 0) {
             break;
@@ -760,31 +857,46 @@ bool EnsureDecoder(Handle *handle) {
         }
         count = 0;
     }
+    *last_result = hr;
     if (count == 0) {
-        // Some decoder MFTs do not advertise NV12 at enumeration time.
-        for (UINT32 flags : flag_sets) {
-            hr = MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, flags, &input_info, nullptr,
-                           &activates, &count);
-            if (SUCCEEDED(hr) && count > 0) {
-                break;
-            }
-            if (activates != nullptr) {
-                CoTaskMemFree(activates);
-                activates = nullptr;
-            }
-            count = 0;
-        }
+        return result;
     }
-    if (count == 0) {
-        Log("no decoder MFT for %s (0x%08lx)", CodecName(handle->codec),
+    // MFTEnumEx hands back an array of owned references. Adopt each one into a
+    // ComPtr so every error path releases it, then free the array itself.
+    result.resize(count);
+    for (UINT32 index = 0; index < count; ++index) {
+        result[index].Attach(activates[index]);
+    }
+    CoTaskMemFree(activates);
+    return result;
+}
+
+bool EnsureDecoder(Handle *handle, StreamConfig *config) {
+    if (handle->decoder) {
+        return true;
+    }
+    const GUID subtype = CodecSubtype(config->codec);
+    const MFT_REGISTER_TYPE_INFO input_info = {MFMediaType_Video, subtype};
+    const MFT_REGISTER_TYPE_INFO output_info = {MFMediaType_Video, MFVideoFormat_NV12};
+
+    HRESULT hr = E_FAIL;
+    std::vector<ComPtr<IMFActivate>> activates =
+        EnumerateDecoders(input_info, &output_info, &hr);
+    if (activates.empty()) {
+        // Some decoder MFTs do not advertise NV12 at enumeration time.
+        activates = EnumerateDecoders(input_info, nullptr, &hr);
+    }
+    if (activates.empty()) {
+        Log("no decoder MFT for %s (0x%08lx)", CodecName(config->codec),
             static_cast<unsigned long>(hr));
         return false;
     }
 
     bool activated = false;
-    for (UINT32 index = 0; index < count && !activated; index++) {
-        hr = activates[index]->ActivateObject(IID_PPV_ARGS(&handle->decoder));
+    for (ComPtr<IMFActivate> &activate : activates) {
+        hr = activate->ActivateObject(IID_PPV_ARGS(&handle->decoder));
         if (FAILED(hr) || !handle->decoder) {
+            handle->decoder.Reset();
             continue;
         }
         ComPtr<IMFAttributes> attributes;
@@ -801,25 +913,21 @@ bool EnsureDecoder(Handle *handle) {
         handle->decoder->ProcessMessage(
             MFT_MESSAGE_SET_D3D_MANAGER,
             reinterpret_cast<ULONG_PTR>(handle->device_manager.Get()));
-        if (ApplyInputType(handle, subtype, true) ||
-            ApplyInputType(handle, subtype, false)) {
+        if (ApplyInputType(handle, *config, subtype, true) ||
+            ApplyInputType(handle, *config, subtype, false)) {
             activated = true;
-        } else {
-            Log("decoder candidate rejected the input type");
-            handle->decoder.Reset();
+            break;
         }
+        Log("decoder candidate rejected the input type");
+        handle->decoder.Reset();
     }
-    for (UINT32 index = 0; index < count; index++) {
-        activates[index]->Release();
-    }
-    CoTaskMemFree(activates);
     if (!activated || !handle->decoder) {
-        Log("no decoder accepted %s input", CodecName(handle->codec));
+        Log("no decoder accepted %s input", CodecName(config->codec));
         ResetDecoder(handle);
         return false;
     }
-    Log("decoder MFT activated: %s", CodecName(handle->codec));
-    if (!ConfigureOutputType(handle)) {
+    Log("decoder MFT activated: %s", CodecName(config->codec));
+    if (!ConfigureOutputType(handle, config)) {
         ResetDecoder(handle);
         return false;
     }
@@ -914,8 +1022,11 @@ void SaveBackbuffer(Handle *handle, ID3D11Texture2D *backbuffer) {
     }
 }
 
-bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
-    if (!CreateSwapchain(handle) || !CreateVideoProcessor(handle)) {
+bool RenderTexture(Handle *handle,
+                   const StreamConfig &config,
+                   ID3D11Texture2D *texture,
+                   UINT subresource) {
+    if (!CreateSwapchain(handle) || !CreateVideoProcessor(handle, config)) {
         return false;
     }
     ComPtr<ID3D11Texture2D> backbuffer;
@@ -967,7 +1078,32 @@ bool RenderTexture(Handle *handle, ID3D11Texture2D *texture, UINT subresource) {
     return true;
 }
 
-void DrainOutputs(Handle *handle) {
+// Releases whatever ProcessOutput handed back, on every exit path including
+// MF_E_TRANSFORM_STREAM_CHANGE and errors. pSample may be decoder-provided
+// (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES) and pEvents may be set independently.
+class OutputBufferGuard {
+public:
+    explicit OutputBufferGuard(MFT_OUTPUT_DATA_BUFFER &buffer) : buffer_(buffer) {}
+    ~OutputBufferGuard() { Reset(); }
+    OutputBufferGuard(const OutputBufferGuard &) = delete;
+    OutputBufferGuard &operator=(const OutputBufferGuard &) = delete;
+
+    // Adopt through ComPtr so ownership is visible and no raw Release() is
+    // needed anywhere in this file.
+    void Reset() {
+        ComPtr<IMFSample> sample;
+        sample.Attach(buffer_.pSample);
+        buffer_.pSample = nullptr;
+        ComPtr<IMFCollection> events;
+        events.Attach(buffer_.pEvents);
+        buffer_.pEvents = nullptr;
+    }
+
+private:
+    MFT_OUTPUT_DATA_BUFFER &buffer_;
+};
+
+void DrainOutputs(Handle *handle, StreamConfig *config) {
     for (;;) {
         MFT_OUTPUT_STREAM_INFO info = {};
         if (FAILED(handle->decoder->GetOutputStreamInfo(0, &info))) {
@@ -975,6 +1111,7 @@ void DrainOutputs(Handle *handle) {
         }
         MFT_OUTPUT_DATA_BUFFER output = {};
         output.dwStreamID = 0;
+        OutputBufferGuard guard(output);
         DWORD status = 0;
         HRESULT hr = handle->decoder->ProcessOutput(0, 1, &output, &status);
         if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
@@ -982,7 +1119,7 @@ void DrainOutputs(Handle *handle) {
         }
         if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
             Log("decoder requested an output type change");
-            if (!ConfigureOutputType(handle)) {
+            if (!ConfigureOutputType(handle, config)) {
                 handle->failures.fetch_add(1);
                 handle->needs_keyframe.store(1);
                 ResetDecoder(handle);
@@ -1008,7 +1145,7 @@ void DrainOutputs(Handle *handle) {
                     SUCCEEDED(dxgi_buffer->GetSubresourceIndex(&subresource)) &&
                     texture) {
                     handle->decoded.fetch_add(1);
-                    if (RenderTexture(handle, texture.Get(), subresource)) {
+                    if (RenderTexture(handle, *config, texture.Get(), subresource)) {
                         LONGLONG sample_time = 0;
                         if (SUCCEEDED(output.pSample->GetSampleTime(&sample_time)) &&
                             sample_time >= 0) {
@@ -1025,16 +1162,27 @@ void DrainOutputs(Handle *handle) {
                     Log("decoded buffer is not a D3D11 texture");
                 }
             }
-            output.pSample->Release();
         }
-        if (output.pEvents != nullptr) {
-            output.pEvents->Release();
-        }
+        // `guard` releases pSample/pEvents when this iteration ends.
     }
 }
 
-bool DecodeFrame(Handle *handle, const Frame &frame) {
-    if (!EnsureDecoder(handle)) {
+bool DecodeFrame(Handle *handle, StreamConfig *config, const Frame &frame) {
+    // Defence in depth: push() already bounded the length, but the decoder
+    // entry must not truncate size_t to DWORD or overflow the 100-ns PTS.
+    if (!FrameLengthAllowed(frame.data.size())) {
+        handle->failures.fetch_add(1);
+        Log("rejecting frame of %zu bytes", frame.data.size());
+        return false;
+    }
+    LONGLONG sample_time = 0;
+    if (!PtsUsToHundredNs(frame.pts_us, &sample_time)) {
+        handle->failures.fetch_add(1);
+        Log("rejecting frame with out-of-range pts %llu",
+            static_cast<unsigned long long>(frame.pts_us));
+        return false;
+    }
+    if (!EnsureDecoder(handle, config)) {
         return false;
     }
     ComPtr<IMFSample> sample;
@@ -1047,12 +1195,13 @@ bool DecodeFrame(Handle *handle, const Frame &frame) {
     buffer->Unlock();
     buffer->SetCurrentLength(static_cast<DWORD>(frame.data.size()));
     sample->AddBuffer(buffer.Get());
-    sample->SetSampleTime(static_cast<LONGLONG>(frame.pts_us) * 10);
-    sample->SetSampleDuration(10'000'000 / std::max(1, handle->fps));
+    sample->SetSampleTime(sample_time);
+    const int fps = std::clamp(config->fps, 1, kMaxFps);
+    sample->SetSampleDuration(10'000'000 / fps);
 
     HRESULT hr = handle->decoder->ProcessInput(0, sample.Get(), 0);
     if (hr == MF_E_NOTACCEPTING) {
-        DrainOutputs(handle);
+        DrainOutputs(handle, config);
         hr = handle->decoder->ProcessInput(0, sample.Get(), 0);
     }
     if (FAILED(hr)) {
@@ -1062,22 +1211,29 @@ bool DecodeFrame(Handle *handle, const Frame &frame) {
         ResetDecoder(handle);
         return false;
     }
-    DrainOutputs(handle);
+    DrainOutputs(handle, config);
     return true;
 }
 
 void RenderLoop(Handle *handle) {
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ComScope com(COINIT_MULTITHREADED);
+    if (!com.ok()) {
+        Log("CoInitializeEx failed: 0x%08lx", static_cast<unsigned long>(com.result()));
+        handle->status.store(2);
+        return;
+    }
     if (!CreateDevice(handle)) {
         handle->status.store(2);
         return;
     }
     handle->status.store(1);
     auto last_log = std::chrono::steady_clock::now();
-    uint64_t logged_decoded = 0;
-    uint64_t logged_presented = 0;
+    uint64_t active_generation = 0;
+    StreamConfig active = handle->config.Snapshot(&active_generation);
     while (!handle->stop.load()) {
         Frame frame;
+        bool have_frame = false;
+        bool reset_decoder = false;
         {
             std::unique_lock<std::mutex> lock(handle->mutex);
             handle->condition.wait_for(lock, std::chrono::milliseconds(50), [handle] {
@@ -1088,19 +1244,38 @@ void RenderLoop(Handle *handle) {
                 break;
             }
             if (handle->reset_requested.exchange(false)) {
-                ResetDecoder(handle);
+                reset_decoder = true;
                 handle->queue.clear();
                 handle->needs_keyframe.store(1);
             }
-            if (handle->queue.empty()) {
-                // fall through to the statistics log
-            } else {
+            if (!handle->queue.empty()) {
                 frame = std::move(handle->queue.front());
                 handle->queue.pop_front();
+                have_frame = true;
             }
         }
-        if (!frame.data.empty()) {
-            const bool decoded_ok = DecodeFrame(handle, frame);
+        if (reset_decoder) {
+            ResetDecoder(handle);
+        }
+
+        // Pick up configure()/decoded-size changes as one consistent snapshot.
+        // If the size changed, drop the cached video processor: it is bound to
+        // the input and output dimensions it was created with.
+        uint64_t generation = 0;
+        const StreamConfig published = handle->config.Snapshot(&generation);
+        if (generation != active_generation) {
+            active = published;
+            active_generation = generation;
+            handle->processor.Reset();
+            handle->processor_enum.Reset();
+            handle->processor_input_width = 0;
+            handle->processor_input_height = 0;
+            handle->processor_output_width = 0;
+            handle->processor_output_height = 0;
+        }
+
+        if (have_frame) {
+            const bool decoded_ok = DecodeFrame(handle, &active, frame);
             if (decoded_ok && frame.keyframe) {
                 // A successfully decoded IDR satisfies the keyframe request.
                 // Without this, one decoder failure makes the client drop every
@@ -1111,28 +1286,25 @@ void RenderLoop(Handle *handle) {
                 // Drop queued deltas until the next IDR; a decoder reset
                 // otherwise processes unreferenced frames and produces garbage.
                 std::lock_guard<std::mutex> lock(handle->mutex);
-                if (!handle->queue.empty() && !handle->queue.front().keyframe) {
-                    while (!handle->queue.empty() && !handle->queue.front().keyframe) {
-                        handle->queue.pop_front();
-                    }
+                while (!handle->queue.empty() && !handle->queue.front().keyframe) {
+                    handle->queue.pop_front();
                 }
             }
         }
         const auto now = std::chrono::steady_clock::now();
         if (now - last_log >= std::chrono::seconds(2)) {
-            const uint64_t decoded = handle->decoded.load();
-            const uint64_t presented = handle->presented.load();
+            size_t queue_depth = 0;
+            {
+                std::lock_guard<std::mutex> lock(handle->mutex);
+                queue_depth = handle->queue.size();
+            }
             Log("frames=%llu decoded=%llu presented=%llu skipped=%llu failures=%llu status=%d queue=%zu",
                 static_cast<unsigned long long>(handle->frames.load()),
-                static_cast<unsigned long long>(decoded),
-                static_cast<unsigned long long>(presented),
+                static_cast<unsigned long long>(handle->decoded.load()),
+                static_cast<unsigned long long>(handle->presented.load()),
                 static_cast<unsigned long long>(handle->skipped.load()),
                 static_cast<unsigned long long>(handle->failures.load()),
-                handle->status.load(), handle->queue.size());
-            logged_decoded = decoded;
-            logged_presented = presented;
-            (void)logged_decoded;
-            (void)logged_presented;
+                handle->status.load(), queue_depth);
             last_log = now;
         }
     }
@@ -1145,7 +1317,6 @@ void RenderLoop(Handle *handle) {
     handle->video_device.Reset();
     handle->context.Reset();
     handle->device.Reset();
-    CoUninitialize();
 }
 
 } // namespace
@@ -1195,12 +1366,15 @@ void *orchard_native_video_win_create(void *parent_window,
         return nullptr;
     }
     EnsureWindowClass();
-    auto *handle = new Handle();
+    // unique_ptr keeps every partial-init exit path (MF start, window
+    // creation, thread creation) releasing what was already acquired.
+    auto handle = std::make_unique<Handle>();
     handle->parent = static_cast<HWND>(parent_window);
-    handle->codec = codec >= 1 && codec <= 3 ? codec : 2;
-    handle->stream_width = stream_width > 0 ? stream_width : 1920;
-    handle->stream_height = stream_height > 0 ? stream_height : 1080;
-    handle->fps = fps > 0 ? fps : 120;
+    handle->config.Publish(CreateConfig(codec, stream_width, stream_height, fps));
+    const int origin_x = ClampWindowOrigin(x);
+    const int origin_y = ClampWindowOrigin(y);
+    const int window_width = ClampWindowExtent(width);
+    const int window_height = ClampWindowExtent(height);
     WCHAR dump_value[8] = {};
     handle->dump_requested =
         GetEnvironmentVariableW(L"ORCHARD_NATIVE_WIN_DUMP", dump_value, 8) > 0;
@@ -1218,30 +1392,30 @@ void *orchard_native_video_win_create(void *parent_window,
     handle->offset_y = origin.y;
     Log("webview screen origin %d,%d", handle->offset_x, handle->offset_y);
 
-    HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
-    handle->media_foundation_started = SUCCEEDED(hr);
-    if (FAILED(hr)) {
-        Log("MFStartup failed: 0x%08lx", static_cast<unsigned long>(hr));
+    if (!handle->media_foundation.Start()) {
+        Log("MFStartup failed");
     }
 
     handle->child = CreateWindowExW(
         WS_EX_TOOLWINDOW, kClassName, L"", WS_POPUP | WS_VISIBLE,
-        handle->offset_x + x, handle->offset_y + y, std::max(2, width), std::max(2, height),
-        handle->parent, nullptr, GetModuleHandleW(nullptr), nullptr);
+        handle->offset_x + origin_x, handle->offset_y + origin_y, window_width,
+        window_height, handle->parent, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (handle->child == nullptr) {
         Log("CreateWindowExW failed: %lu", GetLastError());
-        delete handle;
         return nullptr;
     }
-    SetWindowLongPtrW(handle->child, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(handle));
+    SetWindowLongPtrW(handle->child, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(handle.get()));
     SetWindowDisplayAffinity(handle->child, 0x11);
-    SetWindowPos(handle->child, HWND_TOP, handle->offset_x + x, handle->offset_y + y,
-                 std::max(2, width), std::max(2, height), SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    Log("native windows surface %dx%d at %d,%d (codec=%d %dx%d@%d)", width, height, x, y,
-        handle->codec, handle->stream_width, handle->stream_height, handle->fps);
+    SetWindowPos(handle->child, HWND_TOP, handle->offset_x + origin_x,
+                 handle->offset_y + origin_y, window_width, window_height,
+                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    const StreamConfig config = handle->config.Snapshot();
+    Log("native windows surface %dx%d at %d,%d (codec=%d %dx%d@%d)", window_width,
+        window_height, origin_x, origin_y, config.codec, config.stream_width,
+        config.stream_height, config.fps);
 
-    handle->thread = std::thread(RenderLoop, handle);
-    return handle;
+    handle->thread = std::thread(RenderLoop, handle.get());
+    return handle.release();
 }
 
 void orchard_native_video_win_destroy(void *pointer) {
@@ -1258,12 +1432,14 @@ void orchard_native_video_win_destroy(void *pointer) {
         handle->thread.join();
     }
     if (handle->child != nullptr) {
-        DestroyWindow(handle->child);
+        // DestroyWindow is only legal on the thread that created the window.
+        // SendMessage runs the window proc there and blocks until it returns,
+        // so no window message can touch the Handle after we free it.
+        SendMessageW(handle->child, kDestroyMessage, 0, 0);
         handle->child = nullptr;
     }
-    if (handle->media_foundation_started) {
-        MFShutdown();
-    }
+    // The MediaFoundationScope member shuts Media Foundation down after every
+    // COM pointer above has been released.
     delete handle;
 }
 
@@ -1278,8 +1454,11 @@ void orchard_native_video_win_set_frame(void *pointer, int x, int y, int width, 
         handle->offset_x = origin.x;
         handle->offset_y = origin.y;
     }
-    SetWindowPos(handle->child, HWND_TOP, handle->offset_x + x, handle->offset_y + y,
-                 std::max(2, width), std::max(2, height), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    const int origin_x = ClampWindowOrigin(x);
+    const int origin_y = ClampWindowOrigin(y);
+    SetWindowPos(handle->child, HWND_TOP, handle->offset_x + origin_x,
+                 handle->offset_y + origin_y, ClampWindowExtent(width),
+                 ClampWindowExtent(height), SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
 void orchard_native_video_win_set_visible(void *pointer, int visible) {
@@ -1302,10 +1481,10 @@ void orchard_native_video_win_configure(void *pointer,
     if (handle == nullptr) {
         return;
     }
-    handle->codec = codec >= 1 && codec <= 3 ? codec : 2;
-    handle->stream_width = stream_width > 0 ? stream_width : handle->stream_width;
-    handle->stream_height = stream_height > 0 ? stream_height : handle->stream_height;
-    handle->fps = fps > 0 ? fps : handle->fps;
+    // One publish for the whole config: the render loop and the window proc
+    // either see the old config or the new one, never a mix.
+    handle->config.Publish(
+        Reconfigure(handle->config.Snapshot(), codec, stream_width, stream_height, fps));
     handle->reset_requested.store(true);
     handle->condition.notify_all();
 }
@@ -1325,16 +1504,36 @@ void orchard_native_video_win_push(void *pointer,
                                    uint64_t pts_us,
                                    int keyframe) {
     auto *handle = static_cast<Handle *>(pointer);
-    if (handle == nullptr || bytes == nullptr || length == 0) {
+    if (handle == nullptr || bytes == nullptr) {
         return;
     }
+    // Validate everything that will be narrowed or multiplied before copying
+    // or allocating. A rejected frame drops the stream into "needs keyframe".
+    if (!FrameLengthAllowed(length)) {
+        handle->failures.fetch_add(1);
+        handle->needs_keyframe.store(1);
+        Log("rejecting pushed frame of %zu bytes", length);
+        return;
+    }
+    std::int64_t sample_time = 0;
+    if (!PtsUsToHundredNs(pts_us, &sample_time)) {
+        handle->failures.fetch_add(1);
+        handle->needs_keyframe.store(1);
+        Log("rejecting pushed frame with out-of-range pts %llu",
+            static_cast<unsigned long long>(pts_us));
+        return;
+    }
+    const std::span<const uint8_t> payload(bytes, length);
     Frame frame;
-    frame.data.assign(bytes, bytes + length);
+    frame.data.assign(payload.begin(), payload.end());
     frame.pts_us = pts_us;
     frame.keyframe = keyframe != 0;
     {
         std::lock_guard<std::mutex> lock(handle->mutex);
-        if (handle->queue.size() >= 8) {
+        // Bounded queue policy: if the render loop is behind, drop the oldest
+        // frame (which may be a delta) and ask for a keyframe rather than
+        // growing without bound or blocking the capture/network task.
+        if (handle->queue.size() >= kMaxQueuedFrames) {
             handle->queue.pop_front();
             handle->failures.fetch_add(1);
             handle->needs_keyframe.store(1);
