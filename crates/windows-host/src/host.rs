@@ -31,6 +31,7 @@ use crate::capture::{
     WindowsCaptureControl,
 };
 use crate::consent;
+use crate::error::HostError;
 use crate::protocol::AudioMode;
 use crate::protocol::{
     self, ControlEvent, FeedbackEvent, GamepadEvent, Hello, KeyEvent, MouseEvent, NackEvent,
@@ -89,6 +90,14 @@ impl Default for HostArgs {
     }
 }
 
+/// How long a new TCP connection may take to send its hello. Without this,
+/// four silent sockets hold every viewer slot forever (RUST-10).
+const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Clients that use TCP send a ping or receiver report about once a second.
+/// Allow fifteen missed keepalives before treating the socket as dead.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
+
 static HOST_CODECS: OnceLock<CodecSet> = OnceLock::new();
 
 /// Codecs this GPU can hardware-encode, probed once through NVENC.
@@ -96,7 +105,7 @@ fn host_codecs() -> CodecSet {
     *HOST_CODECS.get_or_init(probe_hardware_encoders)
 }
 
-pub async fn run(args: HostArgs) -> Result<(), String> {
+pub async fn run(args: HostArgs) -> Result<(), HostError> {
     let (_tx, rx) = tokio::sync::watch::channel(false);
     run_with_shutdown(args, rx).await
 }
@@ -104,7 +113,7 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
 pub async fn run_with_shutdown(
     args: HostArgs,
     mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
-) -> Result<(), String> {
+) -> Result<(), HostError> {
     tracing::info!(
         fps = args.fps,
         bitrate_kbps = args.bitrate_kbps,
@@ -271,7 +280,7 @@ async fn handle_connection(
     args: HostArgs,
     pairing: Option<Arc<HostIdentity>>,
     active_viewers: Arc<AtomicUsize>,
-) -> Result<(), String> {
+) -> Result<(), HostError> {
     // Reserve a slot before the TLS/hello exchange so clients beyond the cap
     // cannot race the others into the capture/encoder setup.
     let slot = ViewerSlot::acquire(&active_viewers, args.max_viewers.max(1));
@@ -290,8 +299,8 @@ async fn handle_connection(
                 tracing::info!(%peer, "paired client authenticated");
                 stream
             }
-            Ok(Err(error)) => return Err(format!("paired handshake: {error}")),
-            Err(_) => return Err("paired handshake timed out".to_string()),
+            Ok(Err(error)) => return Err(HostError::Pairing(error.to_string())),
+            Err(_) => return Err(HostError::Timeout("paired handshake")),
         };
         admit_and_serve(
             stream,
@@ -314,7 +323,7 @@ async fn admit_and_serve<S>(
     args: &HostArgs,
     has_slot: bool,
     media_token: Option<&[u8; 32]>,
-) -> Result<(), String>
+) -> Result<(), HostError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -329,7 +338,7 @@ where
 
 /// Reads the new client's hello and answers with the protocol's busy status
 /// instead of leaving the TCP connection queued behind the active session.
-async fn reject_busy<S>(stream: S, peer: SocketAddr) -> Result<(), String>
+async fn reject_busy<S>(stream: S, peer: SocketAddr) -> Result<(), HostError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -339,7 +348,7 @@ where
 
 /// Answers the hello with `status`. A viewer the host user declined also gets
 /// the busy status: no dedicated refusal code exists that old clients parse.
-async fn reject_with<S>(mut stream: S, peer: SocketAddr, status: u8) -> Result<(), String>
+async fn reject_with<S>(mut stream: S, peer: SocketAddr, status: u8) -> Result<(), HostError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -349,19 +358,22 @@ where
             .map_err(|_| "busy handshake timed out".to_string())?
             .map_err(|error| format!("read hello: {error}"))?;
     if kind != TYPE_HELLO {
-        return Err(format!("expected hello, got packet type {kind}"));
+        return Err(HostError::Protocol(format!(
+            "expected hello, got packet type {kind}"
+        )));
     }
-    let hello = Hello::parse(&payload).ok_or_else(|| "malformed hello".to_string())?;
+    let hello =
+        Hello::parse(&payload).ok_or_else(|| HostError::Protocol("malformed hello".to_string()))?;
     tracing::debug!(%peer, codec = hello.codec, status, "rejecting client");
     let ack = protocol::hello_ack(status, hello.codec, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0);
     stream
         .write_all(&ack)
         .await
-        .map_err(|error| format!("write busy ack: {error}"))?;
+        .map_err(|error| HostError::Message(format!("write busy ack: {error}")))?;
     stream
         .flush()
         .await
-        .map_err(|error| format!("flush busy ack: {error}"))
+        .map_err(|error| HostError::Message(format!("flush busy ack: {error}")))
 }
 
 fn hex_fingerprint(bytes: &[u8]) -> String {
@@ -462,7 +474,7 @@ async fn serve_client<S>(
     args: &HostArgs,
     access: ViewerAccess,
     media_token: Option<&[u8; 32]>,
-) -> Result<(), String>
+) -> Result<(), HostError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -498,13 +510,21 @@ where
         }
     });
 
-    let (kind, payload) = protocol::read_packet(&mut read_half)
-        .await
-        .map_err(|error| format!("read hello: {error}"))?;
+    let hello_read =
+        tokio::time::timeout(HELLO_TIMEOUT, protocol::read_packet(&mut read_half)).await;
+    let (kind, payload) = if let Ok(packet) = hello_read {
+        packet.map_err(|error| HostError::Protocol(format!("read hello: {error}")))?
+    } else {
+        tracing::warn!(%peer, "client did not send a hello in time; dropping the connection");
+        return Err(HostError::Timeout("read hello"));
+    };
     if kind != TYPE_HELLO {
-        return Err(format!("expected hello, got packet type {kind}"));
+        return Err(HostError::Protocol(format!(
+            "expected hello, got packet type {kind}"
+        )));
     }
-    let hello = Hello::parse(&payload).ok_or_else(|| "malformed hello".to_string())?;
+    let hello =
+        Hello::parse(&payload).ok_or_else(|| HostError::Protocol("malformed hello".to_string()))?;
     tracing::info!(
         version = hello.version,
         codec = hello.codec,
@@ -519,7 +539,10 @@ where
     );
     if hello.version != 1 {
         send_ack(&packet_tx, 3, 1, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0).await;
-        return Err(format!("unsupported protocol version {}", hello.version));
+        return Err(HostError::Protocol(format!(
+            "unsupported protocol version {}",
+            hello.version
+        )));
     }
     let chosen = codec::select(
         ClientRequest {
@@ -530,12 +553,12 @@ where
     );
     let Some(chosen) = chosen else {
         send_ack(&packet_tx, 2, 1, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0).await;
-        return Err(format!(
+        return Err(HostError::Protocol(format!(
             "no common codec: client asked for {} (mask {:?}), host encodes {}",
             hello.codec,
             hello.codec_mask,
             host_codecs().txt_list()
-        ));
+        )));
     };
     let codec = chosen.wire_id();
     tracing::info!(%peer, codec = chosen.name(), "session codec selected");
@@ -678,20 +701,36 @@ where
     let epoch_us = Arc::new(AtomicU64::new(host_monotonic_us()));
     let audio_bitrate_bps = i32::try_from(args.audio_bitrate_kbps.saturating_mul(1_000))
         .unwrap_or(crate::opus::DEFAULT_BITRATE_BPS);
-    let audio_capture = match AudioCapture::start(
-        AudioOutput {
-            packet_tx: audio_tx.clone(),
-            sender: sender.clone(),
-        },
-        Arc::clone(&audio_mode),
-        Arc::clone(&audio_stop),
-        Arc::clone(&epoch_us),
-        audio_bitrate_bps,
-        args.audio_redundancy,
-    ) {
-        Ok(capture) => Some(capture),
-        Err(error) => {
+    // `AudioCapture::start` waits for WASAPI initialization on a dedicated
+    // thread and can block for seconds. Keep that off the Tokio worker
+    // (RUST-11).
+    let audio_output = AudioOutput {
+        packet_tx: audio_tx.clone(),
+        sender: sender.clone(),
+    };
+    let audio_mode_start = Arc::clone(&audio_mode);
+    let audio_stop_start = Arc::clone(&audio_stop);
+    let epoch_start = Arc::clone(&epoch_us);
+    let audio_redundancy = args.audio_redundancy;
+    let audio_capture = match tokio::task::spawn_blocking(move || {
+        AudioCapture::start(
+            audio_output,
+            audio_mode_start,
+            audio_stop_start,
+            epoch_start,
+            audio_bitrate_bps,
+            audio_redundancy,
+        )
+    })
+    .await
+    {
+        Ok(Ok(capture)) => Some(capture),
+        Ok(Err(error)) => {
             tracing::warn!(%error, "system audio capture unavailable");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(%error, "audio capture task failed");
             None
         }
     };
@@ -722,11 +761,20 @@ where
         codec,
         encode_quality: args.encode_quality,
     });
+    // Starting the WGC worker path can wait up to five seconds for its child
+    // process to connect, so run it on the blocking pool (RUST-11).
+    let capture_flags = Arc::clone(&flags);
     let mut capture: Option<WindowsCaptureControl> =
-        match WindowsCapture::start(monitor, flags.clone()) {
-            Ok(control) => Some(control),
-            Err(error) => {
+        match tokio::task::spawn_blocking(move || WindowsCapture::start(monitor, capture_flags))
+            .await
+        {
+            Ok(Ok(control)) => Some(control),
+            Ok(Err(error)) => {
                 tracing::error!(%error, "capture failed to start");
+                None
+            }
+            Err(error) => {
+                tracing::error!(%error, "capture start task failed");
                 None
             }
         };
@@ -771,11 +819,30 @@ where
         })
     });
 
+    // Tauri pings every second and Android sends a receiver report every
+    // second while UDP is active. A TCP-only Android viewer sends nothing
+    // between input events, so only arm the idle deadline after the client has
+    // shown that it sends keepalives; otherwise a static watcher would be
+    // disconnected even though it is receiving video.
+    let mut keepalive_seen = false;
     let result = loop {
-        let (kind, payload) = match protocol::read_packet(&mut read_half).await {
-            Ok(packet) => packet,
-            Err(error) => break Err(format!("read packet: {error}")),
+        let packet = if keepalive_seen {
+            if let Ok(packet) =
+                tokio::time::timeout(IDLE_TIMEOUT, protocol::read_packet(&mut read_half)).await
+            {
+                packet
+            } else {
+                tracing::warn!(%peer, "client idle for {IDLE_TIMEOUT:?}; dropping the connection");
+                break Err(HostError::Timeout("read packet: idle"));
+            }
+        } else {
+            protocol::read_packet(&mut read_half).await
         };
+        let (kind, payload) =
+            packet.map_err(|error| HostError::Protocol(format!("read packet: {error}")))?;
+        if matches!(kind, TYPE_PING | TYPE_FEEDBACK) {
+            keepalive_seen = true;
+        }
         if log_input {
             tracing::debug!(%peer, kind, length = payload.len(), "input packet");
         }
@@ -888,7 +955,13 @@ where
                             }
                         }
                         CONTROL_CLIPBOARD_READ if permission.allow_clipboard => {
-                            let text = crate::clipboard::read_text().unwrap_or_default();
+                            // Opening the clipboard retries with short sleeps;
+                            // keep that off the async worker (RUST-11).
+                            let text = tokio::task::spawn_blocking(crate::clipboard::read_text)
+                                .await
+                                .ok()
+                                .flatten()
+                                .unwrap_or_default();
                             tracing::info!(bytes = text.len(), "clipboard read");
                             if let Err(error) =
                                 packet_tx.send(protocol::clipboard_packet(&text)).await
@@ -904,8 +977,14 @@ where
                 if payload.len() <= protocol::CLIPBOARD_LIMIT {
                     match String::from_utf8(payload) {
                         Ok(text) => {
-                            if crate::clipboard::write_text(&text) {
-                                tracing::info!(bytes = text.len(), "clipboard updated");
+                            let bytes = text.len();
+                            let written = tokio::task::spawn_blocking(move || {
+                                crate::clipboard::write_text(&text)
+                            })
+                            .await
+                            .unwrap_or(false);
+                            if written {
+                                tracing::info!(bytes, "clipboard updated");
                             } else {
                                 tracing::warn!("clipboard update failed");
                                 if let Err(error) = packet_tx
@@ -1025,12 +1104,18 @@ where
     }
     flags.stop.store(true, Ordering::Relaxed);
     if let Some(control) = capture.take() {
-        control.stop();
+        // Teardown joins capture threads; do not block a Tokio worker.
+        if let Err(error) = tokio::task::spawn_blocking(move || control.stop()).await {
+            tracing::warn!(%error, "capture stop task failed");
+        }
     }
     audio_mode.store(AudioMode::Off as u8, Ordering::Relaxed);
     audio_stop.store(true, Ordering::Relaxed);
     if let Some(audio) = audio_capture {
-        audio.stop();
+        // `AudioCapture::stop` joins the WASAPI thread.
+        if let Err(error) = tokio::task::spawn_blocking(move || audio.stop()).await {
+            tracing::warn!(%error, "audio stop task failed");
+        }
     }
     injector.release_all();
     writer.abort();
@@ -1404,6 +1489,37 @@ mod tests {
         let third = ViewerSlot::acquire(&active, 2).expect("slot freed by drop");
         drop((second, third));
         assert_eq!(active.load(Ordering::Acquire), 0);
+    }
+
+    /// RUST-10: a client that connects but never sends a hello must not hold a
+    /// viewer slot. Time is paused so the test takes no real seconds.
+    #[tokio::test(start_paused = true)]
+    async fn hello_timeout_releases_slot() {
+        let (client, server) = tokio::io::duplex(64);
+        let active = Arc::new(AtomicUsize::new(0));
+        let slot = ViewerSlot::acquire(&active, 1).expect("viewer slot");
+        assert_eq!(active.load(Ordering::Acquire), 1);
+        let args = HostArgs::default();
+        let peer: SocketAddr = "127.0.0.1:54321".parse().expect("peer address");
+        let task = tokio::spawn(async move {
+            let result =
+                serve_client(server, peer, &args, ViewerAccess { view_only: false }, None).await;
+            drop(slot);
+            result
+        });
+        tokio::task::yield_now().await;
+        tokio::time::advance(HELLO_TIMEOUT + Duration::from_millis(1)).await;
+        let result = task.await.expect("serve_client task");
+        assert!(
+            matches!(result, Err(HostError::Timeout("read hello"))),
+            "the silent client must be dropped with a typed timeout, got {result:?}"
+        );
+        assert_eq!(
+            active.load(Ordering::Acquire),
+            0,
+            "the viewer slot must be released"
+        );
+        drop(client);
     }
 
     #[test]

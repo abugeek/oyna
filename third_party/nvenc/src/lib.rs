@@ -48,22 +48,59 @@ pub struct NVENCLibrary {
     get_max_version: stdcall!(fn(version: *mut u32) -> NVencResult),
 }
 
+impl From<libloading::Error> for NVencError {
+    fn from(_: libloading::Error) -> Self {
+        NVencError::LibraryLoad
+    }
+}
+
+/// Loads and resolves one NVENC library by name.
+///
+/// Split out of [`nvenc_init`] so a test can exercise the failure path with a
+/// library name that does not exist. The process-wide [`LIBRARY`] is only
+/// updated by `nvenc_init`.
+fn load_library(name: &str) -> Result<NVENCLibrary, libloading::Error> {
+    // SAFETY: `Library::new` runs the platform loader. The resulting handle is
+    // kept alive by `NVENCLibrary` for as long as any function pointer taken
+    // from it is used.
+    let lib = unsafe { Library::new(name) }?;
+    // SAFETY: both symbols have the `stdcall!` signature the NVENC API
+    // documents, and the library handle outlives the copied function pointers.
+    let init: stdcall!(fn(function_list: *mut MaybeUninit<NVencFunctionList>) -> NVencResult) =
+        *unsafe { lib.get(b"NvEncodeAPICreateInstance") }?;
+    // SAFETY: as above for `NvEncodeAPIGetMaxSupportedVersion`.
+    let get_max_version: stdcall!(fn(version: *mut u32) -> NVencResult) =
+        *unsafe { lib.get(b"NvEncodeAPIGetMaxSupportedVersion") }?;
+    Ok(NVENCLibrary {
+        lib,
+        init,
+        get_max_version,
+    })
+}
+
 /// Attempt to init NVENC, returns an error if the library or loading functions cannot be found
 pub fn nvenc_init() -> Result<&'static NVENCLibrary, libloading::Error> {
     if let Some(lib) = LIBRARY.get() {
-        Ok(lib)
-    } else {
-        let lib = unsafe { Library::new(NVENC_DLL) }?;
-        let init: stdcall!(fn(function_list: *mut MaybeUninit<NVencFunctionList>) -> NVencResult) =
-            *unsafe { lib.get(b"NvEncodeAPICreateInstance") }?;
-        let get_max_version: stdcall!(fn(version: *mut u32) -> NVencResult) =
-            *unsafe { lib.get(b"NvEncodeAPIGetMaxSupportedVersion") }?;
+        return Ok(lib);
+    }
+    let loaded = load_library(NVENC_DLL)?;
+    Ok(LIBRARY.get_or_init(|| loaded))
+}
 
-        Ok(LIBRARY.get_or_init(|| NVENCLibrary {
-            lib,
-            init,
-            get_max_version,
-        }))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RUST-02: a missing `nvEncodeAPI64.dll` must surface as an `Err`, not a
+    /// panic (which aborts in release builds). This uses the same loader path
+    /// as `nvenc_init` with a name that cannot resolve.
+    #[test]
+    fn missing_library_is_an_error_not_a_panic() {
+        let error = match load_library("orchardpane-no-such-nvenc-library.dll") {
+            Ok(_) => panic!("a nonexistent library must not load"),
+            Err(error) => error,
+        };
+        assert_eq!(NVencError::from(error), NVencError::LibraryLoad);
     }
 }
 
@@ -72,7 +109,7 @@ impl NVENCLibrary {
     pub fn create_instance(&self) -> Result<NVencFunctionList, NVencError> {
         let mut list = MaybeUninit::zeroed();
         unsafe { *(list.as_mut_ptr() as *mut u32) = NVENC_API_LIST_VERSION };
-        unsafe { (self.init)(&raw mut list) }.into_error().unwrap();
+        unsafe { (self.init)(&raw mut list) }.into_error()?;
         Ok(unsafe { list.assume_init() })
     }
 

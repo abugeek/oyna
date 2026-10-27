@@ -6,11 +6,9 @@
 //! directly through a registered D3D11 resource.
 
 #![allow(unsafe_code)]
-#![allow(clippy::undocumented_unsafe_blocks)]
 #![allow(clippy::borrow_as_ptr)]
 #![allow(clippy::needless_pass_by_value)]
 
-use std::error::Error;
 use std::io::{self, BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -19,6 +17,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::error::CaptureError;
 use nvenc::bitstream::BitStream;
 use nvenc::encoder::{Encoder, RegisteredResource};
 use nvenc::session::{InitParams, Session};
@@ -221,8 +220,6 @@ impl std::fmt::Debug for CaptureFlags {
     }
 }
 
-type WgcError = Box<dyn Error + Send + Sync>;
-
 fn session_epoch(flags: &CaptureFlags, capture_host_us: u64) -> u64 {
     let mut current = flags.epoch_us.load(Ordering::Relaxed);
     if current == 0 {
@@ -338,7 +335,7 @@ impl WindowsCapture {
     pub fn start(
         monitor: Monitor,
         flags: Arc<CaptureFlags>,
-    ) -> Result<WindowsCaptureControl, String> {
+    ) -> Result<WindowsCaptureControl, CaptureError> {
         // DXGI Desktop Duplication is the default at every rate. The optional
         // WGC backend is isolated in a child process because WinRT's capture
         // teardown can fault on a second in-process session. Each new client
@@ -364,7 +361,10 @@ struct CaptureHub {
 
 static HUB: Mutex<Option<Arc<CaptureHub>>> = Mutex::new(None);
 
-fn start_dxgi(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WindowsCaptureControl, String> {
+fn start_dxgi(
+    monitor: Monitor,
+    flags: Arc<CaptureFlags>,
+) -> Result<WindowsCaptureControl, CaptureError> {
     let released = Arc::new(AtomicBool::new(false));
     let mut registry = HUB
         .lock()
@@ -457,7 +457,7 @@ fn sync_sessions(hub: &CaptureHub, pipelines: &mut Vec<SessionPipeline>) -> bool
 fn start_wgc_worker(
     monitor: Monitor,
     flags: Arc<CaptureFlags>,
-) -> Result<WindowsCaptureControl, String> {
+) -> Result<WindowsCaptureControl, CaptureError> {
     let monitor_index = monitor
         .index()
         .map_err(|error| format!("read monitor index for WGC worker: {error}"))?;
@@ -522,7 +522,9 @@ fn start_wgc_worker(
                     if let Err(error) = child.wait() {
                         tracing::debug!(?error, "child.wait failed");
                     }
-                    return Err("WGC worker did not connect to its channel".to_string());
+                    return Err(CaptureError::Wgc(
+                        "WGC worker did not connect to its channel".to_string(),
+                    ));
                 }
                 thread::sleep(Duration::from_millis(20));
             }
@@ -533,7 +535,9 @@ fn start_wgc_worker(
                 if let Err(error) = child.wait() {
                     tracing::debug!(?error, "child.wait failed");
                 }
-                return Err(format!("accept WGC worker channel: {error}"));
+                return Err(CaptureError::Wgc(format!(
+                    "accept WGC worker channel: {error}"
+                )));
             }
         }
     };
@@ -549,7 +553,9 @@ fn start_wgc_worker(
         if let Err(error) = child.wait() {
             tracing::debug!(?error, "child.wait failed");
         }
-        return Err(format!("configure WGC worker socket: {error}"));
+        return Err(CaptureError::Wgc(format!(
+            "configure WGC worker socket: {error}"
+        )));
     }
 
     let sink = Arc::clone(&flags.sink);
@@ -588,7 +594,9 @@ fn start_wgc_worker(
             if let Err(error) = child.wait() {
                 tracing::debug!(?error, "child.wait failed");
             }
-            return Err(format!("spawn WGC worker reader: {error}"));
+            return Err(CaptureError::Thread(format!(
+                "spawn WGC worker reader: {error}"
+            )));
         }
     };
 
@@ -646,7 +654,9 @@ fn start_wgc_worker(
             if let Err(error) = reader.join() {
                 tracing::debug!(?error, "reader.join failed");
             }
-            return Err(format!("spawn WGC worker controller: {error}"));
+            return Err(CaptureError::Thread(format!(
+                "spawn WGC worker controller: {error}"
+            )));
         }
     };
 
@@ -695,9 +705,11 @@ pub fn run_wgc_worker(
     epoch_us: u64,
     worker_port: u16,
     encode_quality: bool,
-) -> Result<(), String> {
+) -> Result<(), CaptureError> {
     if worker_port == 0 {
-        return Err("WGC worker requires --worker-port".to_string());
+        return Err(CaptureError::Wgc(
+            "WGC worker requires --worker-port".to_string(),
+        ));
     }
     let monitor = windows_capture::monitor::Monitor::from_index(monitor_index)
         .map_err(|error| format!("monitor {monitor_index}: {error:?}"))?;
@@ -772,7 +784,10 @@ impl FrameSink for WgcWorkerSink {
     }
 }
 
-fn start_wgc(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WgcCaptureControl, String> {
+fn start_wgc(
+    monitor: Monitor,
+    flags: Arc<CaptureFlags>,
+) -> Result<WgcCaptureControl, CaptureError> {
     let thread_flags = Arc::clone(&flags);
     let join = thread::Builder::new()
         .name("opv2-win-capture-wgc".to_string())
@@ -838,12 +853,18 @@ struct WgcState {
     gop: u64,
 }
 
+// SAFETY: WGC owns COM/D3D objects that are only used from the capture
+// callback thread, but the handler may be moved there at start. Nothing else
+// accesses these fields concurrently.
 unsafe impl Send for WgcCapture {}
+// SAFETY: `WgcState` owns the NVENC encoder (which is thread-safe), its
+// registered texture, and the D3D texture. Moving it between threads is safe
+// because no aliasing reference exists: `&mut WgcState` is required to use it.
 unsafe impl Send for WgcState {}
 
 impl GraphicsCaptureApiHandler for WgcCapture {
     type Flags = Arc<CaptureFlags>;
-    type Error = WgcError;
+    type Error = CaptureError;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -873,6 +894,9 @@ impl GraphicsCaptureApiHandler for WgcCapture {
         let Some(state) = self.state.as_mut() else {
             return Ok(());
         };
+        // SAFETY: the frame's device context and source texture are live for
+        // the callback, and `state.texture` was created from the same device
+        // with the frame's description.
         unsafe {
             frame
                 .device_context()
@@ -917,7 +941,7 @@ impl GraphicsCaptureApiHandler for WgcCapture {
     }
 }
 
-fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, WgcError> {
+fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, CaptureError> {
     let width = frame.width();
     let height = frame.height();
     let codec_guid = nvenc_codec_guid(flags.codec);
@@ -952,12 +976,14 @@ fn initialize_wgc(frame: &Frame<'_>, flags: &CaptureFlags) -> Result<WgcState, W
     let encoder = session.init_encoder(init).map_err(wgc_nvenc_error)?;
     let desc = *frame.desc();
     let mut texture = None;
+    // SAFETY: `desc` describes the captured frame, `texture` is a valid
+    // out-pointer, and the frame's device stays alive for the callback.
     unsafe {
         frame
             .device()
             .CreateTexture2D(&raw const desc, None, Some(&raw mut texture))
-            .map_err(|error| -> WgcError { format!("create WGC texture: {error}").into() })?;
-        let texture = texture.ok_or_else(|| -> WgcError {
+            .map_err(|error| -> CaptureError { format!("create WGC texture: {error}").into() })?;
+        let texture = texture.ok_or_else(|| -> CaptureError {
             "D3D11 did not create the WGC texture".to_string().into()
         })?;
         frame
@@ -1083,7 +1109,7 @@ pub fn probe_hardware_encoders() -> CodecSet {
     set
 }
 
-fn query_nvenc_codecs() -> Result<Vec<Guid>, Box<dyn Error>> {
+fn query_nvenc_codecs() -> Result<Vec<Guid>, CaptureError> {
     let mut device = None;
     // SAFETY: `device` is a live out-pointer for the call's duration.
     unsafe {
@@ -1106,7 +1132,7 @@ fn query_nvenc_codecs() -> Result<Vec<Guid>, Box<dyn Error>> {
     Ok(guids.into_vec())
 }
 
-fn wgc_nvenc_error(error: nvenc::sys::result::NVencError) -> WgcError {
+fn wgc_nvenc_error(error: nvenc::sys::result::NVencError) -> CaptureError {
     format!("NVENC: {error:?}").into()
 }
 
@@ -1190,6 +1216,26 @@ impl SessionPipeline {
         self.flags.force_keyframe.store(true, Ordering::Relaxed);
         self.retry_after = Some(Instant::now() + Duration::from_secs(1));
     }
+
+    /// When the capture loop next needs to service this pipeline, in the
+    /// `capture_host_us` timebase.
+    fn next_deadline_us(&self, now_us: u64) -> u64 {
+        if let Some(at) = self.retry_after {
+            if let Some(remaining) = at.checked_duration_since(Instant::now()) {
+                let remaining_us = u64::try_from(remaining.as_micros()).unwrap_or(u64::MAX);
+                return now_us.saturating_add(remaining_us);
+            }
+        }
+        let desired_fps = self.flags.desired_fps.load(Ordering::Relaxed).clamp(1, 240);
+        let frame_interval_us = 1_000_000 / u64::from(desired_fps);
+        pipeline_deadline_us(
+            self.state.is_some(),
+            self.state.as_ref().and_then(|s| s.last_encoded_capture_us),
+            self.state.as_ref().and_then(|s| s.last_copied_capture_us),
+            frame_interval_us,
+            now_us,
+        )
+    }
 }
 
 impl Drop for SessionPipeline {
@@ -1215,7 +1261,7 @@ impl SessionPipeline {
         source: Option<&SharedSource<'_>>,
         frame: Option<&windows_capture::dxgi_duplication_api::DxgiDuplicationFrame<'_>>,
         capture_host_us: u64,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<(), CaptureError> {
         if self.retry_after.is_some_and(|at| Instant::now() < at) {
             return Ok(());
         }
@@ -1267,6 +1313,8 @@ impl SessionPipeline {
                         flags.encode_quality,
                     ) {
                         Ok(mut next) => {
+                            // SAFETY: `source.device` is the live D3D11 device
+                            // that owns the textures used by this pipeline.
                             if let Ok(context) = unsafe { source.device.GetImmediateContext() } {
                                 render_converter(&next.converter, &context);
                                 sync_encoder_texture(&next.converter, &context);
@@ -1311,6 +1359,8 @@ impl SessionPipeline {
                             None,
                             flags.encode_quality,
                         )?;
+                        // SAFETY: `source.device` is the live D3D11 device that
+                        // created `last` and the converter textures.
                         if let Ok(context) = unsafe { source.device.GetImmediateContext() } {
                             copy_texture_to_encoder(&mut state, &context, last);
                         }
@@ -1405,6 +1455,8 @@ fn create_last_frame_texture(
     create.CPUAccessFlags = 0;
     create.MiscFlags = 0;
     let mut texture = None;
+    // SAFETY: `create` is a valid texture description for this device and
+    // `texture` is a valid out-pointer that lives until the call returns.
     let created =
         unsafe { device.CreateTexture2D(&raw const create, None, Some(&raw mut texture)) };
     if let Err(error) = created {
@@ -1414,13 +1466,51 @@ fn create_last_frame_texture(
     texture
 }
 
+/// Next wake-up for one pipeline in the `capture_host_us` timebase. A
+/// pipeline without encoder state (or without its first timestamps) must be
+/// serviced on the next iteration, so the deadline is "now".
+fn pipeline_deadline_us(
+    has_state: bool,
+    last_encoded_us: Option<u64>,
+    last_copied_us: Option<u64>,
+    frame_interval_us: u64,
+    now_us: u64,
+) -> u64 {
+    if !has_state {
+        return now_us;
+    }
+    match (last_encoded_us, last_copied_us) {
+        (None, _) | (_, None) => now_us,
+        (Some(encoded), Some(copied)) => {
+            let encode_due = encoded.saturating_add(frame_interval_us);
+            let copy_due = copied.saturating_add(frame_interval_us * 3 / 4);
+            encode_due.min(copy_due)
+        }
+    }
+}
+
+/// How long `acquire_next_frame` may block before a pipeline deadline, in
+/// milliseconds. Capped at 8 ms: on a static desktop the loop must still
+/// wake fast enough to refresh the stream from the last encoded texture at
+/// up to 120 fps, and a full 16 ms wait would cap that at roughly 60 fps.
+/// `acquire_next_frame` itself returns as soon as the desktop changes, so
+/// this only bounds the idle wait; it never makes the loop spin (the result
+/// is never 0).
+fn next_pipeline_wait_ms(deadlines: impl Iterator<Item = u64>, now_us: u64) -> u32 {
+    const CAP_MS: u64 = 8;
+    let wait_us = deadlines
+        .min()
+        .map_or(CAP_MS * 1_000, |due| due.saturating_sub(now_us));
+    u32::try_from(wait_us.div_ceil(1_000).clamp(1, CAP_MS)).unwrap_or(CAP_MS as u32)
+}
+
 fn capture_loop(
     monitor: Monitor,
     hub: &CaptureHub,
     pipelines: &mut Vec<SessionPipeline>,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), CaptureError> {
     let mut dup = DxgiDuplicationApi::new_options(monitor, &[DxgiDuplicationFormat::Bgra8])
-        .map_err(|error| -> Box<dyn Error> { format!("DXGI duplication: {error:?}").into() })?;
+        .map_err(|error| -> CaptureError { format!("DXGI duplication: {error:?}").into() })?;
     let mut source_device: Option<ID3D11Device> = None;
     let mut source_desc: Option<D3D11_TEXTURE2D_DESC> = None;
     let mut last_frame: Option<ID3D11Texture2D> = None;
@@ -1434,8 +1524,13 @@ fn capture_loop(
         }
         // Wake before the frame deadline so a static desktop can be refreshed
         // from the last encoded texture. A full 16 ms wait would cap a static
-        // 120 fps stream at roughly 60 fps.
-        let timeout_ms = 0u32;
+        // 120 fps stream at roughly 60 fps. The deadline-based wait replaces
+        // the previous acquire(0) busy spin: acquire_next_frame still returns
+        // as soon as the desktop changes, and on a static desktop it blocks
+        // until the earliest pipeline deadline (capped at 8 ms).
+        let now_us = host_monotonic_us();
+        let timeout_ms =
+            next_pipeline_wait_ms(pipelines.iter().map(|p| p.next_deadline_us(now_us)), now_us);
         let acquired = match dup.acquire_next_frame(timeout_ms) {
             Ok(frame) => {
                 acquired_since_log = acquired_since_log.saturating_add(1);
@@ -1467,6 +1562,8 @@ fn capture_loop(
                 last_frame = create_last_frame_texture(frame.device(), frame.texture_desc());
             }
             if let Some(last) = last_frame.as_ref() {
+                // SAFETY: `last` and `frame.texture()` are textures on the
+                // same device, and the duplication frame is alive here.
                 unsafe {
                     frame.device_context().CopyResource(last, frame.texture());
                 }
@@ -1490,11 +1587,30 @@ fn capture_loop(
     }
 }
 
+/// Keeps a staging texture mapped until the guard drops, so an early `?` from
+/// the encoder cannot skip `Unmap` (RUST-12).
+struct MappedTexture<'a> {
+    context: &'a ID3D11DeviceContext,
+    texture: &'a ID3D11Texture2D,
+}
+
+impl Drop for MappedTexture<'_> {
+    fn drop(&mut self) {
+        // SAFETY: the texture was mapped by the matching `Map` call and this
+        // guard is the only owner of that mapping. Unmap is called once.
+        unsafe {
+            self.context.Unmap(self.texture, 0);
+        }
+    }
+}
+
 fn copy_texture_to_encoder(
     state: &mut EncoderState,
     context: &ID3D11DeviceContext,
     texture: &ID3D11Texture2D,
 ) {
+    // SAFETY: `texture` belongs to the same D3D11 device as the converter's
+    // textures; `context` is that device's immediate context.
     unsafe {
         if state.converter.direct_copy {
             context.CopyResource(&state.converter.encoder_texture, texture);
@@ -1508,6 +1624,8 @@ fn copy_texture_to_encoder(
 
 /// Scales the converter's source texture into its encoder texture.
 fn render_converter(converter: &Converter, context: &ID3D11DeviceContext) {
+    // SAFETY: every view, shader and sampler belongs to this converter's
+    // device, and `context` is that device's immediate context.
     unsafe {
         context.OMSetRenderTargets(
             Some(std::slice::from_ref(&Some(converter.target_view.clone()))),
@@ -1533,6 +1651,8 @@ fn render_converter(converter: &Converter, context: &ID3D11DeviceContext) {
 
 /// Submits the GPU work and waits until the encoder texture is readable.
 fn sync_encoder_texture(converter: &Converter, context: &ID3D11DeviceContext) {
+    // SAFETY: the staging texture and encoder texture belong to this
+    // converter's device; the 1x1 copy box is inside the encoder texture.
     unsafe {
         // Flush so the GPU copy is submitted before the duplication frame is
         // recycled; without this the encoder can read a black frame.
@@ -1578,13 +1698,13 @@ fn encode_and_send(
     state: &mut EncoderState,
     flags: &CaptureFlags,
     capture_host_us: u64,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), CaptureError> {
     let forced = flags.force_keyframe.swap(false, Ordering::Relaxed);
     let keyframe = forced || state.frame_count.is_multiple_of(state.gop);
     let pts_us = capture_host_us.saturating_sub(session_epoch(flags, capture_host_us));
     let encode_start = Instant::now();
 
-    let (data, is_key) = match &mut state.active {
+    let frame_bytes = match &mut state.active {
         ActiveEncoder::Nvenc {
             encoder,
             registered,
@@ -1608,22 +1728,38 @@ fn encode_and_send(
                 )
                 .map_err(nvenc_error)?;
             let lock = bitstream.try_lock(true).map_err(nvenc_error)?;
-            let slice = lock.as_slice().to_vec();
-            drop(lock);
-            (slice, keyframe)
+            // Deliver straight from the locked bitstream: the old `.to_vec()`
+            // copied every encoded frame before the sender copied it again
+            // (PERF-6).
+            let slice = lock.as_slice();
+            let send_host_us = host_monotonic_us();
+            flags
+                .sink
+                .deliver(slice, keyframe, pts_us, capture_host_us, send_host_us);
+            slice.len()
         }
         ActiveEncoder::Wmf {
             encoder,
             staging_texture,
         } => {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            // SAFETY: `staging_texture` is a CPU-readable staging texture owned
+            // by `state`; `mapped` is a valid out-pointer. The returned pointer
+            // is read only until `MappedTexture` drops.
             unsafe {
                 let context = state.converter.source.GetDevice()?.GetImmediateContext()?;
-                context.CopyResource(&*staging_texture, &state.converter.encoder_texture);
-                context.Map(&*staging_texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                let staging_texture: &ID3D11Texture2D = staging_texture;
+                context.CopyResource(staging_texture, &state.converter.encoder_texture);
+                context.Map(staging_texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                let mapping = MappedTexture {
+                    context: &context,
+                    texture: staging_texture,
+                };
                 let row_pitch = mapped.RowPitch as usize;
                 let height = state.height as usize;
                 let width = state.width as usize;
+                // SAFETY: `Map` returned a readable buffer of at least
+                // `RowPitch * height` bytes, and `mapping` keeps it mapped.
                 let bgra_slice =
                     std::slice::from_raw_parts(mapped.pData.cast::<u8>(), row_pitch * height);
                 let (bytes, is_key) = if row_pitch == width * 4 {
@@ -1638,8 +1774,12 @@ fn encode_and_send(
                     }
                     encoder.encode(&contiguous, pts_us, keyframe)?
                 };
-                context.Unmap(&*staging_texture, 0);
-                (bytes, is_key)
+                drop(mapping);
+                let send_host_us = host_monotonic_us();
+                flags
+                    .sink
+                    .deliver(&bytes, is_key, pts_us, capture_host_us, send_host_us);
+                bytes.len()
             }
         }
     };
@@ -1654,7 +1794,7 @@ fn encode_and_send(
             encode_fps = state.encoded_since_log as f64 / elapsed,
             encode_ms =
                 state.encode_us_since_log as f64 / 1_000.0 / state.encoded_since_log.max(1) as f64,
-            frame_bytes = data.len(),
+            frame_bytes,
             "capture"
         );
         state.last_log = Instant::now();
@@ -1662,10 +1802,6 @@ fn encode_and_send(
         state.encoded_since_log = 0;
         state.encode_us_since_log = 0;
     }
-    let send_host_us = host_monotonic_us();
-    flags
-        .sink
-        .deliver(&data, is_key, pts_us, capture_host_us, send_host_us);
     state.frame_count = state.frame_count.saturating_add(1);
     Ok(())
 }
@@ -1681,7 +1817,7 @@ fn initialize_encoder(
     bitrate_bps: u32,
     reuse_source: Option<&ID3D11Texture2D>,
     encode_quality: bool,
-) -> Result<EncoderState, Box<dyn Error>> {
+) -> Result<EncoderState, CaptureError> {
     let width = width.max(2) & !1;
     let height = height.max(2) & !1;
     let codec_guid = nvenc_codec_guid(codec);
@@ -1744,6 +1880,8 @@ fn initialize_encoder(
             staging_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
             staging_desc.MiscFlags = 0;
             let mut staging_texture = None;
+            // SAFETY: `staging_desc` is a CPU-readable staging description for
+            // this device and `staging_texture` is a valid out-pointer.
             unsafe {
                 device.CreateTexture2D(&staging_desc, None, Some(&mut staging_texture))?;
             }
@@ -1780,7 +1918,7 @@ fn create_converter(
     width: u32,
     height: u32,
     reuse_source: Option<&ID3D11Texture2D>,
-) -> Result<Converter, Box<dyn Error>> {
+) -> Result<Converter, CaptureError> {
     if source_desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT
         && source_desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
     {
@@ -1798,6 +1936,8 @@ fn create_converter(
     let mut pixel_shader = None;
     let mut sampler = None;
     let mut rasterizer = None;
+    // SAFETY: all textures, shaders and views are created on the live
+    // `device`; each out-pointer is valid for its call and checked below.
     unsafe {
         let source_texture = if let Some(reused) = reuse_source {
             reused.clone()
@@ -1813,10 +1953,10 @@ fn create_converter(
                     None,
                     Some(&raw mut source_texture),
                 )
-                .map_err(|error| -> Box<dyn Error> {
+                .map_err(|error| -> CaptureError {
                     format!("create FP16 source: {error}").into()
                 })?;
-            source_texture.ok_or_else(|| -> Box<dyn Error> {
+            source_texture.ok_or_else(|| -> CaptureError {
                 "D3D11 did not create the conversion source"
                     .to_string()
                     .into()
@@ -1824,10 +1964,10 @@ fn create_converter(
         };
         device
             .CreateShaderResourceView(&source_texture, None, Some(&raw mut source_shader_view))
-            .map_err(|error| -> Box<dyn Error> { format!("create source SRV: {error}").into() })?;
+            .map_err(|error| -> CaptureError { format!("create source SRV: {error}").into() })?;
         let source_view = source_shader_view
             .take()
-            .ok_or_else(|| -> Box<dyn Error> { "D3D11 did not create the source SRV".into() })?;
+            .ok_or_else(|| -> CaptureError { "D3D11 did not create the source SRV".into() })?;
 
         let target_create = D3D11_TEXTURE2D_DESC {
             Width: width,
@@ -1850,10 +1990,8 @@ fn create_converter(
                 None,
                 Some(&raw mut target_texture),
             )
-            .map_err(|error| -> Box<dyn Error> {
-                format!("create BGRA8 target: {error}").into()
-            })?;
-        let target_texture = target_texture.ok_or_else(|| -> Box<dyn Error> {
+            .map_err(|error| -> CaptureError { format!("create BGRA8 target: {error}").into() })?;
+        let target_texture = target_texture.ok_or_else(|| -> CaptureError {
             "D3D11 did not create the conversion target"
                 .to_string()
                 .into()
@@ -1867,18 +2005,18 @@ fn create_converter(
                 None,
                 Some(&raw mut encoder_texture),
             )
-            .map_err(|error| -> Box<dyn Error> {
+            .map_err(|error| -> CaptureError {
                 format!("create BGRA8 encoder input: {error}").into()
             })?;
-        let encoder_texture = encoder_texture.ok_or_else(|| -> Box<dyn Error> {
+        let encoder_texture = encoder_texture.ok_or_else(|| -> CaptureError {
             "D3D11 did not create the encoder input".to_string().into()
         })?;
         device
             .CreateRenderTargetView(&target_texture, None, Some(&raw mut target_render_view))
-            .map_err(|error| -> Box<dyn Error> { format!("create target RTV: {error}").into() })?;
+            .map_err(|error| -> CaptureError { format!("create target RTV: {error}").into() })?;
         let target_view = target_render_view
             .take()
-            .ok_or_else(|| -> Box<dyn Error> { "D3D11 did not create the target RTV".into() })?;
+            .ok_or_else(|| -> CaptureError { "D3D11 did not create the target RTV".into() })?;
 
         let vertex_blob = compile_shader(SHADER_SOURCE, "VSMain", "vs_5_0")?;
         let pixel_blob = compile_shader(SHADER_SOURCE, "PSMain", "ps_5_0")?;
@@ -1892,14 +2030,10 @@ fn create_converter(
         );
         device
             .CreateVertexShader(vertex_bytes, None, Some(&raw mut vertex_shader))
-            .map_err(|error| -> Box<dyn Error> {
-                format!("create vertex shader: {error}").into()
-            })?;
+            .map_err(|error| -> CaptureError { format!("create vertex shader: {error}").into() })?;
         device
             .CreatePixelShader(pixel_bytes, None, Some(&raw mut pixel_shader))
-            .map_err(|error| -> Box<dyn Error> {
-                format!("create pixel shader: {error}").into()
-            })?;
+            .map_err(|error| -> CaptureError { format!("create pixel shader: {error}").into() })?;
 
         let sampler_desc = D3D11_SAMPLER_DESC {
             Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
@@ -1915,7 +2049,7 @@ fn create_converter(
         };
         device
             .CreateSamplerState(&raw const sampler_desc, Some(&raw mut sampler))
-            .map_err(|error| -> Box<dyn Error> { format!("create sampler: {error}").into() })?;
+            .map_err(|error| -> CaptureError { format!("create sampler: {error}").into() })?;
 
         let mut sync_staging = None;
         let sync_create = D3D11_TEXTURE2D_DESC {
@@ -1935,10 +2069,10 @@ fn create_converter(
         };
         device
             .CreateTexture2D(&raw const sync_create, None, Some(&raw mut sync_staging))
-            .map_err(|error| -> Box<dyn Error> {
+            .map_err(|error| -> CaptureError {
                 format!("create copy sync staging: {error}").into()
             })?;
-        let sync_staging = sync_staging.ok_or_else(|| -> Box<dyn Error> {
+        let sync_staging = sync_staging.ok_or_else(|| -> CaptureError {
             "D3D11 did not create copy sync staging".to_string().into()
         })?;
 
@@ -1956,7 +2090,7 @@ fn create_converter(
         };
         device
             .CreateRasterizerState(&raw const rasterizer_desc, Some(&raw mut rasterizer))
-            .map_err(|error| -> Box<dyn Error> { format!("create rasterizer: {error}").into() })?;
+            .map_err(|error| -> CaptureError { format!("create rasterizer: {error}").into() })?;
 
         Ok(Converter {
             source: source_texture,
@@ -1968,17 +2102,16 @@ fn create_converter(
                 && source_desc.Height == height,
             source_view,
             target_view,
-            vertex: vertex_shader.ok_or_else(|| -> Box<dyn Error> {
+            vertex: vertex_shader.ok_or_else(|| -> CaptureError {
                 "D3D11 did not create the vertex shader".into()
             })?,
-            pixel: pixel_shader.ok_or_else(|| -> Box<dyn Error> {
+            pixel: pixel_shader.ok_or_else(|| -> CaptureError {
                 "D3D11 did not create the pixel shader".into()
             })?,
             sampler: sampler
-                .ok_or_else(|| -> Box<dyn Error> { "D3D11 did not create the sampler".into() })?,
-            rasterizer: rasterizer.ok_or_else(|| -> Box<dyn Error> {
-                "D3D11 did not create the rasterizer".into()
-            })?,
+                .ok_or_else(|| -> CaptureError { "D3D11 did not create the sampler".into() })?,
+            rasterizer: rasterizer
+                .ok_or_else(|| -> CaptureError { "D3D11 did not create the rasterizer".into() })?,
             viewport: D3D11_VIEWPORT {
                 TopLeftX: 0.0,
                 TopLeftY: 0.0,
@@ -2012,7 +2145,7 @@ unsafe fn compile_shader(
     source: &str,
     entry: &str,
     target: &str,
-) -> Result<ID3DBlob, Box<dyn Error>> {
+) -> Result<ID3DBlob, CaptureError> {
     let entry = std::ffi::CString::new(entry)?;
     let target = std::ffi::CString::new(target)?;
     let mut blob: Option<ID3DBlob> = None;
@@ -2030,7 +2163,7 @@ unsafe fn compile_shader(
         &mut blob,
         Some(&mut errors),
     )
-    .map_err(|error| -> Box<dyn Error> {
+    .map_err(|error| -> CaptureError {
         let message = errors.map_or_else(
             || format!("{error}"),
             |blob| {
@@ -2043,10 +2176,10 @@ unsafe fn compile_shader(
         );
         message.into()
     })?;
-    blob.ok_or_else(|| -> Box<dyn Error> { "D3DCompile returned no shader".into() })
+    blob.ok_or_else(|| -> CaptureError { "D3DCompile returned no shader".into() })
 }
 
-fn nvenc_error(error: nvenc::sys::result::NVencError) -> Box<dyn Error> {
+fn nvenc_error(error: nvenc::sys::result::NVencError) -> CaptureError {
     format!("NVENC: {error:?}").into()
 }
 
@@ -2060,6 +2193,7 @@ fn nvenc_error(error: nvenc::sys::result::NVencError) -> Box<dyn Error> {
 pub fn host_monotonic_us() -> u64 {
     let frequency = qpc_frequency();
     let mut counter = 0i64;
+    // SAFETY: `counter` is a valid out-pointer for QueryPerformanceCounter.
     if unsafe { QueryPerformanceCounter(&mut counter) }.is_err() || counter < 0 {
         return 0;
     }
@@ -2073,6 +2207,7 @@ fn qpc_frequency() -> i64 {
     static FREQUENCY: OnceLock<i64> = OnceLock::new();
     *FREQUENCY.get_or_init(|| {
         let mut value = 0i64;
+        // SAFETY: `value` is a valid out-pointer for QueryPerformanceFrequency.
         if unsafe { QueryPerformanceFrequency(&mut value) }.is_err() || value <= 0 {
             1
         } else {
@@ -2184,5 +2319,164 @@ mod tests {
         let second = host_monotonic_us();
         assert!(second > first);
         assert!(second - first >= 1_000);
+    }
+
+    struct NullSink;
+
+    impl FrameSink for NullSink {
+        fn deliver(&self, _data: &[u8], _keyframe: bool, _pts_us: u64, _c: u64, _s: u64) {}
+    }
+
+    fn test_flags(fps: u32) -> Arc<CaptureFlags> {
+        Arc::new(CaptureFlags {
+            stop: Arc::new(AtomicBool::new(false)),
+            force_keyframe: Arc::new(AtomicBool::new(false)),
+            wgc_closed: Arc::new(AtomicBool::new(false)),
+            epoch_us: Arc::new(AtomicU64::new(0)),
+            sink: Arc::new(NullSink),
+            fps,
+            bitrate_bps: 1_000_000,
+            desired_width: AtomicU32::new(64),
+            desired_height: AtomicU32::new(64),
+            desired_bitrate_bps: AtomicU32::new(1_000_000),
+            desired_fps: AtomicU32::new(fps),
+            codec: 0,
+            encode_quality: false,
+        })
+    }
+
+    #[test]
+    fn deadline_is_immediate_when_a_pipeline_is_due() {
+        let now_us = 10_000_000;
+        // Encoded 20 ms ago at 60 fps: the 16.6 ms deadline has passed.
+        assert_eq!(
+            pipeline_deadline_us(true, Some(now_us - 20_000), None, 16_666, now_us),
+            now_us
+        );
+        // Encoded just now: next wake is the copy deadline, 3/4 of an
+        // interval.
+        assert_eq!(
+            pipeline_deadline_us(true, Some(now_us), Some(now_us), 16_666, now_us),
+            now_us + 12_499
+        );
+        // Copy deadline (3/4 interval) is earlier than the encode deadline
+        // when the copy happened more recently than the encode.
+        assert_eq!(
+            pipeline_deadline_us(true, Some(now_us), Some(now_us - 10_000), 16_666, now_us),
+            now_us + 2_499
+        );
+    }
+
+    #[test]
+    fn wait_is_immediate_when_a_pipeline_is_due() {
+        let now_us = 10_000_000;
+        // Due in the past -> wake on the next 1 ms tick.
+        assert_eq!(
+            next_pipeline_wait_ms([now_us - 20_000].into_iter(), now_us),
+            1
+        );
+    }
+
+    #[test]
+    fn wait_is_capped_at_eight_ms_for_static_desktop() {
+        let now_us = 10_000_000;
+        // Due in 16.6 ms, capped to 8 ms so a static 120 fps stream is not
+        // halved.
+        assert_eq!(
+            next_pipeline_wait_ms([now_us + 16_666].into_iter(), now_us),
+            8
+        );
+    }
+
+    #[test]
+    fn wait_uses_the_earliest_pipeline_deadline() {
+        let now_us = 10_000_000;
+        assert_eq!(
+            next_pipeline_wait_ms([now_us + 16_666, now_us + 3_000].into_iter(), now_us),
+            3
+        );
+    }
+
+    #[test]
+    fn empty_pipeline_set_waits_the_full_cap() {
+        let now_us = 10_000_000;
+        assert_eq!(next_pipeline_wait_ms(std::iter::empty(), now_us), 8);
+    }
+
+    /// PERF-2: compares the old `acquire_next_frame(0)` busy poll with the
+    /// deadline-based wait on an idle desktop. Prints CPU milliseconds per
+    /// second for each. Run with:
+    /// `cargo test -p orchardpane-windows-host dxgi_ -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs an interactive desktop; measures real DXGI idle CPU"]
+    fn dxgi_deadline_wait_uses_less_idle_cpu_than_polling() {
+        use windows::Win32::Foundation::FILETIME;
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+
+        fn process_cpu_100ns() -> u64 {
+            let mut creation = FILETIME::default();
+            let mut exit = FILETIME::default();
+            let mut kernel = FILETIME::default();
+            let mut user = FILETIME::default();
+            // SAFETY: `GetCurrentProcess` is a valid pseudo-handle and all four
+            // FILETIME out-pointers are valid for the call.
+            unsafe {
+                GetProcessTimes(
+                    GetCurrentProcess(),
+                    &raw mut creation,
+                    &raw mut exit,
+                    &raw mut kernel,
+                    &raw mut user,
+                )
+            }
+            .expect("GetProcessTimes");
+            let ticks = |time: FILETIME| {
+                (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+            };
+            ticks(kernel).saturating_add(ticks(user))
+        }
+
+        fn measure(dup: &mut DxgiDuplicationApi, timeout_ms: u32, seconds: f64) -> f64 {
+            let start = process_cpu_100ns();
+            let deadline = Instant::now() + Duration::from_secs_f64(seconds);
+            let mut frames = 0u64;
+            while Instant::now() < deadline {
+                match dup.acquire_next_frame(timeout_ms) {
+                    Ok(_frame) => frames = frames.saturating_add(1),
+                    Err(windows_capture::dxgi_duplication_api::Error::Timeout) => {}
+                    Err(error) => panic!("acquire frame: {error:?}"),
+                }
+            }
+            let elapsed = process_cpu_100ns().saturating_sub(start) as f64 / 10_000.0;
+            println!(
+                "timeout={timeout_ms}ms frames={frames} cpu_ms_per_s={:.1}",
+                elapsed / seconds
+            );
+            elapsed / seconds
+        }
+
+        let monitor = Monitor::primary().expect("primary monitor");
+        let mut dup = DxgiDuplicationApi::new_options(monitor, &[DxgiDuplicationFormat::Bgra8])
+            .expect("DXGI duplication");
+        // Warm up the duplication and the process CPU counters.
+        let _ = measure(&mut dup, 0, 0.5);
+        let polling = measure(&mut dup, 0, 2.0);
+        let deadline = measure(&mut dup, 8, 2.0);
+        assert!(
+            deadline < polling,
+            "deadline wait should use less CPU than polling ({deadline} vs {polling} ms/s)"
+        );
+    }
+
+    #[test]
+    fn uninitialized_or_retrying_pipeline_wakes_immediately() {
+        let now_us = 10_000_000;
+        let uninitialized = SessionPipeline::new(test_flags(60), Arc::new(AtomicBool::new(false)));
+        assert_eq!(uninitialized.next_deadline_us(now_us), now_us);
+
+        let mut retrying = SessionPipeline::new(test_flags(60), Arc::new(AtomicBool::new(false)));
+        retrying.retry_after = Some(Instant::now() + Duration::from_millis(500));
+        let due = retrying.next_deadline_us(now_us);
+        assert!(due > now_us);
     }
 }

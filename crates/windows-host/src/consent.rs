@@ -3,7 +3,7 @@
 //! A viewer that passed pairing (or connected on a legacy LAN host) still has
 //! to be approved by whoever sits at the host before any capture starts.
 
-#![allow(unsafe_code, clippy::undocumented_unsafe_blocks)]
+#![allow(unsafe_code)]
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -45,6 +45,8 @@ pub fn ask(peer: SocketAddr) -> Decision {
     let (tx, rx) = std::sync::mpsc::channel();
     let dialog_title = title_wide.clone();
     std::thread::spawn(move || {
+        // SAFETY: both wide strings are owned by this closure and live until
+        // MessageBoxW returns; a null owner creates a top-level dialog.
         let answer = unsafe {
             MessageBoxW(
                 std::ptr::null_mut(),
@@ -64,6 +66,8 @@ pub fn ask(peer: SocketAddr) -> Decision {
         Ok(_) => Decision::ViewOnly,
         Err(_) => {
             tracing::warn!(%peer, "consent prompt timed out; refusing viewer");
+            // SAFETY: `title_wide` is a NUL-terminated string owned for the
+            // duration of this block; a null class name searches by title.
             unsafe {
                 let window = FindWindowW(std::ptr::null(), title_wide.as_ptr());
                 if !window.is_null() {

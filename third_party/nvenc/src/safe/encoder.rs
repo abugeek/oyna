@@ -174,7 +174,9 @@ unsafe impl Sync for EncoderInternal {}
 
 impl Drop for EncoderInternal {
     fn drop(&mut self) {
-        println!("Dropping encoder, this should happen last");
+        // SAFETY: `self.encoder` was returned by `nvenc_open_encode_session_ex`
+        // and has not been destroyed yet; destroying it here (last, since the
+        // buffers hold an `Arc` to this struct) is the documented teardown order.
         unsafe { (self.function_list.nvenc_destroy_encoder)(self.encoder.as_ptr()) };
     }
 }
@@ -332,8 +334,8 @@ impl EncoderInternal {
     ) -> Result<*mut c_void, NVencError> {
         let mut input = NVencCreateInputBuffer {
             version: NV_ENC_CREATE_INPUT_BUFFER_VER,
-            width: width,
-            height: height,
+            width,
+            height,
             memory_heap,
             buffer_fmt: format,
             rsvd: 0,
@@ -504,7 +506,15 @@ pub struct RegisteredResource {
 
 impl Drop for RegisteredResource {
     fn drop(&mut self) {
-        unsafe { self.encoder.unmap_input_resource(self.mapped).unwrap() };
-        unsafe { self.encoder.unregister_resource(self.registered).unwrap() };
+        // Never panic in Drop: a panic while unwinding aborts the process.
+        // Unmap before unregister, per the NVENC resource lifetime rules.
+        // SAFETY: `self.mapped`/`self.registered` came from the matching
+        // map/register calls on this same encoder and have not been freed yet.
+        if let Err(e) = unsafe { self.encoder.unmap_input_resource(self.mapped) } {
+            tracing::warn!(error = ?e, "failed to unmap NVENC input resource");
+        }
+        if let Err(e) = unsafe { self.encoder.unregister_resource(self.registered) } {
+            tracing::warn!(error = ?e, "failed to unregister NVENC resource");
+        }
     }
 }

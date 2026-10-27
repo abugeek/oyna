@@ -5,7 +5,6 @@
 
 #![allow(
     unsafe_code,
-    clippy::undocumented_unsafe_blocks,
     clippy::borrow_as_ptr,
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap,
@@ -40,6 +39,19 @@ impl Default for GuestPermission {
     }
 }
 
+/// One held key, with the exact fields it was pressed with.
+///
+/// Releases must reuse the press flags: a modifier pressed as
+/// `KEYEVENTF_SCANCODE` and released by `wVk` alone leaves the scan-code key
+/// state stuck after a disconnect (RUST-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct PressedKey {
+    vk: u16,
+    /// Zero when the press used `wVk` instead of a scan code.
+    scan: u16,
+    extended: bool,
+}
+
 /// OS-native input injector with stateful key tracking and permission enforcement.
 #[derive(Debug)]
 pub struct InputInjector {
@@ -48,7 +60,7 @@ pub struct InputInjector {
     screen_width: u32,
     screen_height: u32,
     last_button_mask: u8,
-    pressed_keys: HashSet<u16>,
+    pressed_keys: HashSet<PressedKey>,
 }
 
 impl InputInjector {
@@ -103,6 +115,8 @@ impl InputInjector {
                 SM_YVIRTUALSCREEN,
             };
 
+            // SAFETY: SendInput reads the valid INPUT array passed to it for
+            // the duration of the call; no pointer escapes this block.
             unsafe {
                 let v_x = GetSystemMetrics(SM_XVIRTUALSCREEN);
                 let v_y = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -278,6 +292,8 @@ impl InputInjector {
             }
 
             if !inputs.is_empty() {
+                // SAFETY: `inputs` is a live Vec of initialized INPUT values;
+                // SendInput only reads it during this call.
                 unsafe {
                     SendInput(
                         inputs.len() as u32,
@@ -323,6 +339,8 @@ impl InputInjector {
                     wheel_units(scroll_x) as u32,
                 ));
             }
+            // SAFETY: `inputs` is a live Vec of initialized INPUT values;
+            // SendInput only reads it during this call.
             unsafe {
                 SendInput(
                     inputs.len() as u32,
@@ -363,11 +381,18 @@ impl InputInjector {
             };
 
             if let Some((vk, scan, extra)) = modifier {
+                let key = PressedKey {
+                    vk,
+                    scan,
+                    extended: extra & KEYEVENTF_EXTENDEDKEY != 0,
+                };
                 if down {
-                    self.pressed_keys.insert(vk);
+                    self.pressed_keys.insert(key);
                 } else {
-                    self.pressed_keys.remove(&vk);
+                    self.pressed_keys.remove(&key);
                 }
+                // SAFETY: INPUT is a plain C struct; zero is a valid start and
+                // every field sent to SendInput is set before the call.
                 unsafe {
                     let mut input: INPUT = std::mem::zeroed();
                     input.r#type = INPUT_KEYBOARD;
@@ -383,12 +408,19 @@ impl InputInjector {
                     SendInput(1, &mut input, std::mem::size_of::<INPUT>() as i32);
                 }
             } else if let Some(vk) = keysym::keysym_to_win_vk(keysym) {
+                let key = PressedKey {
+                    vk,
+                    scan: 0,
+                    extended: false,
+                };
                 if down {
-                    self.pressed_keys.insert(vk);
+                    self.pressed_keys.insert(key);
                 } else {
-                    self.pressed_keys.remove(&vk);
+                    self.pressed_keys.remove(&key);
                 }
 
+                // SAFETY: INPUT is a plain C struct; zero is a valid start and
+                // every field sent to SendInput is set before the call.
                 unsafe {
                     let mut input: INPUT = std::mem::zeroed();
                     input.r#type = INPUT_KEYBOARD;
@@ -403,6 +435,8 @@ impl InputInjector {
                 }
             } else if down && (0x20..=0xFFFF).contains(&keysym) {
                 // Unicode character input fallback
+                // SAFETY: INPUT is a plain C struct; zero is a valid start and
+                // every field sent to SendInput is set before the call.
                 unsafe {
                     let mut input: INPUT = std::mem::zeroed();
                     input.r#type = INPUT_KEYBOARD;
@@ -419,32 +453,50 @@ impl InputInjector {
         }
     }
 
+    /// Keyboard release events for every held key, with the press flags.
+    ///
+    /// Split out from [`Self::release_all`] so a test can check the flags
+    /// without injecting into the real desktop.
+    #[cfg(target_os = "windows")]
+    fn release_key_inputs(&self) -> Vec<windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT> {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+            KEYEVENTF_SCANCODE,
+        };
+
+        let mut inputs = Vec::with_capacity(self.pressed_keys.len());
+        for &key in &self.pressed_keys {
+            // SAFETY: INPUT is a plain C union initialized to zero; every
+            // field used below is then set explicitly.
+            let mut input: INPUT = unsafe { std::mem::zeroed() };
+            input.r#type = INPUT_KEYBOARD;
+            input.Anonymous.ki = KEYBDINPUT {
+                wVk: if key.scan == 0 { key.vk } else { 0 },
+                wScan: key.scan,
+                dwFlags: KEYEVENTF_KEYUP
+                    | if key.scan != 0 { KEYEVENTF_SCANCODE } else { 0 }
+                    | if key.extended {
+                        KEYEVENTF_EXTENDEDKEY
+                    } else {
+                        0
+                    },
+                time: 0,
+                dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
+            };
+            inputs.push(input);
+        }
+        inputs
+    }
+
     /// Cleanly release all currently held keys and mouse buttons.
     pub fn release_all(&mut self) {
         #[cfg(target_os = "windows")]
         {
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-                SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTUP,
-                MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTUP,
+                SendInput, INPUT, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTUP,
             };
 
-            let mut inputs = Vec::new();
-
-            // Release all held keys
-            for &vk in &self.pressed_keys {
-                unsafe {
-                    let mut input: INPUT = std::mem::zeroed();
-                    input.r#type = INPUT_KEYBOARD;
-                    input.Anonymous.ki = KEYBDINPUT {
-                        wVk: vk,
-                        wScan: 0,
-                        dwFlags: KEYEVENTF_KEYUP,
-                        time: 0,
-                        dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
-                    };
-                    inputs.push(input);
-                }
-            }
+            let mut inputs = self.release_key_inputs();
 
             // Release held mouse buttons
             if (self.last_button_mask & 1) != 0 {
@@ -458,6 +510,8 @@ impl InputInjector {
             }
 
             if !inputs.is_empty() {
+                // SAFETY: `inputs` is a live Vec of initialized INPUT values;
+                // SendInput only reads it during this call.
                 unsafe {
                     SendInput(
                         inputs.len() as u32,
@@ -488,6 +542,8 @@ fn make_relative_mouse_input(
 ) -> windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, MOUSEINPUT};
 
+    // SAFETY: INPUT is a plain C struct; zero is a valid start and every field
+    // used by SendInput is set below.
     unsafe {
         let mut input: INPUT = std::mem::zeroed();
         input.r#type = INPUT_MOUSE;
@@ -514,6 +570,8 @@ fn make_mouse_input(
         INPUT, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT,
     };
 
+    // SAFETY: INPUT is a plain C struct; zero is a valid start and every field
+    // used by SendInput is set below.
     unsafe {
         let mut input: INPUT = std::mem::zeroed();
         input.r#type = INPUT_MOUSE;
@@ -613,6 +671,50 @@ mod tests {
         assert_eq!(to_pixel(normalize_axis(-5, 1920), 1920, false), 0);
         assert_eq!(to_pixel(normalize_axis(99_999, 1920), 1920, false), 1919);
         assert_eq!(normalize_axis(10, 0), normalize_axis(0, 1));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn release_reuses_the_press_scan_code_and_extended_flag() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            INPUT_KEYBOARD, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
+        };
+
+        let mut injector = InputInjector::new(0, 0, 1920, 1080);
+        injector.pressed_keys.insert(PressedKey {
+            vk: 0x11,
+            scan: 0x1D,
+            extended: true,
+        });
+        injector.pressed_keys.insert(PressedKey {
+            vk: 0x41,
+            scan: 0,
+            extended: false,
+        });
+
+        let inputs = injector.release_key_inputs();
+        assert_eq!(inputs.len(), 2);
+        let mut saw_extended_modifier = false;
+        let mut saw_plain_key = false;
+        for input in &inputs {
+            assert_eq!(input.r#type, INPUT_KEYBOARD);
+            // SAFETY: `r#type` is INPUT_KEYBOARD, so the union holds `ki`.
+            let key = unsafe { input.Anonymous.ki };
+            if key.wVk == 0x41 {
+                saw_plain_key = true;
+                assert_eq!(key.wScan, 0);
+                assert_eq!(key.dwFlags, KEYEVENTF_KEYUP);
+            } else {
+                saw_extended_modifier = true;
+                assert_eq!(key.wVk, 0, "a scan-code key must not be released by VK");
+                assert_eq!(key.wScan, 0x1D);
+                assert_eq!(
+                    key.dwFlags,
+                    KEYEVENTF_KEYUP | KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY
+                );
+            }
+        }
+        assert!(saw_extended_modifier && saw_plain_key);
     }
 
     #[test]

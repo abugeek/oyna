@@ -7,6 +7,8 @@
 
 use std::fmt;
 
+use crate::error::EncodeError;
+
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const CHANNELS: u8 = 2;
 /// 20 ms at 48 kHz.
@@ -33,7 +35,7 @@ impl fmt::Debug for OpusFrameEncoder {
 }
 
 impl OpusFrameEncoder {
-    pub fn new(bitrate_bps: i32) -> Result<Self, String> {
+    pub fn new(bitrate_bps: i32) -> Result<Self, EncodeError> {
         let mut encoder =
             opus_rs::OpusEncoder::new(48_000, usize::from(CHANNELS), opus_rs::Application::Audio)
                 .map_err(|error| format!("create Opus encoder: {error}"))?;
@@ -48,20 +50,19 @@ impl OpusFrameEncoder {
     }
 
     /// Encodes one frame of interleaved stereo PCM16 into one Opus packet.
-    pub fn encode(&mut self, pcm: &[i16]) -> Result<Vec<u8>, String> {
+    pub fn encode(&mut self, pcm: &[i16]) -> Result<Vec<u8>, EncodeError> {
         let expected = FRAME_SAMPLES * usize::from(CHANNELS);
         if pcm.len() != expected {
-            return Err(format!(
-                "Opus frame has {} samples, expected {expected}",
-                pcm.len()
-            ));
+            return Err(
+                format!("Opus frame has {} samples, expected {expected}", pcm.len()).into(),
+            );
         }
         let length = self
             .encoder
             .encode_i16(pcm, FRAME_SAMPLES, &mut self.output)
             .map_err(|error| format!("Opus encode: {error}"))?;
         if length == 0 || length > MAX_PACKET_BYTES {
-            return Err(format!("Opus encoder produced {length} bytes"));
+            return Err(format!("Opus encoder produced {length} bytes").into());
         }
         Ok(self.output[..length].to_vec())
     }

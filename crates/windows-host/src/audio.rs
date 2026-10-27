@@ -6,7 +6,6 @@
 //! Opus as OPV2 audio datagrams when UDP is active, else type 13 encoding 2.
 #![allow(
     unsafe_code,
-    clippy::undocumented_unsafe_blocks,
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
@@ -25,6 +24,7 @@ use std::time::Duration;
 use tokio::sync::mpsc as tokio_mpsc;
 
 use crate::capture::{host_monotonic_us, qpc_us};
+use crate::error::{EncodeError, HostError};
 use crate::opus::{self, OpusFrameEncoder};
 use crate::protocol::AudioMode;
 use orchardpane_transport::{AudioFormat, ThreadedSender};
@@ -35,7 +35,7 @@ use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
 };
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 
 use crate::protocol;
@@ -144,7 +144,7 @@ impl AudioCapture {
         epoch_us: Arc<AtomicU64>,
         bitrate_bps: i32,
         redundancy: u8,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, HostError> {
         if let Some(sender) = &output.sender {
             if redundancy > 0 {
                 if let Err(error) = sender.set_audio_redundancy(redundancy) {
@@ -174,11 +174,15 @@ impl AudioCapture {
             }
             Err(RecvTimeoutError::Timeout) => {
                 stop.store(true, Ordering::Relaxed);
-                Err("audio capture initialization timed out".to_string())
+                Err(HostError::Audio(
+                    "audio capture initialization timed out".to_string(),
+                ))
             }
             Err(RecvTimeoutError::Disconnected) => {
                 stop.store(true, Ordering::Relaxed);
-                Err("audio capture thread exited during initialization".to_string())
+                Err(HostError::Audio(
+                    "audio capture thread exited during initialization".to_string(),
+                ))
             }
         }
     }
@@ -210,9 +214,11 @@ fn capture_thread(
     stop: Arc<AtomicBool>,
     epoch_us: Arc<AtomicU64>,
     bitrate_bps: i32,
-    ready: mpsc::Sender<Result<(), String>>,
+    ready: mpsc::Sender<Result<(), HostError>>,
 ) {
     // S_FALSE (already initialised on this thread) is not an error.
+    // SAFETY: COM initialization has no pointer preconditions; this thread
+    // owns the apartment for the lifetime of the capture thread.
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     if com.is_err() {
         tracing::warn!(?com, "CoInitializeEx failed for the audio capture thread");
@@ -242,6 +248,23 @@ fn capture_thread(
     }
 }
 
+/// Owns the `WAVEFORMATEX` returned by `IAudioClient::GetMixFormat`.
+///
+/// The COM allocator owns that block, so every path (including an `Initialize`
+/// failure) must release it with `CoTaskMemFree` (RUST-12).
+#[derive(Debug)]
+struct MixFormatPtr(*mut windows::Win32::Media::Audio::WAVEFORMATEX);
+
+impl Drop for MixFormatPtr {
+    fn drop(&mut self) {
+        // SAFETY: the pointer came from `GetMixFormat`, which allocates with
+        // `CoTaskMemAlloc`, and it is freed exactly once by this guard.
+        unsafe {
+            CoTaskMemFree(Some(self.0.cast()));
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct MixFormat {
     sample_rate: u32,
@@ -251,7 +274,10 @@ struct MixFormat {
     is_float: bool,
 }
 
-fn initialize_capture() -> Result<(IAudioClient, IAudioCaptureClient, MixFormat), String> {
+fn initialize_capture() -> Result<(IAudioClient, IAudioCaptureClient, MixFormat), HostError> {
+    // SAFETY: COM was initialized on this thread; every returned interface is
+    // reference-counted by the `windows` crate and the mix-format block is
+    // owned by `MixFormatPtr` below.
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None::<&IUnknown>, CLSCTX_ALL)
@@ -266,19 +292,22 @@ fn initialize_capture() -> Result<(IAudioClient, IAudioCaptureClient, MixFormat)
             .GetMixFormat()
             .map_err(|error| format!("get audio mix format: {error}"))?;
         if format_ptr.is_null() {
-            return Err("audio mix format is null".to_string());
+            return Err(HostError::Audio("audio mix format is null".to_string()));
         }
-        let format = &*format_ptr;
+        // Free the COM-allocated mix format on every return path, including a
+        // failed `Initialize` below.
+        let format_guard = MixFormatPtr(format_ptr);
+        let format = &*format_guard.0;
         let format_tag = format.wFormatTag;
         let bits_per_sample = format.wBitsPerSample;
         let channels = format.nChannels;
         let sample_rate = format.nSamplesPerSec;
         let block_align = format.nBlockAlign;
         if channels == 0 || sample_rate == 0 || bits_per_sample < 8 || block_align == 0 {
-            return Err(format!(
+            return Err(HostError::Audio(format!(
                 "unsupported audio mix format tag={} rate={} channels={} bits={} block={}",
                 format_tag, sample_rate, channels, bits_per_sample, block_align
-            ));
+            )));
         }
         let is_float =
             format_tag == 3 || (format_tag == 0xFFFE && matches!(bits_per_sample, 32 | 64));
@@ -330,7 +359,7 @@ impl OpusStream {
     }
 
     /// Encodes one 20 ms chunk of PCM16 LE bytes; None means "send PCM".
-    fn encode(&mut self, pcm: &[u8]) -> Option<Result<Vec<u8>, String>> {
+    fn encode(&mut self, pcm: &[u8]) -> Option<Result<Vec<u8>, EncodeError>> {
         if self.failed {
             return None;
         }
@@ -382,6 +411,7 @@ fn run_capture(
     let mut last_qpc_ok = false;
     let mut epoch_seen = 0u64;
     while !stop.load(Ordering::Relaxed) {
+        // SAFETY: `capture` is a live IAudioCaptureClient on this thread.
         let mut packet_frames = match unsafe { capture.GetNextPacketSize() } {
             Ok(frames) => frames,
             Err(_) => break,
@@ -395,6 +425,8 @@ fn run_capture(
             let mut frames = 0u32;
             let mut flags = 0u32;
             let mut capture_qpc = 0u64;
+            // SAFETY: `capture` is live and each out-pointer is valid for the
+            // duration of the call.
             if unsafe {
                 capture.GetBuffer(
                     &raw mut data,
@@ -438,6 +470,8 @@ fn run_capture(
                 let bytes = if data.is_null() {
                     &[][..]
                 } else {
+                    // SAFETY: GetBuffer returned `frames * block_align`
+                    // readable bytes valid until ReleaseBuffer.
                     unsafe { std::slice::from_raw_parts(data, frames as usize * mix.block_align) }
                 };
                 let was_empty = pending.is_empty();
@@ -515,12 +549,15 @@ fn run_capture(
                     }
                 }
             }
+            // SAFETY: releases the buffer returned by the GetBuffer above.
             if let Err(error) = unsafe { capture.ReleaseBuffer(frames) } {
                 tracing::warn!(?error, "capture.ReleaseBuffer failed");
             }
+            // SAFETY: `capture` remains a live capture client.
             packet_frames = unsafe { capture.GetNextPacketSize() }.unwrap_or(0);
         }
     }
+    // SAFETY: `client` is the live audio client owned by this thread.
     if let Err(error) = unsafe { client.Stop() } {
         tracing::warn!(?error, "client.Stop failed");
     }
