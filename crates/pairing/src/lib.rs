@@ -192,11 +192,27 @@ impl Drop for PairingKey {
 }
 
 /// A persistent host identity and pairing credential.
-#[derive(Debug)]
 pub struct HostIdentity {
     cert_der: Vec<u8>,
     key_der: Vec<u8>,
     key: PairingKey,
+}
+
+impl std::fmt::Debug for HostIdentity {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HostIdentity")
+            .field("fingerprint", &hex_prefix(&self.key.fingerprint))
+            .field("cert_der_len", &self.cert_der.len())
+            .field("private_key", &"<redacted>")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for HostIdentity {
+    fn drop(&mut self) {
+        self.key_der.zeroize();
+    }
 }
 
 impl HostIdentity {

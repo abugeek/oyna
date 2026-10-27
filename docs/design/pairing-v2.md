@@ -512,6 +512,8 @@ but does not edit them.
 // new: one tracker per host process, PIN shown in the host UI
 let mut pins = PinTracker::new(PinPolicy::default());
 let policy = PairingPolicy { allow_legacy_pairing: true, ..Default::default() };
+// TLS is accepted first; pairing runs inside the encrypted stream.
+let mut tls_stream = acceptor.accept(stream).await?;
 
 let stream = match tokio::time::timeout(
     AUTH_TIMEOUT,
