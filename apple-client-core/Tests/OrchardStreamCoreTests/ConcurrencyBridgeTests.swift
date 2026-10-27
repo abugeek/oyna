@@ -5,9 +5,13 @@ import Testing
 // SWIFT-02: `DispatchQueue.main.sync` from the main thread deadlocks, and a
 // semaphore bridge around an async API must keep the main run loop alive.
 
+/// `Thread.isMainThread` is unavailable from an async context, which the bridge
+/// bodies are; this asks the same question portably.
+private func onMainThread() -> Bool { pthread_main_np() != 0 }
+
 @Test @MainActor func mainThreadRunRunsInlineOnMain() {
-    let onMain = MainThread.run { Thread.isMainThread }
-    #expect(onMain)
+    let inline = MainThread.run { onMainThread() }
+    #expect(inline)
     #expect(MainThread.run { 42 } == 42)
 }
 
@@ -22,7 +26,7 @@ import Testing
 }
 
 @Test func syncBridgeAwaitsFromABlockingThread() throws {
-    let value = try SyncBridge.await(timeout: 5) { Thread.isMainThread }
+    let value = try SyncBridge.await(timeout: 5) { onMainThread() }
     #expect(value == false)
 }
 
@@ -30,7 +34,7 @@ import Testing
     // The body runs off the main actor and hops back with a main-queue sync.
     // Without the run-loop pump in the waiting path this deadlocks.
     let hopped = try SyncBridge.await(timeout: 5) {
-        MainThread.run { Thread.isMainThread }
+        MainThread.run { onMainThread() }
     }
     #expect(hopped)
 }
