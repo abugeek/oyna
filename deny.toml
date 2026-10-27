@@ -6,7 +6,7 @@ feature-depth = 1
 
 [advisories]
 yanked = "deny"
-unmaintained = "none"
+unmaintained = "workspace"
 ignore = [
     # zstd / zstd-safe / zstd-sys advisories:
     # Codec refactoring in WS-04/WS-11 upgrades zstd.
