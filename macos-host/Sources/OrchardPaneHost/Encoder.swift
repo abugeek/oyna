@@ -391,7 +391,10 @@ final class VideoEncoder {
         // run, which is shorter than the buffer for a chained block; reading
         // the total length from it over-reads. BlockBufferBytes borrows a
         // contiguous buffer and copies a chained one once.
-        guard let accessUnit = try? BlockBufferBytes(block: block) else { return }
+        guard let accessUnit = try? BlockBufferBytes(block: block) else {
+            log("dropped encoded frame: block buffer has no data")
+            return
+        }
         let nalUnits = AVCC.nalUnits(in: accessUnit.bytes, count: accessUnit.count, lengthSize: lengthSize)
 
         var total = parameterSets.reduce(0) { $0 + 4 + $1.1 }
@@ -419,6 +422,7 @@ final class VideoEncoder {
             writeOffset += unit.length
         }
         guard writeOffset == total, let buffer = RetainedFrameBlock(block: staging) else {
+            log("dropped encoded frame: staging block is not one contiguous range")
             return
         }
 
