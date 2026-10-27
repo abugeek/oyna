@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import OrchardStreamCore
 
 /// Returns the refresh rate currently driving a display, or 0 when the
 /// property is unavailable.
@@ -77,8 +78,10 @@ private func setDisplayModePersistently(displayID: CGDirectDisplayID,
     // Core Graphics display configuration is not documented as thread-safe;
     // the server handshake runs on a worker queue, so apply it on the main
     // thread where the run loop already services AppKit/TCC callbacks.
+    // `MainThread.run` is safe when the caller is already on the main thread,
+    // where a plain `DispatchQueue.main.sync` would deadlock.
     var changed = false
-    let apply = {
+    MainThread.run {
         var configuration: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&configuration) == .success,
               let configuration = configuration else {
@@ -89,11 +92,6 @@ private func setDisplayModePersistently(displayID: CGDirectDisplayID,
             return
         }
         changed = CGCompleteDisplayConfiguration(configuration, .permanently) == .success
-    }
-    if Thread.isMainThread {
-        apply()
-    } else {
-        DispatchQueue.main.sync(execute: apply)
     }
     return changed
 }

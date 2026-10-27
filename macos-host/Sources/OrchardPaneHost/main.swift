@@ -5,6 +5,7 @@ import CoreMedia
 import CoreGraphics
 import CoreVideo
 import ScreenCaptureKit
+import OrchardStreamCore
 
 let hostVersion = "0.1.0"
 
@@ -250,50 +251,33 @@ struct HostOptions {
     }
 }
 
-/// Result shuttle for bridging an async ScreenCaptureKit call back to a
-/// synchronous caller. The lock makes it safe to capture in a Task.
-final class ResultBox<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: Result<Value, Error>?
+/// Carries a `ScreenCaptureKit` display out of an async lookup.
+///
+/// `SCDisplay` is an immutable value object (display id, size, frame) but the
+/// SDK does not mark it `Sendable`. The lookup task creates it and hands it
+/// over once, before the bridge returns, and nothing touches it concurrently;
+/// this wrapper is the narrowest way to say that. (The only `@unchecked
+/// Sendable` left in the host.)
+final class DisplayResult: @unchecked Sendable {
+    let display: SCDisplay
 
-    func set(_ result: Result<Value, Error>) {
-        lock.lock()
-        value = result
-        lock.unlock()
-    }
-
-    func get() -> Result<Value, Error>? {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
+    init(_ display: SCDisplay) {
+        self.display = display
     }
 }
 
 func syncMainDisplay() throws -> SCDisplay {
-    let semaphore = DispatchSemaphore(value: 0)
-    let result = ResultBox<SCDisplay>()
-    Task {
-        do {
-            guard let display = try await ScreenCapturer.mainDisplay() else {
-                throw HostError.capture("no displays found")
-            }
-            result.set(.success(display))
-        } catch {
-            result.set(.failure(error))
+    try SyncBridge.await(timeout: 10) {
+        guard let display = try await ScreenCapturer.mainDisplay() else {
+            throw HostError.capture("no displays found")
         }
-        semaphore.signal()
-    }
-    semaphore.wait()
-    guard let finished = result.get() else {
-        throw HostError.capture("display lookup did not complete")
-    }
-    return try finished.get()
+        return DisplayResult(display)
+    }.display
 }
 
 func printDisplays() {
-    let semaphore = DispatchSemaphore(value: 0)
-    Task {
-        do {
+    do {
+        try SyncBridge.await(timeout: 10) {
             let displays = try await ScreenCapturer.availableDisplays()
             if displays.isEmpty {
                 print("no displays found")
@@ -307,12 +291,10 @@ func printDisplays() {
                 let pixelHeight = CGDisplayPixelsHigh(display.displayID)
                 print("display \(index): id=\(display.displayID)\(main) \(pointWidth)x\(pointHeight) pt, \(pixelWidth)x\(pixelHeight) px")
             }
-        } catch {
-            print("error: \(error)")
         }
-        semaphore.signal()
+    } catch {
+        print("error: \(error)")
     }
-    semaphore.wait()
 }
 
 final class SelfTestStats {
