@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import CoreGraphics
 import Testing
@@ -14,9 +15,20 @@ import Testing
     #expect(throws: WireError.self) { try AudioPacket(payload: Data()) }
 }
 
-@Test func pairingRequiresFullEntropyKey() {
+@Test func pairingCodeDistinguishesPINsFromFullEntropyKeys() {
     #expect(PairingCode.key(from: Data(repeating: 1, count: 64).base64EncodedString())?.count == 64)
-    #expect(PairingCode.key(from: "123456") == nil)
+    // A 6-digit PIN is deliberately accepted: it is the legacy OPA1 PIN
+    // credential (deterministic SHA-256(pin) token, no certificate pin yet).
+    // Pairing v2 never derives a token from the PIN, and a PIN is never a stored
+    // pairing key, so the audit's "must be nil" expectation was stale.
+    let pin = PairingCode.parse("123456")
+    #expect(pin?.isPin == true)
+    #expect(pin?.certificatePin == Data(repeating: 0, count: 32))
+    #expect(pin?.clientToken == Data(SHA256.hash(data: Data("orchardpane-token-pin:123456".utf8))))
+    #expect(PairingCode.key(from: "123456")?.count == 64)
+    #expect(PairingCode.key(from: "12345") == nil)
+    #expect(PairingCode.key(from: "1234567") == nil)
+    #expect(PairingCode.key(from: "abcdef") == nil)
     #expect(PairingCode.key(from: Data(repeating: 1, count: 16).base64EncodedString()) == nil)
     #expect(PairingCode.key(from: Data(repeating: 1, count: 32).base64EncodedString()) == nil)
 }

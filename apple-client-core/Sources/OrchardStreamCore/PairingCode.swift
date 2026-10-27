@@ -16,6 +16,12 @@ public struct ParsedPairingKey {
 }
 
 /// A SHA-256 certificate pin plus a 256-bit client token, or a 6-digit PIN. Never log or persist in preferences.
+///
+/// A PIN credential is the **legacy** OPA1 form: its token is the deterministic
+/// `SHA-256("orchardpane-token-pin:" + pin)` and its certificate pin is empty
+/// until a handshake fills it in. Pairing v2 (OPA2) never derives anything from
+/// the PIN: the token comes out of the PAKE, and the client pins the certificate
+/// it saw (`PairingV2ClientHandshake`).
 public enum PairingCode {
     public static func parse(_ code: String) -> ParsedPairingKey? {
         let value = code.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -28,9 +34,12 @@ public enum PairingCode {
         return ParsedPairingKey(certificatePin: Data(key.prefix(32)), clientToken: Data(key.suffix(32)), isPin: false)
     }
 
+    /// The 64-byte `pin ‖ token` form used by the pairing file and by OPA1.
+    ///
+    /// For a PIN this is the legacy deterministic credential (32 zero bytes plus
+    /// the PIN hash); it is not a certificate pin, so never use it for pinned TLS.
     public static func key(from code: String) -> Data? {
         guard let parsed = parse(code) else { return nil }
         return parsed.certificatePin + parsed.clientToken
     }
 }
-
