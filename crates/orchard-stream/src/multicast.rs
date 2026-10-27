@@ -4,7 +4,7 @@
 //! over IPv4 multicast `239.255.77.88:5991`. Uses chunking and XOR parity FEC
 //! to withstand single-packet loss per group on lossy Wi-Fi without retransmissions.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use thiserror::Error;
 use tokio::net::UdpSocket;
@@ -15,6 +15,12 @@ pub const MULTICAST_MAGIC: [u8; 4] = *b"OPMC";
 pub const CHUNK_HEADER_SIZE: usize = 16;
 pub const DEFAULT_CHUNK_SIZE: usize = 1200;
 pub const DEFAULT_FEC_K: u8 = 4;
+/// Largest chunk payload a decoder will accept from the network.
+pub const MAX_CHUNK_SIZE: usize = 4096;
+/// Largest number of incomplete groups the receiver keeps before evicting the oldest.
+pub const MAX_OPEN_GROUPS: usize = 256;
+/// Largest number of completed group IDs remembered for duplicate suppression.
+pub const MAX_COMPLETED_GROUPS: usize = 4096;
 
 #[derive(Debug, Error)]
 pub enum MulticastError {
@@ -24,6 +30,12 @@ pub enum MulticastError {
     InvalidMagic([u8; 4]),
     #[error("Packet too short: {0} bytes")]
     PacketTooShort(usize),
+    #[error("Invalid multicast header: {0}")]
+    InvalidHeader(&'static str),
+    #[error("Group data {0} bytes exceeds the 16-bit wire field")]
+    GroupTooLarge(u32),
+    #[error("Chunk length {len} exceeds the maximum {max}")]
+    ChunkTooLarge { len: usize, max: usize },
     #[error("Unrecoverable packet loss in group {0}")]
     UnrecoverableLoss(u32),
 }
@@ -41,7 +53,10 @@ pub struct FecChunkHeader {
 }
 
 impl FecChunkHeader {
-    pub fn serialize(&self, buf: &mut [u8; CHUNK_HEADER_SIZE]) {
+    pub fn serialize(&self, buf: &mut [u8; CHUNK_HEADER_SIZE]) -> Result<(), MulticastError> {
+        if self.total_group_data_bytes > u32::from(u16::MAX) {
+            return Err(MulticastError::GroupTooLarge(self.total_group_data_bytes));
+        }
         buf[0..4].copy_from_slice(&MULTICAST_MAGIC);
         buf[4..8].copy_from_slice(&self.group_id.to_be_bytes());
         buf[8] = self.k;
@@ -50,6 +65,7 @@ impl FecChunkHeader {
         buf[11] = u8::from(self.is_last_group);
         buf[12..14].copy_from_slice(&self.chunk_len.to_be_bytes());
         buf[14..16].copy_from_slice(&(self.total_group_data_bytes as u16).to_be_bytes());
+        Ok(())
     }
 
     pub fn deserialize(bytes: &[u8]) -> Result<Self, MulticastError> {
@@ -91,13 +107,13 @@ pub struct MulticastPacket {
 }
 
 impl MulticastPacket {
-    pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MulticastError> {
         let mut buf = vec![0u8; CHUNK_HEADER_SIZE + self.payload.len()];
         let mut hdr_bytes = [0u8; CHUNK_HEADER_SIZE];
-        self.header.serialize(&mut hdr_bytes);
+        self.header.serialize(&mut hdr_bytes)?;
         buf[0..CHUNK_HEADER_SIZE].copy_from_slice(&hdr_bytes);
         buf[CHUNK_HEADER_SIZE..].copy_from_slice(&self.payload);
-        buf
+        Ok(buf)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MulticastError> {
@@ -117,9 +133,15 @@ pub struct FecEncoder {
 
 impl FecEncoder {
     pub fn new(chunk_size: usize, k: u8) -> Self {
+        let k = k.max(1);
+        // `total_group_data_bytes` is a `u16` on the wire, and the decoder caps
+        // a chunk at `MAX_CHUNK_SIZE`. Keep every group this encoder can build
+        // inside both limits instead of truncating the size later.
+        let max_chunk_for_group = usize::from(u16::MAX) / usize::from(k);
+        let chunk_size = chunk_size.clamp(1, MAX_CHUNK_SIZE.min(max_chunk_for_group.max(1)));
         Self {
-            chunk_size: chunk_size.max(1),
-            k: k.max(1),
+            chunk_size,
+            k,
             next_group_id: 1,
         }
     }
@@ -193,6 +215,8 @@ impl FecEncoder {
 pub struct FecDecoder {
     groups: HashMap<u32, GroupBuffer>,
     completed_groups: HashSet<u32>,
+    completed_order: VecDeque<u32>,
+    next_open_seq: u64,
 }
 
 #[derive(Debug)]
@@ -202,6 +226,8 @@ struct GroupBuffer {
     total_data_bytes: u32,
     received_data: HashMap<u8, Vec<u8>>,
     parity: Option<Vec<u8>>,
+    /// Monotonic insertion order, used to evict the oldest group first.
+    opened_seq: u64,
 }
 
 impl FecDecoder {
@@ -209,34 +235,88 @@ impl FecDecoder {
         Self {
             groups: HashMap::new(),
             completed_groups: HashSet::new(),
+            completed_order: VecDeque::new(),
+            next_open_seq: 0,
         }
     }
 
     /// Adds a received multicast packet. If the group becomes completely recovered,
     /// returns the group ID and the decoded data bytes for this group.
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed headers (zero `k`, an index outside `k` data shards plus
+    /// one parity shard, an oversized chunk) and a group whose `k` or total size
+    /// changes mid-group.
     pub fn ingest_packet(
         &mut self,
         packet: MulticastPacket,
     ) -> Result<Option<(u32, Vec<u8>, bool)>, MulticastError> {
-        let gid = packet.header.group_id;
+        let header = packet.header;
+        let gid = header.group_id;
+
+        if header.k == 0 {
+            return Err(MulticastError::InvalidHeader("k must be non-zero"));
+        }
+        let max_index = u16::from(header.k) + 1;
+        if u16::from(header.chunk_index) >= max_index {
+            return Err(MulticastError::InvalidHeader(
+                "chunk index is outside the k data and one parity shard",
+            ));
+        }
+        if header.is_parity != (header.chunk_index == header.k) {
+            return Err(MulticastError::InvalidHeader(
+                "parity flag does not match the chunk index",
+            ));
+        }
+        let chunk_len = usize::from(header.chunk_len);
+        if chunk_len > MAX_CHUNK_SIZE || packet.payload.len() > MAX_CHUNK_SIZE {
+            return Err(MulticastError::ChunkTooLarge {
+                len: chunk_len.max(packet.payload.len()),
+                max: MAX_CHUNK_SIZE,
+            });
+        }
+        if chunk_len != packet.payload.len() {
+            return Err(MulticastError::InvalidHeader(
+                "chunk length does not match the datagram payload",
+            ));
+        }
+
         if self.completed_groups.contains(&gid) {
             return Ok(None);
         }
 
-        let entry = self.groups.entry(gid).or_insert_with(|| GroupBuffer {
-            k: packet.header.k,
-            is_last_group: packet.header.is_last_group,
-            total_data_bytes: packet.header.total_group_data_bytes,
-            received_data: HashMap::new(),
-            parity: None,
-        });
+        if let Some(existing) = self.groups.get(&gid) {
+            if existing.k != header.k || existing.total_data_bytes != header.total_group_data_bytes
+            {
+                return Err(MulticastError::InvalidHeader(
+                    "group shape changed within one group",
+                ));
+            }
+        } else {
+            let opened_seq = self.next_open_seq;
+            self.next_open_seq = self.next_open_seq.wrapping_add(1);
+            self.groups.insert(
+                gid,
+                GroupBuffer {
+                    k: header.k,
+                    is_last_group: header.is_last_group,
+                    total_data_bytes: header.total_group_data_bytes,
+                    received_data: HashMap::new(),
+                    parity: None,
+                    opened_seq,
+                },
+            );
+        }
 
-        if packet.header.is_parity {
+        let Some(entry) = self.groups.get_mut(&gid) else {
+            return Ok(None);
+        };
+
+        if header.is_parity {
             entry.parity = Some(packet.payload);
         } else {
-            entry
-                .received_data
-                .insert(packet.header.chunk_index, packet.payload);
+            entry.received_data.insert(header.chunk_index, packet.payload);
         }
 
         // Check if group is complete
@@ -251,8 +331,7 @@ impl FecDecoder {
                     assembled.extend_from_slice(chunk);
                 }
             }
-            self.groups.remove(&gid);
-            self.completed_groups.insert(gid);
+            self.mark_completed(gid);
             return Ok(Some((gid, assembled, is_last)));
         }
 
@@ -291,8 +370,7 @@ impl FecDecoder {
                             assembled.extend_from_slice(chunk);
                         }
                     }
-                    self.groups.remove(&gid);
-                    self.completed_groups.insert(gid);
+                    self.mark_completed(gid);
                     return Ok(Some((gid, assembled, is_last)));
                 }
             }
@@ -301,11 +379,33 @@ impl FecDecoder {
         Ok(None)
     }
 
-    /// Prune old uncompleted groups to prevent memory leakage if excessive loss occurs.
+    fn mark_completed(&mut self, gid: u32) {
+        self.groups.remove(&gid);
+        if self.completed_groups.insert(gid) {
+            self.completed_order.push_back(gid);
+        }
+    }
+
+    /// Evicts the oldest incomplete groups until at most `max_entries` remain,
+    /// and bounds the remembered completed group IDs.
     pub fn prune(&mut self, max_entries: usize) {
-        if self.groups.len() > max_entries {
-            self.groups.clear();
-            self.completed_groups.clear();
+        while self.groups.len() > max_entries {
+            let oldest = self
+                .groups
+                .iter()
+                .min_by_key(|(_, group)| group.opened_seq)
+                .map(|(group_id, _)| *group_id);
+            let Some(group_id) = oldest else {
+                break;
+            };
+            self.groups.remove(&group_id);
+        }
+
+        while self.completed_groups.len() > MAX_COMPLETED_GROUPS {
+            let Some(group_id) = self.completed_order.pop_front() else {
+                break;
+            };
+            self.completed_groups.remove(&group_id);
         }
     }
 }
@@ -338,7 +438,7 @@ impl MulticastBroadcaster {
         let packets = self.encoder.encode_frame(payload);
         let mut total_sent = 0;
         for pkt in packets {
-            let bytes = pkt.to_bytes();
+            let bytes = pkt.to_bytes()?;
             total_sent += self.socket.send_to(&bytes, self.target_addr).await?;
         }
         Ok(total_sent)
@@ -369,7 +469,11 @@ impl MulticastReceiver {
     ) -> Result<Option<(u32, Vec<u8>, bool)>, MulticastError> {
         let (len, _src) = self.socket.recv_from(buf).await?;
         let packet = MulticastPacket::from_bytes(&buf[..len])?;
-        self.decoder.ingest_packet(packet)
+        let result = self.decoder.ingest_packet(packet);
+        // Bound decoder memory even when hostile or lossy peers keep opening
+        // new groups without ever completing them.
+        self.decoder.prune(MAX_OPEN_GROUPS);
+        result
     }
 }
 
@@ -391,7 +495,7 @@ mod tests {
         };
 
         let mut buf = [0u8; CHUNK_HEADER_SIZE];
-        hdr.serialize(&mut buf);
+        hdr.serialize(&mut buf).expect("serialize");
 
         let parsed = FecChunkHeader::deserialize(&buf).expect("deserialize");
         assert_eq!(parsed, hdr);
@@ -469,5 +573,130 @@ mod tests {
 
         assert!(recovered_data.is_some());
         assert_eq!(recovered_data.unwrap(), test_data);
+    }
+
+    fn packet(
+        group_id: u32,
+        k: u8,
+        chunk_index: u8,
+        is_parity: bool,
+        chunk_len: u16,
+        payload: Vec<u8>,
+    ) -> MulticastPacket {
+        MulticastPacket {
+            header: FecChunkHeader {
+                group_id,
+                k,
+                chunk_index,
+                is_parity,
+                is_last_group: false,
+                chunk_len,
+                total_group_data_bytes: payload.len() as u32,
+            },
+            payload,
+        }
+    }
+
+    #[test]
+    fn fec_encoder_keeps_group_data_inside_wire_field() {
+        let mut encoder = FecEncoder::new(usize::from(u16::MAX), 4);
+        let packets = encoder.encode_frame(&vec![7u8; 1_000_000]);
+        assert_ne!(packets.len(), 0);
+        for packet in packets {
+            assert!(u16::try_from(packet.header.total_group_data_bytes).is_ok());
+            let bytes = packet.to_bytes().expect("wire-safe header");
+            MulticastPacket::from_bytes(&bytes).expect("roundtrip");
+        }
+    }
+
+    #[test]
+    fn fec_header_rejects_group_over_u16() {
+        let header = FecChunkHeader {
+            group_id: 1,
+            k: 4,
+            chunk_index: 0,
+            is_parity: false,
+            is_last_group: true,
+            chunk_len: 1200,
+            total_group_data_bytes: u32::from(u16::MAX) + 1,
+        };
+        let mut buf = [0u8; CHUNK_HEADER_SIZE];
+        assert!(matches!(
+            header.serialize(&mut buf),
+            Err(MulticastError::GroupTooLarge(value))
+                if value == u32::from(u16::MAX) + 1
+        ));
+
+        let packet = MulticastPacket {
+            header,
+            payload: vec![0; 4],
+        };
+        assert!(matches!(
+            packet.to_bytes(),
+            Err(MulticastError::GroupTooLarge(_))
+        ));
+    }
+
+    #[test]
+    fn fec_rejects_k_zero() {
+        let mut decoder = FecDecoder::new();
+        assert!(matches!(
+            decoder.ingest_packet(packet(1, 0, 0, false, 1, vec![1])),
+            Err(MulticastError::InvalidHeader(_))
+        ));
+    }
+
+    #[test]
+    fn fec_rejects_chunk_index_out_of_range() {
+        let mut decoder = FecDecoder::new();
+        assert!(matches!(
+            decoder.ingest_packet(packet(1, 4, 5, false, 4, vec![0; 4])),
+            Err(MulticastError::InvalidHeader(_))
+        ));
+    }
+
+    #[test]
+    fn fec_rejects_chunk_len_over_max() {
+        let mut decoder = FecDecoder::new();
+        let len = MAX_CHUNK_SIZE + 1;
+        assert!(matches!(
+            decoder.ingest_packet(packet(
+                1,
+                1,
+                0,
+                false,
+                u16::try_from(len).unwrap(),
+                vec![0; len]
+            )),
+            Err(MulticastError::ChunkTooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn fec_rejects_inconsistent_k_within_group() {
+        let mut decoder = FecDecoder::new();
+        decoder
+            .ingest_packet(packet(9, 4, 0, false, 4, vec![0; 4]))
+            .expect("first chunk");
+        assert!(matches!(
+            decoder.ingest_packet(packet(9, 3, 1, false, 4, vec![0; 4])),
+            Err(MulticastError::InvalidHeader(_))
+        ));
+    }
+
+    #[test]
+    fn multicast_receiver_prunes_old_groups() {
+        let mut decoder = FecDecoder::new();
+        for group_id in 1..=3 {
+            decoder
+                .ingest_packet(packet(group_id, 4, 0, false, 4, vec![1; 4]))
+                .expect("open group");
+        }
+
+        decoder.prune(2);
+
+        assert!(!decoder.groups.contains_key(&1), "oldest group must go");
+        assert!(decoder.groups.contains_key(&2));
+        assert!(decoder.groups.contains_key(&3));
     }
 }
