@@ -104,7 +104,7 @@ Non-goals for phase 1:
 
 | Adversary | Capability | Result |
 | --- | --- | --- |
-| Passive LAN attacker | sees all pairing bytes, including both TLS legs' ciphertext if it has the keys? (it does not) | learns no PIN-dependent value that can be checked offline |
+| Passive LAN attacker | records the TLS ciphertext and, at most, the OPA2 PAKE messages if TLS is terminated elsewhere | cannot derive the PIN or the PAKE key; no transcript value can be checked offline |
 | Active MITM, no certificate | terminates TLS with its own certificate on the client leg | client computes `Hs' = SHA-256(MITM cert)`, host computes `Hs = SHA-256(host cert)`; PAKE context and key confirmation differ; pairing fails on both sides |
 | Active MITM that relays bytes | forwards the client leg to the real host | same as above; PAKE messages cannot be replayed across contexts, and the confirmation MACs cover the transcript |
 | Online PIN guesser | opens one pairing connection per guess | exactly one guess per connection; host expires/rotates the PIN after 5 failures and on success |
@@ -481,9 +481,10 @@ not a protocol cost.
   `Zeroizing`.
 - Confirmation MACs are checked with `hmac::Mac::verify_slice` (constant time).
   The legacy token comparison keeps `constant_time_eq`.
-- PINs, tokens, PAKE messages, and confirmation values are never logged. Log
-  fields are limited to the peer address, protocol, attempt count and a reason
-  kind.
+- PINs, tokens, PAKE messages, and confirmation values are never logged as
+  diagnostic fields. The host is the exception by design: it logs the current
+  PIN because that log is how the CLI/user displays the code to read out. No
+  token, PAKE message or MAC is ever logged.
 - `Debug` for `PairingKey` already redacts the token; new secret-bearing types
   implement redacted `Debug` and do not derive `Debug` on raw arrays.
 
@@ -499,8 +500,10 @@ Residual risks:
 
 ## 3. Cross-workstream requests
 
-These call sites are owned by other workstreams. This workstream exposes the API
-but does not edit them.
+WS-05 and WS-06 merged before phase 1 finished, so the call sites below are now
+wired in `crates/windows-host` and `src-tauri`. The snippets remain the intended
+shape for reviewers and for WS-03b; the implementation notes after them record
+the storage choices.
 
 ### WS-05 (Windows host, `crates/windows-host`)
 
@@ -582,6 +585,22 @@ a follow-up or keep the PIN in the caller (do not log it).
 On `PairingError::LegacyRejected`, do not retry automatically. Show a warning
 that the host may only support legacy pairing and require an explicit user
 choice before calling `open_paired` with the PIN.
+
+Implementation notes (phase 1 wiring):
+
+- `crates/windows-host` creates or loads `<key_file>.identity` and stores v2
+  tokens in `<key_file>.clients.json`, keyed by `client_id` and written with
+  `0600` on Unix. `--pairing-pin` without a key file uses
+  `%LOCALAPPDATA%\orchardpane\host-identity.key`.
+- The host accepts OPA1 token reconnects from the token store even when legacy
+  *PIN* pairing is disabled; the policy only gates the deterministic
+  `SHA-256(pin)` path.
+- Tauri stores `client-id` and `pairings.json` in the existing config directory
+  (`<config>/orchardpane`). A successful OPA2 enrolment saves the returned
+  Base64 fingerprint+token under `host:port`.
+- The Tauri command accepts `allowLegacyPairing` (default `false`). It is the
+  only way to select OPA1 for a PIN credential; the UI must show the legacy
+  warning and ask before setting it.
 
 ### WS-03b (Swift and Kotlin)
 
