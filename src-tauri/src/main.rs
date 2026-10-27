@@ -579,6 +579,11 @@ async fn get_host_status(state: tauri::State<'_, AppState>) -> Result<HostStatus
 }
 
 #[tauri::command]
+fn get_host_addresses() -> Vec<orchardpane_bonjour_discovery::HostAddressInfo> {
+    orchardpane_bonjour_discovery::get_host_addresses()
+}
+
+#[tauri::command]
 async fn kick_guest(state: tauri::State<'_, AppState>, guest_id: String) -> Result<(), String> {
     state.host.kick_guest(&guest_id).await
 }
@@ -712,6 +717,24 @@ async fn send_host_clipboard(
 }
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    if let Some(args) = orchardpane_windows_host::parse_wgc_worker_args() {
+        if let Err(e) = orchardpane_windows_host::capture::run_wgc_worker(
+            args.monitor,
+            args.fps,
+            args.codec,
+            args.bitrate_bps,
+            args.width,
+            args.height,
+            args.epoch_us,
+            args.worker_port,
+            args.encode_quality,
+        ) {
+            eprintln!("WGC worker error: {e}");
+        }
+        return;
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -836,6 +859,7 @@ fn main() {
             start_hosting,
             stop_hosting,
             get_host_status,
+            get_host_addresses,
             kick_guest,
             set_guest_permission,
             set_streaming_quality_mode,
@@ -860,6 +884,7 @@ fn main() {
             stream_client::send_orchard_pointer,
             stream_client::send_orchard_key,
             stream_client::send_orchard_keysym,
+            stream_client::send_orchard_gamepad,
             stream_client::request_orchard_keyframe,
             stream_client::set_orchard_bitrate,
             native_video::enable_native_video,

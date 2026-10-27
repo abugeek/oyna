@@ -4,9 +4,14 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.os.Bundle
 import android.text.InputType
+import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
@@ -16,23 +21,32 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 
 /**
- * Launcher screen: collects the host address, port and pairing code, remembers
- * the host and port, then hands off to [MainActivity] through the same intent
- * extras the adb diagnostics use. The pairing code is deliberately not stored.
+ * Launcher screen: discovers active OrchardPane hosts over mDNS, collects the host address,
+ * port and 6-digit PIN or pairing code, remembers the host and port, then hands off to
+ * [MainActivity].
  */
 class ConnectActivity : Activity() {
     private val Int.dp: Int
         get() = (this * resources.displayMetrics.density).roundToInt()
 
+    private var nsdManager: NsdManager? = null
+    private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private val discoveredHosts = mutableMapOf<String, DiscoveredHost>()
+    private var discoveredContainer: LinearLayout? = null
+    private var searchingNotice: TextView? = null
+
+    data class DiscoveredHost(val name: String, val host: String, val port: Int)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        nsdManager = getSystemService(NsdManager::class.java)
 
         fun label(text: String) = TextView(this).apply {
             this.text = text
             setTextColor(0xFF9CA3AF.toInt())
             textSize = 12f
-            setPadding(0, 16.dp, 0, 4.dp)
+            setPadding(0, 14.dp, 0, 4.dp)
         }
 
         fun field(hint: String, value: String, type: Int) = EditText(this).apply {
@@ -42,6 +56,12 @@ class ConnectActivity : Activity() {
             setSingleLine()
             setTextColor(Color.WHITE)
             setHintTextColor(0xFF6B7280.toInt())
+            background = GradientDrawable().apply {
+                setColor(0xFF1F2937.toInt())
+                cornerRadius = 8f.dp.toFloat()
+                setStroke(1.dp, 0xFF374151.toInt())
+            }
+            setPadding(12.dp, 10.dp, 12.dp, 10.dp)
         }
 
         val hostField = field(
@@ -55,18 +75,24 @@ class ConnectActivity : Activity() {
             InputType.TYPE_CLASS_NUMBER,
         )
         val pairingField = field(
-            "optional",
+            "e.g. 482190 (optional)",
             "",
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
         )
         val errorView = TextView(this).apply {
             setTextColor(0xFFFCA5A5.toInt())
             textSize = 13f
-            setPadding(0, 12.dp, 0, 0)
+            setPadding(0, 8.dp, 0, 0)
         }
 
         val connect = Button(this).apply {
             text = "Connect"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            background = GradientDrawable().apply {
+                setColor(0xFF2563EB.toInt())
+                cornerRadius = 8f.dp.toFloat()
+            }
             setOnClickListener {
                 val host = hostField.text.toString().trim()
                 val port = portField.text.toString().trim().toIntOrNull()
@@ -86,57 +112,188 @@ class ConnectActivity : Activity() {
             }
         }
 
+        val discoveredLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            discoveredContainer = this
+        }
+
+        searchingNotice = TextView(this).apply {
+            text = "📡 Searching Wi-Fi for OrchardPane hosts…"
+            setTextColor(0xFF6B7280.toInt())
+            textSize = 12f
+            setPadding(0, 4.dp, 0, 8.dp)
+            discoveredLayout.addView(this)
+        }
+
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(24.dp, 48.dp, 24.dp, 24.dp)
+            setPadding(24.dp, 36.dp, 24.dp, 24.dp)
             addView(TextView(this@ConnectActivity).apply {
-                text = "Orchard Mobile"
+                text = "OrchardPane Mobile"
                 setTextColor(Color.WHITE)
                 textSize = 22f
             })
             addView(TextView(this@ConnectActivity).apply {
-                text = "Connect to a macOS or Windows OrchardPane host on your network."
+                text = "Connect to a Windows PC or Mac screen-sharing host on your network."
                 setTextColor(0xFF9CA3AF.toInt())
                 textSize = 13f
-                setPadding(0, 8.dp, 0, 8.dp)
+                setPadding(0, 6.dp, 0, 12.dp)
             })
-            addView(label("Host"))
+
+            addView(label("Discovered Hosts (LAN)"))
+            addView(discoveredLayout)
+
+            addView(label("Host IP Address"))
             addView(hostField)
             addView(label("Port"))
             addView(portField)
-            addView(label("Pairing code"))
+            addView(label("6-Digit PIN or Pairing Code"))
             addView(pairingField)
             addView(errorView)
+
+            addView(
+                connect,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    46.dp,
+                ).apply { topMargin = 20.dp },
+            )
+
             addView(
                 Button(this@ConnectActivity).apply {
                     text = "Share this screen (prototype)"
+                    setTextColor(0xFF9CA3AF.toInt())
+                    background = null
                     setOnClickListener { startActivity(Intent(this@ConnectActivity, HostActivity::class.java)) }
                 },
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = 12.dp },
-            )
-            addView(
-                connect,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = 20.dp },
+                ).apply { topMargin = 10.dp },
             )
         }
-        // Phones are often in landscape here; scroll so Connect stays reachable.
+
         setContentView(
             ScrollView(this).apply {
                 isFillViewport = true
-                setBackgroundColor(0xFF111827.toInt())
+                setBackgroundColor(0xFF0F172A.toInt())
                 addView(column)
             },
         )
+
+        startDiscovery(hostField, portField, pairingField)
+    }
+
+    private fun startDiscovery(
+        hostField: EditText,
+        portField: EditText,
+        pairingField: EditText,
+    ) {
+        val manager = nsdManager ?: return
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(regType: String) {
+                Log.d(TAG, "Service discovery started: $regType")
+            }
+
+            override fun onServiceFound(service: NsdServiceInfo) {
+                Log.d(TAG, "Service found: ${service.serviceName}")
+                manager.resolveService(service, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                        Log.w(TAG, "Resolve failed for ${serviceInfo.serviceName}: $errorCode")
+                    }
+
+                    override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                        val hostAddress = serviceInfo.host?.hostAddress ?: return
+                        val port = serviceInfo.port
+                        val name = serviceInfo.serviceName ?: "OrchardPane Host"
+                        val key = "$hostAddress:$port"
+                        val discovered = DiscoveredHost(name, hostAddress, port)
+
+                        runOnUiThread {
+                            if (!discoveredHosts.containsKey(key)) {
+                                discoveredHosts[key] = discovered
+                                addDiscoveredHostView(discovered, hostField, portField, pairingField)
+                            }
+                        }
+                    }
+                })
+            }
+
+            override fun onServiceLost(service: NsdServiceInfo) {
+                Log.d(TAG, "Service lost: ${service.serviceName}")
+            }
+
+            override fun onDiscoveryStopped(serviceType: String) {
+                Log.d(TAG, "Discovery stopped: $serviceType")
+            }
+
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                Log.w(TAG, "Start discovery failed: $errorCode")
+            }
+
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
+                Log.w(TAG, "Stop discovery failed: $errorCode")
+            }
+        }
+
+        discoveryListener = listener
+        try {
+            manager.discoverServices("_orchardpane._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to initiate mDNS discovery", e)
+        }
+    }
+
+    private fun addDiscoveredHostView(
+        discovered: DiscoveredHost,
+        hostField: EditText,
+        portField: EditText,
+        pairingField: EditText,
+    ) {
+        searchingNotice?.visibility = View.GONE
+        val container = discoveredContainer ?: return
+
+        val itemButton = Button(this).apply {
+            text = "⚡ ${discovered.name} (${discovered.host}:${discovered.port})"
+            setTextColor(0xFF93C5FD.toInt())
+            textSize = 12f
+            isAllCaps = false
+            background = GradientDrawable().apply {
+                setColor(0xFF1E293B.toInt())
+                cornerRadius = 6f.dp.toFloat()
+                setStroke(1.dp, 0xFF3B82F6.toInt())
+            }
+            setPadding(12.dp, 6.dp, 12.dp, 6.dp)
+            setOnClickListener {
+                hostField.setText(discovered.host)
+                portField.setText(discovered.port.toString())
+                pairingField.requestFocus()
+            }
+        }
+
+        container.addView(
+            itemButton,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = 6.dp },
+        )
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        discoveryListener?.let {
+            try {
+                nsdManager?.stopServiceDiscovery(it)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to stop discovery on destroy", e)
+            }
+        }
     }
 
     private companion object {
+        const val TAG = "OrchardConnect"
         const val PREFS = "orchard_connect"
         const val KEY_HOST = "host"
         const val KEY_PORT = "port"

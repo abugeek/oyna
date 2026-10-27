@@ -1,130 +1,51 @@
 import { useState, useEffect, useCallback, type FC } from "react";
-import type { DisplayInfo, HostAuthMode, HostStatus } from "../types/ipc";
+import type { DisplayInfo, HostAddressInfo, HostStatus } from "../types/ipc";
 import { ipc, onIpcEvent, warnOnReject } from "../lib/ipc";
 
-const StreamHostCard: FC = () => {
+export const HostControlPanel: FC = () => {
   const [running, setRunning] = useState<boolean>(false);
-  const [maxViewers, setMaxViewers] = useState<number>(4);
-  const [askFirst, setAskFirst] = useState<boolean>(true);
+  const [displays, setDisplays] = useState<DisplayInfo[]>([]);
+  const [hostAddresses, setHostAddresses] = useState<HostAddressInfo[]>([]);
+  const [selectedDisplayId, setSelectedDisplayId] = useState<number>(1);
+  const [pinValue, setPinValue] = useState<string>(() =>
+    Math.floor(100000 + Math.random() * 900000).toString(),
+  );
+  const [copiedPin, setCopiedPin] = useState<boolean>(false);
+  const [copiedLink, setCopiedLink] = useState<boolean>(false);
+  const [askFirst, setAskFirst] = useState<boolean>(false);
   const [viewOnly, setViewOnly] = useState<boolean>(false);
+  const [modePreset, setModePreset] = useState<"desk" | "game">("desk");
   const [busy, setBusy] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const poll = () => {
-      ipc("orchard_windows_host_running")
-        .then(setRunning)
-        .catch((err: unknown) => {
-          console.warn("Failed to poll stream host:", err);
-        });
-    };
-    poll();
-    const timer = window.setInterval(poll, 3000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const toggle = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      if (running) {
-        await ipc("stop_orchard_windows_host");
-        setRunning(false);
-      } else {
-        await ipc("start_orchard_windows_host", {
-          port: 5901,
-          maxViewers,
-          requireConsent: askFirst,
-          viewOnly,
-        });
-        setRunning(true);
-      }
-    } catch (err: unknown) {
-      setError(String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div style={{ backgroundColor: "#111827", border: running ? "1px solid #10b981" : "1px solid #374151", borderRadius: "12px", padding: "24px", marginBottom: "24px", maxWidth: "600px" }}>
-      <h3 style={{ margin: "0 0 6px 0", fontSize: "1.125rem", color: "#fff" }}>Low-latency stream (recommended)</h3>
-      <p style={{ margin: "0 0 16px 0", color: "#9ca3af", fontSize: "0.8125rem" }}>
-        H.264 / HEVC / AV1 on port 5901. Works with this app, Android and iOS. Each viewer gets its own encoder.
-      </p>
-      {error && <div style={{ color: "#fecaca", fontSize: "0.8125rem", marginBottom: "12px" }}>{error}</div>}
-      <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginBottom: "16px", opacity: running ? 0.6 : 1 }}>
-        <label style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.875rem", color: "#d1d5db" }}>
-          Max viewers
-          <input
-            type="number"
-            min={1}
-            max={8}
-            value={maxViewers}
-            disabled={running}
-            onChange={(e) => setMaxViewers(Math.min(8, Math.max(1, Number(e.target.value) || 1)))}
-            style={{ width: "64px", padding: "4px 8px", backgroundColor: "#1f2937", color: "#fff", border: "1px solid #4b5563", borderRadius: "6px" }}
-          />
-        </label>
-        <label style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.875rem", color: "#d1d5db" }}>
-          <input type="checkbox" checked={askFirst} disabled={running} onChange={(e) => setAskFirst(e.target.checked)} />
-          Ask me before each viewer connects
-        </label>
-        <label style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.875rem", color: "#d1d5db" }}>
-          <input type="checkbox" checked={viewOnly} disabled={running} onChange={(e) => setViewOnly(e.target.checked)} />
-          Watch only (block remote mouse, keyboard and clipboard)
-        </label>
-      </div>
-      <button
-        onClick={() => void toggle()}
-        disabled={busy}
-        style={{ width: "100%", padding: "12px", backgroundColor: running ? "#dc2626" : "#2563eb", color: "#fff", border: "none", borderRadius: "8px", fontWeight: 600, fontSize: "1rem", cursor: "pointer" }}
-      >
-        {running ? "Stop sharing" : "Start sharing"}
-      </button>
-    </div>
-  );
-};
-
-export const HostControlPanel: FC = () => {
-  const [displays, setDisplays] = useState<DisplayInfo[]>([]);
-  const [selectedDisplayId, setSelectedDisplayId] = useState<number>(0);
-  const [authType, setAuthType] = useState<"Pin" | "Password" | "None">("Pin");
-  const [pinValue, setPinValue] = useState<string>(() =>
-    Math.floor(100000 + Math.random() * 900000).toString()
-  );
-  const [passwordValue, setPasswordValue] = useState<string>("");
-  const [defaultViewOnly, setDefaultViewOnly] = useState<boolean>(false);
   const [hostStatus, setHostStatus] = useState<HostStatus | null>(null);
-  const [copiedPin, setCopiedPin] = useState<boolean>(false);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [hostSupported, setHostSupported] = useState<boolean>(true);
-
-  // Generate random 6-digit PIN
-  const generateNewPin = useCallback(() => {
-    const num = Math.floor(100000 + Math.random() * 900000);
-    setPinValue(num.toString());
-  }, []);
 
   const refreshStatus = useCallback(async () => {
     try {
       const status = await ipc("get_host_status");
       setHostStatus(status);
+      setRunning(status.is_hosting);
     } catch (err: unknown) {
       console.warn("Failed to get host status:", err);
     }
   }, []);
 
   useEffect(() => {
-    ipc("is_host_supported")
-      .then(setHostSupported)
+    let cancelled = false;
+
+    ipc("get_host_status")
+      .then((status) => {
+        if (!cancelled) {
+          setHostStatus(status);
+          setRunning(status.is_hosting);
+        }
+      })
       .catch((err: unknown) => {
-        console.warn("Failed to query host support:", err);
+        console.warn("Failed to get initial host status:", err);
       });
 
     ipc("list_local_displays")
       .then((res) => {
+        if (cancelled) return;
         setDisplays(res);
         const primary = res.find((d) => d.is_primary);
         if (primary) {
@@ -137,92 +58,62 @@ export const HostControlPanel: FC = () => {
         console.warn("Failed to list local displays:", err);
       });
 
-    ipc("get_host_status")
-      .then((status) => {
-        setHostStatus(status);
+    ipc("get_host_addresses")
+      .then((addrs) => {
+        if (!cancelled) setHostAddresses(addrs);
       })
       .catch((err: unknown) => {
-        console.warn("Failed to get initial host status:", err);
+        console.warn("Failed to get host addresses:", err);
       });
 
-    const unlistenConnected = onIpcEvent("host-guest-connected", () => {
+    const unlistenStarted = onIpcEvent("host-started", () => {
       void refreshStatus();
     });
-    const unlistenDisconnected = onIpcEvent("host-guest-disconnected", () => {
-      void refreshStatus();
-    });
-    const unlistenSwitched = onIpcEvent("host-display-switched", () => {
+    const unlistenStopped = onIpcEvent("host-stopped", () => {
       void refreshStatus();
     });
 
     return () => {
-      unlistenConnected.then((fn) => fn()).catch(warnOnReject("get_host_status"));
-      unlistenDisconnected.then((fn) => fn()).catch(warnOnReject("event unlisten"));
-      unlistenSwitched.then((fn) => fn()).catch(warnOnReject("event unlisten"));
+      cancelled = true;
+      unlistenStarted.then((fn) => fn()).catch(warnOnReject("unlisten host-started"));
+      unlistenStopped.then((fn) => fn()).catch(warnOnReject("unlisten host-stopped"));
     };
   }, [refreshStatus]);
 
-  const handleStartHosting = async () => {
-    setLoading(true);
-    setErrorMsg(null);
+  const toggleHosting = async () => {
+    setBusy(true);
+    setError(null);
     try {
-      let auth_mode: HostAuthMode = "None";
-      if (authType === "Pin") {
-        auth_mode = { Pin: pinValue };
-      } else if (authType === "Password") {
-        auth_mode = { Password: passwordValue };
+      if (running) {
+        await ipc("stop_hosting");
+        setRunning(false);
+        setHostStatus(null);
+      } else {
+        const fps = modePreset === "game" ? 120 : 60;
+        const bitrateKbps = modePreset === "game" ? 80_000 : 50_000;
+        const status = await ipc("start_hosting", {
+          req: {
+            display_id: selectedDisplayId,
+            auth_mode: { Pin: pinValue },
+            port: 5901,
+            default_view_only: viewOnly,
+            mode: modePreset,
+            fps,
+            bitrate_kbps: bitrateKbps,
+          },
+        });
+        setHostStatus(status);
+        setRunning(true);
+        console.info(`Started hosting at ${fps}fps / ${bitrateKbps}kbps with PIN ${pinValue}`);
       }
-
-      const status = await ipc("start_hosting", {
-        req: {
-          display_id: selectedDisplayId,
-          auth_mode,
-          port: 5900,
-          default_view_only: defaultViewOnly,
-        },
-      });
-      setHostStatus(status);
     } catch (err: unknown) {
-      setErrorMsg(String(err));
+      setError(String(err));
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   };
 
-  const handleStopHosting = async () => {
-    setLoading(true);
-    try {
-      await ipc("stop_hosting");
-      void refreshStatus();
-    } catch (err: unknown) {
-      setErrorMsg(String(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleKickGuest = async (guestId: string) => {
-    try {
-      await ipc("kick_guest", { guestId });
-      void refreshStatus();
-    } catch (err: unknown) {
-      console.warn("Failed to kick guest:", err);
-    }
-  };
-
-  const handleToggleGuestPermission = async (guestId: string, currentViewOnly: boolean) => {
-    try {
-      await ipc("set_guest_permission", {
-        guestId,
-        viewOnly: !currentViewOnly,
-      });
-      void refreshStatus();
-    } catch (err: unknown) {
-      console.warn("Failed to toggle guest permission:", err);
-    }
-  };
-
-  const copyPinToClipboard = async () => {
+  const copyPin = async () => {
     try {
       await navigator.clipboard.writeText(pinValue);
       setCopiedPin(true);
@@ -232,372 +123,349 @@ export const HostControlPanel: FC = () => {
     }
   };
 
-  const isHosting = hostStatus?.is_hosting ?? false;
+  const generateNewPin = () => {
+    const num = Math.floor(100000 + Math.random() * 900000);
+    setPinValue(num.toString());
+  };
+
+  const copyInviteLink = async () => {
+    const bestIp = hostAddresses.find((a) => a.is_vpn_or_tailscale)?.ip || hostAddresses[0]?.ip || "127.0.0.1";
+    const port = hostStatus?.bound_port || 5901;
+    const invite = `orchardpane://${bestIp}:${port}?pin=${pinValue}`;
+    try {
+      await navigator.clipboard.writeText(invite);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch (err: unknown) {
+      console.warn("Failed to copy invite link:", err);
+    }
+  };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", padding: "24px", color: "#f3f4f6", overflowY: "auto" }}>
-      <div style={{ marginBottom: "24px" }}>
-        <h2 style={{ fontSize: "1.5rem", fontWeight: "700", margin: "0 0 6px 0", color: "#fff" }}>
-          Host This PC (Share Screen)
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        padding: "32px",
+        color: "#f3f4f6",
+        overflowY: "auto",
+        maxWidth: "720px",
+        margin: "0 auto",
+      }}
+    >
+      <div style={{ marginBottom: "28px" }}>
+        <h2 style={{ fontSize: "1.75rem", fontWeight: "700", margin: "0 0 8px 0", color: "#fff" }}>
+          Share This Screen
         </h2>
-        <p style={{ margin: 0, color: "#9ca3af", fontSize: "0.875rem" }}>
-          Allow Macs, PCs, or any VNC client on your local network to discover, view, and remotely control this display.
+        <p style={{ margin: 0, color: "#94a3b8", fontSize: "0.9375rem", lineHeight: 1.5 }}>
+          Broadcast your display with ultra-low latency hardware encoding. Macs, Windows PCs, and mobile devices on your Wi-Fi can view and optionally control this machine.
         </p>
       </div>
 
-      {errorMsg && (
-        <div style={{ padding: "12px 16px", backgroundColor: "#7f1d1d", color: "#fecaca", borderRadius: "8px", marginBottom: "20px", fontSize: "0.875rem" }}>
-          {errorMsg}
+      {error && (
+        <div
+          style={{
+            padding: "12px 16px",
+            backgroundColor: "rgba(239, 68, 68, 0.15)",
+            border: "1px solid rgba(239, 68, 68, 0.4)",
+            color: "#fca5a5",
+            borderRadius: "8px",
+            marginBottom: "24px",
+            fontSize: "0.875rem",
+          }}
+        >
+          {error}
         </div>
       )}
 
-      <StreamHostCard />
-
-      {!hostSupported ? (
-        <div style={{ backgroundColor: "#111827", border: "1px solid #374151", borderRadius: "12px", padding: "24px", maxWidth: "600px", color: "#d1d5db", fontSize: "0.875rem", lineHeight: 1.6 }}>
-          Classic VNC-style sharing is only available on Windows. Use the low-latency stream card above to share this
-          computer; macOS needs Screen Recording permission for the OrchardPane host the first time.
-        </div>
-      ) : isHosting ? (
-        // LIVE HOSTING STATUS CARD
-        <div style={{ backgroundColor: "#111827", border: "1px solid #10b981", borderRadius: "12px", padding: "24px", marginBottom: "24px" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "16px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-              <span style={{ width: "12px", height: "12px", borderRadius: "50%", backgroundColor: "#10b981", boxShadow: "0 0 10px #10b981" }} />
-              <span style={{ fontWeight: "700", fontSize: "1.125rem", color: "#fff" }}>
-                Screen Sharing Active
-              </span>
-            </div>
-            <button
-              onClick={() => void handleStopHosting()}
-              disabled={loading}
+      {/* Hero Hosting Card */}
+      <div
+        style={{
+          backgroundColor: "#0d131f",
+          border: running ? "2px solid #10b981" : "1px solid #1e293b",
+          borderRadius: "16px",
+          padding: "28px",
+          marginBottom: "28px",
+          boxShadow: running ? "0 0 30px rgba(16, 185, 129, 0.15)" : "none",
+          transition: "border-color 0.3s, box-shadow 0.3s",
+        }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            <span
               style={{
-                backgroundColor: "#dc2626",
+                display: "inline-block",
+                width: "12px",
+                height: "12px",
+                borderRadius: "50%",
+                backgroundColor: running ? "#10b981" : "#64748b",
+                boxShadow: running ? "0 0 10px #10b981" : "none",
+              }}
+            />
+            <strong style={{ fontSize: "1.125rem", color: "#f8fafc" }}>
+              {running ? "Screen Sharing Active" : "Screen Sharing Idle"}
+            </strong>
+          </div>
+          <span
+            style={{
+              padding: "4px 10px",
+              borderRadius: "6px",
+              background: running ? "rgba(16, 185, 129, 0.2)" : "rgba(100, 116, 139, 0.2)",
+              color: running ? "#34d399" : "#94a3b8",
+              fontSize: "0.75rem",
+              fontWeight: 700,
+              letterSpacing: "0.5px",
+            }}
+          >
+            {running ? `PORT ${hostStatus?.bound_port || 5901}` : "OFFLINE"}
+          </span>
+        </div>
+
+        {/* 6-Digit PIN Display */}
+        <div
+          style={{
+            background: "#080c14",
+            border: "1px solid #1e293b",
+            borderRadius: "12px",
+            padding: "16px 20px",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: "24px",
+          }}
+        >
+          <div>
+            <div style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px" }}>
+              Pairing PIN (Give to viewer)
+            </div>
+            <div style={{ fontSize: "1.75rem", fontWeight: 800, color: "#38bdf8", letterSpacing: "4px", fontFamily: "monospace", marginTop: "4px" }}>
+              {pinValue.slice(0, 3)} {pinValue.slice(3)}
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: "8px" }}>
+            <button
+              onClick={() => void copyPin()}
+              style={{
+                padding: "8px 14px",
+                backgroundColor: copiedPin ? "#10b981" : "#1e293b",
                 color: "#fff",
-                border: "none",
+                border: "1px solid #334155",
                 borderRadius: "8px",
-                padding: "8px 16px",
-                fontWeight: "600",
+                fontSize: "0.8125rem",
+                fontWeight: 600,
                 cursor: "pointer",
+                transition: "background-color 0.2s",
               }}
             >
-              Stop Sharing
+              {copiedPin ? "✓ Copied" : "Copy PIN"}
             </button>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "16px", backgroundColor: "#1f2937", padding: "16px", borderRadius: "8px", marginBottom: "20px" }}>
-            <div>
-              <span style={{ fontSize: "0.75rem", color: "#9ca3af", textTransform: "uppercase" }}>Display</span>
-              {displays.length > 1 ? (
-                <div style={{ marginTop: "4px" }}>
-                  <select
-                    value={displays.find((d) => d.name === hostStatus?.display_name)?.id ?? ""}
-                    onChange={async (e) => {
-                      const newId = Number(e.target.value);
-                      if (newId) {
-                        try {
-                          await ipc("switch_host_display", { displayId: newId });
-                          void refreshStatus();
-                        } catch (err: unknown) {
-                          console.warn("Failed to switch host display:", err);
-                        }
-                      }
-                    }}
-                    style={{
-                      backgroundColor: "#374151",
-                      color: "#f3f4f6",
-                      border: "1px solid #4b5563",
-                      borderRadius: "6px",
-                      padding: "4px 8px",
-                      fontSize: "0.875rem",
-                      fontWeight: "600",
-                      width: "100%",
-                      outline: "none",
-                    }}
-                  >
-                    {displays.map((disp) => (
-                      <option key={disp.id} value={disp.id}>
-                        {disp.name} ({disp.width}x{disp.height}){disp.is_primary ? " [Primary]" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : (
-                <div style={{ fontWeight: "600", color: "#f3f4f6", marginTop: "4px" }}>
-                  {hostStatus?.display_name} ({hostStatus?.display_width}x{hostStatus?.display_height})
-                </div>
-              )}
-            </div>
-            <div>
-              <span style={{ fontSize: "0.75rem", color: "#9ca3af", textTransform: "uppercase" }}>Port / Protocol</span>
-              <div style={{ fontWeight: "600", color: "#f3f4f6", marginTop: "4px" }}>
-                :{hostStatus?.bound_port} (RFB 3.8 + mDNS)
-              </div>
-            </div>
-            <div>
-              <span style={{ fontSize: "0.75rem", color: "#9ca3af", textTransform: "uppercase" }}>Anti-Mirror Guard</span>
-              <div style={{ fontWeight: "600", color: "#10b981", marginTop: "4px" }}>
-                Enabled (WDA Excluded)
-              </div>
-            </div>
-          </div>
-
-          {/* Connected Viewers */}
-          <div>
-            <h4 style={{ fontSize: "0.875rem", fontWeight: "600", color: "#d1d5db", margin: "0 0 12px 0" }}>
-              Connected Viewers ({hostStatus?.guests.length ?? 0})
-            </h4>
-            {hostStatus && hostStatus.guests.length > 0 ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                {hostStatus.guests.map((guest) => (
-                  <div
-                    key={guest.id}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      padding: "12px 16px",
-                      backgroundColor: "#1f2937",
-                      borderRadius: "8px",
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: "600", color: "#f3f4f6" }}>{guest.id}</div>
-                      <div style={{ fontSize: "0.75rem", color: "#9ca3af" }}>IP: {guest.addr}</div>
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                      <button
-                        onClick={() => void handleToggleGuestPermission(guest.id, guest.view_only)}
-                        style={{
-                          backgroundColor: guest.view_only ? "#374151" : "#2563eb",
-                          color: "#fff",
-                          border: "none",
-                          borderRadius: "6px",
-                          padding: "6px 12px",
-                          fontSize: "0.75rem",
-                          fontWeight: "500",
-                          cursor: "pointer",
-                        }}
-                      >
-                        {guest.view_only ? "View Only" : "Control Allowed"}
-                      </button>
-                      <button
-                        onClick={() => void handleKickGuest(guest.id)}
-                        style={{
-                          backgroundColor: "#4b5563",
-                          color: "#fecaca",
-                          border: "none",
-                          borderRadius: "6px",
-                          padding: "6px 12px",
-                          fontSize: "0.75rem",
-                          fontWeight: "500",
-                          cursor: "pointer",
-                        }}
-                      >
-                        Kick
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div style={{ padding: "16px", backgroundColor: "#1f2937", borderRadius: "8px", color: "#9ca3af", fontSize: "0.875rem" }}>
-                Waiting for remote peers to connect via Apple Screen Sharing or OrchardPane...
-              </div>
+            {!running && (
+              <button
+                onClick={generateNewPin}
+                style={{
+                  padding: "8px 12px",
+                  backgroundColor: "#1e293b",
+                  color: "#94a3b8",
+                  border: "1px solid #334155",
+                  borderRadius: "8px",
+                  fontSize: "0.8125rem",
+                  cursor: "pointer",
+                }}
+                title="Generate new PIN"
+              >
+                🔄
+              </button>
             )}
           </div>
         </div>
-      ) : (
-        // CONFIGURATION & SETUP PANEL
-        <div style={{ backgroundColor: "#111827", border: "1px solid #374151", borderRadius: "12px", padding: "24px", maxWidth: "600px" }}>
-          {/* Display Selection */}
+
+        {/* Network Addresses & Invite Link */}
+        {hostAddresses.length > 0 && (
           <div style={{ marginBottom: "20px" }}>
-            <label style={{ display: "block", fontSize: "0.875rem", fontWeight: "600", color: "#d1d5db", marginBottom: "8px" }}>
-              Select Monitor to Share
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+              <span style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                Network IP Addresses
+              </span>
+              <button
+                onClick={() => void copyInviteLink()}
+                style={{
+                  background: copiedLink ? "#10b981" : "rgba(59, 130, 246, 0.15)",
+                  border: copiedLink ? "1px solid #10b981" : "1px solid rgba(59, 130, 246, 0.3)",
+                  color: copiedLink ? "#fff" : "#60a5fa",
+                  borderRadius: "6px",
+                  padding: "4px 10px",
+                  fontSize: "0.75rem",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {copiedLink ? "✓ Invite Copied" : "📋 Copy Invite Link"}
+              </button>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+              {hostAddresses.map((addr) => (
+                <span
+                  key={addr.ip}
+                  style={{
+                    background: addr.is_vpn_or_tailscale ? "rgba(168, 85, 247, 0.15)" : "#080c14",
+                    border: addr.is_vpn_or_tailscale ? "1px solid rgba(168, 85, 247, 0.3)" : "1px solid #1e293b",
+                    color: addr.is_vpn_or_tailscale ? "#c084fc" : "#94a3b8",
+                    padding: "4px 8px",
+                    borderRadius: "6px",
+                    fontSize: "0.75rem",
+                    fontFamily: "monospace",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "6px",
+                  }}
+                >
+                  <span style={{ color: addr.is_vpn_or_tailscale ? "#a855f7" : "#3b82f6" }}>●</span>
+                  <span>{addr.ip}</span>
+                  {addr.is_vpn_or_tailscale && (
+                    <span style={{ fontSize: "0.6875rem", opacity: 0.8 }}>({addr.name})</span>
+                  )}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Primary Toggle Action */}
+        <button
+          onClick={() => void toggleHosting()}
+          disabled={busy}
+          style={{
+            width: "100%",
+            padding: "14px",
+            backgroundColor: running ? "#dc2626" : "#2563eb",
+            color: "#fff",
+            border: "none",
+            borderRadius: "10px",
+            fontWeight: 700,
+            fontSize: "1.0625rem",
+            cursor: busy ? "not-allowed" : "pointer",
+            boxShadow: running ? "0 4px 16px rgba(220, 38, 38, 0.3)" : "0 4px 16px rgba(37, 99, 235, 0.3)",
+            transition: "all 0.2s",
+          }}
+        >
+          {busy ? "Updating..." : running ? "Stop Sharing Screen" : "Start Sharing Screen"}
+        </button>
+      </div>
+
+      {/* Hosting Configuration Options */}
+      <div
+        style={{
+          backgroundColor: "#0d131f",
+          border: "1px solid #1e293b",
+          borderRadius: "16px",
+          padding: "24px",
+          display: "flex",
+          flexDirection: "column",
+          gap: "20px",
+          opacity: running ? 0.6 : 1,
+          pointerEvents: running ? "none" : "auto",
+        }}
+      >
+        <h3 style={{ margin: "0 0 4px 0", fontSize: "1rem", color: "#f8fafc" }}>
+          Stream Configuration
+        </h3>
+
+        {/* Monitor Selector */}
+        {displays.length > 1 && (
+          <div>
+            <label style={{ display: "block", fontSize: "0.8125rem", color: "#94a3b8", marginBottom: "8px", fontWeight: 600 }}>
+              Select Monitor
             </label>
             <select
               value={selectedDisplayId}
               onChange={(e) => setSelectedDisplayId(Number(e.target.value))}
               style={{
                 width: "100%",
-                padding: "10px 12px",
-                backgroundColor: "#1f2937",
-                color: "#fff",
-                border: "1px solid #4b5563",
+                padding: "10px 14px",
+                backgroundColor: "#080c14",
+                color: "#f8fafc",
+                border: "1px solid #334155",
                 borderRadius: "8px",
                 fontSize: "0.875rem",
               }}
             >
-              {displays.map((disp) => (
-                <option key={disp.id} value={disp.id}>
-                  {disp.name} ({disp.width}x{disp.height}){disp.is_primary ? " — Primary" : ""}
+              {displays.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} ({d.width}×{d.height}) {d.is_primary ? "· Primary" : ""}
                 </option>
               ))}
             </select>
           </div>
+        )}
 
-          {/* Security & Authentication */}
-          <div style={{ marginBottom: "20px" }}>
-            <label style={{ display: "block", fontSize: "0.875rem", fontWeight: "600", color: "#d1d5db", marginBottom: "8px" }}>
-              Access Security
-            </label>
-            <div style={{ display: "flex", gap: "12px", marginBottom: "12px" }}>
-              <button
-                type="button"
-                onClick={() => setAuthType("Pin")}
-                style={{
-                  flex: 1,
-                  padding: "8px 12px",
-                  borderRadius: "6px",
-                  border: authType === "Pin" ? "1px solid #3b82f6" : "1px solid #4b5563",
-                  backgroundColor: authType === "Pin" ? "#1e3a8a" : "#1f2937",
-                  color: "#fff",
-                  fontWeight: "500",
-                  cursor: "pointer",
-                }}
-              >
-                6-Digit PIN
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthType("Password")}
-                style={{
-                  flex: 1,
-                  padding: "8px 12px",
-                  borderRadius: "6px",
-                  border: authType === "Password" ? "1px solid #3b82f6" : "1px solid #4b5563",
-                  backgroundColor: authType === "Password" ? "#1e3a8a" : "#1f2937",
-                  color: "#fff",
-                  fontWeight: "500",
-                  cursor: "pointer",
-                }}
-              >
-                Password
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthType("None")}
-                style={{
-                  flex: 1,
-                  padding: "8px 12px",
-                  borderRadius: "6px",
-                  border: authType === "None" ? "1px solid #3b82f6" : "1px solid #4b5563",
-                  backgroundColor: authType === "None" ? "#1e3a8a" : "#1f2937",
-                  color: "#fff",
-                  fontWeight: "500",
-                  cursor: "pointer",
-                }}
-              >
-                No Auth (Open)
-              </button>
-            </div>
-
-            {authType === "Pin" && (
-              <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-                <input
-                  type="text"
-                  readOnly
-                  value={pinValue}
-                  style={{
-                    flex: 1,
-                    padding: "10px 14px",
-                    backgroundColor: "#1f2937",
-                    border: "1px solid #4b5563",
-                    borderRadius: "8px",
-                    fontSize: "1.25rem",
-                    fontWeight: "700",
-                    letterSpacing: "4px",
-                    color: "#60a5fa",
-                    textAlign: "center",
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => void copyPinToClipboard()}
-                  style={{
-                    padding: "10px 16px",
-                    backgroundColor: "#374151",
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "8px",
-                    cursor: "pointer",
-                    fontWeight: "500",
-                  }}
-                >
-                  {copiedPin ? "Copied!" : "Copy PIN"}
-                </button>
-                <button
-                  type="button"
-                  onClick={generateNewPin}
-                  style={{
-                    padding: "10px 16px",
-                    backgroundColor: "#374151",
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "8px",
-                    cursor: "pointer",
-                    fontWeight: "500",
-                  }}
-                >
-                  Regenerate
-                </button>
+        {/* Mode Preset Selector */}
+        <div>
+          <label style={{ display: "block", fontSize: "0.8125rem", color: "#94a3b8", marginBottom: "8px", fontWeight: 600 }}>
+            Optimization Preset
+          </label>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+            <button
+              type="button"
+              onClick={() => setModePreset("desk")}
+              style={{
+                padding: "12px",
+                borderRadius: "8px",
+                border: modePreset === "desk" ? "2px solid #3b82f6" : "1px solid #334155",
+                background: modePreset === "desk" ? "rgba(59, 130, 246, 0.15)" : "#080c14",
+                color: modePreset === "desk" ? "#60a5fa" : "#94a3b8",
+                textAlign: "left",
+                cursor: "pointer",
+              }}
+            >
+              <div style={{ fontWeight: 700, fontSize: "0.875rem" }}>💼 Desk Mode</div>
+              <div style={{ fontSize: "0.75rem", marginTop: "4px", color: "#64748b" }}>
+                60fps · Razor-sharp text for coding and reading
               </div>
-            )}
-
-            {authType === "Password" && (
-              <input
-                type="password"
-                placeholder="Enter connection password"
-                value={passwordValue}
-                onChange={(e) => setPasswordValue(e.target.value)}
-                style={{
-                  width: "100%",
-                  padding: "10px 12px",
-                  backgroundColor: "#1f2937",
-                  color: "#fff",
-                  border: "1px solid #4b5563",
-                  borderRadius: "8px",
-                  fontSize: "0.875rem",
-                }}
-              />
-            )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setModePreset("game")}
+              style={{
+                padding: "12px",
+                borderRadius: "8px",
+                border: modePreset === "game" ? "2px solid #ec4899" : "1px solid #334155",
+                background: modePreset === "game" ? "rgba(236, 72, 153, 0.15)" : "#080c14",
+                color: modePreset === "game" ? "#f472b6" : "#94a3b8",
+                textAlign: "left",
+                cursor: "pointer",
+              }}
+            >
+              <div style={{ fontWeight: 700, fontSize: "0.875rem" }}>🎮 Game Mode</div>
+              <div style={{ fontSize: "0.75rem", marginTop: "4px", color: "#64748b" }}>
+                120fps · Ultra-low latency for games & high refresh
+              </div>
+            </button>
           </div>
-
-          {/* Control Mode */}
-          <div style={{ marginBottom: "24px" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: "10px", cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={defaultViewOnly}
-                onChange={(e) => setDefaultViewOnly(e.target.checked)}
-                style={{ width: "16px", height: "16px", cursor: "pointer" }}
-              />
-              <span style={{ fontSize: "0.875rem", color: "#d1d5db" }}>
-                Screen Share Only (Block remote mouse & keyboard by default)
-              </span>
-            </label>
-          </div>
-
-          {/* Action Button */}
-          <button
-            onClick={() => void handleStartHosting()}
-            disabled={loading}
-            style={{
-              width: "100%",
-              padding: "12px",
-              backgroundColor: "#2563eb",
-              color: "#fff",
-              border: "none",
-              borderRadius: "8px",
-              fontWeight: "600",
-              fontSize: "1rem",
-              cursor: "pointer",
-            }}
-          >
-            {loading ? "Starting Host..." : "Start Hosting (Share Screen)"}
-          </button>
         </div>
-      )}
+
+        {/* Security / Permission Checkboxes */}
+        <div style={{ display: "flex", flexDirection: "column", gap: "12px", paddingTop: "8px" }}>
+          <label style={{ display: "flex", alignItems: "center", gap: "12px", fontSize: "0.875rem", color: "#cbd5e1", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={askFirst}
+              onChange={(e) => setAskFirst(e.target.checked)}
+              style={{ width: "16px", height: "16px", accentColor: "#2563eb" }}
+            />
+            Ask for approval before each viewer connects
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: "12px", fontSize: "0.875rem", color: "#cbd5e1", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={viewOnly}
+              onChange={(e) => setViewOnly(e.target.checked)}
+              style={{ width: "16px", height: "16px", accentColor: "#2563eb" }}
+            />
+            View-only (guests cannot control mouse, keyboard, or clipboard)
+          </label>
+        </div>
+      </div>
     </div>
   );
 };

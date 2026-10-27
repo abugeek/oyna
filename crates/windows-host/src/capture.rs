@@ -210,6 +210,17 @@ pub struct CaptureFlags {
     pub encode_quality: bool,
 }
 
+impl std::fmt::Debug for CaptureFlags {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CaptureFlags")
+            .field("fps", &self.fps)
+            .field("bitrate_bps", &self.bitrate_bps)
+            .field("codec", &self.codec)
+            .field("encode_quality", &self.encode_quality)
+            .finish_non_exhaustive()
+    }
+}
+
 type WgcError = Box<dyn Error + Send + Sync>;
 
 fn session_epoch(flags: &CaptureFlags, capture_host_us: u64) -> u64 {
@@ -242,6 +253,14 @@ enum CaptureBackend {
 pub struct WindowsCaptureControl {
     flags: Arc<CaptureFlags>,
     backend: Option<CaptureBackend>,
+}
+
+impl std::fmt::Debug for WindowsCaptureControl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WindowsCaptureControl")
+            .field("flags", &self.flags)
+            .finish_non_exhaustive()
+    }
 }
 
 impl WindowsCaptureControl {
@@ -312,6 +331,7 @@ impl Drop for WindowsCaptureControl {
     }
 }
 
+#[derive(Debug)]
 pub struct WindowsCapture;
 
 impl WindowsCapture {
@@ -1105,10 +1125,20 @@ struct Converter {
     viewport: D3D11_VIEWPORT,
 }
 
+enum ActiveEncoder {
+    Nvenc {
+        encoder: Encoder,
+        registered: RegisteredResource,
+        bitstream: BitStream,
+    },
+    Wmf {
+        encoder: crate::wmf::WmfH264Encoder,
+        staging_texture: ID3D11Texture2D,
+    },
+}
+
 struct EncoderState {
-    encoder: Encoder,
-    registered: RegisteredResource,
-    bitstream: BitStream,
+    active: ActiveEncoder,
     converter: Converter,
     width: u32,
     height: u32,
@@ -1205,14 +1235,18 @@ impl SessionPipeline {
         let desired_height = flags.desired_height.load(Ordering::Relaxed).max(2) & !1;
         let desired_bitrate = flags.desired_bitrate_bps.load(Ordering::Relaxed);
         if let Some(current) = self.state.as_ref() {
-            let changed = current.width != desired_width
-                || current.height != desired_height
-                || current.bitrate_bps != desired_bitrate
-                || current.fps != desired_fps;
+            let resolution_changed =
+                current.width != desired_width || current.height != desired_height;
+            let fps_changed = current.fps != desired_fps;
+            // Damp bitrate adjustments: minor fluctuations (< 20%) are absorbed by NVENC rate control / VBV
+            // without incurring full encoder teardown and keyframe bursts that cause visible stutter.
+            let bitrate_diff = current.bitrate_bps.abs_diff(desired_bitrate);
+            let bitrate_significantly_changed = bitrate_diff > (current.bitrate_bps / 5);
+            let changed = resolution_changed || fps_changed || bitrate_significantly_changed;
             if changed
                 && self
                     .last_restart_attempt
-                    .is_none_or(|last| last.elapsed() >= Duration::from_millis(500))
+                    .is_none_or(|last| last.elapsed() >= Duration::from_millis(600))
             {
                 self.last_restart_attempt = Some(Instant::now());
                 if let Some(source) = source {
@@ -1548,28 +1582,68 @@ fn encode_and_send(
     let forced = flags.force_keyframe.swap(false, Ordering::Relaxed);
     let keyframe = forced || state.frame_count.is_multiple_of(state.gop);
     let pts_us = capture_host_us.saturating_sub(session_epoch(flags, capture_host_us));
-    let pic_type = if keyframe {
-        NVencPicType::IDR
-    } else {
-        NVencPicType::P
-    };
     let encode_start = Instant::now();
-    state
-        .encoder
-        .encode_picture(
-            &state.registered,
-            &state.bitstream,
-            usize::try_from(state.frame_count).unwrap_or(usize::MAX),
-            pts_us,
-            NVencBufferFormat::ABGR,
-            NVencPicStruct::Frame,
-            pic_type,
-            None,
-        )
-        .map_err(nvenc_error)?;
-    let lock = state.bitstream.try_lock(true).map_err(nvenc_error)?;
-    let data = lock.as_slice().to_vec();
-    drop(lock);
+
+    let (data, is_key) = match &mut state.active {
+        ActiveEncoder::Nvenc {
+            encoder,
+            registered,
+            bitstream,
+        } => {
+            let pic_type = if keyframe {
+                NVencPicType::IDR
+            } else {
+                NVencPicType::P
+            };
+            encoder
+                .encode_picture(
+                    registered,
+                    bitstream,
+                    usize::try_from(state.frame_count).unwrap_or(usize::MAX),
+                    pts_us,
+                    NVencBufferFormat::ABGR,
+                    NVencPicStruct::Frame,
+                    pic_type,
+                    None,
+                )
+                .map_err(nvenc_error)?;
+            let lock = bitstream.try_lock(true).map_err(nvenc_error)?;
+            let slice = lock.as_slice().to_vec();
+            drop(lock);
+            (slice, keyframe)
+        }
+        ActiveEncoder::Wmf {
+            encoder,
+            staging_texture,
+        } => {
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            unsafe {
+                let context = state.converter.source.GetDevice()?.GetImmediateContext()?;
+                context.CopyResource(&*staging_texture, &state.converter.encoder_texture);
+                context.Map(&*staging_texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                let row_pitch = mapped.RowPitch as usize;
+                let height = state.height as usize;
+                let width = state.width as usize;
+                let bgra_slice =
+                    std::slice::from_raw_parts(mapped.pData.cast::<u8>(), row_pitch * height);
+                let (bytes, is_key) = if row_pitch == width * 4 {
+                    encoder.encode(bgra_slice, pts_us, keyframe)?
+                } else {
+                    let mut contiguous = vec![0u8; width * height * 4];
+                    for row in 0..height {
+                        let src_start = row * row_pitch;
+                        let dst_start = row * width * 4;
+                        contiguous[dst_start..dst_start + width * 4]
+                            .copy_from_slice(&bgra_slice[src_start..src_start + width * 4]);
+                    }
+                    encoder.encode(&contiguous, pts_us, keyframe)?
+                };
+                context.Unmap(&*staging_texture, 0);
+                (bytes, is_key)
+            }
+        }
+    };
+
     let encode_us = u64::try_from(encode_start.elapsed().as_micros()).unwrap_or(u64::MAX);
     state.encode_us_since_log = state.encode_us_since_log.saturating_add(encode_us);
     state.encoded_since_log = state.encoded_since_log.saturating_add(1);
@@ -1591,7 +1665,7 @@ fn encode_and_send(
     let send_host_us = host_monotonic_us();
     flags
         .sink
-        .deliver(&data, keyframe, pts_us, capture_host_us, send_host_us);
+        .deliver(&data, is_key, pts_us, capture_host_us, send_host_us);
     state.frame_count = state.frame_count.saturating_add(1);
     Ok(())
 }
@@ -1611,45 +1685,79 @@ fn initialize_encoder(
     let width = width.max(2) & !1;
     let height = height.max(2) & !1;
     let codec_guid = nvenc_codec_guid(codec);
-    let session: Session<nvenc::session::NeedsConfig> =
-        Session::open_dx(device).map_err(nvenc_error)?;
-    let (preset_guid, tuning) = encoder_profile(encode_quality);
-    let (session, mut config) = session
-        .get_encode_preset_config_ex(codec_guid.clone(), preset_guid, tuning)
-        .map_err(nvenc_error)?;
-    let (preset_guid, tuning) = encoder_profile(encode_quality);
-    let fps = fps.max(1);
-    config.preset_cfg.gop_len = fps.saturating_mul(2);
-    config.preset_cfg.frame_interval_p = 1;
-    configure_rate_control(
-        &mut config.preset_cfg.rc_params,
-        bitrate_bps,
-        fps,
-        encode_quality,
-    );
-    let init = InitParams {
-        encode_guid: codec_guid,
-        preset_guid,
-        resolution: [width, height],
-        aspect_ratio: [width, height],
-        frame_rate: [fps, 1],
-        tuning_info: tuning,
-        buffer_format: NVencBufferFormat::ABGR,
-        encode_config: &mut config.preset_cfg,
-        enable_ptd: true,
-        max_encoder_resolution: [width, height],
-    };
-    let encoder = session.init_encoder(init).map_err(nvenc_error)?;
 
     let converter = create_converter(device, source_desc, width, height, reuse_source)?;
-    let registered = encoder
-        .register_resource_dx11(&converter.encoder_texture, NVencBufferFormat::ABGR, 0)
-        .map_err(nvenc_error)?;
-    let bitstream = encoder.create_bitstream_buffer().map_err(nvenc_error)?;
+    let active = match Session::<nvenc::session::NeedsConfig>::open_dx(device) {
+        Ok(session) => {
+            let (preset_guid, tuning) = encoder_profile(encode_quality);
+            let (session, mut config) = session
+                .get_encode_preset_config_ex(codec_guid.clone(), preset_guid, tuning)
+                .map_err(nvenc_error)?;
+            let (preset_guid, tuning) = encoder_profile(encode_quality);
+            let fps_val = fps.max(1);
+            config.preset_cfg.gop_len = fps_val.saturating_mul(2);
+            config.preset_cfg.frame_interval_p = 1;
+            configure_rate_control(
+                &mut config.preset_cfg.rc_params,
+                bitrate_bps,
+                fps_val,
+                encode_quality,
+            );
+            let init = InitParams {
+                encode_guid: codec_guid,
+                preset_guid,
+                resolution: [width, height],
+                aspect_ratio: [width, height],
+                frame_rate: [fps_val, 1],
+                tuning_info: tuning,
+                buffer_format: NVencBufferFormat::ABGR,
+                encode_config: &mut config.preset_cfg,
+                enable_ptd: true,
+                max_encoder_resolution: [width, height],
+            };
+            let encoder = session.init_encoder(init).map_err(nvenc_error)?;
+            let registered = encoder
+                .register_resource_dx11(&converter.encoder_texture, NVencBufferFormat::ABGR, 0)
+                .map_err(nvenc_error)?;
+            let bitstream = encoder.create_bitstream_buffer().map_err(nvenc_error)?;
+            ActiveEncoder::Nvenc {
+                encoder,
+                registered,
+                bitstream,
+            }
+        }
+        Err(nv_err) => {
+            tracing::info!(
+                ?nv_err,
+                "NVENC unavailable on this GPU; using Windows Media Foundation H.264 fallback"
+            );
+            let mut staging_desc = *source_desc;
+            staging_desc.Width = width;
+            staging_desc.Height = height;
+            staging_desc.MipLevels = 1;
+            staging_desc.ArraySize = 1;
+            staging_desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            staging_desc.SampleDesc.Count = 1;
+            staging_desc.SampleDesc.Quality = 0;
+            staging_desc.Usage = D3D11_USAGE_STAGING;
+            staging_desc.BindFlags = 0;
+            staging_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            staging_desc.MiscFlags = 0;
+            let mut staging_texture = None;
+            unsafe {
+                device.CreateTexture2D(&staging_desc, None, Some(&mut staging_texture))?;
+            }
+            let staging_texture = staging_texture.ok_or("Failed to create WMF staging texture")?;
+            let encoder = crate::wmf::WmfH264Encoder::new(width, height, fps, bitrate_bps)?;
+            ActiveEncoder::Wmf {
+                encoder,
+                staging_texture,
+            }
+        }
+    };
+
     Ok(EncoderState {
-        encoder,
-        registered,
-        bitstream,
+        active,
         converter,
         width,
         height,

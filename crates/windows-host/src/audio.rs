@@ -129,6 +129,7 @@ impl std::fmt::Debug for AudioOutput {
     }
 }
 
+#[derive(Debug)]
 pub struct AudioCapture {
     stop: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,

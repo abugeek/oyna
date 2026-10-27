@@ -5,9 +5,9 @@ interface Props {
   visible: boolean;
   peers: PeerDevice[];
   activePeer: PeerDevice | null;
-  layoutMode: "1x1" | "1x2" | "2x2";
+  layoutMode: "1x1" | "1x2" | "2x2" | "pip";
   onSelectPeer: (peerId: string) => void;
-  onSelectLayout: (layout: "1x1" | "1x2" | "2x2") => void;
+  onSelectLayout: (layout: "1x1" | "1x2" | "2x2" | "pip") => void;
   onTriggerGesture: (gesture: MacSystemGesture) => void;
   onExitFullscreen: () => void;
   onTakeSnapshot?: () => void;
@@ -129,7 +129,7 @@ export const FloatingHud: FC<Props> = ({
 
       {/* Layout selector */}
       <div style={{ display: "flex", gap: 3, borderRight: "1px solid #334155", paddingRight: 8 }}>
-        {(["1x1", "1x2", "2x2"] as const).map((l) => (
+        {(["1x1", "1x2", "2x2", "pip"] as const).map((l) => (
           <button
             key={l}
             onClick={() => onSelectLayout(l)}

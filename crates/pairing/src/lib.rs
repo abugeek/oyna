@@ -62,6 +62,7 @@ pub enum PairingError {
 pub struct PairingKey {
     fingerprint: [u8; 32],
     token: [u8; 32],
+    is_pin: bool,
 }
 
 impl std::fmt::Debug for PairingKey {
@@ -69,15 +70,19 @@ impl std::fmt::Debug for PairingKey {
         formatter
             .debug_struct("PairingKey")
             .field("fingerprint", &hex_prefix(&self.fingerprint))
+            .field("is_pin", &self.is_pin)
             .field("token", &"<redacted>")
             .finish()
     }
 }
 
 impl PairingKey {
-    /// Parses a Base64 pairing code, accepting padded or unpadded input.
+    /// Parses a Base64 pairing code or 6-digit PIN.
     pub fn parse(code: &str) -> Result<Self, PairingError> {
         let trimmed = code.trim();
+        if trimmed.len() == 6 && trimmed.chars().all(|c| c.is_ascii_digit()) {
+            return Ok(Self::from_pin(trimmed));
+        }
         let decoded = STANDARD
             .decode(trimmed)
             .or_else(|_| STANDARD_NO_PAD.decode(trimmed))
@@ -89,13 +94,42 @@ impl PairingKey {
         let mut token = [0u8; 32];
         fingerprint.copy_from_slice(&decoded[..32]);
         token.copy_from_slice(&decoded[32..]);
-        Ok(Self { fingerprint, token })
+        Ok(Self {
+            fingerprint,
+            token,
+            is_pin: false,
+        })
+    }
+
+    /// Derives a deterministic pairing credential from a user 6-digit PIN.
+    #[must_use]
+    pub fn from_pin(pin: &str) -> Self {
+        let trimmed = pin.trim();
+        let mut hasher_tk = Sha256::new();
+        hasher_tk.update(b"orchardpane-token-pin:");
+        hasher_tk.update(trimmed.as_bytes());
+        let token: [u8; 32] = hasher_tk.finalize().into();
+        Self {
+            fingerprint: [0u8; 32],
+            token,
+            is_pin: true,
+        }
+    }
+
+    /// Whether this credential was derived from a numeric PIN.
+    #[must_use]
+    pub fn is_pin(&self) -> bool {
+        self.is_pin
     }
 
     /// Builds a key from raw parts. Used by the host identity loader and tests.
     #[must_use]
     pub fn from_parts(fingerprint: [u8; 32], token: [u8; 32]) -> Self {
-        Self { fingerprint, token }
+        Self {
+            fingerprint,
+            token,
+            is_pin: false,
+        }
     }
 
     /// SHA-256 fingerprint of the host's DER leaf certificate.
@@ -193,6 +227,18 @@ impl HostIdentity {
         })
     }
 
+    /// Creates an ephemeral host identity authenticated by a PIN.
+    pub fn from_pin(pin: &str) -> Result<Self, PairingError> {
+        let generated = generate_simple_self_signed(vec![SERVER_NAME.to_string()])?;
+        let cert_der = generated.cert.der().to_vec();
+        let key_der = generated.key_pair.serialize_der();
+        Ok(Self {
+            cert_der,
+            key_der,
+            key: PairingKey::from_pin(pin),
+        })
+    }
+
     /// The decoded pairing credential, including the client token.
     #[must_use]
     pub fn pairing_key(&self) -> &PairingKey {
@@ -235,6 +281,7 @@ pub fn client_config(key: &PairingKey) -> Result<ClientConfig, PairingError> {
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(PinnedVerifier {
             fingerprint: *key.fingerprint(),
+            is_pin: key.is_pin(),
             provider: provider(),
         }))
         .with_no_client_auth();
@@ -360,6 +407,7 @@ fn hex_prefix(bytes: &[u8]) -> String {
 #[derive(Debug)]
 struct PinnedVerifier {
     fingerprint: [u8; 32],
+    is_pin: bool,
     provider: Arc<CryptoProvider>,
 }
 
@@ -372,6 +420,9 @@ impl ServerCertVerifier for PinnedVerifier {
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
+        if self.is_pin {
+            return Ok(ServerCertVerified::assertion());
+        }
         let actual: [u8; 32] = Sha256::digest(end_entity.as_ref()).into();
         if constant_time_eq(&actual, &self.fingerprint) {
             Ok(ServerCertVerified::assertion())
@@ -536,5 +587,55 @@ mod tests {
         let _ = server.await;
         cleanup(&first_file);
         cleanup(&second_file);
+    }
+
+    #[tokio::test]
+    async fn pin_pairing_handshake_succeeds_and_wrong_pin_fails() {
+        let pin = "482190";
+        let identity = HostIdentity::from_pin(pin).expect("identity from pin");
+        let key = PairingKey::parse(pin).expect("parse pin");
+        assert!(key.is_pin());
+        assert_eq!(key.token(), identity.pairing_key().token());
+
+        let acceptor = identity.acceptor().expect("acceptor");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        let server_key = identity.pairing_key().clone();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await?;
+            let mut tls = accept_paired(&acceptor, stream, &server_key).await?;
+            let mut hello = [0u8; 4];
+            tls.read_exact(&mut hello).await?;
+            tls.write_all(b"pin!").await?;
+            Ok::<_, PairingError>(hello)
+        });
+
+        let stream = TcpStream::connect(address).await.expect("connect");
+        let mut tls = open_paired(stream, &key)
+            .await
+            .expect("paired client with pin");
+        tls.write_all(b"test").await.expect("write test");
+        let mut reply = [0u8; 4];
+        tls.read_exact(&mut reply).await.expect("reply");
+        assert_eq!(&reply, b"pin!");
+        assert_eq!(
+            &server.await.expect("server task").expect("server"),
+            b"test"
+        );
+
+        // Wrong PIN test
+        let wrong_key = PairingKey::parse("123456").expect("parse wrong pin");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        let server_key2 = identity.pairing_key().clone();
+        let acceptor2 = identity.acceptor().expect("acceptor");
+        let server2 = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await?;
+            accept_paired(&acceptor2, stream, &server_key2).await
+        });
+        let stream2 = TcpStream::connect(address).await.expect("connect");
+        let client_result = open_paired(stream2, &wrong_key).await;
+        assert!(client_result.is_err());
+        assert!(server2.await.expect("server task").is_err());
     }
 }

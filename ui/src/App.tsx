@@ -1,8 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { MacViewport } from "./components/MacViewport";
-import { StreamView } from "./components/StreamView";
-import { StreamTile } from "./components/StreamTile";
+import { UnifiedStreamPlayer } from "./components/UnifiedStreamPlayer";
 import { ConnectModal, ConnectFormValues } from "./components/ConnectModal";
 import { HostControlPanel } from "./components/HostControlPanel";
 import { CommandPalette } from "./components/CommandPalette";
@@ -54,39 +52,17 @@ export function App() {
   const [edgePortal, setEdgePortal] = useState<boolean>(false);
   const [mainTab, setMainTab] = useState<"viewer" | "host">("viewer");
   const [connectTarget, setConnectTarget] = useState<PeerDevice | null>(null);
-  const [streamOpen, setStreamOpen] = useState(false);
-  const [streamTarget, setStreamTarget] = useState<{ host: string; port: number } | null>(null);
   /** Pairing codes for OrchardStream hosts, kept in memory only. */
   const [streamPairing, setStreamPairing] = useState<Record<string, string>>({});
   const [pairingPeer, setPairingPeer] = useState<PeerDevice | null>(null);
   const [pairingInput, setPairingInput] = useState<string>("");
 
-  // Automation hook: `ORCHARD_AUTO_STREAM=1` opens the OrchardStream panel at
-  // startup so an end-to-end test can run without clicking the floating button.
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    const open = () => setStreamOpen(true);
-    window.addEventListener("orchard-open-stream", open);
-    onIpcEvent("orchard-open-stream", open)
-      .then((fn) => {
-        unlisten = fn;
-      })
-      .catch(warnOnReject("event unlisten"));
     void ipc("ui_trace", { event: "app-mounted" }).catch(warnOnReject("ui_trace"));
-    void ipc("stream_test_config")
-      .then((config) => {
-        if (config.autoOpen) {
-          setStreamOpen(true);
-        }
-      })
-      .catch(warnOnReject("stream_test_config"));
-    return () => {
-      window.removeEventListener("orchard-open-stream", open);
-      unlisten?.();
-    };
   }, []);
   const [scanning, setScanning] = useState<boolean>(false);
-  const [layoutMode, setLayoutMode] = useState<"1x1" | "1x2" | "2x2">("1x1");
+  const [quickConnectInput, setQuickConnectInput] = useState<string>("");
+  const [layoutMode, setLayoutMode] = useState<"1x1" | "1x2" | "2x2" | "pip">("1x1");
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [showCommandPalette, setShowCommandPalette] = useState<boolean>(false);
@@ -236,10 +212,108 @@ export function App() {
     [performAutoReconnect]
   );
 
-  // Load saved peers from local disk on startup
+  const handleScanLan = useCallback(async () => {
+    setScanning(true);
+    try {
+      // Run the two mDNS browses one after the other: started together, the
+      // second one can miss hosts (a freshly registered Android phone, for one).
+      const discovered = await ipc("discover_macs");
+      const orchardHosts = await ipc("discover_orchard_hosts", { timeoutMs: 3500 }).catch(
+        (err: unknown) => {
+          console.warn("OrchardStream discovery failed:", err);
+          return [] as OrchardHostInfo[];
+        },
+      );
+      if (orchardHosts.length > 0) {
+        setPeers((prev) => {
+          const nextList = [...prev];
+          for (const h of orchardHosts) {
+            const id = `orchard-${h.ip}:${h.port}`;
+            const idx = nextList.findIndex((p) => p.id === id);
+            const existing = idx >= 0 ? nextList[idx] : undefined;
+            if (existing) {
+              nextList[idx] = { ...existing, name: h.name || existing.name, paired: h.paired ?? false };
+            } else {
+              nextList.push({
+                id,
+                name: h.name || `OrchardPane Host (${h.ip})`,
+                host: h.ip,
+                port: h.port,
+                width: 1920,
+                height: 1080,
+                rttMs: null,
+                connected: false,
+                osKind: "unknown",
+                protocol: "orchard-stream",
+                paired: h.paired ?? false,
+              });
+            }
+          }
+          return nextList;
+        });
+      }
+      if (discovered.length > 0) {
+        setPeers((prev) => {
+          const nextList = [...prev];
+          for (const d of discovered) {
+            const osKind: PeerOsKind = d.is_apple_screen_sharing ? "macos" : "unknown";
+            const canonicalId = `peer-${(d.hostname || d.ip).replace(/[^a-zA-Z0-9]/g, "-")}:${d.port || 5900}`;
+            const existingIdx = nextList.findIndex(
+              (p) =>
+                p.id === canonicalId ||
+                p.host === d.ip ||
+                (d.hostname && p.host.toLowerCase() === d.hostname.toLowerCase()) ||
+                (d.alternate_ips && d.alternate_ips.includes(p.host))
+            );
+
+            if (existingIdx >= 0) {
+              const existing = nextList[existingIdx];
+              if (existing) {
+                nextList[existingIdx] = {
+                  ...existing,
+                  rttMs: d.rtt_ms ?? existing.rttMs,
+                  isAppleServer: d.is_apple_screen_sharing,
+                  osKind: existing.osKind !== "unknown" ? existing.osKind : osKind,
+                };
+              }
+            } else {
+              const newPeer: PeerDevice = {
+                id: canonicalId,
+                name: d.instance_name || (d.is_apple_screen_sharing ? `macOS Host (${d.ip})` : `Remote Host (${d.ip})`),
+                host: d.ip,
+                port: d.port || 5900,
+                width: 1920,
+                height: 1080,
+                rttMs: d.rtt_ms ?? null,
+                connected: false,
+                isAppleServer: d.is_apple_screen_sharing,
+                osKind,
+              };
+              nextList.push(newPeer);
+            }
+          }
+          return nextList;
+        });
+        if (!activePeerIdRef.current && discovered.length > 0) {
+          const firstDiscovered = discovered[0];
+          if (firstDiscovered) {
+            setActivePeerId(`peer-${(firstDiscovered.hostname || firstDiscovered.ip).replace(/[^a-zA-Z0-9]/g, "-")}:${firstDiscovered.port || 5900}`);
+          }
+        }
+      }
+    } catch (err: unknown) {
+      console.error("Failed to discover LAN peers:", err);
+    } finally {
+      setScanning(false);
+    }
+  }, []);
+
+  // Load saved peers from local disk on startup and auto-scan LAN
   useEffect(() => {
+    let cancelled = false;
     ipc("list_saved_peers")
       .then((saved) => {
+        if (cancelled) return;
         if (saved && saved.length > 0) {
           const mapped: PeerDevice[] = saved.map((p) => ({
             id: p.id,
@@ -260,11 +334,17 @@ export function App() {
             setActivePeerId(first.id);
           }
         }
+        void handleScanLan();
       })
       .catch((err: unknown) => {
         console.warn("Failed to load saved peers on startup:", err);
+        if (!cancelled) void handleScanLan();
       });
-  }, []);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [handleScanLan]);
 
   // Listen to remote resize, disconnect, and clipboard updates
   useEffect(() => {
@@ -415,108 +495,22 @@ export function App() {
       } else if (e.altKey && e.key === "3") {
         e.preventDefault();
         setLayoutMode("2x2");
+      } else if (e.altKey && (e.key === "4" || e.key.toLowerCase() === "p")) {
+        e.preventDefault();
+        setLayoutMode("pip");
+      } else if ((e.ctrlKey || e.metaKey) && ["1", "2", "3", "4"].includes(e.key) && !e.shiftKey && !e.altKey) {
+        const targetIdx = parseInt(e.key, 10) - 1;
+        const connectedPeers = peersRef.current.filter((p) => p.connected);
+        if (connectedPeers[targetIdx]) {
+          e.preventDefault();
+          setActivePeerId(connectedPeers[targetIdx].id);
+        }
       }
     };
 
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
   }, [toggleFullscreen]);
-
-  const handleScanLan = async () => {
-    setScanning(true);
-    try {
-      // Run the two mDNS browses one after the other: started together, the
-      // second one can miss hosts (a freshly registered Android phone, for one).
-      const discovered = await ipc("discover_macs");
-      const orchardHosts = await ipc("discover_orchard_hosts", { timeoutMs: 3500 }).catch(
-        (err: unknown) => {
-          console.warn("OrchardStream discovery failed:", err);
-          return [] as OrchardHostInfo[];
-        },
-      );
-      if (orchardHosts.length > 0) {
-        setPeers((prev) => {
-          const nextList = [...prev];
-          for (const h of orchardHosts) {
-            const id = `orchard-${h.ip}:${h.port}`;
-            const idx = nextList.findIndex((p) => p.id === id);
-            const existing = idx >= 0 ? nextList[idx] : undefined;
-            if (existing) {
-              nextList[idx] = { ...existing, name: h.name || existing.name, paired: h.paired ?? false };
-            } else {
-              nextList.push({
-                id,
-                name: h.name || `OrchardPane Host (${h.ip})`,
-                host: h.ip,
-                port: h.port,
-                width: 1920,
-                height: 1080,
-                rttMs: null,
-                connected: false,
-                osKind: "unknown",
-                protocol: "orchard-stream",
-                paired: h.paired ?? false,
-              });
-            }
-          }
-          return nextList;
-        });
-      }
-      if (discovered.length > 0) {
-        setPeers((prev) => {
-          const nextList = [...prev];
-          for (const d of discovered) {
-            const osKind: PeerOsKind = d.is_apple_screen_sharing ? "macos" : "unknown";
-            const canonicalId = `peer-${(d.hostname || d.ip).replace(/[^a-zA-Z0-9]/g, "-")}:${d.port || 5900}`;
-            const existingIdx = nextList.findIndex(
-              (p) =>
-                p.id === canonicalId ||
-                p.host === d.ip ||
-                (d.hostname && p.host.toLowerCase() === d.hostname.toLowerCase()) ||
-                (d.alternate_ips && d.alternate_ips.includes(p.host))
-            );
-
-            if (existingIdx >= 0) {
-              const existing = nextList[existingIdx];
-              if (existing) {
-                nextList[existingIdx] = {
-                  ...existing,
-                  rttMs: d.rtt_ms ?? existing.rttMs,
-                  isAppleServer: d.is_apple_screen_sharing,
-                  osKind: existing.osKind !== "unknown" ? existing.osKind : osKind,
-                };
-              }
-            } else {
-              const newPeer: PeerDevice = {
-                id: canonicalId,
-                name: d.instance_name || (d.is_apple_screen_sharing ? `macOS Host (${d.ip})` : `Remote Host (${d.ip})`),
-                host: d.ip,
-                port: d.port || 5900,
-                width: 1920,
-                height: 1080,
-                rttMs: d.rtt_ms ?? null,
-                connected: false,
-                isAppleServer: d.is_apple_screen_sharing,
-                osKind,
-              };
-              nextList.push(newPeer);
-            }
-          }
-          return nextList;
-        });
-        if (!activePeerId && discovered.length > 0) {
-          const firstDiscovered = discovered[0];
-          if (firstDiscovered) {
-            setActivePeerId(`peer-${(firstDiscovered.hostname || firstDiscovered.ip).replace(/[^a-zA-Z0-9]/g, "-")}:${firstDiscovered.port || 5900}`);
-          }
-        }
-      }
-    } catch (err: unknown) {
-      console.error("Failed to discover LAN peers:", err);
-    } finally {
-      setScanning(false);
-    }
-  };
 
   const handleConnectSubmit = async (values: ConnectFormValues) => {
     if (values.protocol === "orchard-stream") {
@@ -649,35 +643,85 @@ export function App() {
     setConnectTarget(peer);
   };
 
-  /** Advanced: the full-screen overlay with codec, native video and tuning options. */
-  const openStreamOverlay = (peer: PeerDevice) => {
-    setStreamTarget({ host: peer.host, port: peer.port });
-    setStreamOpen(true);
+  const handleQuickConnect = (inputStr: string) => {
+    const raw = inputStr.trim();
+    if (!raw) return;
+
+    let host = raw;
+    let port = 5901;
+    let pin: string | null = null;
+
+    if (raw.startsWith("orchardpane://")) {
+      try {
+        const url = new URL(raw);
+        host = url.hostname;
+        port = url.port ? parseInt(url.port, 10) : 5901;
+        pin = url.searchParams.get("pin");
+      } catch {
+        const withoutProto = raw.replace("orchardpane://", "");
+        const [hp, query] = withoutProto.split("?");
+        if (hp) {
+          const parts = hp.split(":");
+          host = parts[0] || "";
+          port = parts[1] ? parseInt(parts[1], 10) : 5901;
+        }
+        if (query) {
+          const params = new URLSearchParams(query);
+          pin = params.get("pin");
+        }
+      }
+    } else if (raw.includes(":")) {
+      const parts = raw.split(":");
+      host = parts[0] || "";
+      port = parseInt(parts[1] || "5901", 10) || 5901;
+    }
+
+    if (!host) return;
+
+    const id = `orchard-${host}:${port}`;
+    if (pin) {
+      setStreamPairing((prev) => ({ ...prev, [id]: pin }));
+    }
+
+    const newPeer: PeerDevice = {
+      id,
+      name: host,
+      host,
+      port,
+      width: 1920,
+      height: 1080,
+      rttMs: null,
+      connected: true,
+      protocol: "orchard-stream",
+      paired: pin !== null,
+      osKind: "unknown",
+    };
+
+    setPeers((prev) => {
+      const existing = prev.find((p) => p.id === id);
+      if (existing) {
+        return prev.map((p) => (p.id === id ? { ...p, connected: true, paired: pin !== null || p.paired } : p));
+      }
+      return [newPeer, ...prev];
+    });
+
+    setActivePeerId(id);
+    setQuickConnectInput("");
   };
 
   const renderViewport = (peer: PeerDevice, onEdgePortalTrigger?: () => void) => {
-    if (peer.protocol === "orchard-stream") {
-      return (
-        <StreamTile
-          key={peer.id}
-          streamId={`tile-${peer.id}`}
-          name={peer.name}
-          host={peer.host}
-          port={peer.port}
-          pairingCode={streamPairing[peer.id]}
-          focused={peer.id === activePeerId}
-          onFocus={() => setActivePeerId(peer.id)}
-          onClose={() => void handleDisconnectPeer(peer.id)}
-        />
-      );
-    }
     return (
-      <MacViewport
-        macId={peer.id}
-        width={peer.width}
-        height={peer.height}
-        connected={peer.connected}
-        onEdgePortalTrigger={onEdgePortalTrigger}
+      <UnifiedStreamPlayer
+        key={peer.id}
+        peer={peer}
+        streamId={peer.protocol === "orchard-stream" ? `tile-${peer.id}` : peer.id}
+        pairingCode={streamPairing[peer.id]}
+        focused={peer.id === activePeerId}
+        onFocus={() => setActivePeerId(peer.id)}
+        onClose={() => void handleDisconnectPeer(peer.id)}
+        onEdgePortalTrigger={onEdgePortalTrigger ? () => onEdgePortalTrigger() : undefined}
+        onToggleFullscreen={toggleFullscreen}
+        isFullscreen={isFullscreen}
       />
     );
   };
@@ -886,30 +930,19 @@ export function App() {
                         </>
                       ) : (
                         <>
-                        {peer.protocol === "orchard-stream" && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openStreamOverlay(peer);
-                            }}
-                            style={{ padding: "3px 7px", fontSize: 11, background: "#374151", color: "#e5e7eb", border: "1px solid #4b5563", borderRadius: 4, cursor: "pointer" }}
-                            title="Full-screen viewer with codec, native video and tuning options"
-                          >
-                            Full
-                          </button>
-                        )}
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
                             openPeer(peer);
                           }}
                           style={{
-                            padding: "3px 9px",
-                            fontSize: 11,
+                            padding: "4px 12px",
+                            fontSize: 12,
+                            fontWeight: 600,
                             background: "#2563eb",
                             color: "#ffffff",
                             border: "none",
-                            borderRadius: 4,
+                            borderRadius: 6,
                             cursor: "pointer",
                           }}
                         >
@@ -982,7 +1015,7 @@ export function App() {
         )}
         {mainTab === "host" ? (
           <HostControlPanel />
-        ) : activePeer ? (
+        ) : activePeer && activePeer.connected ? (
           <>
             <header
               style={{
@@ -1043,7 +1076,7 @@ export function App() {
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 {/* Multi-layout switcher */}
                 <div style={{ display: "flex", background: "#151d2e", borderRadius: 6, padding: 2, border: "1px solid #243048" }}>
-                  {(["1x1", "1x2", "2x2"] as const).map((l) => (
+                  {(["1x1", "1x2", "2x2", "pip"] as const).map((l) => (
                     <button
                       key={l}
                       onMouseDown={(e) => e.preventDefault()}
@@ -1058,9 +1091,9 @@ export function App() {
                         fontWeight: 600,
                         cursor: "pointer",
                       }}
-                      title={`Switch Layout: ${l} (Alt+${l === "1x1" ? "1" : l === "1x2" ? "2" : "3"})`}
+                      title={l === "pip" ? "Picture-in-Picture (Alt+P or Alt+4)" : `Switch Layout: ${l} (Alt+${l === "1x1" ? "1" : l === "1x2" ? "2" : "3"})`}
                     >
-                      {l}
+                      {l === "pip" ? "PiP" : l}
                     </button>
                   ))}
                 </div>
@@ -1110,9 +1143,12 @@ export function App() {
                 (hidden with display:none) when a layout does not show them, so
                 switching between 1x1, 1x2 and 2x2 never drops a live stream. */}
             {(() => {
-              const slots = layoutMode === "1x1" ? 1 : layoutMode === "1x2" ? 2 : 4;
-              const visible = [activePeer, ...peers.filter((p) => p.id !== activePeer.id && p.connected)].slice(0, slots);
+              const isPip = layoutMode === "pip";
+              const slots = layoutMode === "1x1" ? 1 : layoutMode === "1x2" ? 2 : layoutMode === "2x2" ? 4 : 2;
+              const otherConnected = peers.filter((p) => p.id !== activePeer.id && p.connected);
+              const visible = [activePeer, ...otherConnected].slice(0, slots);
               const visibleIds = new Set(visible.map((p) => p.id));
+              const secondaryPeer = isPip ? otherConnected[0] ?? null : null;
               const mounted = peers.filter(
                 (p) => visibleIds.has(p.id) || (p.protocol === "orchard-stream" && p.connected),
               );
@@ -1123,6 +1159,97 @@ export function App() {
                     if (next) setActivePeerId(next.id);
                   }
                 : undefined;
+
+              if (isPip) {
+                return (
+                  <div style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden", display: "flex", flexDirection: "column" }}>
+                    {/* Primary Active Stream */}
+                    <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+                      {renderViewport(activePeer, edgePortalTrigger)}
+                    </div>
+
+                    {/* Floating Picture-in-Picture Secondary Stream */}
+                    {secondaryPeer && (
+                      <div
+                        style={{
+                          position: "absolute",
+                          bottom: 24,
+                          right: 24,
+                          width: 360,
+                          height: 225,
+                          zIndex: 100,
+                          borderRadius: 12,
+                          overflow: "hidden",
+                          boxShadow: "0 12px 36px rgba(0,0,0,0.85), 0 0 0 2px #3b82f6",
+                          background: "#080c14",
+                          display: "flex",
+                          flexDirection: "column",
+                        }}
+                      >
+                        <div
+                          style={{
+                            height: 28,
+                            background: "rgba(15, 23, 42, 0.95)",
+                            backdropFilter: "blur(8px)",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            padding: "0 10px",
+                            fontSize: 11,
+                            borderBottom: "1px solid #1e293b",
+                            userSelect: "none",
+                          }}
+                        >
+                          <span style={{ fontWeight: 600, color: "#f8fafc", display: "flex", alignItems: "center", gap: 6 }}>
+                            <span>{getOsBadge(secondaryPeer.osKind)}</span>
+                            <span>{secondaryPeer.name}</span>
+                          </span>
+                          <div style={{ display: "flex", gap: 4 }}>
+                            <button
+                              onClick={() => setActivePeerId(secondaryPeer.id)}
+                              style={{
+                                background: "#2563eb",
+                                border: "none",
+                                borderRadius: 4,
+                                color: "#fff",
+                                fontSize: 10,
+                                fontWeight: 700,
+                                padding: "2px 6px",
+                                cursor: "pointer",
+                              }}
+                              title="Swap to Primary (Ctrl+2)"
+                            >
+                              ⇄ Swap
+                            </button>
+                            <button
+                              onClick={() => {
+                                setActivePeerId(secondaryPeer.id);
+                                setLayoutMode("1x1");
+                              }}
+                              style={{
+                                background: "#1e293b",
+                                border: "1px solid #334155",
+                                borderRadius: 4,
+                                color: "#94a3b8",
+                                fontSize: 10,
+                                padding: "2px 6px",
+                                cursor: "pointer",
+                              }}
+                              title="Full Screen (Alt+1)"
+                            >
+                              ⛶
+                            </button>
+                          </div>
+                        </div>
+                        <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
+                          {renderViewport(secondaryPeer)}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
               return (
                 <div
                   style={{
@@ -1172,22 +1299,290 @@ export function App() {
             })()}
           </>
         ) : (
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#9ca3af", gap: 16 }}>
-            <div style={{ fontSize: 48 }}>🖥️</div>
-            <div style={{ fontSize: 18, fontWeight: 600, color: "#f3f4f6" }}>No Active Device Selected</div>
-            <div style={{ fontSize: 13, maxWidth: 420, textAlign: "center", lineHeight: 1.6, color: "#9ca3af" }}>
-              Welcome to OrchardPane. Scan your local network to discover Screen Sharing peers, or add a device manually by IP or hostname.
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: "28px 32px", overflowY: "auto", background: "#080c14" }}>
+            {/* Top Banner / Header */}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 28, flexWrap: "wrap", gap: 16 }}>
+              <div>
+                <h2 style={{ fontSize: "1.6rem", fontWeight: 700, margin: "0 0 6px 0", color: "#f8fafc", display: "flex", alignItems: "center", gap: 10 }}>
+                  <span>Devices on Network</span>
+                  {scanning && (
+                    <span style={{ fontSize: 12, padding: "2px 8px", borderRadius: 12, background: "rgba(59,130,246,0.2)", color: "#60a5fa", fontWeight: 500, display: "flex", alignItems: "center", gap: 6 }}>
+                      <span style={{ display: "inline-block", width: 6, height: 6, borderRadius: "50%", background: "#3b82f6" }} />
+                      Scanning LAN…
+                    </span>
+                  )}
+                </h2>
+                <p style={{ margin: 0, color: "#94a3b8", fontSize: "0.9375rem" }}>
+                  Discovered screen-sharing hosts and low-latency OrchardStream servers on your Wi-Fi.
+                </p>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <button
+                  onClick={handleScanLan}
+                  disabled={scanning}
+                  style={{
+                    padding: "8px 16px",
+                    background: "#1e293b",
+                    border: "1px solid #334155",
+                    borderRadius: 8,
+                    color: "#e2e8f0",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: scanning ? "not-allowed" : "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  <span>🔄</span>
+                  <span>{scanning ? "Scanning…" : "Scan LAN"}</span>
+                </button>
+
+                <button
+                  onClick={() =>
+                    setConnectTarget({
+                      id: `peer-${Date.now()}`,
+                      name: "",
+                      host: "",
+                      port: 5900,
+                      width: 1920,
+                      height: 1080,
+                      rttMs: null,
+                      connected: false,
+                      osKind: "unknown",
+                    })
+                  }
+                  className="primary"
+                  style={{
+                    padding: "8px 16px",
+                    borderRadius: 8,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  <span>+</span>
+                  <span>Add Remote Device</span>
+                </button>
+              </div>
             </div>
-            <div style={{ display: "flex", gap: 12, marginTop: 8 }}>
+
+            {/* Quick Connect & Invite Link Bar */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleQuickConnect(quickConnectInput);
+              }}
+              style={{
+                display: "flex",
+                gap: 10,
+                marginBottom: 24,
+                background: "#0d131f",
+                padding: 8,
+                borderRadius: 12,
+                border: "1px solid #1e293b",
+                alignItems: "center",
+              }}
+            >
+              <span style={{ fontSize: 16, paddingLeft: 8 }}>🔗</span>
+              <input
+                type="text"
+                value={quickConnectInput}
+                onChange={(e) => setQuickConnectInput(e.target.value)}
+                placeholder="Direct Connect: Paste an IP:port, Tailscale address, or orchardpane:// invite link…"
+                style={{
+                  flex: 1,
+                  background: "transparent",
+                  border: "none",
+                  outline: "none",
+                  color: "#f8fafc",
+                  fontSize: 13,
+                  padding: "6px 8px",
+                }}
+              />
               <button
-                className="primary"
-                onClick={handleScanLan}
-                disabled={scanning}
-                style={{ padding: "8px 18px", fontSize: 13 }}
+                type="submit"
+                style={{
+                  padding: "8px 18px",
+                  borderRadius: 8,
+                  border: "none",
+                  background: "#2563eb",
+                  color: "#ffffff",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                }}
               >
-                {scanning ? "Scanning..." : "Scan Local Network (LAN)"}
+                <span>⚡ Connect</span>
               </button>
-              <button
+            </form>
+
+            {/* Device Cards Grid */}
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))",
+                gap: 20,
+                marginBottom: 32,
+              }}
+            >
+              {peers.map((peer) => {
+                const isOrchard = peer.protocol === "orchard-stream";
+                return (
+                  <div
+                    key={peer.id}
+                    style={{
+                      background: "#0d131f",
+                      border: "1px solid #1e293b",
+                      borderRadius: 14,
+                      padding: 20,
+                      display: "flex",
+                      flexDirection: "column",
+                      justifyContent: "space-between",
+                      gap: 16,
+                      position: "relative",
+                    }}
+                  >
+                    {/* Card Top: Icon, Title, Close */}
+                    <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                        <div
+                          style={{
+                            width: 44,
+                            height: 44,
+                            borderRadius: 10,
+                            background: isOrchard ? "rgba(59, 130, 246, 0.15)" : "rgba(148, 163, 184, 0.1)",
+                            border: isOrchard ? "1px solid rgba(59, 130, 246, 0.3)" : "1px solid rgba(148, 163, 184, 0.2)",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            fontSize: 22,
+                          }}
+                        >
+                          {peer.osKind === "macos" ? "🍎" : peer.osKind === "windows" ? "🪟" : peer.osKind === "linux" ? "🐧" : "🖥️"}
+                        </div>
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 15, color: "#f8fafc", wordBreak: "break-word" }}>
+                            {peer.name}
+                          </div>
+                          <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 2, fontFamily: "monospace" }}>
+                            {peer.host}:{peer.port}
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleRemovePeer(peer.id);
+                        }}
+                        style={{
+                          background: "transparent",
+                          border: "none",
+                          color: "#64748b",
+                          cursor: "pointer",
+                          fontSize: 18,
+                          padding: "2px 6px",
+                          borderRadius: 4,
+                        }}
+                        title="Remove peer"
+                      >
+                        ×
+                      </button>
+                    </div>
+
+                    {/* Card Middle: Badges */}
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, fontSize: 11 }}>
+                      <span
+                        style={{
+                          padding: "2px 8px",
+                          borderRadius: 6,
+                          background: isOrchard ? "rgba(59, 130, 246, 0.15)" : "rgba(100, 116, 139, 0.15)",
+                          color: isOrchard ? "#93c5fa" : "#94a3b8",
+                          fontWeight: 600,
+                          border: isOrchard ? "1px solid rgba(59, 130, 246, 0.25)" : "1px solid rgba(100, 116, 139, 0.25)",
+                        }}
+                      >
+                        {isOrchard ? "⚡ OrchardStream NVENC" : "🖥️ Screen Sharing RFB"}
+                      </span>
+
+                      {peer.rttMs !== null && (
+                        <span
+                          style={{
+                            padding: "2px 8px",
+                            borderRadius: 6,
+                            background: peer.rttMs < 30 ? "rgba(16, 185, 129, 0.15)" : "rgba(234, 179, 8, 0.15)",
+                            color: peer.rttMs < 30 ? "#34d399" : "#facc15",
+                            fontWeight: 600,
+                            border: peer.rttMs < 30 ? "1px solid rgba(16, 185, 129, 0.3)" : "1px solid rgba(234, 179, 8, 0.3)",
+                          }}
+                        >
+                          {peer.rttMs} ms
+                        </span>
+                      )}
+
+                      <span
+                        style={{
+                          padding: "2px 8px",
+                          borderRadius: 6,
+                          background: "rgba(30, 41, 59, 0.8)",
+                          color: "#94a3b8",
+                          border: "1px solid #334155",
+                        }}
+                      >
+                        {peer.width}×{peer.height}
+                      </span>
+
+                      {isOrchard && peer.paired && (
+                        <span
+                          style={{
+                            padding: "2px 8px",
+                            borderRadius: 6,
+                            background: "rgba(168, 85, 247, 0.15)",
+                            color: "#c084fc",
+                            border: "1px solid rgba(168, 85, 247, 0.3)",
+                            fontWeight: 600,
+                          }}
+                        >
+                          🔐 PIN Required
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Card Bottom: Connect Button */}
+                    <button
+                      onClick={() => openPeer(peer)}
+                      style={{
+                        width: "100%",
+                        padding: "10px",
+                        borderRadius: 8,
+                        border: "none",
+                        background: "#2563eb",
+                        color: "#ffffff",
+                        fontSize: 13,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 8,
+                        boxShadow: "0 2px 8px rgba(37, 99, 235, 0.3)",
+                      }}
+                    >
+                      <span>⚡ Connect</span>
+                    </button>
+                  </div>
+                );
+              })}
+
+              {/* Quick Add Card */}
+              <div
                 onClick={() =>
                   setConnectTarget({
                     id: `peer-${Date.now()}`,
@@ -1201,11 +1596,40 @@ export function App() {
                     osKind: "unknown",
                   })
                 }
-                style={{ padding: "8px 18px", fontSize: 13 }}
+                style={{
+                  border: "2px dashed #1e293b",
+                  borderRadius: 14,
+                  padding: 24,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 10,
+                  color: "#64748b",
+                  cursor: "pointer",
+                  minHeight: 180,
+                  background: "rgba(13, 19, 31, 0.4)",
+                }}
               >
-                + Add Device by IP
-              </button>
+                <div style={{ fontSize: 28, color: "#3b82f6" }}>+</div>
+                <div style={{ fontWeight: 600, fontSize: 14, color: "#94a3b8" }}>Add Device Manually</div>
+                <div style={{ fontSize: 12, textAlign: "center", maxWidth: 220, color: "#64748b" }}>
+                  Connect directly to any IP address or hostname
+                </div>
+              </div>
             </div>
+
+            {peers.length === 0 && (
+              <div style={{ textAlign: "center", padding: "40px 20px", color: "#64748b" }}>
+                <div style={{ fontSize: 40, marginBottom: 12 }}>📡</div>
+                <div style={{ fontSize: 16, fontWeight: 600, color: "#94a3b8", marginBottom: 6 }}>
+                  {scanning ? "Scanning your local network…" : "No Screen Sharing hosts discovered yet"}
+                </div>
+                <div style={{ fontSize: 13, maxWidth: 420, margin: "0 auto", lineHeight: 1.5 }}>
+                  Make sure OrchardPane or Screen Sharing is enabled on your Mac, Windows PC, or mobile device on the same Wi-Fi.
+                </div>
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -1270,17 +1694,28 @@ export function App() {
             }}
             style={{ background: "#111827", border: "1px solid #374151", borderRadius: 12, padding: 20, width: 340, display: "flex", flexDirection: "column", gap: 12 }}
           >
-            <strong style={{ fontSize: 14 }}>Pairing code for {pairingPeer.name}</strong>
-            <span style={{ fontSize: 12, color: "#9ca3af" }}>
-              This host requires a pairing code. It is kept in memory only and asked again after a restart.
+            <strong style={{ fontSize: 15, color: "#f8fafc" }}>Connect to {pairingPeer.name}</strong>
+            <span style={{ fontSize: 12, color: "#94a3b8" }}>
+              Enter the 6-digit PIN displayed on the remote device's screen.
             </span>
             <input
               autoFocus
-              type="password"
+              type="text"
+              maxLength={6}
               value={pairingInput}
-              onChange={(e) => setPairingInput(e.target.value)}
-              placeholder="Paste the pairing code"
-              style={{ padding: "8px 10px", background: "#1f2937", color: "#fff", border: "1px solid #4b5563", borderRadius: 6 }}
+              onChange={(e) => setPairingInput(e.target.value.replace(/[^0-9]/g, ""))}
+              placeholder="e.g. 482190"
+              style={{
+                padding: "10px 14px",
+                background: "#080c14",
+                color: "#38bdf8",
+                border: "1px solid #334155",
+                borderRadius: 8,
+                fontSize: 18,
+                letterSpacing: 4,
+                fontFamily: "monospace",
+                textAlign: "center",
+              }}
             />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button type="button" onClick={() => setPairingPeer(null)}>Cancel</button>
@@ -1303,38 +1738,6 @@ export function App() {
           }}
           onClose={() => setConnectTarget(null)}
           onSubmit={handleConnectSubmit}
-        />
-      )}
-
-      <button
-        onClick={() => setStreamOpen(true)}
-        title="Direct H.264 stream from the OrchardPane macOS host"
-        style={{
-          position: "fixed",
-          right: 18,
-          bottom: 18,
-          zIndex: 1500,
-          padding: "8px 14px",
-          borderRadius: 999,
-          border: "1px solid #33425f",
-          background: "#1b2335",
-          color: "#dbe2f0",
-          fontSize: 12,
-          letterSpacing: 0.3,
-          cursor: "pointer",
-          boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
-        }}
-      >
-        OrchardStream β
-      </button>
-
-      {streamOpen && (
-        <StreamView
-          target={streamTarget}
-          onClose={() => {
-            setStreamOpen(false);
-            setStreamTarget(null);
-          }}
         />
       )}
     </div>

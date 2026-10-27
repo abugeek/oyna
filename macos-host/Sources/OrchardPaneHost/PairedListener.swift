@@ -12,10 +12,10 @@ final class PairedListener {
     private let queue = DispatchQueue(label: "orchardpane.paired.listener")
     private var bridges: [UUID: PairedBridge] = [:]
 
-    init(port: UInt16, backendPort: UInt16, keyFile: String) throws {
+    init(port: UInt16, backendPort: UInt16, keyFile: String? = nil, pin: String? = nil) throws {
         guard let listenPort = NWEndpoint.Port(rawValue: port),
               let backend = NWEndpoint.Port(rawValue: backendPort) else { throw HostError.network("invalid TLS port") }
-        let pairing = try PairingIdentity(keyFile: keyFile)
+        let pairing = try PairingIdentity(keyFile: keyFile ?? "orchardpane.key", pin: pin)
         self.token = Data(pairing.credential.suffix(32))
         self.backendPort = backend
         listener = try NWListener(using: TLSParameters.server(identity: pairing.identity), on: listenPort)

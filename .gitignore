@@ -10,3 +10,4 @@ __pycache__/
 *.pyc
 .tmp/
 android-client/app/src/main/jniLibs/
+archive/

@@ -256,24 +256,31 @@ final class StreamServer {
     }
 
     func run() throws {
-        let listener = try makeListener(port: options.pairingKeyFile == nil ? options.port : 0,
-                                        loopback: options.pairingKeyFile != nil)
+        let isPaired = options.pairingKeyFile != nil || options.pairingPin != nil
+        let listener = try makeListener(port: !isPaired ? options.port : 0,
+                                        loopback: isPaired)
         var mediaToken: Data?
-        if let keyFile = options.pairingKeyFile {
+        if isPaired {
             var address = sockaddr_in()
             var length = socklen_t(MemoryLayout<sockaddr_in>.size)
             let result = withUnsafeMutablePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &length) }
             }
             guard result == 0 else { throw HostError.network("cannot locate private listener") }
-            let secure = try PairedListener(port: options.port, backendPort: UInt16(bigEndian: address.sin_port), keyFile: keyFile)
+            let secure = try PairedListener(port: options.port, backendPort: UInt16(bigEndian: address.sin_port), keyFile: options.pairingKeyFile, pin: options.pairingPin)
             pairedListener = secure
             secure.start()
-            if let code = try? String(contentsOfFile: keyFile, encoding: .utf8),
-               let credential = PairingCode.key(from: code), credential.count == 64 {
-                mediaToken = Data(credential.suffix(32))
+            if let pin = options.pairingPin {
+                let token = Data(SHA256.hash(data: Data(("orchardpane-token-pin:" + pin).utf8)))
+                mediaToken = token
+                log("TLS 1.3 PIN pairing enabled; numeric PIN active")
+            } else if let keyFile = options.pairingKeyFile {
+                if let code = try? String(contentsOfFile: keyFile, encoding: .utf8),
+                   let credential = PairingCode.key(from: code), credential.count == 64 {
+                    mediaToken = Data(credential.suffix(32))
+                }
+                log("TLS 1.3 pairing enabled; pairing key stored in \(keyFile)")
             }
-            log("TLS 1.3 pairing enabled; pairing key stored in \(keyFile)")
         }
         log("OrchardPane host listening on 0.0.0.0:\(options.port)")
         log("waiting for a client...")

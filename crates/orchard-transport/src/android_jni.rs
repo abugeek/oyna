@@ -13,9 +13,10 @@ use jni::JNIEnv;
 
 use crate::receiver_ffi::{
     opv2_receiver_audio_stats, opv2_receiver_control, opv2_receiver_free, opv2_receiver_ingest,
-    opv2_receiver_new, opv2_receiver_new_authenticated, opv2_receiver_poll, opv2_receiver_pop,
-    opv2_receiver_pop_audio, opv2_receiver_repair_rtt_us, opv2_receiver_report,
-    opv2_receiver_seal_nack, Opv2AudioStats, Opv2ReceivedAudio, Opv2ReceivedFrame,
+    opv2_receiver_new, opv2_receiver_new_authenticated, opv2_receiver_new_authenticated_session,
+    opv2_receiver_poll, opv2_receiver_pop, opv2_receiver_pop_audio, opv2_receiver_repair_rtt_us,
+    opv2_receiver_report, opv2_receiver_seal_nack, Opv2AudioStats, Opv2ReceivedAudio,
+    Opv2ReceivedFrame,
 };
 
 #[no_mangle]
@@ -44,6 +45,33 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNewAuthent
     // checked to be exactly one pairing token.
     unsafe {
         opv2_receiver_new_authenticated(session_id as u32, bytes.as_ptr(), bytes.len()) as jlong
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNewAuthenticatedSession(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    session_id: jint,
+    token: JByteArray<'_>,
+    nonce: JByteArray<'_>,
+) -> jlong {
+    let (Ok(token), Ok(nonce)) = (env.convert_byte_array(token), env.convert_byte_array(nonce))
+    else {
+        return 0;
+    };
+    if token.len() != 32 || nonce.len() != 16 {
+        return 0;
+    }
+    // SAFETY: `token` and `nonce` are alive for the call and their lengths were checked.
+    unsafe {
+        opv2_receiver_new_authenticated_session(
+            session_id as u32,
+            token.as_ptr(),
+            token.len(),
+            nonce.as_ptr(),
+            nonce.len(),
+        ) as jlong
     }
 }
 

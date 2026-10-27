@@ -54,6 +54,7 @@ struct HostOptions {
     var outPath: String = "orchardpane-selftest.h264"
     var listDisplays: Bool = false
     var pairingKeyFile: String?
+    var pairingPin: String?
     /// Simultaneous viewers. Each runs its own capture and encoder.
     var maxViewers: Int = 4
     /// Ask the person at this Mac before serving each viewer.
@@ -90,6 +91,7 @@ struct HostOptions {
       --hide-cursor       do not capture the pointer (default)
       --list-displays     print available displays and exit
       --pairing-key-file PATH  enable TLS 1.3 pairing; create a private key file if absent
+      --pairing-pin PIN        enable TLS 1.3 pairing with a 6-digit numeric PIN
       --max-viewers N     simultaneous viewers, one capture+encoder each (default 4, max 8)
       --require-consent   ask at this Mac before serving each viewer
       --view-only         viewers can watch but not control
@@ -223,6 +225,8 @@ struct HostOptions {
                 options.listDisplays = true
             case "--pairing-key-file":
                 options.pairingKeyFile = try nextValue(argument)
+            case "--pairing-pin":
+                options.pairingPin = try nextValue(argument)
             case "--max-viewers":
                 let value = try nextValue(argument)
                 guard let count = Int(value), (1...8).contains(count) else {
@@ -557,7 +561,7 @@ if options.mockStream == nil, !InputInjector.ensureAccessibility() {
     log("warning: Accessibility permission not granted — remote keyboard/mouse will be dropped until you enable it in System Settings > Privacy & Security > Accessibility")
 }
 
-let advertiser = HostAdvertiser(port: options.port, paired: options.pairingKeyFile != nil, name: options.serviceName)
+let advertiser = HostAdvertiser(port: options.port, paired: options.pairingKeyFile != nil || options.pairingPin != nil, name: options.serviceName)
 advertiser.start()
 
 let server = StreamServer(options: options)

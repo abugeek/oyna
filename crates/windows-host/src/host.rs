@@ -33,10 +33,10 @@ use crate::capture::{
 use crate::consent;
 use crate::protocol::AudioMode;
 use crate::protocol::{
-    self, ControlEvent, FeedbackEvent, Hello, KeyEvent, MouseEvent, NackEvent, ACK_STATUS_BUSY,
-    CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME,
-    CONTROL_SET_BITRATE, CONTROL_SET_FPS, TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_HELLO,
-    TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING,
+    self, ControlEvent, FeedbackEvent, GamepadEvent, Hello, KeyEvent, MouseEvent, NackEvent,
+    ACK_STATUS_BUSY, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES,
+    CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE, CONTROL_SET_FPS, TYPE_CLIPBOARD, TYPE_CONTROL,
+    TYPE_FEEDBACK, TYPE_GAMEPAD, TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING,
 };
 
 #[derive(Debug, Clone)]
@@ -49,6 +49,7 @@ pub struct HostArgs {
     pub monitor: usize,
     pub log_input: bool,
     pub pairing_key_file: Option<String>,
+    pub pairing_pin: Option<String>,
     /// Offer Opus audio when the encoder is available (`--no-opus` clears it).
     pub opus: bool,
     /// Target audio bitrate in kbps (default 192).
@@ -76,6 +77,7 @@ impl Default for HostArgs {
             monitor: 1,
             log_input: false,
             pairing_key_file: None,
+            pairing_pin: None,
             opus: true,
             audio_bitrate_kbps: 192,
             audio_redundancy: 0,
@@ -95,6 +97,14 @@ fn host_codecs() -> CodecSet {
 }
 
 pub async fn run(args: HostArgs) -> Result<(), String> {
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    run_with_shutdown(args, rx).await
+}
+
+pub async fn run_with_shutdown(
+    args: HostArgs,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) -> Result<(), String> {
     tracing::info!(
         fps = args.fps,
         bitrate_kbps = args.bitrate_kbps,
@@ -110,21 +120,25 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
         .await
         .map_err(|error| format!("bind {}:{}: {error}", args.bind, args.port))?;
 
-    let pairing = match args.pairing_key_file.as_deref() {
-        Some(path) => {
-            let identity = HostIdentity::load_or_create(Path::new(path))
-                .map_err(|error| format!("pairing identity {path}: {error}"))?;
-            tracing::info!(
-                key_file = path,
-                fingerprint = %hex_fingerprint(identity.fingerprint()),
-                "pinned TLS 1.3 pairing enabled"
-            );
-            if let Ok(code) = std::fs::read_to_string(path) {
-                tracing::info!(pairing_code = %code.trim(), "pairing code for clients");
-            }
-            Some(Arc::new(identity))
+    let pairing = if let Some(pin) = args.pairing_pin.as_deref() {
+        let identity =
+            HostIdentity::from_pin(pin).map_err(|error| format!("PIN identity: {error}"))?;
+        tracing::info!(pin, "6-digit PIN pairing enabled for OrchardStream");
+        Some(Arc::new(identity))
+    } else if let Some(path) = args.pairing_key_file.as_deref() {
+        let identity = HostIdentity::load_or_create(Path::new(path))
+            .map_err(|error| format!("pairing identity {path}: {error}"))?;
+        tracing::info!(
+            key_file = path,
+            fingerprint = %hex_fingerprint(identity.fingerprint()),
+            "pinned TLS 1.3 pairing enabled"
+        );
+        if let Ok(code) = std::fs::read_to_string(path) {
+            tracing::info!(pairing_code = %code.trim(), "pairing code for clients");
         }
-        None => None,
+        Some(Arc::new(identity))
+    } else {
+        None
     };
 
     tracing::info!(addr = %listener.local_addr().map(|addr| addr.to_string()).unwrap_or_default(), "OrchardStream Windows NVENC host listening");
@@ -164,32 +178,40 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
 
     let active_viewers = Arc::new(AtomicUsize::new(0));
     loop {
-        let (stream, peer) = listener
-            .accept()
-            .await
-            .map_err(|error| format!("accept: {error}"))?;
-        if let Err(error) = stream.set_nodelay(true) {
-            tracing::debug!(?error, "stream.set_nodelay failed");
-        }
-        tracing::info!(%peer, "client connected");
-        let connection_args = args.clone();
-        let connection_pairing = pairing.clone();
-        let connection_active = Arc::clone(&active_viewers);
-        tokio::spawn(async move {
-            let result = handle_connection(
-                stream,
-                peer,
-                connection_args,
-                connection_pairing,
-                connection_active,
-            )
-            .await;
-            if let Err(error) = result {
-                tracing::warn!(%peer, %error, "client session ended with error");
+        tokio::select! {
+            accept_res = listener.accept() => {
+                let (stream, peer) = accept_res.map_err(|error| format!("accept: {error}"))?;
+                if let Err(error) = stream.set_nodelay(true) {
+                    tracing::debug!(?error, "stream.set_nodelay failed");
+                }
+                tracing::info!(%peer, "client connected");
+                let connection_args = args.clone();
+                let connection_pairing = pairing.clone();
+                let connection_active = Arc::clone(&active_viewers);
+                tokio::spawn(async move {
+                    let result = handle_connection(
+                        stream,
+                        peer,
+                        connection_args,
+                        connection_pairing,
+                        connection_active,
+                    )
+                    .await;
+                    if let Err(error) = result {
+                        tracing::warn!(%peer, %error, "client session ended with error");
+                    }
+                    tracing::info!(%peer, "client disconnected");
+                });
             }
-            tracing::info!(%peer, "client disconnected");
-        });
+            change = shutdown_rx.changed() => {
+                if change.is_ok() && *shutdown_rx.borrow() {
+                    tracing::info!("Host shutdown signal received; stopping listener");
+                    break;
+                }
+            }
+        }
     }
+    Ok(())
 }
 
 /// Owns one viewer slot and releases it on every exit path.
@@ -817,6 +839,22 @@ where
                         );
                     }
                     injector.inject_key(event.down, event.keysym, &permission);
+                }
+            }
+            TYPE_GAMEPAD if !access.view_only => {
+                if let Some(event) = GamepadEvent::parse(&payload) {
+                    if log_input {
+                        tracing::debug!(
+                            %peer,
+                            id = event.id,
+                            buttons = event.buttons,
+                            lt = event.left_trigger,
+                            rt = event.right_trigger,
+                            lx = event.left_stick_x,
+                            ly = event.left_stick_y,
+                            "input: gamepad"
+                        );
+                    }
                 }
             }
             TYPE_CONTROL => {

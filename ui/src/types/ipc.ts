@@ -193,6 +193,15 @@ export interface StartHostRequest {
   auth_mode: HostAuthMode;
   port: number;
   default_view_only: boolean;
+  mode?: "desk" | "game";
+  fps?: number;
+  bitrate_kbps?: number;
+}
+
+export interface HostAddressInfo {
+  name: string;
+  ip: string;
+  is_vpn_or_tailscale: boolean;
 }
 
 export interface GuestInfo {
@@ -386,6 +395,20 @@ export interface IpcCommands {
     result: void;
   };
   send_orchard_keysym: { args: { down: boolean; keysym: number; streamId?: string | null }; result: void };
+  send_orchard_gamepad: {
+    args: {
+      id: number;
+      buttons: number;
+      leftTrigger: number;
+      rightTrigger: number;
+      leftStickX: number;
+      leftStickY: number;
+      rightStickX: number;
+      rightStickY: number;
+      streamId?: string | null;
+    };
+    result: void;
+  };
   set_orchard_audio: { args: { enabled: boolean; opus: boolean; streamId?: string | null }; result: void };
   set_orchard_bitrate: { args: { bitrateKbps: number; streamId?: string | null }; result: void };
   get_orchard_stream_metrics: { args: { streamId?: string | null }; result: StreamMetrics };
@@ -393,6 +416,7 @@ export interface IpcCommands {
   is_host_supported: { args: null; result: boolean };
   list_local_displays: { args: null; result: DisplayInfo[] };
   get_host_status: { args: null; result: HostStatus };
+  get_host_addresses: { args: null; result: HostAddressInfo[] };
   start_hosting: { args: { req: StartHostRequest }; result: HostStatus };
   stop_hosting: { args: null; result: void };
   kick_guest: { args: { guestId: string }; result: void };
@@ -514,6 +538,8 @@ export interface IpcEvents {
   "host-guest-disconnected": { guest_id: string };
   "host-display-switched": { guest_id: string; display_id: number };
   "host-clipboard-update": HostClipboardPayload;
+  "host-started": { port: number; display: string };
+  "host-stopped": null;
   "hook-key-event": HookKeyPayload;
   "orchard-stream-closed": string;
   "orchard-open-stream": null;

@@ -9,7 +9,7 @@ import android.util.Log
  * buffer starts with the same 12-byte OPV1 video prefix used by TCP:
  * [u64 pts][u8 keyframe][3 reserved][Annex-B access unit].
  */
-class Opv2Receiver(sessionId: Int, token: ByteArray? = null) : AutoCloseable {
+class Opv2Receiver(private val sessionId: Int, token: ByteArray? = null) : AutoCloseable {
     private var handle: Long = if (token != null) {
         nativeNewAuthenticated(sessionId, token)
     } else {
@@ -75,6 +75,19 @@ class Opv2Receiver(sessionId: Int, token: ByteArray? = null) : AutoCloseable {
         return if (current == 0L) null else nativeReport(current, rttMs, frameIntervalMs)
     }
 
+    /**
+     * Re-keys this receiver for a session whose host sent a per-session nonce in the hello
+     * ack (see docs/design/opv2-session-keys.md). Call before any datagram is ingested;
+     * the old handle is released. Returns false, leaving the receiver closed, if the
+     * native receiver could not be built.
+     */
+    fun useSessionKeys(token: ByteArray, nonce: ByteArray): Boolean {
+        val old = handle
+        handle = nativeNewAuthenticatedSession(sessionId, token, nonce)
+        if (old != 0L) nativeFree(old)
+        return handle != 0L
+    }
+
     override fun close() {
         val current = handle
         handle = 0L
@@ -85,6 +98,7 @@ class Opv2Receiver(sessionId: Int, token: ByteArray? = null) : AutoCloseable {
 
     private external fun nativeNew(sessionId: Int): Long
     private external fun nativeNewAuthenticated(sessionId: Int, token: ByteArray): Long
+    private external fun nativeNewAuthenticatedSession(sessionId: Int, token: ByteArray, nonce: ByteArray): Long
     private external fun nativeIngest(handle: Long, data: ByteArray, length: Int): Int
     private external fun nativePop(handle: Long): ByteArray?
     private external fun nativePopAudio(handle: Long): ByteArray?

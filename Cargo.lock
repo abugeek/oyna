@@ -2987,6 +2987,7 @@ dependencies = [
  "orchardpane-rfb-protocol",
  "orchardpane-screen-capture",
  "orchardpane-transport",
+ "orchardpane-windows-host",
  "serde",
  "serde_json",
  "tauri",

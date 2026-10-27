@@ -7,7 +7,6 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
-use std::process::Child;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -46,6 +45,7 @@ const TYPE_CAPABILITIES: u8 = 12;
 const TYPE_AUDIO: u8 = 13;
 const TYPE_CLIPBOARD: u8 = 14;
 const TYPE_NOTICE: u8 = 15;
+const TYPE_GAMEPAD: u8 = 16;
 
 const CONTROL_CAPABILITIES: u8 = 20;
 const CONTROL_AUDIO: u8 = 21;
@@ -409,22 +409,35 @@ fn stream_key(stream_id: Option<String>) -> String {
         .unwrap_or_else(|| DEFAULT_STREAM.to_string())
 }
 
+#[derive(Debug)]
+struct ActiveStreamHost {
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
 #[derive(Default)]
 pub(crate) struct StreamManager {
     inner: Mutex<HashMap<String, Connection>>,
-    windows_host: std::sync::Mutex<Option<Child>>,
+    windows_host: std::sync::Mutex<Option<ActiveStreamHost>>,
+}
+
+impl std::fmt::Debug for StreamManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamManager")
+            .field(
+                "windows_host_running",
+                &self.windows_host.lock().is_ok_and(|g| g.is_some()),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl Drop for StreamManager {
     fn drop(&mut self) {
         if let Ok(mut guard) = self.windows_host.lock() {
-            if let Some(mut child) = guard.take() {
-                if let Err(error) = child.kill() {
-                    tracing::debug!(?error, "child.kill failed");
-                }
-                if let Err(error) = child.wait() {
-                    tracing::debug!(?error, "child.wait failed");
-                }
+            if let Some(host) = guard.take() {
+                let _ = host.shutdown_tx.send(true);
+                host.task.abort();
             }
         }
     }
@@ -675,6 +688,29 @@ fn mouse_packet(x: u16, y: u16, buttons: u8, action: u8, scroll_x: i16, scroll_y
     payload.extend_from_slice(&scroll_x.to_be_bytes());
     payload.extend_from_slice(&scroll_y.to_be_bytes());
     packet(TYPE_MOUSE, 0, &payload)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gamepad_packet(
+    id: u8,
+    buttons: u16,
+    left_trigger: u8,
+    right_trigger: u8,
+    left_stick_x: i16,
+    left_stick_y: i16,
+    right_stick_x: i16,
+    right_stick_y: i16,
+) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(13);
+    payload.push(id);
+    payload.extend_from_slice(&buttons.to_be_bytes());
+    payload.push(left_trigger);
+    payload.push(right_trigger);
+    payload.extend_from_slice(&left_stick_x.to_be_bytes());
+    payload.extend_from_slice(&left_stick_y.to_be_bytes());
+    payload.extend_from_slice(&right_stick_x.to_be_bytes());
+    payload.extend_from_slice(&right_stick_y.to_be_bytes());
+    packet(TYPE_GAMEPAD, 0, &payload)
 }
 
 fn key_packet(down: bool, keysym: u32) -> Vec<u8> {
@@ -1648,7 +1684,7 @@ pub(crate) async fn start_orchard_windows_host(
     require_consent: Option<bool>,
     view_only: Option<bool>,
 ) -> Result<(), String> {
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(not(target_os = "windows"))]
     {
         let _ = (
             state,
@@ -1659,83 +1695,52 @@ pub(crate) async fn start_orchard_windows_host(
             require_consent,
             view_only,
         );
-        return Err("the bundled stream host is only available on Windows and macOS".to_string());
+        return Err(
+            "In-process hardware stream host is currently available on Windows".to_string(),
+        );
     }
 
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
-        #[cfg(target_os = "windows")]
-        const HOST_NAME: &str = "orchardpane-win-host.exe";
-        #[cfg(target_os = "macos")]
-        const HOST_NAME: &str = "orchardpane-host";
-        let exe = std::env::current_exe().map_err(|error| format!("current exe: {error}"))?;
-        let mut candidates = Vec::new();
-        if let Some(parent) = exe.parent() {
-            candidates.push(parent.join(HOST_NAME));
-            if let Some(target_dir) = parent.parent() {
-                candidates.push(target_dir.join("release").join(HOST_NAME));
-            }
-        }
-        let host = candidates.iter().find(|path| path.exists()).ok_or_else(|| {
-            format!(
-                "Stream host binary not found. Tried {}. Run `npm run prepare:host` or build the host from source.",
-                candidates
-                    .iter()
-                    .map(|path| path.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })?;
         let mut guard = state
             .windows_host
             .lock()
             .map_err(|_| "stream host state poisoned".to_string())?;
-        if let Some(mut previous) = guard.take() {
-            if let Err(error) = previous.kill() {
-                tracing::warn!(%error, "previous stream host did not stop cleanly");
+        if let Some(previous) = guard.take() {
+            let _ = previous.shutdown_tx.send(true);
+            previous.task.abort();
+        }
+
+        let bound_port = port.unwrap_or(5901);
+        let args = orchardpane_windows_host::HostArgs {
+            bind: "0.0.0.0".to_string(),
+            port: bound_port,
+            fps: fps.unwrap_or(120),
+            bitrate_kbps: bitrate_kbps.unwrap_or(80_000),
+            monitor: 1,
+            log_input: false,
+            pairing_key_file: None,
+            pairing_pin: None,
+            opus: true,
+            audio_bitrate_kbps: 192,
+            audio_redundancy: 0,
+            encode_quality: false,
+            max_viewers: max_viewers.unwrap_or(4) as usize,
+            require_consent: require_consent.unwrap_or(false),
+            view_only: view_only.unwrap_or(false),
+        };
+
+        let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(async move {
+            tracing::info!(bound_port, "OrchardStream in-process Windows host starting");
+            if let Err(error) = orchardpane_windows_host::run_with_shutdown(args, shutdown_rx).await
+            {
+                tracing::error!(%error, "Windows host task ended with error");
             }
-            if let Err(error) = previous.wait() {
-                tracing::warn!(%error, "waiting for previous stream host failed");
-            }
-        }
-        let mut command = std::process::Command::new(host);
-        if let Some(count) = max_viewers {
-            command.arg("--max-viewers").arg(count.to_string());
-        }
-        if require_consent.unwrap_or(false) {
-            command.arg("--require-consent");
-        }
-        if view_only.unwrap_or(false) {
-            command.arg("--view-only");
-        }
-        command
-            .arg("--port")
-            .arg(port.unwrap_or(5901).to_string())
-            .arg("--fps")
-            .arg(
-                fps.unwrap_or(if cfg!(target_os = "windows") { 120 } else { 60 })
-                    .to_string(),
-            )
-            .arg("--bitrate")
-            .arg(
-                bitrate_kbps
-                    .unwrap_or(if cfg!(target_os = "windows") {
-                        80_000
-                    } else {
-                        20_000
-                    })
-                    .to_string(),
-            );
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
-        let child = command
-            .spawn()
-            .map_err(|error| format!("spawn {}: {error}", host.display()))?;
-        *guard = Some(child);
-        tracing::info!(path = %host.display(), "stream host started");
+        });
+
+        *guard = Some(ActiveStreamHost { shutdown_tx, task });
+        tracing::info!(bound_port, "OrchardStream Windows host started in-process");
         Ok(())
     }
 }
@@ -1744,22 +1749,11 @@ pub(crate) async fn start_orchard_windows_host(
 pub(crate) async fn orchard_windows_host_running(
     state: tauri::State<'_, StreamManager>,
 ) -> Result<bool, String> {
-    let mut guard = state
+    let guard = state
         .windows_host
         .lock()
         .map_err(|_| "Windows host state poisoned".to_string())?;
-    let exited = match guard.as_mut() {
-        Some(child) => child
-            .try_wait()
-            .map_err(|error| format!("poll Windows host: {error}"))?
-            .is_some(),
-        None => return Ok(false),
-    };
-    if exited {
-        tracing::warn!("Windows NVENC host exited on its own");
-        *guard = None;
-    }
-    Ok(!exited)
+    Ok(guard.as_ref().is_some_and(|h| !h.task.is_finished()))
 }
 
 #[tauri::command]
@@ -1770,13 +1764,9 @@ pub(crate) async fn stop_orchard_windows_host(
         .windows_host
         .lock()
         .map_err(|_| "Windows host state poisoned".to_string())?;
-    if let Some(mut child) = guard.take() {
-        if let Err(error) = child.kill() {
-            tracing::debug!(?error, "child.kill failed");
-        }
-        if let Err(error) = child.wait() {
-            tracing::debug!(?error, "child.wait failed");
-        }
+    if let Some(host) = guard.take() {
+        let _ = host.shutdown_tx.send(true);
+        host.task.abort();
         tracing::info!("Windows NVENC host stopped");
     }
     Ok(())
@@ -1912,6 +1902,38 @@ pub(crate) async fn send_orchard_keysym(
     stream_id: Option<String>,
 ) -> Result<(), String> {
     enqueue(&state, stream_id, key_packet(down, keysym)).await;
+    Ok(())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn send_orchard_gamepad(
+    state: tauri::State<'_, StreamManager>,
+    id: u8,
+    buttons: u16,
+    left_trigger: u8,
+    right_trigger: u8,
+    left_stick_x: i16,
+    left_stick_y: i16,
+    right_stick_x: i16,
+    right_stick_y: i16,
+    stream_id: Option<String>,
+) -> Result<(), String> {
+    enqueue(
+        &state,
+        stream_id,
+        gamepad_packet(
+            id,
+            buttons,
+            left_trigger,
+            right_trigger,
+            left_stick_x,
+            left_stick_y,
+            right_stick_x,
+            right_stick_y,
+        ),
+    )
+    .await;
     Ok(())
 }
 

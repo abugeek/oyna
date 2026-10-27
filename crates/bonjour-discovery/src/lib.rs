@@ -91,6 +91,43 @@ pub fn is_local_address(host: &str) -> bool {
     false
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct HostAddressInfo {
+    pub name: String,
+    pub ip: String,
+    pub is_vpn_or_tailscale: bool,
+}
+
+/// Retrieves all routable IPv4 addresses for this machine, distinguishing
+/// local LAN adapters from Tailscale/ZeroTier/VPN adapters.
+pub fn get_host_addresses() -> Vec<HostAddressInfo> {
+    let mut results = Vec::new();
+    if let Ok(interfaces) = if_addrs::get_if_addrs() {
+        for iface in interfaces {
+            let ip = iface.addr.ip();
+            if ip.is_loopback() {
+                continue;
+            }
+            if let std::net::IpAddr::V4(ipv4) = ip {
+                let name = iface.name.clone();
+                let lower = name.to_lowercase();
+                let is_tailscale_or_vpn = lower.contains("tailscale")
+                    || lower.contains("zerotier")
+                    || lower.contains("tun")
+                    || lower.contains("tap")
+                    || lower.contains("vpn")
+                    || ipv4.octets()[0] == 100;
+                results.push(HostAddressInfo {
+                    name,
+                    ip: ipv4.to_string(),
+                    is_vpn_or_tailscale: is_tailscale_or_vpn,
+                });
+            }
+        }
+    }
+    results
+}
+
 /// Cleans mDNS service suffix from full service instance names.
 pub fn clean_service_fullname(fullname: &str) -> String {
     let clean = fullname

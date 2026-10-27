@@ -1,0 +1,104 @@
+//! OrchardPane Windows NVENC game host library.
+#![allow(unreachable_pub)]
+#![allow(clippy::cast_precision_loss)]
+
+#[cfg(target_os = "windows")]
+pub mod audio;
+pub mod av1;
+#[cfg(target_os = "windows")]
+pub mod capture;
+#[cfg(target_os = "windows")]
+pub mod clipboard;
+#[cfg(target_os = "windows")]
+pub mod consent;
+#[cfg(target_os = "windows")]
+pub mod host;
+#[cfg(target_os = "windows")]
+pub mod opus;
+pub mod protocol;
+#[cfg(target_os = "windows")]
+pub mod wmf;
+
+#[cfg(target_os = "windows")]
+pub use host::{run, run_with_shutdown, HostArgs};
+
+#[derive(Debug, Clone)]
+pub struct WgcWorkerArgs {
+    pub monitor: usize,
+    pub fps: u32,
+    pub codec: u8,
+    pub bitrate_bps: u32,
+    pub width: u32,
+    pub height: u32,
+    pub epoch_us: u64,
+    pub worker_port: u16,
+    pub encode_quality: bool,
+}
+
+pub fn parse_wgc_worker_args() -> Option<WgcWorkerArgs> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if !arguments.iter().any(|argument| argument == "--wgc-worker") {
+        return None;
+    }
+    let mut args = WgcWorkerArgs {
+        monitor: 1,
+        fps: 60,
+        codec: 1,
+        bitrate_bps: 20_000_000,
+        width: 1920,
+        height: 1080,
+        epoch_us: 0,
+        worker_port: 0,
+        encode_quality: false,
+    };
+    let mut iter = arguments.into_iter();
+    while let Some(argument) = iter.next() {
+        let mut value = || iter.next();
+        match argument.as_str() {
+            "--monitor" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.monitor = parsed;
+                }
+            }
+            "--fps" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.fps = parsed;
+                }
+            }
+            "--codec" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.codec = parsed;
+                }
+            }
+            "--bitrate-bps" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.bitrate_bps = parsed;
+                }
+            }
+            "--width" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.width = parsed;
+                }
+            }
+            "--height" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.height = parsed;
+                }
+            }
+            "--epoch-us" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.epoch_us = parsed;
+                }
+            }
+            "--worker-port" => {
+                if let Some(parsed) = value().and_then(|item| item.parse().ok()) {
+                    args.worker_port = parsed;
+                }
+            }
+            "--encode-quality" => args.encode_quality = true,
+            "--no-encode-quality" => args.encode_quality = false,
+            _ => {}
+        }
+    }
+    Some(args)
+}

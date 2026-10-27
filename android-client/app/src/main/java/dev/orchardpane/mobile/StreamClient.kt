@@ -345,6 +345,10 @@ class StreamClient(
     @Volatile
     private var lastUdpTransport = false
 
+    /** The host's per-session key nonce from the last ack, or null for the token-only key. */
+    @Volatile
+    private var lastSessionNonce: ByteArray? = null
+
     /** The host accepts sealed NACK datagrams on [udpSourcePort]. */
     @Volatile
     private var udpUplinkNack = false
@@ -715,6 +719,16 @@ class StreamClient(
         if (lastUdpTransport) {
             val datagram = udpSocket
             val receiver = udpReceiver
+            val nonce = lastSessionNonce
+            val token = pairing?.token
+            if (receiver != null && nonce != null && token != null) {
+                // The receiver was built before the hello; key it for this session before
+                // any datagram arrives.
+                if (!receiver.useSessionKeys(token, nonce)) {
+                    throw IOException("could not key the media receiver for this session")
+                }
+                Log.i(TAG, "OPV2 media uses a per-session key")
+            }
             if (datagram != null && receiver != null) {
                 udpJob = scope.launch { udpLoop(datagram, receiver) }
             }
@@ -831,6 +845,21 @@ class StreamClient(
         udpUplinkNack = udpTransport && pairing != null && udpSourcePort != 0 &&
             payload.size > UPLINK_FLAGS_OFFSET &&
             (payload[UPLINK_FLAGS_OFFSET].toInt() and UPLINK_NACK) != 0
+        // Byte 24 bit 1: media is sealed with a per-session key and the 16-byte nonce follows.
+        // The flag without the nonce is malformed; guessing would leave the two sides on
+        // different keys.
+        lastSessionNonce = null
+        if (udpTransport && pairing != null && udpSourcePort != 0 &&
+            payload.size > UPLINK_FLAGS_OFFSET &&
+            (payload[UPLINK_FLAGS_OFFSET].toInt() and SESSION_KEYS) != 0
+        ) {
+            val start = UPLINK_FLAGS_OFFSET + 1
+            if (payload.size < start + SESSION_NONCE_LEN) {
+                Log.w(TAG, "ack announces session keys but carries no nonce")
+                return false
+            }
+            lastSessionNonce = payload.copyOfRange(start, start + SESSION_NONCE_LEN)
+        }
         currentFps = fps
         val transport = when {
             pairing != null && udpTransport -> "TLS + AES-GCM UDP"
@@ -1304,7 +1333,12 @@ class StreamClient(
             DataOutputStream(bytes).apply {
                 writeShort(1)
                 writeByte(requestedCodec.wire)
-                writeByte(if (hasUdp) 2 else 0)
+                // Bit 1 requests OPV2 UDP; bit 2 says a paired session can use per-session
+                // media keys (docs/design/opv2-session-keys.md).
+                writeByte(
+                    (if (hasUdp) 2 else 0) or
+                        (if (hasUdp && pairing?.token != null) HELLO_SESSION_KEYS else 0),
+                )
                 writeShort(width)
                 writeShort(height)
                 writeShort(fps)
@@ -1407,6 +1441,11 @@ class StreamClient(
         private const val TYPE_NACK = 9
         private const val UPLINK_FLAGS_OFFSET = 24
         private const val UPLINK_NACK = 0x01
+        private const val SESSION_KEYS = 0x02
+        private const val SESSION_NONCE_LEN = 16
+
+        /** Hello flags bit 2: this client can use per-session media keys. */
+        private const val HELLO_SESSION_KEYS = 0x04
         private const val TYPE_FEEDBACK = 10
         private const val TYPE_CAPABILITIES = 12
         private const val TYPE_AUDIO = 13

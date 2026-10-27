@@ -24,6 +24,7 @@ pub const TYPE_CAPABILITIES: u8 = 12;
 pub const TYPE_AUDIO: u8 = 13;
 pub const TYPE_CLIPBOARD: u8 = 14;
 pub const TYPE_NOTICE: u8 = 15;
+pub const TYPE_GAMEPAD: u8 = 16;
 
 pub const VIDEO_FLAG_KEYFRAME: u8 = 1;
 pub const HELLO_FLAG_UDP: u8 = 0x02;
@@ -396,6 +397,49 @@ impl KeyEvent {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GamepadEvent {
+    pub id: u8,
+    pub buttons: u16,
+    pub left_trigger: u8,
+    pub right_trigger: u8,
+    pub left_stick_x: i16,
+    pub left_stick_y: i16,
+    pub right_stick_x: i16,
+    pub right_stick_y: i16,
+}
+
+impl GamepadEvent {
+    pub fn parse(payload: &[u8]) -> Option<Self> {
+        if payload.len() < 13 {
+            return None;
+        }
+        Some(Self {
+            id: payload[0],
+            buttons: read_u16(payload, 1)?,
+            left_trigger: payload[3],
+            right_trigger: payload[4],
+            left_stick_x: read_i16(payload, 5)?,
+            left_stick_y: read_i16(payload, 7)?,
+            right_stick_x: read_i16(payload, 9)?,
+            right_stick_y: read_i16(payload, 11)?,
+        })
+    }
+}
+
+pub fn gamepad_packet(event: &GamepadEvent) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(13);
+    payload.push(event.id);
+    payload.extend_from_slice(&event.buttons.to_be_bytes());
+    payload.push(event.left_trigger);
+    payload.push(event.right_trigger);
+    payload.extend_from_slice(&event.left_stick_x.to_be_bytes());
+    payload.extend_from_slice(&event.left_stick_y.to_be_bytes());
+    payload.extend_from_slice(&event.right_stick_x.to_be_bytes());
+    payload.extend_from_slice(&event.right_stick_y.to_be_bytes());
+    packet(TYPE_GAMEPAD, 0, &payload)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct ControlEvent {
     pub command: u8,
@@ -652,5 +696,23 @@ mod tests {
         assert_eq!(event.frame_id, 7);
         assert_eq!(event.group_id, 2);
         assert_eq!(event.indices, vec![0, 2, 5]);
+    }
+
+    #[test]
+    fn gamepad_roundtrip() {
+        let event = GamepadEvent {
+            id: 1,
+            buttons: 0x8001,
+            left_trigger: 128,
+            right_trigger: 255,
+            left_stick_x: -12345,
+            left_stick_y: 23456,
+            right_stick_x: 32000,
+            right_stick_y: -32000,
+        };
+        let packet = gamepad_packet(&event);
+        assert_eq!(packet[4], TYPE_GAMEPAD);
+        let parsed = GamepadEvent::parse(&packet[HEADER_SIZE..]).unwrap();
+        assert_eq!(parsed, event);
     }
 }
