@@ -29,9 +29,9 @@ final class RemoteInteraction {
         if points.count >= 2 {
             session.pointerEnded()
             multiple = true
-            let a = points[0], b = points[1]
-            let center = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
-            let length = hypot(a.x - b.x, a.y - b.y)
+            let first = points[0], second = points[1]
+            let center = CGPoint(x: (first.x + second.x) / 2, y: (first.y + second.y) / 2)
+            let length = hypot(first.x - second.x, first.y - second.y)
             if let centroid, let distance, distance > 1 {
                 let ratio = length / distance
                 if abs(ratio - 1) > 0.005 { viewport.scale *= ratio }

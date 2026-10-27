@@ -12,7 +12,10 @@ private final class ChainedBlock {
     private var block: CMBlockBuffer?
     private var allocations: [UnsafeMutableRawPointer] = []
 
-    var buffer: CMBlockBuffer { block! }
+    var buffer: CMBlockBuffer {
+        guard let block else { preconditionFailure("chained block fixture was released") }
+        return block
+    }
 
     /// `parts` become separate memory blocks, each at the start of a padded
     /// allocation so no two runs are adjacent (which would look contiguous).
@@ -27,7 +30,8 @@ private final class ChainedBlock {
             let memory = UnsafeMutableRawPointer.allocate(byteCount: 4096, alignment: 16)
             memory.initializeMemory(as: UInt8.self, repeating: 0, count: 4096)
             part.withUnsafeBytes { source in
-                memory.advanced(by: 1024).copyMemory(from: source.baseAddress!, byteCount: part.count)
+                guard let base = source.baseAddress else { return }
+                memory.advanced(by: 1024).copyMemory(from: base, byteCount: part.count)
             }
             allocations.append(memory)
             let append = CMBlockBufferAppendMemoryBlock(chain, memoryBlock: memory.advanced(by: 1024),

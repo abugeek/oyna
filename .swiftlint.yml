@@ -21,13 +21,18 @@ excluded:
   # Generated project file, not Swift source.
   - docs/ios-client/OrchardMobile.xcodeproj
 
-# Braces, commas and line breaks belong to swift-format (WS-14), so do not
-# report them twice.
+# Braces, commas, line breaks and alignment belong to swift-format (WS-14), so
+# do not report them twice. Fixing them here would also mean reformatting files
+# this workstream does not otherwise touch.
 disabled_rules:
+  - closure_parameter_position
+  - comma
   - opening_brace
-  - trailing_comma
+  - statement_position
   - todo
+  - trailing_comma
   - trailing_whitespace
+  - vertical_parameter_alignment
 
 opt_in_rules:
   - array_init
@@ -57,7 +62,6 @@ opt_in_rules:
   - toggle_bool
   - unavailable_function
   - unneeded_parentheses_in_closure_argument
-  - vertical_parameter_alignment_on_call
   - yoda_condition
 
 # A force unwrap is a crash waiting for the wrong input, so it is a warning on
@@ -72,6 +76,8 @@ line_length:
   error: 200
   ignores_comments: true
   ignores_urls: true
+  # SwiftUI text is mostly interpolation; measure the code, not the values.
+  ignores_interpolations: true
 
 file_length:
   warning: 1200

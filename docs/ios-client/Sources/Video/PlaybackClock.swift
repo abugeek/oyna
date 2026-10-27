@@ -52,4 +52,3 @@ final class PlaybackClock {
         maxPtsUs = ptsUs
     }
 }
-

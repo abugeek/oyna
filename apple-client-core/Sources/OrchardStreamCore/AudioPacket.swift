@@ -18,7 +18,7 @@ public struct AudioPacket: Equatable, Sendable {
               payload[payload.startIndex + 13] == 1 else { throw WireError.malformed("audio format") }
         let channels = payload[payload.startIndex + 12]
         let pcm = Data(payload.dropFirst(16))
-        guard !pcm.isEmpty, pcm.count % (Int(channels) * 2) == 0,
+        guard !pcm.isEmpty, pcm.count.isMultiple(of: Int(channels) * 2),
               pcm.count <= Int(rate) * Int(channels) * 2 / 5 else { throw WireError.malformed("audio length") }
         self.ptsMicroseconds = pts
         self.sampleRate = rate

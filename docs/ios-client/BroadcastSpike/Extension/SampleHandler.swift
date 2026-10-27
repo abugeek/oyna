@@ -48,15 +48,15 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
             }
             v.start(queue: queue)
             video = v
-            let s = try NWListener(using: .tcp, on: 5906)
-            s.newConnectionHandler = { [weak self] connection in
+            let statsListener = try NWListener(using: .tcp, on: 5906)
+            statsListener.newConnectionHandler = { [weak self] connection in
                 guard let self else { return }
                 connection.start(queue: self.queue)
                 let line = self.statsLine() + "\n"
                 connection.send(content: Data(line.utf8), completion: .contentProcessed { _ in connection.cancel() })
             }
-            s.start(queue: queue)
-            stats = s
+            statsListener.start(queue: queue)
+            stats = statsListener
         } catch {
             log.error("listener failed: \(error.localizedDescription)")
         }

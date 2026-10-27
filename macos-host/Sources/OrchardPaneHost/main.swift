@@ -336,10 +336,17 @@ final class SelfTestStats {
         lock.unlock()
     }
 
-    func snapshot() -> (captured: Int, frames: Int, keyframes: Int, bytes: Int) {
+    func snapshot() -> Snapshot {
         lock.lock()
         defer { lock.unlock() }
-        return (captured, frames, keyframes, bytes)
+        return Snapshot(captured: captured, frames: frames, keyframes: keyframes, bytes: bytes)
+    }
+
+    struct Snapshot {
+        let captured: Int
+        let frames: Int
+        let keyframes: Int
+        let bytes: Int
     }
 }
 
@@ -491,7 +498,7 @@ func makeTestFrame(width: Int, height: Int, index: Int) -> CVPixelBuffer? {
         let rowPointer = y.advanced(by: row * yStride)
         let vertical = UInt8((row * 255) / max(1, height))
         for column in 0..<width {
-            let band = ((column + shift) / 64) % 2 == 0 ? 32 : 224
+            let band = ((column + shift) / 64).isMultiple(of: 2) ? 32 : 224
             rowPointer[column] = UInt8((band + Int(vertical)) / 2)
         }
     }

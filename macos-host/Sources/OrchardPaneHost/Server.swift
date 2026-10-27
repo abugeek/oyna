@@ -165,7 +165,8 @@ private func readExact(_ fd: Int32, _ count: Int) -> Data? {
     var offset = 0
     while offset < count {
         let received = buffer.withUnsafeMutableBytes { raw -> Int in
-            Darwin.read(fd, raw.baseAddress!.advanced(by: offset), count - offset)
+            guard let base = raw.baseAddress else { return 0 }
+            return Darwin.read(fd, base.advanced(by: offset), count - offset)
         }
         if received <= 0 {
             return nil

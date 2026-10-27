@@ -80,9 +80,11 @@ private final class HostConnection {
         self.fps = fps
         self.bitrate = bitrate
         self.renderer = renderer
+        // Port 0 means "let the system choose"; NWEndpoint.Port(rawValue:) has
+        // no value for it, and `.any` is exactly that request.
         self.connection = NWConnection(
             host: NWEndpoint.Host(host),
-            port: NWEndpoint.Port(rawValue: port)!,
+            port: NWEndpoint.Port(rawValue: port) ?? .any,
             using: .tcp
         )
     }
@@ -323,11 +325,14 @@ private final class NativeRenderer {
         var format: CMVideoFormatDescription?
         let status = pointers.withUnsafeBufferPointer { pointerBuffer in
             sizes.withUnsafeBufferPointer { sizeBuffer in
-                CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                guard let pointers = pointerBuffer.baseAddress, let sizes = sizeBuffer.baseAddress else {
+                    return OSStatus(-1)
+                }
+                return CMVideoFormatDescriptionCreateFromHEVCParameterSets(
                     allocator: kCFAllocatorDefault,
                     parameterSetCount: selected.count,
-                    parameterSetPointers: pointerBuffer.baseAddress!,
-                    parameterSetSizes: sizeBuffer.baseAddress!,
+                    parameterSetPointers: pointers,
+                    parameterSetSizes: sizes,
                     nalUnitHeaderLength: 4,
                     extensions: nil,
                     formatDescriptionOut: &format
