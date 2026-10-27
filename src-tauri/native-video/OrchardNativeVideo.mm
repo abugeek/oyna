@@ -1593,6 +1593,8 @@ void orchard_native_video_post_test_input(void *windowPointer, double x, double 
             [NSApp postEvent:keyUp atStart:NO];
 
         };
+        // This block captures the NSWindow strongly through ARC, not the video
+        // handle, so it is safe to run after the surface has been destroyed.
         if ([NSThread isMainThread]) {
             post();
         } else {
