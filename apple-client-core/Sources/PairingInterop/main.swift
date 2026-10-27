@@ -401,8 +401,8 @@ private func parse(_ arguments: [String]) -> ParsedArguments {
     return parsed
 }
 
-let parsed = parse(Array(CommandLine.arguments.dropFirst()))
-let printToken = parsed.flags.contains("--print-token")
+private let parsed = parse(Array(CommandLine.arguments.dropFirst()))
+private let printToken = parsed.flags.contains("--print-token")
 switch parsed.role {
 case "host":
     do {
