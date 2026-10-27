@@ -64,9 +64,11 @@ fn main() {
                 if let Some(runtime) = runtime {
                     // Rust links the final binary with -nodefaultlibs, so the
                     // compiler driver does not add the sanitizer runtime for
-                    // the instrumented static library. Point the link at the
-                    // runtime that belongs to the same clang.
-                    match std::process::Command::new("clang")
+                    // the instrumented static library. Query the compiler that
+                    // cc actually uses: the runtime must match its version, and
+                    // a `clang` earlier on PATH may be a different LLVM.
+                    let compiler = build.get_compiler();
+                    match std::process::Command::new(compiler.path())
                         .arg("--print-resource-dir")
                         .output()
                     {
@@ -77,8 +79,9 @@ fn main() {
                             println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}/lib/darwin");
                         }
                         _ => println!(
-                            "cargo:warning=could not read `clang --print-resource-dir`; \
-                             link {runtime} into the final binary manually"
+                            "cargo:warning=could not read `--print-resource-dir` from {}; \
+                             link {runtime} into the final binary manually",
+                            compiler.path().display()
                         ),
                     }
                 }
