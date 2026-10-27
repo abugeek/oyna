@@ -360,12 +360,17 @@ pub fn encode_zrle_rect_stream(
             let tile_x = tx * tile_size;
             let tw = (tile_size).min(rw as usize - tile_x);
 
-            // Collect unique 24-bit CPIXELs in tile (in [B, G, R] order per RFB ZRLE spec)
-            let mut unique_colors: Vec<[u8; 3]> = Vec::new();
+            // Collect at most 16 unique 24-bit CPIXELs (in [B, G, R] order per
+            // RFB ZRLE spec). A 17th distinct colour means the tile must be raw
+            // encoded, so stop scanning immediately instead of comparing every
+            // remaining pixel against a growing palette.
+            let mut palette = [[0u8; 3]; 16];
+            let mut palette_len = 0usize;
+            let mut too_many = false;
             let mut is_solid = true;
             let mut first_color = None;
 
-            for r in 0..th {
+            'scan: for r in 0..th {
                 let py = (ry as usize) + tile_y + r;
                 let px_start = (rx as usize) + tile_x;
                 let row_start = (py * fw + px_start) * 4;
@@ -376,14 +381,17 @@ pub fn encode_zrle_rect_stream(
                         let cpix = [frame_rgba[off + 2], frame_rgba[off + 1], frame_rgba[off]];
                         match first_color {
                             None => first_color = Some(cpix),
-                            Some(first) => {
-                                if first != cpix {
-                                    is_solid = false;
-                                }
-                            }
+                            Some(first) if first != cpix => is_solid = false,
+                            Some(_) => {}
                         }
-                        if !unique_colors.contains(&cpix) && unique_colors.len() <= 16 {
-                            unique_colors.push(cpix);
+                        if !palette[..palette_len].contains(&cpix) {
+                            if palette_len < palette.len() {
+                                palette[palette_len] = cpix;
+                                palette_len += 1;
+                            } else {
+                                too_many = true;
+                                break 'scan;
+                            }
                         }
                     }
                 }
@@ -397,11 +405,11 @@ pub fn encode_zrle_rect_stream(
                 } else {
                     uncompressed.push(0);
                 }
-            } else if unique_colors.len() >= 2 && unique_colors.len() <= 16 {
+            } else if !too_many && palette_len >= 2 {
                 // Subencoding 2..=16 = Packed palette
-                let p_size = unique_colors.len() as u8;
+                let p_size = u8::try_from(palette_len).unwrap_or(16);
                 uncompressed.push(p_size);
-                for col in &unique_colors {
+                for col in &palette[..palette_len] {
                     uncompressed.extend_from_slice(col);
                 }
 
@@ -429,7 +437,13 @@ pub fn encode_zrle_rect_stream(
                         } else {
                             [0, 0, 0]
                         };
-                        let idx = unique_colors.iter().position(|&x| x == cpix).unwrap_or(0) as u8;
+                        let idx = u8::try_from(
+                            palette[..palette_len]
+                                .iter()
+                                .position(|&x| x == cpix)
+                                .unwrap_or(0),
+                        )
+                        .unwrap_or(0);
 
                         current_byte = (current_byte << bits_per_pixel) | idx;
                         bits_in_byte += bits_per_pixel;
@@ -2041,6 +2055,43 @@ mod tests {
         let err = encode_orchard_xor_rect(&frame, &mut prev, 16, 0, 0, 17, 4, false, true)
             .expect_err("oversized rect must be rejected");
         assert!(matches!(err, RfbError::RectOutOfBounds(_)), "got {err:?}");
+    }
+
+    #[tokio::test]
+    async fn test_zrle_palette_boundary_encodes_and_roundtrips() {
+        use crate::decoder::{DecodedUpdate, FrameDecoder};
+
+        let width = 64u16;
+        let height = 64u16;
+        for colors in [16usize, 17] {
+            let mut frame = vec![0u8; (width as usize) * (height as usize) * 4];
+            for y in 0..usize::from(height) {
+                for x in 0..usize::from(width) {
+                    let index = (x + y * usize::from(width)) % colors;
+                    let off = (y * usize::from(width) + x) * 4;
+                    frame[off] = (index * 13) as u8;
+                    frame[off + 1] = (index * 7) as u8;
+                    frame[off + 2] = (index * 3) as u8;
+                    frame[off + 3] = 255;
+                }
+            }
+
+            let encoded =
+                encode_zrle_rect(&frame, width, 0, 0, width, height).expect("ZRLE encode failed");
+            let mut decoder = FrameDecoder::new(width, height);
+            let update = decoder
+                .decode_rect(&mut std::io::Cursor::new(encoded), 0, 0, width, height, 16)
+                .await
+                .expect("ZRLE decode failed")
+                .expect("expected rect");
+            match update {
+                DecodedUpdate::Rect(rect) => assert_eq!(
+                    rect.rgba, frame,
+                    "palette boundary roundtrip failed for {colors} colours"
+                ),
+                other => panic!("expected rect, got {other:?}"),
+            }
+        }
     }
 
     #[tokio::test]
