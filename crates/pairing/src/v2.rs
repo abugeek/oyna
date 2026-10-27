@@ -1430,22 +1430,22 @@ mod tests {
         let host_id = hex_id(&BINDING);
         let context =
             build_context(&BINDING, CLIENT_ID.as_bytes(), host_id.as_bytes()).expect("context");
-        let step1 =
-            CPace::step1(PIN, CLIENT_ID, &host_id, Some(context.as_slice())).expect("step1");
-        let pake_c = step1.packet();
-        let step2 = CPace::step2(&pake_c, PIN, CLIENT_ID, &host_id, Some(context.as_slice()))
-            .expect("step2");
-        let pake_s = step2.packet();
+        let mut client = PairV2ClientState::start(PIN, CLIENT_ID, &BINDING).expect("client");
+        let mut server = PairV2ServerState::new(PIN, &BINDING).expect("server");
+        let hello = client.hello_frame().to_vec();
+        let pake_c: [u8; PAKE_STEP1_LEN] = hello[6 + CLIENT_ID.len()..]
+            .try_into()
+            .expect("client PAKE message");
+        let reply = server.respond(&hello).expect("server reply");
+        let pake_s: [u8; PAKE_STEP2_LEN] = reply[5..].try_into().expect("server PAKE message");
+        let client_confirm = client.finish(&reply).expect("client confirm");
+        let server_confirm = server.verify(&client_confirm).expect("server confirm");
+        client.verify(&server_confirm).expect("client verify");
         let transcript =
             build_transcript(CLIENT_ID, &host_id, &BINDING, &pake_c, &pake_s).expect("transcript");
-        let schedule = derive_key_schedule(
-            &step2.shared_keys().k1,
-            &step2.shared_keys().k2,
-            &transcript,
-        )
-        .expect("keys");
-        let captured_confirm =
-            confirmation(&schedule.k_client, CLIENT_CONFIRM_INPUT, &transcript).expect("confirm");
+        let captured_confirm: [u8; 32] =
+            client_confirm[4..].try_into().expect("client confirmation");
+        let token = *client.token().expect("token");
 
         // A v1 PIN token is a deterministic function of the PIN. The v2 token
         // must not be, and must not appear in the transcript.
@@ -1453,7 +1453,7 @@ mod tests {
         assert!(!transcript
             .windows(v1_token.len())
             .any(|window| window == v1_token));
-        assert_ne!(&v1_token[..], &schedule.token[..]);
+        assert_ne!(&v1_token[..], &token[..]);
 
         // An attacker can feed the captured hello to a fresh CPace step 2 with
         // a candidate PIN, but that run uses a fresh server scalar. It cannot
