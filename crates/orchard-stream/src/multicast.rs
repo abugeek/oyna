@@ -54,9 +54,8 @@ pub struct FecChunkHeader {
 
 impl FecChunkHeader {
     pub fn serialize(&self, buf: &mut [u8; CHUNK_HEADER_SIZE]) -> Result<(), MulticastError> {
-        if self.total_group_data_bytes > u32::from(u16::MAX) {
-            return Err(MulticastError::GroupTooLarge(self.total_group_data_bytes));
-        }
+        let total_group_data_bytes = u16::try_from(self.total_group_data_bytes)
+            .map_err(|_| MulticastError::GroupTooLarge(self.total_group_data_bytes))?;
         buf[0..4].copy_from_slice(&MULTICAST_MAGIC);
         buf[4..8].copy_from_slice(&self.group_id.to_be_bytes());
         buf[8] = self.k;
@@ -64,27 +63,28 @@ impl FecChunkHeader {
         buf[10] = u8::from(self.is_parity);
         buf[11] = u8::from(self.is_last_group);
         buf[12..14].copy_from_slice(&self.chunk_len.to_be_bytes());
-        buf[14..16].copy_from_slice(&(self.total_group_data_bytes as u16).to_be_bytes());
+        buf[14..16].copy_from_slice(&total_group_data_bytes.to_be_bytes());
         Ok(())
     }
 
     pub fn deserialize(bytes: &[u8]) -> Result<Self, MulticastError> {
-        if bytes.len() < CHUNK_HEADER_SIZE {
-            return Err(MulticastError::PacketTooShort(bytes.len()));
-        }
-        if bytes[0..4] != MULTICAST_MAGIC {
-            let magic: [u8; 4] = bytes[0..4].try_into().unwrap_or_default();
+        let header: &[u8; CHUNK_HEADER_SIZE] = bytes
+            .get(..CHUNK_HEADER_SIZE)
+            .and_then(|slice| slice.try_into().ok())
+            .ok_or(MulticastError::PacketTooShort(bytes.len()))?;
+        if header[0..4] != MULTICAST_MAGIC {
+            let magic: [u8; 4] = header[0..4].try_into().unwrap_or_default();
             return Err(MulticastError::InvalidMagic(magic));
         }
 
-        let group_id = u32::from_be_bytes(bytes[4..8].try_into().unwrap_or_default());
-        let k = bytes[8];
-        let chunk_index = bytes[9];
-        let is_parity = bytes[10] != 0;
-        let is_last_group = bytes[11] != 0;
-        let chunk_len = u16::from_be_bytes(bytes[12..14].try_into().unwrap_or_default());
+        let group_id = u32::from_be_bytes(header[4..8].try_into().unwrap_or_default());
+        let k = header[8];
+        let chunk_index = header[9];
+        let is_parity = header[10] != 0;
+        let is_last_group = header[11] != 0;
+        let chunk_len = u16::from_be_bytes(header[12..14].try_into().unwrap_or_default());
         let total_group_data_bytes = u32::from(u16::from_be_bytes(
-            bytes[14..16].try_into().unwrap_or_default(),
+            header[14..16].try_into().unwrap_or_default(),
         ));
 
         Ok(Self {
@@ -111,14 +111,18 @@ impl MulticastPacket {
         let mut buf = vec![0u8; CHUNK_HEADER_SIZE + self.payload.len()];
         let mut hdr_bytes = [0u8; CHUNK_HEADER_SIZE];
         self.header.serialize(&mut hdr_bytes)?;
-        buf[0..CHUNK_HEADER_SIZE].copy_from_slice(&hdr_bytes);
-        buf[CHUNK_HEADER_SIZE..].copy_from_slice(&self.payload);
+        if let Some(dst) = buf.get_mut(..CHUNK_HEADER_SIZE) {
+            dst.copy_from_slice(&hdr_bytes);
+        }
+        if let Some(dst) = buf.get_mut(CHUNK_HEADER_SIZE..) {
+            dst.copy_from_slice(&self.payload);
+        }
         Ok(buf)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MulticastError> {
         let header = FecChunkHeader::deserialize(bytes)?;
-        let payload = bytes[CHUNK_HEADER_SIZE..].to_vec();
+        let payload = bytes.get(CHUNK_HEADER_SIZE..).unwrap_or_default().to_vec();
         Ok(Self { header, payload })
     }
 }
@@ -147,6 +151,10 @@ impl FecEncoder {
     }
 
     /// Encodes a complete frame/tile payload into a sequence of multicast packets with FEC.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "FecEncoder::new bounds chunk_size and k so every chunk fits u16, k fits u8, and the group total fits u16"
+    )]
     pub fn encode_frame(&mut self, data: &[u8]) -> Vec<MulticastPacket> {
         let mut packets = Vec::new();
         let chunks: Vec<&[u8]> = data.chunks(self.chunk_size).collect();
@@ -171,7 +179,9 @@ impl FecEncoder {
             let mut parity_buf = vec![0u8; max_chunk_len];
             for chunk in group {
                 for (i, byte) in chunk.iter().enumerate() {
-                    parity_buf[i] ^= *byte;
+                    if let Some(slot) = parity_buf.get_mut(i) {
+                        *slot ^= *byte;
+                    }
                 }
             }
 
@@ -350,8 +360,9 @@ impl FecDecoder {
             }
 
             if let Some(missing_idx) = missing_index {
-                let known_bytes_sum: u32 =
-                    entry.received_data.values().map(|c| c.len() as u32).sum();
+                let known_bytes_sum: u32 = entry.received_data.values().fold(0u32, |acc, chunk| {
+                    acc.saturating_add(u32::try_from(chunk.len()).unwrap_or(u32::MAX))
+                });
                 let missing_len = entry.total_data_bytes.saturating_sub(known_bytes_sum) as usize;
 
                 let mut recovered = vec![0u8; missing_len];
@@ -469,7 +480,7 @@ impl MulticastReceiver {
         buf: &mut [u8],
     ) -> Result<Option<(u32, Vec<u8>, bool)>, MulticastError> {
         let (len, _src) = self.socket.recv_from(buf).await?;
-        let packet = MulticastPacket::from_bytes(&buf[..len])?;
+        let packet = MulticastPacket::from_bytes(buf.get(..len).unwrap_or_default())?;
         let result = self.decoder.ingest_packet(packet);
         // Bound decoder memory even when hostile or lossy peers keep opening
         // new groups without ever completing them.
@@ -592,7 +603,7 @@ mod tests {
                 is_parity,
                 is_last_group: false,
                 chunk_len,
-                total_group_data_bytes: payload.len() as u32,
+                total_group_data_bytes: u32::try_from(payload.len()).unwrap_or(u32::MAX),
             },
             payload,
         }

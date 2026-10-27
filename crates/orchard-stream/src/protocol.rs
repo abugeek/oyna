@@ -88,14 +88,35 @@ impl PacketHeader {
         if bytes.len() < HEADER_SIZE {
             return Err(ProtocolError::PayloadTooShort(bytes.len()));
         }
-        if bytes[0..4] != STREAM_MAGIC {
-            let magic: [u8; 4] = bytes[0..4].try_into().unwrap_or_default();
-            return Err(ProtocolError::InvalidMagic(magic));
+        let magic_bytes = bytes
+            .get(0..4)
+            .ok_or(ProtocolError::PayloadTooShort(bytes.len()))?;
+        let magic_array: [u8; 4] = magic_bytes
+            .try_into()
+            .map_err(|_| ProtocolError::PayloadTooShort(bytes.len()))?;
+        if magic_array != STREAM_MAGIC {
+            return Err(ProtocolError::InvalidMagic(magic_array));
         }
 
-        let packet_type = PacketType::try_from(bytes[4])?;
-        let sequence = u32::from_be_bytes(bytes[5..9].try_into().unwrap_or_default());
-        let payload_len = u32::from_be_bytes(bytes[9..13].try_into().unwrap_or_default());
+        let packet_type = PacketType::try_from(
+            *bytes
+                .get(4)
+                .ok_or(ProtocolError::PayloadTooShort(bytes.len()))?,
+        )?;
+        let sequence = u32::from_be_bytes(
+            bytes
+                .get(5..9)
+                .ok_or(ProtocolError::PayloadTooShort(bytes.len()))?
+                .try_into()
+                .map_err(|_| ProtocolError::PayloadTooShort(bytes.len()))?,
+        );
+        let payload_len = u32::from_be_bytes(
+            bytes
+                .get(9..13)
+                .ok_or(ProtocolError::PayloadTooShort(bytes.len()))?
+                .try_into()
+                .map_err(|_| ProtocolError::PayloadTooShort(bytes.len()))?,
+        );
 
         Ok(Self {
             packet_type,

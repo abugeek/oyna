@@ -1,5 +1,11 @@
 //! 64x64 tile encode/decode throughput for zstd and lz4.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    reason = "the bench fixture is a fixed 64x64 tile and uses small literal casts"
+)]
+
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use orchardpane_orchard_stream::{TileCompression, ZstdDeltaTileDecoder, ZstdDeltaTileEncoder};
 

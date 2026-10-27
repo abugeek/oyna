@@ -563,6 +563,10 @@ impl StreamEngine {
 /// `process_frame` validates both frames against the full stride and height
 /// once, so every `off..off + row_bytes` slice here is in range. `None` means
 /// the previous frame is the all-zero first frame.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "process_frame validates both frames against the full stride and height before calling this helper"
+)]
 fn tile_changed(
     curr: &[u8],
     prev: Option<&[u8]>,
@@ -584,6 +588,10 @@ fn tile_changed(
 
 /// Copies one tile into a reusable buffer. Only called for dirty tiles that
 /// actually need a contiguous slice for the tile encoder.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "the tile coordinates come from the same validated frame dimensions as tile_changed"
+)]
 fn fill_tile(dst: &mut Vec<u8>, src: &[u8], stride: usize, x: usize, y: usize, w: usize, h: usize) {
     let row_bytes = w * 4;
     dst.clear();
@@ -599,6 +607,10 @@ fn fill_tile(dst: &mut Vec<u8>, src: &[u8], stride: usize, x: usize, y: usize, w
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::unchecked_time_subtraction
+)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "tests index fixed-size frame fixtures"
 )]
 mod tests {
     use super::*;

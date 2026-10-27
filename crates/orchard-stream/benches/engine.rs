@@ -3,6 +3,12 @@
 //! The global allocator is instrumented so the report can prove that an
 //! unchanged frame no longer allocates per tile. This is bench-only code.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    reason = "bench fixtures use fixed 128x128 dimensions and small literal casts"
+)]
+
 use std::alloc::System;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
