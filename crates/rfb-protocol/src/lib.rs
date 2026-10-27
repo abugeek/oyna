@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod decoder;
 pub mod encodings;
+pub mod geometry;
 pub mod limits;
 pub mod server;
 
@@ -37,6 +38,18 @@ pub enum RfbError {
     Decode(String),
     #[error("Protocol error: {0}")]
     Protocol(String),
+    #[error("RFB message too large: {what} length {len} exceeds the limit of {max} bytes")]
+    MessageTooLarge {
+        what: &'static str,
+        len: u32,
+        max: u32,
+    },
+    #[error("RFB rectangle out of bounds: {0}")]
+    RectOutOfBounds(String),
+    #[error("RFB handshake timed out after {0:?}")]
+    HandshakeTimeout(std::time::Duration),
+    #[error("RFB peer was idle for longer than {0:?}")]
+    PeerTimeout(std::time::Duration),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

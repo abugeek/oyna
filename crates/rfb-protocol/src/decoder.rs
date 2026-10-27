@@ -13,6 +13,7 @@ use flate2::{Decompress, FlushDecompress};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 
+use crate::geometry::{Rect, Size};
 use crate::{DirtyRect, RfbError};
 
 /// Highest number of pixels we accept for a single framebuffer or rectangle.
@@ -201,7 +202,7 @@ impl FrameDecoder {
                 let src_x = stream.read_u16().await?;
                 let src_y = stream.read_u16().await?;
                 let _ = rgba_byte_len(w, h)?;
-                let copied = self.extract_rect(src_x, src_y, w, h);
+                let copied = self.extract_rect(src_x, src_y, w, h)?;
                 Ok(self.emit_rect(x, y, w, h, copied))
             }
             6 => {
@@ -351,7 +352,7 @@ impl FrameDecoder {
                 };
 
                 let rgba = if is_xor_delta {
-                    let prev_rect = self.extract_rect(x, y, w, h);
+                    let prev_rect = self.extract_rect(x, y, w, h)?;
                     let mut result = vec![0u8; expected_len];
                     let (d_chunks, d_rem) = decompressed.as_chunks::<8>();
                     let (p_chunks, p_rem) = prev_rect.as_chunks::<8>();
@@ -474,33 +475,66 @@ impl FrameDecoder {
         }
     }
 
-    pub fn extract_rect(&self, src_x: u16, src_y: u16, w: u16, h: u16) -> Vec<u8> {
-        let Ok(len) = rgba_byte_len(w, h) else {
-            return Vec::new();
-        };
+    pub fn extract_rect(
+        &self,
+        src_x: u16,
+        src_y: u16,
+        w: u16,
+        h: u16,
+    ) -> Result<Vec<u8>, RfbError> {
+        let len = rgba_byte_len(w, h)?;
+        let fb = Size::new(self.width, self.height);
+        if Rect::new(src_x, src_y, w, h).checked_within(fb).is_none() {
+            return Err(RfbError::RectOutOfBounds(format!(
+                "source rect ({src_x}, {src_y}) {w}x{h} exceeds framebuffer {}x{}",
+                self.width, self.height
+            )));
+        }
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+
         let mut out = vec![0u8; len];
-        if self.width == 0 || self.height == 0 {
-            return out;
+        let src_stride = usize::from(self.width)
+            .checked_mul(4)
+            .ok_or_else(|| RfbError::RectOutOfBounds("framebuffer stride overflow".to_string()))?;
+        let dst_stride = usize::from(w)
+            .checked_mul(4)
+            .ok_or_else(|| RfbError::RectOutOfBounds("rect stride overflow".to_string()))?;
+        let row_bytes = dst_stride;
+
+        for row in 0..usize::from(h) {
+            let src_start = usize::from(src_y)
+                .checked_add(row)
+                .and_then(|y| y.checked_mul(src_stride))
+                .and_then(|offset| offset.checked_add(usize::from(src_x) * 4))
+                .ok_or_else(|| {
+                    RfbError::RectOutOfBounds("source rect offset overflow".to_string())
+                })?;
+            let src_end = src_start
+                .checked_add(row_bytes)
+                .ok_or_else(|| RfbError::RectOutOfBounds("source rect end overflow".to_string()))?;
+            let dst_start = row
+                .checked_mul(dst_stride)
+                .ok_or_else(|| RfbError::RectOutOfBounds("rect offset overflow".to_string()))?;
+            let dst_end = dst_start
+                .checked_add(row_bytes)
+                .ok_or_else(|| RfbError::RectOutOfBounds("rect end overflow".to_string()))?;
+
+            let src = self.canvas_rgba.get(src_start..src_end).ok_or_else(|| {
+                RfbError::RectOutOfBounds(format!(
+                    "source range {src_start}..{src_end} is outside the {} byte canvas",
+                    self.canvas_rgba.len()
+                ))
+            })?;
+            let dst = out.get_mut(dst_start..dst_end).ok_or_else(|| {
+                RfbError::RectOutOfBounds(format!(
+                    "destination range {dst_start}..{dst_end} is outside the {len} byte rect"
+                ))
+            })?;
+            dst.copy_from_slice(src);
         }
-        let fw = usize::from(self.width);
-        let fh = usize::from(self.height);
-        let sx = usize::from(src_x);
-        let sy = usize::from(src_y);
-        if sx >= fw || sy >= fh {
-            return out;
-        }
-        let copy_w = usize::from(w).min(fw - sx);
-        let copy_h = usize::from(h).min(fh - sy);
-        let src_stride = fw * 4;
-        let dst_stride = usize::from(w) * 4;
-        let row_bytes = copy_w * 4;
-        for row in 0..copy_h {
-            let src_start = (sy + row) * src_stride + sx * 4;
-            let dst_start = row * dst_stride;
-            out[dst_start..dst_start + row_bytes]
-                .copy_from_slice(&self.canvas_rgba[src_start..src_start + row_bytes]);
-        }
-        out
+        Ok(out)
     }
 }
 
@@ -1266,6 +1300,28 @@ mod tests {
 
         let mut decompressor = Decompress::new(true);
         assert!(decompress_stream_chunk(&mut decompressor, &compressed, 1024).is_err());
+    }
+
+    #[test]
+    fn extract_rect_out_of_bounds_errors() {
+        let decoder = FrameDecoder::new(8, 8);
+        // Crosses the right edge: 6 + 4 > 8.
+        assert!(matches!(
+            decoder.extract_rect(6, 0, 4, 4),
+            Err(RfbError::RectOutOfBounds(_))
+        ));
+        // Crosses the bottom edge: 6 + 4 > 8.
+        assert!(matches!(
+            decoder.extract_rect(0, 6, 4, 4),
+            Err(RfbError::RectOutOfBounds(_))
+        ));
+        // Starts outside the framebuffer entirely.
+        assert!(matches!(
+            decoder.extract_rect(8, 0, 1, 1),
+            Err(RfbError::RectOutOfBounds(_))
+        ));
+        // Exactly on the edge is still valid.
+        assert!(decoder.extract_rect(4, 4, 4, 4).is_ok());
     }
 
     #[test]

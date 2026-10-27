@@ -16,6 +16,7 @@ use tokio::sync::{broadcast, mpsc, Mutex, Notify};
 
 use crate::auth::compute_vnc_response;
 use crate::encodings::PixelFormat;
+use crate::geometry::{Rect, Size};
 use crate::{OrchardWireControl, RfbError};
 
 /// Authentication configuration for the RFB host server.
@@ -365,6 +366,32 @@ pub fn encode_orchard_xor_rect(
     let stride = (frame_width as usize) * 4;
     let row_bytes = (rw as usize) * 4;
     let total_bytes = (rw as usize) * (rh as usize) * 4;
+
+    let frame_height = if stride == 0 {
+        0
+    } else {
+        curr_frame.len() / stride
+    };
+    let fb = Size::new(frame_width, u16::try_from(frame_height).unwrap_or(u16::MAX));
+    if Rect::new(rx, ry, rw, rh).checked_within(fb).is_none() {
+        return Err(RfbError::RectOutOfBounds(format!(
+            "rect ({rx}, {ry}) {rw}x{rh} exceeds framebuffer {frame_width}x{frame_height}"
+        )));
+    }
+    let last_row_end = usize::from(ry)
+        .checked_add(usize::from(rh))
+        .and_then(|y_end| y_end.checked_mul(stride))
+        .ok_or_else(|| {
+            RfbError::RectOutOfBounds(format!(
+                "rect ({rx}, {ry}) {rw}x{rh} offset overflows usize"
+            ))
+        })?;
+    if last_row_end > prev_frame.len() {
+        return Err(RfbError::RectOutOfBounds(format!(
+            "rect ({rx}, {ry}) {rw}x{rh} exceeds the {} byte previous-frame buffer",
+            prev_frame.len()
+        )));
+    }
 
     let mut delta = vec![0u8; total_bytes];
 
@@ -1719,6 +1746,27 @@ mod tests {
             decoder.canvas_rgba, clean_frame,
             "Canvas must be fully healed by keyframe"
         );
+    }
+
+    #[test]
+    fn xor_rect_out_of_bounds_errors() {
+        let frame = vec![7u8; 16 * 16 * 4];
+        let mut prev = vec![0u8; 16 * 16 * 4];
+
+        // Rect crosses the right edge: 14 + 4 > 16.
+        let err = encode_orchard_xor_rect(&frame, &mut prev, 16, 14, 14, 4, 4, false, true)
+            .expect_err("rect past the right edge must be rejected");
+        assert!(matches!(err, RfbError::RectOutOfBounds(_)), "got {err:?}");
+
+        // Rect crosses the bottom edge: 14 + 4 > 16.
+        let err = encode_orchard_xor_rect(&frame, &mut prev, 16, 0, 14, 4, 4, false, true)
+            .expect_err("rect past the bottom edge must be rejected");
+        assert!(matches!(err, RfbError::RectOutOfBounds(_)), "got {err:?}");
+
+        // Rect wider than the whole frame.
+        let err = encode_orchard_xor_rect(&frame, &mut prev, 16, 0, 0, 17, 4, false, true)
+            .expect_err("oversized rect must be rejected");
+        assert!(matches!(err, RfbError::RectOutOfBounds(_)), "got {err:?}");
     }
 
     #[tokio::test]
