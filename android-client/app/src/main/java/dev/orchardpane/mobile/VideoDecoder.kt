@@ -325,16 +325,23 @@ class VideoDecoder(
     @Synchronized
     private fun releaseCodec() {
         val current = codec
-        codec = null
         val output = outputThread
+        val render = renderThread
         outputThread = null
-        if (current != null) {
-            runCatching { current.stop() }.onFailure { Log.w(TAG, "decoder stop failed", it) }
-            output?.join(OUTPUT_JOIN_MS)
-            runCatching { current.release() }.onFailure { Log.w(TAG, "decoder release failed", it) }
-        }
-        renderThread?.quitSafely()
         renderThread = null
+        CodecLifecycle.teardownMediaCodec(
+            tag = TAG,
+            label = "video decoder",
+            codec = current,
+            workers = listOf(output),
+            joinTimeoutMs = OUTPUT_JOIN_MS,
+            stopFeeding = {
+                codec = null
+            },
+            releaseAuxiliary = {
+                render?.quitSafely()
+            },
+        )
     }
 
     private fun findParameterSet(data: ByteArray, wantedType: Int, hevc: Boolean): ByteArray? {
