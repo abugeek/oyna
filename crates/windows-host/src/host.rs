@@ -362,8 +362,8 @@ where
             "expected hello, got packet type {kind}"
         )));
     }
-    let hello = Hello::parse(&payload)
-        .ok_or_else(|| HostError::Protocol("malformed hello".to_string()))?;
+    let hello =
+        Hello::parse(&payload).ok_or_else(|| HostError::Protocol("malformed hello".to_string()))?;
     tracing::debug!(%peer, codec = hello.codec, status, "rejecting client");
     let ack = protocol::hello_ack(status, hello.codec, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0);
     stream
@@ -523,8 +523,8 @@ where
             "expected hello, got packet type {kind}"
         )));
     }
-    let hello = Hello::parse(&payload)
-        .ok_or_else(|| HostError::Protocol("malformed hello".to_string()))?;
+    let hello =
+        Hello::parse(&payload).ok_or_else(|| HostError::Protocol("malformed hello".to_string()))?;
     tracing::info!(
         version = hello.version,
         codec = hello.codec,
@@ -820,17 +820,21 @@ where
     });
 
     let result = loop {
-        let (kind, payload) =
-            match tokio::time::timeout(IDLE_TIMEOUT, protocol::read_packet(&mut read_half)).await {
-                Ok(Ok(packet)) => packet,
-                Ok(Err(error)) => {
-                    break Err(HostError::Protocol(format!("read packet: {error}")));
-                }
-                Err(_) => {
-                    tracing::warn!(%peer, "client idle for {IDLE_TIMEOUT:?}; dropping the connection");
-                    break Err(HostError::Timeout("read packet: idle"));
-                }
-            };
+        let (kind, payload) = match tokio::time::timeout(
+            IDLE_TIMEOUT,
+            protocol::read_packet(&mut read_half),
+        )
+        .await
+        {
+            Ok(Ok(packet)) => packet,
+            Ok(Err(error)) => {
+                break Err(HostError::Protocol(format!("read packet: {error}")));
+            }
+            Err(_) => {
+                tracing::warn!(%peer, "client idle for {IDLE_TIMEOUT:?}; dropping the connection");
+                break Err(HostError::Timeout("read packet: idle"));
+            }
+        };
         if log_input {
             tracing::debug!(%peer, kind, length = payload.len(), "input packet");
         }
@@ -1490,14 +1494,8 @@ mod tests {
         let args = HostArgs::default();
         let peer: SocketAddr = "127.0.0.1:54321".parse().expect("peer address");
         let task = tokio::spawn(async move {
-            let result = serve_client(
-                server,
-                peer,
-                &args,
-                ViewerAccess { view_only: false },
-                None,
-            )
-            .await;
+            let result =
+                serve_client(server, peer, &args, ViewerAccess { view_only: false }, None).await;
             drop(slot);
             result
         });

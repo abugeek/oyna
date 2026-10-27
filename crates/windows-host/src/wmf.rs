@@ -87,12 +87,7 @@ impl std::fmt::Debug for WmfH264Encoder {
 
 impl WmfH264Encoder {
     /// Initialize WMF H.264 encoder MFT.
-    pub fn new(
-        width: u32,
-        height: u32,
-        fps: u32,
-        bitrate_bps: u32,
-    ) -> Result<Self, EncodeError> {
+    pub fn new(width: u32, height: u32, fps: u32, bitrate_bps: u32) -> Result<Self, EncodeError> {
         let width = width.max(2) & !1;
         let height = height.max(2) & !1;
         let fps = fps.max(1);

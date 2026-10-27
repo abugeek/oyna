@@ -388,7 +388,9 @@ impl WindowsGdiCapturer {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS,
+    };
 
     fn gdi_objects() -> u32 {
         // SAFETY: `GetCurrentProcess` is a valid pseudo-handle and

@@ -463,11 +463,7 @@ impl InputInjector {
                 wVk: if key.scan == 0 { key.vk } else { 0 },
                 wScan: key.scan,
                 dwFlags: KEYEVENTF_KEYUP
-                    | if key.scan != 0 {
-                        KEYEVENTF_SCANCODE
-                    } else {
-                        0
-                    }
+                    | if key.scan != 0 { KEYEVENTF_SCANCODE } else { 0 }
                     | if key.extended {
                         KEYEVENTF_EXTENDEDKEY
                     } else {

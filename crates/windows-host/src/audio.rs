@@ -175,11 +175,15 @@ impl AudioCapture {
             }
             Err(RecvTimeoutError::Timeout) => {
                 stop.store(true, Ordering::Relaxed);
-                Err(HostError::Audio("audio capture initialization timed out".to_string()))
+                Err(HostError::Audio(
+                    "audio capture initialization timed out".to_string(),
+                ))
             }
             Err(RecvTimeoutError::Disconnected) => {
                 stop.store(true, Ordering::Relaxed);
-                Err(HostError::Audio("audio capture thread exited during initialization".to_string()))
+                Err(HostError::Audio(
+                    "audio capture thread exited during initialization".to_string(),
+                ))
             }
         }
     }

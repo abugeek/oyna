@@ -361,7 +361,10 @@ struct CaptureHub {
 
 static HUB: Mutex<Option<Arc<CaptureHub>>> = Mutex::new(None);
 
-fn start_dxgi(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WindowsCaptureControl, CaptureError> {
+fn start_dxgi(
+    monitor: Monitor,
+    flags: Arc<CaptureFlags>,
+) -> Result<WindowsCaptureControl, CaptureError> {
     let released = Arc::new(AtomicBool::new(false));
     let mut registry = HUB
         .lock()
@@ -519,7 +522,9 @@ fn start_wgc_worker(
                     if let Err(error) = child.wait() {
                         tracing::debug!(?error, "child.wait failed");
                     }
-                    return Err(CaptureError::Wgc("WGC worker did not connect to its channel".to_string()));
+                    return Err(CaptureError::Wgc(
+                        "WGC worker did not connect to its channel".to_string(),
+                    ));
                 }
                 thread::sleep(Duration::from_millis(20));
             }
@@ -530,7 +535,9 @@ fn start_wgc_worker(
                 if let Err(error) = child.wait() {
                     tracing::debug!(?error, "child.wait failed");
                 }
-                return Err(CaptureError::Wgc(format!("accept WGC worker channel: {error}")));
+                return Err(CaptureError::Wgc(format!(
+                    "accept WGC worker channel: {error}"
+                )));
             }
         }
     };
@@ -546,7 +553,9 @@ fn start_wgc_worker(
         if let Err(error) = child.wait() {
             tracing::debug!(?error, "child.wait failed");
         }
-        return Err(CaptureError::Wgc(format!("configure WGC worker socket: {error}")));
+        return Err(CaptureError::Wgc(format!(
+            "configure WGC worker socket: {error}"
+        )));
     }
 
     let sink = Arc::clone(&flags.sink);
@@ -585,7 +594,9 @@ fn start_wgc_worker(
             if let Err(error) = child.wait() {
                 tracing::debug!(?error, "child.wait failed");
             }
-            return Err(CaptureError::Thread(format!("spawn WGC worker reader: {error}")));
+            return Err(CaptureError::Thread(format!(
+                "spawn WGC worker reader: {error}"
+            )));
         }
     };
 
@@ -643,7 +654,9 @@ fn start_wgc_worker(
             if let Err(error) = reader.join() {
                 tracing::debug!(?error, "reader.join failed");
             }
-            return Err(CaptureError::Thread(format!("spawn WGC worker controller: {error}")));
+            return Err(CaptureError::Thread(format!(
+                "spawn WGC worker controller: {error}"
+            )));
         }
     };
 
@@ -694,7 +707,9 @@ pub fn run_wgc_worker(
     encode_quality: bool,
 ) -> Result<(), CaptureError> {
     if worker_port == 0 {
-        return Err(CaptureError::Wgc("WGC worker requires --worker-port".to_string()));
+        return Err(CaptureError::Wgc(
+            "WGC worker requires --worker-port".to_string(),
+        ));
     }
     let monitor = windows_capture::monitor::Monitor::from_index(monitor_index)
         .map_err(|error| format!("monitor {monitor_index}: {error:?}"))?;
@@ -769,7 +784,10 @@ impl FrameSink for WgcWorkerSink {
     }
 }
 
-fn start_wgc(monitor: Monitor, flags: Arc<CaptureFlags>) -> Result<WgcCaptureControl, CaptureError> {
+fn start_wgc(
+    monitor: Monitor,
+    flags: Arc<CaptureFlags>,
+) -> Result<WgcCaptureControl, CaptureError> {
     let thread_flags = Arc::clone(&flags);
     let join = thread::Builder::new()
         .name("opv2-win-capture-wgc".to_string())
@@ -1966,9 +1984,7 @@ fn create_converter(
                 None,
                 Some(&raw mut target_texture),
             )
-            .map_err(|error| -> CaptureError {
-                format!("create BGRA8 target: {error}").into()
-            })?;
+            .map_err(|error| -> CaptureError { format!("create BGRA8 target: {error}").into() })?;
         let target_texture = target_texture.ok_or_else(|| -> CaptureError {
             "D3D11 did not create the conversion target"
                 .to_string()
@@ -2008,14 +2024,10 @@ fn create_converter(
         );
         device
             .CreateVertexShader(vertex_bytes, None, Some(&raw mut vertex_shader))
-            .map_err(|error| -> CaptureError {
-                format!("create vertex shader: {error}").into()
-            })?;
+            .map_err(|error| -> CaptureError { format!("create vertex shader: {error}").into() })?;
         device
             .CreatePixelShader(pixel_bytes, None, Some(&raw mut pixel_shader))
-            .map_err(|error| -> CaptureError {
-                format!("create pixel shader: {error}").into()
-            })?;
+            .map_err(|error| -> CaptureError { format!("create pixel shader: {error}").into() })?;
 
         let sampler_desc = D3D11_SAMPLER_DESC {
             Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
@@ -2092,9 +2104,8 @@ fn create_converter(
             })?,
             sampler: sampler
                 .ok_or_else(|| -> CaptureError { "D3D11 did not create the sampler".into() })?,
-            rasterizer: rasterizer.ok_or_else(|| -> CaptureError {
-                "D3D11 did not create the rasterizer".into()
-            })?,
+            rasterizer: rasterizer
+                .ok_or_else(|| -> CaptureError { "D3D11 did not create the rasterizer".into() })?,
             viewport: D3D11_VIEWPORT {
                 TopLeftX: 0.0,
                 TopLeftY: 0.0,
@@ -2354,7 +2365,10 @@ mod tests {
     fn wait_is_immediate_when_a_pipeline_is_due() {
         let now_us = 10_000_000;
         // Due in the past -> wake on the next 1 ms tick.
-        assert_eq!(next_pipeline_wait_ms([now_us - 20_000].into_iter(), now_us), 1);
+        assert_eq!(
+            next_pipeline_wait_ms([now_us - 20_000].into_iter(), now_us),
+            1
+        );
     }
 
     #[test]
@@ -2362,7 +2376,10 @@ mod tests {
         let now_us = 10_000_000;
         // Due in 16.6 ms, capped to 8 ms so a static 120 fps stream is not
         // halved.
-        assert_eq!(next_pipeline_wait_ms([now_us + 16_666].into_iter(), now_us), 8);
+        assert_eq!(
+            next_pipeline_wait_ms([now_us + 16_666].into_iter(), now_us),
+            8
+        );
     }
 
     #[test]

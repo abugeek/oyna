@@ -53,11 +53,9 @@ impl OpusFrameEncoder {
     pub fn encode(&mut self, pcm: &[i16]) -> Result<Vec<u8>, EncodeError> {
         let expected = FRAME_SAMPLES * usize::from(CHANNELS);
         if pcm.len() != expected {
-            return Err(format!(
-                "Opus frame has {} samples, expected {expected}",
-                pcm.len()
-            )
-            .into());
+            return Err(
+                format!("Opus frame has {} samples, expected {expected}", pcm.len()).into(),
+            );
         }
         let length = self
             .encoder
