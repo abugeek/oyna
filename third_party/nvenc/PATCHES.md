@@ -17,7 +17,9 @@ force real IDR frames.
    `?` via a new `NVencError::LibraryLoad` variant (appended last so the
    `NVencResult -> NVencError` transmute discriminants stay valid) and a
    `From<libloading::Error>` impl. Also replaced the `unwrap()` in
-   `NVENCLibrary::create_instance` with `?`.
+   `NVENCLibrary::create_instance` with `?`. The loader is split into
+   `load_library(name)`, so `missing_library_is_an_error_not_a_panic` can
+   exercise the real "DLL not found" path on a machine that has NVENC.
 3. `Drop` impls in `src/safe/{encoder,bitstream,input_buffer}.rs` (RUST-02): no longer
    `unwrap()` (a panic in `Drop` during unwinding aborts); failures are logged with
    `tracing::warn!`. Debug `println!`s in `Drop` replaced with nothing/structured logging.
