@@ -1,3 +1,6 @@
 # List of git revisions to ignore in git blame (e.g. repo-wide formatting changes).
 # Configured via: git config blame.ignoreRevsFile .git-blame-ignore-revs
 # WS-14 will append repo-wide formatting commit hashes below.
+
+# WS-11: edition 2024 migration + cargo fmt --all
+9439c08cfcc725a3f52e707487dff6a1b3943587
