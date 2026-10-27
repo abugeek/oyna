@@ -1,8 +1,12 @@
-// Checks that the UI's IPC command table (ui/src/types/ipc.ts, `IpcCommands`) matches
-// the `#[tauri::command]` functions in src-tauri/src: every command the table lists
-// exists, and each one's argument names agree once Rust's snake_case is turned into the
-// camelCase Tauri uses on the wire. Parameters Tauri injects itself (State, AppHandle,
-// Window, ...) are ignored. Run with `npm run check:ipc`.
+// Checks that the UI's IPC command and event tables (ui/src/types/ipc.ts) match
+// the backend Rust commands and events in src-tauri/src:
+// 1. Every command registered in `generate_handler![...]` in main.rs has an `IpcCommands` entry.
+// 2. Every `IpcCommands` entry exists in Rust and is registered in `generate_handler![...]`.
+// 3. Argument names and arity match (converting snake_case to camelCase).
+// 4. Every event emitted in `src-tauri/src/**` exists in `IpcEvents`, and vice versa.
+// 5. No file in `ui/src/**` (except `ui/src/lib/ipc.ts`) directly imports `invoke` or `listen`.
+//
+// Run with `npm run check:ipc`.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -77,6 +81,22 @@ function rustCommands() {
   return commands;
 }
 
+/** Set of command names registered in tauri::generate_handler![...] in main.rs */
+function rustRegisteredCommands() {
+  const mainText = readFileSync(join(root, "src-tauri", "src", "main.rs"), "utf8").replace(/\r\n/g, "\n");
+  const match = mainText.match(/generate_handler!\[([\s\S]*?)\]/);
+  if (!match) throw new Error("generate_handler! not found in src-tauri/src/main.rs");
+  const registered = new Set();
+  for (const line of match[1].split(",")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("//")) continue;
+    // e.g. stream_client::connect_orchard_stream -> connect_orchard_stream
+    const name = trimmed.split("::").pop().trim();
+    if (name) registered.add(name);
+  }
+  return registered;
+}
+
 /** TypeScript command table -> sorted argument names (null when `args: null`). */
 function tableCommands() {
   const text = readFileSync(join(root, "ui", "src", "types", "ipc.ts"), "utf8").replace(/\r\n/g, "\n");
@@ -135,13 +155,100 @@ function tableCommands() {
   return commands;
 }
 
+/** Set of event names emitted by backend in src-tauri/src/** */
+function rustEvents() {
+  const events = new Set();
+  const emitRegex = /\.(?:emit|emit_to)\(\s*"([^"]+)"/g;
+  const customEventRegex = /CustomEvent\('([^']+)'\)/g;
+  for (const file of rustFiles(join(root, "src-tauri", "src"))) {
+    const text = readFileSync(file, "utf8");
+    for (const match of text.matchAll(emitRegex)) {
+      events.add(match[1]);
+    }
+    for (const match of text.matchAll(customEventRegex)) {
+      events.add(match[1]);
+    }
+  }
+  return events;
+}
+
+/** Set of event names declared in `IpcEvents` in ui/src/types/ipc.ts */
+function tableEvents() {
+  const text = readFileSync(join(root, "ui", "src", "types", "ipc.ts"), "utf8").replace(/\r\n/g, "\n");
+  const start = text.indexOf("export interface IpcEvents {");
+  if (start < 0) throw new Error("IpcEvents not found in ui/src/types/ipc.ts");
+  let depth = 0;
+  let end = start;
+  for (let i = start; i < text.length; i += 1) {
+    if (text[i] === "{") depth += 1;
+    if (text[i] === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
+  }
+  const body = text.slice(start, end);
+  const events = new Set();
+  const entry = /^\s*"([^"]+)":/gm;
+  for (const match of body.matchAll(entry)) {
+    events.add(match[1]);
+  }
+  return events;
+}
+
+/** Check that no file in ui/src (other than lib/ipc.ts) imports raw invoke or listen */
+function checkRestrictedImports() {
+  const violations = [];
+  function scan(dir) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        scan(p);
+      } else if (/\.(ts|tsx|js|jsx)$/.test(entry.name)) {
+        const rel = p.replace(/\\/g, "/");
+        if (rel.endsWith("ui/src/lib/ipc.ts")) continue;
+        const text = readFileSync(p, "utf8");
+        // Check import of invoke from @tauri-apps/api/core
+        const coreImportMatch = text.match(/import\s*\{([^}]*)\}\s*from\s*['"]@tauri-apps\/api\/core['"]/s);
+        if (coreImportMatch && /\binvoke\b/.test(coreImportMatch[1])) {
+          violations.push(`${rel}: raw invoke import from @tauri-apps/api/core is forbidden (use ipc() from lib/ipc.ts)`);
+        }
+        // Check import of listen from @tauri-apps/api/event
+        const eventImportMatch = text.match(/import\s*\{([^}]*)\}\s*from\s*['"]@tauri-apps\/api\/event['"]/s);
+        if (eventImportMatch && /\blisten\b/.test(eventImportMatch[1])) {
+          violations.push(`${rel}: raw listen import from @tauri-apps/api/event is forbidden (use onIpcEvent() from lib/ipc.ts)`);
+        }
+      }
+    }
+  }
+  scan(join(root, "ui", "src"));
+  return violations;
+}
+
+// Events declared in IpcEvents that are known to be pending implementation in WS-06 (TAURI-03)
+const ALLOWED_PENDING_EVENTS = new Set([
+  "host-guest-connected",
+  "host-guest-disconnected",
+  "host-display-switched",
+  "host-clipboard-update",
+]);
+
 const rust = rustCommands();
+const registered = rustRegisteredCommands();
 const table = tableCommands();
 const problems = [];
+
+// Direction 1: TS -> Rust
 for (const [name, tsArgs] of table) {
   const rustArgs = rust.get(name);
   if (!rustArgs) {
     problems.push(`${name}: listed in IpcCommands but no #[tauri::command] has that name`);
+    continue;
+  }
+  if (!registered.has(name)) {
+    problems.push(`${name}: listed in IpcCommands but not registered in generate_handler!`);
     continue;
   }
   const merged = [...new Set(tsArgs)];
@@ -149,12 +256,46 @@ for (const [name, tsArgs] of table) {
     problems.push(`${name}: UI arguments [${merged.join(", ")}] but Rust expects [${rustArgs.join(", ")}]`);
   }
 }
+
+// Direction 2: Rust -> TS (every registered command must be in IpcCommands)
+for (const name of registered) {
+  if (!table.has(name)) {
+    problems.push(`${name}: registered in generate_handler! but missing from IpcCommands`);
+  }
+}
+
+// Event check (bidirectional)
+const emitted = rustEvents();
+const declaredEvents = tableEvents();
+
+for (const event of emitted) {
+  if (!declaredEvents.has(event)) {
+    problems.push(`${event}: emitted in src-tauri/src but missing from IpcEvents`);
+  }
+}
+
+for (const event of declaredEvents) {
+  if (!emitted.has(event) && !ALLOWED_PENDING_EVENTS.has(event)) {
+    problems.push(`${event}: declared in IpcEvents but never emitted in src-tauri/src`);
+  }
+}
+
+// Raw invoke/listen import bans
+for (const violation of checkRestrictedImports()) {
+  problems.push(violation);
+}
+
 if (table.size === 0) {
   problems.push("no commands were read from IpcCommands; the parser needs updating");
 }
+
 if (problems.length > 0) {
-  console.error(`IPC table out of step with src-tauri (${problems.length}):`);
+  console.error(`IPC check failed (${problems.length} problem${problems.length === 1 ? "" : "s"}):`);
   for (const problem of problems) console.error(`  - ${problem}`);
   process.exit(1);
 }
-console.log(`IPC table matches src-tauri: ${table.size} commands checked, ${rust.size} defined in Rust.`);
+
+console.log(
+  `IPC check passed: ${table.size} commands checked (all registered in Rust), ` +
+  `${declaredEvents.size} events verified, raw invoke/listen imports clean.`
+);
