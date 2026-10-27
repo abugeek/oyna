@@ -1,5 +1,14 @@
 //! OrchardPane RFB 3.8 + Apple Screen Sharing (`RFB 003.889`) Protocol Engine.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::indexing_slicing,
+        clippy::cast_possible_truncation,
+        reason = "tests index fixed-size fixtures and use small literal casts"
+    )
+)]
+
 pub mod auth;
 pub mod decoder;
 pub mod encodings;
@@ -92,6 +101,9 @@ pub struct DirtyRect {
 ///   +6..8: u16 (LE) h
 ///   +8..8+(w*h*4): [u8] rgba
 pub fn pack_binary_frame_batch(frame_w: u16, frame_h: u16, rects: &[DirtyRect]) -> Vec<u8> {
+    // The wire rect-count is u16; drop any excess rather than truncating the
+    // count and desynchronising the packed payload.
+    let rects = rects.get(..usize::from(u16::MAX)).unwrap_or(rects);
     let mut total_size = 8usize;
     for r in rects {
         total_size += 8 + r.rgba.len();
@@ -99,7 +111,7 @@ pub fn pack_binary_frame_batch(frame_w: u16, frame_h: u16, rects: &[DirtyRect]) 
     let mut out = Vec::with_capacity(total_size);
     out.extend_from_slice(&frame_w.to_le_bytes());
     out.extend_from_slice(&frame_h.to_le_bytes());
-    out.extend_from_slice(&(rects.len() as u16).to_le_bytes());
+    out.extend_from_slice(&u16::try_from(rects.len()).unwrap_or(u16::MAX).to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes()); // flags
 
     for r in rects {
@@ -474,11 +486,12 @@ impl RfbWriter {
     }
 
     pub async fn set_encodings(&mut self, encodings: &[Encoding]) -> Result<(), RfbError> {
-        let mut buf = BytesMut::with_capacity(4 + encodings.len() * 4);
+        let count = encodings.len().min(usize::from(u16::MAX));
+        let mut buf = BytesMut::with_capacity(4 + count * 4);
         buf.put_u8(2);
         buf.put_u8(0);
-        buf.put_u16(encodings.len() as u16);
-        for enc in encodings {
+        buf.put_u16(u16::try_from(count).unwrap_or(u16::MAX));
+        for enc in encodings.iter().take(count) {
             buf.put_i32(enc.code());
         }
         self.writer.write_all(&buf).await?;
@@ -592,10 +605,13 @@ impl RfbWriter {
 
     pub async fn send_client_cut_text(&mut self, text: &str) -> Result<(), RfbError> {
         let bytes = text.as_bytes();
+        let len = u32::try_from(bytes.len()).map_err(|_| {
+            RfbError::Protocol(format!("ClientCutText length {} exceeds u32", bytes.len()))
+        })?;
         let mut buf = BytesMut::with_capacity(8 + bytes.len());
         buf.put_u8(6);
         buf.put_bytes(0, 3);
-        buf.put_u32(bytes.len() as u32);
+        buf.put_u32(len);
         buf.put_slice(bytes);
         self.writer.write_all(&buf).await?;
         self.writer.flush().await?;
@@ -603,9 +619,12 @@ impl RfbWriter {
     }
 
     pub async fn send_file_chunk(&mut self, payload: &[u8]) -> Result<(), RfbError> {
+        let len = u32::try_from(payload.len()).map_err(|_| {
+            RfbError::Protocol(format!("FileChunk length {} exceeds u32", payload.len()))
+        })?;
         let mut buf = BytesMut::with_capacity(5 + payload.len());
         buf.put_u8(251); // RFB Extension 251 for OrchardPane file transfer
-        buf.put_u32(payload.len() as u32);
+        buf.put_u32(len);
         buf.put_slice(payload);
         self.writer.write_all(&buf).await?;
         self.writer.flush().await?;
@@ -619,9 +638,15 @@ impl RfbWriter {
         let json_bytes = serde_json::to_vec(ctrl).map_err(|e| {
             RfbError::Protocol(format!("Failed to serialize OrchardWireControl: {e}"))
         })?;
+        let len = u32::try_from(json_bytes.len()).map_err(|_| {
+            RfbError::Protocol(format!(
+                "OrchardWireControl length {} exceeds u32",
+                json_bytes.len()
+            ))
+        })?;
         let mut buf = BytesMut::with_capacity(5 + json_bytes.len());
         buf.put_u8(252);
-        buf.put_u32(json_bytes.len() as u32);
+        buf.put_u32(len);
         buf.put_slice(&json_bytes);
         self.writer.write_all(&buf).await?;
         self.writer.flush().await?;
@@ -631,9 +656,15 @@ impl RfbWriter {
     pub async fn send_audio_packet(&mut self, pkt: &AudioPacket) -> Result<(), RfbError> {
         let json_bytes = serde_json::to_vec(pkt)
             .map_err(|e| RfbError::Protocol(format!("Failed to serialize AudioPacket: {e}")))?;
+        let len = u32::try_from(json_bytes.len()).map_err(|_| {
+            RfbError::Protocol(format!(
+                "AudioPacket length {} exceeds u32",
+                json_bytes.len()
+            ))
+        })?;
         let mut buf = BytesMut::with_capacity(5 + json_bytes.len());
         buf.put_u8(253);
-        buf.put_u32(json_bytes.len() as u32);
+        buf.put_u32(len);
         buf.put_slice(&json_bytes);
         self.writer.write_all(&buf).await?;
         self.writer.flush().await?;

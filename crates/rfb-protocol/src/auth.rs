@@ -19,7 +19,9 @@ pub fn reverse_bits(b: u8) -> u8 {
 pub fn compute_vnc_response(challenge: &[u8; 16], password: &str) -> Result<[u8; 16], RfbError> {
     let mut key = [0u8; 8];
     for (i, byte) in password.as_bytes().iter().take(8).enumerate() {
-        key[i] = reverse_bits(*byte);
+        if let Some(slot) = key.get_mut(i) {
+            *slot = reverse_bits(*byte);
+        }
     }
 
     let cipher = Des::new_from_slice(&key)
@@ -131,13 +133,27 @@ pub fn build_ard_auth_payload(
 
     let user_bytes = username.as_bytes();
     let user_copy_len = user_bytes.len().min(63);
-    credentials_block[..user_copy_len].copy_from_slice(&user_bytes[..user_copy_len]);
-    credentials_block[user_copy_len] = 0;
+    if let (Some(dst), Some(src)) = (
+        credentials_block.get_mut(..user_copy_len),
+        user_bytes.get(..user_copy_len),
+    ) {
+        dst.copy_from_slice(src);
+    }
+    if let Some(slot) = credentials_block.get_mut(user_copy_len) {
+        *slot = 0;
+    }
 
     let pass_bytes = password.as_bytes();
     let pass_copy_len = pass_bytes.len().min(63);
-    credentials_block[64..64 + pass_copy_len].copy_from_slice(&pass_bytes[..pass_copy_len]);
-    credentials_block[64 + pass_copy_len] = 0;
+    if let (Some(dst), Some(src)) = (
+        credentials_block.get_mut(64..64 + pass_copy_len),
+        pass_bytes.get(..pass_copy_len),
+    ) {
+        dst.copy_from_slice(src);
+    }
+    if let Some(slot) = credentials_block.get_mut(64 + pass_copy_len) {
+        *slot = 0;
+    }
 
     let cipher = Aes128::new(&aes_key);
     for chunk in credentials_block.as_chunks_mut::<16>().0 {
@@ -150,10 +166,14 @@ pub fn build_ard_auth_payload(
 
 pub fn pad_be_bytes(raw: &[u8], target_len: usize) -> Vec<u8> {
     if raw.len() >= target_len {
-        raw[raw.len() - target_len..].to_vec()
+        raw.get(raw.len() - target_len..)
+            .map(<[u8]>::to_vec)
+            .unwrap_or_default()
     } else {
         let mut out = vec![0u8; target_len];
-        out[target_len - raw.len()..].copy_from_slice(raw);
+        if let Some(dst) = out.get_mut(target_len - raw.len()..) {
+            dst.copy_from_slice(raw);
+        }
         out
     }
 }

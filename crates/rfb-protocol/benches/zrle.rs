@@ -1,6 +1,11 @@
 //! ZRLE encoder throughput for the two tile shapes that dominate real screens:
 //! a photo-like tile with many colours and a text-like tile with very few.
 
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "the 64x64 fixture keeps every channel value below 256"
+)]
+
 use std::hint::black_box;
 use std::time::Duration;
 

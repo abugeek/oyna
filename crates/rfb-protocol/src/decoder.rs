@@ -331,10 +331,17 @@ impl FrameDecoder {
                 for row in 0..(h as usize) {
                     for col in 0..(w as usize) {
                         let px_idx = (row * (w as usize) + col) * 4;
-                        let mask_byte = mask[row * mask_row_bytes + (col / 8)];
+                        let Some(mask_byte) = mask.get(row * mask_row_bytes + (col / 8)).copied()
+                        else {
+                            continue;
+                        };
                         let bit = (mask_byte >> (7 - (col % 8))) & 1;
-                        pixels.swap(px_idx, px_idx + 2);
-                        pixels[px_idx + 3] = if bit == 1 { 255 } else { 0 };
+                        if let Some(px) = pixels.get_mut(px_idx..px_idx + 4) {
+                            px.swap(0, 2);
+                            if let Some(alpha) = px.get_mut(3) {
+                                *alpha = if bit == 1 { 255 } else { 0 };
+                            }
+                        }
                     }
                 }
                 Ok(Some(DecodedUpdate::Cursor(CursorShape {
@@ -357,14 +364,25 @@ impl FrameDecoder {
                     ));
                 }
 
-                let flags = payload[0];
+                let Some(flags) = payload.first().copied() else {
+                    return Err(RfbError::Protocol(
+                        "OrchardStream payload too short (< 5 bytes)".to_string(),
+                    ));
+                };
                 let is_xor_delta = (flags & 0x01) != 0;
                 let is_lz4 = (flags & 0x02) != 0;
 
-                let uncompressed_len =
-                    u32::from_le_bytes(payload[1..5].try_into().map_err(|_| {
-                        RfbError::Protocol("Invalid uncompressed length header".to_string())
-                    })?) as usize;
+                let uncompressed_len = u32::from_le_bytes(
+                    payload
+                        .get(1..5)
+                        .ok_or_else(|| {
+                            RfbError::Protocol("Invalid uncompressed length header".to_string())
+                        })?
+                        .try_into()
+                        .map_err(|_| {
+                            RfbError::Protocol("Invalid uncompressed length header".to_string())
+                        })?,
+                ) as usize;
 
                 if uncompressed_len != expected_len {
                     return Err(RfbError::Protocol(format!(
@@ -372,7 +390,7 @@ impl FrameDecoder {
                     )));
                 }
 
-                let compressed_data = &payload[5..];
+                let compressed_data = payload.get(5..).unwrap_or_default();
                 let decompressed = if is_lz4 {
                     lz4_flex::decompress(compressed_data, uncompressed_len).map_err(|e| {
                         RfbError::Protocol(format!("OrchardStream LZ4 decompress failed: {e}"))
@@ -457,7 +475,12 @@ impl FrameDecoder {
         }
         let x1 = (x0 + usize::from(w)).min(fw);
         let y1 = (y0 + usize::from(h)).min(fh);
-        Some((x0 as u16, y0 as u16, (x1 - x0) as u16, (y1 - y0) as u16))
+        Some((
+            u16::try_from(x0).unwrap_or(0),
+            u16::try_from(y0).unwrap_or(0),
+            u16::try_from(x1 - x0).unwrap_or(0),
+            u16::try_from(y1 - y0).unwrap_or(0),
+        ))
     }
 
     fn resize_canvas(&mut self, width: u16, height: u16) -> Result<bool, RfbError> {
@@ -473,11 +496,11 @@ impl FrameDecoder {
         for row in 0..copy_rows {
             let old_start = row * old_stride;
             let new_start = row * new_stride;
-            if old_start + copy_bytes <= self.canvas_rgba.len()
-                && new_start + copy_bytes <= next.len()
-            {
-                next[new_start..new_start + copy_bytes]
-                    .copy_from_slice(&self.canvas_rgba[old_start..old_start + copy_bytes]);
+            if let (Some(dst), Some(src)) = (
+                next.get_mut(new_start..new_start + copy_bytes),
+                self.canvas_rgba.get(old_start..old_start + copy_bytes),
+            ) {
+                dst.copy_from_slice(src);
             }
         }
         self.width = width;
@@ -498,11 +521,11 @@ impl FrameDecoder {
         for row in 0..usize::from(vh) {
             let dst_start = (usize::from(vy) + row) * stride + usize::from(vx) * 4;
             let src_start = (src_y + row) * src_stride + src_x;
-            if dst_start + row_bytes <= self.canvas_rgba.len()
-                && src_start + row_bytes <= rgba.len()
-            {
-                self.canvas_rgba[dst_start..dst_start + row_bytes]
-                    .copy_from_slice(&rgba[src_start..src_start + row_bytes]);
+            if let (Some(dst), Some(src)) = (
+                self.canvas_rgba.get_mut(dst_start..dst_start + row_bytes),
+                rgba.get(src_start..src_start + row_bytes),
+            ) {
+                dst.copy_from_slice(src);
             }
         }
     }
@@ -620,9 +643,11 @@ fn crop_rgba(
     for row in 0..usize::from(height) {
         let src_start = (offset_y + row) * src_stride + offset_x * 4;
         let dst_start = row * dst_stride;
-        if src_start + row_bytes <= src.len() {
-            out[dst_start..dst_start + row_bytes]
-                .copy_from_slice(&src[src_start..src_start + row_bytes]);
+        if let (Some(dst), Some(src)) = (
+            out.get_mut(dst_start..dst_start + row_bytes),
+            src.get(src_start..src_start + row_bytes),
+        ) {
+            dst.copy_from_slice(src);
         }
     }
     out
@@ -661,7 +686,9 @@ async fn read_exact_dynamic<R: AsyncReadExt + Unpin>(
         let chunk = remaining.min(READ_CHUNK_BYTES);
         let start = out.len();
         out.resize(start + chunk, 0);
-        stream.read_exact(&mut out[start..]).await?;
+        if let Some(slice) = out.get_mut(start..) {
+            stream.read_exact(slice).await?;
+        }
         remaining -= chunk;
     }
     Ok(out)
@@ -691,10 +718,16 @@ pub fn decompress_stream_chunk(
         let before_in = decomp.total_in();
         let before_out = decomp.total_out();
         let status = decomp
-            .decompress_vec(&compressed[in_offset..], &mut out, FlushDecompress::Sync)
+            .decompress_vec(
+                compressed.get(in_offset..).unwrap_or_default(),
+                &mut out,
+                FlushDecompress::Sync,
+            )
             .map_err(|e| RfbError::Decode(format!("zlib stream error: {e}")))?;
-        let consumed = (decomp.total_in() - before_in) as usize;
-        let produced = (decomp.total_out() - before_out) as usize;
+        let consumed = usize::try_from(decomp.total_in() - before_in)
+            .map_err(|_| RfbError::Decode("zlib input offset exceeds usize".to_string()))?;
+        let produced = usize::try_from(decomp.total_out() - before_out)
+            .map_err(|_| RfbError::Decode("zlib output offset exceeds usize".to_string()))?;
         in_offset += consumed;
 
         if out.len() > max_output {
@@ -740,9 +773,11 @@ pub fn bgra_to_rgba_in_place(buf: &mut [u8]) {
 #[inline]
 fn read_cpixel(data: &[u8], cursor: &mut usize) -> Result<[u8; 4], RfbError> {
     let end = cursor.saturating_add(3);
-    let chunk = data
+    let chunk: [u8; 3] = data
         .get(*cursor..end)
-        .ok_or_else(|| RfbError::Decode("ZRLE CPIXEL data truncated".to_string()))?;
+        .ok_or_else(|| RfbError::Decode("ZRLE CPIXEL data truncated".to_string()))?
+        .try_into()
+        .map_err(|_| RfbError::Decode("ZRLE CPIXEL data truncated".to_string()))?;
     *cursor = end;
     Ok([chunk[2], chunk[1], chunk[0], 255])
 }
@@ -862,7 +897,9 @@ pub fn decode_zrle_tiles(data: &[u8], width: u16, height: u16) -> Result<Vec<u8>
                         for col in 0..tw {
                             let px = read_cpixel(data, &mut cursor)?;
                             let offset = row_offset + col * 4;
-                            out[offset..offset + 4].copy_from_slice(&px);
+                            if let Some(dst) = out.get_mut(offset..offset + 4) {
+                                dst.copy_from_slice(&px);
+                            }
                         }
                     }
                 }
@@ -897,12 +934,20 @@ pub fn decode_zrle_tiles(data: &[u8], width: u16, height: u16) -> Result<Vec<u8>
                         let row_offset = (tile_px_y + row) * stride + tile_px_x * 4;
                         for col in 0..tw {
                             let bit = col * bpp;
-                            let byte = data[row_start + bit / 8];
+                            let Some(byte) = data.get(row_start + bit / 8).copied() else {
+                                return Err(RfbError::Decode(
+                                    "ZRLE packed-palette tile data truncated".to_string(),
+                                ));
+                            };
                             let shift = 8 - bpp - (bit % 8);
                             let index = usize::from((byte >> shift) & mask)
                                 .min(palette_size.saturating_sub(1));
                             let offset = row_offset + col * 4;
-                            out[offset..offset + 4].copy_from_slice(&palette[index]);
+                            if let (Some(dst), Some(color)) =
+                                (out.get_mut(offset..offset + 4), palette.get(index))
+                            {
+                                dst.copy_from_slice(color);
+                            }
                         }
                     }
                 }
@@ -936,11 +981,15 @@ pub fn decode_zrle_tiles(data: &[u8], width: u16, height: u16) -> Result<Vec<u8>
                     while pixel < total {
                         let index_byte = read_data_byte(data, &mut cursor)?;
                         let palette_index = usize::from(index_byte & 0x7F).min(palette_size - 1);
-                        let color = palette[palette_index];
+                        let color = palette.get(palette_index).copied().ok_or_else(|| {
+                            RfbError::Decode("ZRLE palette index out of range".to_string())
+                        })?;
                         if (index_byte & 0x80) == 0 {
                             let offset =
                                 (tile_px_y + pixel / tw) * stride + (tile_px_x + pixel % tw) * 4;
-                            out[offset..offset + 4].copy_from_slice(&color);
+                            if let Some(dst) = out.get_mut(offset..offset + 4) {
+                                dst.copy_from_slice(&color);
+                            }
                             pixel += 1;
                         } else {
                             let run_len = read_run_length(data, &mut cursor)?;
