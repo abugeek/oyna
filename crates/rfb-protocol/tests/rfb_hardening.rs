@@ -12,7 +12,8 @@ use orchardpane_rfb_protocol::limits::{
     MAX_CUT_TEXT_LEN, MAX_FILE_CHUNK_LEN, MAX_WIRE_CONTROL_LEN,
 };
 use orchardpane_rfb_protocol::{
-    start_rfb_server, GuestEvent, HostAuthMode, HostConfig, HostServerHandle, OrchardWireControl,
+    start_rfb_server_with_timeouts, GuestEvent, HostAuthMode, HostConfig, HostServerHandle,
+    OrchardWireControl,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -28,6 +29,19 @@ struct TestServer {
 
 impl TestServer {
     async fn start(view_only: bool) -> Self {
+        Self::start_with_timeouts(
+            view_only,
+            Duration::from_secs(10),
+            Some(Duration::from_secs(60)),
+        )
+        .await
+    }
+
+    async fn start_with_timeouts(
+        view_only: bool,
+        handshake_timeout: Duration,
+        idle_timeout: Option<Duration>,
+    ) -> Self {
         let (frame_tx, _frame_rx) = broadcast::channel(4);
         let (event_tx, events) = mpsc::channel(32);
         let config = HostConfig {
@@ -39,9 +53,15 @@ impl TestServer {
             height: 48,
             default_view_only: view_only,
         };
-        let handle = start_rfb_server(config, frame_tx, event_tx)
-            .await
-            .expect("server start failed");
+        let handle = start_rfb_server_with_timeouts(
+            config,
+            frame_tx,
+            event_tx,
+            handshake_timeout,
+            idle_timeout,
+        )
+        .await
+        .expect("server start failed");
         Self { handle, events }
     }
 
@@ -82,7 +102,10 @@ impl TestServer {
             .await
             .expect("no ClientConnected event")
             .expect("event channel closed");
-        assert!(matches!(event, GuestEvent::ClientConnected { .. }), "{event:?}");
+        assert!(
+            matches!(event, GuestEvent::ClientConnected { .. }),
+            "{event:?}"
+        );
     }
 }
 
@@ -167,7 +190,10 @@ async fn rejects_oversized_cut_text() {
     tokio::spawn(spawn_payload(writer, message));
 
     assert_no_control_events(&mut server.events).await;
-    assert!(expect_eof(&mut reader).await, "session must close after an oversized ClientCutText");
+    assert!(
+        expect_eof(&mut reader).await,
+        "session must close after an oversized ClientCutText"
+    );
     server.handle.stop();
 }
 
@@ -186,7 +212,10 @@ async fn rejects_oversized_file_chunk() {
     tokio::spawn(spawn_payload(writer, message));
 
     assert_no_control_events(&mut server.events).await;
-    assert!(expect_eof(&mut reader).await, "session must close after an oversized FileChunk");
+    assert!(
+        expect_eof(&mut reader).await,
+        "session must close after an oversized FileChunk"
+    );
     server.handle.stop();
 }
 
@@ -205,7 +234,10 @@ async fn rejects_oversized_wire_control() {
     tokio::spawn(spawn_payload(writer, message));
 
     assert_no_control_events(&mut server.events).await;
-    assert!(expect_eof(&mut reader).await, "session must close after an oversized OrchardWireControl");
+    assert!(
+        expect_eof(&mut reader).await,
+        "session must close after an oversized OrchardWireControl"
+    );
     server.handle.stop();
 }
 
@@ -219,7 +251,10 @@ async fn view_only_cannot_inject_after_oversized_control() {
     let mut message = vec![252u8];
     let declared = usize::try_from(MAX_WIRE_CONTROL_LEN).unwrap() + injected.len();
     message.extend_from_slice(&u32::try_from(declared).unwrap().to_be_bytes());
-    message.extend(std::iter::repeat_n(b' ', usize::try_from(MAX_WIRE_CONTROL_LEN).unwrap()));
+    message.extend(std::iter::repeat_n(
+        b' ',
+        usize::try_from(MAX_WIRE_CONTROL_LEN).unwrap(),
+    ));
     message.extend_from_slice(&injected);
 
     let (mut reader, writer) = client.into_split();
@@ -248,7 +283,10 @@ async fn view_only_rejects_file_chunk() {
 
     // The connection must still be aligned: a Ping still gets its Pong.
     let ping = serde_json::to_vec(&OrchardWireControl::Ping { timestamp_us: 42 }).unwrap();
-    writer.write_all(&length_prefixed(252, &ping)).await.unwrap();
+    writer
+        .write_all(&length_prefixed(252, &ping))
+        .await
+        .unwrap();
     writer.flush().await.unwrap();
     read_pong(&mut reader).await;
     server.handle.stop();
@@ -271,8 +309,32 @@ async fn view_only_rejects_key_and_pointer() {
     assert_no_control_events(&mut server.events).await;
 
     let ping = serde_json::to_vec(&OrchardWireControl::Ping { timestamp_us: 7 }).unwrap();
-    writer.write_all(&length_prefixed(252, &ping)).await.unwrap();
+    writer
+        .write_all(&length_prefixed(252, &ping))
+        .await
+        .unwrap();
     writer.flush().await.unwrap();
     read_pong(&mut reader).await;
+    server.handle.stop();
+}
+
+#[tokio::test]
+async fn idle_timeout_drops_client() {
+    let mut server = TestServer::start_with_timeouts(
+        false,
+        Duration::from_secs(5),
+        Some(Duration::from_millis(100)),
+    )
+    .await;
+    let client = server.connect().await;
+    server.drain_connected().await;
+
+    // Keep the write half alive so the only source of EOF is the host's idle
+    // deadline, not our own shutdown.
+    let (mut reader, _writer) = client.into_split();
+    assert!(
+        expect_eof(&mut reader).await,
+        "an idle guest must be disconnected after its deadline"
+    );
     server.handle.stop();
 }

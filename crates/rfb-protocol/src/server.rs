@@ -672,6 +672,28 @@ pub async fn start_rfb_server(
     frame_tx: broadcast::Sender<ServerFrame>,
     guest_event_tx: mpsc::Sender<GuestEvent>,
 ) -> Result<Arc<HostServerHandle>, RfbError> {
+    start_rfb_server_with_timeouts(
+        config,
+        frame_tx,
+        guest_event_tx,
+        HANDSHAKE_TIMEOUT,
+        Some(DEFAULT_IDLE_TIMEOUT),
+    )
+    .await
+}
+
+/// Starts the RFB host server with explicit session deadlines.
+///
+/// `idle_timeout` closes a guest that sends no message for that long; pass
+/// `None` to leave the session open indefinitely. The handshake timeout covers
+/// the version, security and `ServerInit` exchange.
+pub async fn start_rfb_server_with_timeouts(
+    config: HostConfig,
+    frame_tx: broadcast::Sender<ServerFrame>,
+    guest_event_tx: mpsc::Sender<GuestEvent>,
+    handshake_timeout: std::time::Duration,
+    idle_timeout: Option<std::time::Duration>,
+) -> Result<Arc<HostServerHandle>, RfbError> {
     let mut bound_listener = None;
     let mut final_port = config.port;
 
@@ -764,8 +786,8 @@ pub async fn start_rfb_server(
                                     kick_notify,
                                     shutdown_for_session,
                                     session_latest_display_list,
-                                    HANDSHAKE_TIMEOUT,
-                                    Some(DEFAULT_IDLE_TIMEOUT),
+                                    handshake_timeout,
+                                    idle_timeout,
                                 ).await {
                                     tracing::warn!(guest_id = %session_guest_id, "RFB guest session ended: {err}");
                                 }
@@ -1910,6 +1932,36 @@ mod tests {
         assert_eq!(
             decoder.canvas_rgba, clean_frame,
             "Canvas must be fully healed by keyframe"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn handshake_times_out() {
+        let config = HostConfig {
+            bind_addr: "127.0.0.1".to_string(),
+            port: 0,
+            auth_mode: HostAuthMode::None,
+            name: "HandshakeTimeoutTest".to_string(),
+            width: 64,
+            height: 48,
+            default_view_only: false,
+        };
+        let (_client, server) = tokio::io::duplex(1024);
+        let task = tokio::spawn(run_client_session_for_fuzz(
+            server,
+            config,
+            HANDSHAKE_TIMEOUT,
+            None,
+        ));
+
+        // Let the session write its banner and block on the client banner.
+        tokio::task::yield_now().await;
+        tokio::time::advance(HANDSHAKE_TIMEOUT + std::time::Duration::from_millis(1)).await;
+
+        let result = task.await.expect("session task panicked");
+        assert!(
+            matches!(result, Err(RfbError::HandshakeTimeout(_))),
+            "expected HandshakeTimeout, got {result:?}"
         );
     }
 

@@ -9,8 +9,8 @@ pub mod server;
 
 pub use server::{
     build_server_cut_text, encode_orchard_xor_rect, encode_raw_rect, encode_zrle_rect,
-    start_rfb_server, GuestEvent, GuestInfo, HostAuthMode, HostConfig, HostServerHandle,
-    ServerFrame, ServerRect,
+    start_rfb_server, start_rfb_server_with_timeouts, GuestEvent, GuestInfo, HostAuthMode,
+    HostConfig, HostServerHandle, ServerFrame, ServerRect,
 };
 
 use bytes::{BufMut, BytesMut};
