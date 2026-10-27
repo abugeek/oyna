@@ -45,14 +45,10 @@ fn zrle_bench(c: &mut Criterion) {
     group.sample_size(50);
 
     group.bench_function("photo_like", |b| {
-        b.iter(|| {
-            encode_zrle_rect(black_box(&photo), SIZE, 0, 0, SIZE, SIZE).expect("ZRLE encode failed")
-        });
+        b.iter(|| encode_zrle_rect(black_box(&photo), SIZE, 0, 0, SIZE, SIZE));
     });
     group.bench_function("text_like", |b| {
-        b.iter(|| {
-            encode_zrle_rect(black_box(&text), SIZE, 0, 0, SIZE, SIZE).expect("ZRLE encode failed")
-        });
+        b.iter(|| encode_zrle_rect(black_box(&text), SIZE, 0, 0, SIZE, SIZE));
     });
     group.finish();
 }

@@ -119,10 +119,10 @@ async fn assert_no_control_events(events: &mut mpsc::Receiver<GuestEvent>) {
             return;
         }
         match tokio::time::timeout(remaining, events.recv()).await {
-            Err(_) => return,
-            Ok(None) => return,
-            Ok(Some(GuestEvent::ClientConnected { .. }))
-            | Ok(Some(GuestEvent::ClientDisconnected { .. })) => {}
+            Err(_) | Ok(None) => return,
+            Ok(Some(
+                GuestEvent::ClientConnected { .. } | GuestEvent::ClientDisconnected { .. },
+            )) => {}
             Ok(Some(event)) => panic!("unexpected host-state event: {event:?}"),
         }
     }
@@ -137,7 +137,7 @@ async fn expect_eof(reader: &mut OwnedReadHalf) -> bool {
     let mut byte = [0u8; 1];
     matches!(
         tokio::time::timeout(EVENT_WINDOW, reader.read(&mut byte)).await,
-        Ok(Ok(0)) | Ok(Err(_))
+        Ok(Ok(0) | Err(_))
     )
 }
 

@@ -291,8 +291,10 @@ async fn read_client_message<R: AsyncRead + Unpin>(
             let mut enc_bytes = vec![0u8; enc_len];
             reader.read_exact(&mut enc_bytes).await?;
             let encodings = enc_bytes
-                .chunks_exact(4)
-                .map(|chunk| i32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|chunk| i32::from_be_bytes(*chunk))
                 .collect();
             Ok(ClientMessage::SetEncodings(encodings))
         }
@@ -617,11 +619,7 @@ pub fn encode_orchard_xor_rect(
     let row_bytes = (rw as usize) * 4;
     let total_bytes = (rw as usize) * (rh as usize) * 4;
 
-    let frame_height = if stride == 0 {
-        0
-    } else {
-        curr_frame.len() / stride
-    };
+    let frame_height = curr_frame.len().checked_div(stride).unwrap_or(0);
     let fb = Size::new(frame_width, u16::try_from(frame_height).unwrap_or(u16::MAX));
     if Rect::new(rx, ry, rw, rh).checked_within(fb).is_none() {
         return Err(RfbError::RectOutOfBounds(format!(
@@ -1145,9 +1143,10 @@ where
                 read_client_message(msg_type, &mut reader).await
             };
             let parsed = match idle_timeout {
-                Some(limit) => match tokio::time::timeout(limit, read_message).await {
-                    Ok(result) => result,
-                    Err(_) => {
+                Some(limit) => {
+                    if let Ok(result) = tokio::time::timeout(limit, read_message).await {
+                        result
+                    } else {
                         tracing::warn!(
                             guest_id = %gid_str,
                             timeout = ?limit,
@@ -1155,7 +1154,7 @@ where
                         );
                         return Err(RfbError::PeerTimeout(limit));
                     }
-                },
+                }
                 None => read_message.await,
             };
             let message = match parsed {
