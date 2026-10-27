@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { warnOnReject, useIpcEvent } from "./ipc";
+import { warnOnReject, useIpcEvent, prepareFileTransferPayload } from "./ipc";
 import * as eventApi from "@tauri-apps/api/event";
 
 // @ts-expect-error configure react act environment
@@ -84,6 +84,17 @@ describe("ipc library helpers", () => {
 
       // unlisten should have been immediately called upon resolution
       expect(unlistenMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("prepareFileTransferPayload", () => {
+    it("serializes payload as a JSON sequence for Serde Vec<u8> compatibility", () => {
+      const bytes = new Uint8Array([10, 20, 30]);
+      const payload = prepareFileTransferPayload("mac-1", "test.bin", bytes);
+      const json = JSON.stringify(payload);
+      const parsed = JSON.parse(json) as { data: unknown };
+      expect(Array.isArray(parsed.data)).toBe(true);
+      expect(parsed.data).toEqual([10, 20, 30]);
     });
   });
 });

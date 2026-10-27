@@ -353,7 +353,7 @@ export interface IpcCommands {
   trigger_mac_gesture: { args: { macId: string; gesture: MacSystemGesture }; result: void };
   send_clipboard_to_mac: { args: { macId: string; text: string }; result: void };
   switch_remote_display: { args: { macId: string; displayId: number }; result: void };
-  transfer_file_to_peer: { args: { macId: string; fileName: string; data: number[] | Uint8Array }; result: string };
+  transfer_file_to_peer: { args: { macId: string; fileName: string; data: number[] }; result: string };
   set_streaming_quality_mode: { args: { macId: string | null; mode: StreamingQualityMode }; result: void };
   get_streaming_metrics: { args: { macId: string | null }; result: StreamingMetrics };
   report_qos_feedback: { args: { macId?: string | null; feedback: ControlMessage }; result: void };
@@ -468,7 +468,7 @@ export interface IpcCommands {
   native_video_supports_codec: { args: { codec: number }; result: boolean };
   // Misc
   write_local_clipboard: { args: { text: string }; result: void };
-  save_debug_frame: { args: { width: number; height: number; rgba: number[] | Uint8Array }; result: string };
+  save_debug_frame: { args: { width: number; height: number; rgba: number[] }; result: string };
   stream_test_config: { args: null; result: StreamTestConfig };
   stream_default_host: { args: null; result: string | null };
   ui_trace: { args: { event: string; detail?: string | null }; result: void };

@@ -84,3 +84,23 @@ export function useIpcEvent<K extends keyof IpcEvents>(
     };
   }, [name]);
 }
+
+/**
+ * Prepares file payload for transfer_file_to_peer.
+ * Tauri JSON-serializes IPC arguments; a raw Uint8Array nested in an args object
+ * serializes as {"0": 1, ...} rather than a JSON array sequence, breaking Serde
+ * deserialization for Vec<u8>. We must convert to Array.from(bytes).
+ * A binary streaming channel is WS-06's cross-workstream request.
+ */
+export function prepareFileTransferPayload(
+  macId: string,
+  fileName: string,
+  bytes: Uint8Array,
+): { macId: string; fileName: string; data: number[] } {
+  return {
+    macId,
+    fileName,
+    // WS-06 cross-workstream request: binary streaming channel for transfer_file_to_peer
+    data: Array.from(bytes),
+  };
+}
