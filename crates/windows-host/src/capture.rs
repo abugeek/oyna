@@ -1190,6 +1190,27 @@ impl SessionPipeline {
         self.flags.force_keyframe.store(true, Ordering::Relaxed);
         self.retry_after = Some(Instant::now() + Duration::from_secs(1));
     }
+
+    /// When the capture loop next needs to service this pipeline, in the
+    /// `capture_host_us` timebase. `None` means "no deadline before the
+    /// loop's 8 ms cap".
+    fn next_deadline_us(&self, now_us: u64) -> Option<u64> {
+        if let Some(at) = self.retry_after {
+            if let Some(remaining) = at.checked_duration_since(Instant::now()) {
+                let remaining_us = u64::try_from(remaining.as_micros()).unwrap_or(u64::MAX);
+                return Some(now_us.saturating_add(remaining_us));
+            }
+        }
+        let desired_fps = self.flags.desired_fps.load(Ordering::Relaxed).clamp(1, 240);
+        let frame_interval_us = 1_000_000 / u64::from(desired_fps);
+        pipeline_deadline_us(
+            self.state.is_some(),
+            self.state.as_ref().and_then(|s| s.last_encoded_capture_us),
+            self.state.as_ref().and_then(|s| s.last_copied_capture_us),
+            frame_interval_us,
+            now_us,
+        )
+    }
 }
 
 impl Drop for SessionPipeline {
@@ -1414,6 +1435,45 @@ fn create_last_frame_texture(
     texture
 }
 
+/// Next wake-up for one pipeline in the `capture_host_us` timebase. A
+/// pipeline without encoder state (or without its first timestamps) must be
+/// serviced on the next iteration, so the deadline is "now".
+fn pipeline_deadline_us(
+    has_state: bool,
+    last_encoded_us: Option<u64>,
+    last_copied_us: Option<u64>,
+    frame_interval_us: u64,
+    now_us: u64,
+) -> Option<u64> {
+    if !has_state {
+        return Some(now_us);
+    }
+    match (last_encoded_us, last_copied_us) {
+        (None, _) | (_, None) => Some(now_us),
+        (Some(encoded), Some(copied)) => {
+            let encode_due = encoded.saturating_add(frame_interval_us);
+            let copy_due = copied.saturating_add(frame_interval_us * 3 / 4);
+            Some(encode_due.min(copy_due))
+        }
+    }
+}
+
+/// How long `acquire_next_frame` may block before a pipeline deadline, in
+/// milliseconds. Capped at 8 ms: on a static desktop the loop must still
+/// wake fast enough to refresh the stream from the last encoded texture at
+/// up to 120 fps, and a full 16 ms wait would cap that at roughly 60 fps.
+/// `acquire_next_frame` itself returns as soon as the desktop changes, so
+/// this only bounds the idle wait; it never makes the loop spin (the result
+/// is never 0).
+fn next_pipeline_wait_ms(deadlines: impl Iterator<Item = Option<u64>>, now_us: u64) -> u32 {
+    const CAP_MS: u64 = 8;
+    let wait_us = deadlines
+        .flatten()
+        .min()
+        .map_or(CAP_MS * 1_000, |due| due.saturating_sub(now_us));
+    u32::try_from(wait_us.div_ceil(1_000).clamp(1, CAP_MS)).unwrap_or(CAP_MS as u32)
+}
+
 fn capture_loop(
     monitor: Monitor,
     hub: &CaptureHub,
@@ -1434,8 +1494,17 @@ fn capture_loop(
         }
         // Wake before the frame deadline so a static desktop can be refreshed
         // from the last encoded texture. A full 16 ms wait would cap a static
-        // 120 fps stream at roughly 60 fps.
-        let timeout_ms = 0u32;
+        // 120 fps stream at roughly 60 fps. The deadline-based wait replaces
+        // the previous acquire(0) busy spin: acquire_next_frame still returns
+        // as soon as the desktop changes, and on a static desktop it blocks
+        // until the earliest pipeline deadline (capped at 8 ms).
+        let now_us = host_monotonic_us();
+        let timeout_ms = next_pipeline_wait_ms(
+            pipelines
+                .iter()
+                .map(|pipeline| pipeline.next_deadline_us(now_us)),
+            now_us,
+        );
         let acquired = match dup.acquire_next_frame(timeout_ms) {
             Ok(frame) => {
                 acquired_since_log = acquired_since_log.saturating_add(1);
@@ -2184,5 +2253,167 @@ mod tests {
         let second = host_monotonic_us();
         assert!(second > first);
         assert!(second - first >= 1_000);
+    }
+
+    struct NullSink;
+
+    impl FrameSink for NullSink {
+        fn deliver(&self, _data: &[u8], _keyframe: bool, _pts_us: u64, _c: u64, _s: u64) {}
+    }
+
+    fn test_flags(fps: u32) -> Arc<CaptureFlags> {
+        Arc::new(CaptureFlags {
+            stop: Arc::new(AtomicBool::new(false)),
+            force_keyframe: Arc::new(AtomicBool::new(false)),
+            wgc_closed: Arc::new(AtomicBool::new(false)),
+            epoch_us: Arc::new(AtomicU64::new(0)),
+            sink: Arc::new(NullSink),
+            fps,
+            bitrate_bps: 1_000_000,
+            desired_width: AtomicU32::new(64),
+            desired_height: AtomicU32::new(64),
+            desired_bitrate_bps: AtomicU32::new(1_000_000),
+            desired_fps: AtomicU32::new(fps),
+            codec: 0,
+            encode_quality: false,
+        })
+    }
+
+    #[test]
+    fn deadline_is_immediate_when_a_pipeline_is_due() {
+        let now_us = 10_000_000;
+        // Encoded 20 ms ago at 60 fps: the 16.6 ms deadline has passed.
+        assert_eq!(
+            pipeline_deadline_us(true, Some(now_us - 20_000), None, 16_666, now_us),
+            Some(now_us)
+        );
+        // Encoded just now: next wake is the copy deadline, 3/4 of an
+        // interval.
+        assert_eq!(
+            pipeline_deadline_us(true, Some(now_us), Some(now_us), 16_666, now_us),
+            Some(now_us + 12_499)
+        );
+        // Copy deadline (3/4 interval) is earlier than the encode deadline
+        // when the copy happened more recently than the encode.
+        assert_eq!(
+            pipeline_deadline_us(true, Some(now_us), Some(now_us - 10_000), 16_666, now_us),
+            Some(now_us + 2_499)
+        );
+    }
+
+    #[test]
+    fn wait_is_immediate_when_a_pipeline_is_due() {
+        let now_us = 10_000_000;
+        // Due in the past -> wake on the next 1 ms tick.
+        assert_eq!(
+            next_pipeline_wait_ms([Some(now_us - 20_000)].into_iter(), now_us),
+            1
+        );
+    }
+
+    #[test]
+    fn wait_is_capped_at_eight_ms_for_static_desktop() {
+        let now_us = 10_000_000;
+        // Due in 16.6 ms, capped to 8 ms so a static 120 fps stream is not
+        // halved.
+        assert_eq!(
+            next_pipeline_wait_ms([Some(now_us + 16_666)].into_iter(), now_us),
+            8
+        );
+    }
+
+    #[test]
+    fn wait_uses_the_earliest_pipeline_deadline() {
+        let now_us = 10_000_000;
+        assert_eq!(
+            next_pipeline_wait_ms(
+                [Some(now_us + 16_666), Some(now_us + 3_000)].into_iter(),
+                now_us
+            ),
+            3
+        );
+    }
+
+    #[test]
+    fn empty_pipeline_set_waits_the_full_cap() {
+        let now_us = 10_000_000;
+        assert_eq!(next_pipeline_wait_ms(std::iter::empty(), now_us), 8);
+    }
+
+    /// PERF-2: compares the old `acquire_next_frame(0)` busy poll with the
+    /// deadline-based wait on an idle desktop. Prints CPU milliseconds per
+    /// second for each. Run with:
+    /// `cargo test -p orchardpane-windows-host dxgi_ -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs an interactive desktop; measures real DXGI idle CPU"]
+    fn dxgi_deadline_wait_uses_less_idle_cpu_than_polling() {
+        use windows::Win32::Foundation::FILETIME;
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+
+        fn process_cpu_100ns() -> u64 {
+            let mut creation = FILETIME::default();
+            let mut exit = FILETIME::default();
+            let mut kernel = FILETIME::default();
+            let mut user = FILETIME::default();
+            // SAFETY: `GetCurrentProcess` is a valid pseudo-handle and all four
+            // FILETIME out-pointers are valid for the call.
+            unsafe {
+                GetProcessTimes(
+                    GetCurrentProcess(),
+                    &raw mut creation,
+                    &raw mut exit,
+                    &raw mut kernel,
+                    &raw mut user,
+                )
+            }
+            .expect("GetProcessTimes");
+            let ticks = |time: FILETIME| {
+                (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+            };
+            ticks(kernel).saturating_add(ticks(user))
+        }
+
+        fn measure(dup: &mut DxgiDuplicationApi, timeout_ms: u32, seconds: f64) -> f64 {
+            let start = process_cpu_100ns();
+            let deadline = Instant::now() + Duration::from_secs_f64(seconds);
+            let mut frames = 0u64;
+            while Instant::now() < deadline {
+                match dup.acquire_next_frame(timeout_ms) {
+                    Ok(_frame) => frames = frames.saturating_add(1),
+                    Err(windows_capture::dxgi_duplication_api::Error::Timeout) => {}
+                    Err(error) => panic!("acquire frame: {error:?}"),
+                }
+            }
+            let elapsed = process_cpu_100ns().saturating_sub(start) as f64 / 10_000.0;
+            println!(
+                "timeout={timeout_ms}ms frames={frames} cpu_ms_per_s={:.1}",
+                elapsed / seconds
+            );
+            elapsed / seconds
+        }
+
+        let monitor = Monitor::primary().expect("primary monitor");
+        let mut dup = DxgiDuplicationApi::new_options(monitor, &[DxgiDuplicationFormat::Bgra8])
+            .expect("DXGI duplication");
+        // Warm up the duplication and the process CPU counters.
+        let _ = measure(&mut dup, 0, 0.5);
+        let polling = measure(&mut dup, 0, 2.0);
+        let deadline = measure(&mut dup, 8, 2.0);
+        assert!(
+            deadline < polling,
+            "deadline wait should use less CPU than polling ({deadline} vs {polling} ms/s)"
+        );
+    }
+
+    #[test]
+    fn uninitialized_or_retrying_pipeline_wakes_immediately() {
+        let now_us = 10_000_000;
+        let uninitialized = SessionPipeline::new(test_flags(60), Arc::new(AtomicBool::new(false)));
+        assert_eq!(uninitialized.next_deadline_us(now_us), Some(now_us));
+
+        let mut retrying = SessionPipeline::new(test_flags(60), Arc::new(AtomicBool::new(false)));
+        retrying.retry_after = Some(Instant::now() + Duration::from_millis(500));
+        let due = retrying.next_deadline_us(now_us).expect("retry deadline");
+        assert!(due > now_us);
     }
 }

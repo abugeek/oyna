@@ -8,6 +8,7 @@
 #![allow(clippy::cast_possible_wrap)]
 
 use std::error::Error;
+use std::mem::ManuallyDrop;
 use windows::core::GUID;
 use windows::Win32::Media::MediaFoundation::{
     CLSID_MSH264EncoderMFT, IMFMediaBuffer, IMFSample, IMFTransform, MFCreateMediaType,
@@ -39,6 +40,23 @@ pub fn is_wmf_available() -> bool {
         let available = encoder.is_ok();
         let _ = MFShutdown();
         available
+    }
+}
+
+/// Releases the `MFT_OUTPUT_DATA_BUFFER` fields on every path out of
+/// `encode`, including `?` returns. The fields are `ManuallyDrop` because
+/// `ProcessOutput` may replace them; without dropping them here, the output
+/// `IMFSample` (and the NV12 buffer it owns) leaked per frame (RUST-06).
+struct OutputDataBufferGuard(MFT_OUTPUT_DATA_BUFFER);
+
+impl Drop for OutputDataBufferGuard {
+    fn drop(&mut self) {
+        // SAFETY: both fields were wrapped in `ManuallyDrop::new` when the
+        // buffer was built and this is the only place they are dropped.
+        unsafe {
+            ManuallyDrop::drop(&mut self.0.pSample);
+            ManuallyDrop::drop(&mut self.0.pEvents);
+        }
     }
 }
 
@@ -197,12 +215,12 @@ impl WmfH264Encoder {
             let out_sample: IMFSample = MFCreateSample()?;
             out_sample.AddBuffer(&out_media_buffer)?;
 
-            let mut output_data_buffer = MFT_OUTPUT_DATA_BUFFER {
+            let mut output_data_buffer = OutputDataBufferGuard(MFT_OUTPUT_DATA_BUFFER {
                 dwStreamID: 0,
                 pSample: std::mem::ManuallyDrop::new(Some(out_sample.clone())),
                 dwStatus: 0,
                 pEvents: std::mem::ManuallyDrop::new(None),
-            };
+            });
 
             let mut status = 0u32;
             let mut encoded_bytes = Vec::new();
@@ -210,7 +228,7 @@ impl WmfH264Encoder {
 
             let process_res = self.transform.ProcessOutput(
                 0,
-                std::slice::from_mut(&mut output_data_buffer),
+                std::slice::from_mut(&mut output_data_buffer.0),
                 &raw mut status,
             );
 
@@ -365,5 +383,72 @@ mod tests {
         let dummy_bgra = vec![200u8; 320 * 240 * 4];
         let res = encoder.encode(&dummy_bgra, 0, true);
         assert!(res.is_ok(), "WMF encode should succeed");
+    }
+
+    /// RUST-06: 10,000 synthetic frames must not grow the process. Before the
+    /// `MFT_OUTPUT_DATA_BUFFER` guard this leaked one `IMFSample` (plus its
+    /// NV12 buffer, ~115 KB at this size) per frame, about 1.2 GB over the run.
+    /// Run with: cargo test -p orchardpane-windows-host -- --ignored
+    #[test]
+    #[ignore = "long-running leak check (encodes 10k frames)"]
+    fn wmf_encode_10k_frames_private_bytes_stay_flat() {
+        use windows::Win32::System::ProcessStatus::{
+            GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+        };
+
+        fn private_bytes() -> u64 {
+            // SAFETY: `GetCurrentProcess` returns a valid pseudo-handle and
+            // `PROCESS_MEMORY_COUNTERS_EX` is initialized with its own size,
+            // as `GetProcessMemoryInfo` requires.
+            unsafe {
+                let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+                    cb: u32::try_from(std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>())
+                        .unwrap_or_default(),
+                    ..Default::default()
+                };
+                GetProcessMemoryInfo(
+                    windows::Win32::System::Threading::GetCurrentProcess(),
+                    // SAFETY: `PROCESS_MEMORY_COUNTERS_EX` is
+                    // `PROCESS_MEMORY_COUNTERS` plus the trailing
+                    // `PrivateUsage` field, which is exactly what this check
+                    // reads; the API accepts the EX struct via this cast.
+                    std::ptr::from_mut(&mut counters).cast::<PROCESS_MEMORY_COUNTERS>(),
+                    counters.cb,
+                )
+                .ok()
+                .expect("GetProcessMemoryInfo");
+                u64::try_from(counters.PrivateUsage).unwrap_or(u64::MAX)
+            }
+        }
+
+        let mut encoder = match WmfH264Encoder::new(320, 240, 30, 2_000_000) {
+            Ok(enc) => enc,
+            Err(e) => {
+                eprintln!("WMF encoder creation skipped or failed in test env: {e}");
+                return;
+            }
+        };
+        let dummy_bgra = vec![200u8; 320 * 240 * 4];
+
+        // Warm up (MFT allocates lazily on the first frames).
+        for i in 0..50u64 {
+            encoder
+                .encode(&dummy_bgra, i * 33_333, i % 30 == 0)
+                .expect("warmup encode");
+        }
+        let before = private_bytes();
+
+        for i in 50..10_050u64 {
+            encoder
+                .encode(&dummy_bgra, i * 33_333, i % 30 == 0)
+                .expect("encode");
+        }
+        let after = private_bytes();
+
+        let growth_mib = after.saturating_sub(before) / (1024 * 1024);
+        assert!(
+            growth_mib < 32,
+            "private bytes grew {growth_mib} MiB over 10k frames; output samples are leaking"
+        );
     }
 }
