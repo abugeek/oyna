@@ -40,7 +40,11 @@ private func emit(_ line: String) {
     fflush(stdout)
 }
 
-/// Resume-once continuation box: a timeout and a callback may race.
+private func makeQueue(_ label: String) -> DispatchQueue {
+    DispatchQueue(label: "orchardpane.interop.\(label)")
+}
+
+/// Resumes a `Void` continuation exactly once: a timeout and a callback race.
 private final class Waiter: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Void, Error>?
@@ -64,8 +68,60 @@ private final class Waiter: @unchecked Sendable {
     }
 }
 
-private func makeQueue(_ label: String) -> DispatchQueue {
-    DispatchQueue(label: "orchardpane.interop.\(label)")
+/// Hands one accepted connection to the waiting task, or times out.
+private final class ConnectionWaiter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<NWConnection, Error>?
+    private var pending: NWConnection?
+    private var finished = false
+
+    func deliver(_ connection: NWConnection) {
+        lock.lock()
+        guard !finished else {
+            lock.unlock()
+            connection.cancel()
+            return
+        }
+        if let continuation {
+            self.continuation = nil
+            finished = true
+            lock.unlock()
+            continuation.resume(returning: connection)
+        } else {
+            pending = connection
+            lock.unlock()
+        }
+    }
+
+    func wait(on queue: DispatchQueue, seconds: TimeInterval) async throws -> NWConnection {
+        try await withCheckedThrowingContinuation { continuation in
+            lock.lock()
+            if let pending, !finished {
+                self.pending = nil
+                finished = true
+                lock.unlock()
+                continuation.resume(returning: pending)
+                return
+            }
+            self.continuation = continuation
+            lock.unlock()
+            queue.asyncAfter(deadline: .now() + seconds) {
+                self.fail(PairingV2SessionError.timedOut)
+            }
+        }
+    }
+
+    private func fail(_ error: Error) {
+        lock.lock()
+        guard !finished, let continuation else {
+            lock.unlock()
+            return
+        }
+        finished = true
+        self.continuation = nil
+        lock.unlock()
+        continuation.resume(throwing: error)
+    }
 }
 
 private func awaitReady(connection: NWConnection, queue: DispatchQueue, timeout: TimeInterval) async throws {
@@ -91,11 +147,24 @@ private func awaitReady(connection: NWConnection, queue: DispatchQueue, timeout:
     }
 }
 
-private func awaitListening(listener: NWListener, queue: DispatchQueue, timeout: TimeInterval) async throws {
+/// Starts a listener and returns its port. Network.framework requires the
+/// connection handler to be set *before* `start`, otherwise it reports
+/// "Started without setting either new connection handler" and fails EINVAL.
+private func startListener(_ parameters: NWParameters, port: UInt16, queue: DispatchQueue,
+                           connections: ConnectionWaiter) async throws -> (NWListener, UInt16) {
+    let listener: NWListener
+    do {
+        listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port) ?? .any)
+    } catch {
+        throw PairingV2SessionError.protocolViolation("listener: \(error)")
+    }
+    listener.newConnectionHandler = { connection in
+        connections.deliver(connection)
+    }
     let waiter = Waiter()
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
         waiter.arm(continuation)
-        queue.asyncAfter(deadline: .now() + timeout) {
+        queue.asyncAfter(deadline: .now() + 10) {
             _ = waiter.resume(.failure(PairingV2SessionError.timedOut))
         }
         listener.stateUpdateHandler = { state in
@@ -112,43 +181,7 @@ private func awaitListening(listener: NWListener, queue: DispatchQueue, timeout:
         }
         listener.start(queue: queue)
     }
-}
-
-/// Holds the accepted connection between the listener callback and the waiter.
-private final class AcceptedConnection: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: NWConnection?
-
-    var connection: NWConnection? {
-        get {
-            lock.lock()
-            defer { lock.unlock() }
-            return stored
-        }
-        set {
-            lock.lock()
-            stored = newValue
-            lock.unlock()
-        }
-    }
-}
-
-private func acceptOne(listener: NWListener, queue: DispatchQueue,
-                       timeout: TimeInterval) async throws -> NWConnection {
-    let box = AcceptedConnection()
-    let waiter = Waiter()
-    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-        waiter.arm(continuation)
-        queue.asyncAfter(deadline: .now() + timeout) {
-            _ = waiter.resume(.failure(PairingV2SessionError.timedOut))
-        }
-        listener.newConnectionHandler = { connection in
-            box.connection = connection
-            _ = waiter.resume(.success(()))
-        }
-    }
-    guard let connection = box.connection else { throw PairingV2SessionError.connectionClosed }
-    return connection
+    return (listener, listener.port?.rawValue ?? port)
 }
 
 private func errorKind(_ error: Error) -> String {
@@ -167,8 +200,7 @@ private func errorKind(_ error: Error) -> String {
             case .malformed, .unexpectedProtocol: return "malformed"
             }
         case .protocolViolation: return "malformed"
-        case .pin(.expired): return "pin_expired"
-        case .pin(.consumed): return "pin_expired"
+        case .pin(.expired), .pin(.consumed): return "pin_expired"
         case .pin(.tooManyAttempts): return "too_many_attempts"
         case .pin(.invalidPin): return "invalid_pin"
         }
@@ -184,21 +216,20 @@ private func errorKind(_ error: Error) -> String {
         }
     }
     if let frame = error as? PairingV2FrameError {
-        switch frame {
-        case .abort(let reason, _):
-            return reason == .confirmMismatch ? "confirm_mismatch" : "malformed"
-        default:
-            return "malformed"
+        if case .abort(let reason, _) = frame, reason == .confirmMismatch { return "confirm_mismatch" }
+        return "malformed"
+    }
+    if let pin = error as? PairingPinError {
+        switch pin {
+        case .expired, .consumed: return "pin_expired"
+        case .tooManyAttempts: return "too_many_attempts"
+        case .invalidPin: return "invalid_pin"
         }
     }
     return "internal"
 }
 
 // MARK: - Identity
-
-private func debugStep(_ step: String) {
-    FileHandle.standardError.write(Data("[step] \(step)\n".utf8))
-}
 
 private func pem(_ der: Data, label: String) -> String {
     let encoded = der.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
@@ -214,11 +245,8 @@ private struct HostTLSIdentity {
 /// `SecIdentity` through a temporary PKCS#12. Localhost harness only.
 private func loadIdentity(keyFile: String) throws -> HostTLSIdentity {
     let directory = URL(fileURLWithPath: keyFile + ".identity", isDirectory: true)
-    let certPath = directory.appendingPathComponent("host.cert.der")
-    let keyPath = directory.appendingPathComponent("private-key.der")
-    let certDER = try Data(contentsOf: certPath)
-    debugStep("read cert")
-    let keyDER = try Data(contentsOf: keyPath)
+    let certDER = try Data(contentsOf: directory.appendingPathComponent("host.cert.der"))
+    let keyDER = try Data(contentsOf: directory.appendingPathComponent("private-key.der"))
 
     let scratch = URL(fileURLWithPath: NSTemporaryDirectory())
         .appendingPathComponent("orchardpane-interop-\(UUID().uuidString)", isDirectory: true)
@@ -229,7 +257,6 @@ private func loadIdentity(keyFile: String) throws -> HostTLSIdentity {
     let passwordFile = scratch.appendingPathComponent("password")
     let archive = scratch.appendingPathComponent("identity.p12")
     try Data(pem(certDER, label: "CERTIFICATE").utf8).write(to: certPEM)
-    debugStep("wrote cert pem")
     try Data(pem(keyDER, label: "PRIVATE KEY").utf8).write(to: keyPEM)
     var passwordBytes = [UInt8](repeating: 0, count: 24)
     guard SecRandomCopyBytes(kSecRandomDefault, passwordBytes.count, &passwordBytes) == errSecSuccess else {
@@ -244,8 +271,7 @@ private func loadIdentity(keyFile: String) throws -> HostTLSIdentity {
                          "-out", archive.path, "-passout", "file:" + passwordFile.path]
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
-    do { try process.run() } catch { debugStep("process.run threw \(error)"); throw error }
-    debugStep("openssl ran")
+    try process.run()
     process.waitUntilExit()
     guard process.terminationStatus == 0 else {
         throw PairingV2SessionError.protocolViolation("pkcs12 export failed")
@@ -262,8 +288,7 @@ private func loadIdentity(keyFile: String) throws -> HostTLSIdentity {
         throw PairingV2SessionError.protocolViolation("imported identity has the wrong type")
     }
     let identity = unsafeDowncast(reference as AnyObject, to: SecIdentity.self)
-    return HostTLSIdentity(identity: identity,
-                           fingerprint: Data(SHA256.hash(data: certDER)))
+    return HostTLSIdentity(identity: identity, fingerprint: Data(SHA256.hash(data: certDER)))
 }
 
 // MARK: - Roles
@@ -295,27 +320,20 @@ private func runHost(_ options: [String: String], printToken: Bool) async throws
           let clientsFile = options["--clients-file"] else {
         throw PairingV2SessionError.protocolViolation("missing host arguments")
     }
-    let portText = options["--port"] ?? "0"
-    guard let requestedPort = UInt16(portText) else {
-        throw PairingV2SessionError.protocolViolation("bad --port")
-    }
+    let requestedPort = UInt16(options["--port"] ?? "0") ?? 0
     let tls = try loadIdentity(keyFile: keyFile)
-    debugStep("identity loaded")
     var credentials = PairingV2HostCredentials(
         pin: try PairingPinTracker(pin: pin),
         tokens: loadTokens(clientsFile: clientsFile))
     let queue = makeQueue("host")
-    let parameters = TLSParameters.server(identity: tls.identity)
-    debugStep("server parameters built")
-    let listener: NWListener
-    do { listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: requestedPort) ?? .any) } catch { debugStep("NWListener threw \(error)"); throw error }
-    debugStep("listener created")
+    let connections = ConnectionWaiter()
+    let (listener, port) = try await startListener(
+        TLSParameters.server(identity: tls.identity), port: requestedPort,
+        queue: queue, connections: connections)
     defer { listener.cancel() }
-    try await awaitListening(listener: listener, queue: queue, timeout: 10)
-    let port = listener.port?.rawValue ?? requestedPort
     emit("{\"event\":\"listening\",\"port\":\(port),\"fingerprint_hex\":\"\(hex(tls.fingerprint))\"}")
 
-    let connection = try await acceptOne(listener: listener, queue: queue, timeout: 30)
+    let connection = try await connections.wait(on: queue, seconds: 30)
     defer { connection.cancel() }
     try await awaitReady(connection: connection, queue: queue, timeout: 15)
     let stream = NWConnectionPairingStream(connection: connection, queue: queue, timeout: 15)
@@ -400,7 +418,6 @@ case "client":
         exit(1)
     }
 default:
-    FileHandle.standardError.write(Data(
-        "usage: pairing-interop <host|client> [options]\n".utf8))
+    FileHandle.standardError.write(Data("usage: pairing-interop <host|client> [options]\n".utf8))
     exit(2)
 }
