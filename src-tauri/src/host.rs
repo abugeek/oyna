@@ -344,6 +344,11 @@ impl HostManager {
                 "Host server is not running; start hosting first".to_string(),
             ));
         };
+        if session.task_handle.is_finished() {
+            return Err(AppError::Message(
+                "Host server is not running; start hosting first".to_string(),
+            ));
+        }
         let Some(tracker) = &session.pin_tracker else {
             return Err(AppError::Message(
                 "Host is not running in PIN mode".to_string(),
@@ -493,7 +498,9 @@ mod tests {
         *manager.active_session.lock().await = Some(ActiveHostSession {
             pin_tracker: Some(Arc::clone(&tracker)),
             pin_updates: Some(updates),
-            ..test_session(tokio::spawn(async {}))
+            ..test_session(tokio::spawn(async {
+                std::future::pending::<()>().await;
+            }))
         });
         let before = tracker.lock().await.pin().to_string();
 
