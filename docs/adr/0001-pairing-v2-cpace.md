@@ -65,7 +65,7 @@ initial PIN enrolment while keeping `OPA1` for reconnects that already hold a
    `LABEL_SERVER_CONFIRM` (`"orchardpane-pair-v2 server-confirm"`), and
    `LABEL_TOKEN` (`"orchardpane-paired-token-v2"`). The client sends `OPC2`, the
    host verifies it before sending `OPS2`; `PairV2Client.key` and
-   `PairV2Server.token` carry the resulting fingerprint and 32-byte token.
+   `PairV2Server::token()` carry the resulting fingerprint and 32-byte token.
 4. **PIN rate limiting and expiry.** `PinTracker` in
    `crates/pairing/src/v2.rs` enforces single-use PINs,
    `DEFAULT_PIN_LIFETIME` (120 s), and rotation after
