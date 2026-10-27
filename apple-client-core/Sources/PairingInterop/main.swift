@@ -244,11 +244,12 @@ private func loadIdentity(keyFile: String) throws -> HostTLSIdentity {
         throw PairingV2SessionError.protocolViolation("pkcs12 export failed")
     }
     var items: CFArray?
-    let options: [String: Any] = [kSecImportExportPassphrase as String: password]
+    var options: [String: Any] = [kSecImportExportPassphrase as String: password]
+    if #available(macOS 15, *) { options[kSecImportToMemoryOnly as String] = true }
     let status = SecPKCS12Import(try Data(contentsOf: archive) as CFData, options as CFDictionary, &items)
     guard status == errSecSuccess, let first = (items as? [[String: Any]])?.first,
           let reference = first[kSecImportItemIdentity as String] else {
-        throw PairingV2SessionError.protocolViolation("identity import failed")
+        throw PairingV2SessionError.protocolViolation("identity import failed (\(status))")
     }
     guard CFGetTypeID(reference as CFTypeRef) == SecIdentityGetTypeID() else {
         throw PairingV2SessionError.protocolViolation("imported identity has the wrong type")
