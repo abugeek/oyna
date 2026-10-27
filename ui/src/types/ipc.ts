@@ -388,6 +388,7 @@ export interface IpcCommands {
       matchRefresh?: boolean | null;
       transport?: string | null;
       pairingKey?: string | null;
+      allowLegacyPairing?: boolean | null;
       streamId?: string | null;
       onFrame: Channel<ArrayBuffer>;
     };

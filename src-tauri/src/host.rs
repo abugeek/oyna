@@ -174,6 +174,9 @@ impl HostManager {
                 HostAuthMode::Pin(ref p) if !p.trim().is_empty() => Some(p.trim().to_string()),
                 _ => None,
             };
+            let pairing_key_file = pairing_pin
+                .as_ref()
+                .map(|_| crate::storage::host_identity_path().display().to_string());
 
             let args = orchardpane_windows_host::HostArgs {
                 bind: "0.0.0.0".to_string(),
@@ -182,8 +185,9 @@ impl HostManager {
                 bitrate_kbps,
                 monitor: (req.display_id as usize).max(1),
                 log_input: false,
-                pairing_key_file: None,
+                pairing_key_file,
                 pairing_pin,
+                allow_legacy_pairing: true,
                 opus: true,
                 audio_bitrate_kbps: 192,
                 audio_redundancy: 0,
