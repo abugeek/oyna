@@ -148,10 +148,12 @@ impl HostManager {
         #[cfg(target_os = "windows")]
         if window_hwnd != 0 {
             // `exclude_window_from_capture` walks the Win32 window list.
-            let _ = tokio::task::spawn_blocking(move || {
-                exclude_window_from_capture(window_hwnd, true);
-            })
-            .await;
+            if let Err(error) =
+                tokio::task::spawn_blocking(move || exclude_window_from_capture(window_hwnd, true))
+                    .await
+            {
+                tracing::warn!(%error, "exclude_window_from_capture task failed");
+            }
         }
 
         let bound_port = if req.port == 0 || req.port == 5900 {
