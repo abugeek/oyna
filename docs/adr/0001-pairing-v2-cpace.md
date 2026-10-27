@@ -5,16 +5,20 @@
 **Accepted and merged.** Phase 1 is implemented in `crates/pairing/src/v2.rs`,
 `crates/pairing/src/ffi.rs`, `crates/pairing/include/pairing_v2.h`,
 `crates/windows-host/src/host.rs`, and the Tauri viewer's PIN path in
-`src-tauri/src/stream_client.rs` (`open_paired_v2`). The design was approved by
-the operator. Phase 2 (Swift/Kotlin client and host ports) remains `WS-03b`.
+`src-tauri/src/stream_client.rs` (`open_paired_v2`). Phase 2 is implemented in
+Swift (`apple-client-core`, `macos-host`) and Kotlin (`android-client`) via the
+shared Rust C ABI and JNI bridge (WS-03b merged; 15/15 interop cases pass). The
+host PIN panel contract is `host-pin-updated` / `rotate_host_pin` (WS-03c
+merged) and wired to the UI (WS-08c phase 2), and the desktop viewer enforces
+an explicit legacy-pairing consent dialog (WS-08c phase 1). The design was
+approved by the operator.
 
 Accepted residual risks, carried forward deliberately:
 
 - `pake-cpace 0.1.7` has not had an independent third-party audit.
 - The crate does not implement `ZeroizeOnDrop` for its internal CPace scalar and
   shared-key state; the wrapper zeroizes its own copies only.
-- `PairingPolicy::allow_legacy_pairing` is still `true` by default until WS-03b,
-  so legacy `OPA1` PIN pairing remains available and brute-forceable offline.
+- legacy OPA1 stays brute-forceable while allow_legacy_pairing is true (default).
 
 ## Context
 
@@ -77,13 +81,20 @@ initial PIN enrolment while keeping `OPA1` for reconnects that already hold a
    behind `--features ffi`) lets Swift (`apple-client-core`, `macos-host`,
    `macos-client`) and Kotlin (`android-client`) call the same Rust state
    machine rather than reimplementing elliptic-curve cryptography.
+   Implemented across Swift and Kotlin in WS-03b (15/15 interop cases pass).
 6. **Staged rollout without silent downgrade.** `accept_pairing` in
    `crates/pairing/src/v2.rs` reads the 4-byte magic and gates legacy `OPA1`
-   behind `PairingPolicy::allow_legacy_pairing` (default `true` until WS-03b
-   ships, then `false`). The Tauri `connect_orchard_stream` command exposes
-   `allowLegacyPairing` (default `false`) and never retries `OPA1`
-   automatically; `open_paired_v2` returns `PairingError::LegacyRejected`
-   instead.
+   behind `PairingPolicy::allow_legacy_pairing` (default `true`). The Tauri
+   `connect_orchard_stream` command exposes `allowLegacyPairing` (default `false`)
+   and never retries `OPA1` automatically; `open_paired_v2` returns
+   `PairingError::LegacyRejected` instead. When connecting to a legacy host,
+   the desktop viewer presents an explicit legacy-consent dialog (WS-08c phase 1)
+   warning that a PIN sent this way can be intercepted, and only retries once
+   with `allowLegacyPairing: true` upon user confirmation.
+7. **Live host PIN updates and rotation.** While hosting in PIN mode, the host
+   maintains a valid PIN at all times and publishes state via `host-pin-updated`,
+   rotating on pairing success, 120 s expiry, 5 failed attempts, or explicit
+   `rotate_host_pin` IPC command (WS-03c backend, WS-08c phase 2 UI).
 
 ## Consequences
 
@@ -93,15 +104,15 @@ initial PIN enrolment while keeping `OPA1` for reconnects that already hold a
   reveal the HKDF-derived token. The host's own copies of the PIN, PAKE keys,
   confirmation keys, and token are zeroized on drop via `zeroize`; pairing codes
   in the Tauri viewer live in the OS keychain (`src-tauri/src/storage.rs`), not
-  in plaintext.
+  in plaintext. All platforms (Rust, Swift, Kotlin) share the same verified C ABI
+  PAKE core (15/15 interop matrix cases passing). The host PIN panel continuously
+  tracks live PIN lifecycle and expiry, and the desktop viewer enforces explicit
+  user consent before any legacy pairing attempt.
 - **Negative / accepted risks:** Adds two round-trips during initial PIN
   pairing (reconnects still use one-round-trip `OPA1`). `pake-cpace 0.1.7` is
   unaudited and does not implement `ZeroizeOnDrop` on its internal `CPace`
-  scalar/shared-key state. Until WS-03b disables `allow_legacy_pairing`, hosts
-  remain vulnerable to `OPA1` brute-force against active PINs. The desktop
-  viewer also cannot yet PIN-pair with macOS/Android hosts because they only
-  speak legacy `OPA1` and no UI supplies the explicit legacy consent (known
-  open issue (b) in `docs/design/threat-model.md`). The host token store
+  scalar/shared-key state. legacy OPA1 stays brute-forceable while
+  allow_legacy_pairing is true (default). The host token store
   (`<key_file>.clients.json`) and host `private-key.der` inherit the Windows
   user-profile ACL without DPAPI hardening (known limitation, see
   `docs/design/pairing-v2.md` §3).
