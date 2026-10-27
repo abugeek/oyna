@@ -40,6 +40,31 @@ pub const CONTROL_AUDIO: u8 = 21;
 pub const CONTROL_CLIPBOARD_READ: u8 = 23;
 pub const CLIPBOARD_LIMIT: usize = 65_536;
 
+/// Whether a view-only guest may apply `command`.
+///
+/// `Some(true)` means the command only affects the guest's own stream or asks
+/// for data. `Some(false)` means it can change host/encoder/audio state shared
+/// with other viewers. `None` means the host does not know the command; such
+/// commands are ignored as before.
+#[must_use]
+pub fn view_only_control_allowed(command: u8) -> Option<bool> {
+    match command {
+        // These only affect the requesting viewer's own stream: capabilities
+        // describe the host, and a keyframe request helps this viewer recover.
+        CONTROL_REQUEST_CAPABILITIES | CONTROL_REQUEST_KEYFRAME => Some(true),
+        // These change encoder or audio state (shared with other viewers), or
+        // read host clipboard data. Clipboard is also gated by
+        // `permission.allow_clipboard`; this explicit denial keeps the policy
+        // in one place.
+        CONTROL_SET_BITRATE | CONTROL_SET_FPS | CONTROL_AUDIO | CONTROL_CLIPBOARD_READ => {
+            Some(false)
+        }
+        // Unknown commands were already ignored; do not invent a policy for a
+        // command this host does not implement.
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Hello {
     pub version: u16,
@@ -534,6 +559,60 @@ fn read_i16(bytes: &[u8], offset: usize) -> Option<i16> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_only_control_policy_matches_the_operator_decision() {
+        assert_eq!(
+            view_only_control_allowed(CONTROL_REQUEST_KEYFRAME),
+            Some(true)
+        );
+        assert_eq!(
+            view_only_control_allowed(CONTROL_REQUEST_CAPABILITIES),
+            Some(true)
+        );
+        assert_eq!(view_only_control_allowed(CONTROL_SET_BITRATE), Some(false));
+        assert_eq!(view_only_control_allowed(CONTROL_SET_FPS), Some(false));
+        assert_eq!(view_only_control_allowed(CONTROL_AUDIO), Some(false));
+        // Already gated by `permission.allow_clipboard`; classified as denied
+        // for view-only guests so a future refactor cannot accidentally open it.
+        assert_eq!(
+            view_only_control_allowed(CONTROL_CLIPBOARD_READ),
+            Some(false)
+        );
+    }
+
+    /// RUST-15 regression guard: every `CONTROL_*` constant in this file must
+    /// have an explicit view-only decision. The test reads the source so a new
+    /// constant cannot be added without updating the policy.
+    #[test]
+    fn every_control_constant_is_classified_for_view_only() {
+        let source = include_str!("protocol.rs");
+        let mut controls = Vec::new();
+        for line in source.lines() {
+            let line = line.trim();
+            let Some(rest) = line.strip_prefix("pub const CONTROL_") else {
+                continue;
+            };
+            let Some((name, value)) = rest.split_once(": u8 = ") else {
+                continue;
+            };
+            let value: u8 = value
+                .trim_end_matches(';')
+                .parse()
+                .expect("CONTROL_* value is a u8 literal");
+            controls.push((name.to_string(), value));
+        }
+        assert!(
+            controls.len() >= 6,
+            "expected to find every CONTROL_* constant, found {controls:?}"
+        );
+        for (name, command) in controls {
+            assert!(
+                view_only_control_allowed(command).is_some(),
+                "CONTROL_{name} ({command}) has no view-only allow/deny decision"
+            );
+        }
+    }
 
     #[test]
     fn hello_roundtrip_with_udp() {
