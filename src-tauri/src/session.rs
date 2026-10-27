@@ -6,6 +6,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 use tokio::time::{interval, Duration};
+use tokio_util::sync::CancellationToken;
 
 use orchardpane_mac_input_bridge::KeyAction;
 use orchardpane_orchard_stream::StreamEngine;
@@ -22,6 +23,39 @@ const SETTLE_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 /// How long to wait for the settle repaint to complete before unblocking the
 /// request window again.
 const SETTLE_WAIT_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// How long a session task may take to observe cancellation before it is
+/// aborted. Cancellation is cooperative; this is the fallback for a task stuck
+/// in a driver call that does not return.
+const TASK_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Bounded capacity of the decoded-rect queue between the RFB reader and the
+/// task that hands frames to the WebView.
+///
+/// Full-channel policy: **backpressure**. Decoded rectangles are deltas against
+/// the canvas, so dropping or coalescing them would corrupt the visible image;
+/// the reader therefore waits for a free slot. While it waits it is not reading
+/// the TCP socket, so the host's send window closes and it naturally issues
+/// fewer `FramebufferUpdateRequest`s. Four batches is about 60-250 ms of frames
+/// at 15-60 fps, which is enough to absorb a janky WebView frame without
+/// stalling the socket for long.
+const FRAME_DISPATCH_CAPACITY: usize = 4;
+
+/// Bounded capacity of the reader-to-writer frame-barrier queue.
+///
+/// Full-channel policy: **coalesce**. Barriers only carry accounting and the
+/// latest geometry/encoding, so when the writer falls behind every extra
+/// barrier is folded into a single pending slot instead of growing memory.
+/// Merging keeps reply accounting exact by summing `replies`, and lets the
+/// newest geometry win.
+const FRAME_BARRIER_CAPACITY: usize = 16;
+
+/// Maximum reassembled size of one multicast frame.
+///
+/// A frame arrives as a sequence of groups; the partial buffer is dropped once
+/// it exceeds this cap so a malformed or hostile broadcast cannot grow memory
+/// without bound.
+const MAX_MULTICAST_FRAME_BYTES: usize = 32 * 1024 * 1024;
 
 /// Maximum number of `FramebufferUpdateRequest`s kept in flight against an
 /// Apple Screen Sharing host.
@@ -112,11 +146,278 @@ pub(crate) enum SessionCommand {
 struct FrameBarrier {
     width: u16,
     height: u16,
-    counts_as_reply: bool,
+    /// How many outstanding `FramebufferUpdateRequest`s this barrier answers.
+    /// A count rather than a flag so that coalescing barriers on a full queue
+    /// keeps the request-window accounting exact.
+    replies: u32,
     full_refresh: bool,
     resized: bool,
     frame_encoding: Option<i32>,
     dirty_bounds: Option<(u16, u16, u16, u16)>,
+}
+
+impl FrameBarrier {
+    /// Folds a newer barrier into this one when the queue is full: the newest
+    /// geometry and encoding win, reply accounting and repaint requests add up.
+    fn coalesce(&mut self, newer: Self) {
+        self.width = newer.width;
+        self.height = newer.height;
+        self.replies = self.replies.saturating_add(newer.replies);
+        self.full_refresh |= newer.full_refresh;
+        self.resized |= newer.resized;
+        if newer.frame_encoding.is_some() {
+            self.frame_encoding = newer.frame_encoding;
+        }
+        if newer.dirty_bounds.is_some() {
+            self.dirty_bounds = newer.dirty_bounds;
+        }
+    }
+}
+
+/// A batch of decoded dirty rectangles tagged with the framebuffer geometry.
+type FrameBatch = (u16, u16, Vec<DirtyRect>);
+
+/// Writer-facing frame-barrier queue with an explicit full-queue policy.
+///
+/// The queue is a bounded `mpsc` channel plus one coalescing slot. `send` never
+/// awaits, so it is safe to call from the reader's synchronous frame-header
+/// callback; when the channel is full the barrier is merged into the slot and
+/// the writer is woken through a `Notify`.
+#[derive(Debug)]
+struct FrameBarrierQueue {
+    tx: mpsc::Sender<FrameBarrier>,
+    pending: std::sync::Mutex<Option<FrameBarrier>>,
+    notify: tokio::sync::Notify,
+}
+
+impl FrameBarrierQueue {
+    fn new() -> (Self, mpsc::Receiver<FrameBarrier>) {
+        let (tx, rx) = mpsc::channel(FRAME_BARRIER_CAPACITY);
+        (
+            Self {
+                tx,
+                pending: std::sync::Mutex::new(None),
+                notify: tokio::sync::Notify::new(),
+            },
+            rx,
+        )
+    }
+
+    /// Queues a barrier without waiting. Returns false once the writer task has
+    /// gone away, so the reader can stop.
+    fn send(&self, barrier: FrameBarrier) -> bool {
+        match self.tx.try_send(barrier) {
+            Ok(()) => true,
+            Err(mpsc::error::TrySendError::Full(barrier)) => {
+                {
+                    let mut pending = self
+                        .pending
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    match pending.as_mut() {
+                        Some(queued) => queued.coalesce(barrier),
+                        None => *pending = Some(barrier),
+                    }
+                }
+                self.notify.notify_one();
+                true
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => false,
+        }
+    }
+
+    fn take_pending(&self) -> Option<FrameBarrier> {
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+
+    /// Awaits the next barrier: the coalesced overflow first, then the channel.
+    /// Returns `None` only when the sender side is gone.
+    async fn next(&self, rx: &mut mpsc::Receiver<FrameBarrier>) -> Option<FrameBarrier> {
+        loop {
+            if let Some(barrier) = self.take_pending() {
+                return Some(barrier);
+            }
+            tokio::select! {
+                barrier = rx.recv() => return barrier,
+                () = self.notify.notified() => {}
+            }
+        }
+    }
+}
+
+/// Hands a decoded batch to the dispatcher task, applying backpressure.
+///
+/// Full-channel policy: the send waits, so a slow WebView stalls this reader
+/// instead of growing memory (see [`FRAME_DISPATCH_CAPACITY`]). Returns false
+/// when the session was cancelled or the dispatcher has exited, in which case
+/// the reader must stop rather than wait forever on a wedged consumer.
+async fn send_frame_batch(
+    tx: &mpsc::Sender<FrameBatch>,
+    cancel: &CancellationToken,
+    batch: FrameBatch,
+) -> bool {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => false,
+        result = tx.send(batch) => result.is_ok(),
+    }
+}
+
+/// Owns every task spawned for one session together with the token that stops
+/// them, so teardown is cancel → join with a timeout → abort.
+#[derive(Debug)]
+struct SessionTasks {
+    cancel: CancellationToken,
+    handles: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl SessionTasks {
+    fn new() -> Self {
+        Self {
+            cancel: CancellationToken::new(),
+            handles: Vec::new(),
+        }
+    }
+
+    fn token(&self) -> CancellationToken {
+        self.cancel.clone()
+    }
+
+    fn push(&mut self, handle: tokio::task::JoinHandle<()>) {
+        self.handles.push(handle);
+    }
+
+    /// Cancels every task, then waits [`TASK_SHUTDOWN_TIMEOUT`] for each one and
+    /// aborts whatever is still running.
+    async fn shutdown(&mut self) {
+        self.cancel.cancel();
+        for mut handle in self.handles.drain(..) {
+            if tokio::time::timeout(TASK_SHUTDOWN_TIMEOUT, &mut handle)
+                .await
+                .is_err()
+            {
+                tracing::warn!(
+                    timeout_ms = TASK_SHUTDOWN_TIMEOUT.as_millis(),
+                    "Session task ignored cancellation; aborting"
+                );
+                handle.abort();
+            }
+        }
+    }
+}
+
+impl Drop for SessionTasks {
+    fn drop(&mut self) {
+        // A handle dropped without an explicit shutdown must still stop its
+        // tasks: cancelling here makes every task exit on its next poll.
+        self.cancel.cancel();
+    }
+}
+
+/// Joins one multicast receiver: clears the shared "broadcasting" flag, cancels
+/// the receiver, waits [`TASK_SHUTDOWN_TIMEOUT`] and aborts it if it is stuck.
+async fn stop_multicast_receiver(
+    cancel: &mut Option<CancellationToken>,
+    task: &mut Option<tokio::task::JoinHandle<()>>,
+    running: &std::sync::atomic::AtomicBool,
+) {
+    running.store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Some(token) = cancel.take() {
+        token.cancel();
+    }
+    if let Some(mut handle) = task.take() {
+        if tokio::time::timeout(TASK_SHUTDOWN_TIMEOUT, &mut handle)
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                timeout_ms = TASK_SHUTDOWN_TIMEOUT.as_millis(),
+                "Multicast receiver ignored cancellation; aborting"
+            );
+            handle.abort();
+        }
+    }
+}
+
+/// Receives a multicast screen broadcast until `cancel` fires.
+///
+/// Every await point is either the cancellation token or the socket read, so
+/// stopping the broadcast never waits on an idle network.
+async fn run_multicast_receiver(
+    port: u16,
+    cancel: CancellationToken,
+    running: Arc<std::sync::atomic::AtomicBool>,
+    channels: FrameChannels,
+    engine: Arc<Mutex<StreamEngine>>,
+) {
+    let mut receiver = tokio::select! {
+        biased;
+        () = cancel.cancelled() => {
+            running.store(false, std::sync::atomic::Ordering::SeqCst);
+            return;
+        }
+        joined = orchardpane_orchard_stream::MulticastReceiver::join(port) => match joined {
+            Ok(receiver) => receiver,
+            Err(error) => {
+                tracing::warn!(%error, "Failed to join multicast screen broadcast");
+                running.store(false, std::sync::atomic::Ordering::SeqCst);
+                return;
+            }
+        },
+    };
+    tracing::info!(
+        port,
+        "Joined multicast screen broadcast; listening for frames"
+    );
+
+    let mut buf = vec![0u8; 65536];
+    let mut frame_payload = Vec::new();
+    // Set when the current frame overflowed the cap. The rest of its groups are
+    // skipped until the last one, so reassembly restarts cleanly.
+    let mut discarding = false;
+    loop {
+        let packet = tokio::select! {
+            biased;
+            () = cancel.cancelled() => break,
+            packet = receiver.recv_packet(&mut buf) => packet,
+        };
+        match packet {
+            Ok(Some((_group_id, group_data, is_last_group))) => {
+                if !discarding {
+                    if frame_payload.len() + group_data.len() > MAX_MULTICAST_FRAME_BYTES {
+                        tracing::warn!(
+                            limit = MAX_MULTICAST_FRAME_BYTES,
+                            "Multicast frame exceeded the size cap; dropping it"
+                        );
+                        discarding = true;
+                    } else {
+                        frame_payload.extend_from_slice(&group_data);
+                    }
+                }
+                if is_last_group {
+                    if !discarding && !frame_payload.is_empty() {
+                        let payload_len = frame_payload.len();
+                        {
+                            let mut eng = engine.lock().await;
+                            eng.record_incoming_frame(payload_len, 0.5, 1);
+                        }
+                        // Returns the receiver count; zero is normal with no viewers.
+                        broadcast_frame(&channels, std::mem::take(&mut frame_payload)).await;
+                    }
+                    frame_payload.clear();
+                    discarding = false;
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, "Multicast receive packet error");
+            }
+        }
+    }
+    running.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -211,6 +512,13 @@ pub(crate) struct MacSessionHandle {
     pub cmd_tx: mpsc::Sender<SessionCommand>,
     pub frame_channels: FrameChannels,
     pub stream_engine: Arc<Mutex<StreamEngine>>,
+    /// Cancels every task belonging to this session.
+    cancel: CancellationToken,
+    /// Set before cancelling so the reader does not report a peer-side
+    /// disconnect for a session the UI tore down on purpose.
+    local_disconnect: Arc<std::sync::atomic::AtomicBool>,
+    /// Join handles for this session's tasks; held so teardown can join them.
+    tasks: Mutex<SessionTasks>,
 }
 
 impl std::fmt::Debug for MacSessionHandle {
@@ -222,6 +530,15 @@ impl std::fmt::Debug for MacSessionHandle {
 }
 
 impl MacSessionHandle {
+    /// Cancels every task, joins them (aborting stragglers), and marks the
+    /// disconnect as local so the UI is not told the remote peer went away.
+    pub(crate) async fn shutdown(&self) {
+        self.local_disconnect
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.cancel.cancel();
+        self.tasks.lock().await.shutdown().await;
+    }
+
     pub(crate) async fn spawn(
         app: AppHandle,
         mac_id: String,
@@ -247,7 +564,12 @@ impl MacSessionHandle {
             .to_string();
         }
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<SessionCommand>(256);
-        let (frame_barrier_tx, mut frame_barrier_rx) = mpsc::unbounded_channel::<FrameBarrier>();
+        let (barrier_queue, mut frame_barrier_rx) = FrameBarrierQueue::new();
+        let barrier_queue = Arc::new(barrier_queue);
+        let mut tasks = SessionTasks::new();
+        let cancel = tasks.token();
+        let cancel_writer = cancel.clone();
+        let cancel_reader = cancel.clone();
         let write_mac_id = mac_id.clone();
         let read_mac_id = mac_id;
         let cmd_tx_clone = cmd_tx.clone();
@@ -257,8 +579,8 @@ impl MacSessionHandle {
         let engine_reader = Arc::clone(&stream_engine);
         let mcast_channels = Arc::clone(&frame_channels);
         let mcast_engine = Arc::clone(&stream_engine);
-        let mcast_running = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let mcast_running_writer = Arc::clone(&mcast_running);
+        let reader_barrier_queue = Arc::clone(&barrier_queue);
+        let mcast_running_writer = Arc::new(std::sync::atomic::AtomicBool::new(false));
         // Set when the disconnect was requested locally (peer replaced on
         // reconnect, explicit disconnect, or app shutdown) so the reader task
         // does not emit a spurious `peer-disconnected` event for a session the
@@ -281,7 +603,7 @@ impl MacSessionHandle {
         };
         last_request_us_writer.store(now_epoch_us(), std::sync::atomic::Ordering::Relaxed);
 
-        tokio::spawn(async move {
+        let writer_task = tokio::spawn(async move {
             let mut ping_ticker = interval(Duration::from_secs(2));
             // Watchdog: guarantees the single-outstanding flow control can
             // always recover if a reply never arrives (Apple's server
@@ -316,8 +638,16 @@ impl MacSessionHandle {
             let mut lossy_motion_mode = false;
             let mut settle_target_bottom: u16 = 0;
             let mut settle_requested_at = tokio::time::Instant::now();
+            // The multicast receiver is owned by this task: it is cancelled and
+            // joined when the broadcast mode is left and when the session ends.
+            let mut mcast_task: Option<tokio::task::JoinHandle<()>> = None;
+            let mut mcast_cancel: Option<CancellationToken> = None;
             loop {
                 tokio::select! {
+                    () = cancel_writer.cancelled() => {
+                        tracing::debug!(mac_id = %write_mac_id, "Session cancelled; stopping RFB writer");
+                        break;
+                    }
                     Some(cmd) = cmd_rx.recv() => {
                         match cmd {
                             SessionCommand::SetQualityMode(mode) => {
@@ -374,53 +704,22 @@ impl MacSessionHandle {
                                 }
                                 let is_mcast = mode == "LanBroadcast";
                                 if is_mcast && !mcast_running_writer.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                                    let channel_for_mcast = Arc::clone(&mcast_channels);
-                                    let mcast_flag = Arc::clone(&mcast_running_writer);
-                                    let engine_for_mcast = Arc::clone(&mcast_engine);
-                                    tokio::spawn(async move {
-                                        let mut receiver = match orchardpane_orchard_stream::MulticastReceiver::join(orchardpane_orchard_stream::MULTICAST_PORT).await {
-                                            Ok(r) => r,
-                                            Err(e) => {
-                                                tracing::warn!("Failed to join multicast screen broadcast: {e}");
-                                                mcast_flag.store(false, std::sync::atomic::Ordering::SeqCst);
-                                                return;
-                                            }
-                                        };
-                                        tracing::info!("Joined multicast screen broadcast on port {}", orchardpane_orchard_stream::MULTICAST_PORT);
-
-                                        let mut buf = vec![0u8; 65536];
-                                        let mut frame_payload = Vec::new();
-
-                                        while mcast_flag.load(std::sync::atomic::Ordering::Relaxed) {
-                                            match receiver.recv_packet(&mut buf).await {
-                                                Ok(Some((_group_id, group_data, is_last_group))) => {
-                                                    frame_payload.extend_from_slice(&group_data);
-                                                    if is_last_group {
-                                                        if !frame_payload.is_empty() {
-                                                            let payload_len = frame_payload.len();
-                                                            {
-                                                                let mut eng = engine_for_mcast.lock().await;
-                                                                eng.record_incoming_frame(payload_len, 0.5, 1);
-                                                            }
-                                                            // Returns the receiver count; zero is normal with no viewers.
-                                                            broadcast_frame(
-                                                                &channel_for_mcast,
-                                                                std::mem::take(&mut frame_payload),
-                                                            )
-                                                            .await;
-                                                        }
-                                                        frame_payload.clear();
-                                                    }
-                                                }
-                                                Ok(None) => {}
-                                                Err(e) => {
-                                                    tracing::warn!("Multicast receive packet error: {e}");
-                                                }
-                                            }
-                                        }
-                                    });
+                                    let token = CancellationToken::new();
+                                    mcast_cancel = Some(token.clone());
+                                    mcast_task = Some(tokio::spawn(run_multicast_receiver(
+                                        orchardpane_orchard_stream::MULTICAST_PORT,
+                                        token,
+                                        Arc::clone(&mcast_running_writer),
+                                        Arc::clone(&mcast_channels),
+                                        Arc::clone(&mcast_engine),
+                                    )));
                                 } else if !is_mcast {
-                                    mcast_running_writer.store(false, std::sync::atomic::Ordering::SeqCst);
+                                    stop_multicast_receiver(
+                                        &mut mcast_cancel,
+                                        &mut mcast_task,
+                                        &mcast_running_writer,
+                                    )
+                                    .await;
                                 }
 
                                 if let Err(e) = writer.send_orchard_control(&OrchardWireControl::SetQualityMode { mode }).await {
@@ -532,7 +831,7 @@ impl MacSessionHandle {
                             tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to send OrchardWireControl::Ping");
                         }
                     }
-                    Some(barrier) = frame_barrier_rx.recv() => {
+                    Some(barrier) = barrier_queue.next(&mut frame_barrier_rx) => {
                         last_progress = tokio::time::Instant::now();
                         writer.width = barrier.width;
                         writer.height = barrier.height;
@@ -604,8 +903,8 @@ impl MacSessionHandle {
                             }
                         }
 
-                        if barrier.counts_as_reply {
-                            outstanding_requests = outstanding_requests.saturating_sub(1);
+                        if barrier.replies > 0 {
+                            outstanding_requests = outstanding_requests.saturating_sub(barrier.replies);
                         }
                         // Top the request window back up. With the default
                         // depth of one this is the historical lockstep; with a
@@ -613,7 +912,7 @@ impl MacSessionHandle {
                         // requests in flight so the server can overlap encode
                         // with the network RTT instead of idling between
                         // frames.
-                        let slot_freed = barrier.counts_as_reply || lossless_settle_completed;
+                        let slot_freed = barrier.replies > 0 || lossless_settle_completed;
                         if !awaiting_lossless_settle_frame {
                             if pending_full_refresh {
                                 // Full repaint must be exclusive: wait until
@@ -748,15 +1047,26 @@ impl MacSessionHandle {
                     }
                 }
             }
+            // The writer owns the multicast subscription: leaving broadcast
+            // mode (including by cancellation) must tear the receiver down.
+            stop_multicast_receiver(&mut mcast_cancel, &mut mcast_task, &mcast_running_writer)
+                .await;
         });
 
-        let (dispatch_tx, mut dispatch_rx) =
-            mpsc::unbounded_channel::<(u16, u16, Vec<DirtyRect>)>();
+        let (dispatch_tx, mut dispatch_rx) = mpsc::channel::<FrameBatch>(FRAME_DISPATCH_CAPACITY);
         let dispatch_channels = Arc::clone(&reader_channels);
         let dispatch_app = app_reader.clone();
         let dispatch_mac_id = read_mac_id.clone();
-        tokio::spawn(async move {
-            while let Some((mut frame_w, mut frame_h, mut rects)) = dispatch_rx.recv().await {
+        let cancel_dispatch = cancel_reader.clone();
+        let dispatcher_task = tokio::spawn(async move {
+            loop {
+                let Some((mut frame_w, mut frame_h, mut rects)) = (tokio::select! {
+                    biased;
+                    () = cancel_dispatch.cancelled() => None,
+                    batch = dispatch_rx.recv() => batch,
+                }) else {
+                    break;
+                };
                 // Coalesce any additional dirty-rect batches that queued up while
                 // WebView2 IPC was delivering the previous batch, preserving exact
                 // causal ordering of rectangles without blocking the TCP socket reader.
@@ -804,45 +1114,52 @@ impl MacSessionHandle {
             }
         });
 
-        tokio::spawn(async move {
+        let reader_task = tokio::spawn(async move {
             let mut current_w = server_init.width;
             let mut current_h = server_init.height;
             let mut last_wire_bytes = 0u64;
             loop {
                 let mut frame_decode_start: Option<std::time::Instant> = None;
                 let mut header_barrier_sent = false;
-                let barrier_tx_header = frame_barrier_tx.clone();
+                let barrier_tx_header = Arc::clone(&reader_barrier_queue);
                 let header_w = current_w;
                 let header_h = current_h;
-                let event = match reader
-                    .read_next_event_pipelined(|| {
-                        frame_decode_start = Some(std::time::Instant::now());
-                        // Pipeline the next incremental FramebufferUpdateRequest
-                        // immediately upon receiving the frame header so network
-                        // RTT overlaps with rectangle decompression.
-                        header_barrier_sent = barrier_tx_header
-                            .send(FrameBarrier {
-                                width: header_w,
-                                height: header_h,
-                                counts_as_reply: true,
-                                full_refresh: false,
-                                resized: false,
-                                frame_encoding: None,
-                                dirty_bounds: None,
-                            })
-                            .is_ok();
-                    })
-                    .await
-                {
-                    Ok(event) => event,
-                    Err(e) => {
-                        if local_disconnect_reader.load(std::sync::atomic::Ordering::SeqCst) {
-                            tracing::debug!(mac_id = %read_mac_id, error = %e, "RFB reader loop ended after local disconnect");
-                        } else {
-                            tracing::warn!(mac_id = %read_mac_id, error = %e, "RFB reader loop ended with error");
-                        }
+                let event = tokio::select! {
+                    biased;
+                    () = cancel_reader.cancelled() => {
+                        tracing::debug!(mac_id = %read_mac_id, "Session cancelled; stopping RFB reader");
                         break;
                     }
+                    event = async {
+                        reader
+                            .read_next_event_pipelined(|| {
+                                frame_decode_start = Some(std::time::Instant::now());
+                                // Pipeline the next incremental FramebufferUpdateRequest
+                                // immediately upon receiving the frame header so network
+                                // RTT overlaps with rectangle decompression.
+                                header_barrier_sent = barrier_tx_header
+                                    .send(FrameBarrier {
+                                        width: header_w,
+                                        height: header_h,
+                                        replies: 1,
+                                        full_refresh: false,
+                                        resized: false,
+                                        frame_encoding: None,
+                                        dirty_bounds: None,
+                                    });
+                            })
+                            .await
+                    } => match event {
+                        Ok(event) => event,
+                        Err(e) => {
+                            if local_disconnect_reader.load(std::sync::atomic::Ordering::SeqCst) {
+                                tracing::debug!(mac_id = %read_mac_id, error = %e, "RFB reader loop ended after local disconnect");
+                            } else {
+                                tracing::warn!(mac_id = %read_mac_id, error = %e, "RFB reader loop ended with error");
+                            }
+                            break;
+                        }
+                    },
                 };
                 let wire_bytes = reader.wire_bytes();
                 let wire_delta = wire_bytes.saturating_sub(last_wire_bytes);
@@ -960,8 +1277,18 @@ impl MacSessionHandle {
                                     engine.record_rtt(turnaround_ms);
                                 }
                             }
-                            if let Err(error) = dispatch_tx.send((current_w, current_h, rects)) {
-                                tracing::debug!(?error, "dispatch_tx.send failed");
+                            if !send_frame_batch(
+                                &dispatch_tx,
+                                &cancel_reader,
+                                (current_w, current_h, rects),
+                            )
+                            .await
+                            {
+                                tracing::debug!(
+                                    mac_id = %read_mac_id,
+                                    "Frame dispatcher gone or session cancelled; stopping reader loop"
+                                );
+                                break;
                             }
                         }
 
@@ -969,13 +1296,13 @@ impl MacSessionHandle {
                             let barrier = FrameBarrier {
                                 width: current_w,
                                 height: current_h,
-                                counts_as_reply: !header_barrier_sent,
+                                replies: u32::from(!header_barrier_sent),
                                 full_refresh: resized_in_frame,
                                 resized: resized_in_frame,
                                 frame_encoding: raw_encoding,
                                 dirty_bounds,
                             };
-                            if frame_barrier_tx.send(barrier).is_err() {
+                            if !reader_barrier_queue.send(barrier) {
                                 tracing::debug!(mac_id = %read_mac_id, "Writer task ended; stopping reader loop");
                                 break;
                             }
@@ -1084,19 +1411,179 @@ impl MacSessionHandle {
             }
         });
 
+        tasks.push(writer_task);
+        tasks.push(dispatcher_task);
+        tasks.push(reader_task);
+
         Ok(Self {
             server_init,
             cmd_tx,
             frame_channels,
             stream_engine,
+            cancel,
+            local_disconnect,
+            tasks: Mutex::new(tasks),
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_lossless_settle_delay, parse_pipeline_depth};
+    use super::{
+        parse_lossless_settle_delay, parse_pipeline_depth, send_frame_batch, FrameBarrier,
+        FrameBarrierQueue, FrameBatch, SessionTasks, FRAME_BARRIER_CAPACITY,
+        FRAME_DISPATCH_CAPACITY,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
     use tokio::time::Duration;
+    use tokio_util::sync::CancellationToken;
+
+    fn barrier(replies: u32, width: u16, height: u16, encoding: Option<i32>) -> FrameBarrier {
+        FrameBarrier {
+            width,
+            height,
+            replies,
+            full_refresh: false,
+            resized: false,
+            frame_encoding: encoding,
+            dirty_bounds: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_blocks_when_full_and_recovers() {
+        let (tx, mut rx) = mpsc::channel::<FrameBatch>(FRAME_DISPATCH_CAPACITY);
+        let cancel = CancellationToken::new();
+        for _ in 0..FRAME_DISPATCH_CAPACITY {
+            assert!(send_frame_batch(&tx, &cancel, (1, 1, Vec::new())).await);
+        }
+
+        let blocked = tokio::spawn({
+            let tx = tx.clone();
+            let cancel = cancel.clone();
+            async move { send_frame_batch(&tx, &cancel, (2, 2, Vec::new())).await }
+        });
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(
+            !blocked.is_finished(),
+            "a full dispatch channel must stall the reader instead of dropping or growing"
+        );
+
+        assert_eq!(rx.recv().await.expect("batch").0, 1);
+        assert!(tokio::time::timeout(Duration::from_secs(1), blocked)
+            .await
+            .expect("send must resume once a slot frees")
+            .expect("send task"));
+        // The resumed batch is appended behind the batches that were already
+        // queued; ordering of already-decoded rectangles is preserved.
+        for _ in 0..FRAME_DISPATCH_CAPACITY - 1 {
+            assert_eq!(rx.recv().await.expect("batch").0, 1);
+        }
+        assert_eq!(rx.recv().await.expect("batch").0, 2);
+    }
+
+    #[tokio::test]
+    async fn dispatch_send_stops_on_cancel_while_full() {
+        let (tx, _rx) = mpsc::channel::<FrameBatch>(FRAME_DISPATCH_CAPACITY);
+        let cancel = CancellationToken::new();
+        for _ in 0..FRAME_DISPATCH_CAPACITY {
+            assert!(send_frame_batch(&tx, &cancel, (1, 1, Vec::new())).await);
+        }
+
+        let blocked = tokio::spawn({
+            let tx = tx.clone();
+            let cancel = cancel.clone();
+            async move { send_frame_batch(&tx, &cancel, (2, 2, Vec::new())).await }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        cancel.cancel();
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(1), blocked)
+                .await
+                .expect("cancellation must unblock a reader waiting on a full channel")
+                .expect("send task"),
+            "a cancelled send must report failure so the reader exits"
+        );
+    }
+
+    #[tokio::test]
+    async fn barrier_queue_coalesces_overflow_and_keeps_accounting() {
+        let (queue, mut rx) = FrameBarrierQueue::new();
+        for _ in 0..FRAME_BARRIER_CAPACITY {
+            assert!(queue.send(barrier(1, 100, 100, None)));
+        }
+
+        // Every overflow barrier is folded into the single pending slot.
+        assert!(queue.send(barrier(2, 640, 480, Some(6))));
+        assert!(queue.send(barrier(3, 800, 600, Some(0x3ea))));
+        assert!(queue.send(barrier(0, 1024, 768, None)));
+
+        // The pending barrier is delivered before the queued ones, and carries
+        // the coalesced accounting and newest geometry.
+        let first = queue.next(&mut rx).await.expect("pending barrier");
+        assert_eq!(first.replies, 5, "reply accounting must stay exact");
+        assert_eq!((first.width, first.height), (1024, 768));
+        assert_eq!(first.frame_encoding, Some(0x3ea));
+        assert!(
+            queue.take_pending().is_none(),
+            "pending slot must be consumed exactly once"
+        );
+        for _ in 0..FRAME_BARRIER_CAPACITY {
+            assert_eq!(rx.try_recv().expect("queued barrier").replies, 1);
+        }
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn session_tasks_cancel_and_abort_on_shutdown() {
+        let mut tasks = SessionTasks::new();
+        let token = tasks.token();
+        let observed = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&observed);
+        tasks.push(tokio::spawn(async move {
+            token.cancelled().await;
+            flag.store(true, Ordering::SeqCst);
+        }));
+        // A task that ignores cancellation must be aborted, not awaited forever.
+        tasks.push(tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(600)).await;
+        }));
+
+        tokio::time::timeout(Duration::from_secs(2), tasks.shutdown())
+            .await
+            .expect("shutdown must bound how long a stubborn task can delay teardown");
+        assert!(
+            observed.load(Ordering::SeqCst),
+            "tasks must observe cancellation"
+        );
+    }
+
+    #[tokio::test]
+    async fn session_tasks_release_sockets_on_shutdown() {
+        // Rebuilding a session binds the same multicast/socket ports again; a
+        // task that never exits would keep them occupied and break reconnect.
+        for _ in 0..50 {
+            let socket = tokio::net::UdpSocket::bind("127.0.0.1:0")
+                .await
+                .expect("bind ephemeral socket");
+            let port = socket.local_addr().expect("local addr").port();
+            let mut tasks = SessionTasks::new();
+            let token = tasks.token();
+            tasks.push(tokio::spawn(async move {
+                let _socket = socket;
+                token.cancelled().await;
+            }));
+
+            tasks.shutdown().await;
+            tokio::net::UdpSocket::bind(("127.0.0.1", port))
+                .await
+                .unwrap_or_else(|error| {
+                    panic!("port {port} was not released after shutdown: {error}")
+                });
+        }
+    }
 
     #[test]
     fn pipeline_depth_defaults_and_clamps() {

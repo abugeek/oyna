@@ -90,15 +90,15 @@ async fn connect_mac(
             e.to_string()
         })?;
     let info = handle.server_init.clone();
-    {
-        let mut sessions = state.sessions.lock().await;
-        if let Some(old) = sessions.remove(&mac_id) {
-            tracing::info!(%mac_id, "Cleanly disconnecting previous session before replacing on reconnect");
-            if let Err(error) = old.cmd_tx.send(SessionCommand::Disconnect).await {
-                tracing::debug!(?error, "old.cmd_tx.send failed");
-            }
+    // Insert first, then tear down any previous session outside the lock so a
+    // slow shutdown cannot block every other session's commands.
+    let previous = state.sessions.lock().await.insert(mac_id.clone(), handle);
+    if let Some(old) = previous {
+        tracing::info!(%mac_id, "Cleanly disconnecting previous session before replacing on reconnect");
+        if let Err(error) = old.cmd_tx.send(SessionCommand::Disconnect).await {
+            tracing::debug!(?error, "old.cmd_tx.send failed");
         }
-        sessions.insert(mac_id.clone(), handle);
+        old.shutdown().await;
     }
     tracing::info!(%mac_id, desktop_name = %info.desktop_name, "Peer connected successfully");
     Ok(info)
@@ -107,10 +107,12 @@ async fn connect_mac(
 #[tauri::command]
 async fn disconnect_mac(state: tauri::State<'_, AppState>, mac_id: String) -> Result<(), String> {
     tracing::info!(%mac_id, "Disconnect requested");
-    if let Some(handle) = state.sessions.lock().await.remove(&mac_id) {
+    let handle = state.sessions.lock().await.remove(&mac_id);
+    if let Some(handle) = handle {
         if let Err(e) = handle.cmd_tx.send(SessionCommand::Disconnect).await {
             tracing::warn!(%mac_id, error = %e, "Failed to send disconnect command");
         }
+        handle.shutdown().await;
     }
     Ok(())
 }
@@ -509,10 +511,12 @@ async fn remove_saved_peer(
     state: tauri::State<'_, AppState>,
     peer_id: String,
 ) -> Result<(), String> {
-    if let Some(handle) = state.sessions.lock().await.remove(&peer_id) {
+    let handle = state.sessions.lock().await.remove(&peer_id);
+    if let Some(handle) = handle {
         if let Err(error) = handle.cmd_tx.send(SessionCommand::Disconnect).await {
             tracing::debug!(?error, "handle.cmd_tx.send failed");
         }
+        handle.shutdown().await;
     }
     let mut peers = storage::load_saved_peers();
     peers.retain(|p| p.id != peer_id);
