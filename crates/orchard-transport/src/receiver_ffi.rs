@@ -533,6 +533,10 @@ pub unsafe extern "C" fn opv2_receiver_free(handle: *mut c_void) {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
 mod tests {
     use super::*;
     use crate::{FecConfig, Fragmenter, FrameRef, HEADER_SIZE};

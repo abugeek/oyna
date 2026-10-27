@@ -5,7 +5,7 @@ use orchardpane_transport::{FecConfig, Fragmenter, FrameRef, MAX_DATAGRAM_SIZE};
 
 fn payload(size: usize) -> Vec<u8> {
     (0..size)
-        .map(|index| (index.wrapping_mul(37) & 0xff) as u8)
+        .map(|index| u8::try_from(index.wrapping_mul(37) & 0xff).unwrap_or(0))
         .collect()
 }
 

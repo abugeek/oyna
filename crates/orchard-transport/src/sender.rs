@@ -711,17 +711,19 @@ fn uplink_loop(
     let mut buffer = [0u8; crate::packet::MAX_DATAGRAM_SIZE];
     while !stop.load(Ordering::Acquire) {
         match socket.recv(&mut buffer) {
-            Ok(length) => match opener.open(&buffer[..length], Instant::now()) {
-                Ok(request) => {
-                    stats.uplink_nacks.fetch_add(1, Ordering::Relaxed);
-                    if queue.push_control(Command::Nack(request), stats).is_err() {
-                        break;
+            Ok(length) => {
+                match opener.open(buffer.get(..length).unwrap_or_default(), Instant::now()) {
+                    Ok(request) => {
+                        stats.uplink_nacks.fetch_add(1, Ordering::Relaxed);
+                        if queue.push_control(Command::Nack(request), stats).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        stats.uplink_rejected.fetch_add(1, Ordering::Relaxed);
                     }
                 }
-                Err(_) => {
-                    stats.uplink_rejected.fetch_add(1, Ordering::Relaxed);
-                }
-            },
+            }
             Err(error)
                 if matches!(
                     error.kind(),
@@ -1118,6 +1120,14 @@ pub enum SenderError {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
 mod tests {
     use super::*;
     use crate::packet::{HEADER_SIZE, PacketHeader};

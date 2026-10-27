@@ -358,7 +358,7 @@ impl Receiver {
         let mut sorted: Vec<u32> = self.gaps_us.iter().copied().collect();
         sorted.sort_unstable();
         let index = (sorted.len() * 95 / 100).min(sorted.len() - 1);
-        let micros = sorted[index];
+        let micros = sorted.get(index).copied().unwrap_or(0);
         micros.saturating_add(500) / 1_000
     }
 }
@@ -512,6 +512,14 @@ impl FrameReorderer {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
 mod tests {
     use super::*;
     use crate::crypto::MediaCipher;

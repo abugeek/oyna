@@ -129,14 +129,17 @@ impl AudioDatagram {
         if payload.len() < AUDIO_PAYLOAD_PREFIX {
             return Err(AudioError::Truncated);
         }
-        let encoding = payload[0];
-        let channels = payload[1];
-        let count = usize::from(payload[2]);
-        let sample_rate = u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]);
-        let frame_duration_us =
-            u32::from_be_bytes([payload[8], payload[9], payload[10], payload[11]]);
+        let prefix: &[u8; AUDIO_PAYLOAD_PREFIX] = payload
+            .get(..AUDIO_PAYLOAD_PREFIX)
+            .and_then(|slice| slice.try_into().ok())
+            .ok_or(AudioError::Truncated)?;
+        let encoding = prefix[0];
+        let channels = prefix[1];
+        let count = usize::from(prefix[2]);
+        let sample_rate = u32::from_be_bytes(prefix[4..8].try_into().unwrap_or_default());
+        let frame_duration_us = u32::from_be_bytes(prefix[8..12].try_into().unwrap_or_default());
         let mut pts = [0u8; 8];
-        pts.copy_from_slice(&payload[12..20]);
+        pts.copy_from_slice(&prefix[12..20]);
         let newest_pts = u64::from_be_bytes(pts);
         let mut datagram = Self {
             encoding,
@@ -154,10 +157,12 @@ impl AudioDatagram {
         }
         let mut cursor = AUDIO_PAYLOAD_PREFIX;
         for offset in 0..count {
-            let header = payload
+            let header: [u8; 2] = payload
                 .get(cursor..cursor + 2)
-                .ok_or(AudioError::Truncated)?;
-            let length = usize::from(u16::from_be_bytes([header[0], header[1]]));
+                .ok_or(AudioError::Truncated)?
+                .try_into()
+                .map_err(|_| AudioError::Truncated)?;
+            let length = usize::from(u16::from_be_bytes(header));
             if length == 0 || length > MAX_AUDIO_FRAME_BYTES {
                 return Err(AudioError::FrameSize(length));
             }
@@ -329,7 +334,12 @@ impl AudioSendState {
         // new frame; a capture restart or encoder hiccup breaks the chain.
         let mut consecutive = 1;
         while consecutive < frames.len()
-            && frames[consecutive].sequence == frame.sequence.wrapping_sub(consecutive as u32)
+            && frames.get(consecutive).is_some_and(|candidate| {
+                candidate.sequence
+                    == frame
+                        .sequence
+                        .wrapping_sub(u32::try_from(consecutive).unwrap_or(u32::MAX))
+            })
         {
             consecutive += 1;
         }
@@ -735,6 +745,14 @@ impl AudioJitter {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
 mod tests {
     use super::*;
     use crate::control::{decode_nack, encode_nack};
@@ -749,7 +767,10 @@ mod tests {
         AudioFrame {
             sequence,
             pts_us: u64::from(sequence) * 20_000,
-            data: vec![sequence as u8; 3 + (sequence as usize % 5)],
+            data: vec![
+                u8::try_from(sequence % 256).unwrap_or(0);
+                3 + usize::try_from(sequence % 5).unwrap_or(0)
+            ],
         }
     }
 

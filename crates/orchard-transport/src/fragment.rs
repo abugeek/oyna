@@ -139,12 +139,20 @@ impl Fragmenter {
             if self.shard_buffers.len() < total_shards {
                 self.shard_buffers.resize_with(total_shards, Vec::new);
             }
-            for shard in &mut self.shard_buffers[..total_shards] {
-                shard.clear();
-                shard.resize(shard_len, 0);
+            if let Some(shards) = self.shard_buffers.get_mut(..total_shards) {
+                for shard in shards {
+                    shard.clear();
+                    shard.resize(shard_len, 0);
+                }
             }
             for (index, chunk) in group.chunks(self.payload_size).enumerate() {
-                self.shard_buffers[index][..chunk.len()].copy_from_slice(chunk);
+                if let Some(dst) = self
+                    .shard_buffers
+                    .get_mut(index)
+                    .and_then(|shard| shard.get_mut(..chunk.len()))
+                {
+                    dst.copy_from_slice(chunk);
+                }
             }
 
             let encoder = match self.encoders.entry((data_count, parity_count)) {
@@ -153,7 +161,11 @@ impl Fragmenter {
                     entry.insert(FecEncoder::new(FecConfig::new(data_count, parity_count)?)?)
                 }
             };
-            encoder.encode_shards(&mut self.shard_buffers[..total_shards])?;
+            encoder.encode_shards(
+                self.shard_buffers
+                    .get_mut(..total_shards)
+                    .ok_or(FragmentError::TooManyFragments)?,
+            )?;
 
             let group_id = self.next_group_id;
             self.next_group_id = self.next_group_id.wrapping_add(1);
@@ -193,7 +205,10 @@ impl Fragmenter {
                 self.next_sequence = self.next_sequence.wrapping_add(1);
             }
 
-            for (index, shard) in self.shard_buffers[usize::from(data_count)..total_shards]
+            for (index, shard) in self
+                .shard_buffers
+                .get(usize::from(data_count)..total_shards)
+                .unwrap_or_default()
                 .iter()
                 .enumerate()
             {

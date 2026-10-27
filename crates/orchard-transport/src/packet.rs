@@ -165,28 +165,30 @@ impl PacketHeader {
     ///
     /// Returns [`PacketError::TooShort`] when `out` cannot hold a header.
     pub fn write_into(&self, out: &mut [u8]) -> Result<(), PacketError> {
-        if out.len() < HEADER_SIZE {
-            return Err(PacketError::TooShort(out.len()));
-        }
+        let out_len = out.len();
+        let header: &mut [u8; HEADER_SIZE] = out
+            .get_mut(..HEADER_SIZE)
+            .and_then(|slice| slice.try_into().ok())
+            .ok_or(PacketError::TooShort(out_len))?;
 
-        out[0..4].copy_from_slice(&MAGIC);
-        out[4] = self.packet_type as u8;
-        out[5] = self.flags;
-        out[6..8].copy_from_slice(&(HEADER_SIZE as u16).to_be_bytes());
-        out[8..12].copy_from_slice(&self.session_id.to_be_bytes());
-        out[12..16].copy_from_slice(&self.sequence.to_be_bytes());
-        out[16..20].copy_from_slice(&self.frame_id.to_be_bytes());
-        out[20..24].copy_from_slice(&self.pts_us.to_be_bytes());
-        out[24..28].copy_from_slice(&self.frame_size.to_be_bytes());
-        out[28..30].copy_from_slice(&self.fragment_index.to_be_bytes());
-        out[30..32].copy_from_slice(&self.fragment_count.to_be_bytes());
-        out[32..34].copy_from_slice(&self.fec_group_id.to_be_bytes());
-        out[34] = self.fec_index;
-        out[35] = self.fec_data_count;
-        out[36] = self.fec_parity_count;
-        out[37] = 0; // reserved / alignment
-        out[38..40].copy_from_slice(&self.payload_len.to_be_bytes());
-        out[40..44].copy_from_slice(&self.frame_checksum.to_be_bytes());
+        header[0..4].copy_from_slice(&MAGIC);
+        header[4] = self.packet_type as u8;
+        header[5] = self.flags;
+        header[6..8].copy_from_slice(&u16::try_from(HEADER_SIZE).unwrap_or(u16::MAX).to_be_bytes());
+        header[8..12].copy_from_slice(&self.session_id.to_be_bytes());
+        header[12..16].copy_from_slice(&self.sequence.to_be_bytes());
+        header[16..20].copy_from_slice(&self.frame_id.to_be_bytes());
+        header[20..24].copy_from_slice(&self.pts_us.to_be_bytes());
+        header[24..28].copy_from_slice(&self.frame_size.to_be_bytes());
+        header[28..30].copy_from_slice(&self.fragment_index.to_be_bytes());
+        header[30..32].copy_from_slice(&self.fragment_count.to_be_bytes());
+        header[32..34].copy_from_slice(&self.fec_group_id.to_be_bytes());
+        header[34] = self.fec_index;
+        header[35] = self.fec_data_count;
+        header[36] = self.fec_parity_count;
+        header[37] = 0; // reserved / alignment
+        header[38..40].copy_from_slice(&self.payload_len.to_be_bytes());
+        header[40..44].copy_from_slice(&self.frame_checksum.to_be_bytes());
         Ok(())
     }
 
@@ -208,7 +210,9 @@ impl PacketHeader {
 
         let mut out = vec![0u8; HEADER_SIZE + payload.len()];
         self.write_into(&mut out)?;
-        out[HEADER_SIZE..].copy_from_slice(payload);
+        if let Some(dst) = out.get_mut(HEADER_SIZE..) {
+            dst.copy_from_slice(payload);
+        }
         Ok(out)
     }
 
@@ -222,16 +226,17 @@ impl PacketHeader {
     /// Returns an error for a short datagram, bad magic, unknown type, invalid
     /// header length, malformed media metadata, or a truncated payload.
     pub fn parse(datagram: &[u8]) -> Result<(Self, &[u8]), PacketError> {
-        if datagram.len() < 8 {
-            return Err(PacketError::TooShort(datagram.len()));
-        }
-        if datagram[0..4] != MAGIC {
+        let prefix: &[u8; 8] = datagram
+            .get(..8)
+            .and_then(|slice| slice.try_into().ok())
+            .ok_or(PacketError::TooShort(datagram.len()))?;
+        if prefix.first_chunk::<4>() != Some(&MAGIC) {
             return Err(PacketError::InvalidMagic);
         }
 
-        let packet_type = PacketType::try_from(datagram[4])?;
-        let flags = datagram[5];
-        let header_len = u16::from_be_bytes([datagram[6], datagram[7]]);
+        let packet_type = PacketType::try_from(prefix[4])?;
+        let flags = prefix[5];
+        let header_len = u16::from_be_bytes([prefix[6], prefix[7]]);
         if usize::from(header_len) < HEADER_SIZE {
             return Err(PacketError::InvalidHeaderLength(header_len));
         }
@@ -242,19 +247,27 @@ impl PacketHeader {
             });
         }
 
-        let session_id = read_u32(datagram, 8)?;
-        let sequence = read_u32(datagram, 12)?;
-        let frame_id = read_u32(datagram, 16)?;
-        let pts_us = read_u32(datagram, 20)?;
-        let frame_size = read_u32(datagram, 24)?;
-        let fragment_index = read_u16(datagram, 28)?;
-        let fragment_count = read_u16(datagram, 30)?;
-        let fec_group_id = read_u16(datagram, 32)?;
-        let fec_index = datagram[34];
-        let fec_data_count = datagram[35];
-        let fec_parity_count = datagram[36];
-        let payload_len = read_u16(datagram, 38)?;
-        let frame_checksum = read_u32(datagram, 40)?;
+        let header: &[u8; HEADER_SIZE] = datagram
+            .get(..HEADER_SIZE)
+            .and_then(|slice| slice.try_into().ok())
+            .ok_or(PacketError::Truncated {
+                declared: usize::from(header_len),
+                actual: datagram.len(),
+            })?;
+
+        let session_id = u32::from_be_bytes(header[8..12].try_into().unwrap_or_default());
+        let sequence = u32::from_be_bytes(header[12..16].try_into().unwrap_or_default());
+        let frame_id = u32::from_be_bytes(header[16..20].try_into().unwrap_or_default());
+        let pts_us = u32::from_be_bytes(header[20..24].try_into().unwrap_or_default());
+        let frame_size = u32::from_be_bytes(header[24..28].try_into().unwrap_or_default());
+        let fragment_index = u16::from_be_bytes(header[28..30].try_into().unwrap_or_default());
+        let fragment_count = u16::from_be_bytes(header[30..32].try_into().unwrap_or_default());
+        let fec_group_id = u16::from_be_bytes(header[32..34].try_into().unwrap_or_default());
+        let fec_index = header[34];
+        let fec_data_count = header[35];
+        let fec_parity_count = header[36];
+        let payload_len = u16::from_be_bytes(header[38..40].try_into().unwrap_or_default());
+        let frame_checksum = u32::from_be_bytes(header[40..44].try_into().unwrap_or_default());
 
         let total = usize::from(header_len)
             .checked_add(usize::from(payload_len))
@@ -350,25 +363,6 @@ impl PacketHeader {
     }
 }
 
-fn read_u16(bytes: &[u8], offset: usize) -> Result<u16, PacketError> {
-    let pair = bytes
-        .get(offset..offset + 2)
-        .ok_or(PacketError::TooShort(bytes.len()))?;
-    let first = *pair.first().ok_or(PacketError::TooShort(bytes.len()))?;
-    let second = *pair.get(1).ok_or(PacketError::TooShort(bytes.len()))?;
-    Ok(u16::from_be_bytes([first, second]))
-}
-
-fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, PacketError> {
-    let quad = bytes
-        .get(offset..offset + 4)
-        .ok_or(PacketError::TooShort(bytes.len()))?;
-    let value: [u8; 4] = quad
-        .try_into()
-        .map_err(|_| PacketError::TooShort(bytes.len()))?;
-    Ok(u32::from_be_bytes(value))
-}
-
 /// Framing errors.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum PacketError {
@@ -392,6 +386,10 @@ pub enum PacketError {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
 mod tests {
     use super::*;
 
