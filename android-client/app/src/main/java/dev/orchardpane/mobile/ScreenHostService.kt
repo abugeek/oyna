@@ -32,13 +32,15 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
 import android.view.Surface
+import java.io.BufferedOutputStream
 import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
-import java.security.SecureRandom
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.TimeUnit
@@ -46,6 +48,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Shares this phone's screen as an OrchardStream host: MediaProjection ->
@@ -61,20 +74,44 @@ class ScreenHostService : Service() {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     @Volatile private var encoder: MediaCodec? = null
+    @Volatile private var inputSurface: Surface? = null
+    @Volatile private var encodeDrainThread: Thread? = null
     private var server: ServerSocket? = null
     private var pairing: PairingStore? = null
     private var audio: PlaybackAudioCapture? = null
     private var nsd: NsdManager? = null
     private var nsdListener: NsdManager.RegistrationListener? = null
     private val running = AtomicBoolean(false)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private class Frame(val data: ByteArray, val ptsUs: Long, val keyframe: Boolean)
+    internal class Frame(
+        val data: ByteArray,
+        val ptsUs: Long,
+        val keyframe: Boolean,
+        val size: Int = data.size,
+    ) {
+        private val refs = AtomicInteger(1)
+
+        fun retain(): Frame {
+            refs.incrementAndGet()
+            return this
+        }
+
+        fun release(pool: FrameBufferPool?) {
+            if (refs.decrementAndGet() == 0) {
+                pool?.release(data)
+            }
+        }
+
+        fun jniBytes(): ByteArray = if (size == data.size) data else data.copyOf(size)
+    }
 
     @Volatile private var width = 0
     @Volatile private var height = 0
     private var densityDpi = 0
     private var streamStartUs = 0L
     private var codecConfig: ByteArray? = null
+    private val frameBufferPool = FrameBufferPool()
     private val clientLock = Any()
     private var client: ClientSession? = null
 
@@ -176,6 +213,7 @@ class ScreenHostService : Service() {
 
         val (codec, surface) = createEncoder(width, height)
         encoder = codec
+        inputSurface = surface
         display = projection.createVirtualDisplay(
             "orchardpane-host", width, height, densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null,
@@ -197,7 +235,7 @@ class ScreenHostService : Service() {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(consentReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(consentReceiver, filter)
 
-        thread(name = "orchard-encode-drain") { drainEncoder(codec) }
+        encodeDrainThread = thread(name = "orchard-encode-drain") { drainEncoder(codec) }
         val socket = store?.serverSocket(PORT) ?: ServerSocket(PORT).apply { reuseAddress = true }
         server = socket
         thread(name = "orchard-accept") { acceptLoop(socket) }
@@ -244,26 +282,37 @@ class ScreenHostService : Service() {
             val (newWidth, newHeight) = captureSize()
             if (newWidth == width && newHeight == height) return
             Log.i(TAG, "display rotated: ${width}x$height -> ${newWidth}x$newHeight")
-            val previous = encoder
+            val previousEncoder = encoder
+            val previousSurface = inputSurface
+            val previousDrain = encodeDrainThread
             val (codec, surface) = try {
                 createEncoder(newWidth, newHeight)
             } catch (error: Exception) {
                 Log.e(TAG, "could not re-create the encoder for the rotated display", error)
                 return
             }
+            val staleSession: ClientSession?
             synchronized(clientLock) {
                 width = newWidth
                 height = newHeight
                 codecConfig = null
-                gop.clear()
+                recycleGopLocked()
                 encoder = codec
-                client?.let { runCatching { it.socket.close() } }
+                inputSurface = surface
+                staleSession = client
             }
+            staleSession?.close()
             display?.resize(newWidth, newHeight, densityDpi)
             display?.surface = surface
-            thread(name = "orchard-encode-drain") { drainEncoder(codec) }
-            runCatching { previous?.stop() }
-            runCatching { previous?.release() }
+            encodeDrainThread = thread(name = "orchard-encode-drain") { drainEncoder(codec) }
+            CodecLifecycle.teardownMediaCodec(
+                tag = TAG,
+                label = "rotated video encoder",
+                codec = previousEncoder,
+                surface = previousSurface,
+                workers = listOf(previousDrain),
+                joinTimeoutMs = ENCODER_JOIN_TIMEOUT_MS,
+            )
         }
     }
 
@@ -387,9 +436,13 @@ class ScreenHostService : Service() {
                         "${session.bitrateCap / 1000} kbps${if (session.viewOnly) ", watch only" else ""}" +
                         if (session.sessionNonce != null) ", per-session key" else "",
                 )
-                // Start the viewer from the newest keyframe; live frames follow in order.
-                for (frame in gop) sendVideo(session, frame)
+                // Enqueue the current GOP without blocking under clientLock; the per-session
+                // writer coroutine drains it asynchronously.
+                for (frame in gop) {
+                    session.enqueueVideo(frame)
+                }
                 session.ready = true
+                session.startWriter(serviceScope)
             }
             requestKeyframe()
             while (true) {
@@ -415,12 +468,12 @@ class ScreenHostService : Service() {
         } finally {
             synchronized(clientLock) { if (client === session) client = null }
             session.audioOn = false
+            session.close()
             if (synchronized(clientLock) { client } == null) audio?.stop()
             session.sender?.let { sender ->
                 sender.stats()?.let { Log.i(TAG, "OPV2 sender: ${it[0]} frames, ${it[1]} packets, ${it[3]} dropped frames, ${it[5]} retransmits") }
                 sender.close()
             }
-            runCatching { socket.close() }
         }
     }
 
@@ -438,7 +491,7 @@ class ScreenHostService : Service() {
         if (existing.address != address) return false
         if (takeOver) {
             Log.i(TAG, "$address reconnected; replacing its previous session")
-            runCatching { existing.socket.close() }
+            existing.close()
             client = session
         }
         true
@@ -562,76 +615,93 @@ class ScreenHostService : Service() {
         var outputs = 0
         var keyframes = 0
         var lastLog = SystemClock.elapsedRealtime()
-        while (running.get()) {
+        while (running.get() && encoder === codec) {
             if (SystemClock.elapsedRealtime() - lastLog >= 10_000) {
                 Log.i(TAG, "encoder output: $outputs frames, $keyframes keyframes, viewer=${client != null}")
                 lastLog = SystemClock.elapsedRealtime()
             }
             val index = try {
-                codec.dequeueOutputBuffer(info, 100_000)
+                codec.dequeueOutputBuffer(info, ENCODER_DEQUEUE_TIMEOUT_US)
             } catch (error: Exception) {
                 if (running.get() && codec === encoder) Log.w(TAG, "encoder stopped", error)
                 return
             }
             if (index < 0) continue
-            val buffer = codec.getOutputBuffer(index)
+            val buffer = try {
+                codec.getOutputBuffer(index)
+            } catch (error: Exception) {
+                if (running.get() && codec === encoder) Log.w(TAG, "encoder getOutputBuffer failed", error)
+                return
+            }
             if (buffer != null && info.size > 0) {
-                buffer.position(info.offset)
-                buffer.limit(info.offset + info.size)
-                val bytes = ByteArray(info.size)
-                buffer.get(bytes)
                 if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                    codecConfig = bytes
+                    buffer.position(info.offset)
+                    buffer.limit(info.offset + info.size)
+                    val bytes = ByteArray(info.size)
+                    buffer.get(bytes)
+                    synchronized(clientLock) {
+                        codecConfig = bytes
+                    }
                 } else {
                     val keyframe = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                     outputs++
                     if (keyframe) keyframes++
                     val ptsUs = (SystemClock.elapsedRealtimeNanos() / 1000 - streamStartUs).coerceAtLeast(0)
-                    deliver(bytes, keyframe, ptsUs)
+                    deliverFromCodecBuffer(buffer, info.offset, info.size, keyframe, ptsUs)
                 }
             }
-            codec.releaseOutputBuffer(index, false)
+            try {
+                codec.releaseOutputBuffer(index, false)
+            } catch (error: Exception) {
+                if (running.get() && codec === encoder) Log.w(TAG, "encoder releaseOutputBuffer failed", error)
+                return
+            }
         }
     }
 
-    private fun deliver(frame: ByteArray, keyframe: Boolean, ptsUs: Long) {
+    private fun deliverFromCodecBuffer(
+        buffer: ByteBuffer,
+        offset: Int,
+        size: Int,
+        keyframe: Boolean,
+        ptsUs: Long,
+    ) {
         synchronized(clientLock) {
-            val withConfig = if (keyframe && !startsWithParameterSets(frame)) (codecConfig ?: ByteArray(0)) + frame else frame
-            if (keyframe) gop.clear()
-            // A frame that arrives before any keyframe cannot start a decoder.
             if (gop.isEmpty() && !keyframe) return
-            val entry = Frame(withConfig, ptsUs, keyframe)
-            if (gop.size < MAX_GOP_FRAMES) gop.add(entry)
+            val entry = extractFrameToPool(
+                buffer = buffer,
+                offset = offset,
+                size = size,
+                keyframe = keyframe,
+                ptsUs = ptsUs,
+                codecConfig = codecConfig,
+                pool = frameBufferPool,
+            )
+            if (keyframe) {
+                recycleGopLocked()
+            }
+            if (gop.size < MAX_GOP_FRAMES) {
+                gop.add(entry)
+            } else {
+                // Keep the Frame alive only if a viewer takes a reference below.
+                val session = client
+                if (session != null && session.ready) {
+                    session.enqueueVideo(entry)
+                }
+                entry.release(frameBufferPool)
+                return
+            }
             val session = client ?: return
             if (!session.ready) return
-            sendVideo(session, entry)
+            session.enqueueVideo(entry)
         }
     }
 
-    private fun sendVideo(session: ClientSession, frame: Frame) {
-        val sender = session.sender
-        if (sender != null) {
-            // The sender's queue is short on purpose. A replayed group of pictures
-            // can overflow it, so wait briefly instead of dropping a reference frame.
-            var attempts = 0
-            while (true) {
-                val result = sender.sendFrame(frame.data, frame.ptsUs, frame.keyframe)
-                if (result != 1 || attempts++ >= 40) break
-                Thread.sleep(5)
-            }
-            return
+    private fun recycleGopLocked() {
+        for (frame in gop) {
+            frame.release(frameBufferPool)
         }
-        val payload = ByteBuffer.allocate(12 + frame.data.size)
-        payload.putLong(frame.ptsUs)
-        payload.put(if (frame.keyframe) 1 else 0)
-        payload.put(byteArrayOf(0, 0, 0))
-        payload.put(frame.data)
-        try {
-            session.send(packet(TYPE_VIDEO, payload.array()))
-        } catch (error: Exception) {
-            Log.i(TAG, "dropping viewer: ${error.message}")
-            runCatching { session.socket.close() }
-        }
+        gop.clear()
     }
 
     private fun requestKeyframe() {
@@ -664,17 +734,41 @@ class ScreenHostService : Service() {
         runCatching { unregisterReceiver(consentReceiver) }
         runCatching { nsdListener?.let { nsd?.unregisterService(it) } }
         runCatching { server?.close() }
-        synchronized(clientLock) { client?.let { runCatching { it.socket.close() } } }
+        val activeSession: ClientSession?
+        val currentEncoder: MediaCodec?
+        val currentSurface: Surface?
+        val currentDrain: Thread?
+        synchronized(clientLock) {
+            activeSession = client
+            client = null
+            currentEncoder = encoder
+            currentSurface = inputSurface
+            currentDrain = encodeDrainThread
+            encoder = null
+            inputSurface = null
+            encodeDrainThread = null
+            recycleGopLocked()
+        }
+        activeSession?.close()
+        serviceScope.cancel()
         audio?.stop()
         runCatching { display?.release() }
-        runCatching { encoder?.stop() }
-        runCatching { encoder?.release() }
+        display = null
+        CodecLifecycle.teardownMediaCodec(
+            tag = TAG,
+            label = "screen host video encoder",
+            codec = currentEncoder,
+            surface = currentSurface,
+            workers = listOf(currentDrain),
+            joinTimeoutMs = ENCODER_JOIN_TIMEOUT_MS,
+        )
         runCatching { projection?.stop() }
+        projection = null
         Log.i(TAG, "screen host stopped")
         super.onDestroy()
     }
 
-    private class ClientSession(val socket: Socket) {
+    private inner class ClientSession(val socket: Socket) {
         @Volatile var ready = false
         @Volatile var viewOnly = false
         @Volatile var audioOn = false
@@ -685,12 +779,76 @@ class ScreenHostService : Service() {
         var sessionNonce: ByteArray? = null
         var bitrateCap = BITRATE
         var currentBitrate = BITRATE
-        private val out: OutputStream = socket.getOutputStream()
+        private val out: OutputStream = BufferedOutputStream(socket.getOutputStream(), TCP_SEND_BUFFER_BYTES)
         private val writeLock = Any()
+        private val videoHeader = ByteArray(VIDEO_TOTAL_HEADER_SIZE)
+        private val videoQueue = VideoFrameQueue(MAX_SESSION_VIDEO_QUEUE, frameBufferPool)
+        private val videoSignal = Channel<Unit>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        @Volatile private var writerJob: Job? = null
 
         fun send(bytes: ByteArray) = synchronized(writeLock) {
             out.write(bytes)
             out.flush()
+        }
+
+        fun enqueueVideo(frame: Frame) {
+            videoQueue.offer(frame)
+            videoSignal.trySend(Unit)
+        }
+
+        fun startWriter(scope: CoroutineScope) {
+            writerJob?.cancel()
+            writerJob = scope.launch {
+                try {
+                    while (currentCoroutineContext().isActive && !socket.isClosed) {
+                        val frame = videoQueue.poll()
+                        if (frame == null) {
+                            videoSignal.receiveCatching()
+                            continue
+                        }
+                        try {
+                            sendVideoFrame(frame)
+                        } finally {
+                            frame.release(frameBufferPool)
+                        }
+                    }
+                } finally {
+                    videoQueue.clear()
+                }
+            }
+        }
+
+        private suspend fun sendVideoFrame(frame: Frame) {
+            val activeSender = sender
+            if (activeSender != null) {
+                val payload = frame.jniBytes()
+                var attempts = 0
+                while (currentCoroutineContext().isActive && !socket.isClosed) {
+                    val result = activeSender.sendFrame(payload, frame.ptsUs, frame.keyframe)
+                    if (result != 1 || attempts++ >= 40) break
+                    delay(5)
+                }
+                return
+            }
+            try {
+                synchronized(writeLock) {
+                    encodeVideoHeader(videoHeader, frame.size, frame.ptsUs, frame.keyframe)
+                    out.write(videoHeader, 0, VIDEO_TOTAL_HEADER_SIZE)
+                    out.write(frame.data, 0, frame.size)
+                    out.flush()
+                }
+            } catch (error: Exception) {
+                Log.i(TAG, "dropping viewer: ${error.message}")
+                close()
+            }
+        }
+
+        fun close() {
+            writerJob?.cancel()
+            writerJob = null
+            videoQueue.clear()
+            videoSignal.close()
+            runCatching { socket.close() }
         }
     }
 
@@ -722,10 +880,71 @@ class ScreenHostService : Service() {
         }
     }
 
-    private fun startsWithParameterSets(frame: ByteArray): Boolean {
-        // Annex-B start code (3 or 4 bytes) followed by an SPS NAL unit (type 7).
-        val offset = if (frame.size > 4 && frame[2] == 1.toByte()) 3 else 4
-        return frame.size > offset && (frame[offset].toInt() and 0x1F) == 7
+    internal class FrameBufferPool(private val maxPooledBuffers: Int = 8) {
+        private val pool = ArrayDeque<ByteArray>()
+        @Volatile var allocations = 0
+            private set
+
+        @Synchronized
+        fun acquire(minCapacity: Int): ByteArray {
+            val index = pool.indexOfFirst { it.size >= minCapacity }
+            if (index >= 0) {
+                return pool.removeAt(index)
+            }
+            if (pool.isNotEmpty()) {
+                pool.removeFirst()
+            }
+            allocations += 1
+            val capacity = maxOf(minCapacity, DEFAULT_FRAME_BUFFER_CAPACITY)
+            return ByteArray(capacity)
+        }
+
+        @Synchronized
+        fun release(buffer: ByteArray) {
+            if (pool.size < maxPooledBuffers) {
+                pool.addLast(buffer)
+            }
+        }
+    }
+
+    /**
+     * Bounded per-viewer video queue (`KOTLIN-03`). When full, drops the oldest
+     * **non-keyframe** so the decoder's reference keyframe is preserved.
+     */
+    internal class VideoFrameQueue(
+        private val capacity: Int,
+        private val pool: FrameBufferPool? = null,
+    ) {
+        private val queue = ArrayDeque<Frame>()
+
+        @Synchronized
+        fun offer(frame: Frame) {
+            frame.retain()
+            if (queue.size >= capacity) {
+                val nonKeyIndex = queue.indexOfFirst { !it.keyframe }
+                if (nonKeyIndex >= 0) {
+                    val dropped = queue.removeAt(nonKeyIndex)
+                    dropped.release(pool)
+                } else {
+                    val dropped = queue.removeFirst()
+                    dropped.release(pool)
+                }
+            }
+            queue.addLast(frame)
+        }
+
+        @Synchronized
+        fun poll(): Frame? = queue.removeFirstOrNull()
+
+        @Synchronized
+        fun clear() {
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().release(pool)
+            }
+        }
+
+        @Synchronized
+        fun size(): Int = queue.size
     }
 
     private fun packet(type: Int, payload: ByteArray): ByteArray {
@@ -798,5 +1017,83 @@ class ScreenHostService : Service() {
         private const val PARITY_SHARDS = 2
         private const val QUEUE_FRAMES = 4
         private const val MAX_BITRATE_KBPS = 20_000
+        private const val ENCODER_DEQUEUE_TIMEOUT_US = 20_000L
+        private const val ENCODER_JOIN_TIMEOUT_MS = 500L
+        private const val MAX_SESSION_VIDEO_QUEUE = 16
+        private const val TCP_SEND_BUFFER_BYTES = 64 * 1024
+        private const val DEFAULT_FRAME_BUFFER_CAPACITY = 64 * 1024
+        internal const val OPV1_HEADER_SIZE = 16
+        internal const val VIDEO_SUBHEADER_SIZE = 12
+        internal const val VIDEO_TOTAL_HEADER_SIZE = OPV1_HEADER_SIZE + VIDEO_SUBHEADER_SIZE
+
+        /**
+         * Encodes the 16-byte OPV1 header (`TYPE_VIDEO = 3`) and 12-byte video
+         * header (`ptsUs` + `keyframe` + 3-byte pad) into a single reusable
+         * 28-byte array (`PERF-6`).
+         */
+        internal fun encodeVideoHeader(
+            target: ByteArray,
+            frameSize: Int,
+            ptsUs: Long,
+            keyframe: Boolean,
+        ) {
+            require(target.size >= VIDEO_TOTAL_HEADER_SIZE) { "header target too small" }
+            MAGIC.copyInto(target, 0)
+            target[4] = TYPE_VIDEO.toByte()
+            for (i in 5..11) {
+                target[i] = 0
+            }
+            val opv1PayloadLen = VIDEO_SUBHEADER_SIZE + frameSize
+            ByteBuffer.wrap(target)
+                .order(ByteOrder.BIG_ENDIAN)
+                .apply {
+                    putInt(12, opv1PayloadLen)
+                    putLong(16, ptsUs)
+                }
+            target[24] = if (keyframe) 1 else 0
+            target[25] = 0
+            target[26] = 0
+            target[27] = 0
+        }
+
+        /**
+         * Copies an encoded frame out of [buffer] into a pooled [ByteArray] in
+         * a single pass, prepending [codecConfig] in-place when [keyframe] does
+         * not already begin with an H.264 SPS NAL (`PERF-6`).
+         */
+        internal fun extractFrameToPool(
+            buffer: ByteBuffer,
+            offset: Int,
+            size: Int,
+            keyframe: Boolean,
+            ptsUs: Long,
+            codecConfig: ByteArray?,
+            pool: FrameBufferPool,
+        ): Frame {
+            val prependConfig = if (keyframe && codecConfig != null && codecConfig.isNotEmpty() &&
+                !bufferStartsWithParameterSets(buffer, offset, size)
+            ) {
+                codecConfig
+            } else {
+                null
+            }
+            val configSize = prependConfig?.size ?: 0
+            val totalSize = configSize + size
+            val target = pool.acquire(totalSize)
+            if (prependConfig != null) {
+                prependConfig.copyInto(target, 0, 0, configSize)
+            }
+            val dup = buffer.duplicate()
+            dup.position(offset)
+            dup.limit(offset + size)
+            dup.get(target, configSize, size)
+            return Frame(data = target, ptsUs = ptsUs, keyframe = keyframe, size = totalSize)
+        }
+
+        internal fun bufferStartsWithParameterSets(buffer: ByteBuffer, offset: Int, size: Int): Boolean {
+            if (size <= 4) return false
+            val nalOffset = if (buffer.get(offset + 2) == 1.toByte()) 3 else 4
+            return size > nalOffset && (buffer.get(offset + nalOffset).toInt() and 0x1F) == 7
+        }
     }
 }
