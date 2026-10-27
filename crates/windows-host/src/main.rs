@@ -6,6 +6,7 @@
 #![allow(unreachable_pub)]
 #![allow(clippy::cast_precision_loss)]
 
+#[cfg(target_os = "windows")]
 use std::env;
 use std::error::Error;
 
