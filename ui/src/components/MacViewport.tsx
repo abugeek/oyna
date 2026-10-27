@@ -26,6 +26,21 @@ interface WebGpuResources {
   currentHeight: number;
 }
 
+interface UniformScratch {
+  buffer: ArrayBuffer;
+  f32: Float32Array;
+  u32: Uint32Array;
+}
+
+function createUniformScratch(): UniformScratch {
+  const buffer = new ArrayBuffer(32);
+  return {
+    buffer,
+    f32: new Float32Array(buffer),
+    u32: new Uint32Array(buffer),
+  };
+}
+
 const MAX_TEXTURE_DIMENSION = 16384;
 
 /**
@@ -114,6 +129,7 @@ export const MacViewport: FC<Props> = ({
   const frameCountRef = useRef<number>(0);
   const hasFrameRef = useRef<boolean>(false);
   const gpuResourcesRef = useRef<WebGpuResources | null>(null);
+  const uniformScratchRef = useRef<UniformScratch>(createUniformScratch());
   const renderPendingRef = useRef<boolean>(false);
   const renderFrameRef = useRef<number | null>(null);
   const pointerFrameRef = useRef<number | null>(null);
@@ -378,7 +394,7 @@ export const MacViewport: FC<Props> = ({
         setTransferProgress(0);
 
         const buffer = await file.arrayBuffer();
-        const bytes = Array.from(new Uint8Array(buffer));
+        const bytes = new Uint8Array(buffer);
         await ipc("transfer_file_to_peer", {
           macId,
           fileName: file.name,
@@ -411,7 +427,8 @@ export const MacViewport: FC<Props> = ({
   // frames (and leave black tiles) while the new adapter was being requested.
   // Resolution changes are handled synchronously by `resizeGpuTexture`.
   useEffect(() => {
-    let cancelled = false;
+    let disposed = false;
+    let createdDevice: GPUDevice | null = null;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -426,17 +443,27 @@ export const MacViewport: FC<Props> = ({
       }
       try {
         const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
-        if (cancelled) return;
+        if (disposed) return;
         if (!adapter) {
           setIsWebGpu(false);
           setRendererReady(true);
           return;
         }
         const device = await adapter.requestDevice();
-        if (cancelled) return;
+        if (disposed) {
+          device.destroy();
+          return;
+        }
+        createdDevice = device;
         const context = canvas.getContext("webgpu");
-        if (cancelled) return;
+        if (disposed) {
+          device.destroy();
+          createdDevice = null;
+          return;
+        }
         if (!context) {
+          device.destroy();
+          createdDevice = null;
           setIsWebGpu(false);
           setRendererReady(true);
           return;
@@ -494,7 +521,7 @@ export const MacViewport: FC<Props> = ({
           ],
         });
 
-        if (!cancelled) {
+        if (!disposed) {
           gpuResourcesRef.current = {
             device,
             context,
@@ -508,9 +535,12 @@ export const MacViewport: FC<Props> = ({
           };
           setIsWebGpu(true);
           setRendererReady(true);
+        } else {
+          device.destroy();
+          createdDevice = null;
         }
       } catch (err) {
-        if (!cancelled) {
+        if (!disposed) {
           console.warn("WebGPU setup skipped or failed, using Canvas2D:", err);
           setIsWebGpu(false);
           setRendererReady(true);
@@ -519,7 +549,7 @@ export const MacViewport: FC<Props> = ({
     };
 
     setupGpu().catch((err: unknown) => {
-      if (!cancelled) {
+      if (!disposed) {
         console.warn("Failed to setup GPU:", err);
         setIsWebGpu(false);
         setRendererReady(true);
@@ -527,11 +557,20 @@ export const MacViewport: FC<Props> = ({
     });
 
     return () => {
-      cancelled = true;
+      disposed = true;
+      if (renderFrameRef.current !== null) {
+        window.cancelAnimationFrame(renderFrameRef.current);
+        renderFrameRef.current = null;
+      }
       if (gpuResourcesRef.current) {
+        gpuResourcesRef.current.context.unconfigure();
         gpuResourcesRef.current.texture.destroy();
         gpuResourcesRef.current.uniformBuffer.destroy();
+        gpuResourcesRef.current.device.destroy();
         gpuResourcesRef.current = null;
+      } else if (createdDevice) {
+        createdDevice.destroy();
+        createdDevice = null;
       }
     };
   }, []);
@@ -559,18 +598,15 @@ export const MacViewport: FC<Props> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const uniformData = new Float32Array([
-      gpu.currentWidth,
-      gpu.currentHeight,
-      canvas.width,
-      canvas.height,
-      0.85, // CAS sharpness
-      0,
-    ]);
-    const u32View = new Uint32Array(uniformData.buffer);
-    u32View[5] = mode;
+    const { buffer, f32, u32 } = uniformScratchRef.current;
+    f32[0] = gpu.currentWidth;
+    f32[1] = gpu.currentHeight;
+    f32[2] = canvas.width;
+    f32[3] = canvas.height;
+    f32[4] = 0.85; // CAS sharpness
+    u32[5] = mode;
 
-    gpu.device.queue.writeBuffer(gpu.uniformBuffer, 0, uniformData.buffer);
+    gpu.device.queue.writeBuffer(gpu.uniformBuffer, 0, buffer);
 
     const commandEncoder = gpu.device.createCommandEncoder();
     const textureView = gpu.context.getCurrentTexture().createView();
