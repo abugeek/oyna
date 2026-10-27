@@ -123,7 +123,7 @@ Checked on 2026-10-28:
 | Candidate | Version / date | Downloads | Audit | Why not / why |
 | --- | --- | --- | --- | --- |
 | `pake-cpace` | 0.1.7, 2023-12-15 | 50,733 | none (no RUSTSEC advisory) | **chosen** |
-| `spake2` (RustCrypto) | 0.4.0, 2023-07-28; 0.5.0-pre.0, 2026-01-25 | 1.56 M | none | 0.4.0 predates RFC 9382 and has no associated-data input; 0.5.0-pre.0 pulls pre-release `curve25519-dalek 5.0.0-pre.5`, `sha2 0.11.0-rc.4`, `hkdf 0.13.0-rc.4`, and its docs.rs build fails |
+| `spake2` (RustCrypto) | 0.4.0, 2023-07-28; 0.5.0-pre.0, 2026-01-25 | 1.56 M | none | 0.4.0 follows the earlier draft API and has no associated-data input; 0.5.0-pre.0 pulls pre-release `curve25519-dalek 5.0.0-pre.5`, `sha2 0.11.0-rc.4`, `hkdf 0.13.0-rc.4`, and its docs.rs build fails |
 | `pakery-spake2` | 0.6.2, 2026-10-26 | 3,343 | none | RFC 9382, but seven months old, a single maintainer, and 0.3→0.6 in six weeks; too young to depend on for pairing |
 | `spake2-conflux` | 0.6.0, 2025-10-05 | 1,333 | none | fork of the RustCrypto crate with no independent review |
 | `cpace` | 0.1.0, old | small | none | older, undocumented; `pake-cpace` is the maintained port |
