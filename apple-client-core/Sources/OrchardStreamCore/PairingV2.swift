@@ -406,7 +406,8 @@ public final class PairingV2Server {
         try check(status)
         guard length == PairingV2Limits.confirmLength else { throw PairingV2Error.wrongState }
         let idBytes = clientIdBytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-        guard let clientId = String(validating: idBytes, as: UTF8.self),
+        guard idBytes.allSatisfy({ $0 >= 0x21 && $0 <= 0x7e }),
+              let clientId = String(bytes: idBytes, encoding: .utf8),
               pairingClientIdIsValid(clientId) else {
             throw PairingV2Error.wrongState
         }
