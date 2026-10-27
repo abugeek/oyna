@@ -13,7 +13,7 @@
 use std::fmt;
 use std::io::ErrorKind;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
@@ -114,10 +114,68 @@ impl Default for PairingPolicy {
     }
 }
 
+/// A snapshot of the host PIN for the owning UI.
+///
+/// The PIN is secret. It is deliberately excluded from `Debug`, and the
+/// `String` is zeroized on drop. The host sends this only over its private
+/// update channel; it must never be formatted into a log or error.
+#[derive(Clone)]
+pub struct PinUpdate {
+    /// Current PIN, or `None` when no PIN is active.
+    pub pin: Option<String>,
+    /// Guesses left before rotation.
+    pub attempts_remaining: u8,
+    /// Wall-clock expiry in Unix milliseconds, when active.
+    pub expires_at_ms: Option<u64>,
+    /// Whether the PIN can currently be used.
+    pub active: bool,
+}
+
+impl PinUpdate {
+    /// An inactive update, used to initialize the host watch channel.
+    #[must_use]
+    pub fn inactive() -> Self {
+        Self {
+            pin: None,
+            attempts_remaining: 0,
+            expires_at_ms: None,
+            active: false,
+        }
+    }
+
+    /// Takes the PIN out without preventing the drop-time zeroization of the
+    /// update. The caller owns the returned copy and must treat it as secret.
+    #[must_use]
+    pub fn take_pin(&mut self) -> Option<String> {
+        self.pin.take()
+    }
+}
+
+impl fmt::Debug for PinUpdate {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PinUpdate")
+            .field("pin", &"<redacted>")
+            .field("attempts_remaining", &self.attempts_remaining)
+            .field("expires_at_ms", &self.expires_at_ms)
+            .field("active", &self.active)
+            .finish()
+    }
+}
+
+impl Drop for PinUpdate {
+    fn drop(&mut self) {
+        if let Some(pin) = &mut self.pin {
+            pin.zeroize();
+        }
+    }
+}
+
 /// Owns the ephemeral PIN shown by the host.
 pub struct PinTracker {
     pin: Zeroizing<String>,
     issued: Instant,
+    issued_wall: SystemTime,
     attempts: u8,
     used: bool,
     policy: PinPolicy,
@@ -143,6 +201,7 @@ impl PinTracker {
         Self {
             pin: Zeroizing::new(generate_pin()),
             issued: Instant::now(),
+            issued_wall: SystemTime::now(),
             attempts: 0,
             used: false,
             policy: PinPolicy {
@@ -160,6 +219,7 @@ impl PinTracker {
         Ok(Self {
             pin: Zeroizing::new(pin.to_string()),
             issued: Instant::now(),
+            issued_wall: SystemTime::now(),
             attempts: 0,
             used: false,
             policy: PinPolicy {
@@ -186,6 +246,37 @@ impl PinTracker {
     #[must_use]
     pub fn regenerations(&self) -> u32 {
         self.regenerations
+    }
+
+    /// Wall-clock expiry of the current PIN in Unix milliseconds, if it can be
+    /// represented.
+    #[must_use]
+    pub fn expires_at_ms(&self) -> Option<u64> {
+        let expires = self.issued_wall.checked_add(self.policy.lifetime)?;
+        let millis = expires.duration_since(UNIX_EPOCH).ok()?.as_millis();
+        u64::try_from(millis).ok()
+    }
+
+    /// A snapshot for the host UI. Inactive PINs expose no code.
+    #[must_use]
+    pub fn update(&self) -> PinUpdate {
+        let active = !self.used && self.issued.elapsed() < self.policy.lifetime;
+        PinUpdate {
+            pin: active.then(|| self.pin.to_string()),
+            attempts_remaining: self.attempts_remaining(),
+            expires_at_ms: active.then(|| self.expires_at_ms()).flatten(),
+            active,
+        }
+    }
+
+    /// Rotates an expired PIN. Returns true when a new PIN was generated.
+    pub fn expire_if_needed(&mut self) -> bool {
+        if !self.used && self.issued.elapsed() >= self.policy.lifetime {
+            self.regenerate();
+            true
+        } else {
+            false
+        }
     }
 
     /// Checks that an attempt is allowed before running the PAKE.
@@ -224,6 +315,7 @@ impl PinTracker {
     pub fn regenerate(&mut self) {
         self.pin = Zeroizing::new(generate_pin());
         self.issued = Instant::now();
+        self.issued_wall = SystemTime::now();
         self.attempts = 0;
         self.used = false;
         self.regenerations = self.regenerations.saturating_add(1);
@@ -1375,6 +1467,19 @@ mod tests {
         }
         assert_ne!(tokens[0], tokens[1]);
         assert_ne!(&tokens[0], &[0x44; 32]);
+    }
+
+    #[test]
+    fn pin_update_debug_never_contains_the_pin() {
+        let update = PinUpdate {
+            pin: Some(PIN.to_string()),
+            attempts_remaining: 5,
+            expires_at_ms: Some(1_700_000_000_000),
+            active: true,
+        };
+        let text = format!("{update:?}");
+        assert!(!text.contains(PIN), "PinUpdate Debug leaked: {text}");
+        assert!(text.contains("attempts_remaining"));
     }
 
     #[tokio::test]
