@@ -110,6 +110,21 @@ warnings, live-verified over WebView2 CDP):
 
 25. [**`25-apple-codec-renegotiation-and-telemetry-accuracy`**](./25-apple-codec-renegotiation-and-telemetry-accuracy/IMPLEMENTATION_PLAN.md) — Report the **negotiated** wire encoding (`FrameDecoder::last_frame_encoding` → `StreamingMetrics.active_encoding`) and the real transport in the overlay instead of the preset's media codec; renegotiate Apple encodings on quality-preset changes (`UltraText` → bit-exact 32-bit zlib, other tiers → `0x3ea`) with an RFC 1950 header check that resets the shared inflate stream only when `screensharingd` actually restarts it; and record that `0x09` push streaming is **not** honoured on the unencrypted standard-RFB path (arming it starved the stream to watchdog-pulled full repaints), keeping the wire primitive documented but disabled.
 
+### Phase 12: Codebase Quality Overhaul (Planned)
+
+Task 26 turns the October 2026 cross-language audit (Rust, TypeScript, Swift, Kotlin,
+C++/ObjC++, scripts, CI) into parallel workstreams. Each workstream has its own
+worktree, branch and exclusive set of files:
+
+26. [**`26-quality-overhaul`**](./26-quality-overhaul/README.md) — Wave 1 (10 parallel
+    workstreams): RFB and tile-codec input bounds, a PAKE for PIN pairing, never
+    crashing without NVENC, capture-loop pacing and leak fixes, bounded Tauri channels,
+    native-video race and use-after-free fixes, UI per-frame and IPC-contract fixes,
+    Swift and Kotlin concurrency fixes, and CI hardening. Wave 2: Rust lint ratchet and
+    edition 2024, one protocol implementation per language checked against shared
+    conformance vectors, and end-to-end latency tracing. Wave 3: split oversized files
+    and apply formatters.
+
 
 
 
