@@ -58,7 +58,7 @@ class ConnectActivity : Activity() {
             setHintTextColor(0xFF6B7280.toInt())
             background = GradientDrawable().apply {
                 setColor(0xFF1F2937.toInt())
-                cornerRadius = 8f.dp.toFloat()
+                cornerRadius = 8.dp.toFloat()
                 setStroke(1.dp, 0xFF374151.toInt())
             }
             setPadding(12.dp, 10.dp, 12.dp, 10.dp)
@@ -91,7 +91,7 @@ class ConnectActivity : Activity() {
             textSize = 14f
             background = GradientDrawable().apply {
                 setColor(0xFF2563EB.toInt())
-                cornerRadius = 8f.dp.toFloat()
+                cornerRadius = 8.dp.toFloat()
             }
             setOnClickListener {
                 val host = hostField.text.toString().trim()
@@ -261,7 +261,7 @@ class ConnectActivity : Activity() {
             isAllCaps = false
             background = GradientDrawable().apply {
                 setColor(0xFF1E293B.toInt())
-                cornerRadius = 6f.dp.toFloat()
+                cornerRadius = 6.dp.toFloat()
                 setStroke(1.dp, 0xFF3B82F6.toInt())
             }
             setPadding(12.dp, 6.dp, 12.dp, 6.dp)
