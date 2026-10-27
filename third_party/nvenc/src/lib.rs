@@ -48,6 +48,12 @@ pub struct NVENCLibrary {
     get_max_version: stdcall!(fn(version: *mut u32) -> NVencResult),
 }
 
+impl From<libloading::Error> for NVencError {
+    fn from(_: libloading::Error) -> Self {
+        NVencError::LibraryLoad
+    }
+}
+
 /// Attempt to init NVENC, returns an error if the library or loading functions cannot be found
 pub fn nvenc_init() -> Result<&'static NVENCLibrary, libloading::Error> {
     if let Some(lib) = LIBRARY.get() {
@@ -72,7 +78,7 @@ impl NVENCLibrary {
     pub fn create_instance(&self) -> Result<NVencFunctionList, NVencError> {
         let mut list = MaybeUninit::zeroed();
         unsafe { *(list.as_mut_ptr() as *mut u32) = NVENC_API_LIST_VERSION };
-        unsafe { (self.init)(&raw mut list) }.into_error().unwrap();
+        unsafe { (self.init)(&raw mut list) }.into_error()?;
         Ok(unsafe { list.assume_init() })
     }
 

@@ -28,7 +28,7 @@ use windows::core::Interface;
 impl Session<NeedsConfig> {
     #[cfg(windows)]
     pub fn open_dx(device: &impl Interface) -> Result<Self, NVencError> {
-        let lib = crate::nvenc_init().unwrap();
+        let lib = crate::nvenc_init()?;
         let function_list = lib.create_instance()?;
         let mut session_params: NVencOpenEncodeSessionExParams = unsafe { std::mem::zeroed() };
         session_params.version = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER;
@@ -52,7 +52,7 @@ impl Session<NeedsConfig> {
     }
 
     pub fn open_gl() -> Result<Self, NVencError> {
-        let lib = crate::nvenc_init().unwrap();
+        let lib = crate::nvenc_init()?;
         let function_list = lib.create_instance()?;
         let mut session_params: NVencOpenEncodeSessionExParams = unsafe { std::mem::zeroed() };
         session_params.version = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER;
@@ -194,5 +194,25 @@ impl Session<NeedsInit> {
             encoder: self.encoder,
             marker: PhantomData,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_load_failure_maps_to_library_load_variant() {
+        let err: NVencError = libloading::Error::IncompatibleSize.into();
+        assert_eq!(err, NVencError::LibraryLoad);
+    }
+
+    // RUST-02: on a machine without the NVENC library, nvenc_init() fails and
+    // opening a session must return Err instead of panicking.
+    #[test]
+    fn open_session_returns_err_not_panic_when_library_missing() {
+        if crate::nvenc_init().is_err() {
+            assert!(Session::<NeedsConfig>::open_gl().is_err());
+        }
     }
 }

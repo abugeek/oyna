@@ -76,4 +76,7 @@ pub enum NVencError {
     ResourceNotRegistered,
     ResourceNotMapped,
     NeedMoreOutput,
+    // Appended last so the existing discriminants stay aligned with
+    // `NVencResult`, which `NVencError::from_result` transmutes from.
+    LibraryLoad,
 }

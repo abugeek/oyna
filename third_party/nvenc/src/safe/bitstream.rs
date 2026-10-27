@@ -9,8 +9,10 @@ pub struct BitStream {
 
 impl Drop for BitStream {
     fn drop(&mut self) {
-        println!("Dropping bitstream buffer");
-        self.encoder.destroy_bitstream_buffer(self.buffer).unwrap();
+        // Never panic in Drop: a panic while unwinding aborts the process.
+        if let Err(e) = self.encoder.destroy_bitstream_buffer(self.buffer) {
+            tracing::warn!(error = ?e, "failed to destroy NVENC bitstream buffer");
+        }
     }
 }
 
@@ -45,9 +47,13 @@ impl BitStreamLockGuard<'_> {
 
 impl<'a> Drop for BitStreamLockGuard<'a> {
     fn drop(&mut self) {
-        self.buffer
+        // Never panic in Drop: a panic while unwinding aborts the process.
+        if let Err(e) = self
+            .buffer
             .encoder
             .unlock_bit_stream_buffer(self.buffer.buffer)
-            .unwrap();
+        {
+            tracing::warn!(error = ?e, "failed to unlock NVENC bitstream buffer");
+        }
     }
 }
