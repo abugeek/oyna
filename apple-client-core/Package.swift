@@ -28,8 +28,13 @@ let repositoryRootURL = repositoryRoot(from: #file)
 /// Defaults to the macOS release output. Cross builds (the iOS app) point this
 /// at the device or simulator archive, e.g.
 /// `docs/ios-client/.build/transport/iphoneos`.
+///
+/// The archive is passed by full path, not `-l`: Cargo also writes a dylib with
+/// the same name whose install name resolves through the rpath, and dyld would
+/// then load a stale copy that may lack the `ffi` feature.
 let pairingLibraryDirectory = ProcessInfo.processInfo.environment["ORCHARDPANE_PAIRING_LIB"]
     ?? repositoryRootURL.appendingPathComponent("target/release").path
+let pairingStaticLibrary = pairingLibraryDirectory + "/liborchardpane_pairing.a"
 
 let package = Package(
     name: "OrchardStreamCore",
@@ -46,7 +51,7 @@ let package = Package(
             name: "OrchardStreamCore",
             dependencies: ["COrchardPairing"],
             linkerSettings: [
-                .unsafeFlags(["-L", pairingLibraryDirectory, "-lorchardpane_pairing"])
+                .unsafeFlags([pairingStaticLibrary])
             ]
         ),
         .executableTarget(
