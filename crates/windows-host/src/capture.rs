@@ -1704,7 +1704,7 @@ fn encode_and_send(
     let pts_us = capture_host_us.saturating_sub(session_epoch(flags, capture_host_us));
     let encode_start = Instant::now();
 
-    let (data, is_key) = match &mut state.active {
+    let frame_bytes = match &mut state.active {
         ActiveEncoder::Nvenc {
             encoder,
             registered,
@@ -1728,9 +1728,15 @@ fn encode_and_send(
                 )
                 .map_err(nvenc_error)?;
             let lock = bitstream.try_lock(true).map_err(nvenc_error)?;
-            let slice = lock.as_slice().to_vec();
-            drop(lock);
-            (slice, keyframe)
+            // Deliver straight from the locked bitstream: the old `.to_vec()`
+            // copied every encoded frame before the sender copied it again
+            // (PERF-6).
+            let slice = lock.as_slice();
+            let send_host_us = host_monotonic_us();
+            flags
+                .sink
+                .deliver(slice, keyframe, pts_us, capture_host_us, send_host_us);
+            slice.len()
         }
         ActiveEncoder::Wmf {
             encoder,
@@ -1769,7 +1775,11 @@ fn encode_and_send(
                     encoder.encode(&contiguous, pts_us, keyframe)?
                 };
                 drop(mapping);
-                (bytes, is_key)
+                let send_host_us = host_monotonic_us();
+                flags
+                    .sink
+                    .deliver(&bytes, is_key, pts_us, capture_host_us, send_host_us);
+                bytes.len()
             }
         }
     };
@@ -1784,7 +1794,7 @@ fn encode_and_send(
             encode_fps = state.encoded_since_log as f64 / elapsed,
             encode_ms =
                 state.encode_us_since_log as f64 / 1_000.0 / state.encoded_since_log.max(1) as f64,
-            frame_bytes = data.len(),
+            frame_bytes,
             "capture"
         );
         state.last_log = Instant::now();
@@ -1792,10 +1802,6 @@ fn encode_and_send(
         state.encoded_since_log = 0;
         state.encode_us_since_log = 0;
     }
-    let send_host_us = host_monotonic_us();
-    flags
-        .sink
-        .deliver(&data, is_key, pts_us, capture_host_us, send_host_us);
     state.frame_count = state.frame_count.saturating_add(1);
     Ok(())
 }
