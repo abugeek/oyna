@@ -23,7 +23,7 @@ final class PlaybackClock {
         }
         maxPtsUs = max(maxPtsUs, ptsUs)
         let current = anchorPtsUs ?? ptsUs
-        let projected = anchorLocal + Double(Int64(ptsUs) - Int64(current)) / 1_000_000
+        let projected = anchorLocal + Self.seconds(from: ptsUs, to: current)
         if projected - now > 5 {
             anchor(ptsUs, now: now)
         }
@@ -33,7 +33,17 @@ final class PlaybackClock {
     /// Local monotonic time at which a packet with `ptsUs` should be played.
     func targetLocalSeconds(_ ptsUs: UInt64) -> CFTimeInterval {
         let anchorPts = anchorIfNeeded(ptsUs)
-        return anchorLocal + Double(Int64(ptsUs) - Int64(anchorPts)) / 1_000_000
+        return anchorLocal + Self.seconds(from: ptsUs, to: anchorPts)
+    }
+
+    /// Difference between two host timestamps in seconds.
+    ///
+    /// Both are validated against `HostTimestamp.maximumMicroseconds` at the
+    /// decode boundary. The subtraction stays in `Double` anyway: an `Int64`
+    /// conversion traps on overflow, and one bad timestamp must not crash the
+    /// viewer. `Double` is exact for the microsecond values involved here.
+    private static func seconds(from ptsUs: UInt64, to anchorUs: UInt64) -> CFTimeInterval {
+        (Double(ptsUs) - Double(anchorUs)) / 1_000_000
     }
 
     private func anchor(_ ptsUs: UInt64, now: CFTimeInterval) {

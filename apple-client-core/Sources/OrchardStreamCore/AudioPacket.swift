@@ -12,6 +12,7 @@ public struct AudioPacket: Equatable, Sendable {
     public init(payload: Data) throws {
         guard payload.count >= 16,
               let pts: UInt64 = payload.unsignedBE(0),
+              HostTimestamp.isSchedulable(pts),
               let rate: UInt32 = payload.unsignedBE(8), [24_000, 44_100, 48_000].contains(rate),
               [1, 2].contains(payload[payload.startIndex + 12]),
               payload[payload.startIndex + 13] == 1 else { throw WireError.malformed("audio format") }

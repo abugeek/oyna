@@ -7,7 +7,7 @@ import Testing
 // scheduled as `CMTime(value: pts, timescale: 1_000_000)`, whose value type is
 // `Int64`, so anything above `Int64.max` has to be dropped at the boundary.
 
-private let maximumPTS = UInt64(Int64.max)
+private let maximumPTS = HostTimestamp.maximumMicroseconds
 
 /// OPV1 type 13 PCM payload: 16-byte header plus two stereo frames of silence.
 private func pcmPayload(pts: UInt64) -> Data {
