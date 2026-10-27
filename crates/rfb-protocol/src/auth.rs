@@ -83,7 +83,7 @@ where
         username,
         password,
         &rand_pad,
-    );
+    )?;
 
     stream.write_all(&credentials_block).await?;
     stream.write_all(&client_pub_padded).await?;
@@ -99,9 +99,20 @@ pub fn build_ard_auth_payload(
     username: &str,
     password: &str,
     random_fill: &[u8; 128],
-) -> ([u8; 128], Vec<u8>) {
-    let key_len = prime_bytes.len();
+) -> Result<([u8; 128], Vec<u8>), RfbError> {
     let p = BigUint::from_bytes_be(prime_bytes);
+    if p <= BigUint::from(1u8) {
+        return Err(RfbError::AuthFailed(format!(
+            "Invalid ARD DH modulus ({} bytes)",
+            prime_bytes.len()
+        )));
+    }
+    if generator < 2 {
+        return Err(RfbError::AuthFailed(format!(
+            "Invalid ARD DH generator: {generator}"
+        )));
+    }
+    let key_len = prime_bytes.len();
     let g = BigUint::from(generator);
     let server_pub = BigUint::from_bytes_be(server_pub_bytes);
     let b = BigUint::from_bytes_be(priv_bytes);
@@ -134,7 +145,7 @@ pub fn build_ard_auth_payload(
         cipher.encrypt_block(block);
     }
 
-    (credentials_block, client_pub_padded)
+    Ok((credentials_block, client_pub_padded))
 }
 
 pub fn pad_be_bytes(raw: &[u8], target_len: usize) -> Vec<u8> {
@@ -158,6 +169,21 @@ mod tests {
     }
 
     #[test]
+    fn test_ard_rejects_zero_modulus() {
+        let err = build_ard_auth_payload(
+            2,
+            &[0u8; 128],
+            &[2u8; 128],
+            &[3u8; 128],
+            "macuser",
+            "secret123",
+            &[0xAA; 128],
+        )
+        .expect_err("zero DH modulus must be rejected");
+        assert!(matches!(err, RfbError::AuthFailed(_)), "got {err:?}");
+    }
+
+    #[test]
     fn test_ard_payload_framing() {
         let prime = vec![0xFFu8; 128];
         let server_pub = vec![0x02u8; 128];
@@ -171,7 +197,8 @@ mod tests {
             "macuser",
             "secret123",
             &fill,
-        );
+        )
+        .expect("payload");
         assert_eq!(cred.len(), 128);
         assert_eq!(pub_key.len(), 128);
     }
