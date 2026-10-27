@@ -34,6 +34,8 @@ use zeroize::Zeroize;
 
 #[cfg(feature = "ffi")]
 pub mod ffi;
+#[cfg(feature = "jni")]
+pub mod jni;
 pub mod v2;
 
 pub use v2::{

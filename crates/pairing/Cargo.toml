@@ -21,10 +21,12 @@ pake-cpace = "0.1.7"
 hkdf = "0.12.4"
 hmac = "0.12.1"
 zeroize = "1.9.1"
+jni = { version = "0.21.1", optional = true }
 
 [features]
 default = []
 ffi = []
+jni = ["dep:jni"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
