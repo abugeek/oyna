@@ -3,24 +3,30 @@
 pub mod auth;
 pub mod decoder;
 pub mod encodings;
+pub mod geometry;
+pub mod limits;
 pub mod server;
 
 pub use server::{
     build_server_cut_text, encode_orchard_xor_rect, encode_raw_rect, encode_zrle_rect,
-    start_rfb_server, GuestEvent, GuestInfo, HostAuthMode, HostConfig, HostServerHandle,
-    ServerFrame, ServerRect,
+    start_rfb_server, start_rfb_server_shared, start_rfb_server_shared_with_timeouts,
+    start_rfb_server_with_timeouts, GuestEvent, GuestInfo, HostAuthMode, HostConfig,
+    HostServerHandle, ServerFrame, ServerRect, SharedServerFrame,
 };
 
 use bytes::{BufMut, BytesMut};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
 
 use crate::auth::{authenticate_apple_ard, authenticate_vnc_des};
 use crate::decoder::{validate_framebuffer_size, DecodedUpdate, FrameDecoder};
 use crate::encodings::{Encoding, PixelFormat};
+use crate::limits::{
+    HANDSHAKE_TIMEOUT, MAX_CUT_TEXT_LEN, MAX_DESKTOP_NAME_LEN, MAX_REASON_LEN, MAX_WIRE_CONTROL_LEN,
+};
 
 #[derive(Debug, Error)]
 pub enum RfbError {
@@ -36,6 +42,18 @@ pub enum RfbError {
     Decode(String),
     #[error("Protocol error: {0}")]
     Protocol(String),
+    #[error("RFB message too large: {what} length {len} exceeds the limit of {max} bytes")]
+    MessageTooLarge {
+        what: &'static str,
+        len: u32,
+        max: u32,
+    },
+    #[error("RFB rectangle out of bounds: {0}")]
+    RectOutOfBounds(String),
+    #[error("RFB handshake timed out after {0:?}")]
+    HandshakeTimeout(std::time::Duration),
+    #[error("RFB peer was idle for longer than {0:?}")]
+    PeerTimeout(std::time::Duration),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -213,79 +231,12 @@ pub async fn connect_split(
         )));
     }
 
-    let mut banner = [0u8; 12];
-    stream.read_exact(&mut banner).await?;
-    let banner_str = String::from_utf8_lossy(&banner).to_string();
-    if !banner_str.starts_with("RFB ") {
-        return Err(RfbError::InvalidBanner(banner_str));
-    }
-    let is_apple_server = banner_str.contains("003.889");
-
-    stream.write_all(b"RFB 003.008\n").await?;
-    stream.flush().await?;
-
-    let count = stream.read_u8().await?;
-    if count == 0 {
-        let reason_len = stream.read_u32().await? as usize;
-        let mut reason = vec![0u8; reason_len.min(4096)];
-        stream.read_exact(&mut reason).await?;
-        return Err(RfbError::AuthFailed(
-            String::from_utf8_lossy(&reason).to_string(),
-        ));
-    }
-    let mut sec_types = vec![0u8; count as usize];
-    stream.read_exact(&mut sec_types).await?;
-
-    if sec_types.contains(&30)
-        && creds
-            .username
-            .as_deref()
-            .is_some_and(|u| !u.trim().is_empty())
-    {
-        stream.write_u8(30).await?;
-        stream.flush().await?;
-        authenticate_apple_ard(
-            &mut stream,
-            creds.username.as_deref().unwrap_or(""),
-            &creds.password,
-        )
-        .await?;
-    } else if sec_types.contains(&2) {
-        stream.write_u8(2).await?;
-        stream.flush().await?;
-        authenticate_vnc_des(&mut stream, &creds.password).await?;
-    } else if sec_types.contains(&1) {
-        stream.write_u8(1).await?;
-        stream.flush().await?;
-    } else {
-        return Err(RfbError::UnsupportedSecurity(sec_types));
-    }
-
-    let sec_result = stream.read_u32().await?;
-    if sec_result != 0 {
-        let reason_len = stream.read_u32().await.unwrap_or(0) as usize;
-        let mut reason = vec![0u8; reason_len.min(4096)];
-        if let Err(error) = stream.read_exact(&mut reason).await {
-            tracing::warn!(?error, "stream.read_exact failed");
-        }
-        return Err(RfbError::AuthFailed(
-            String::from_utf8_lossy(&reason).to_string(),
-        ));
-    }
-
-    stream.write_u8(1).await?;
-    stream.flush().await?;
-
-    let width = stream.read_u16().await?;
-    let height = stream.read_u16().await?;
-    let mut pf_buf = [0u8; 16];
-    stream.read_exact(&mut pf_buf).await?;
-    let name_len = stream.read_u32().await? as usize;
-    let mut name_buf = vec![0u8; name_len.min(1024)];
-    stream.read_exact(&mut name_buf).await?;
-    let desktop_name = String::from_utf8_lossy(&name_buf).to_string();
-    validate_framebuffer_size(width, height)?;
-    let is_orchard_host = desktop_name.contains("OrchardPane");
+    let init = tokio::time::timeout(HANDSHAKE_TIMEOUT, client_handshake(&mut stream, creds))
+        .await
+        .map_err(|_| RfbError::HandshakeTimeout(HANDSHAKE_TIMEOUT))??;
+    let width = init.width;
+    let height = init.height;
+    let is_apple_server = init.is_apple_server;
 
     let (reader_half, writer_half) = stream.into_split();
     let mut writer = RfbWriter {
@@ -297,7 +248,7 @@ pub async fn connect_split(
     writer
         .set_pixel_format(&PixelFormat::bgra32_little_endian())
         .await?;
-    let encodings = if is_orchard_host {
+    let encodings = if init.desktop_name.contains("OrchardPane") {
         let mut encodings = vec![
             Encoding::OrchardXorZstd,
             Encoding::Zrle,
@@ -332,16 +283,147 @@ pub async fn connect_split(
         decoder: FrameDecoder::new(width, height),
     };
 
-    Ok((
-        ServerInit {
-            width,
-            height,
-            desktop_name,
-            is_apple_server,
-        },
-        reader,
-        writer,
-    ))
+    Ok((init, reader, writer))
+}
+
+/// Reads a length-prefixed UTF-8 string from a semi-trusted server.
+///
+/// At most `max` bytes are kept; any excess is read and discarded so the
+/// following RFB message stays aligned. The returned string is truncated to
+/// `max` bytes rather than failing the whole connection.
+async fn read_len_prefixed_string<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    len: u32,
+    max: u32,
+    what: &'static str,
+) -> Result<String, RfbError> {
+    let keep = len.min(max);
+    let keep_len = usize::try_from(keep)
+        .map_err(|_| RfbError::Protocol(format!("{what} length {keep} does not fit in usize")))?;
+    let mut buf = vec![0u8; keep_len];
+    reader.read_exact(&mut buf).await?;
+
+    let excess = u64::from(len - keep);
+    if excess > 0 {
+        tracing::warn!(
+            what,
+            len,
+            max,
+            excess,
+            "Truncating oversized server string and discarding the excess"
+        );
+        let copied =
+            tokio::io::copy(&mut (&mut *reader).take(excess), &mut tokio::io::sink()).await?;
+        if copied != excess {
+            return Err(RfbError::Io(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                format!("{what} ended after {copied} of {excess} excess bytes"),
+            )));
+        }
+    }
+
+    Ok(String::from_utf8_lossy(&buf).to_string())
+}
+
+/// Performs the viewer side of the RFB 3.8 banner, security and `ServerInit`
+/// exchange.
+async fn client_handshake<S>(stream: &mut S, creds: &Credentials) -> Result<ServerInit, RfbError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut banner = [0u8; 12];
+    stream.read_exact(&mut banner).await?;
+    let banner_str = String::from_utf8_lossy(&banner).to_string();
+    if !banner_str.starts_with("RFB ") {
+        return Err(RfbError::InvalidBanner(banner_str));
+    }
+    let is_apple_server = banner_str.contains("003.889");
+
+    stream.write_all(b"RFB 003.008\n").await?;
+    stream.flush().await?;
+
+    let count = stream.read_u8().await?;
+    if count == 0 {
+        let reason_len = stream.read_u32().await?;
+        let reason =
+            read_len_prefixed_string(stream, reason_len, MAX_REASON_LEN, "server reason").await?;
+        return Err(RfbError::AuthFailed(reason));
+    }
+    let mut sec_types = vec![0u8; usize::from(count)];
+    stream.read_exact(&mut sec_types).await?;
+
+    if sec_types.contains(&30)
+        && creds
+            .username
+            .as_deref()
+            .is_some_and(|u| !u.trim().is_empty())
+    {
+        stream.write_u8(30).await?;
+        stream.flush().await?;
+        authenticate_apple_ard(
+            stream,
+            creds.username.as_deref().unwrap_or(""),
+            &creds.password,
+        )
+        .await?;
+    } else if sec_types.contains(&2) {
+        stream.write_u8(2).await?;
+        stream.flush().await?;
+        authenticate_vnc_des(stream, &creds.password).await?;
+    } else if sec_types.contains(&1) {
+        stream.write_u8(1).await?;
+        stream.flush().await?;
+    } else {
+        return Err(RfbError::UnsupportedSecurity(sec_types));
+    }
+
+    let sec_result = stream.read_u32().await?;
+    if sec_result != 0 {
+        let reason_len = stream.read_u32().await.unwrap_or(0);
+        let reason = read_len_prefixed_string(
+            stream,
+            reason_len,
+            MAX_REASON_LEN,
+            "server auth failure reason",
+        )
+        .await?;
+        return Err(RfbError::AuthFailed(reason));
+    }
+
+    stream.write_u8(1).await?;
+    stream.flush().await?;
+
+    let width = stream.read_u16().await?;
+    let height = stream.read_u16().await?;
+    let mut pf_buf = [0u8; 16];
+    stream.read_exact(&mut pf_buf).await?;
+    let name_len = stream.read_u32().await?;
+    let desktop_name =
+        read_len_prefixed_string(stream, name_len, MAX_DESKTOP_NAME_LEN, "desktop name").await?;
+    validate_framebuffer_size(width, height)?;
+
+    Ok(ServerInit {
+        width,
+        height,
+        desktop_name,
+        is_apple_server,
+    })
+}
+
+/// Hidden entry point for the `rfb_handshake` fuzz target.
+#[doc(hidden)]
+pub async fn fuzz_client_handshake<S>(
+    stream: S,
+    creds: &Credentials,
+    timeout: std::time::Duration,
+) -> Result<ServerInit, RfbError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut stream = stream;
+    tokio::time::timeout(timeout, client_handshake(&mut stream, creds))
+        .await
+        .map_err(|_| RfbError::HandshakeTimeout(timeout))?
 }
 
 /// Pseudo-encodings advertised in every session so cursor and resize events
@@ -641,9 +723,13 @@ impl RfbReader {
                 let mut pad = [0u8; 3];
                 self.reader.read_exact(&mut pad).await?;
                 let len = self.reader.read_u32().await? as usize;
-                let text =
-                    read_message_payload(&mut self.reader, len, 16 * 1024 * 1024, "Clipboard")
-                        .await?;
+                let text = read_message_payload(
+                    &mut self.reader,
+                    len,
+                    usize::try_from(MAX_CUT_TEXT_LEN).unwrap_or(usize::MAX),
+                    "Clipboard",
+                )
+                .await?;
                 Ok(ServerEvent::RemoteClipboard(
                     String::from_utf8_lossy(&text).to_string(),
                 ))
@@ -651,9 +737,13 @@ impl RfbReader {
             150 => Ok(ServerEvent::ContinuousUpdatesEnded),
             252 => {
                 let len = self.reader.read_u32().await? as usize;
-                let buf =
-                    read_message_payload(&mut self.reader, len, 1024 * 1024, "Orchard control")
-                        .await?;
+                let buf = read_message_payload(
+                    &mut self.reader,
+                    len,
+                    usize::try_from(MAX_WIRE_CONTROL_LEN).unwrap_or(usize::MAX),
+                    "Orchard control",
+                )
+                .await?;
                 if let Ok(ctrl) = serde_json::from_slice::<OrchardWireControl>(&buf) {
                     match ctrl {
                         OrchardWireControl::Pong { timestamp_us } => {
@@ -770,6 +860,72 @@ mod lib_tests {
         assert_eq!(&buf[4..8], &0u32.to_be_bytes());
         assert_eq!(&buf[8..12], &[0, 0, 0, 0]);
         assert_eq!(&buf[12..16], &[0x07, 0x80, 0x04, 0x38]);
+    }
+
+    #[tokio::test]
+    async fn client_reason_read_consumes_excess() {
+        let len = MAX_REASON_LEN + 10;
+        let mut wire = Vec::new();
+        wire.extend(std::iter::repeat_n(b'R', usize::try_from(len).unwrap()));
+        wire.push(0xAA); // first byte of the next protocol message
+
+        let mut cursor = std::io::Cursor::new(wire);
+        let reason = read_len_prefixed_string(&mut cursor, len, MAX_REASON_LEN, "reason")
+            .await
+            .expect("reason read failed");
+        assert_eq!(reason.len(), usize::try_from(MAX_REASON_LEN).unwrap());
+
+        let mut next = [0u8; 1];
+        cursor.read_exact(&mut next).await.unwrap();
+        assert_eq!(next[0], 0xAA, "excess bytes must not stay in the stream");
+    }
+
+    #[tokio::test]
+    async fn client_desktop_name_read_consumes_excess() {
+        let len = MAX_DESKTOP_NAME_LEN + 5;
+        let mut wire = Vec::new();
+        wire.extend(std::iter::repeat_n(b'N', usize::try_from(len).unwrap()));
+        wire.push(0xBB);
+
+        let mut cursor = std::io::Cursor::new(wire);
+        let name = read_len_prefixed_string(&mut cursor, len, MAX_DESKTOP_NAME_LEN, "desktop name")
+            .await
+            .expect("name read failed");
+        assert_eq!(name.len(), usize::try_from(MAX_DESKTOP_NAME_LEN).unwrap());
+
+        let mut next = [0u8; 1];
+        cursor.read_exact(&mut next).await.unwrap();
+        assert_eq!(next[0], 0xBB, "excess bytes must not stay in the stream");
+    }
+
+    #[tokio::test]
+    async fn client_payload_over_limit_is_rejected() {
+        let mut cursor = std::io::Cursor::new(Vec::<u8>::new());
+        let err = read_message_payload(&mut cursor, usize::MAX, 1024, "Clipboard")
+            .await
+            .expect_err("oversized payload must be rejected");
+        assert!(matches!(err, RfbError::Protocol(_)), "got {err:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn client_handshake_times_out() {
+        let (_peer, client) = tokio::io::duplex(1024);
+        let task = tokio::spawn(async move {
+            let creds = Credentials {
+                username: None,
+                password: String::new(),
+            };
+            fuzz_client_handshake(client, &creds, HANDSHAKE_TIMEOUT).await
+        });
+
+        tokio::task::yield_now().await;
+        tokio::time::advance(HANDSHAKE_TIMEOUT + std::time::Duration::from_millis(1)).await;
+
+        let result = task.await.expect("handshake task panicked");
+        assert!(
+            matches!(result, Err(RfbError::HandshakeTimeout(_))),
+            "expected HandshakeTimeout, got {result:?}"
+        );
     }
 
     #[tokio::test]

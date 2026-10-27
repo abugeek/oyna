@@ -4,18 +4,22 @@
 //! multi-client frame broadcasting with continuous updates and ZRLE/Raw rectangle encoding.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, Mutex, Notify};
 
 use crate::auth::compute_vnc_response;
 use crate::encodings::PixelFormat;
+use crate::geometry::{Rect, Size};
+use crate::limits::{
+    DEFAULT_IDLE_TIMEOUT, HANDSHAKE_TIMEOUT, MAX_CUT_TEXT_LEN, MAX_FILE_CHUNK_LEN,
+    MAX_WIRE_CONTROL_LEN,
+};
 use crate::{OrchardWireControl, RfbError};
 
 /// Authentication configuration for the RFB host server.
@@ -47,6 +51,91 @@ pub struct ServerFrame {
     pub rgba: Vec<u8>,
     pub dirty_rects: Vec<ServerRect>,
     pub cursor_pos: Option<(u16, u16)>,
+}
+
+/// A frame whose pixel buffer is shared between viewers instead of cloned.
+///
+/// `tokio::sync::broadcast` clones the value once per receiver, so the old
+/// `ServerFrame` copied the full RGBA frame for every connected guest. With
+/// `Arc<[u8]>` the clone only bumps a reference count.
+#[derive(Debug, Clone)]
+pub struct SharedServerFrame {
+    pub width: u16,
+    pub height: u16,
+    pub rgba: Arc<[u8]>,
+    pub dirty_rects: Vec<ServerRect>,
+    pub cursor_pos: Option<(u16, u16)>,
+}
+
+impl SharedServerFrame {
+    /// Builds a shared frame from any pixel buffer that converts into `Arc<[u8]>`.
+    pub fn new(
+        width: u16,
+        height: u16,
+        rgba: impl Into<Arc<[u8]>>,
+        dirty_rects: Vec<ServerRect>,
+        cursor_pos: Option<(u16, u16)>,
+    ) -> Self {
+        Self {
+            width,
+            height,
+            rgba: rgba.into(),
+            dirty_rects,
+            cursor_pos,
+        }
+    }
+}
+
+trait FrameView: Clone + Send + 'static {
+    fn width(&self) -> u16;
+    fn height(&self) -> u16;
+    fn rgba(&self) -> &[u8];
+    fn dirty_rects(&self) -> &[ServerRect];
+    fn cursor_pos(&self) -> Option<(u16, u16)>;
+}
+
+impl FrameView for ServerFrame {
+    fn width(&self) -> u16 {
+        self.width
+    }
+
+    fn height(&self) -> u16 {
+        self.height
+    }
+
+    fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+
+    fn dirty_rects(&self) -> &[ServerRect] {
+        &self.dirty_rects
+    }
+
+    fn cursor_pos(&self) -> Option<(u16, u16)> {
+        self.cursor_pos
+    }
+}
+
+impl FrameView for SharedServerFrame {
+    fn width(&self) -> u16 {
+        self.width
+    }
+
+    fn height(&self) -> u16 {
+        self.height
+    }
+
+    fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+
+    fn dirty_rects(&self) -> &[ServerRect] {
+        &self.dirty_rects
+    }
+
+    fn cursor_pos(&self) -> Option<(u16, u16)> {
+        self.cursor_pos
+    }
 }
 
 /// Damaged rectangle coordinates.
@@ -119,6 +208,156 @@ struct WireChunk {
     total_bytes: u64,
     data: Vec<u8>,
     is_last: bool,
+}
+
+/// One parsed client-to-server RFB message.
+///
+/// Parsing happens before the view-only gate so every payload is consumed
+/// exactly once, keeping the stream aligned even when the message is dropped.
+#[derive(Debug)]
+enum ClientMessage {
+    SetPixelFormat { bgra: bool },
+    SetEncodings(Vec<i32>),
+    FramebufferUpdateRequest { full: bool },
+    Key { down: bool, keysym: u32 },
+    Pointer { button_mask: u8, x: u16, y: u16 },
+    CutText(Vec<u8>),
+    EnableContinuousUpdates,
+    FileChunk(WireChunk),
+    Control(OrchardWireControl),
+    Unknown,
+}
+
+impl ClientMessage {
+    /// True when acting on this message could change host state (input,
+    /// clipboard, display, or encoder quality). A view-only guest may still
+    /// send the messages that only describe its own stream.
+    fn requires_control(&self) -> bool {
+        match self {
+            Self::Key { .. } | Self::Pointer { .. } | Self::CutText(_) | Self::FileChunk(_) => true,
+            Self::Control(control) => matches!(
+                control,
+                OrchardWireControl::SetQualityMode { .. }
+                    | OrchardWireControl::SwitchDisplay { .. }
+            ),
+            Self::SetPixelFormat { .. }
+            | Self::SetEncodings(_)
+            | Self::FramebufferUpdateRequest { .. }
+            | Self::EnableContinuousUpdates
+            | Self::Unknown => false,
+        }
+    }
+}
+
+/// Reads a length-prefixed payload, rejecting oversized lengths before the
+/// allocation happens.
+async fn read_bounded<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    len: u32,
+    max: u32,
+    what: &'static str,
+) -> Result<Vec<u8>, RfbError> {
+    if len > max {
+        return Err(RfbError::MessageTooLarge { what, len, max });
+    }
+    let len = usize::try_from(len).map_err(|_| RfbError::MessageTooLarge { what, len, max })?;
+    let mut buf = vec![0u8; len];
+    reader.read_exact(&mut buf).await?;
+    Ok(buf)
+}
+
+async fn read_client_message<R: AsyncRead + Unpin>(
+    msg_type: u8,
+    reader: &mut R,
+) -> Result<ClientMessage, RfbError> {
+    match msg_type {
+        0 => {
+            // SetPixelFormat (19 bytes after msg_type)
+            let mut buf = [0u8; 19];
+            reader.read_exact(&mut buf).await?;
+            // buf[13] is red_shift, buf[15] is blue_shift
+            Ok(ClientMessage::SetPixelFormat {
+                bgra: buf[13] == 16 && buf[15] == 0,
+            })
+        }
+        2 => {
+            // SetEncodings
+            let mut pad = [0u8; 1];
+            reader.read_exact(&mut pad).await?;
+            let count = reader.read_u16().await?;
+            let enc_len = usize::from(count)
+                .checked_mul(4)
+                .ok_or_else(|| RfbError::Protocol("SetEncodings length overflow".to_string()))?;
+            let mut enc_bytes = vec![0u8; enc_len];
+            reader.read_exact(&mut enc_bytes).await?;
+            let encodings = enc_bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|chunk| i32::from_be_bytes(*chunk))
+                .collect();
+            Ok(ClientMessage::SetEncodings(encodings))
+        }
+        3 => {
+            // FramebufferUpdateRequest (incremental: u8, x: u16, y: u16, w: u16, h: u16)
+            let mut req = [0u8; 9];
+            reader.read_exact(&mut req).await?;
+            Ok(ClientMessage::FramebufferUpdateRequest { full: req[0] == 0 })
+        }
+        4 => {
+            // KeyEvent (down: u8, pad: 2, keysym: u32)
+            let mut buf = [0u8; 7];
+            reader.read_exact(&mut buf).await?;
+            Ok(ClientMessage::Key {
+                down: buf[0] != 0,
+                keysym: u32::from_be_bytes([buf[3], buf[4], buf[5], buf[6]]),
+            })
+        }
+        5 => {
+            // PointerEvent (button_mask: u8, x: u16, y: u16)
+            let mut buf = [0u8; 5];
+            reader.read_exact(&mut buf).await?;
+            Ok(ClientMessage::Pointer {
+                button_mask: buf[0],
+                x: u16::from_be_bytes([buf[1], buf[2]]),
+                y: u16::from_be_bytes([buf[3], buf[4]]),
+            })
+        }
+        6 => {
+            // ClientCutText: 3 bytes of padding then a bounded text payload.
+            let mut pad = [0u8; 3];
+            reader.read_exact(&mut pad).await?;
+            let len = reader.read_u32().await?;
+            let text = read_bounded(reader, len, MAX_CUT_TEXT_LEN, "ClientCutText").await?;
+            Ok(ClientMessage::CutText(text))
+        }
+        150 => {
+            // EnableContinuousUpdates (9 bytes)
+            let mut buf = [0u8; 9];
+            reader.read_exact(&mut buf).await?;
+            Ok(ClientMessage::EnableContinuousUpdates)
+        }
+        251 => {
+            // OrchardPane File Transfer Extension
+            let len = reader.read_u32().await?;
+            let payload = read_bounded(reader, len, MAX_FILE_CHUNK_LEN, "FileChunk").await?;
+            match serde_json::from_slice::<WireChunk>(&payload) {
+                Ok(chunk) => Ok(ClientMessage::FileChunk(chunk)),
+                Err(_) => Ok(ClientMessage::Unknown),
+            }
+        }
+        252 => {
+            // OrchardWireControl Extension
+            let len = reader.read_u32().await?;
+            let payload =
+                read_bounded(reader, len, MAX_WIRE_CONTROL_LEN, "OrchardWireControl").await?;
+            match serde_json::from_slice::<OrchardWireControl>(&payload) {
+                Ok(control) => Ok(ClientMessage::Control(control)),
+                Err(_) => Ok(ClientMessage::Unknown),
+            }
+        }
+        _ => Ok(ClientMessage::Unknown),
+    }
 }
 
 /// Encodes a rectangular region of 32-bit RGBA pixels as raw RFB pixels (RGBx / 32bpp).
@@ -208,12 +447,17 @@ pub fn encode_zrle_rect_stream(
             let tile_x = tx * tile_size;
             let tw = (tile_size).min(rw as usize - tile_x);
 
-            // Collect unique 24-bit CPIXELs in tile (in [B, G, R] order per RFB ZRLE spec)
-            let mut unique_colors: Vec<[u8; 3]> = Vec::new();
+            // Collect at most 16 unique 24-bit CPIXELs (in [B, G, R] order per
+            // RFB ZRLE spec). A 17th distinct colour means the tile must be raw
+            // encoded, so stop scanning immediately instead of comparing every
+            // remaining pixel against a growing palette.
+            let mut palette = [[0u8; 3]; 16];
+            let mut palette_len = 0usize;
+            let mut too_many = false;
             let mut is_solid = true;
             let mut first_color = None;
 
-            for r in 0..th {
+            'scan: for r in 0..th {
                 let py = (ry as usize) + tile_y + r;
                 let px_start = (rx as usize) + tile_x;
                 let row_start = (py * fw + px_start) * 4;
@@ -224,14 +468,17 @@ pub fn encode_zrle_rect_stream(
                         let cpix = [frame_rgba[off + 2], frame_rgba[off + 1], frame_rgba[off]];
                         match first_color {
                             None => first_color = Some(cpix),
-                            Some(first) => {
-                                if first != cpix {
-                                    is_solid = false;
-                                }
-                            }
+                            Some(first) if first != cpix => is_solid = false,
+                            Some(_) => {}
                         }
-                        if !unique_colors.contains(&cpix) && unique_colors.len() <= 16 {
-                            unique_colors.push(cpix);
+                        if !palette[..palette_len].contains(&cpix) {
+                            if palette_len < palette.len() {
+                                palette[palette_len] = cpix;
+                                palette_len += 1;
+                            } else {
+                                too_many = true;
+                                break 'scan;
+                            }
                         }
                     }
                 }
@@ -245,11 +492,11 @@ pub fn encode_zrle_rect_stream(
                 } else {
                     uncompressed.push(0);
                 }
-            } else if unique_colors.len() >= 2 && unique_colors.len() <= 16 {
+            } else if !too_many && palette_len >= 2 {
                 // Subencoding 2..=16 = Packed palette
-                let p_size = unique_colors.len() as u8;
+                let p_size = u8::try_from(palette_len).unwrap_or(16);
                 uncompressed.push(p_size);
-                for col in &unique_colors {
+                for col in &palette[..palette_len] {
                     uncompressed.extend_from_slice(col);
                 }
 
@@ -277,7 +524,13 @@ pub fn encode_zrle_rect_stream(
                         } else {
                             [0, 0, 0]
                         };
-                        let idx = unique_colors.iter().position(|&x| x == cpix).unwrap_or(0) as u8;
+                        let idx = u8::try_from(
+                            palette[..palette_len]
+                                .iter()
+                                .position(|&x| x == cpix)
+                                .unwrap_or(0),
+                        )
+                        .unwrap_or(0);
 
                         current_byte = (current_byte << bits_per_pixel) | idx;
                         bits_in_byte += bits_per_pixel;
@@ -365,6 +618,28 @@ pub fn encode_orchard_xor_rect(
     let stride = (frame_width as usize) * 4;
     let row_bytes = (rw as usize) * 4;
     let total_bytes = (rw as usize) * (rh as usize) * 4;
+
+    let frame_height = curr_frame.len().checked_div(stride).unwrap_or(0);
+    let fb = Size::new(frame_width, u16::try_from(frame_height).unwrap_or(u16::MAX));
+    if Rect::new(rx, ry, rw, rh).checked_within(fb).is_none() {
+        return Err(RfbError::RectOutOfBounds(format!(
+            "rect ({rx}, {ry}) {rw}x{rh} exceeds framebuffer {frame_width}x{frame_height}"
+        )));
+    }
+    let last_row_end = usize::from(ry)
+        .checked_add(usize::from(rh))
+        .and_then(|y_end| y_end.checked_mul(stride))
+        .ok_or_else(|| {
+            RfbError::RectOutOfBounds(format!(
+                "rect ({rx}, {ry}) {rw}x{rh} offset overflows usize"
+            ))
+        })?;
+    if last_row_end > prev_frame.len() {
+        return Err(RfbError::RectOutOfBounds(format!(
+            "rect ({rx}, {ry}) {rw}x{rh} exceeds the {} byte previous-frame buffer",
+            prev_frame.len()
+        )));
+    }
 
     let mut delta = vec![0u8; total_bytes];
 
@@ -494,6 +769,82 @@ pub async fn start_rfb_server(
     frame_tx: broadcast::Sender<ServerFrame>,
     guest_event_tx: mpsc::Sender<GuestEvent>,
 ) -> Result<Arc<HostServerHandle>, RfbError> {
+    start_rfb_server_with_timeouts(
+        config,
+        frame_tx,
+        guest_event_tx,
+        HANDSHAKE_TIMEOUT,
+        Some(DEFAULT_IDLE_TIMEOUT),
+    )
+    .await
+}
+
+/// Starts the RFB host server with explicit session deadlines.
+///
+/// `idle_timeout` closes a guest that sends no message for that long; pass
+/// `None` to leave the session open indefinitely. The handshake timeout covers
+/// the version, security and `ServerInit` exchange.
+pub async fn start_rfb_server_with_timeouts(
+    config: HostConfig,
+    frame_tx: broadcast::Sender<ServerFrame>,
+    guest_event_tx: mpsc::Sender<GuestEvent>,
+    handshake_timeout: std::time::Duration,
+    idle_timeout: Option<std::time::Duration>,
+) -> Result<Arc<HostServerHandle>, RfbError> {
+    start_rfb_server_impl(
+        config,
+        frame_tx,
+        guest_event_tx,
+        handshake_timeout,
+        idle_timeout,
+    )
+    .await
+}
+
+/// Starts the RFB host server with shared (zero-copy per viewer) frames.
+///
+/// The broadcast channel clones a `SharedServerFrame` per guest, but that clone
+/// only increments the pixel buffer's `Arc` reference count.
+pub async fn start_rfb_server_shared(
+    config: HostConfig,
+    frame_tx: broadcast::Sender<SharedServerFrame>,
+    guest_event_tx: mpsc::Sender<GuestEvent>,
+) -> Result<Arc<HostServerHandle>, RfbError> {
+    start_rfb_server_shared_with_timeouts(
+        config,
+        frame_tx,
+        guest_event_tx,
+        HANDSHAKE_TIMEOUT,
+        Some(DEFAULT_IDLE_TIMEOUT),
+    )
+    .await
+}
+
+/// Shared-frame variant of [`start_rfb_server_with_timeouts`].
+pub async fn start_rfb_server_shared_with_timeouts(
+    config: HostConfig,
+    frame_tx: broadcast::Sender<SharedServerFrame>,
+    guest_event_tx: mpsc::Sender<GuestEvent>,
+    handshake_timeout: std::time::Duration,
+    idle_timeout: Option<std::time::Duration>,
+) -> Result<Arc<HostServerHandle>, RfbError> {
+    start_rfb_server_impl(
+        config,
+        frame_tx,
+        guest_event_tx,
+        handshake_timeout,
+        idle_timeout,
+    )
+    .await
+}
+
+async fn start_rfb_server_impl<F: FrameView>(
+    config: HostConfig,
+    frame_tx: broadcast::Sender<F>,
+    guest_event_tx: mpsc::Sender<GuestEvent>,
+    handshake_timeout: std::time::Duration,
+    idle_timeout: Option<std::time::Duration>,
+) -> Result<Arc<HostServerHandle>, RfbError> {
     let mut bound_listener = None;
     let mut final_port = config.port;
 
@@ -575,7 +926,6 @@ pub async fn start_rfb_server(
                             tokio::spawn(async move {
                                 if let Err(err) = handle_client_session(
                                     stream,
-                                    addr,
                                     &session_guest_id,
                                     cfg,
                                     f_rx,
@@ -587,6 +937,8 @@ pub async fn start_rfb_server(
                                     kick_notify,
                                     shutdown_for_session,
                                     session_latest_display_list,
+                                    handshake_timeout,
+                                    idle_timeout,
                                 ).await {
                                     tracing::warn!(guest_id = %session_guest_id, "RFB guest session ended: {err}");
                                 }
@@ -633,30 +985,17 @@ pub async fn start_rfb_server(
     Ok(handle)
 }
 
-#[allow(clippy::too_many_arguments, clippy::chunks_exact_to_as_chunks)]
-async fn handle_client_session(
-    mut stream: TcpStream,
-    _addr: SocketAddr,
-    guest_id: &str,
-    config: Arc<HostConfig>,
-    mut frame_rx: broadcast::Receiver<ServerFrame>,
-    mut clip_rx: broadcast::Receiver<String>,
-    mut control_rx: broadcast::Receiver<OrchardWireControl>,
-    mut audio_rx: broadcast::Receiver<crate::AudioPacket>,
-    guest_event_tx: mpsc::Sender<GuestEvent>,
-    guests: Arc<Mutex<HashMap<String, GuestInfo>>>,
-    kick_notify: Arc<Notify>,
-    shutdown_notify: Arc<Notify>,
-    latest_display_list: Arc<std::sync::RwLock<Option<OrchardWireControl>>>,
-) -> Result<(), RfbError> {
-    // 1. Handshake banner
+/// Performs the RFB 3.8 banner, security and `ServerInit` exchange.
+async fn server_handshake<S>(stream: &mut S, config: &HostConfig) -> Result<(), RfbError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     stream.write_all(b"RFB 003.008\n").await?;
     stream.flush().await?;
 
     let mut client_banner = [0u8; 12];
     stream.read_exact(&mut client_banner).await?;
 
-    // 2. Security handshake
     match &config.auth_mode {
         HostAuthMode::None => {
             // 1 security type offered: 1 (None)
@@ -711,10 +1050,10 @@ async fn handle_client_session(
         }
     }
 
-    // 3. ClientInit (shared flag)
+    // ClientInit (shared flag)
     let _shared = stream.read_u8().await?;
 
-    // 4. ServerInit
+    // ServerInit
     let name_bytes = config.name.as_bytes();
     let pf = PixelFormat::rgba32_little_endian();
 
@@ -737,8 +1076,35 @@ async fn handle_client_session(
 
     stream.write_all(&init_buf).await?;
     stream.flush().await?;
+    Ok(())
+}
 
-    let (mut reader, mut writer) = stream.into_split();
+#[allow(clippy::too_many_arguments, clippy::chunks_exact_to_as_chunks)]
+async fn handle_client_session<S, F>(
+    mut stream: S,
+    guest_id: &str,
+    config: Arc<HostConfig>,
+    mut frame_rx: broadcast::Receiver<F>,
+    mut clip_rx: broadcast::Receiver<String>,
+    mut control_rx: broadcast::Receiver<OrchardWireControl>,
+    mut audio_rx: broadcast::Receiver<crate::AudioPacket>,
+    guest_event_tx: mpsc::Sender<GuestEvent>,
+    guests: Arc<Mutex<HashMap<String, GuestInfo>>>,
+    kick_notify: Arc<Notify>,
+    shutdown_notify: Arc<Notify>,
+    latest_display_list: Arc<std::sync::RwLock<Option<OrchardWireControl>>>,
+    handshake_timeout: std::time::Duration,
+    idle_timeout: Option<std::time::Duration>,
+) -> Result<(), RfbError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    F: FrameView,
+{
+    tokio::time::timeout(handshake_timeout, server_handshake(&mut stream, &config))
+        .await
+        .map_err(|_| RfbError::HandshakeTimeout(handshake_timeout))??;
+
+    let (mut reader, mut writer) = tokio::io::split(stream);
     let gid_str = guest_id.to_string();
     let gid_writer = gid_str.clone();
 
@@ -770,36 +1136,64 @@ async fn handle_client_session(
     // Spawn reader task for client inputs (Pointer, Key, Encodings, FileChunk)
     let ev_tx = guest_event_tx.clone();
     let guests_perm = Arc::clone(&guests);
-    let read_task = tokio::spawn(async move {
-        while let Ok(msg_type) = reader.read_u8().await {
-            match msg_type {
-                0 => {
-                    // SetPixelFormat (19 bytes after msg_type)
-                    let mut buf = [0u8; 19];
-                    if reader.read_exact(&mut buf).await.is_err() {
-                        break;
-                    }
-                    // buf[13] is red_shift, buf[15] is blue_shift
-                    if buf[13] == 16 && buf[15] == 0 {
-                        wants_bgra_reader.store(true, Ordering::SeqCst);
+    let mut read_task = tokio::spawn(async move {
+        loop {
+            let read_message = async {
+                let msg_type = reader.read_u8().await?;
+                read_client_message(msg_type, &mut reader).await
+            };
+            let parsed = match idle_timeout {
+                Some(limit) => {
+                    if let Ok(result) = tokio::time::timeout(limit, read_message).await {
+                        result
                     } else {
-                        wants_bgra_reader.store(false, Ordering::SeqCst);
+                        tracing::warn!(
+                            guest_id = %gid_str,
+                            timeout = ?limit,
+                            "Closing idle RFB client"
+                        );
+                        return Err(RfbError::PeerTimeout(limit));
                     }
                 }
-                2 => {
-                    // SetEncodings
-                    let Ok(_pad) = reader.read_u8().await else {
-                        break;
-                    };
-                    let Ok(count) = reader.read_u16().await else {
-                        break;
-                    };
-                    let mut enc_bytes = vec![0u8; (count as usize) * 4];
-                    if reader.read_exact(&mut enc_bytes).await.is_err() {
-                        break;
-                    }
-                    for chunk in enc_bytes.chunks_exact(4) {
-                        let enc = i32::from_be_bytes(chunk.try_into().unwrap_or_default());
+                None => read_message.await,
+            };
+            let message = match parsed {
+                Ok(message) => message,
+                Err(RfbError::Io(err)) if err.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    return Ok(());
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        guest_id = %gid_str,
+                        error = %err,
+                        "Rejected RFB client message"
+                    );
+                    return Err(err);
+                }
+            };
+
+            // One gate for every message type that can change host state. The
+            // payload was already consumed by `read_client_message`, so the
+            // stream stays aligned when a view-only guest sends it.
+            let is_view_only = guests_perm
+                .lock()
+                .await
+                .get(&gid_str)
+                .is_some_and(|g| g.view_only);
+            if is_view_only && message.requires_control() {
+                tracing::debug!(
+                    guest_id = %gid_str,
+                    "Ignoring control message from view-only guest"
+                );
+                continue;
+            }
+
+            match message {
+                ClientMessage::SetPixelFormat { bgra } => {
+                    wants_bgra_reader.store(bgra, Ordering::SeqCst);
+                }
+                ClientMessage::SetEncodings(encodings) => {
+                    for enc in encodings {
                         if enc == 16 {
                             zrle_reader.store(true, Ordering::SeqCst);
                         } else if enc == 150 {
@@ -815,199 +1209,98 @@ async fn handle_client_session(
                         }
                     }
                 }
-                3 => {
-                    // FramebufferUpdateRequest (incremental: u8, x: u16, y: u16, w: u16, h: u16)
-                    let mut req = [0u8; 9];
-                    if reader.read_exact(&mut req).await.is_err() {
-                        break;
-                    }
-                    if req[0] == 0 {
+                ClientMessage::FramebufferUpdateRequest { full } => {
+                    if full {
                         force_full_reader.store(true, Ordering::SeqCst);
                     }
                 }
-                4 => {
-                    // KeyEvent (down: u8, pad: 2, keysym: u32)
-                    let Ok(down_val) = reader.read_u8().await else {
-                        break;
-                    };
-                    let down = down_val != 0;
-                    let mut pad = [0u8; 2];
-                    if reader.read_exact(&mut pad).await.is_err() {
-                        break;
-                    }
-                    let Ok(keysym) = reader.read_u32().await else {
-                        break;
-                    };
-
-                    let is_view_only = guests_perm
-                        .lock()
+                ClientMessage::Key { down, keysym } => {
+                    if let Err(error) = ev_tx
+                        .send(GuestEvent::Key {
+                            guest_id: gid_str.clone(),
+                            down,
+                            keysym,
+                        })
                         .await
-                        .get(&gid_str)
-                        .is_some_and(|g| g.view_only);
-
-                    if !is_view_only {
-                        if let Err(error) = ev_tx
-                            .send(GuestEvent::Key {
-                                guest_id: gid_str.clone(),
-                                down,
-                                keysym,
-                            })
-                            .await
-                        {
-                            tracing::debug!(?error, "ev_tx.send failed");
-                        }
+                    {
+                        tracing::debug!(?error, "ev_tx.send failed");
                     }
                 }
-                5 => {
-                    // PointerEvent (button_mask: u8, x: u16, y: u16)
-                    let Ok(button_mask) = reader.read_u8().await else {
-                        break;
-                    };
-                    let Ok(x) = reader.read_u16().await else {
-                        break;
-                    };
-                    let Ok(y) = reader.read_u16().await else {
-                        break;
-                    };
-
-                    let is_view_only = guests_perm
-                        .lock()
+                ClientMessage::Pointer { button_mask, x, y } => {
+                    if let Err(error) = ev_tx
+                        .send(GuestEvent::Pointer {
+                            guest_id: gid_str.clone(),
+                            button_mask,
+                            x,
+                            y,
+                        })
                         .await
-                        .get(&gid_str)
-                        .is_some_and(|g| g.view_only);
-
-                    if !is_view_only {
-                        if let Err(error) = ev_tx
-                            .send(GuestEvent::Pointer {
-                                guest_id: gid_str.clone(),
-                                button_mask,
-                                x,
-                                y,
-                            })
-                            .await
-                        {
-                            tracing::debug!(?error, "ev_tx.send failed");
-                        }
+                    {
+                        tracing::debug!(?error, "ev_tx.send failed");
                     }
                 }
-                6 => {
-                    // ClientCutText
-                    let mut pad = [0u8; 3];
-                    if reader.read_exact(&mut pad).await.is_err() {
-                        break;
-                    }
-                    let Ok(len) = reader.read_u32().await else {
-                        break;
-                    };
-                    let mut text_buf = vec![0u8; len as usize];
-                    if reader.read_exact(&mut text_buf).await.is_err() {
-                        break;
-                    }
-
-                    let is_view_only = guests_perm
-                        .lock()
+                ClientMessage::CutText(text_buf) => {
+                    let text = String::from_utf8_lossy(&text_buf).to_string();
+                    if let Err(error) = ev_tx
+                        .send(GuestEvent::Clipboard {
+                            guest_id: gid_str.clone(),
+                            text,
+                        })
                         .await
-                        .get(&gid_str)
-                        .is_some_and(|g| g.view_only);
-
-                    if !is_view_only {
-                        let text = String::from_utf8_lossy(&text_buf).to_string();
+                    {
+                        tracing::debug!(?error, "ev_tx.send failed");
+                    }
+                }
+                ClientMessage::FileChunk(chunk) => {
+                    if let Err(error) = ev_tx
+                        .send(GuestEvent::FileChunk {
+                            guest_id: gid_str.clone(),
+                            transfer_id: chunk.transfer_id,
+                            file_name: chunk.file_name,
+                            offset: chunk.offset,
+                            total_bytes: chunk.total_bytes,
+                            data: chunk.data,
+                            is_last: chunk.is_last,
+                        })
+                        .await
+                    {
+                        tracing::debug!(?error, "ev_tx.send failed");
+                    }
+                }
+                ClientMessage::Control(control) => match control {
+                    OrchardWireControl::Ping { timestamp_us } => {
+                        // A hostile client can flood pings; drop the probe rather
+                        // than block the read loop on a full pong channel.
+                        if let Err(error) = pong_tx.try_send(timestamp_us) {
+                            tracing::debug!(?error, "pong_tx.try_send failed");
+                        }
+                    }
+                    OrchardWireControl::SetQualityMode { mode } => {
+                        use_lz4_reader.store(mode == "HighFramerate", Ordering::SeqCst);
                         if let Err(error) = ev_tx
-                            .send(GuestEvent::Clipboard {
+                            .send(GuestEvent::QualityModeChanged {
                                 guest_id: gid_str.clone(),
-                                text,
+                                mode,
                             })
                             .await
                         {
                             tracing::debug!(?error, "ev_tx.send failed");
                         }
                     }
-                }
-                150 => {
-                    // EnableContinuousUpdates (9 bytes)
-                    let mut buf = [0u8; 9];
-                    if reader.read_exact(&mut buf).await.is_err() {
-                        break;
-                    }
-                }
-                251 => {
-                    // OrchardPane File Transfer Extension
-                    let Ok(len) = reader.read_u32().await else {
-                        break;
-                    };
-                    let mut payload = vec![0u8; len as usize];
-                    if reader.read_exact(&mut payload).await.is_err() {
-                        break;
-                    }
-                    if let Ok(chunk) = serde_json::from_slice::<WireChunk>(&payload) {
+                    OrchardWireControl::SwitchDisplay { display_id } => {
                         if let Err(error) = ev_tx
-                            .send(GuestEvent::FileChunk {
+                            .send(GuestEvent::SwitchDisplay {
                                 guest_id: gid_str.clone(),
-                                transfer_id: chunk.transfer_id,
-                                file_name: chunk.file_name,
-                                offset: chunk.offset,
-                                total_bytes: chunk.total_bytes,
-                                data: chunk.data,
-                                is_last: chunk.is_last,
+                                display_id,
                             })
                             .await
                         {
                             tracing::debug!(?error, "ev_tx.send failed");
                         }
                     }
-                }
-                252 => {
-                    // OrchardWireControl Extension
-                    let Ok(len) = reader.read_u32().await else {
-                        break;
-                    };
-                    let mut payload = vec![0u8; (len as usize).min(65536)];
-                    if reader.read_exact(&mut payload).await.is_err() {
-                        break;
-                    }
-                    if let Ok(ctrl) = serde_json::from_slice::<OrchardWireControl>(&payload) {
-                        match ctrl {
-                            OrchardWireControl::Ping { timestamp_us } => {
-                                if let Err(error) = pong_tx.send(timestamp_us).await {
-                                    tracing::debug!(?error, "pong_tx.send failed");
-                                }
-                            }
-                            OrchardWireControl::SetQualityMode { mode } => {
-                                use_lz4_reader.store(mode == "HighFramerate", Ordering::SeqCst);
-                                if let Err(error) = ev_tx
-                                    .send(GuestEvent::QualityModeChanged {
-                                        guest_id: gid_str.clone(),
-                                        mode,
-                                    })
-                                    .await
-                                {
-                                    tracing::debug!(?error, "ev_tx.send failed");
-                                }
-                            }
-                            OrchardWireControl::SwitchDisplay { display_id } => {
-                                let is_view_only = guests_perm
-                                    .lock()
-                                    .await
-                                    .get(&gid_str)
-                                    .is_some_and(|g| g.view_only);
-                                if !is_view_only {
-                                    if let Err(error) = ev_tx
-                                        .send(GuestEvent::SwitchDisplay {
-                                            guest_id: gid_str.clone(),
-                                            display_id,
-                                        })
-                                        .await
-                                    {
-                                        tracing::debug!(?error, "ev_tx.send failed");
-                                    }
-                                }
-                            }
-                            OrchardWireControl::Pong { .. }
-                            | OrchardWireControl::DisplayList { .. } => {}
-                        }
-                    }
-                }
-                _ => {}
+                    OrchardWireControl::Pong { .. } | OrchardWireControl::DisplayList { .. } => {}
+                },
+                ClientMessage::EnableContinuousUpdates | ClientMessage::Unknown => {}
             }
         }
     });
@@ -1024,7 +1317,7 @@ async fn handle_client_session(
     let session_h = config.height;
 
     // Writer task streaming frames to client
-    let write_task = tokio::spawn(async move {
+    let mut write_task = tokio::spawn(async move {
         let mut zrle_compressor = flate2::Compress::new(flate2::Compression::default(), true);
         let mut last_cursor_pos: Option<(u16, u16)> = None;
         let mut last_frame_dim = (session_w, session_h);
@@ -1107,10 +1400,13 @@ async fn handle_client_session(
                 }
                 res = frame_rx.recv() => {
                     let Ok(frame) = res else { break; };
+                    let frame_width = frame.width();
+                    let frame_height = frame.height();
+                    let frame_cursor = frame.cursor_pos();
 
-                    if (frame.width, frame.height) != last_frame_dim {
-                        last_frame_dim = (frame.width, frame.height);
-                        prev_client_rgba = vec![0u8; (frame.width as usize) * (frame.height as usize) * 4];
+                    if (frame_width, frame_height) != last_frame_dim {
+                        last_frame_dim = (frame_width, frame_height);
+                        prev_client_rgba = vec![0u8; (frame_width as usize) * (frame_height as usize) * 4];
                         force_full_writer.store(true, Ordering::SeqCst);
 
                         if desktop_size_writer.load(Ordering::Relaxed) {
@@ -1120,32 +1416,32 @@ async fn handle_client_session(
                             ds_hdr[2..4].copy_from_slice(&1u16.to_be_bytes()); // rect_count = 1
                             ds_hdr[4..6].copy_from_slice(&0u16.to_be_bytes()); // x = 0
                             ds_hdr[6..8].copy_from_slice(&0u16.to_be_bytes()); // y = 0
-                            ds_hdr[8..10].copy_from_slice(&frame.width.to_be_bytes()); // width
-                            ds_hdr[10..12].copy_from_slice(&frame.height.to_be_bytes()); // height
+                            ds_hdr[8..10].copy_from_slice(&frame_width.to_be_bytes()); // width
+                            ds_hdr[10..12].copy_from_slice(&frame_height.to_be_bytes()); // height
                             ds_hdr[12..16].copy_from_slice(&(-223i32).to_be_bytes()); // DesktopSize pseudo-encoding
                             if writer.write_all(&ds_hdr).await.is_err() || writer.flush().await.is_err() {
                                 break;
                             }
                         }
-                    } else if prev_client_rgba.len() != (frame.width as usize) * (frame.height as usize) * 4 {
-                        prev_client_rgba.resize((frame.width as usize) * (frame.height as usize) * 4, 0u8);
+                    } else if prev_client_rgba.len() != (frame_width as usize) * (frame_height as usize) * 4 {
+                        prev_client_rgba.resize((frame_width as usize) * (frame_height as usize) * 4, 0u8);
                     }
 
                     let send_full = force_full_writer.swap(false, Ordering::SeqCst);
                     let full_rect = [ServerRect {
                         x: 0,
                         y: 0,
-                        width: frame.width,
-                        height: frame.height,
+                        width: frame_width,
+                        height: frame_height,
                     }];
                     let rects_to_send: &[ServerRect] = if send_full {
                         &full_rect
                     } else {
-                        &frame.dirty_rects
+                        frame.dirty_rects()
                     };
 
                     let has_cursor_support = cursor_pos_writer.load(Ordering::Relaxed);
-                    let cursor_changed = frame.cursor_pos.is_some() && frame.cursor_pos != last_cursor_pos;
+                    let cursor_changed = frame_cursor.is_some() && frame_cursor != last_cursor_pos;
                     let send_cursor = has_cursor_support && cursor_changed;
 
                     if rects_to_send.is_empty() && !send_cursor {
@@ -1155,7 +1451,7 @@ async fn handle_client_session(
                         continue;
                     }
 
-                    if frame.rgba.is_empty() && !rects_to_send.is_empty() {
+                    if frame.rgba().is_empty() && !rects_to_send.is_empty() {
                         if send_full {
                             force_full_writer.store(true, Ordering::SeqCst);
                         }
@@ -1174,7 +1470,7 @@ async fn handle_client_session(
                     }
 
                     if send_cursor {
-                        if let Some((cx, cy)) = frame.cursor_pos {
+                        if let Some((cx, cy)) = frame_cursor {
                             let mut cursor_hdr = [0u8; 12];
                             cursor_hdr[0..2].copy_from_slice(&cx.to_be_bytes());
                             cursor_hdr[2..4].copy_from_slice(&cy.to_be_bytes());
@@ -1204,9 +1500,9 @@ async fn handle_client_session(
                         if use_orchard {
                             rect_hdr[8..12].copy_from_slice(&(-320i32).to_be_bytes());
                             match encode_orchard_xor_rect(
-                                &frame.rgba,
+                                frame.rgba(),
                                 &mut prev_client_rgba,
-                                frame.width,
+                                frame_width,
                                 rect.x,
                                 rect.y,
                                 rect.width,
@@ -1239,8 +1535,8 @@ async fn handle_client_session(
                             rect_hdr[8..12].copy_from_slice(&16i32.to_be_bytes()); // Encoding 16 = ZRLE
                             match encode_zrle_rect_stream(
                                 &mut zrle_compressor,
-                                &frame.rgba,
-                                frame.width,
+                                frame.rgba(),
+                                frame_width,
                                 rect.x,
                                 rect.y,
                                 rect.width,
@@ -1265,8 +1561,8 @@ async fn handle_client_session(
                         } else {
                             rect_hdr[8..12].copy_from_slice(&0i32.to_be_bytes()); // Encoding 0 = Raw
                             let encoded_pixels = encode_raw_rect_with_format(
-                                &frame.rgba,
-                                frame.width,
+                                frame.rgba(),
+                                frame_width,
                                 rect.x,
                                 rect.y,
                                 rect.width,
@@ -1292,19 +1588,92 @@ async fn handle_client_session(
         }
     });
 
-    tokio::select! {
-        _ = read_task => {},
-        _ = write_task => {},
+    let session_result = tokio::select! {
+        result = &mut read_task => match result {
+            Ok(inner) => inner,
+            Err(join_error) => Err(RfbError::Protocol(format!(
+                "RFB reader task failed: {join_error}"
+            ))),
+        },
+        result = &mut write_task => match result {
+            Ok(()) => Ok(()),
+            Err(join_error) => Err(RfbError::Protocol(format!(
+                "RFB writer task failed: {join_error}"
+            ))),
+        },
         () = kick_notify.notified() => {
             tracing::info!(guest_id = %gid_writer, "Guest was kicked by host; terminating connection");
+            Ok(())
         },
         () = shutdown_notify.notified() => {
             tracing::info!(guest_id = %gid_writer, "Server shutdown; terminating guest connection");
+            Ok(())
         },
-    }
+    };
+
+    // Cancel the sibling task instead of detaching it. `abort` on a completed
+    // JoinHandle is a no-op.
+    read_task.abort();
+    write_task.abort();
 
     tracing::info!(guest_id = %gid_writer, "Guest connection completed or disconnected");
-    Ok(())
+    session_result
+}
+
+/// Hidden entry point for the `rfb_server_messages` fuzz target: runs one
+/// complete server session over an arbitrary in-memory stream.
+#[doc(hidden)]
+pub async fn run_client_session_for_fuzz<S>(
+    stream: S,
+    config: HostConfig,
+    handshake_timeout: std::time::Duration,
+    idle_timeout: Option<std::time::Duration>,
+) -> Result<(), RfbError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (frame_tx, frame_rx) = broadcast::channel::<ServerFrame>(1);
+    let (clipboard_tx, clip_rx) = broadcast::channel::<String>(1);
+    let (control_tx, control_rx) = broadcast::channel::<OrchardWireControl>(1);
+    let (audio_tx, audio_rx) = broadcast::channel::<crate::AudioPacket>(1);
+    let (ev_tx, _events) = mpsc::channel(4);
+
+    let guest_id = "fuzz-guest".to_string();
+    let guests = Arc::new(Mutex::new(HashMap::new()));
+    guests.lock().await.insert(
+        guest_id.clone(),
+        GuestInfo {
+            id: guest_id.clone(),
+            addr: "fuzz".to_string(),
+            connected_at_secs: 0,
+            view_only: config.default_view_only,
+        },
+    );
+    let kick_notify = Arc::new(Notify::new());
+    let shutdown_notify = Arc::new(Notify::new());
+    let latest_display_list = Arc::new(std::sync::RwLock::new(None));
+
+    // Keep every broadcast sender alive for the whole session: `recv()` would
+    // otherwise report `Closed` immediately and end the writer task.
+    let _keepalive = (frame_tx, clipboard_tx, control_tx, audio_tx);
+
+    handle_client_session(
+        stream,
+        &guest_id,
+        Arc::new(config),
+        frame_rx,
+        clip_rx,
+        control_rx,
+        audio_rx,
+        ev_tx,
+        guests,
+        kick_notify,
+        shutdown_notify,
+        latest_display_list,
+        handshake_timeout,
+        idle_timeout,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -1316,6 +1685,7 @@ async fn handle_client_session(
 )]
 mod tests {
     use super::*;
+    use tokio::net::TcpStream;
 
     #[test]
     fn test_encode_raw_rect_dimensions() {
@@ -1719,6 +2089,173 @@ mod tests {
             decoder.canvas_rgba, clean_frame,
             "Canvas must be fully healed by keyframe"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn handshake_times_out() {
+        let config = HostConfig {
+            bind_addr: "127.0.0.1".to_string(),
+            port: 0,
+            auth_mode: HostAuthMode::None,
+            name: "HandshakeTimeoutTest".to_string(),
+            width: 64,
+            height: 48,
+            default_view_only: false,
+        };
+        let (_client, server) = tokio::io::duplex(1024);
+        let task = tokio::spawn(run_client_session_for_fuzz(
+            server,
+            config,
+            HANDSHAKE_TIMEOUT,
+            None,
+        ));
+
+        // Let the session write its banner and block on the client banner.
+        tokio::task::yield_now().await;
+        tokio::time::advance(HANDSHAKE_TIMEOUT + std::time::Duration::from_millis(1)).await;
+
+        let result = task.await.expect("session task panicked");
+        assert!(
+            matches!(result, Err(RfbError::HandshakeTimeout(_))),
+            "expected HandshakeTimeout, got {result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn read_bounded_rejects_four_gib_before_allocating() {
+        let mut empty: &[u8] = &[];
+        let err = read_bounded(&mut empty, u32::MAX, MAX_CUT_TEXT_LEN, "ClientCutText")
+            .await
+            .expect_err("4 GiB length must be rejected");
+        match err {
+            RfbError::MessageTooLarge { what, len, max } => {
+                assert_eq!(what, "ClientCutText");
+                assert_eq!(len, u32::MAX);
+                assert_eq!(max, MAX_CUT_TEXT_LEN);
+            }
+            other => panic!("expected MessageTooLarge, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn view_only_gate_covers_every_state_changing_message() {
+        assert!(ClientMessage::Key {
+            down: true,
+            keysym: 0x41
+        }
+        .requires_control());
+        assert!(ClientMessage::Pointer {
+            button_mask: 1,
+            x: 0,
+            y: 0
+        }
+        .requires_control());
+        assert!(ClientMessage::CutText(Vec::new()).requires_control());
+        assert!(ClientMessage::FileChunk(WireChunk {
+            transfer_id: 1,
+            file_name: "x".to_string(),
+            offset: 0,
+            total_bytes: 1,
+            data: vec![1],
+            is_last: true,
+        })
+        .requires_control());
+        assert!(ClientMessage::Control(OrchardWireControl::SetQualityMode {
+            mode: "HighFramerate".to_string()
+        })
+        .requires_control());
+        assert!(
+            ClientMessage::Control(OrchardWireControl::SwitchDisplay { display_id: 1 })
+                .requires_control()
+        );
+
+        // Read-only / self-describing messages are not gated.
+        assert!(!ClientMessage::EnableContinuousUpdates.requires_control());
+        assert!(!ClientMessage::FramebufferUpdateRequest { full: true }.requires_control());
+        assert!(
+            !ClientMessage::Control(OrchardWireControl::Ping { timestamp_us: 0 })
+                .requires_control()
+        );
+    }
+
+    #[test]
+    fn shared_frame_clone_does_not_copy_pixels() {
+        let rgba: Arc<[u8]> = vec![7u8; 64 * 48 * 4].into();
+        let frame = SharedServerFrame::new(
+            64,
+            48,
+            Arc::clone(&rgba),
+            vec![ServerRect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            }],
+            Some((3, 4)),
+        );
+        let clone = frame.clone();
+        assert!(Arc::ptr_eq(&frame.rgba, &clone.rgba));
+        assert_eq!(clone.rgba.len(), 64 * 48 * 4);
+        assert_eq!(clone.dirty_rects, frame.dirty_rects);
+        assert_eq!(clone.cursor_pos, Some((3, 4)));
+    }
+
+    #[test]
+    fn xor_rect_out_of_bounds_errors() {
+        let frame = vec![7u8; 16 * 16 * 4];
+        let mut prev = vec![0u8; 16 * 16 * 4];
+
+        // Rect crosses the right edge: 14 + 4 > 16.
+        let err = encode_orchard_xor_rect(&frame, &mut prev, 16, 14, 14, 4, 4, false, true)
+            .expect_err("rect past the right edge must be rejected");
+        assert!(matches!(err, RfbError::RectOutOfBounds(_)), "got {err:?}");
+
+        // Rect crosses the bottom edge: 14 + 4 > 16.
+        let err = encode_orchard_xor_rect(&frame, &mut prev, 16, 0, 14, 4, 4, false, true)
+            .expect_err("rect past the bottom edge must be rejected");
+        assert!(matches!(err, RfbError::RectOutOfBounds(_)), "got {err:?}");
+
+        // Rect wider than the whole frame.
+        let err = encode_orchard_xor_rect(&frame, &mut prev, 16, 0, 0, 17, 4, false, true)
+            .expect_err("oversized rect must be rejected");
+        assert!(matches!(err, RfbError::RectOutOfBounds(_)), "got {err:?}");
+    }
+
+    #[tokio::test]
+    async fn test_zrle_palette_boundary_encodes_and_roundtrips() {
+        use crate::decoder::{DecodedUpdate, FrameDecoder};
+
+        let width = 64u16;
+        let height = 64u16;
+        for colors in [16usize, 17] {
+            let mut frame = vec![0u8; (width as usize) * (height as usize) * 4];
+            for y in 0..usize::from(height) {
+                for x in 0..usize::from(width) {
+                    let index = (x + y * usize::from(width)) % colors;
+                    let off = (y * usize::from(width) + x) * 4;
+                    frame[off] = (index * 13) as u8;
+                    frame[off + 1] = (index * 7) as u8;
+                    frame[off + 2] = (index * 3) as u8;
+                    frame[off + 3] = 255;
+                }
+            }
+
+            let encoded =
+                encode_zrle_rect(&frame, width, 0, 0, width, height).expect("ZRLE encode failed");
+            let mut decoder = FrameDecoder::new(width, height);
+            let update = decoder
+                .decode_rect(&mut std::io::Cursor::new(encoded), 0, 0, width, height, 16)
+                .await
+                .expect("ZRLE decode failed")
+                .expect("expected rect");
+            match update {
+                DecodedUpdate::Rect(rect) => assert_eq!(
+                    rect.rgba, frame,
+                    "palette boundary roundtrip failed for {colors} colours"
+                ),
+                other => panic!("expected rect, got {other:?}"),
+            }
+        }
     }
 
     #[tokio::test]

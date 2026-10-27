@@ -13,15 +13,22 @@ use flate2::{Decompress, FlushDecompress};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 
+use crate::geometry::{Rect, Size};
 use crate::{DirtyRect, RfbError};
 
 /// Highest number of pixels we accept for a single framebuffer or rectangle.
 /// 16K x 8K is enough for any current multi-display Mac layout while keeping a
 /// single canvas allocation below 512 MiB.
 const MAX_FRAMEBUFFER_PIXELS: usize = 16_384 * 8_192;
-const MAX_FRAME_BYTES: usize = MAX_FRAMEBUFFER_PIXELS * 4;
-const MAX_COMPRESSED_RECT_BYTES: usize = MAX_FRAME_BYTES + (1024 * 1024);
+/// Largest width or height accepted for a framebuffer or resize.
+const MAX_FRAMEBUFFER_DIMENSION: u16 = 16_384;
+/// Largest cursor shape accepted from a peer. Real cursors are at most
+/// 256x256 (Retina), so anything larger is a memory bomb.
+const MAX_CURSOR_PIXELS: usize = 256 * 256;
 const DECOMPRESS_CHUNK: usize = 256 * 1024;
+/// Read network payloads in bounded chunks so a declared length alone never
+/// forces a matching allocation.
+const READ_CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CursorShape {
@@ -83,6 +90,11 @@ fn is_zlib_stream_header(payload: &[u8]) -> bool {
 }
 
 fn rgba_byte_len(width: u16, height: u16) -> Result<usize, RfbError> {
+    if width > MAX_FRAMEBUFFER_DIMENSION || height > MAX_FRAMEBUFFER_DIMENSION {
+        return Err(RfbError::Decode(format!(
+            "Rectangle {width}x{height} exceeds the maximum dimension of {MAX_FRAMEBUFFER_DIMENSION}"
+        )));
+    }
     let pixels = usize::from(width)
         .checked_mul(usize::from(height))
         .ok_or_else(|| RfbError::Decode(format!("Rectangle {width}x{height} overflows usize")))?;
@@ -189,11 +201,23 @@ impl FrameDecoder {
         if encoding >= 0 || encoding == -320 {
             self.last_frame_encoding = Some(encoding);
         }
+
+        // A framebuffer rectangle cannot be larger than the framebuffer. This
+        // keeps a short hostile header from reserving a frame-sized buffer
+        // before any pixel data arrives; partially visible rectangles are still
+        // clipped by `emit_rect`.
+        let is_framebuffer_rect = matches!(encoding, 0 | 1 | 6 | 16 | 0x3ea | -320);
+        if is_framebuffer_rect && (w > self.width || h > self.height) {
+            return Err(RfbError::RectOutOfBounds(format!(
+                "rectangle {w}x{h} exceeds the {}x{} framebuffer",
+                self.width, self.height
+            )));
+        }
+
         match encoding {
             0 => {
                 let byte_len = rgba_byte_len(w, h)?;
-                let mut raw = vec![0u8; byte_len];
-                stream.read_exact(&mut raw).await?;
+                let mut raw = read_exact_dynamic(stream, byte_len).await?;
                 bgra_to_rgba_in_place(&mut raw);
                 Ok(self.emit_rect(x, y, w, h, raw))
             }
@@ -201,12 +225,13 @@ impl FrameDecoder {
                 let src_x = stream.read_u16().await?;
                 let src_y = stream.read_u16().await?;
                 let _ = rgba_byte_len(w, h)?;
-                let copied = self.extract_rect(src_x, src_y, w, h);
+                let copied = self.extract_rect(src_x, src_y, w, h)?;
                 Ok(self.emit_rect(x, y, w, h, copied))
             }
             6 => {
-                let compressed = read_blob(stream, "Zlib", MAX_COMPRESSED_RECT_BYTES).await?;
                 let expected_len = rgba_byte_len(w, h)?;
+                let compressed =
+                    read_blob(stream, "Zlib", compressed_rect_limit(expected_len)).await?;
                 let decomp = self.select_zlib_stream(6, &compressed);
                 let mut out = decompress_stream_chunk(decomp, &compressed, expected_len)?;
                 if out.len() != expected_len {
@@ -219,7 +244,6 @@ impl FrameDecoder {
                 Ok(self.emit_rect(x, y, w, h, out))
             }
             16 => {
-                let compressed = read_blob(stream, "ZRLE", MAX_COMPRESSED_RECT_BYTES).await?;
                 let expected_len = rgba_byte_len(w, h)?;
                 let tiles = tile_count(w, h);
                 let max_uncompressed = expected_len
@@ -227,6 +251,8 @@ impl FrameDecoder {
                     .ok_or_else(|| {
                         RfbError::Decode(format!("ZRLE rectangle {w}x{h} is too large"))
                     })?;
+                let compressed =
+                    read_blob(stream, "ZRLE", compressed_rect_limit(max_uncompressed)).await?;
                 let decompressed =
                     decompress_stream_chunk(&mut self.zrle_stream, &compressed, max_uncompressed)?;
                 let rgba = decode_zrle_tiles(&decompressed, w, h)?;
@@ -236,9 +262,9 @@ impl FrameDecoder {
                 // Apple "High Quality" still-image codec: 16-bit RGB 5-5-5
                 // pixels over its dedicated zlib slot (u32 length prefix +
                 // deflate stream, matching Zlib encoding 6).
-                let compressed =
-                    read_blob(stream, "AppleRGB565", MAX_COMPRESSED_RECT_BYTES).await?;
                 let expected_len = rgba_byte_len(w, h)? / 2;
+                let compressed =
+                    read_blob(stream, "AppleRGB565", compressed_rect_limit(expected_len)).await?;
                 let decomp = self.select_zlib_stream(0x3ea, &compressed);
                 let raw = decompress_stream_chunk(decomp, &compressed, expected_len)?;
                 if raw.len() != expected_len {
@@ -286,15 +312,21 @@ impl FrameDecoder {
             }
             -232 => Ok(Some(DecodedUpdate::CursorMoved { x, y })),
             -239 => {
+                let cursor_pixels = usize::from(w)
+                    .checked_mul(usize::from(h))
+                    .ok_or_else(|| RfbError::Decode("RichCursor size overflow".to_string()))?;
+                if cursor_pixels > MAX_CURSOR_PIXELS {
+                    return Err(RfbError::Decode(format!(
+                        "RichCursor {w}x{h} exceeds the maximum of {MAX_CURSOR_PIXELS} pixels"
+                    )));
+                }
                 let pixel_len = rgba_byte_len(w, h)?;
                 let mask_row_bytes = (w as usize).div_ceil(8);
                 let mask_len = mask_row_bytes.checked_mul(h as usize).ok_or_else(|| {
                     RfbError::Decode("RichCursor mask length overflow".to_string())
                 })?;
-                let mut pixels = vec![0u8; pixel_len];
-                let mut mask = vec![0u8; mask_len];
-                stream.read_exact(&mut pixels).await?;
-                stream.read_exact(&mut mask).await?;
+                let mut pixels = read_exact_dynamic(stream, pixel_len).await?;
+                let mask = read_exact_dynamic(stream, mask_len).await?;
 
                 for row in 0..(h as usize) {
                     for col in 0..(w as usize) {
@@ -315,7 +347,9 @@ impl FrameDecoder {
             }
             -320 => {
                 // OrchardStream SIMD XOR + Zstd/LZ4 Tile Encoding
-                let payload = read_blob(stream, "OrchardStream", MAX_COMPRESSED_RECT_BYTES).await?;
+                let expected_len = rgba_byte_len(w, h)?;
+                let payload =
+                    read_blob(stream, "OrchardStream", compressed_rect_limit(expected_len)).await?;
 
                 if payload.len() < 5 {
                     return Err(RfbError::Protocol(
@@ -332,7 +366,6 @@ impl FrameDecoder {
                         RfbError::Protocol("Invalid uncompressed length header".to_string())
                     })?) as usize;
 
-                let expected_len = rgba_byte_len(w, h)?;
                 if uncompressed_len != expected_len {
                     return Err(RfbError::Protocol(format!(
                         "OrchardStream uncompressed length mismatch: got {uncompressed_len}, expected {expected_len}"
@@ -351,7 +384,7 @@ impl FrameDecoder {
                 };
 
                 let rgba = if is_xor_delta {
-                    let prev_rect = self.extract_rect(x, y, w, h);
+                    let prev_rect = self.extract_rect(x, y, w, h)?;
                     let mut result = vec![0u8; expected_len];
                     let (d_chunks, d_rem) = decompressed.as_chunks::<8>();
                     let (p_chunks, p_rem) = prev_rect.as_chunks::<8>();
@@ -474,33 +507,66 @@ impl FrameDecoder {
         }
     }
 
-    pub fn extract_rect(&self, src_x: u16, src_y: u16, w: u16, h: u16) -> Vec<u8> {
-        let Ok(len) = rgba_byte_len(w, h) else {
-            return Vec::new();
-        };
+    pub fn extract_rect(
+        &self,
+        src_x: u16,
+        src_y: u16,
+        w: u16,
+        h: u16,
+    ) -> Result<Vec<u8>, RfbError> {
+        let len = rgba_byte_len(w, h)?;
+        let fb = Size::new(self.width, self.height);
+        if Rect::new(src_x, src_y, w, h).checked_within(fb).is_none() {
+            return Err(RfbError::RectOutOfBounds(format!(
+                "source rect ({src_x}, {src_y}) {w}x{h} exceeds framebuffer {}x{}",
+                self.width, self.height
+            )));
+        }
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+
         let mut out = vec![0u8; len];
-        if self.width == 0 || self.height == 0 {
-            return out;
+        let src_stride = usize::from(self.width)
+            .checked_mul(4)
+            .ok_or_else(|| RfbError::RectOutOfBounds("framebuffer stride overflow".to_string()))?;
+        let dst_stride = usize::from(w)
+            .checked_mul(4)
+            .ok_or_else(|| RfbError::RectOutOfBounds("rect stride overflow".to_string()))?;
+        let row_bytes = dst_stride;
+
+        for row in 0..usize::from(h) {
+            let src_start = usize::from(src_y)
+                .checked_add(row)
+                .and_then(|y| y.checked_mul(src_stride))
+                .and_then(|offset| offset.checked_add(usize::from(src_x) * 4))
+                .ok_or_else(|| {
+                    RfbError::RectOutOfBounds("source rect offset overflow".to_string())
+                })?;
+            let src_end = src_start
+                .checked_add(row_bytes)
+                .ok_or_else(|| RfbError::RectOutOfBounds("source rect end overflow".to_string()))?;
+            let dst_start = row
+                .checked_mul(dst_stride)
+                .ok_or_else(|| RfbError::RectOutOfBounds("rect offset overflow".to_string()))?;
+            let dst_end = dst_start
+                .checked_add(row_bytes)
+                .ok_or_else(|| RfbError::RectOutOfBounds("rect end overflow".to_string()))?;
+
+            let src = self.canvas_rgba.get(src_start..src_end).ok_or_else(|| {
+                RfbError::RectOutOfBounds(format!(
+                    "source range {src_start}..{src_end} is outside the {} byte canvas",
+                    self.canvas_rgba.len()
+                ))
+            })?;
+            let dst = out.get_mut(dst_start..dst_end).ok_or_else(|| {
+                RfbError::RectOutOfBounds(format!(
+                    "destination range {dst_start}..{dst_end} is outside the {len} byte rect"
+                ))
+            })?;
+            dst.copy_from_slice(src);
         }
-        let fw = usize::from(self.width);
-        let fh = usize::from(self.height);
-        let sx = usize::from(src_x);
-        let sy = usize::from(src_y);
-        if sx >= fw || sy >= fh {
-            return out;
-        }
-        let copy_w = usize::from(w).min(fw - sx);
-        let copy_h = usize::from(h).min(fh - sy);
-        let src_stride = fw * 4;
-        let dst_stride = usize::from(w) * 4;
-        let row_bytes = copy_w * 4;
-        for row in 0..copy_h {
-            let src_start = (sy + row) * src_stride + sx * 4;
-            let dst_start = row * dst_stride;
-            out[dst_start..dst_start + row_bytes]
-                .copy_from_slice(&self.canvas_rgba[src_start..src_start + row_bytes]);
-        }
-        out
+        Ok(out)
     }
 }
 
@@ -562,6 +628,11 @@ fn crop_rgba(
     out
 }
 
+/// Allow a little compression/framing overhead above the uncompressed size.
+fn compressed_rect_limit(uncompressed: usize) -> usize {
+    uncompressed.saturating_add(64 * 1024)
+}
+
 async fn read_blob<R: AsyncReadExt + Unpin>(
     stream: &mut R,
     label: &str,
@@ -573,9 +644,27 @@ async fn read_blob<R: AsyncReadExt + Unpin>(
             "{label} payload length {len} exceeds limit {max_len}"
         )));
     }
-    let mut buf = vec![0u8; len];
-    stream.read_exact(&mut buf).await?;
-    Ok(buf)
+    read_exact_dynamic(stream, len).await
+}
+
+/// Reads exactly `len` bytes while growing the buffer only as data arrives.
+///
+/// Allocating `vec![0u8; len]` up front lets a short hostile message reserve
+/// the full declared size before the peer has sent anything.
+async fn read_exact_dynamic<R: AsyncReadExt + Unpin>(
+    stream: &mut R,
+    len: usize,
+) -> Result<Vec<u8>, RfbError> {
+    let mut out = Vec::with_capacity(len.min(READ_CHUNK_BYTES));
+    let mut remaining = len;
+    while remaining > 0 {
+        let chunk = remaining.min(READ_CHUNK_BYTES);
+        let start = out.len();
+        out.resize(start + chunk, 0);
+        stream.read_exact(&mut out[start..]).await?;
+        remaining -= chunk;
+    }
+    Ok(out)
 }
 
 /// Decompresses one zlib-flushed rectangle chunk directly into the output
@@ -1266,6 +1355,63 @@ mod tests {
 
         let mut decompressor = Decompress::new(true);
         assert!(decompress_stream_chunk(&mut decompressor, &compressed, 1024).is_err());
+    }
+
+    #[test]
+    fn rejects_absurd_framebuffer_dimensions() {
+        let mut decoder = FrameDecoder::new(64, 48);
+        let err = decoder
+            .resize_canvas(255, 65_450)
+            .expect_err("absurd resize dimension must be rejected");
+        assert!(matches!(err, RfbError::Decode(_)), "got {err:?}");
+    }
+
+    #[tokio::test]
+    async fn rejects_compressed_blob_far_larger_than_rect() {
+        let mut decoder = FrameDecoder::new(64, 48);
+        // 8x8 RGBA is 256 uncompressed bytes; a 1 MiB compressed blob for it
+        // must be rejected from the length prefix, before any allocation.
+        let mut wire = Vec::new();
+        wire.extend_from_slice(&(1024u32 * 1024).to_be_bytes());
+        let mut cursor = std::io::Cursor::new(wire);
+        let err = decoder
+            .decode_rect(&mut cursor, 0, 0, 8, 8, 6)
+            .await
+            .expect_err("oversized zlib blob must be rejected");
+        assert!(matches!(err, RfbError::Decode(_)), "got {err:?}");
+    }
+
+    #[tokio::test]
+    async fn rejects_rect_larger_than_framebuffer_before_allocating() {
+        let mut decoder = FrameDecoder::new(64, 48);
+        let mut cursor = std::io::Cursor::new(Vec::<u8>::new());
+        let err = decoder
+            .decode_rect(&mut cursor, 0, 0, 128, 96, 0)
+            .await
+            .expect_err("rect larger than the framebuffer must be rejected");
+        assert!(matches!(err, RfbError::RectOutOfBounds(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn extract_rect_out_of_bounds_errors() {
+        let decoder = FrameDecoder::new(8, 8);
+        // Crosses the right edge: 6 + 4 > 8.
+        assert!(matches!(
+            decoder.extract_rect(6, 0, 4, 4),
+            Err(RfbError::RectOutOfBounds(_))
+        ));
+        // Crosses the bottom edge: 6 + 4 > 8.
+        assert!(matches!(
+            decoder.extract_rect(0, 6, 4, 4),
+            Err(RfbError::RectOutOfBounds(_))
+        ));
+        // Starts outside the framebuffer entirely.
+        assert!(matches!(
+            decoder.extract_rect(8, 0, 1, 1),
+            Err(RfbError::RectOutOfBounds(_))
+        ));
+        // Exactly on the edge is still valid.
+        assert!(decoder.extract_rect(4, 4, 4, 4).is_ok());
     }
 
     #[test]

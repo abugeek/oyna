@@ -6,8 +6,7 @@ use des::Des;
 use md5::{Digest, Md5};
 use num_bigint::BigUint;
 use rand::RngCore;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::RfbError;
 
@@ -37,7 +36,10 @@ pub fn compute_vnc_response(challenge: &[u8; 16], password: &str) -> Result<[u8;
     Ok(response)
 }
 
-pub async fn authenticate_vnc_des(stream: &mut TcpStream, password: &str) -> Result<(), RfbError> {
+pub async fn authenticate_vnc_des<S>(stream: &mut S, password: &str) -> Result<(), RfbError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let mut challenge = [0u8; 16];
     stream.read_exact(&mut challenge).await?;
 
@@ -47,11 +49,14 @@ pub async fn authenticate_vnc_des(stream: &mut TcpStream, password: &str) -> Res
     Ok(())
 }
 
-pub async fn authenticate_apple_ard(
-    stream: &mut TcpStream,
+pub async fn authenticate_apple_ard<S>(
+    stream: &mut S,
     username: &str,
     password: &str,
-) -> Result<(), RfbError> {
+) -> Result<(), RfbError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let generator = stream.read_u16().await?;
     let key_len = stream.read_u16().await? as usize;
     if key_len == 0 || key_len > 1024 {
@@ -78,7 +83,7 @@ pub async fn authenticate_apple_ard(
         username,
         password,
         &rand_pad,
-    );
+    )?;
 
     stream.write_all(&credentials_block).await?;
     stream.write_all(&client_pub_padded).await?;
@@ -94,9 +99,20 @@ pub fn build_ard_auth_payload(
     username: &str,
     password: &str,
     random_fill: &[u8; 128],
-) -> ([u8; 128], Vec<u8>) {
-    let key_len = prime_bytes.len();
+) -> Result<([u8; 128], Vec<u8>), RfbError> {
     let p = BigUint::from_bytes_be(prime_bytes);
+    if p <= BigUint::from(1u8) {
+        return Err(RfbError::AuthFailed(format!(
+            "Invalid ARD DH modulus ({} bytes)",
+            prime_bytes.len()
+        )));
+    }
+    if generator < 2 {
+        return Err(RfbError::AuthFailed(format!(
+            "Invalid ARD DH generator: {generator}"
+        )));
+    }
+    let key_len = prime_bytes.len();
     let g = BigUint::from(generator);
     let server_pub = BigUint::from_bytes_be(server_pub_bytes);
     let b = BigUint::from_bytes_be(priv_bytes);
@@ -129,7 +145,7 @@ pub fn build_ard_auth_payload(
         cipher.encrypt_block(block);
     }
 
-    (credentials_block, client_pub_padded)
+    Ok((credentials_block, client_pub_padded))
 }
 
 pub fn pad_be_bytes(raw: &[u8], target_len: usize) -> Vec<u8> {
@@ -143,6 +159,7 @@ pub fn pad_be_bytes(raw: &[u8], target_len: usize) -> Vec<u8> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -150,6 +167,21 @@ mod tests {
     fn test_reverse_bits_for_vnc_des() {
         assert_eq!(reverse_bits(0b1000_0000), 0b0000_0001);
         assert_eq!(reverse_bits(0b1101_0010), 0b0100_1011);
+    }
+
+    #[test]
+    fn test_ard_rejects_zero_modulus() {
+        let err = build_ard_auth_payload(
+            2,
+            &[0u8; 128],
+            &[2u8; 128],
+            &[3u8; 128],
+            "macuser",
+            "secret123",
+            &[0xAA; 128],
+        )
+        .expect_err("zero DH modulus must be rejected");
+        assert!(matches!(err, RfbError::AuthFailed(_)), "got {err:?}");
     }
 
     #[test]
@@ -166,7 +198,8 @@ mod tests {
             "macuser",
             "secret123",
             &fill,
-        );
+        )
+        .expect("payload");
         assert_eq!(cred.len(), 128);
         assert_eq!(pub_key.len(), 128);
     }
