@@ -634,6 +634,12 @@ Implementation notes (phase 1 wiring):
 The fuzz target lives in `fuzz/fuzz_targets/pairing_v2_server.rs` and is
 registered in `fuzz/Cargo.toml`.
 
+Host-level end-to-end tests live in `crates/windows-host/src/host.rs`:
+`e2e_v2_client_pairs_with_the_host_and_token_reconnects`,
+`e2e_v1_client_works_when_legacy_is_allowed`,
+`e2e_v1_client_is_rejected_when_legacy_is_disallowed` and
+`e2e_existing_pairing_code_still_reconnects`.
+
 ## 5. Alternatives considered
 
 - **HMAC(PIN token, certificate hash)** (the audit's fix): rejected, because the
