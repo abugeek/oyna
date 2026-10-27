@@ -594,7 +594,7 @@ mod tests {
                 continue;
             };
             let Some((name, value)) = rest.split_once(": u8 = ") else {
-                continue;
+                panic!("CONTROL_{rest} must be declared as `u8 = <literal>`");
             };
             let value: u8 = value
                 .trim_end_matches(';')
