@@ -27,6 +27,8 @@ fn make_frames(width: usize, height: usize, dirty_percent: usize) -> (Vec<u8>, V
     let total_tiles = tiles_x * tiles_y;
     let wanted = if dirty_percent >= 100 {
         total_tiles
+    } else if dirty_percent == 0 {
+        0
     } else {
         (total_tiles * dirty_percent / 100).max(1)
     };
@@ -43,7 +45,7 @@ fn make_frames(width: usize, height: usize, dirty_percent: usize) -> (Vec<u8>, V
 
 fn report_allocations(label: &str, iterations: usize, mut frame: impl FnMut()) -> u64 {
     frame();
-    let region = Region::new(&GLOBAL);
+    let region = Region::new(GLOBAL);
     for _ in 0..iterations {
         frame();
     }
