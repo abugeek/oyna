@@ -162,9 +162,9 @@ impl HostManager {
         #[cfg(not(target_os = "windows"))]
         {
             let _ = (app, req, window_hwnd);
-            return Err(AppError::Message(
+            Err(AppError::Message(
                 "Consolidated host is currently available on Windows".to_string(),
-            ));
+            ))
         }
 
         #[cfg(target_os = "windows")]
@@ -450,6 +450,8 @@ impl HostManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_os = "windows"))]
+    use orchardpane_pairing::PinPolicy;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
