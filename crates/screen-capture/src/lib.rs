@@ -3,13 +3,14 @@
 //! Provides cross-platform monitor enumeration, hardware/GDI frame capture,
 //! 64x64 SIMD dirty-tile damage tracking, and anti-mirror window exclusion.
 
-#![expect(
+// Windows-only lints: the raw-pointer GDI/DXGI paths and Win32 integer fields
+// are compiled out on other targets, so `expect` would be unfulfilled there.
+#![allow(
     unsafe_code,
     clippy::borrow_as_ptr,
     clippy::cast_sign_loss,
     clippy::chunks_exact_to_as_chunks,
-    clippy::map_unwrap_or,
-    reason = "this module implements the platform FFI boundary"
+    clippy::map_unwrap_or
 )]
 
 pub mod differ;
