@@ -589,16 +589,23 @@ choice before calling `open_paired` with the PIN.
 Implementation notes (phase 1 wiring):
 
 - `crates/windows-host` creates or loads `<key_file>.identity` and stores v2
-  tokens in `<key_file>.clients.json`, keyed by `client_id` and written with
-  `0600` where POSIX permissions exist (Windows inherits the user profile ACL).
+  tokens in `<key_file>.clients.json`, keyed by `client_id`. POSIX platforms get
+  `0600`; on **Windows** the file inherits the user's profile ACL and has no
+  additional DPAPI or explicit ACL hardening. The host identity private key
+  (`<key_file>.identity/private-key.der`) has the same exposure: any process
+  running as that user can read both. This is accepted for phase 1 and recorded
+  as a follow-up hardening item.
   `--pairing-pin` without a key file uses
   `%LOCALAPPDATA%\orchardpane\host-identity.key`.
 - The host accepts OPA1 token reconnects from the token store even when legacy
   *PIN* pairing is disabled; the policy only gates the deterministic
   `SHA-256(pin)` path.
-- Tauri stores `client-id` and `pairings.json` in the existing config directory
-  (`<config>/orchardpane`). A successful OPA2 enrolment saves the returned
-  Base64 fingerprint+token under `host:port`.
+- Tauri keeps the non-secret `client-id` in the config directory
+  (`<config>/orchardpane`). A successful OPA2 enrolment stores the Base64
+  fingerprint+token in the **OS keychain** under service
+  `dev.orchardpane.app.pairing` and account `pairing:<host:port>`. The old
+  `pairings.json` is migrated into the keychain and removed; keychain errors are
+  returned as `AppError`, never replaced by a plaintext fallback.
 - The Tauri command accepts `allowLegacyPairing` (default `false`). It is the
   only way to select OPA1 for a PIN credential; the UI must show the legacy
   warning and ask before setting it.

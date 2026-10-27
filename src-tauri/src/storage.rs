@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const KEYRING_SERVICE: &str = "dev.orchardpane.app";
+const PAIRING_KEYRING_SERVICE: &str = "dev.orchardpane.app.pairing";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,33 +105,78 @@ pub(crate) fn load_or_create_client_id() -> Result<String, AppError> {
     Ok(client_id)
 }
 
-fn pairings_file_path() -> PathBuf {
+fn legacy_pairings_file_path() -> PathBuf {
     config_directory().join("pairings.json")
 }
 
-/// Loads the stored pairing code for one `host:port`, if present.
-pub(crate) fn load_pairing_code(address: &str) -> Option<String> {
-    let contents = fs::read_to_string(pairings_file_path()).ok()?;
-    let map: HashMap<String, String> = serde_json::from_str(&contents).ok()?;
-    map.get(address).cloned()
+/// Keychain account name for one host's pairing code.
+fn pairing_keyring_account(address: &str) -> String {
+    format!("pairing:{address}")
 }
 
-/// Persists the pairing code returned by a v2 enrolment.
-pub(crate) fn save_pairing_code(address: &str, code: &str) -> Result<(), AppError> {
-    let path = pairings_file_path();
-    let mut map: HashMap<String, String> = fs::read_to_string(&path)
-        .ok()
-        .and_then(|contents| serde_json::from_str(&contents).ok())
-        .unwrap_or_default();
-    map.insert(address.to_string(), code.to_string());
-    let json = serde_json::to_string_pretty(&map)
-        .map_err(|error| AppError::Message(format!("serialize pairings: {error}")))?;
-    fs::write(&path, json).map_err(|source| AppError::Io {
-        context: format!("write {}", path.display()),
+fn pairing_keyring_entry(address: &str) -> Result<keyring::Entry, AppError> {
+    keyring::Entry::new(PAIRING_KEYRING_SERVICE, &pairing_keyring_account(address))
+        .map_err(|error| AppError::Message(format!("open pairing keychain entry: {error}")))
+}
+
+fn store_pairing_code(address: &str, code: &str) -> Result<(), AppError> {
+    pairing_keyring_entry(address)?
+        .set_password(code)
+        .map_err(|error| AppError::Message(format!("store pairing code: {error}")))
+}
+
+/// Moves any pre-keychain `pairings.json` entries into the OS keychain and
+/// removes the plaintext file. Runs before reads and writes so an upgrade never
+/// leaves a bearer token on disk.
+fn migrate_legacy_pairings() -> Result<(), AppError> {
+    let path = legacy_pairings_file_path();
+    if !path.exists() {
+        return Ok(());
+    }
+    let contents = fs::read_to_string(&path).map_err(|source| AppError::Io {
+        context: format!("read {}", path.display()),
         source,
     })?;
-    restrict_file(&path);
+    let map: HashMap<String, String> = serde_json::from_str(&contents)
+        .map_err(|error| AppError::Message(format!("parse legacy pairings: {error}")))?;
+    for (address, code) in &map {
+        let entry = pairing_keyring_entry(address)?;
+        match entry.get_password() {
+            Ok(_) => {}
+            Err(keyring::Error::NoEntry) => store_pairing_code(address, code)?,
+            Err(error) => {
+                return Err(AppError::Message(format!(
+                    "read pairing code from keychain during migration: {error}"
+                )));
+            }
+        }
+    }
+    fs::remove_file(&path).map_err(|source| AppError::Io {
+        context: format!("remove legacy {}", path.display()),
+        source,
+    })?;
     Ok(())
+}
+
+/// Loads the stored pairing code for one `host:port`, if present.
+///
+/// A keychain failure is an error; there is no plaintext fallback.
+pub(crate) fn load_pairing_code(address: &str) -> Result<Option<String>, AppError> {
+    migrate_legacy_pairings()?;
+    let entry = pairing_keyring_entry(address)?;
+    match entry.get_password() {
+        Ok(code) => Ok(Some(code)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(AppError::Message(format!(
+            "read pairing code from keychain: {error}"
+        ))),
+    }
+}
+
+/// Persists the pairing code returned by a v2 enrolment in the OS keychain.
+pub(crate) fn save_pairing_code(address: &str, code: &str) -> Result<(), AppError> {
+    migrate_legacy_pairings()?;
+    store_pairing_code(address, code)
 }
 
 pub(crate) fn save_keyring_password(peer_id: &str, password: &str) -> Result<(), AppError> {
@@ -169,6 +215,19 @@ pub(crate) fn delete_keyring_password(peer_id: &str) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    fn pairing_keyring_account_namespaces_and_round_trips_the_address() {
+        let address = "192.168.1.50:5901";
+        let account = pairing_keyring_account(address);
+        assert_eq!(account, "pairing:192.168.1.50:5901");
+        assert_eq!(account.strip_prefix("pairing:"), Some(address));
+        assert_ne!(
+            pairing_keyring_account(address),
+            pairing_keyring_account("192.168.1.50:5902")
+        );
+    }
 
     #[test]
     #[allow(clippy::unwrap_used, clippy::expect_used)]

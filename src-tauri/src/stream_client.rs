@@ -981,10 +981,14 @@ async fn open_session(
                         match saved {
                             Ok(Ok(())) => {}
                             Ok(Err(error)) => {
-                                tracing::warn!(%error, %address, "failed to persist the pairing code");
+                                return Err(OpenFailure::Message(format!(
+                                    "store pairing code in keychain: {error}"
+                                )));
                             }
                             Err(error) => {
-                                tracing::warn!(%error, %address, "pairing save task failed");
+                                return Err(OpenFailure::Message(format!(
+                                    "pairing save task failed: {error}"
+                                )));
                             }
                         }
                         (Box::new(tls), Some(key))
@@ -1652,6 +1656,7 @@ pub(crate) async fn connect_orchard_stream(
         })
         .await
         .map_err(|error| format!("saved pairing task: {error}"))?
+        .map_err(|error| error.to_string())?
     };
     let pairing_key = pairing_text
         .as_deref()
