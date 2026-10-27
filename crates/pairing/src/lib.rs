@@ -39,7 +39,7 @@ pub mod v2;
 pub use v2::{
     accept_pairing, generate_client_id, open_paired_v2, pair_v2_client, pair_v2_server,
     validate_client_id, PairV2Client, PairV2ClientState, PairV2Server, PairV2ServerState,
-    PairingPolicy, PairingProtocol, PinPolicy, PinTracker, ServerAuth, ServerPairing,
+    PairingPolicy, PairingProtocol, PinPolicy, PinTracker, PinUpdate, ServerAuth, ServerPairing,
     MAX_CLIENT_ID_LEN, OPA2_VERSION,
 };
 

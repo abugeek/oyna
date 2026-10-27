@@ -8,9 +8,11 @@
 //! - In-process Tokio task execution (no external .exe required)
 
 use crate::AppError;
+use orchardpane_pairing::{PinPolicy, PinTracker, PinUpdate};
 use orchardpane_rfb_protocol::{GuestInfo, HostAuthMode};
 use orchardpane_screen_capture::{enumerate_displays, exclude_window_from_capture, DisplayInfo};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{watch, Mutex};
@@ -47,6 +49,15 @@ pub(crate) struct HostStatus {
     pub(crate) guests: Vec<GuestInfo>,
 }
 
+/// Event payload for `host-pin-updated` (snake_case on the wire).
+#[derive(Clone, Serialize)]
+struct HostPinUpdated {
+    pin: Option<String>,
+    attempts_remaining: u8,
+    expires_at_ms: Option<u64>,
+    active: bool,
+}
+
 #[derive(Debug)]
 struct ActiveHostSession {
     bound_port: u16,
@@ -56,6 +67,9 @@ struct ActiveHostSession {
     auth_mode: HostAuthMode,
     shutdown_tx: watch::Sender<bool>,
     task_handle: JoinHandle<()>,
+    pin_tracker: Option<Arc<Mutex<PinTracker>>>,
+    pin_updates: Option<watch::Sender<PinUpdate>>,
+    pin_task: Option<JoinHandle<()>>,
 }
 
 impl HostStatus {
@@ -177,6 +191,33 @@ impl HostManager {
             let pairing_key_file = pairing_pin
                 .as_ref()
                 .map(|_| crate::storage::host_identity_path().display().to_string());
+            let pin_tracker = pairing_pin
+                .as_ref()
+                .map(|pin| PinTracker::from_pin(pin, PinPolicy::default()))
+                .transpose()
+                .map_err(|error| AppError::Message(format!("PIN: {error}")))?
+                .map(|tracker| Arc::new(Mutex::new(tracker)));
+            let (pin_updates_tx, mut pin_updates_rx) = watch::channel(PinUpdate::inactive());
+            let pin_app = app.clone();
+            let pin_task = tokio::spawn(async move {
+                while pin_updates_rx.changed().await.is_ok() {
+                    let update = pin_updates_rx.borrow_and_update().clone();
+                    let payload = HostPinUpdated {
+                        pin: update.pin.clone(),
+                        attempts_remaining: update.attempts_remaining,
+                        expires_at_ms: update.expires_at_ms,
+                        active: update.active,
+                    };
+                    if let Err(error) = pin_app.emit("host-pin-updated", payload) {
+                        tracing::warn!(%error, "Failed to emit host-pin-updated");
+                    }
+                }
+            });
+            if pin_tracker.is_none() {
+                // Non-PIN modes still publish one inactive update so the UI can
+                // clear any PIN left from a previous host session.
+                pin_updates_tx.send_replace(PinUpdate::inactive());
+            }
 
             let args = orchardpane_windows_host::HostArgs {
                 bind: "0.0.0.0".to_string(),
@@ -188,6 +229,8 @@ impl HostManager {
                 pairing_key_file,
                 pairing_pin,
                 allow_legacy_pairing: true,
+                pin_tracker: pin_tracker.clone(),
+                pin_updates: Some(pin_updates_tx.clone()),
                 opus: true,
                 audio_bitrate_kbps: 192,
                 audio_redundancy: 0,
@@ -218,6 +261,9 @@ impl HostManager {
                 auth_mode: req.auth_mode.clone(),
                 shutdown_tx,
                 task_handle,
+                pin_tracker,
+                pin_updates: Some(pin_updates_tx),
+                pin_task: Some(pin_task),
             });
 
             if let Err(error) = app.emit(
@@ -267,9 +313,14 @@ impl HostManager {
         }
         let ActiveHostSession {
             mut task_handle,
+            pin_task,
             bound_port,
             ..
         } = session;
+        if let Some(pin_task) = pin_task {
+            pin_task.abort();
+            let _ = pin_task.await;
+        }
         if tokio::time::timeout(HOST_SHUTDOWN_TIMEOUT, &mut task_handle)
             .await
             .is_err()
@@ -281,6 +332,36 @@ impl HostManager {
             task_handle.abort();
         }
         tracing::info!(bound_port, "Consolidated Windows Host stopped");
+        Ok(())
+    }
+
+    /// Rotates the live host PIN immediately. Only valid while hosting in PIN
+    /// mode; emits the new state through the host's PIN update channel.
+    pub(crate) async fn rotate_host_pin(&self) -> Result<(), AppError> {
+        let guard = self.active_session.lock().await;
+        let Some(session) = guard.as_ref() else {
+            return Err(AppError::Message(
+                "Host server is not running; start hosting first".to_string(),
+            ));
+        };
+        if session.task_handle.is_finished() {
+            return Err(AppError::Message(
+                "Host server is not running; start hosting first".to_string(),
+            ));
+        }
+        let Some(tracker) = &session.pin_tracker else {
+            return Err(AppError::Message(
+                "Host is not running in PIN mode".to_string(),
+            ));
+        };
+        let Some(updates) = &session.pin_updates else {
+            return Err(AppError::Message(
+                "PIN update channel is unavailable".to_string(),
+            ));
+        };
+        let mut tracker = tracker.lock().await;
+        tracker.regenerate();
+        updates.send_replace(tracker.update());
         Ok(())
     }
 
@@ -358,6 +439,9 @@ mod tests {
             auth_mode: HostAuthMode::None,
             shutdown_tx,
             task_handle,
+            pin_tracker: None,
+            pin_updates: None,
+            pin_task: None,
         }
     }
 
@@ -402,6 +486,38 @@ mod tests {
             !manager.get_status().await.is_hosting,
             "a dead host task must not be reported as hosting"
         );
+    }
+
+    #[tokio::test]
+    async fn rotate_host_pin_rotates_and_emits_a_new_value() {
+        let manager = HostManager::new();
+        let tracker = Arc::new(Mutex::new(
+            PinTracker::from_pin("482190", PinPolicy::default()).expect("tracker"),
+        ));
+        let (updates, mut receiver) = watch::channel(PinUpdate::inactive());
+        *manager.active_session.lock().await = Some(ActiveHostSession {
+            pin_tracker: Some(Arc::clone(&tracker)),
+            pin_updates: Some(updates),
+            ..test_session(tokio::spawn(async {
+                std::future::pending::<()>().await;
+            }))
+        });
+        let before = tracker.lock().await.pin().to_string();
+
+        manager.rotate_host_pin().await.expect("rotate");
+        let after = tracker.lock().await.pin().to_string();
+        assert_ne!(after, before);
+        receiver.changed().await.expect("PIN update");
+        let update = receiver.borrow_and_update().clone();
+        assert!(update.active);
+        assert_eq!(update.pin.as_deref(), Some(after.as_str()));
+    }
+
+    #[tokio::test]
+    async fn rotate_host_pin_rejects_a_non_pin_session() {
+        let manager = HostManager::new();
+        *manager.active_session.lock().await = Some(test_session(tokio::spawn(async {})));
+        assert!(manager.rotate_host_pin().await.is_err());
     }
 
     #[tokio::test]

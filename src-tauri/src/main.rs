@@ -820,6 +820,11 @@ async fn get_host_status(state: tauri::State<'_, AppState>) -> Result<HostStatus
 }
 
 #[tauri::command]
+async fn rotate_host_pin(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.host.rotate_host_pin().await.map_err(String::from)
+}
+
+#[tauri::command]
 fn get_host_addresses() -> Vec<orchardpane_bonjour_discovery::HostAddressInfo> {
     orchardpane_bonjour_discovery::get_host_addresses()
 }
@@ -1112,6 +1117,7 @@ fn main() {
             start_hosting,
             stop_hosting,
             get_host_status,
+            rotate_host_pin,
             get_host_addresses,
             kick_guest,
             set_guest_permission,

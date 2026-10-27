@@ -913,6 +913,16 @@ enum OpenFailure {
     Message(String),
 }
 
+/// Stable machine-readable prefix for the legacy-consent error.
+pub(crate) const LEGACY_PAIRING_REQUIRED_PREFIX: &str = "legacy_pairing_required:";
+
+fn legacy_pairing_required_message(address: &str) -> String {
+    format!(
+        "{LEGACY_PAIRING_REQUIRED_PREFIX} {address} may only support legacy pairing; \
+         ask the user before allowing legacy pairing"
+    )
+}
+
 /// A pairing credential plus the caller's explicit legacy choice.
 struct PairingAttempt<'a> {
     key: &'a PairingKey,
@@ -1186,10 +1196,7 @@ async fn open_with_fallback(
                 };
             }
             Err(OpenFailure::LegacyRequired) => {
-                return Err(format!(
-                    "{address} may only support legacy pairing; ask the user before \
-                     allowing legacy pairing"
-                ));
+                return Err(legacy_pairing_required_message(address));
             }
             Err(OpenFailure::Message(message)) => return Err(message),
         }
@@ -1979,6 +1986,8 @@ pub(crate) async fn start_orchard_windows_host(
             pairing_key_file: None,
             pairing_pin: None,
             allow_legacy_pairing: true,
+            pin_tracker: None,
+            pin_updates: None,
             opus: true,
             audio_bitrate_kbps: 192,
             audio_redundancy: 0,
@@ -2221,6 +2230,14 @@ pub(crate) async fn set_orchard_bitrate(
 mod tests {
     use super::*;
     use orchardpane_transport::AudioFrame;
+
+    #[test]
+    fn legacy_pairing_error_has_the_machine_readable_prefix() {
+        let message = legacy_pairing_required_message("192.0.2.5:5901");
+        assert!(message.starts_with(LEGACY_PAIRING_REQUIRED_PREFIX));
+        assert_eq!(LEGACY_PAIRING_REQUIRED_PREFIX, "legacy_pairing_required:");
+        assert!(message.contains("192.0.2.5:5901"));
+    }
 
     #[test]
     fn opus_is_requested_only_when_both_sides_support_it() {

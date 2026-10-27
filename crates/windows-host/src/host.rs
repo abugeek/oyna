@@ -16,7 +16,8 @@ use std::time::Duration;
 use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_input_injector::{GuestPermission, InputInjector};
 use orchardpane_pairing::{
-    accept_pairing, HostIdentity, PairingPolicy, PinPolicy, PinTracker, ServerAuth, AUTH_TIMEOUT,
+    accept_pairing, HostIdentity, PairingPolicy, PinPolicy, PinTracker, PinUpdate, ServerAuth,
+    AUTH_TIMEOUT,
 };
 use orchardpane_transport::codec::{self, ClientRequest, CodecSet};
 use orchardpane_transport::{
@@ -25,7 +26,7 @@ use orchardpane_transport::{
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
 
 use crate::audio::{AudioCapture, AudioOutput};
 use crate::av1;
@@ -56,6 +57,13 @@ pub struct HostArgs {
     pub pairing_pin: Option<String>,
     /// Accept OPA1 PIN pairing as well as OPA2. Default on until WS-03b.
     pub allow_legacy_pairing: bool,
+    /// Caller-owned tracker so the Tauri shell can rotate the PIN on demand.
+    /// `None` creates one from `pairing_pin` inside the host.
+    pub pin_tracker: Option<Arc<AsyncMutex<PinTracker>>>,
+    /// Latest PIN state for the owning UI. A watch channel is intentional:
+    /// only the newest value matters, and a slow UI must never queue stale
+    /// PINs or block the pairing path.
+    pub pin_updates: Option<watch::Sender<PinUpdate>>,
     /// Offer Opus audio when the encoder is available (`--no-opus` clears it).
     pub opus: bool,
     /// Target audio bitrate in kbps (default 192).
@@ -85,6 +93,8 @@ impl Default for HostArgs {
             pairing_key_file: None,
             pairing_pin: None,
             allow_legacy_pairing: true,
+            pin_tracker: None,
+            pin_updates: None,
             opus: true,
             audio_bitrate_kbps: 192,
             audio_redundancy: 0,
@@ -231,6 +241,15 @@ struct PairingConfig {
     /// The OPA1 token from the host's pairing code file, when one exists.
     primary_token: Option<[u8; 32]>,
     allow_legacy_pairing: bool,
+    pin_updates: Option<watch::Sender<PinUpdate>>,
+}
+
+/// Pushes the latest PIN state to the owning UI. A watch channel keeps only the
+/// newest value, so a slow receiver cannot queue stale PINs or block pairing.
+fn send_pin_update(config: &PairingConfig, tracker: &PinTracker) {
+    if let Some(channel) = &config.pin_updates {
+        let _previous = channel.send_replace(tracker.update());
+    }
 }
 
 /// Codecs this GPU can hardware-encode, probed once through NVENC.
@@ -268,8 +287,14 @@ pub async fn run_with_shutdown(
             .as_deref()
             .map_or_else(default_identity_path, PathBuf::from);
         let identity = load_identity(key_file.clone()).await?;
-        let tracker = PinTracker::from_pin(pin, PinPolicy::default())
-            .map_err(|error| format!("PIN: {error}"))?;
+        let tracker = if let Some(tracker) = args.pin_tracker.clone() {
+            tracker
+        } else {
+            Arc::new(AsyncMutex::new(
+                PinTracker::from_pin(pin, PinPolicy::default())
+                    .map_err(|error| format!("PIN: {error}"))?,
+            ))
+        };
         let store_path = token_store_path(&key_file);
         let store = load_token_store(store_path.clone()).await;
         tracing::info!(
@@ -277,14 +302,20 @@ pub async fn run_with_shutdown(
             allow_legacy_pairing = args.allow_legacy_pairing,
             "6-digit PIN pairing enabled for OrchardStream"
         );
-        Some(Arc::new(PairingConfig {
+        let config = Arc::new(PairingConfig {
             identity: Arc::new(identity),
-            pin: Some(Arc::new(AsyncMutex::new(tracker))),
+            pin: Some(tracker.clone()),
             tokens: Arc::new(AsyncMutex::new(store)),
             token_store_path: store_path,
             primary_token: None,
             allow_legacy_pairing: args.allow_legacy_pairing,
-        }))
+            pin_updates: args.pin_updates.clone(),
+        });
+        {
+            let tracker_guard = tracker.lock().await;
+            send_pin_update(&config, &tracker_guard);
+        }
+        Some(config)
     } else if let Some(path) = args.pairing_key_file.as_deref() {
         let key_file = PathBuf::from(path);
         let identity = load_identity(key_file.clone()).await?;
@@ -306,6 +337,7 @@ pub async fn run_with_shutdown(
             token_store_path: store_path,
             primary_token: Some(primary_token),
             allow_legacy_pairing: args.allow_legacy_pairing,
+            pin_updates: args.pin_updates.clone(),
         }))
     } else {
         None
@@ -347,6 +379,9 @@ pub async fn run_with_shutdown(
     };
 
     let active_viewers = Arc::new(AtomicUsize::new(0));
+    let pin_tracker = pairing.as_ref().and_then(|config| config.pin.clone());
+    let mut pin_tick = tokio::time::interval(Duration::from_secs(1));
+    pin_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             accept_res = listener.accept() => {
@@ -377,6 +412,14 @@ pub async fn run_with_shutdown(
                 if change.is_ok() && *shutdown_rx.borrow() {
                     tracing::info!("Host shutdown signal received; stopping listener");
                     break;
+                }
+            }
+            _ = pin_tick.tick(), if pin_tracker.is_some() => {
+                if let (Some(pin), Some(config)) = (pin_tracker.as_ref(), pairing.as_ref()) {
+                    let mut tracker = pin.lock().await;
+                    if tracker.expire_if_needed() {
+                        send_pin_update(config, &tracker);
+                    }
                 }
             }
         }
@@ -497,6 +540,7 @@ async fn handle_connection(
             Ok(Ok(paired)) => paired,
             Ok(Err(error)) => {
                 if let Some(tracker) = pin_guard.as_ref() {
+                    send_pin_update(&config, tracker);
                     tracing::info!(
                         remaining = tracker.attempts_remaining(),
                         %error,
@@ -507,6 +551,12 @@ async fn handle_connection(
             }
             Err(_) => return Err(HostError::Timeout("paired handshake")),
         };
+        if let Some(tracker) = pin_guard.as_mut() {
+            // A successful pairing consumes the PIN. Keep the host usable by
+            // rotating immediately and telling the UI.
+            tracker.regenerate();
+            send_pin_update(&config, tracker);
+        }
         tracing::info!(%peer, protocol = ?paired.protocol(), "paired client authenticated");
         drop(pin_guard);
 
@@ -1685,6 +1735,15 @@ mod tests {
         key_file: PathBuf,
         shutdown: tokio::sync::watch::Sender<bool>,
         task: tokio::task::JoinHandle<Result<(), HostError>>,
+        pin_updates: tokio::sync::watch::Receiver<PinUpdate>,
+    }
+
+    async fn next_pin_update(receiver: &mut tokio::sync::watch::Receiver<PinUpdate>) -> PinUpdate {
+        tokio::time::timeout(Duration::from_secs(5), receiver.changed())
+            .await
+            .expect("timed out waiting for a PIN update")
+            .expect("PIN update");
+        receiver.borrow_and_update().clone()
     }
 
     async fn start_test_host(allow_legacy_pairing: bool) -> TestHost {
@@ -1696,6 +1755,7 @@ mod tests {
             "orchardpane-e2e-{}-{unique}.key",
             std::process::id()
         ));
+        let (pin_updates, pin_receiver) = tokio::sync::watch::channel(PinUpdate::inactive());
         let args = HostArgs {
             bind: "127.0.0.1".to_string(),
             port,
@@ -1706,6 +1766,8 @@ mod tests {
             pairing_key_file: Some(key_file.display().to_string()),
             pairing_pin: Some(E2E_PIN.to_string()),
             allow_legacy_pairing,
+            pin_tracker: None,
+            pin_updates: Some(pin_updates),
             opus: false,
             audio_bitrate_kbps: 64,
             audio_redundancy: 0,
@@ -1722,6 +1784,7 @@ mod tests {
             key_file,
             shutdown,
             task,
+            pin_updates: pin_receiver,
         }
     }
 
@@ -1781,8 +1844,14 @@ mod tests {
             .finish();
         let guard = tracing::subscriber::set_default(subscriber);
 
-        // A successful pairing logs the startup and completion paths.
-        let success_host = start_test_host(false).await;
+        // A successful pairing logs the startup and completion paths, then
+        // rotates the PIN and sends it through the update channel.
+        let mut success_host = start_test_host(false).await;
+        let mut pins = Vec::new();
+        let mut update = next_pin_update(&mut success_host.pin_updates).await;
+        if let Some(pin) = update.take_pin() {
+            pins.push(pin);
+        }
         let stream = TcpStream::connect(("127.0.0.1", success_host.port))
             .await
             .expect("connect success host");
@@ -1790,16 +1859,28 @@ mod tests {
             .await
             .expect("OPA2 pairing");
         drop(tls);
+        let mut update = next_pin_update(&mut success_host.pin_updates).await;
+        if let Some(pin) = update.take_pin() {
+            pins.push(pin);
+        }
         stop_test_host(success_host).await;
 
         // Five wrong PIN tokens exercise the failure path and the rotation.
-        let failure_host = start_test_host(true).await;
+        let mut failure_host = start_test_host(true).await;
+        let mut update = next_pin_update(&mut failure_host.pin_updates).await;
+        if let Some(pin) = update.take_pin() {
+            pins.push(pin);
+        }
         for _ in 0..5 {
             let stream = TcpStream::connect(("127.0.0.1", failure_host.port))
                 .await
                 .expect("connect failure host");
             let wrong = PairingKey::from_pin("000000");
             assert!(open_paired(stream, &wrong).await.is_err());
+            let mut update = next_pin_update(&mut failure_host.pin_updates).await;
+            if let Some(pin) = update.take_pin() {
+                pins.push(pin);
+            }
         }
         stop_test_host(failure_host).await;
 
@@ -1810,6 +1891,12 @@ mod tests {
             !output.contains(E2E_PIN),
             "the live PIN leaked into tracing: {output}"
         );
+        for pin in &pins {
+            assert!(
+                !output.contains(pin),
+                "a rotated PIN leaked into tracing: {pin}"
+            );
+        }
         assert!(
             !output.contains("pin=") && !output.contains("pin ="),
             "a pin tracing field leaked: {output}"
@@ -1836,6 +1923,8 @@ mod tests {
             pairing_key_file: Some(key_file.display().to_string()),
             pairing_pin: None,
             allow_legacy_pairing: true,
+            pin_tracker: None,
+            pin_updates: None,
             opus: false,
             audio_bitrate_kbps: 64,
             audio_redundancy: 0,
@@ -1861,6 +1950,95 @@ mod tests {
         let _ = std::fs::remove_file(&key_file);
         let _ = std::fs::remove_file(format!("{}.clients.json", key_file.display()));
         let _ = std::fs::remove_dir_all(format!("{}.identity", key_file.display()));
+    }
+
+    #[tokio::test]
+    async fn pin_update_rotates_after_success() {
+        let mut host = start_test_host(false).await;
+        let initial = next_pin_update(&mut host.pin_updates).await;
+        assert_eq!(initial.pin.as_deref(), Some(E2E_PIN));
+        assert!(initial.active);
+        assert_eq!(initial.attempts_remaining, 5);
+
+        let stream = TcpStream::connect(("127.0.0.1", host.port))
+            .await
+            .expect("connect");
+        let (tls, _key) = open_paired_v2(stream, E2E_PIN, "client-pin-update")
+            .await
+            .expect("OPA2 pairing");
+        drop(tls);
+
+        let updated = next_pin_update(&mut host.pin_updates).await;
+        assert!(updated.active);
+        assert_eq!(updated.attempts_remaining, 5);
+        assert!(updated.expires_at_ms.is_some());
+        assert_ne!(updated.pin.as_deref(), Some(E2E_PIN));
+        stop_test_host(host).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pin_update_rotates_after_expiry() {
+        let mut host = start_test_host(false).await;
+        let initial = next_pin_update(&mut host.pin_updates).await;
+        assert_eq!(initial.pin.as_deref(), Some(E2E_PIN));
+
+        tokio::time::advance(Duration::from_secs(121)).await;
+        let updated = next_pin_update(&mut host.pin_updates).await;
+        assert!(updated.active);
+        assert_eq!(updated.attempts_remaining, 5);
+        assert!(updated.expires_at_ms.is_some());
+        assert_ne!(updated.pin.as_deref(), Some(E2E_PIN));
+        stop_test_host(host).await;
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn e2e_logs_never_contain_the_pin_on_expiry() {
+        let buffer = LogBuffer::default();
+        let writer = buffer.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_max_level(tracing::Level::TRACE)
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+
+        let mut host = start_test_host(false).await;
+        let initial = next_pin_update(&mut host.pin_updates).await;
+        let first_pin = initial.pin.clone().expect("initial PIN");
+        tokio::time::advance(Duration::from_secs(121)).await;
+        let expired = next_pin_update(&mut host.pin_updates).await;
+        let second_pin = expired.pin.clone().expect("rotated PIN");
+        stop_test_host(host).await;
+        drop(guard);
+
+        let output =
+            String::from_utf8(buffer.0.lock().expect("log buffer").clone()).expect("utf-8 logs");
+        assert!(!output.contains(&first_pin), "expired PIN leaked into logs");
+        assert!(
+            !output.contains(&second_pin),
+            "rotated PIN leaked into logs"
+        );
+        assert!(!output.contains("pin=") && !output.contains("pin ="));
+    }
+
+    #[tokio::test]
+    async fn pin_update_rotates_after_five_failures() {
+        let mut host = start_test_host(true).await;
+        let initial = next_pin_update(&mut host.pin_updates).await;
+        assert_eq!(initial.pin.as_deref(), Some(E2E_PIN));
+
+        let mut last = initial;
+        for _ in 0..5 {
+            let stream = TcpStream::connect(("127.0.0.1", host.port))
+                .await
+                .expect("connect");
+            let wrong = PairingKey::from_pin("000000");
+            assert!(open_paired(stream, &wrong).await.is_err());
+            last = next_pin_update(&mut host.pin_updates).await;
+        }
+        assert!(last.active);
+        assert_eq!(last.attempts_remaining, 5);
+        assert_ne!(last.pin.as_deref(), Some(E2E_PIN));
+        stop_test_host(host).await;
     }
 
     #[tokio::test]
