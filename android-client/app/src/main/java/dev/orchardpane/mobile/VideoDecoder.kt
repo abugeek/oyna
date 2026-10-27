@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -36,7 +37,7 @@ class VideoDecoder(
     /** Called once when this device cannot instantiate the negotiated decoder. */
     private val onDecoderUnsupported: () -> Unit = {},
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
 
     @Volatile
@@ -72,6 +73,7 @@ class VideoDecoder(
         frames: ReceiveChannel<StreamClient.Frame>,
     ) {
         stop()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         job = scope.launch {
             var configured = false
             var configureFailures = 0
@@ -126,6 +128,7 @@ class VideoDecoder(
     fun stop() {
         job?.cancel()
         job = null
+        scope.cancel()
         inFlight.set(0)
         releaseCodec()
     }

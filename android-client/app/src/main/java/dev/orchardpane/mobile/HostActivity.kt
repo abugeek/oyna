@@ -21,6 +21,12 @@ import android.widget.TextView
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Share this phone's screen. Asks for the system's screen-capture consent, then
@@ -34,9 +40,13 @@ class HostActivity : Activity() {
     private lateinit var codeView: TextView
     private lateinit var accessibilityView: TextView
     private val preferences by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+    private var uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DebugStrictMode.install(this)
+        uiScope.cancel()
+        uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         fun label(text: String, size: Float = 14f, color: Int = 0xFF9CA3AF.toInt()) = TextView(this).apply {
             this.text = text
             textSize = size
@@ -71,8 +81,12 @@ class HostActivity : Activity() {
             addView(codeView)
             addView(button("Copy pairing code") { copyCode() })
             addView(button("New pairing code") {
-                PairingStore(this@HostActivity).rotateToken()
-                refreshCode()
+                uiScope.launch {
+                    withContext(Dispatchers.IO) {
+                        PairingStore(this@HostActivity).rotateToken()
+                    }
+                    refreshCode()
+                }
             })
             addView(accessibilityView)
             addView(button("Enable touch control") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
@@ -99,18 +113,37 @@ class HostActivity : Activity() {
         accessibilityView.text = if (enabled) "Touch control is enabled." else "Touch control is off: viewers can only watch."
     }
 
+    override fun onDestroy() {
+        uiScope.cancel()
+        super.onDestroy()
+    }
+
     private fun matchWidth(topMargin: Int) = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
     ).apply { this.topMargin = topMargin }
 
     private fun refreshCode() {
-        codeView.text = if (preferences.getBoolean(KEY_REQUIRE_PAIRING, true)) PairingStore(this).pairingCode else "Pairing is off."
+        if (!preferences.getBoolean(KEY_REQUIRE_PAIRING, true)) {
+            codeView.text = "Pairing is off."
+            return
+        }
+        uiScope.launch {
+            val code = withContext(Dispatchers.IO) {
+                PairingStore(this@HostActivity).pairingCode
+            }
+            codeView.text = code
+        }
     }
 
     private fun copyCode() {
-        val code = PairingStore(this).pairingCode
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("OrchardPane pairing code", code))
-        status.text = "Pairing code copied."
+        uiScope.launch {
+            val code = withContext(Dispatchers.IO) {
+                PairingStore(this@HostActivity).pairingCode
+            }
+            getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(ClipData.newPlainText("OrchardPane pairing code", code))
+            status.text = "Pairing code copied."
+        }
     }
 
     private fun requestCapture() {
@@ -132,7 +165,10 @@ class HostActivity : Activity() {
                 .putExtra(ScreenHostService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(ScreenHostService.EXTRA_RESULT_DATA, data),
         )
-        status.text = "Sharing on ${localAddress() ?: "this device"}:5901"
+        uiScope.launch {
+            val addr = withContext(Dispatchers.IO) { localAddress() }
+            status.text = "Sharing on ${addr ?: "this device"}:5901"
+        }
     }
 
     private fun localAddress(): String? =

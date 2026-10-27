@@ -39,6 +39,7 @@ class ConnectActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DebugStrictMode.install(this)
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         nsdManager = getSystemService(NsdManager::class.java)
 
@@ -198,12 +199,14 @@ class ConnectActivity : Activity() {
 
             override fun onServiceFound(service: NsdServiceInfo) {
                 Log.d(TAG, "Service found: ${service.serviceName}")
+                @Suppress("DEPRECATION")
                 manager.resolveService(service, object : NsdManager.ResolveListener {
                     override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
                         Log.w(TAG, "Resolve failed for ${serviceInfo.serviceName}: $errorCode")
                     }
 
                     override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                        @Suppress("DEPRECATION")
                         val hostAddress = serviceInfo.host?.hostAddress ?: return
                         val port = serviceInfo.port
                         val name = serviceInfo.serviceName ?: "OrchardPane Host"

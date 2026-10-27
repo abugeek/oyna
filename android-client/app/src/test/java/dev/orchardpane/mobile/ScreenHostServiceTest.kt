@@ -140,4 +140,32 @@ class ScreenHostServiceTest {
         assertTrue(drained.first().second)
         assertFalse(drained.any { it.first == 20L })
     }
+
+    @Test
+    fun prepareHandshakeAndStreamSocketRestoreTimeoutAfterPairingReset() {
+        val recordedTimeouts = mutableListOf<Int>()
+        val fakeSocket = object : java.net.Socket() {
+            private var currentTimeout = 0
+
+            override fun setSoTimeout(timeout: Int) {
+                currentTimeout = timeout
+                recordedTimeouts.add(timeout)
+            }
+
+            override fun getSoTimeout(): Int = currentTimeout
+        }
+
+        // Simulate PairingStore.authenticate(socket) resetting soTimeout = 0 at line 103.
+        ScreenHostService.prepareHandshakeSocket(fakeSocket) {
+            fakeSocket.soTimeout = 0
+        }
+        assertEquals(ScreenHostService.HANDSHAKE_TIMEOUT_MS, fakeSocket.soTimeout)
+        assertEquals(
+            listOf(ScreenHostService.HANDSHAKE_TIMEOUT_MS, 0, ScreenHostService.HANDSHAKE_TIMEOUT_MS),
+            recordedTimeouts,
+        )
+
+        ScreenHostService.prepareStreamSocket(fakeSocket)
+        assertEquals(ScreenHostService.STREAM_TIMEOUT_MS, fakeSocket.soTimeout)
+    }
 }

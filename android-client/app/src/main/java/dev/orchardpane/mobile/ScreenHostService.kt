@@ -144,7 +144,12 @@ class ScreenHostService : Service() {
         }
         if (running.get()) return START_NOT_STICKY
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
-        val data = intent?.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
+        val data = if (Build.VERSION.SDK_INT >= 33) {
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
         if (data == null) {
             stopSelf()
             return START_NOT_STICKY
@@ -229,18 +234,28 @@ class ScreenHostService : Service() {
         Log.i(TAG, "capturing ${width}x$height @ $FPS fps, $BITRATE bps")
 
         val requirePairing = settings().getBoolean(HostActivity.KEY_REQUIRE_PAIRING, true)
-        val store = if (requirePairing) PairingStore(this).also { pairing = it } else null
         // The consent intents carry an orchardpane:// data URI, so the filter must name its scheme.
         val filter = IntentFilter(ACTION_CONSENT).apply { addDataScheme("orchardpane") }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(consentReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(consentReceiver, filter)
 
         encodeDrainThread = thread(name = "orchard-encode-drain") { drainEncoder(codec) }
-        val socket = store?.serverSocket(PORT) ?: ServerSocket(PORT).apply { reuseAddress = true }
-        server = socket
-        thread(name = "orchard-accept") { acceptLoop(socket) }
-        advertise(store != null)
-        Log.i(TAG, "listening on port $PORT, ${if (store != null) "pinned TLS pairing" else "unpaired LAN mode"}")
+        // Keystore initialization (PairingStore) and ServerSocket bind are I/O operations
+        // and must run off Dispatchers.Main (KOTLIN-04).
+        serviceScope.launch(Dispatchers.IO) {
+            try {
+                val store = if (requirePairing) PairingStore(this@ScreenHostService).also { pairing = it } else null
+                if (!running.get()) return@launch
+                val socket = store?.serverSocket(PORT) ?: ServerSocket(PORT).apply { reuseAddress = true }
+                server = socket
+                thread(name = "orchard-accept") { acceptLoop(socket) }
+                advertise(store != null)
+                Log.i(TAG, "listening on port $PORT, ${if (store != null) "pinned TLS pairing" else "unpaired LAN mode"}")
+            } catch (error: Exception) {
+                Log.e(TAG, "could not start host listener", error)
+                stopSelf()
+            }
+        }
     }
 
     /** Capture size for the display's current rotation, scaled so the long side is at most [MAX_LONG_SIDE]. */
@@ -282,38 +297,53 @@ class ScreenHostService : Service() {
             val (newWidth, newHeight) = captureSize()
             if (newWidth == width && newHeight == height) return
             Log.i(TAG, "display rotated: ${width}x$height -> ${newWidth}x$newHeight")
-            val previousEncoder = encoder
-            val previousSurface = inputSurface
-            val previousDrain = encodeDrainThread
-            val (codec, surface) = try {
-                createEncoder(newWidth, newHeight)
-            } catch (error: Exception) {
-                Log.e(TAG, "could not re-create the encoder for the rotated display", error)
-                return
+            serviceScope.launch(Dispatchers.Default) {
+                rotateEncoderOffMain(newWidth, newHeight)
             }
-            val staleSession: ClientSession?
-            synchronized(clientLock) {
-                width = newWidth
-                height = newHeight
-                codecConfig = null
-                recycleGopLocked()
-                encoder = codec
-                inputSurface = surface
-                staleSession = client
-            }
-            staleSession?.close()
+        }
+    }
+
+    private fun rotateEncoderOffMain(newWidth: Int, newHeight: Int) {
+        if (!running.get()) return
+        val previousEncoder: MediaCodec?
+        val previousSurface: Surface?
+        val previousDrain: Thread?
+        synchronized(clientLock) {
+            if (newWidth == width && newHeight == height) return
+            previousEncoder = encoder
+            previousSurface = inputSurface
+            previousDrain = encodeDrainThread
+        }
+        val (codec, surface) = try {
+            createEncoder(newWidth, newHeight)
+        } catch (error: Exception) {
+            Log.e(TAG, "could not re-create the encoder for the rotated display", error)
+            return
+        }
+        val staleSession: ClientSession?
+        synchronized(clientLock) {
+            width = newWidth
+            height = newHeight
+            codecConfig = null
+            recycleGopLocked()
+            encoder = codec
+            inputSurface = surface
+            staleSession = client
+        }
+        staleSession?.close()
+        Handler(Looper.getMainLooper()).post {
             display?.resize(newWidth, newHeight, densityDpi)
             display?.surface = surface
-            encodeDrainThread = thread(name = "orchard-encode-drain") { drainEncoder(codec) }
-            CodecLifecycle.teardownMediaCodec(
-                tag = TAG,
-                label = "rotated video encoder",
-                codec = previousEncoder,
-                surface = previousSurface,
-                workers = listOf(previousDrain),
-                joinTimeoutMs = ENCODER_JOIN_TIMEOUT_MS,
-            )
         }
+        encodeDrainThread = thread(name = "orchard-encode-drain") { drainEncoder(codec) }
+        CodecLifecycle.teardownMediaCodec(
+            tag = TAG,
+            label = "rotated video encoder",
+            codec = previousEncoder,
+            surface = previousSurface,
+            workers = listOf(previousDrain),
+            joinTimeoutMs = ENCODER_JOIN_TIMEOUT_MS,
+        )
     }
 
     private fun advertise(paired: Boolean) {
@@ -360,12 +390,13 @@ class ScreenHostService : Service() {
     }
 
     private fun serve(socket: Socket) {
-        socket.tcpNoDelay = true
         val peer = socket.remoteSocketAddress
         Log.i(TAG, "client connected: $peer")
         val session = ClientSession(socket)
         try {
-            (socket as? SSLSocket)?.let { pairing?.authenticate(it) }
+            prepareHandshakeSocket(socket) {
+                (socket as? SSLSocket)?.let { pairing?.authenticate(it) }
+            }
             val input = socket.getInputStream()
             val (kind, hello) = readPacket(input)
             if (kind != TYPE_HELLO) {
@@ -444,8 +475,9 @@ class ScreenHostService : Service() {
                 session.ready = true
                 session.startWriter(serviceScope)
             }
+            prepareStreamSocket(socket)
             requestKeyframe()
-            while (true) {
+            while (running.get()) {
                 val (type, payload) = readPacket(input)
                 when (type) {
                     TYPE_PING -> {
@@ -1022,9 +1054,28 @@ class ScreenHostService : Service() {
         private const val MAX_SESSION_VIDEO_QUEUE = 16
         private const val TCP_SEND_BUFFER_BYTES = 64 * 1024
         private const val DEFAULT_FRAME_BUFFER_CAPACITY = 64 * 1024
+        internal const val HANDSHAKE_TIMEOUT_MS = 10_000
+        internal const val STREAM_TIMEOUT_MS = 15_000
         internal const val OPV1_HEADER_SIZE = 16
         internal const val VIDEO_SUBHEADER_SIZE = 12
         internal const val VIDEO_TOTAL_HEADER_SIZE = OPV1_HEADER_SIZE + VIDEO_SUBHEADER_SIZE
+
+        /**
+         * Configures [HANDSHAKE_TIMEOUT_MS] before and immediately after
+         * [authenticate] (`PairingStore.authenticate` resets `soTimeout = 0`,
+         * so re-applying [HANDSHAKE_TIMEOUT_MS] prevents `readPacket` from
+         * blocking forever on a half-open connection — `KOTLIN-04`).
+         */
+        internal fun prepareHandshakeSocket(socket: Socket, authenticate: () -> Unit = {}) {
+            socket.tcpNoDelay = true
+            socket.soTimeout = HANDSHAKE_TIMEOUT_MS
+            authenticate()
+            socket.soTimeout = HANDSHAKE_TIMEOUT_MS
+        }
+
+        internal fun prepareStreamSocket(socket: Socket) {
+            socket.soTimeout = STREAM_TIMEOUT_MS
+        }
 
         /**
          * Encodes the 16-byte OPV1 header (`TYPE_VIDEO = 3`) and 12-byte video
