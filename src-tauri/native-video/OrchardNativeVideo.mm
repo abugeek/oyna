@@ -89,10 +89,9 @@ static void OrchardLog(NSString *format, ...) { // NOLINT(cert-dcl50-cpp): print
     if (logFn == nullptr) {
         return;
     }
-    va_list args;
-    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): va_start initialises
-    // `args`; an initialiser would be overwritten and is not valid for va_list
-    // on every Apple ABI.
+    // va_start initialises `args`; an initialiser would be overwritten and is
+    // not valid for va_list on every Apple ABI.
+    va_list args; // NOLINT(cppcoreguidelines-init-variables)
     va_start(args, format);
     NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
