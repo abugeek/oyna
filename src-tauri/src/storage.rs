@@ -1,5 +1,6 @@
 //! Local persistent storage for peer profiles and OS Credential Keychain.
 
+use crate::AppError;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -48,19 +49,27 @@ pub(crate) fn load_saved_peers() -> Vec<SavedPeerProfile> {
     }
 }
 
-pub(crate) fn save_saved_peers(peers: &[SavedPeerProfile]) -> Result<(), String> {
+pub(crate) fn save_saved_peers(peers: &[SavedPeerProfile]) -> Result<(), AppError> {
     let path = get_peers_file_path();
-    let json = serde_json::to_string_pretty(peers).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| e.to_string())
+    let json = serde_json::to_string_pretty(peers)
+        .map_err(|error| AppError::Message(format!("serialize peers: {error}")))?;
+    fs::write(&path, json).map_err(|source| AppError::Io {
+        context: format!("write {}", path.display()),
+        source,
+    })
 }
 
-pub(crate) fn save_keyring_password(peer_id: &str, password: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, peer_id).map_err(|e| e.to_string())?;
-    entry.set_password(password).map_err(|e| e.to_string())
+pub(crate) fn save_keyring_password(peer_id: &str, password: &str) -> Result<(), AppError> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, peer_id)
+        .map_err(|error| AppError::Message(format!("open keychain entry: {error}")))?;
+    entry
+        .set_password(password)
+        .map_err(|error| AppError::Message(format!("store password: {error}")))
 }
 
-pub(crate) fn get_keyring_password(peer_id: &str) -> Result<Option<String>, String> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, peer_id).map_err(|e| e.to_string())?;
+pub(crate) fn get_keyring_password(peer_id: &str) -> Result<Option<String>, AppError> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, peer_id)
+        .map_err(|error| AppError::Message(format!("open keychain entry: {error}")))?;
     match entry.get_password() {
         Ok(pwd) => Ok(Some(pwd)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -71,8 +80,9 @@ pub(crate) fn get_keyring_password(peer_id: &str) -> Result<Option<String>, Stri
     }
 }
 
-pub(crate) fn delete_keyring_password(peer_id: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, peer_id).map_err(|e| e.to_string())?;
+pub(crate) fn delete_keyring_password(peer_id: &str) -> Result<(), AppError> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, peer_id)
+        .map_err(|error| AppError::Message(format!("open keychain entry: {error}")))?;
     match entry.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => {

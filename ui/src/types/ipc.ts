@@ -354,6 +354,14 @@ export interface IpcCommands {
   send_clipboard_to_mac: { args: { macId: string; text: string }; result: void };
   switch_remote_display: { args: { macId: string; displayId: number }; result: void };
   transfer_file_to_peer: { args: { macId: string; fileName: string; data: number[] }; result: string };
+  /**
+   * Raw-body upload: the bytes travel as the IPC request body
+   * (`Uint8Array`/`ArrayBuffer`) and the metadata rides in the percent-encoded
+   * `x-orchard-mac-id` / `x-orchard-file-name` headers, so there are no JSON
+   * arguments. Call it with `invoke(name, bytes, { headers })` from
+   * `lib/ipc.ts`, not through the JSON-argument helper.
+   */
+  transfer_file_to_peer_bytes: { args: null; result: string };
   set_streaming_quality_mode: { args: { macId: string | null; mode: StreamingQualityMode }; result: void };
   get_streaming_metrics: { args: { macId: string | null }; result: StreamingMetrics };
   report_qos_feedback: { args: { macId?: string | null; feedback: ControlMessage }; result: void };

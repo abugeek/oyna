@@ -7,12 +7,18 @@
 //! - mDNS Bonjour auto-advertisement (`_orchardpane._tcp`)
 //! - In-process Tokio task execution (no external .exe required)
 
+use crate::AppError;
 use orchardpane_rfb_protocol::{GuestInfo, HostAuthMode};
 use orchardpane_screen_capture::{enumerate_displays, exclude_window_from_capture, DisplayInfo};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
+
+/// How long the host task may take to honour the shutdown watch before it is
+/// aborted.
+const HOST_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Configuration payload requested by frontend to start hosting.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,6 +58,20 @@ struct ActiveHostSession {
     task_handle: JoinHandle<()>,
 }
 
+impl HostStatus {
+    fn idle() -> Self {
+        Self {
+            is_hosting: false,
+            bound_port: 0,
+            display_name: String::new(),
+            display_width: 0,
+            display_height: 0,
+            auth_mode: HostAuthMode::None,
+            guests: Vec::new(),
+        }
+    }
+}
+
 /// Thread-safe manager for consolidated host mode operations.
 #[derive(Debug)]
 pub(crate) struct HostManager {
@@ -74,6 +94,15 @@ impl HostManager {
     pub(crate) async fn get_status(&self) -> HostStatus {
         let guard = self.active_session.lock().await;
         if let Some(ref session) = *guard {
+            // A task that exited (bind failure, encoder error) is no longer
+            // hosting, even though the manager still holds its record.
+            if session.task_handle.is_finished() {
+                tracing::warn!(
+                    port = session.bound_port,
+                    "Host task finished while still recorded as active"
+                );
+                return HostStatus::idle();
+            }
             HostStatus {
                 is_hosting: true,
                 bound_port: session.bound_port,
@@ -84,15 +113,7 @@ impl HostManager {
                 guests: Vec::new(),
             }
         } else {
-            HostStatus {
-                is_hosting: false,
-                bound_port: 0,
-                display_name: String::new(),
-                display_width: 0,
-                display_height: 0,
-                auth_mode: HostAuthMode::None,
-                guests: Vec::new(),
-            }
+            HostStatus::idle()
         }
     }
 
@@ -102,18 +123,23 @@ impl HostManager {
         app: AppHandle,
         req: StartHostRequest,
         window_hwnd: isize,
-    ) -> Result<HostStatus, String> {
+    ) -> Result<HostStatus, AppError> {
         let mut guard = self.active_session.lock().await;
         if guard.is_some() {
-            return Err("Host server is already running".to_string());
+            return Err(AppError::Message(
+                "Host server is already running".to_string(),
+            ));
         }
 
-        let displays = enumerate_displays();
+        let displays = tokio::task::spawn_blocking(enumerate_displays)
+            .await
+            .map_err(|error| AppError::Message(format!("display enumeration failed: {error}")))?;
         let display = displays
-            .into_iter()
-            .find(|d| d.id == req.display_id)
-            .or_else(|| enumerate_displays().into_iter().next())
-            .ok_or_else(|| "No display found".to_string())?;
+            .iter()
+            .find(|display| display.id == req.display_id)
+            .or_else(|| displays.first())
+            .cloned()
+            .ok_or_else(|| AppError::Message("No display found".to_string()))?;
 
         let disp_name = display.name.clone();
         let disp_width = display.width;
@@ -121,7 +147,13 @@ impl HostManager {
 
         #[cfg(target_os = "windows")]
         if window_hwnd != 0 {
-            exclude_window_from_capture(window_hwnd, true);
+            // `exclude_window_from_capture` walks the Win32 window list.
+            if let Err(error) =
+                tokio::task::spawn_blocking(move || exclude_window_from_capture(window_hwnd, true))
+                    .await
+            {
+                tracing::warn!(%error, "exclude_window_from_capture task failed");
+            }
         }
 
         let bound_port = if req.port == 0 || req.port == 5900 {
@@ -169,7 +201,9 @@ impl HostManager {
                 {
                     tracing::error!(error = %e, "Windows Host ended with error");
                 }
-                let _ = app_clone.emit("host-stopped", ());
+                if let Err(error) = app_clone.emit("host-stopped", ()) {
+                    tracing::warn!(%error, "Failed to emit host-stopped");
+                }
             });
 
             *guard = Some(ActiveHostSession {
@@ -182,20 +216,24 @@ impl HostManager {
                 task_handle,
             });
 
-            let _ = app.emit(
+            if let Err(error) = app.emit(
                 "host-started",
                 serde_json::json!({
                     "port": bound_port,
                     "display": disp_name,
                 }),
-            );
+            ) {
+                tracing::warn!(%error, "Failed to emit host-started");
+            }
             tracing::info!(bound_port, %disp_name, "Consolidated Windows Host active");
         }
 
         #[cfg(not(target_os = "windows"))]
         {
             let _ = (app, req, window_hwnd);
-            return Err("Consolidated host is currently available on Windows".to_string());
+            return Err(AppError::Message(
+                "Consolidated host is currently available on Windows".to_string(),
+            ));
         }
 
         Ok(HostStatus {
@@ -210,37 +248,180 @@ impl HostManager {
     }
 
     /// Stops hosting.
-    pub(crate) async fn stop_hosting(&self) -> Result<(), String> {
-        let mut guard = self.active_session.lock().await;
-        if let Some(session) = guard.take() {
-            let _ = session.shutdown_tx.send(true);
-            session.task_handle.abort();
-            tracing::info!("Consolidated Windows Host stopped");
+    ///
+    /// Asks the host task to shut down through its watch channel, waits
+    /// [`HOST_SHUTDOWN_TIMEOUT`] for it to finish, and only then aborts it.
+    /// The session is removed from the manager before waiting, so a slow
+    /// shutdown cannot block status or control commands.
+    pub(crate) async fn stop_hosting(&self) -> Result<(), AppError> {
+        let session = self.active_session.lock().await.take();
+        let Some(session) = session else {
+            return Ok(());
+        };
+        if let Err(error) = session.shutdown_tx.send(true) {
+            tracing::debug!(%error, "Host task already stopped");
         }
+        let ActiveHostSession {
+            mut task_handle,
+            bound_port,
+            ..
+        } = session;
+        if tokio::time::timeout(HOST_SHUTDOWN_TIMEOUT, &mut task_handle)
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                timeout_ms = HOST_SHUTDOWN_TIMEOUT.as_millis(),
+                "Host task ignored shutdown; aborting"
+            );
+            task_handle.abort();
+        }
+        tracing::info!(bound_port, "Consolidated Windows Host stopped");
         Ok(())
     }
 
-    pub(crate) async fn kick_guest(&self, _guest_id: &str) -> Result<(), String> {
-        let _guard = self.active_session.lock().await;
-        Ok(())
+    /// Fails when no session is running, so controls never report success
+    /// against a host that does not exist.
+    async fn require_session(&self) -> Result<(), AppError> {
+        if self.active_session.lock().await.is_some() {
+            Ok(())
+        } else {
+            Err(AppError::Message(
+                "No active host session; start hosting first".to_string(),
+            ))
+        }
     }
 
+    /// Removes a guest from the running host.
+    ///
+    /// The in-process host started by
+    /// [`orchardpane_windows_host::run_with_shutdown`] owns its guest table and
+    /// exposes no control or event channel, so there is nothing this shell can
+    /// address a kick to. Returning `Ok(())` here (as this used to) told the UI
+    /// a guest had been removed when it had not. The runtime side is requested
+    /// from WS-05 as a `HostArgs` event/control sender.
+    pub(crate) async fn kick_guest(&self, _guest_id: &str) -> Result<(), AppError> {
+        self.require_session().await?;
+        Err(AppError::Unsupported("guest kick"))
+    }
+
+    /// Changes whether a guest may control this machine.
+    ///
+    /// Same runtime gap as [`Self::kick_guest`]: permissions live inside the
+    /// host task with no channel to change them.
     pub(crate) async fn set_guest_permission(
         &self,
         _guest_id: &str,
         _view_only: bool,
-    ) -> Result<(), String> {
-        let _guard = self.active_session.lock().await;
-        Ok(())
+    ) -> Result<(), AppError> {
+        self.require_session().await?;
+        Err(AppError::Unsupported("per-guest view-only permission"))
     }
 
-    pub(crate) async fn switch_display(&self, _display_id: u32) -> Result<(), String> {
-        let _guard = self.active_session.lock().await;
-        Ok(())
+    /// Switches the display being captured by the running host.
+    ///
+    /// The capture target is chosen once when
+    /// [`orchardpane_windows_host::run_with_shutdown`] starts; changing it at
+    /// runtime needs a host-side control message (WS-05).
+    pub(crate) async fn switch_display(&self, _display_id: u32) -> Result<(), AppError> {
+        self.require_session().await?;
+        Err(AppError::Unsupported("runtime display switching"))
     }
 
-    pub(crate) async fn send_host_clipboard(&self, _text: String) -> Result<(), String> {
-        let _guard = self.active_session.lock().await;
-        Ok(())
+    /// Pushes clipboard text to the connected guests.
+    ///
+    /// The host task owns the guest clipboard path; the shell cannot inject
+    /// text into it without a control channel (WS-05).
+    pub(crate) async fn send_host_clipboard(&self, _text: String) -> Result<(), AppError> {
+        self.require_session().await?;
+        Err(AppError::Unsupported("host clipboard injection"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    fn test_session(task_handle: JoinHandle<()>) -> ActiveHostSession {
+        let (shutdown_tx, _shutdown_rx) = watch::channel(false);
+        ActiveHostSession {
+            bound_port: 5901,
+            display_name: "Test display".to_string(),
+            display_width: 1920,
+            display_height: 1080,
+            auth_mode: HostAuthMode::None,
+            shutdown_tx,
+            task_handle,
+        }
+    }
+
+    #[tokio::test]
+    async fn guest_controls_fail_without_an_active_session() {
+        let manager = HostManager::new();
+        assert!(manager.kick_guest("guest-1").await.is_err());
+        assert!(manager.set_guest_permission("guest-1", true).await.is_err());
+        assert!(manager.switch_display(2).await.is_err());
+        assert!(manager
+            .send_host_clipboard("hello".to_string())
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn guest_controls_never_report_success_the_runtime_cannot_honour() {
+        let manager = HostManager::new();
+        *manager.active_session.lock().await = Some(test_session(tokio::spawn(async {})));
+
+        let errors = [
+            manager.kick_guest("guest-1").await,
+            manager.set_guest_permission("guest-1", true).await,
+            manager.switch_display(2).await,
+            manager.send_host_clipboard("hello".to_string()).await,
+        ];
+        for error in errors {
+            assert!(
+                matches!(error, Err(AppError::Unsupported(_))),
+                "control must report the runtime gap, got {error:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn status_reports_not_hosting_when_the_host_task_finished() {
+        let manager = HostManager::new();
+        *manager.active_session.lock().await = Some(test_session(tokio::spawn(async {})));
+        // Let the task reach its end so `is_finished` is observable.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            !manager.get_status().await.is_hosting,
+            "a dead host task must not be reported as hosting"
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_hosting_signals_and_joins_the_host_task() {
+        let manager = HostManager::new();
+        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+        let observed = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&observed);
+        let task_handle = tokio::spawn(async move {
+            if shutdown_rx.changed().await.is_ok() {
+                flag.store(true, Ordering::SeqCst);
+            }
+        });
+        *manager.active_session.lock().await = Some(ActiveHostSession {
+            shutdown_tx,
+            task_handle,
+            ..test_session(tokio::spawn(async {}))
+        });
+
+        assert!(manager.stop_hosting().await.is_ok());
+        assert!(
+            observed.load(Ordering::SeqCst),
+            "stop_hosting must let the host task observe the shutdown signal"
+        );
+        assert!(!manager.get_status().await.is_hosting);
     }
 }
