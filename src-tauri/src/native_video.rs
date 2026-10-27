@@ -8,6 +8,10 @@
 //! Rust routes complete HEVC access units here instead of the webview channel
 //! when native presentation is active. WebCodecs remains the fallback.
 
+// macOS-only FFI: the unsafe calls below are compiled out on other targets, so
+// an `expect` would be unfulfilled there.
+#![allow(unsafe_code)]
+
 use serde::Serialize;
 #[cfg(target_os = "macos")]
 use std::sync::Once;

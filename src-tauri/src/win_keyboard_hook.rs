@@ -1,10 +1,9 @@
 //! Low-level Windows keyboard hook (`WH_KEYBOARD_LL`) to capture and forward OS-intercepted shortcuts
 //! (such as Alt+Tab, Win+Space, Alt+Space, Win) when the OrchardPane viewport is focused.
 
-#![expect(
-    unsafe_code,
-    reason = "this module implements the platform FFI boundary"
-)]
+// Windows-only FFI: the hook is compiled out on other targets, so an `expect`
+// would be unfulfilled there.
+#![allow(unsafe_code)]
 
 #[cfg(target_os = "windows")]
 use serde::{Deserialize, Serialize};

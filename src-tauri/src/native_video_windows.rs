@@ -6,10 +6,9 @@
 //! captured by the overlay and emitted as a Tauri event; the React canvas
 //! dispatches a matching pointer event so the normal input path is preserved.
 
-#![expect(
-    unsafe_code,
-    reason = "this module implements the platform FFI boundary"
-)]
+// Windows-only FFI: the presenter is compiled out on other targets, so an
+// `expect` would be unfulfilled there.
+#![allow(unsafe_code)]
 
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
