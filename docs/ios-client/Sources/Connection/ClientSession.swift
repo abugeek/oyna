@@ -10,6 +10,9 @@ final class ClientSession {
     var settings = ConnectionSettings()
     var pairingCode = ""
     var profileName = ""
+    /// Explicit consent to the legacy OPA1 PIN handshake for this host. Off by
+    /// default: a v2 client never downgrades on its own (design 2.8).
+    var allowLegacyPinPairing = false
     private(set) var isConnected = false
     private(set) var isConnecting = false
     private(set) var status = "Disconnected"
@@ -63,13 +66,28 @@ final class ClientSession {
     func connect() {
         disconnect()
         guard settings.isValid else { errorMessage = "Enter a valid host, port, and stream size."; return }
+        var credential: HostTransport.Credential?
         if settings.paired {
-            if !pairingCode.isEmpty {
-                guard let key = PairingCode.key(from: pairingCode) else { errorMessage = "Paste the complete pairing code provided by the host."; return }
+            let entered = pairingCode.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !entered.isEmpty, let parsed = PairingCode.parse(entered), parsed.isPin {
+                // A 6-digit code is a PIN: pairing v2 runs the PAKE, and nothing
+                // is stored until the host accepts it.
+                credential = .pin(entered, allowLegacy: allowLegacyPinPairing)
+                pairingCode = ""
+            } else if !entered.isEmpty {
+                guard let key = PairingCode.key(from: entered), key.count == 64 else {
+                    errorMessage = "Paste the complete pairing code provided by the host."
+                    return
+                }
                 do { try PairingStore.save(key, id: settings.id); pairingCode = "" }
                 catch { errorMessage = error.localizedDescription; return }
+                credential = .stored(key)
+            } else if let stored = PairingStore.load(id: settings.id), stored.count == 64 {
+                credential = .stored(stored)
+            } else {
+                errorMessage = ClientError.pairing.localizedDescription
+                return
             }
-            guard PairingStore.load(id: settings.id) != nil else { errorMessage = ClientError.pairing.localizedDescription; return }
         }
         wantsConnection = true
         reconnectCount = 0
@@ -109,6 +127,7 @@ final class ClientSession {
                         attempt = settings
                     }
                     let engine = try StreamEngine(settings: attempt,
+                                                  credential: credential,
                                                   policyCapabilities: policyCapabilities,
                                                   policyIntent: settings.intent,
                                                   policyActive: automatic,
@@ -151,7 +170,8 @@ final class ClientSession {
                     switch error {
                     // Busy or temporarily unavailable capture can recover after unlock.
                     case WireError.rejected(1), WireError.rejected(3): permanent = false
-                    case ClientError.pairing, ClientError.authentication, WireError.rejected:
+                    case ClientError.pairing, ClientError.authentication, ClientError.legacyPairingRequired,
+                         WireError.rejected:
                         permanent = true
                     default: permanent = false
                     }
