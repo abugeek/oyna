@@ -55,6 +55,8 @@ windows = { version = "0.62.2", features = [
 ] }
 
 [dev-dependencies]
+# `test-util` provides paused time for the hello-timeout regression test.
+tokio = { workspace = true, features = ["test-util"] }
 # Independent pure-Rust decoder, used only to check the encoder's output.
 opus-decoder = "0.1.1"
 windows-sys = { version = "0.59", features = [
