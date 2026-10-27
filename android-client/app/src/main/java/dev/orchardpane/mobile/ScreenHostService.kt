@@ -32,6 +32,7 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
 import android.view.Surface
+import androidx.core.content.ContextCompat
 import java.io.BufferedOutputStream
 import java.io.EOFException
 import java.io.InputStream
@@ -247,8 +248,12 @@ class ScreenHostService : Service() {
         val requirePairing = settings().getBoolean(HostActivity.KEY_REQUIRE_PAIRING, true)
         // The consent intents carry an orchardpane:// data URI, so the filter must name its scheme.
         val filter = IntentFilter(ACTION_CONSENT).apply { addDataScheme("orchardpane") }
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(consentReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else registerReceiver(consentReceiver, filter)
+        ContextCompat.registerReceiver(
+            this,
+            consentReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
 
         encodeDrainThread = thread(name = "orchard-encode-drain") { drainEncoder(codec) }
         // Keystore initialization (PairingStore) and ServerSocket bind are I/O operations
