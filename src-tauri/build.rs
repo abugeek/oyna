@@ -3,15 +3,19 @@
 // Native video build flags (WS-07 / TOOL-04):
 //   * Windows (MSVC): /W4 /WX /permissive- /std:c++20. Warnings are errors, so
 //     a new warning in OrchardNativeVideoWindows.cpp fails the build.
-//   * Opt-in sanitizer: set ORCHARD_NATIVE_SANITIZE=address to compile the
-//     native video translation unit with /fsanitize=address. MSVC only
-//     supports AddressSanitizer; other values print a warning and are ignored.
-//     The instrumented code lives in a static library, so the final Rust link
-//     must also carry the ASan runtime. The supported way to run the native
-//     helpers under ASan on Windows is
-//       powershell -File src-tauri/native-video-windows/tests/run-tests.ps1
-//     which links and runs the harness with the ASan runtime.
-//   * Clang (macOS) keeps the flags configured in the macOS block below.
+//   * macOS (Clang): -Wall -Wextra -Werror -std=c++20 -fobjc-arc -fblocks.
+//     Warnings are errors, so a new warning in OrchardNativeVideo.mm fails the
+//     build.
+//   * Opt-in sanitizer: set ORCHARD_NATIVE_SANITIZE=address|thread|undefined.
+//     On Windows only "address" is available (/fsanitize=address); other values
+//     print a warning and are ignored. On macOS the matching -fsanitize flag is
+//     added to the native unit and to the final link. The instrumented code
+//     lives in a static library, so the final Rust link must also carry the
+//     sanitizer runtime. The supported way to exercise the native video helpers
+//     is the non-GUI harness:
+//       src-tauri/native-video/tests/run-tests.sh address   # or thread
+//   * The Tauri app itself was not launched under a sanitizer: the macOS screen
+//     is locked and the operator runs device tests separately.
 
 fn main() {
     #[cfg(target_os = "macos")]
@@ -19,12 +23,47 @@ fn main() {
         // The native video surface is a thin AppKit/AVFoundation layer with a C
         // ABI. It is compiled per-target so the Rust transport can hand it
         // complete HEVC access units without a Swift runtime dependency.
-        cc::Build::new()
+        let mut build = cc::Build::new();
+        build
             .file("native-video/OrchardNativeVideo.mm")
             .flag("-fobjc-arc")
-            .flag("-std=c++17")
-            .flag("-Wno-unused-parameter")
-            .compile("orchard_native_video");
+            .flag("-fblocks")
+            .flag("-std=c++20")
+            .flag("-Wall")
+            .flag("-Wextra")
+            .flag("-Werror");
+
+        println!("cargo:rerun-if-env-changed=ORCHARD_NATIVE_SANITIZE");
+        match std::env::var("ORCHARD_NATIVE_SANITIZE") {
+            Ok(value) if !value.is_empty() => {
+                let sanitizer = value.to_ascii_lowercase();
+                match sanitizer.as_str() {
+                    "address" => {
+                        build.flag("-fsanitize=address").flag("-fno-omit-frame-pointer");
+                        println!("cargo:rustc-link-arg=-fsanitize=address");
+                    }
+                    "thread" => {
+                        build.flag("-fsanitize=thread");
+                        println!("cargo:rustc-link-arg=-fsanitize=thread");
+                    }
+                    "undefined" => {
+                        build
+                            .flag("-fsanitize=undefined")
+                            .flag("-fno-sanitize-recover=all");
+                        println!("cargo:rustc-link-arg=-fsanitize=undefined");
+                    }
+                    _ => {
+                        println!(
+                            "cargo:warning=ORCHARD_NATIVE_SANITIZE={value} is not recognized; \
+                             use address, thread or undefined"
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        build.compile("orchard_native_video");
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=AVFoundation");
         println!("cargo:rustc-link-lib=framework=CoreMedia");
