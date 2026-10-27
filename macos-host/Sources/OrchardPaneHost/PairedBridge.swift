@@ -3,17 +3,26 @@ import Network
 import Darwin
 import OrchardStreamCore
 
+/// Bridges one authenticated TLS client to the plaintext loopback session.
+///
+/// Pairing (OPA2 or the legacy OPA1 token) runs over the TLS connection; only then
+/// is the backend connection opened. The backend gets an `OPI2` preamble with the
+/// real client IPv4 address and the accepted 32-byte token, which the session uses
+/// as its OPV2 sealing key.
 final class PairedBridge {
     private let client: NWConnection
     private let backend: NWConnection
-    private let token: Data
+    private let state: PairingHostState
+    private let binding: Data
     private let queue: DispatchQueue
     private let onClose: () -> Void
     private var stopped = false
 
-    init(client: NWConnection, port: NWEndpoint.Port, token: Data, queue: DispatchQueue, onClose: @escaping () -> Void) {
-        self.token = token
+    init(client: NWConnection, port: NWEndpoint.Port, state: PairingHostState, binding: Data,
+         queue: DispatchQueue, onClose: @escaping () -> Void) {
         self.client = client
+        self.state = state
+        self.binding = binding
         self.backend = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
         self.queue = queue
         self.onClose = onClose
@@ -24,58 +33,62 @@ final class PairedBridge {
             guard let self else { return }
             switch state {
             case .ready:
-                self.authenticate()
-
+                Task { [weak self] in await self?.authenticate() }
             case .failed(let error): log("paired handshake failed: \(error)"); self.stop()
             case .cancelled: self.stop()
             default: break
             }
         }
         client.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + 10) { [weak self] in
+        queue.asyncAfter(deadline: .now() + 20) { [weak self] in
             guard let self else { return }
             if self.backend.state != .ready { self.stop() }
         }
     }
 
-    private func authenticate() {
-        client.receive(minimumIncompleteLength: 36, maximumLength: 36) { [weak self] data, _, _, error in
-            guard let self, let data, data.count == 36, error == nil,
-                  data.prefix(4) == Data("OPA1".utf8),
-                  TLSParameters.constantTimeEqual(Data(data.suffix(32)), self.token) else {
-                log("paired client authentication rejected")
-                self?.stop(); return
-            }
-            self.client.send(content: Data([0x4f, 0x50, 0x41, 0x31, 1]), completion: .contentProcessed { [weak self] error in
-                guard let self, error == nil else { self?.stop(); return }
-                log("paired client authenticated")
-                self.backend.stateUpdateHandler = { [weak self] backendState in
-                    guard let self else { return }
-                    if case .ready = backendState {
-                        self.startForwarding()
-                    } else if case .failed = backendState { self.stop() }
-                }
-                self.backend.start(queue: self.queue)
-            })
+    private func authenticate() async {
+        let stream = NWConnectionPairingStream(connection: client, queue: queue, timeout: 10)
+        do {
+            let session = try await state.accept(stream: stream, binding: binding)
+            // No PIN, token or PAKE value in this line (design 2.11).
+            log("paired client authenticated (\(session.protocolVersion.rawValue))")
+            openBackend(token: session.token)
+        } catch {
+            log("paired client authentication rejected: \(error)")
+            stop()
         }
     }
 
-    private func startForwarding() {
+    private func openBackend(token: PairingToken) {
         let peer = clientIPv4()
-        if let peer, let bytes = ipv4Bytes(peer) {
-            var preamble = Data("OPIP".utf8)
-            preamble.append(bytes)
-            log("paired client UDP peer \(peer)")
-            backend.send(content: preamble, completion: .contentProcessed { [weak self] error in
-                guard let self, !self.stopped, error == nil else { self?.stop(); return }
-                self.forward(self.client, to: self.backend)
-                self.forward(self.backend, to: self.client)
-            })
-        } else {
+        guard let peer, let bytes = ipv4Bytes(peer) else {
             log("paired client has no IPv4 peer; using backend address")
-            forward(client, to: backend)
-            forward(backend, to: client)
+            startBackend()
+            return
         }
+        var preamble = Data("OPI2".utf8)
+        preamble.append(bytes)
+        preamble.append(token.copyBytes())
+        log("paired client UDP peer \(peer)")
+        backend.send(content: preamble, completion: .contentProcessed { [weak self] error in
+            guard let self, !self.stopped, error == nil else { self?.stop(); return }
+            self.startBackend()
+        })
+    }
+
+    private func startBackend() {
+        backend.stateUpdateHandler = { [weak self] backendState in
+            guard let self else { return }
+            if case .ready = backendState {
+                self.startForwarding()
+            } else if case .failed = backendState { self.stop() }
+        }
+        backend.start(queue: queue)
+    }
+
+    private func startForwarding() {
+        forward(client, to: backend)
+        forward(backend, to: client)
     }
 
     private func clientIPv4() -> String? {

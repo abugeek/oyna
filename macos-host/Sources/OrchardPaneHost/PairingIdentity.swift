@@ -6,6 +6,8 @@ import OrchardStreamCore
 struct PairingIdentity {
     let identity: SecIdentity
     let credential: Data
+    /// SHA-256 of this host's leaf certificate: the pairing v2 channel binding.
+    let fingerprint: Data
 
     init(keyFile: String = "orchardpane.key", pin: String? = nil) throws {
         let directory = URL(fileURLWithPath: keyFile + ".identity", isDirectory: true)
@@ -95,6 +97,7 @@ struct PairingIdentity {
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keyFile)
         self.identity = identity
         self.credential = credential
+        self.fingerprint = fingerprint
     }
 
     /// Identities generated before the X.509 v3 fix hold a v1 certificate that
