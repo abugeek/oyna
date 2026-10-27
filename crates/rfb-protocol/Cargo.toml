@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[package.metadata.cargo-machete]
+# `md-5` is imported as `md5` in auth.rs; cargo-machete does not map the
+# hyphenated package name, so keep it out of the unused-dependency report.
+ignored = ["md-5"]
+
 [dependencies]
 tokio.workspace = true
 bytes.workspace = true

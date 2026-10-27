@@ -13,7 +13,6 @@ serde_json.workspace = true
 tracing.workspace = true
 zstd.workspace = true
 lz4_flex.workspace = true
-rand.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true

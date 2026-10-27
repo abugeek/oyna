@@ -13,12 +13,7 @@ orchardpane-mac-input-bridge = { path = "../mac-input-bridge" }
 orchardpane-screen-capture = { path = "../screen-capture" }
 
 tokio.workspace = true
-bytes.workspace = true
-thiserror.workspace = true
-serde.workspace = true
 serde_json.workspace = true
-tracing.workspace = true
-rand.workspace = true
 
 [lints]
 workspace = true
