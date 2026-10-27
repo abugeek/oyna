@@ -4,14 +4,14 @@
 //! size, fragment bounds, and its group's `K`/`M`, so a partial tail group is
 //! still self-describing.
 
-use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use thiserror::Error;
 
 use crate::fec::{FecConfig, FecEncoder, FecError};
 use crate::packet::{
-    frame_checksum, PacketFlags, PacketHeader, PacketType, HEADER_SIZE, MAX_FRAME_SIZE,
+    HEADER_SIZE, MAX_FRAME_SIZE, PacketFlags, PacketHeader, PacketType, frame_checksum,
 };
 
 /// One encoded access unit to fragment.

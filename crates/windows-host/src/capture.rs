@@ -30,27 +30,27 @@ use nvenc::sys::guids::{
 };
 use nvenc::sys::structs::{Guid, NVencRcParams};
 use orchardpane_transport::codec::{Codec, CodecSet, WIRE_AV1, WIRE_HEVC};
-use windows::core::PCSTR;
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{
-    ID3DBlob, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_DRIVER_TYPE_HARDWARE,
+    D3D_DRIVER_TYPE_HARDWARE, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, ID3DBlob,
 };
 use windows::Win32::Graphics::Direct3D11::{
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_COMPARISON_NEVER,
+    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CULL_NONE, D3D11_FILL_SOLID,
+    D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_RASTERIZER_DESC, D3D11_SAMPLER_DESC, D3D11_SDK_VERSION, D3D11_TEXTURE_ADDRESS_CLAMP,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11_VIEWPORT,
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader, ID3D11RasterizerState,
     ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D,
-    ID3D11VertexShader, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX,
-    D3D11_COMPARISON_NEVER, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-    D3D11_CULL_NONE, D3D11_FILL_SOLID, D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_MAPPED_SUBRESOURCE,
-    D3D11_MAP_READ, D3D11_RASTERIZER_DESC, D3D11_SAMPLER_DESC, D3D11_SDK_VERSION,
-    D3D11_TEXTURE2D_DESC, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
-    D3D11_VIEWPORT,
+    ID3D11VertexShader,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIAdapter;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows::core::PCSTR;
 use windows_capture::capture::{Context, GraphicsCaptureApiHandler};
 use windows_capture::dxgi_duplication_api::{DxgiDuplicationApi, DxgiDuplicationFormat};
 use windows_capture::frame::Frame;
@@ -303,10 +303,8 @@ impl WindowsCaptureControl {
                         Err(_) => break,
                     }
                 }
-                if !exited {
-                    if let Err(error) = child.kill() {
-                        tracing::debug!(?error, "child.kill failed");
-                    }
+                if !exited && let Err(error) = child.kill() {
+                    tracing::debug!(?error, "child.kill failed");
                 }
                 if let Err(error) = child.wait() {
                     tracing::debug!(?error, "child.wait failed");
@@ -613,27 +611,26 @@ fn start_wgc_worker(
                 if controller_flags
                     .force_keyframe
                     .swap(false, Ordering::Relaxed)
+                    && let Ok(mut stdin) = controller_stdin.lock()
                 {
-                    if let Ok(mut stdin) = controller_stdin.lock() {
-                        if let Err(error) = stdin.write_all(b"K\n") {
-                            tracing::warn!(?error, "stdin.write_all failed");
-                        }
-                        if let Err(error) = stdin.flush() {
-                            tracing::warn!(?error, "stdin.flush failed");
-                        }
+                    if let Err(error) = stdin.write_all(b"K\n") {
+                        tracing::warn!(?error, "stdin.write_all failed");
+                    }
+                    if let Err(error) = stdin.flush() {
+                        tracing::warn!(?error, "stdin.flush failed");
                     }
                 }
                 let width = controller_flags.desired_width.load(Ordering::Relaxed);
                 let height = controller_flags.desired_height.load(Ordering::Relaxed);
                 let bitrate = controller_flags.desired_bitrate_bps.load(Ordering::Relaxed);
-                if (width, height, bitrate) != (last_width, last_height, last_bitrate) {
-                    if let Ok(mut stdin) = controller_stdin.lock() {
-                        if let Err(error) = writeln!(stdin, "R {width} {height} {bitrate}") {
-                            tracing::warn!(?error, "writeln! failed");
-                        }
-                        if let Err(error) = stdin.flush() {
-                            tracing::warn!(?error, "stdin.flush failed");
-                        }
+                if (width, height, bitrate) != (last_width, last_height, last_bitrate)
+                    && let Ok(mut stdin) = controller_stdin.lock()
+                {
+                    if let Err(error) = writeln!(stdin, "R {width} {height} {bitrate}") {
+                        tracing::warn!(?error, "writeln! failed");
+                    }
+                    if let Err(error) = stdin.flush() {
+                        tracing::warn!(?error, "stdin.flush failed");
                     }
                     last_width = width;
                     last_height = height;
@@ -1220,11 +1217,11 @@ impl SessionPipeline {
     /// When the capture loop next needs to service this pipeline, in the
     /// `capture_host_us` timebase.
     fn next_deadline_us(&self, now_us: u64) -> u64 {
-        if let Some(at) = self.retry_after {
-            if let Some(remaining) = at.checked_duration_since(Instant::now()) {
-                let remaining_us = u64::try_from(remaining.as_micros()).unwrap_or(u64::MAX);
-                return now_us.saturating_add(remaining_us);
-            }
+        if let Some(at) = self.retry_after
+            && let Some(remaining) = at.checked_duration_since(Instant::now())
+        {
+            let remaining_us = u64::try_from(remaining.as_micros()).unwrap_or(u64::MAX);
+            return now_us.saturating_add(remaining_us);
         }
         let desired_fps = self.flags.desired_fps.load(Ordering::Relaxed).clamp(1, 240);
         let frame_interval_us = 1_000_000 / u64::from(desired_fps);
@@ -1343,30 +1340,29 @@ impl SessionPipeline {
             // Desktop Duplication only produces a frame when the desktop
             // changes. Re-encode the last texture at the target cadence so a
             // static desktop still streams instead of freezing after one frame.
-            if self.state.is_none() {
-                if let Some(source) = source {
-                    if let Some(last) = source.last_frame {
-                        // A viewer joining an idle desktop: seed from the
-                        // newest captured frame instead of waiting for a change.
-                        let mut state = initialize_encoder(
-                            source.device,
-                            source.desc,
-                            desired_fps,
-                            flags.codec,
-                            desired_width,
-                            desired_height,
-                            desired_bitrate,
-                            None,
-                            flags.encode_quality,
-                        )?;
-                        // SAFETY: `source.device` is the live D3D11 device that
-                        // created `last` and the converter textures.
-                        if let Ok(context) = unsafe { source.device.GetImmediateContext() } {
-                            copy_texture_to_encoder(&mut state, &context, last);
-                        }
-                        self.state = Some(state);
-                    }
+            if self.state.is_none()
+                && let Some(source) = source
+                && let Some(last) = source.last_frame
+            {
+                // A viewer joining an idle desktop: seed from the
+                // newest captured frame instead of waiting for a change.
+                let mut state = initialize_encoder(
+                    source.device,
+                    source.desc,
+                    desired_fps,
+                    flags.codec,
+                    desired_width,
+                    desired_height,
+                    desired_bitrate,
+                    None,
+                    flags.encode_quality,
+                )?;
+                // SAFETY: `source.device` is the live D3D11 device that
+                // created `last` and the converter textures.
+                if let Ok(context) = unsafe { source.device.GetImmediateContext() } {
+                    copy_texture_to_encoder(&mut state, &context, last);
                 }
+                self.state = Some(state);
             }
             if let Some(state) = self.state.as_mut() {
                 let due = state
@@ -2146,37 +2142,42 @@ unsafe fn compile_shader(
     entry: &str,
     target: &str,
 ) -> Result<ID3DBlob, CaptureError> {
-    let entry = std::ffi::CString::new(entry)?;
-    let target = std::ffi::CString::new(target)?;
-    let mut blob: Option<ID3DBlob> = None;
-    let mut errors: Option<ID3DBlob> = None;
-    D3DCompile(
-        source.as_ptr().cast(),
-        source.len(),
-        None,
-        None,
-        None,
-        PCSTR::from_raw(entry.as_ptr().cast()),
-        PCSTR::from_raw(target.as_ptr().cast()),
-        0,
-        0,
-        &mut blob,
-        Some(&mut errors),
-    )
-    .map_err(|error| -> CaptureError {
-        let message = errors.map_or_else(
-            || format!("{error}"),
-            |blob| {
-                let bytes = std::slice::from_raw_parts(
-                    blob.GetBufferPointer().cast::<u8>(),
-                    blob.GetBufferSize(),
-                );
-                String::from_utf8_lossy(bytes).to_string()
-            },
-        );
-        message.into()
-    })?;
-    blob.ok_or_else(|| -> CaptureError { "D3DCompile returned no shader".into() })
+    // SAFETY: `source`, `entry` and `target` are valid Rust strings for the
+    // duration of the call; `D3DCompile` only reads them and writes the two
+    // out-parameters, which are valid stack locals.
+    unsafe {
+        let entry = std::ffi::CString::new(entry)?;
+        let target = std::ffi::CString::new(target)?;
+        let mut blob: Option<ID3DBlob> = None;
+        let mut errors: Option<ID3DBlob> = None;
+        D3DCompile(
+            source.as_ptr().cast(),
+            source.len(),
+            None,
+            None,
+            None,
+            PCSTR::from_raw(entry.as_ptr().cast()),
+            PCSTR::from_raw(target.as_ptr().cast()),
+            0,
+            0,
+            &mut blob,
+            Some(&mut errors),
+        )
+        .map_err(|error| -> CaptureError {
+            let message = errors.map_or_else(
+                || format!("{error}"),
+                |blob| {
+                    let bytes = std::slice::from_raw_parts(
+                        blob.GetBufferPointer().cast::<u8>(),
+                        blob.GetBufferSize(),
+                    );
+                    String::from_utf8_lossy(bytes).to_string()
+                },
+            );
+            message.into()
+        })?;
+        blob.ok_or_else(|| -> CaptureError { "D3DCompile returned no shader".into() })
+    }
 }
 
 fn nvenc_error(error: nvenc::sys::result::NVencError) -> CaptureError {
@@ -2292,9 +2293,11 @@ mod tests {
         assert_eq!(record.capture_host_us, 100);
         assert_eq!(record.send_host_us, 250);
         assert_eq!(record.data, [1, 2, 3, 4]);
-        assert!(read_frame_record(&mut cursor, &mut buffer)
-            .unwrap()
-            .is_none());
+        assert!(
+            read_frame_record(&mut cursor, &mut buffer)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

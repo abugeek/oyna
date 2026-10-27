@@ -24,7 +24,7 @@ pub mod wmf;
 #[cfg(target_os = "windows")]
 pub use error::{CaptureError, EncodeError, HostError};
 #[cfg(target_os = "windows")]
-pub use host::{run, run_with_shutdown, HostArgs};
+pub use host::{HostArgs, run, run_with_shutdown};
 
 #[derive(Debug, Clone)]
 pub struct WgcWorkerArgs {

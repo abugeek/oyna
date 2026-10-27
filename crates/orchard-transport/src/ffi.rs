@@ -11,7 +11,7 @@
 
 #![allow(unsafe_code)]
 
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{CStr, c_char, c_void};
 use std::net::IpAddr;
 use std::ptr;
 use std::slice;
@@ -101,7 +101,7 @@ impl From<AbrDecision> for Opv2Decision {
 ///
 /// `peer_ip` must be a valid NUL-terminated UTF-8 string for the duration of
 /// the call. The returned handle must be released with [`opv2_sender_free`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_new(
     session_id: u32,
     peer_ip: *const c_char,
@@ -111,20 +111,23 @@ pub unsafe extern "C" fn opv2_sender_new(
     parity_shards: u8,
     queue_frames: u32,
 ) -> *mut c_void {
-    let Some(config) = sender_config(
-        session_id,
-        peer_ip,
-        peer_port,
-        bitrate_bps,
-        data_shards,
-        parity_shards,
-        queue_frames,
-    ) else {
-        return ptr::null_mut();
-    };
-    match ThreadedSender::new(config) {
-        Ok(sender) => Box::into_raw(Box::new(sender)).cast::<c_void>(),
-        Err(_) => ptr::null_mut(),
+    // SAFETY: the caller guarantees `peer_ip` is a valid NUL-terminated UTF-8 string; `sender_config` only reads it after the null check.
+    unsafe {
+        let Some(config) = sender_config(
+            session_id,
+            peer_ip,
+            peer_port,
+            bitrate_bps,
+            data_shards,
+            parity_shards,
+            queue_frames,
+        ) else {
+            return ptr::null_mut();
+        };
+        match ThreadedSender::new(config) {
+            Ok(sender) => Box::into_raw(Box::new(sender)).cast::<c_void>(),
+            Err(_) => ptr::null_mut(),
+        }
     }
 }
 
@@ -136,7 +139,7 @@ pub unsafe extern "C" fn opv2_sender_new(
 /// `peer_ip` must be a valid NUL-terminated UTF-8 string and `token` must point
 /// to 32 readable bytes for the duration of the call. The returned handle must
 /// be released with [`opv2_sender_free`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_new_authenticated(
     session_id: u32,
     peer_ip: *const c_char,
@@ -148,25 +151,28 @@ pub unsafe extern "C" fn opv2_sender_new_authenticated(
     token: *const u8,
     token_len: usize,
 ) -> *mut c_void {
-    if token.is_null() || token_len != 32 {
-        return ptr::null_mut();
-    }
-    let Some(config) = sender_config(
-        session_id,
-        peer_ip,
-        peer_port,
-        bitrate_bps,
-        data_shards,
-        parity_shards,
-        queue_frames,
-    ) else {
-        return ptr::null_mut();
-    };
-    let mut key = [0u8; 32];
-    key.copy_from_slice(slice::from_raw_parts(token, 32));
-    match ThreadedSender::new_authenticated(config, &key) {
-        Ok(sender) => Box::into_raw(Box::new(sender)).cast::<c_void>(),
-        Err(_) => ptr::null_mut(),
+    // SAFETY: the caller guarantees `peer_ip` is NUL-terminated and `token` points to 32 readable bytes; `token_len` is checked before building the slice.
+    unsafe {
+        if token.is_null() || token_len != 32 {
+            return ptr::null_mut();
+        }
+        let Some(config) = sender_config(
+            session_id,
+            peer_ip,
+            peer_port,
+            bitrate_bps,
+            data_shards,
+            parity_shards,
+            queue_frames,
+        ) else {
+            return ptr::null_mut();
+        };
+        let mut key = [0u8; 32];
+        key.copy_from_slice(slice::from_raw_parts(token, 32));
+        match ThreadedSender::new_authenticated(config, &key) {
+            Ok(sender) => Box::into_raw(Box::new(sender)).cast::<c_void>(),
+            Err(_) => ptr::null_mut(),
+        }
     }
 }
 
@@ -178,7 +184,7 @@ pub unsafe extern "C" fn opv2_sender_new_authenticated(
 /// `peer_ip` must be a valid NUL-terminated UTF-8 string, `token` must point to 32
 /// readable bytes and `nonce` to 16 readable bytes for the duration of the call. The
 /// returned handle must be released with [`opv2_sender_free`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_new_authenticated_session(
     session_id: u32,
     peer_ip: *const c_char,
@@ -192,27 +198,30 @@ pub unsafe extern "C" fn opv2_sender_new_authenticated_session(
     nonce: *const u8,
     nonce_len: usize,
 ) -> *mut c_void {
-    if token.is_null() || token_len != 32 || nonce.is_null() || nonce_len != SESSION_NONCE_LEN {
-        return ptr::null_mut();
-    }
-    let Some(config) = sender_config(
-        session_id,
-        peer_ip,
-        peer_port,
-        bitrate_bps,
-        data_shards,
-        parity_shards,
-        queue_frames,
-    ) else {
-        return ptr::null_mut();
-    };
-    let mut key = [0u8; 32];
-    key.copy_from_slice(slice::from_raw_parts(token, 32));
-    let mut session_nonce = [0u8; SESSION_NONCE_LEN];
-    session_nonce.copy_from_slice(slice::from_raw_parts(nonce, SESSION_NONCE_LEN));
-    match ThreadedSender::new_authenticated_session(config, &key, &session_nonce) {
-        Ok(sender) => Box::into_raw(Box::new(sender)).cast::<c_void>(),
-        Err(_) => ptr::null_mut(),
+    // SAFETY: the caller guarantees `peer_ip`, `token` and `nonce` point to the documented readable bytes; all lengths are checked before building the slices.
+    unsafe {
+        if token.is_null() || token_len != 32 || nonce.is_null() || nonce_len != SESSION_NONCE_LEN {
+            return ptr::null_mut();
+        }
+        let Some(config) = sender_config(
+            session_id,
+            peer_ip,
+            peer_port,
+            bitrate_bps,
+            data_shards,
+            parity_shards,
+            queue_frames,
+        ) else {
+            return ptr::null_mut();
+        };
+        let mut key = [0u8; 32];
+        key.copy_from_slice(slice::from_raw_parts(token, 32));
+        let mut session_nonce = [0u8; SESSION_NONCE_LEN];
+        session_nonce.copy_from_slice(slice::from_raw_parts(nonce, SESSION_NONCE_LEN));
+        match ThreadedSender::new_authenticated_session(config, &key, &session_nonce) {
+            Ok(sender) => Box::into_raw(Box::new(sender)).cast::<c_void>(),
+            Err(_) => ptr::null_mut(),
+        }
     }
 }
 
@@ -224,17 +233,20 @@ pub unsafe extern "C" fn opv2_sender_new_authenticated_session(
 /// # Safety
 ///
 /// `out` must point to `len` writable bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_new_session_nonce(out: *mut u8, len: usize) -> bool {
-    if out.is_null() || len != SESSION_NONCE_LEN {
-        return false;
-    }
-    match crate::new_session_nonce() {
-        Ok(nonce) => {
-            slice::from_raw_parts_mut(out, SESSION_NONCE_LEN).copy_from_slice(&nonce);
-            true
+    // SAFETY: the caller guarantees `out` points to 16 writable bytes; the null and length checks run before `from_raw_parts_mut`.
+    unsafe {
+        if out.is_null() || len != SESSION_NONCE_LEN {
+            return false;
         }
-        Err(_) => false,
+        match crate::new_session_nonce() {
+            Ok(nonce) => {
+                slice::from_raw_parts_mut(out, SESSION_NONCE_LEN).copy_from_slice(&nonce);
+                true
+            }
+            Err(_) => false,
+        }
     }
 }
 
@@ -247,21 +259,24 @@ unsafe fn sender_config(
     parity_shards: u8,
     queue_frames: u32,
 ) -> Option<SenderConfig> {
-    if peer_ip.is_null() || peer_port == 0 {
-        return None;
+    // SAFETY: the caller guarantees `peer_ip` is a valid NUL-terminated string; `CStr::from_ptr` is only reached after the null check.
+    unsafe {
+        if peer_ip.is_null() || peer_port == 0 {
+            return None;
+        }
+        let ip_text = CStr::from_ptr(peer_ip).to_str().ok()?;
+        let ip = ip_text.parse::<IpAddr>().ok()?;
+        Some(SenderConfig {
+            session_id,
+            peer: (ip, peer_port).into(),
+            target_bitrate_bps: bitrate_bps,
+            data_shards,
+            parity_shards,
+            queue_frames: usize::try_from(queue_frames).unwrap_or(8),
+            max_datagram_size: MAX_DATAGRAM_SIZE,
+            heartbeat_interval: SenderConfig::default_heartbeat_interval(),
+        })
     }
-    let ip_text = CStr::from_ptr(peer_ip).to_str().ok()?;
-    let ip = ip_text.parse::<IpAddr>().ok()?;
-    Some(SenderConfig {
-        session_id,
-        peer: (ip, peer_port).into(),
-        target_bitrate_bps: bitrate_bps,
-        data_shards,
-        parity_shards,
-        queue_frames: usize::try_from(queue_frames).unwrap_or(8),
-        max_datagram_size: MAX_DATAGRAM_SIZE,
-        heartbeat_interval: SenderConfig::default_heartbeat_interval(),
-    })
 }
 
 /// Queues one encoded access unit.
@@ -273,7 +288,7 @@ unsafe fn sender_config(
 ///
 /// `sender` must be a live handle from [`opv2_sender_new`]. `data` must point to
 /// at least `len` readable bytes, or be null when `len` is zero.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_send_frame(
     sender: *mut c_void,
     data: *const u8,
@@ -281,22 +296,25 @@ pub unsafe extern "C" fn opv2_sender_send_frame(
     pts_us: u32,
     keyframe: u8,
 ) -> i32 {
-    let Some(sender) = sender_ref(sender) else {
-        return RESULT_INVALID;
-    };
-    if data.is_null() && len != 0 {
-        return RESULT_INVALID;
-    }
-    let frame = if len == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(data, len)
-    };
-    match sender.send_frame(frame, pts_us, keyframe != 0) {
-        Ok(_) => RESULT_OK,
-        Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
-        Err(SenderError::Closed) => RESULT_CLOSED,
-        Err(_) => RESULT_INVALID,
+    // SAFETY: the caller guarantees `sender` is live and `data` points to `len` readable bytes (or is null when `len` is zero); the checks run before `from_raw_parts`.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return RESULT_INVALID;
+        };
+        if data.is_null() && len != 0 {
+            return RESULT_INVALID;
+        }
+        let frame = if len == 0 {
+            &[]
+        } else {
+            slice::from_raw_parts(data, len)
+        };
+        match sender.send_frame(frame, pts_us, keyframe != 0) {
+            Ok(_) => RESULT_OK,
+            Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+            Err(SenderError::Closed) => RESULT_CLOSED,
+            Err(_) => RESULT_INVALID,
+        }
     }
 }
 
@@ -310,7 +328,7 @@ pub unsafe extern "C" fn opv2_sender_send_frame(
 /// # Safety
 ///
 /// `data` must be readable for `len` bytes until `release(context)` runs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_send_frame_borrowed(
     sender: *mut c_void,
     data: *const u8,
@@ -320,26 +338,29 @@ pub unsafe extern "C" fn opv2_sender_send_frame_borrowed(
     context: *mut c_void,
     release: Option<unsafe extern "C" fn(*mut c_void)>,
 ) -> i32 {
-    let Some(release) = release else {
-        return RESULT_INVALID;
-    };
-    let Some(sender) = sender_ref(sender) else {
-        release(context);
-        return RESULT_INVALID;
-    };
-    let Some(data) = std::ptr::NonNull::new(data.cast_mut()) else {
-        release(context);
-        return RESULT_INVALID;
-    };
-    match sender.send_frame_borrowed(data, len, pts_us, keyframe != 0, context, release) {
-        Ok(_) => RESULT_OK,
-        Err(SenderError::EmptyFrame) => {
+    // SAFETY: the caller guarantees `data` stays readable until `release` runs and `sender` is live; only a checked `NonNull` is forwarded.
+    unsafe {
+        let Some(release) = release else {
+            return RESULT_INVALID;
+        };
+        let Some(sender) = sender_ref(sender) else {
             release(context);
-            RESULT_INVALID
+            return RESULT_INVALID;
+        };
+        let Some(data) = std::ptr::NonNull::new(data.cast_mut()) else {
+            release(context);
+            return RESULT_INVALID;
+        };
+        match sender.send_frame_borrowed(data, len, pts_us, keyframe != 0, context, release) {
+            Ok(_) => RESULT_OK,
+            Err(SenderError::EmptyFrame) => {
+                release(context);
+                RESULT_INVALID
+            }
+            Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+            Err(SenderError::Closed) => RESULT_CLOSED,
+            Err(_) => RESULT_INVALID,
         }
-        Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
-        Err(SenderError::Closed) => RESULT_CLOSED,
-        Err(_) => RESULT_INVALID,
     }
 }
 
@@ -352,7 +373,7 @@ pub unsafe extern "C" fn opv2_sender_send_frame_borrowed(
 /// # Safety
 ///
 /// `sender` must be a live handle. `data` must point to `len` readable bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_send_audio(
     sender: *mut c_void,
     data: *const u8,
@@ -362,22 +383,25 @@ pub unsafe extern "C" fn opv2_sender_send_audio(
     channels: u8,
     frame_duration_us: u32,
 ) -> i32 {
-    let Some(sender) = sender_ref(sender) else {
-        return RESULT_INVALID;
-    };
-    if data.is_null() || len == 0 || len > crate::audio::MAX_AUDIO_FRAME_BYTES {
-        return RESULT_INVALID;
-    }
-    let frame = slice::from_raw_parts(data, len);
-    let format = AudioFormat {
-        sample_rate,
-        channels,
-        frame_duration_us,
-    };
-    match sender.send_audio(frame, pts_us, format) {
-        Ok(()) => RESULT_OK,
-        Err(SenderError::Closed) => RESULT_CLOSED,
-        Err(_) => RESULT_INVALID,
+    // SAFETY: the caller guarantees `sender` is live and `data` points to `len` readable bytes; null, zero and cap checks run before `from_raw_parts`.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return RESULT_INVALID;
+        };
+        if data.is_null() || len == 0 || len > crate::audio::MAX_AUDIO_FRAME_BYTES {
+            return RESULT_INVALID;
+        }
+        let frame = slice::from_raw_parts(data, len);
+        let format = AudioFormat {
+            sample_rate,
+            channels,
+            frame_duration_us,
+        };
+        match sender.send_audio(frame, pts_us, format) {
+            Ok(()) => RESULT_OK,
+            Err(SenderError::Closed) => RESULT_CLOSED,
+            Err(_) => RESULT_INVALID,
+        }
     }
 }
 
@@ -386,15 +410,18 @@ pub unsafe extern "C" fn opv2_sender_send_audio(
 /// # Safety
 ///
 /// `sender` must be a live handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_set_audio_redundancy(sender: *mut c_void, frames: u8) -> i32 {
-    let Some(sender) = sender_ref(sender) else {
-        return RESULT_INVALID;
-    };
-    match sender.set_audio_redundancy(frames) {
-        Ok(()) => RESULT_OK,
-        Err(SenderError::Closed) => RESULT_CLOSED,
-        Err(_) => RESULT_INVALID,
+    // SAFETY: the caller guarantees `sender` is a live handle; `sender_ref` null-checks before dereferencing.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return RESULT_INVALID;
+        };
+        match sender.set_audio_redundancy(frames) {
+            Ok(()) => RESULT_OK,
+            Err(SenderError::Closed) => RESULT_CLOSED,
+            Err(_) => RESULT_INVALID,
+        }
     }
 }
 
@@ -404,21 +431,24 @@ pub unsafe extern "C" fn opv2_sender_set_audio_redundancy(sender: *mut c_void, f
 ///
 /// `sender` must be a live handle; each output pointer must be null or
 /// writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_get_audio_stats(
     sender: *mut c_void,
     out_sent: *mut u64,
     out_retransmits: *mut u64,
 ) {
-    let Some(sender) = sender_ref(sender) else {
-        return;
-    };
-    let stats = sender.stats();
-    if !out_sent.is_null() {
-        *out_sent = stats.audio_sent;
-    }
-    if !out_retransmits.is_null() {
-        *out_retransmits = stats.audio_retransmits;
+    // SAFETY: the caller guarantees `sender` is live and the output pointers are null or writable; every write is null-guarded.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return;
+        };
+        let stats = sender.stats();
+        if !out_sent.is_null() {
+            *out_sent = stats.audio_sent;
+        }
+        if !out_retransmits.is_null() {
+            *out_retransmits = stats.audio_retransmits;
+        }
     }
 }
 
@@ -428,7 +458,7 @@ pub unsafe extern "C" fn opv2_sender_get_audio_stats(
 ///
 /// `sender` must be a live handle. `indices` must point to at least `count`
 /// readable bytes, or be null when `count` is zero. `count` must be at most 255.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_nack(
     sender: *mut c_void,
     frame_id: u32,
@@ -436,24 +466,27 @@ pub unsafe extern "C" fn opv2_sender_nack(
     indices: *const u8,
     count: usize,
 ) -> i32 {
-    let Some(sender) = sender_ref(sender) else {
-        return RESULT_INVALID;
-    };
-    if count == 0 || count > 255 || indices.is_null() {
-        return RESULT_INVALID;
-    }
-    let indices = slice::from_raw_parts(indices, count).to_vec();
-    let request = NackRequest {
-        frame_id,
-        pts_us: 0,
-        fec_group_id,
-        indices,
-    };
-    match sender.nack(request) {
-        Ok(()) => RESULT_OK,
-        Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
-        Err(SenderError::Closed) => RESULT_CLOSED,
-        Err(_) => RESULT_INVALID,
+    // SAFETY: the caller guarantees `sender` is live and `indices` points to `count` readable bytes; count and null checks run before `from_raw_parts`.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return RESULT_INVALID;
+        };
+        if count == 0 || count > 255 || indices.is_null() {
+            return RESULT_INVALID;
+        }
+        let indices = slice::from_raw_parts(indices, count).to_vec();
+        let request = NackRequest {
+            frame_id,
+            pts_us: 0,
+            fec_group_id,
+            indices,
+        };
+        match sender.nack(request) {
+            Ok(()) => RESULT_OK,
+            Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+            Err(SenderError::Closed) => RESULT_CLOSED,
+            Err(_) => RESULT_INVALID,
+        }
     }
 }
 
@@ -465,7 +498,7 @@ pub unsafe extern "C" fn opv2_sender_nack(
 ///
 /// `sender` must be a live handle. `out_decision` must be null or point to
 /// writable storage for [`Opv2Decision`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn opv2_sender_feedback(
     sender: *mut c_void,
@@ -479,26 +512,29 @@ pub unsafe extern "C" fn opv2_sender_feedback(
     playout_queue: u16,
     out_decision: *mut Opv2Decision,
 ) -> i32 {
-    let Some(sender) = sender_ref(sender) else {
-        return RESULT_INVALID;
-    };
-    let report = ReceiverReport {
-        received_packets,
-        lost_packets,
-        nack_requests,
-        fec_recovered_packets,
-        rtt_ms,
-        arrival_gap_p95_ms,
-        decode_queue,
-        playout_queue,
-    };
-    let Ok(decision) = sender.feedback(report) else {
-        return RESULT_INVALID;
-    };
-    if !out_decision.is_null() {
-        *out_decision = decision.into();
+    // SAFETY: the caller guarantees `sender` is live and `out_decision` is null or writable; `sender_ref` null-checks and the write is guarded.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return RESULT_INVALID;
+        };
+        let report = ReceiverReport {
+            received_packets,
+            lost_packets,
+            nack_requests,
+            fec_recovered_packets,
+            rtt_ms,
+            arrival_gap_p95_ms,
+            decode_queue,
+            playout_queue,
+        };
+        let Ok(decision) = sender.feedback(report) else {
+            return RESULT_INVALID;
+        };
+        if !out_decision.is_null() {
+            *out_decision = decision.into();
+        }
+        RESULT_OK
     }
-    RESULT_OK
 }
 
 /// Updates the pacer bitrate.
@@ -506,16 +542,19 @@ pub unsafe extern "C" fn opv2_sender_feedback(
 /// # Safety
 ///
 /// `sender` must be a live handle from [`opv2_sender_new`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_set_bitrate(sender: *mut c_void, bitrate_bps: u32) -> i32 {
-    let Some(sender) = sender_ref(sender) else {
-        return RESULT_INVALID;
-    };
-    match sender.set_bitrate(bitrate_bps) {
-        Ok(()) => RESULT_OK,
-        Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
-        Err(SenderError::Closed) => RESULT_CLOSED,
-        Err(_) => RESULT_INVALID,
+    // SAFETY: the caller guarantees `sender` is a live handle; `sender_ref` null-checks before dereferencing.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return RESULT_INVALID;
+        };
+        match sender.set_bitrate(bitrate_bps) {
+            Ok(()) => RESULT_OK,
+            Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+            Err(SenderError::Closed) => RESULT_CLOSED,
+            Err(_) => RESULT_INVALID,
+        }
     }
 }
 
@@ -524,16 +563,19 @@ pub unsafe extern "C" fn opv2_sender_set_bitrate(sender: *mut c_void, bitrate_bp
 /// # Safety
 ///
 /// `sender` must be a live handle from [`opv2_sender_new`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_set_parity(sender: *mut c_void, parity_shards: u8) -> i32 {
-    let Some(sender) = sender_ref(sender) else {
-        return RESULT_INVALID;
-    };
-    match sender.set_parity(parity_shards) {
-        Ok(()) => RESULT_OK,
-        Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
-        Err(SenderError::Closed) => RESULT_CLOSED,
-        Err(_) => RESULT_INVALID,
+    // SAFETY: the caller guarantees `sender` is a live handle; `sender_ref` null-checks before dereferencing.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return RESULT_INVALID;
+        };
+        match sender.set_parity(parity_shards) {
+            Ok(()) => RESULT_OK,
+            Err(SenderError::QueueFull) => RESULT_QUEUE_FULL,
+            Err(SenderError::Closed) => RESULT_CLOSED,
+            Err(_) => RESULT_INVALID,
+        }
     }
 }
 
@@ -543,16 +585,19 @@ pub unsafe extern "C" fn opv2_sender_set_parity(sender: *mut c_void, parity_shar
 ///
 /// `sender` must be a live handle. `out_stats` must be null or point to writable
 /// storage for [`Opv2SenderStats`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_get_stats(
     sender: *mut c_void,
     out_stats: *mut Opv2SenderStats,
 ) {
-    let Some(sender) = sender_ref(sender) else {
-        return;
-    };
-    if !out_stats.is_null() {
-        *out_stats = sender.stats().into();
+    // SAFETY: the caller guarantees `sender` is live and `out_stats` is null or writable; the write is null-guarded.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return;
+        };
+        if !out_stats.is_null() {
+            *out_stats = sender.stats().into();
+        }
     }
 }
 
@@ -564,21 +609,24 @@ pub unsafe extern "C" fn opv2_sender_get_stats(
 ///
 /// `sender` must be a live handle. Each output pointer must be null or point to
 /// a writable `u64`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_uplink_stats(
     sender: *mut c_void,
     out_accepted: *mut u64,
     out_rejected: *mut u64,
 ) {
-    let Some(sender) = sender_ref(sender) else {
-        return;
-    };
-    let stats = sender.stats();
-    if !out_accepted.is_null() {
-        *out_accepted = stats.uplink_nacks;
-    }
-    if !out_rejected.is_null() {
-        *out_rejected = stats.uplink_rejected;
+    // SAFETY: the caller guarantees `sender` is live and both output pointers are null or writable; every write is null-guarded.
+    unsafe {
+        let Some(sender) = sender_ref(sender) else {
+            return;
+        };
+        let stats = sender.stats();
+        if !out_accepted.is_null() {
+            *out_accepted = stats.uplink_nacks;
+        }
+        if !out_rejected.is_null() {
+            *out_rejected = stats.uplink_rejected;
+        }
     }
 }
 
@@ -588,9 +636,10 @@ pub unsafe extern "C" fn opv2_sender_uplink_stats(
 ///
 /// `sender` must be a live handle from [`opv2_sender_new`] or
 /// [`opv2_sender_new_authenticated`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_local_port(sender: *mut c_void) -> u16 {
-    sender_ref(sender).map_or(0, ThreadedSender::local_port)
+    // SAFETY: the caller guarantees `sender` is a live handle; `sender_ref` null-checks before dereferencing.
+    unsafe { sender_ref(sender).map_or(0, ThreadedSender::local_port) }
 }
 
 /// Releases a sender and joins its worker thread.
@@ -599,17 +648,23 @@ pub unsafe extern "C" fn opv2_sender_local_port(sender: *mut c_void) -> u16 {
 ///
 /// `sender` must be a handle returned by [`opv2_sender_new`] that has not been
 /// freed already. The caller must not use the handle after this call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_sender_free(sender: *mut c_void) {
-    if sender.is_null() {
-        return;
+    // SAFETY: the caller guarantees `sender` is a live handle from `opv2_sender_new` that has not been freed; `Box::from_raw` only runs after the null check.
+    unsafe {
+        if sender.is_null() {
+            return;
+        }
+        drop(Box::from_raw(sender.cast::<ThreadedSender>()));
     }
-    drop(Box::from_raw(sender.cast::<ThreadedSender>()));
 }
 
 unsafe fn sender_ref<'a>(sender: *mut c_void) -> Option<&'a ThreadedSender> {
-    if sender.is_null() {
-        return None;
+    // SAFETY: `sender` is either null or a live `ThreadedSender`; the null check precedes the dereference.
+    unsafe {
+        if sender.is_null() {
+            return None;
+        }
+        Some(&*sender.cast::<ThreadedSender>())
     }
-    Some(&*sender.cast::<ThreadedSender>())
 }

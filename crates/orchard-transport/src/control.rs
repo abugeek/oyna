@@ -207,12 +207,14 @@ mod tests {
     fn rejects_truncated_and_empty_messages() {
         assert!(decode_nack(&[0, 0]).is_err());
         assert!(decode_feedback(&[0; 12]).is_err());
-        assert!(encode_nack(&NackRequest {
-            frame_id: 1,
-            pts_us: 0,
-            fec_group_id: 0,
-            indices: vec![],
-        })
-        .is_err());
+        assert!(
+            encode_nack(&NackRequest {
+                frame_id: 1,
+                pts_us: 0,
+                fec_group_id: 0,
+                indices: vec![],
+            })
+            .is_err()
+        );
     }
 }

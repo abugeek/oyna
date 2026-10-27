@@ -16,7 +16,7 @@ pub mod differ;
 #[cfg(target_os = "windows")]
 pub mod windows_capture;
 
-pub use differ::{compute_dirty_rects_64x64, Rect};
+pub use differ::{Rect, compute_dirty_rects_64x64};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use thiserror::Error;
@@ -119,10 +119,10 @@ impl FramePool {
         let previous = std::mem::replace(&mut self.previous, Arc::clone(&current));
         // The initial `previous` is empty; recycling it would only make the
         // next allocation look reused.
-        if !previous.is_empty() {
-            if let Ok(buffer) = Arc::try_unwrap(previous) {
-                self.spare.push(buffer);
-            }
+        if !previous.is_empty()
+            && let Ok(buffer) = Arc::try_unwrap(previous)
+        {
+            self.spare.push(buffer);
         }
         current
     }

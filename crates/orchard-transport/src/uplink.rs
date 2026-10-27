@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use thiserror::Error;
 
-use crate::control::{decode_nack, encode_nack, ControlError};
+use crate::control::{ControlError, decode_nack, encode_nack};
 use crate::crypto::{CryptoError, MediaCipher, ReplayWindow};
 use crate::nack::NackRequest;
 use crate::packet::{PacketError, PacketHeader, PacketType};
@@ -303,10 +303,12 @@ mod tests {
         let whole = NackRequest::whole_frame(6, 0);
         let encoded = encode_nack(&whole).unwrap();
         let datagram = sealer.seal_encoded_nack(&encoded).unwrap();
-        assert!(opener
-            .open(&datagram, Instant::now())
-            .unwrap()
-            .is_whole_frame());
+        assert!(
+            opener
+                .open(&datagram, Instant::now())
+                .unwrap()
+                .is_whole_frame()
+        );
     }
 
     #[test]
@@ -371,18 +373,24 @@ mod tests {
 
         // Another session's sealer, and another pairing's key.
         let mut other = UplinkSealer::from_token(12, &TOKEN).unwrap();
-        assert!(opener
-            .open(&other.seal_nack(&request(1)).unwrap(), now)
-            .is_err());
+        assert!(
+            opener
+                .open(&other.seal_nack(&request(1)).unwrap(), now)
+                .is_err()
+        );
         let mut stranger = UplinkSealer::from_token(11, &[1u8; 32]).unwrap();
-        assert!(opener
-            .open(&stranger.seal_nack(&request(1)).unwrap(), now)
-            .is_err());
+        assert!(
+            opener
+                .open(&stranger.seal_nack(&request(1)).unwrap(), now)
+                .is_err()
+        );
 
         // None of the rejects advanced the replay window.
-        assert!(opener
-            .open(&sealer.seal_nack(&request(3)).unwrap(), now)
-            .is_ok());
+        assert!(
+            opener
+                .open(&sealer.seal_nack(&request(3)).unwrap(), now)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -401,8 +409,10 @@ mod tests {
         }
         assert_eq!(accepted, MAX_NACKS_PER_WINDOW);
         let later = start + RATE_WINDOW;
-        assert!(opener
-            .open(&sealer.seal_nack(&request(1)).unwrap(), later)
-            .is_ok());
+        assert!(
+            opener
+                .open(&sealer.seal_nack(&request(1)).unwrap(), later)
+                .is_ok()
+        );
     }
 }

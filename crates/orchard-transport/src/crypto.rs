@@ -6,12 +6,12 @@
 //! are authenticated as associated data. The receiver tracks a 128-packet
 //! replay window after successful authentication.
 
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
-use ring::hkdf::{KeyType, Salt, HKDF_SHA256};
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::hkdf::{HKDF_SHA256, KeyType, Salt};
 use ring::rand::{SecureRandom, SystemRandom};
 use thiserror::Error;
 
-use crate::packet::{PacketError, PacketHeader, HEADER_SIZE};
+use crate::packet::{HEADER_SIZE, PacketError, PacketHeader};
 
 /// Flag set on OPV2 datagrams that carry an encrypted payload.
 pub const AUTHENTICATED_FLAG: u8 = 0x10;

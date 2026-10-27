@@ -5,14 +5,14 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
-use tokio::time::{interval, Duration};
+use tokio::time::{Duration, interval};
 use tokio_util::sync::CancellationToken;
 
 use orchardpane_mac_input_bridge::KeyAction;
 use orchardpane_orchard_stream::StreamEngine;
 use orchardpane_rfb_protocol::decoder::{CursorShape, DecodedUpdate};
 use orchardpane_rfb_protocol::{
-    connect_split, Credentials, DirtyRect, OrchardWireControl, RfbError, ServerEvent, ServerInit,
+    Credentials, DirtyRect, OrchardWireControl, RfbError, ServerEvent, ServerInit, connect_split,
 };
 
 /// How long to wait for in-flight replies to drain before sending the lossless
@@ -328,17 +328,16 @@ async fn stop_multicast_receiver(
     if let Some(token) = cancel.take() {
         token.cancel();
     }
-    if let Some(mut handle) = task.take() {
-        if tokio::time::timeout(TASK_SHUTDOWN_TIMEOUT, &mut handle)
+    if let Some(mut handle) = task.take()
+        && tokio::time::timeout(TASK_SHUTDOWN_TIMEOUT, &mut handle)
             .await
             .is_err()
-        {
-            tracing::warn!(
-                timeout_ms = TASK_SHUTDOWN_TIMEOUT.as_millis(),
-                "Multicast receiver ignored cancellation; aborting"
-            );
-            handle.abort();
-        }
+    {
+        tracing::warn!(
+            timeout_ms = TASK_SHUTDOWN_TIMEOUT.as_millis(),
+            "Multicast receiver ignored cancellation; aborting"
+        );
+        handle.abort();
     }
 }
 
@@ -727,10 +726,10 @@ impl MacSessionHandle {
                                 }
                             }
                             SessionCommand::SwitchDisplay(display_id) => {
-                                if is_orchard_host {
-                                    if let Err(e) = writer.send_orchard_control(&OrchardWireControl::SwitchDisplay { display_id }).await {
-                                        tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to send OrchardWireControl::SwitchDisplay");
-                                    }
+                                if is_orchard_host
+                                    && let Err(e) = writer.send_orchard_control(&OrchardWireControl::SwitchDisplay { display_id }).await
+                                {
+                                    tracing::warn!(mac_id = %write_mac_id, error = %e, "Failed to send OrchardWireControl::SwitchDisplay");
                                 }
                             }
                             SessionCommand::KeyEvent { down, keysym } => {
@@ -837,12 +836,13 @@ impl MacSessionHandle {
                         writer.height = barrier.height;
                         pending_full_refresh |= barrier.full_refresh;
 
-                        if is_apple_server && barrier.resized {
-                            if let Err(error) = writer
+                        if is_apple_server
+                            && barrier.resized
+                            && let Err(error) = writer
                                 .send_auto_framebuffer_update(0, 0, writer.width, writer.height)
-                                .await {
-                                tracing::warn!(?error, "writer.send_auto_framebuffer_update failed");
-                            }
+                                .await
+                        {
+                            tracing::warn!(?error, "writer.send_auto_framebuffer_update failed");
                         }
 
                         let mut lossless_settle_completed = false;
@@ -881,23 +881,22 @@ impl MacSessionHandle {
                                 && !lossless_settle_completed
                                 && !awaiting_lossless_settle_frame
                                 && !pending_full_refresh
+                                && let Some((x0, y0, x1, y1)) = barrier.dirty_bounds
                             {
-                                if let Some((x0, y0, x1, y1)) = barrier.dirty_bounds {
-                                    let area = u64::from(x1 - x0) * u64::from(y1 - y0);
-                                    let screen =
-                                        u64::from(barrier.width) * u64::from(barrier.height);
-                                    if screen > 0 && area.saturating_mul(16) >= screen {
-                                        let fast_encodings =
-                                            orchardpane_rfb_protocol::apple_encodings(false);
-                                        if writer.set_encodings(&fast_encodings).await.is_ok() {
-                                            lossy_motion_mode = true;
-                                            pending_lossless_settle = false;
-                                            tracing::debug!(
-                                                mac_id = %write_mac_id,
-                                                area_pct = area.saturating_mul(100) / screen,
-                                                "Large update; switching to fast 0x3ea tier for motion"
-                                            );
-                                        }
+                                let area = u64::from(x1 - x0) * u64::from(y1 - y0);
+                                let screen =
+                                    u64::from(barrier.width) * u64::from(barrier.height);
+                                if screen > 0 && area.saturating_mul(16) >= screen {
+                                    let fast_encodings =
+                                        orchardpane_rfb_protocol::apple_encodings(false);
+                                    if writer.set_encodings(&fast_encodings).await.is_ok() {
+                                        lossy_motion_mode = true;
+                                        pending_lossless_settle = false;
+                                        tracing::debug!(
+                                            mac_id = %write_mac_id,
+                                            area_pct = area.saturating_mul(100) / screen,
+                                            "Large update; switching to fast 0x3ea tier for motion"
+                                        );
                                     }
                                 }
                             }
@@ -1078,16 +1077,16 @@ impl MacSessionHandle {
                             frame_w, frame_h, &rects,
                         );
                         let delivered = broadcast_frame(&dispatch_channels, packed).await;
-                        if delivered == 0 {
-                            if let Err(error) = dispatch_app.emit(
+                        if delivered == 0
+                            && let Err(error) = dispatch_app.emit(
                                 "mac-frame-update",
                                 FrameBatchPayload {
                                     mac_id: dispatch_mac_id.clone(),
                                     rects,
                                 },
-                            ) {
-                                tracing::debug!(?error, "dispatch_app.emit failed");
-                            }
+                            )
+                        {
+                            tracing::debug!(?error, "dispatch_app.emit failed");
                         }
                         frame_w = next_w;
                         frame_h = next_h;
@@ -1097,16 +1096,16 @@ impl MacSessionHandle {
                 let packed =
                     orchardpane_rfb_protocol::pack_binary_frame_batch(frame_w, frame_h, &rects);
                 let delivered = broadcast_frame(&dispatch_channels, packed).await;
-                if delivered == 0 {
-                    if let Err(e) = dispatch_app.emit(
+                if delivered == 0
+                    && let Err(e) = dispatch_app.emit(
                         "mac-frame-update",
                         FrameBatchPayload {
                             mac_id: dispatch_mac_id.clone(),
                             rects,
                         },
-                    ) {
-                        tracing::warn!(mac_id = %dispatch_mac_id, error = %e, "Failed to emit mac-frame-update");
-                    }
+                    )
+                {
+                    tracing::warn!(mac_id = %dispatch_mac_id, error = %e, "Failed to emit mac-frame-update");
                 }
             }
         });
@@ -1427,12 +1426,12 @@ impl MacSessionHandle {
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_lossless_settle_delay, parse_pipeline_depth, send_frame_batch, FrameBarrier,
-        FrameBarrierQueue, FrameBatch, SessionTasks, FRAME_BARRIER_CAPACITY,
-        FRAME_DISPATCH_CAPACITY,
+        FRAME_BARRIER_CAPACITY, FRAME_DISPATCH_CAPACITY, FrameBarrier, FrameBarrierQueue,
+        FrameBatch, SessionTasks, parse_lossless_settle_delay, parse_pipeline_depth,
+        send_frame_batch,
     };
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::sync::mpsc;
     use tokio::time::Duration;
     use tokio_util::sync::CancellationToken;

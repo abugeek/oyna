@@ -18,20 +18,20 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use pake_cpace::CPace;
-use rand::rngs::OsRng;
 use rand::Rng as _;
 use rand::RngCore as _;
+use rand::rngs::OsRng;
 use rustls::pki_types::ServerName;
 use sha2::Sha256;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::time::{timeout, Instant};
-use tokio_rustls::client::TlsStream;
+use tokio::time::{Instant, timeout};
 use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    constant_time_eq, pin_mode_client_config, PairingError, PairingKey, AUTH_TIMEOUT, SERVER_NAME,
+    AUTH_TIMEOUT, PairingError, PairingKey, SERVER_NAME, constant_time_eq, pin_mode_client_config,
 };
 
 /// OPA2 protocol version written on the wire.
@@ -1671,9 +1671,11 @@ mod tests {
         // A v1 PIN token is a deterministic function of the PIN. The v2 token
         // must not be, and must not appear in the transcript.
         let v1_token = *PairingKey::from_pin(PIN).token();
-        assert!(!transcript
-            .windows(v1_token.len())
-            .any(|window| window == v1_token));
+        assert!(
+            !transcript
+                .windows(v1_token.len())
+                .any(|window| window == v1_token)
+        );
         assert_ne!(&v1_token[..], &token[..]);
 
         // An attacker can feed the captured hello to a fresh CPace step 2 with

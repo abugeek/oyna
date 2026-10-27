@@ -14,14 +14,14 @@ use tokio::sync::Mutex;
 
 use host::{HostManager, HostStatus, StartHostRequest};
 use orchardpane_bonjour_discovery::{
-    scan_mac_minis, scan_orchard_hosts, DiscoveredMac, OrchardHost,
+    DiscoveredMac, OrchardHost, scan_mac_minis, scan_orchard_hosts,
 };
 use orchardpane_mac_input_bridge::{MacInputBridge, MacInputConfig, MacSystemGesture};
 use orchardpane_orchard_stream::{
     ControlMessage, StreamEngine, StreamingMetrics, StreamingQualityMode,
 };
 use orchardpane_rfb_protocol::{Credentials, ServerInit};
-use orchardpane_screen_capture::{exclude_window_from_capture, DisplayInfo};
+use orchardpane_screen_capture::{DisplayInfo, exclude_window_from_capture};
 use session::{MacSessionHandle, SessionCommand};
 use tauri::Manager;
 
@@ -187,14 +187,13 @@ async fn send_windows_key(
     };
     if let Some(sym) = keysym {
         let sessions = state.sessions.lock().await;
-        if let Some(handle) = sessions.get(&mac_id) {
-            if let Err(e) = handle
+        if let Some(handle) = sessions.get(&mac_id)
+            && let Err(e) = handle
                 .cmd_tx
                 .send(SessionCommand::KeyEvent { down, keysym: sym })
                 .await
-            {
-                tracing::warn!(%mac_id, error = %e, "Failed to send key event");
-            }
+        {
+            tracing::warn!(%mac_id, error = %e, "Failed to send key event");
         }
     }
     Ok(())
@@ -292,14 +291,13 @@ async fn send_pointer_event(
     y: u16,
 ) -> Result<(), String> {
     let sessions = state.sessions.lock().await;
-    if let Some(handle) = sessions.get(&mac_id) {
-        if let Err(e) = handle
+    if let Some(handle) = sessions.get(&mac_id)
+        && let Err(e) = handle
             .cmd_tx
             .send(SessionCommand::PointerEvent { button_mask, x, y })
             .await
-        {
-            tracing::warn!(%mac_id, error = %e, "Failed to send pointer event");
-        }
+    {
+        tracing::warn!(%mac_id, error = %e, "Failed to send pointer event");
     }
     Ok(())
 }
@@ -328,8 +326,8 @@ async fn send_wheel_event(
         bridge.step_inertia()
     };
 
-    if initial_x != 0 || initial_y != 0 {
-        if let Err(error) = cmd_tx
+    if (initial_x != 0 || initial_y != 0)
+        && let Err(error) = cmd_tx
             .send(SessionCommand::WheelSteps {
                 x,
                 y,
@@ -337,9 +335,8 @@ async fn send_wheel_event(
                 steps_y: initial_y,
             })
             .await
-        {
-            tracing::debug!(?error, "cmd_tx.send failed");
-        }
+    {
+        tracing::debug!(?error, "cmd_tx.send failed");
     }
 
     if state
@@ -662,14 +659,13 @@ async fn trigger_mac_gesture(
 ) -> Result<(), String> {
     let chord = MacInputBridge::synthesize_gesture(gesture);
     let sessions = state.sessions.lock().await;
-    if let Some(handle) = sessions.get(&mac_id) {
-        if let Err(e) = handle
+    if let Some(handle) = sessions.get(&mac_id)
+        && let Err(e) = handle
             .cmd_tx
             .send(SessionCommand::ExecuteChord(chord))
             .await
-        {
-            tracing::warn!(%mac_id, error = %e, "Failed to send gesture chord");
-        }
+    {
+        tracing::warn!(%mac_id, error = %e, "Failed to send gesture chord");
     }
     Ok(())
 }
@@ -681,14 +677,13 @@ async fn send_clipboard_to_mac(
     text: String,
 ) -> Result<(), String> {
     let sessions = state.sessions.lock().await;
-    if let Some(handle) = sessions.get(&mac_id) {
-        if let Err(e) = handle
+    if let Some(handle) = sessions.get(&mac_id)
+        && let Err(e) = handle
             .cmd_tx
             .send(SessionCommand::ClientClipboard(text))
             .await
-        {
-            tracing::warn!(%mac_id, error = %e, "Failed to send clipboard text");
-        }
+    {
+        tracing::warn!(%mac_id, error = %e, "Failed to send clipboard text");
     }
     Ok(())
 }
@@ -707,11 +702,11 @@ async fn upsert_saved_peer(
 ) -> Result<storage::SavedPeerProfile, String> {
     let profile = run_blocking(move || {
         let mut profile = profile;
-        if let Some(pwd) = password {
-            if !pwd.is_empty() {
-                storage::save_keyring_password(&profile.id, &pwd)?;
-                profile.has_saved_password = true;
-            }
+        if let Some(pwd) = password
+            && !pwd.is_empty()
+        {
+            storage::save_keyring_password(&profile.id, &pwd)?;
+            profile.has_saved_password = true;
         }
         let mut peers = storage::load_saved_peers();
         if let Some(idx) = peers.iter().position(|p| p.id == profile.id) {
@@ -795,8 +790,7 @@ async fn start_hosting(
         .map_err(String::from)
 }
 
-const HOST_UNSUPPORTED_MESSAGE: &str =
-    "Screen sharing from this app is only available on Windows for now. \
+const HOST_UNSUPPORTED_MESSAGE: &str = "Screen sharing from this app is only available on Windows for now. \
 On macOS, run the orchardpane-host CLI (macos-host/) and connect to it from here.";
 
 /// Only Windows has a real capture backend; elsewhere `screen-capture` returns synthetic frames.
@@ -1025,27 +1019,32 @@ fn main() {
                     || std::path::Path::new("/tmp/orchard-auto-stream").exists();
                 app_log::append(&format!("setup auto_stream={auto_stream}"));
                 if auto_stream {
-                    if let Some(window) = app.get_webview_window("main") {
-                        std::thread::spawn(move || {
-                            std::thread::sleep(std::time::Duration::from_secs(3));
-                            crate::app_log::append("auto-stream: dispatching DOM event");
-                            for _ in 0..3 {
-                                if let Err(error) = window.eval(
+                    match app.get_webview_window("main") {
+                        Some(window) => {
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_secs(3));
+                                crate::app_log::append("auto-stream: dispatching DOM event");
+                                for _ in 0..3 {
+                                    if let Err(error) = window.eval(
                                     "window.dispatchEvent(new CustomEvent('orchard-open-stream'))",
                                 ) {
                                     tracing::debug!(?error, "window.eval failed");
                                 }
-                                std::thread::sleep(std::time::Duration::from_secs(3));
-                            }
-                            std::thread::sleep(std::time::Duration::from_secs(2));
-                            #[cfg(target_os = "macos")]
-                            {
-                                crate::app_log::append("auto-stream: posting AppKit input probe");
-                                crate::native_video::post_test_input(&window);
-                            }
-                            std::thread::sleep(std::time::Duration::from_secs(1));
-                            crate::app_log::append("auto-stream: dispatching DOM pointer probe");
-                            let script = r"
+                                    std::thread::sleep(std::time::Duration::from_secs(3));
+                                }
+                                std::thread::sleep(std::time::Duration::from_secs(2));
+                                #[cfg(target_os = "macos")]
+                                {
+                                    crate::app_log::append(
+                                        "auto-stream: posting AppKit input probe",
+                                    );
+                                    crate::native_video::post_test_input(&window);
+                                }
+                                std::thread::sleep(std::time::Duration::from_secs(1));
+                                crate::app_log::append(
+                                    "auto-stream: dispatching DOM pointer probe",
+                                );
+                                let script = r"
 (() => {
   const canvas = document.querySelector('canvas');
   if (!canvas) return;
@@ -1063,22 +1062,23 @@ fn main() {
   canvas.dispatchEvent(make('pointerup', 0));
 })();
 ";
-                            if let Err(error) = window.eval(script) {
-                                tracing::debug!(?error, "window.eval failed");
-                            }
-                        });
-                    } else {
-                        app_log::append("auto-stream: main webview not found");
+                                if let Err(error) = window.eval(script) {
+                                    tracing::debug!(?error, "window.eval failed");
+                                }
+                            });
+                        }
+                        _ => {
+                            app_log::append("auto-stream: main webview not found");
+                        }
                     }
                 }
             }
             #[cfg(target_os = "windows")]
-            if let Some(window) = app.get_webview_window("main") {
-                if let Ok(hwnd) = window.hwnd() {
-                    if !exclude_window_from_capture(hwnd.0 as isize, true) {
-                        tracing::warn!("could not exclude the app window from screen capture");
-                    }
-                }
+            if let Some(window) = app.get_webview_window("main")
+                && let Ok(hwnd) = window.hwnd()
+                && !exclude_window_from_capture(hwnd.0 as isize, true)
+            {
+                tracing::warn!("could not exclude the app window from screen capture");
             }
             Ok(())
         })
@@ -1166,8 +1166,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        percent_decode, stream_file_to_peer, transfer_metadata, AppError, FILE_CHUNK_BYTES,
-        FILE_NAME_HEADER, MAC_ID_HEADER,
+        AppError, FILE_CHUNK_BYTES, FILE_NAME_HEADER, MAC_ID_HEADER, percent_decode,
+        stream_file_to_peer, transfer_metadata,
     };
     use crate::session::SessionCommand;
     use serde::Deserialize;
@@ -1283,9 +1283,11 @@ mod tests {
         assert_eq!(reassembled, data);
         assert_eq!(chunks.iter().filter(|chunk| chunk.is_last).count(), 1);
         assert!(chunks.last().is_some_and(|chunk| chunk.is_last));
-        assert!(chunks
-            .windows(2)
-            .all(|pair| pair[0].transfer_id == pair[1].transfer_id));
+        assert!(
+            chunks
+                .windows(2)
+                .all(|pair| pair[0].transfer_id == pair[1].transfer_id)
+        );
         assert_eq!(progress.last().copied(), Some((100, true)));
     }
 

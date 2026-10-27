@@ -47,12 +47,11 @@ pub fn get_local_ip_set() -> HashSet<IpAddr> {
         }
     }
 
-    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("8.8.8.8:80").is_ok() {
-            if let Ok(addr) = sock.local_addr() {
-                ips.insert(addr.ip());
-            }
-        }
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0")
+        && sock.connect("8.8.8.8:80").is_ok()
+        && let Ok(addr) = sock.local_addr()
+    {
+        ips.insert(addr.ip());
     }
 
     ips
@@ -82,10 +81,10 @@ pub fn is_local_address(host: &str) -> bool {
     }
 
     // Check system hostname if resolvable
-    if let Ok(addrs) = format!("{trimmed}:0").parse::<SocketAddr>() {
-        if local_ips.contains(&addrs.ip()) {
-            return true;
-        }
+    if let Ok(addrs) = format!("{trimmed}:0").parse::<SocketAddr>()
+        && local_ips.contains(&addrs.ip())
+    {
+        return true;
     }
 
     false
@@ -146,18 +145,20 @@ pub fn clean_service_fullname(fullname: &str) -> String {
 pub fn pick_primary_ip(addrs: &[IpAddr]) -> Option<IpAddr> {
     // 1. Non-loopback, non-link-local IPv4
     for &addr in addrs {
-        if let IpAddr::V4(v4) = addr {
-            if !v4.is_loopback() && !v4.is_link_local() {
-                return Some(addr);
-            }
+        if let IpAddr::V4(v4) = addr
+            && !v4.is_loopback()
+            && !v4.is_link_local()
+        {
+            return Some(addr);
         }
     }
     // 2. Global / ULA IPv6
     for &addr in addrs {
-        if let IpAddr::V6(v6) = addr {
-            if !v6.is_loopback() && !v6.is_unicast_link_local() {
-                return Some(addr);
-            }
+        if let IpAddr::V6(v6) = addr
+            && !v6.is_loopback()
+            && !v6.is_unicast_link_local()
+        {
+            return Some(addr);
         }
     }
     // 3. Any other IPv4
@@ -292,10 +293,10 @@ pub async fn scan_mac_minis(timeout_ms: u64) -> Vec<DiscoveredMac> {
 
         for host_byte in 1..=254u8 {
             let ip_str = format!("{prefix}.{host_byte}");
-            if let Ok(parsed) = ip_str.parse::<IpAddr>() {
-                if local_ips.contains(&parsed) || seen_ips.contains(&parsed) {
-                    continue;
-                }
+            if let Ok(parsed) = ip_str.parse::<IpAddr>()
+                && (local_ips.contains(&parsed) || seen_ips.contains(&parsed))
+            {
+                continue;
             }
 
             let sem = Arc::clone(&semaphore);
@@ -480,22 +481,24 @@ fn probe_orchard_ports(local_ips: &HashSet<IpAddr>, existing: &[OrchardHost]) ->
             let seen = Arc::clone(&seen);
             let next = Arc::clone(&next);
             let found = Arc::clone(&found);
-            scope.spawn(move || loop {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                let Some(ip) = ips.get(index) else {
-                    break;
-                };
-                let Ok(parsed) = ip.parse::<IpAddr>() else {
-                    continue;
-                };
-                if local_ips.contains(&parsed) || seen.contains(&(ip.clone(), 5901)) {
-                    continue;
-                }
-                let Ok(addr) = format!("{ip}:5901").parse::<SocketAddr>() else {
-                    continue;
-                };
-                if StdTcpStream::connect_timeout(&addr, Duration::from_millis(220)).is_ok() {
-                    if let Ok(mut guard) = found.lock() {
+            scope.spawn(move || {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(ip) = ips.get(index) else {
+                        break;
+                    };
+                    let Ok(parsed) = ip.parse::<IpAddr>() else {
+                        continue;
+                    };
+                    if local_ips.contains(&parsed) || seen.contains(&(ip.clone(), 5901)) {
+                        continue;
+                    }
+                    let Ok(addr) = format!("{ip}:5901").parse::<SocketAddr>() else {
+                        continue;
+                    };
+                    if StdTcpStream::connect_timeout(&addr, Duration::from_millis(220)).is_ok()
+                        && let Ok(mut guard) = found.lock()
+                    {
                         guard.push(OrchardHost {
                             name: format!("OrchardStream Host ({ip})"),
                             ip: ip.clone(),

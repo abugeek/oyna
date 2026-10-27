@@ -1,6 +1,6 @@
 //! 64x64 tile encode/decode throughput for zstd and lz4.
 
-use criterion::{criterion_group, criterion_main, Criterion, Throughput};
+use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use orchardpane_orchard_stream::{TileCompression, ZstdDeltaTileDecoder, ZstdDeltaTileEncoder};
 
 const TILE_BYTES: usize = 64 * 64 * 4;

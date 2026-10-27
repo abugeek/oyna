@@ -1,6 +1,6 @@
 //! Fragment plus Reed-Solomon FEC throughput for a P-frame and an IDR.
 
-use criterion::{criterion_group, criterion_main, Criterion, Throughput};
+use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use orchardpane_transport::{FecConfig, Fragmenter, FrameRef, MAX_DATAGRAM_SIZE};
 
 fn payload(size: usize) -> Vec<u8> {

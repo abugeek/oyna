@@ -1,7 +1,7 @@
 //! RFB Security Type 2 (VNC DES) and Security Type 30 (Apple Remote Desktop DH + AES-128).
 
-use aes::cipher::{BlockEncrypt, KeyInit};
 use aes::Aes128;
+use aes::cipher::{BlockEncrypt, KeyInit};
 use des::Des;
 use md5::{Digest, Md5};
 use num_bigint::BigUint;

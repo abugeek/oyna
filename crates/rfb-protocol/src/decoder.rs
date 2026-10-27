@@ -8,7 +8,7 @@
 //! Screen Sharing, where a short zlib/ZRLE read would otherwise leave permanent
 //! black or stale tiles on screen.
 
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use flate2::{Decompress, FlushDecompress};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;

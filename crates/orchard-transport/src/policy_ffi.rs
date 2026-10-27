@@ -108,7 +108,7 @@ pub struct OpPolicyDecision {
 
 /// Creates a policy. Returns null when no mode is supported or the intent is
 /// invalid. `status` is zero on success and negative on failure.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn op_policy_new(
     capabilities: OpPolicyCapabilities,
     intent: u8,
@@ -135,7 +135,7 @@ pub unsafe extern "C" fn op_policy_new(
 
 /// Creates a policy resumed at a specific mode. Returns null when the mode is
 /// not supported or the intent is invalid. `status` is zero on success.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn op_policy_new_at(
     capabilities: OpPolicyCapabilities,
     intent: u8,
@@ -168,7 +168,7 @@ pub unsafe extern "C" fn op_policy_new_at(
 }
 
 /// Releases a policy handle. Null is ignored.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn op_policy_free(handle: *mut c_void) {
     if !handle.is_null() {
         // SAFETY: A non-null handle came from `op_policy_new` and is freed once.
@@ -177,7 +177,7 @@ pub unsafe extern "C" fn op_policy_free(handle: *mut c_void) {
 }
 
 /// Returns the current mode. A null handle returns a zeroed mode.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn op_policy_mode(handle: *const c_void) -> OpPolicyMode {
     // SAFETY: A non-null handle is a live policy created by `op_policy_new`.
     let Some(policy) = (unsafe { handle.cast::<Policy>().as_ref() }) else {
@@ -187,7 +187,7 @@ pub unsafe extern "C" fn op_policy_mode(handle: *const c_void) -> OpPolicyMode {
 }
 
 /// Evaluates one sample interval. Returns zero on success.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn op_policy_update(
     handle: *mut c_void,
     measurements: OpPolicyMeasurements,
@@ -207,7 +207,7 @@ pub unsafe extern "C" fn op_policy_update(
 }
 
 /// Changes intent and returns the new decision. Returns zero on success.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn op_policy_set_intent(
     handle: *mut c_void,
     intent: u8,
@@ -230,7 +230,7 @@ pub unsafe extern "C" fn op_policy_set_intent(
 }
 
 /// Changes capabilities and returns the new decision. Returns zero on success.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn op_policy_set_capabilities(
     handle: *mut c_void,
     capabilities: OpPolicyCapabilities,

@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 use crate::nack::NackRequest;
-use crate::packet::{frame_checksum, PacketHeader, PacketType};
+use crate::packet::{PacketHeader, PacketType, frame_checksum};
 
 /// OPV1 audio encoding byte for interleaved signed 16-bit little-endian PCM.
 pub const AUDIO_ENCODING_PCM: u8 = 1;
@@ -584,15 +584,15 @@ impl AudioJitter {
             self.stats.duplicates += 1;
             return;
         }
-        if let Some(missing) = self.missing.remove(&ext) {
-            if let Some(first) = missing.first_nack {
-                self.stats.recovered += 1;
-                let sample = now.saturating_duration_since(first);
-                self.srtt = Some(match self.srtt {
-                    None => sample,
-                    Some(current) => (current * 7 + sample) / 8,
-                });
-            }
+        if let Some(missing) = self.missing.remove(&ext)
+            && let Some(first) = missing.first_nack
+        {
+            self.stats.recovered += 1;
+            let sample = now.saturating_duration_since(first);
+            self.srtt = Some(match self.srtt {
+                None => sample,
+                Some(current) => (current * 7 + sample) / 8,
+            });
         }
         // Everything between the previous high-water mark and this frame
         // has now been skipped over by the sender.
@@ -905,9 +905,11 @@ mod tests {
                 .len(),
             1
         );
-        assert!(state
-            .next_datagram(1, 100, FORMAT, 60_000, &[4; 500])
-            .is_err());
+        assert!(
+            state
+                .next_datagram(1, 100, FORMAT, 60_000, &[4; 500])
+                .is_err()
+        );
     }
 
     #[test]

@@ -20,7 +20,7 @@ use std::env;
 use std::error::Error;
 use std::process::ExitCode;
 
-use orchardpane_pairing::{open_paired, open_paired_v2, PairingError, PairingKey};
+use orchardpane_pairing::{PairingError, PairingKey, open_paired, open_paired_v2};
 use tokio::net::TcpStream;
 
 /// Must match the host's own handshake budget; a stalled peer is a failure.

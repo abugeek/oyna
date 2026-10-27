@@ -7,13 +7,13 @@
 
 #![allow(unsafe_code)]
 
-use std::ffi::{c_char, CStr};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ffi::{CStr, c_char};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::slice;
 
-use crate::v2::{PairV2ClientState, PairV2ServerState};
 use crate::PairingError;
+use crate::v2::{PairV2ClientState, PairV2ServerState};
 
 const STATUS_OK: i32 = 0;
 const STATUS_INVALID: i32 = -1;
@@ -96,7 +96,7 @@ unsafe fn copy_out(bytes: &[u8], out: *mut u8, capacity: usize, out_len: *mut us
 ///
 /// `pin` and `client_id` must be valid NUL-terminated UTF-8 strings, and
 /// `binding` must point to 32 readable bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pair_v2_client_new(
     pin: *const c_char,
     client_id: *const c_char,
@@ -133,7 +133,7 @@ pub unsafe extern "C" fn pair_v2_client_new(
 /// # Safety
 ///
 /// `context` must come from [`pair_v2_client_new`] and not be freed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pair_v2_client_hello(
     context: *mut PairV2Context,
     out: *mut u8,
@@ -162,7 +162,7 @@ pub unsafe extern "C" fn pair_v2_client_hello(
 /// `context` must be live, `server_reply` must point to `len` readable bytes,
 /// `out_confirm` to `capacity` writable bytes, and `out_token` to 32 writable
 /// bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pair_v2_client_finish(
     context: *mut PairV2Context,
     server_reply: *const u8,
@@ -209,7 +209,7 @@ pub unsafe extern "C" fn pair_v2_client_finish(
 ///
 /// `context` must be live and `server_confirm` must point to `len` readable
 /// bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pair_v2_client_verify(
     context: *mut PairV2Context,
     server_confirm: *const u8,
@@ -240,7 +240,7 @@ pub unsafe extern "C" fn pair_v2_client_verify(
 ///
 /// `pin` must be a valid NUL-terminated UTF-8 string and `binding` must point
 /// to 32 readable bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pair_v2_server_new(
     pin: *const c_char,
     binding: *const u8,
@@ -273,7 +273,7 @@ pub unsafe extern "C" fn pair_v2_server_new(
 ///
 /// `context` must be live, `hello` must point to `len` readable bytes, and
 /// `out` to `capacity` writable bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pair_v2_server_reply(
     context: *mut PairV2Context,
     hello: *const u8,
@@ -311,7 +311,7 @@ pub unsafe extern "C" fn pair_v2_server_reply(
 ///
 /// `context` must be live, `confirm` must point to `len` readable bytes, and
 /// all output pointers must be valid for the given capacities.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pair_v2_server_verify(
     context: *mut PairV2Context,
     confirm: *const u8,
@@ -372,7 +372,7 @@ pub unsafe extern "C" fn pair_v2_server_verify(
 ///
 /// `context` must come from a `pair_v2_*_new` function and must not be used
 /// afterwards. It must not be freed twice.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pair_v2_ctx_free(context: *mut PairV2Context) {
     if context.is_null() {
         return;

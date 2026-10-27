@@ -11,19 +11,19 @@ use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use orchardpane_mac_input_bridge::MacInputBridge;
-use orchardpane_pairing::{open_paired, open_paired_v2, PairingError, PairingKey};
+use orchardpane_pairing::{PairingError, PairingKey, open_paired, open_paired_v2};
 use orchardpane_transport::codec::{self, Codec};
 use orchardpane_transport::{
-    encode_feedback, encode_nack, AudioDatagram, AudioJitter, CompletedFrame, FrameReorderer,
-    NackPolicy, Receiver, ReleasedAudio, AUDIO_ENCODING_OPUS, HELLO_ACK_UPLINK_OFFSET,
-    HELLO_SESSION_KEYS, SESSION_KEYS, SESSION_NONCE_LEN, UPLINK_NACK,
+    AUDIO_ENCODING_OPUS, AudioDatagram, AudioJitter, CompletedFrame, FrameReorderer,
+    HELLO_ACK_UPLINK_OFFSET, HELLO_SESSION_KEYS, NackPolicy, Receiver, ReleasedAudio, SESSION_KEYS,
+    SESSION_NONCE_LEN, UPLINK_NACK, encode_feedback, encode_nack,
 };
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
@@ -477,13 +477,13 @@ impl std::fmt::Debug for StreamManager {
 
 impl Drop for StreamManager {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.windows_host.lock() {
-            if let Some(host) = guard.take() {
-                if let Err(error) = host.shutdown_tx.send(true) {
-                    tracing::debug!(%error, "windows host already stopped");
-                }
-                host.task.abort();
+        if let Ok(mut guard) = self.windows_host.lock()
+            && let Some(host) = guard.take()
+        {
+            if let Err(error) = host.shutdown_tx.send(true) {
+                tracing::debug!(%error, "windows host already stopped");
             }
+            host.task.abort();
         }
     }
 }
@@ -1537,10 +1537,10 @@ fn spawn_udp_reader(
                             Some(uplink) => uplink.send(&udp.socket, &mut receiver, &payload, now).await,
                             None => false,
                         };
-                        if !sent {
-                            if let Err(error) = tx.try_send(packet(TYPE_NACK, 0, &payload)) {
-                                tracing::debug!(%error, "TCP NACK dropped");
-                            }
+                        if !sent
+                            && let Err(error) = tx.try_send(packet(TYPE_NACK, 0, &payload))
+                        {
+                            tracing::debug!(%error, "TCP NACK dropped");
                         }
                     }
                     let output = reorderer.flush(now);

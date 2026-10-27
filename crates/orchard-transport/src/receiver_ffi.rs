@@ -3,8 +3,8 @@
 #![allow(unsafe_code, clippy::missing_safety_doc)]
 
 use crate::{
-    encode_feedback, encode_nack, AudioJitter, CompletedFrame, FrameReorderer, NackPolicy,
-    Receiver, ReleasedAudio,
+    AudioJitter, CompletedFrame, FrameReorderer, NackPolicy, Receiver, ReleasedAudio,
+    encode_feedback, encode_nack,
 };
 use std::{
     collections::VecDeque,
@@ -159,7 +159,7 @@ pub struct Opv2AudioStats {
     pub malformed: u64,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn opv2_receiver_new(session_id: u32) -> *mut c_void {
     Box::into_raw(Box::new(ReceiverHandle::new(Receiver::with_limits(
         session_id,
@@ -175,7 +175,7 @@ pub extern "C" fn opv2_receiver_new(session_id: u32) -> *mut c_void {
 ///
 /// `token` must point to `token_len` readable bytes; exactly 32 bytes are
 /// required. The returned handle must be freed with [`opv2_receiver_free`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_new_authenticated(
     session_id: u32,
     token: *const u8,
@@ -203,7 +203,7 @@ pub unsafe extern "C" fn opv2_receiver_new_authenticated(
 ///
 /// `token` must point to 32 readable bytes and `nonce` to 16. The returned handle must be
 /// freed with [`opv2_receiver_free`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_new_authenticated_session(
     session_id: u32,
     token: *const u8,
@@ -233,7 +233,7 @@ pub unsafe extern "C" fn opv2_receiver_new_authenticated_session(
 
 /// # Safety
 /// Handle must be live, exclusively accessed, and bytes must name len readable bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_ingest(
     handle: *mut c_void,
     bytes: *const u8,
@@ -271,7 +271,7 @@ pub unsafe extern "C" fn opv2_receiver_ingest(
 
 /// # Safety
 /// Handle must be live and exclusively accessed; out must be writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_pop(
     handle: *mut c_void,
     out: *mut Opv2ReceivedFrame,
@@ -303,7 +303,7 @@ pub unsafe extern "C" fn opv2_receiver_pop(
 ///
 /// # Safety
 /// Handle must be live and exclusively accessed; out must be writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_pop_audio(
     handle: *mut c_void,
     out: *mut Opv2ReceivedAudio,
@@ -338,7 +338,7 @@ pub unsafe extern "C" fn opv2_receiver_pop_audio(
 ///
 /// # Safety
 /// Handle must be live and exclusively accessed; out must be writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_audio_stats(
     handle: *mut c_void,
     out: *mut Opv2AudioStats,
@@ -367,7 +367,7 @@ pub unsafe extern "C" fn opv2_receiver_audio_stats(
 /// Poll reorder deadlines and encode NACKs for the caller's TCP control plane.
 /// # Safety
 /// Handle must be live and exclusively accessed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_poll(handle: *mut c_void) -> u8 {
     if handle.is_null() {
         return 0;
@@ -384,19 +384,18 @@ pub unsafe extern "C" fn opv2_receiver_poll(handle: *mut c_void) -> u8 {
         .receiver
         .nack_candidates(now, NackPolicy::adaptive(rtt))
     {
-        if receiver.controls.len() < 64 {
-            if let Ok(encoded) = encode_nack(&nack) {
-                receiver.controls.push_back(encoded);
-            }
+        if receiver.controls.len() < 64
+            && let Ok(encoded) = encode_nack(&nack)
+        {
+            receiver.controls.push_back(encoded);
         }
     }
     receiver.pump_audio(now);
-    if let Some(nack) = receiver.audio.nack(now) {
-        if receiver.controls.len() < 64 {
-            if let Ok(encoded) = encode_nack(&nack) {
-                receiver.controls.push_back(encoded);
-            }
-        }
+    if let Some(nack) = receiver.audio.nack(now)
+        && receiver.controls.len() < 64
+        && let Ok(encoded) = encode_nack(&nack)
+    {
+        receiver.controls.push_back(encoded);
     }
     let spacing = MIN_KEYFRAME_INTERVAL.max(rtt.unwrap_or_default() * 2);
     let due = receiver
@@ -413,7 +412,7 @@ pub unsafe extern "C" fn opv2_receiver_poll(handle: *mut c_void) -> u8 {
 
 /// # Safety
 /// Handle must be live and exclusively accessed, data and len must be writable.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_control(
     handle: *mut c_void,
     data: *mut *const u8,
@@ -441,7 +440,7 @@ pub unsafe extern "C" fn opv2_receiver_control(
 ///
 /// # Safety
 /// Handle must be live and exclusively accessed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_repair_rtt_us(handle: *mut c_void) -> u32 {
     if handle.is_null() {
         return 0;
@@ -467,7 +466,7 @@ pub unsafe extern "C" fn opv2_receiver_repair_rtt_us(handle: *mut c_void) -> u32
 /// # Safety
 /// Handle must be live and exclusively accessed; `control` must name
 /// `control_len` readable bytes and `out` `out_cap` writable bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_seal_nack(
     handle: *mut c_void,
     control: *const u8,
@@ -497,7 +496,7 @@ pub unsafe extern "C" fn opv2_receiver_seal_nack(
 
 /// # Safety
 /// Handle must be live and exclusively accessed; out must have at least 28 bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_report(
     handle: *mut c_void,
     out: *mut u8,
@@ -524,7 +523,7 @@ pub unsafe extern "C" fn opv2_receiver_report(
 
 /// # Safety
 /// Handle must have been created by new and must not be freed more than once.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opv2_receiver_free(handle: *mut c_void) {
     if !handle.is_null() {
         // SAFETY: The caller transfers exclusive ownership of the Box back once.

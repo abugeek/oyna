@@ -8,21 +8,21 @@ pub mod limits;
 pub mod server;
 
 pub use server::{
-    build_server_cut_text, encode_orchard_xor_rect, encode_raw_rect, encode_zrle_rect,
-    start_rfb_server, start_rfb_server_shared, start_rfb_server_shared_with_timeouts,
-    start_rfb_server_with_timeouts, GuestEvent, GuestInfo, HostAuthMode, HostConfig,
-    HostServerHandle, ServerFrame, ServerRect, SharedServerFrame,
+    GuestEvent, GuestInfo, HostAuthMode, HostConfig, HostServerHandle, ServerFrame, ServerRect,
+    SharedServerFrame, build_server_cut_text, encode_orchard_xor_rect, encode_raw_rect,
+    encode_zrle_rect, start_rfb_server, start_rfb_server_shared,
+    start_rfb_server_shared_with_timeouts, start_rfb_server_with_timeouts,
 };
 
 use bytes::{BufMut, BytesMut};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 use crate::auth::{authenticate_apple_ard, authenticate_vnc_des};
-use crate::decoder::{validate_framebuffer_size, DecodedUpdate, FrameDecoder};
+use crate::decoder::{DecodedUpdate, FrameDecoder, validate_framebuffer_size};
 use crate::encodings::{Encoding, PixelFormat};
 use crate::limits::{
     HANDSHAKE_TIMEOUT, MAX_CUT_TEXT_LEN, MAX_DESKTOP_NAME_LEN, MAX_REASON_LEN, MAX_WIRE_CONTROL_LEN,

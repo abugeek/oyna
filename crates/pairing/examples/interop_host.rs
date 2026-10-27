@@ -28,7 +28,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use orchardpane_pairing::{
-    accept_pairing, HostIdentity, PairingError, PairingPolicy, PinPolicy, PinTracker, ServerAuth,
+    HostIdentity, PairingError, PairingPolicy, PinPolicy, PinTracker, ServerAuth, accept_pairing,
 };
 use tokio::net::TcpListener;
 

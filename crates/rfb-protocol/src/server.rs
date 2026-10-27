@@ -4,14 +4,14 @@
 //! multi-client frame broadcasting with continuous updates and ZRLE/Raw rectangle encoding.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, mpsc, Mutex, Notify};
+use tokio::sync::{Mutex, Notify, broadcast, mpsc};
 
 use crate::auth::compute_vnc_response;
 use crate::encodings::PixelFormat;
@@ -744,10 +744,10 @@ impl HostServerHandle {
     }
 
     pub fn broadcast_control(&self, msg: OrchardWireControl) {
-        if matches!(msg, OrchardWireControl::DisplayList { .. }) {
-            if let Ok(mut guard) = self.latest_display_list.write() {
-                *guard = Some(msg.clone());
-            }
+        if matches!(msg, OrchardWireControl::DisplayList { .. })
+            && let Ok(mut guard) = self.latest_display_list.write()
+        {
+            *guard = Some(msg.clone());
         }
         if let Err(error) = self.control_tx.send(msg) {
             tracing::debug!(?error, "control_tx.send failed");
@@ -1328,17 +1328,17 @@ where
             tokio::select! {
                 () = orchard_caps_notify_writer.notified() => {
                     let cached = latest_display_list_writer.read().ok().and_then(|g| g.clone());
-                    if let Some(ctrl) = cached {
-                        if last_sent_display_list.as_ref() != Some(&ctrl) {
-                            last_sent_display_list = Some(ctrl.clone());
-                            if let Ok(json_bytes) = serde_json::to_vec(&ctrl) {
-                                let mut ctrl_msg = Vec::with_capacity(5 + json_bytes.len());
-                                ctrl_msg.push(252u8);
-                                ctrl_msg.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
-                                ctrl_msg.extend_from_slice(&json_bytes);
-                                if writer.write_all(&ctrl_msg).await.is_err() || writer.flush().await.is_err() {
-                                    break;
-                                }
+                    if let Some(ctrl) = cached
+                        && last_sent_display_list.as_ref() != Some(&ctrl)
+                    {
+                        last_sent_display_list = Some(ctrl.clone());
+                        if let Ok(json_bytes) = serde_json::to_vec(&ctrl) {
+                            let mut ctrl_msg = Vec::with_capacity(5 + json_bytes.len());
+                            ctrl_msg.push(252u8);
+                            ctrl_msg.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
+                            ctrl_msg.extend_from_slice(&json_bytes);
+                            if writer.write_all(&ctrl_msg).await.is_err() || writer.flush().await.is_err() {
+                                break;
                             }
                         }
                     }
@@ -1363,38 +1363,37 @@ where
                     }
                 }
                 ctrl_res = control_rx.recv() => {
-                    if let Ok(ctrl) = ctrl_res {
-                        if orchard_stream_writer.load(Ordering::Relaxed) {
-                            if matches!(ctrl, OrchardWireControl::DisplayList { .. }) {
-                                if last_sent_display_list.as_ref() == Some(&ctrl) {
-                                    continue;
-                                }
-                                last_sent_display_list = Some(ctrl.clone());
+                    if let Ok(ctrl) = ctrl_res
+                        && orchard_stream_writer.load(Ordering::Relaxed)
+                    {
+                        if matches!(ctrl, OrchardWireControl::DisplayList { .. }) {
+                            if last_sent_display_list.as_ref() == Some(&ctrl) {
+                                continue;
                             }
-                            if let Ok(json_bytes) = serde_json::to_vec(&ctrl) {
-                                let mut ctrl_msg = Vec::with_capacity(5 + json_bytes.len());
-                                ctrl_msg.push(252u8);
-                                ctrl_msg.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
-                                ctrl_msg.extend_from_slice(&json_bytes);
-                                if writer.write_all(&ctrl_msg).await.is_err() || writer.flush().await.is_err() {
-                                    break;
-                                }
+                            last_sent_display_list = Some(ctrl.clone());
+                        }
+                        if let Ok(json_bytes) = serde_json::to_vec(&ctrl) {
+                            let mut ctrl_msg = Vec::with_capacity(5 + json_bytes.len());
+                            ctrl_msg.push(252u8);
+                            ctrl_msg.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
+                            ctrl_msg.extend_from_slice(&json_bytes);
+                            if writer.write_all(&ctrl_msg).await.is_err() || writer.flush().await.is_err() {
+                                break;
                             }
                         }
                     }
                 }
                 audio_res = audio_rx.recv() => {
-                    if let Ok(pkt) = audio_res {
-                        if orchard_stream_writer.load(Ordering::Relaxed) {
-                            if let Ok(json_bytes) = serde_json::to_vec(&pkt) {
-                                let mut audio_msg = Vec::with_capacity(5 + json_bytes.len());
-                                audio_msg.push(253u8);
-                                audio_msg.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
-                                audio_msg.extend_from_slice(&json_bytes);
-                                if writer.write_all(&audio_msg).await.is_err() || writer.flush().await.is_err() {
-                                    break;
-                                }
-                            }
+                    if let Ok(pkt) = audio_res
+                        && orchard_stream_writer.load(Ordering::Relaxed)
+                        && let Ok(json_bytes) = serde_json::to_vec(&pkt)
+                    {
+                        let mut audio_msg = Vec::with_capacity(5 + json_bytes.len());
+                        audio_msg.push(253u8);
+                        audio_msg.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
+                        audio_msg.extend_from_slice(&json_bytes);
+                        if writer.write_all(&audio_msg).await.is_err() || writer.flush().await.is_err() {
+                            break;
                         }
                     }
                 }
@@ -1469,19 +1468,19 @@ where
                         break;
                     }
 
-                    if send_cursor {
-                        if let Some((cx, cy)) = frame_cursor {
-                            let mut cursor_hdr = [0u8; 12];
-                            cursor_hdr[0..2].copy_from_slice(&cx.to_be_bytes());
-                            cursor_hdr[2..4].copy_from_slice(&cy.to_be_bytes());
-                            cursor_hdr[4..6].copy_from_slice(&0u16.to_be_bytes()); // width = 0
-                            cursor_hdr[6..8].copy_from_slice(&0u16.to_be_bytes()); // height = 0
-                            cursor_hdr[8..12].copy_from_slice(&(-232i32).to_be_bytes()); // CursorPos pseudo-encoding
-                            if writer.write_all(&cursor_hdr).await.is_err() {
-                                break;
-                            }
-                            last_cursor_pos = Some((cx, cy));
+                    if send_cursor
+                        && let Some((cx, cy)) = frame_cursor
+                    {
+                        let mut cursor_hdr = [0u8; 12];
+                        cursor_hdr[0..2].copy_from_slice(&cx.to_be_bytes());
+                        cursor_hdr[2..4].copy_from_slice(&cy.to_be_bytes());
+                        cursor_hdr[4..6].copy_from_slice(&0u16.to_be_bytes()); // width = 0
+                        cursor_hdr[6..8].copy_from_slice(&0u16.to_be_bytes()); // height = 0
+                        cursor_hdr[8..12].copy_from_slice(&(-232i32).to_be_bytes()); // CursorPos pseudo-encoding
+                        if writer.write_all(&cursor_hdr).await.is_err() {
+                            break;
                         }
+                        last_cursor_pos = Some((cx, cy));
                     }
 
                     let use_orchard = orchard_stream_writer.load(Ordering::Relaxed);
@@ -1799,7 +1798,9 @@ mod tests {
                         3 => "A",
                         _ => "?",
                     };
-                    panic!("Pixel mismatch at pixel {pixel_idx} channel {channel} (byte {idx}): got {got}, expected {exp}");
+                    panic!(
+                        "Pixel mismatch at pixel {pixel_idx} channel {channel} (byte {idx}): got {got}, expected {exp}"
+                    );
                 }
             }
         }
@@ -2139,31 +2140,39 @@ mod tests {
 
     #[test]
     fn view_only_gate_covers_every_state_changing_message() {
-        assert!(ClientMessage::Key {
-            down: true,
-            keysym: 0x41
-        }
-        .requires_control());
-        assert!(ClientMessage::Pointer {
-            button_mask: 1,
-            x: 0,
-            y: 0
-        }
-        .requires_control());
+        assert!(
+            ClientMessage::Key {
+                down: true,
+                keysym: 0x41
+            }
+            .requires_control()
+        );
+        assert!(
+            ClientMessage::Pointer {
+                button_mask: 1,
+                x: 0,
+                y: 0
+            }
+            .requires_control()
+        );
         assert!(ClientMessage::CutText(Vec::new()).requires_control());
-        assert!(ClientMessage::FileChunk(WireChunk {
-            transfer_id: 1,
-            file_name: "x".to_string(),
-            offset: 0,
-            total_bytes: 1,
-            data: vec![1],
-            is_last: true,
-        })
-        .requires_control());
-        assert!(ClientMessage::Control(OrchardWireControl::SetQualityMode {
-            mode: "HighFramerate".to_string()
-        })
-        .requires_control());
+        assert!(
+            ClientMessage::FileChunk(WireChunk {
+                transfer_id: 1,
+                file_name: "x".to_string(),
+                offset: 0,
+                total_bytes: 1,
+                data: vec![1],
+                is_last: true,
+            })
+            .requires_control()
+        );
+        assert!(
+            ClientMessage::Control(OrchardWireControl::SetQualityMode {
+                mode: "HighFramerate".to_string()
+            })
+            .requires_control()
+        );
         assert!(
             ClientMessage::Control(OrchardWireControl::SwitchDisplay { display_id: 1 })
                 .requires_control()

@@ -246,9 +246,11 @@ mod tests {
             })
             .count();
         assert_eq!(headers.len(), data_packets);
-        assert!(headers
-            .iter()
-            .all(|header| header.packet_type == PacketType::Video));
+        assert!(
+            headers
+                .iter()
+                .all(|header| header.packet_type == PacketType::Video)
+        );
         assert!(headers.iter().all(|header| header.is_retransmit()));
         let fragments: Vec<u16> = headers.iter().map(|header| header.fragment_index).collect();
         let mut sorted = fragments.clone();

@@ -338,43 +338,42 @@ impl FecDecoder {
         }
 
         // If exactly 1 data chunk is missing and we have parity, reconstruct it!
-        if entry.received_data.len() == (k as usize).saturating_sub(1) {
-            if let Some(ref parity) = entry.parity {
-                let mut missing_index = None;
+        if entry.received_data.len() == (k as usize).saturating_sub(1)
+            && let Some(ref parity) = entry.parity
+        {
+            let mut missing_index = None;
+            for i in 0..k {
+                if !entry.received_data.contains_key(&i) {
+                    missing_index = Some(i);
+                    break;
+                }
+            }
+
+            if let Some(missing_idx) = missing_index {
+                let known_bytes_sum: u32 =
+                    entry.received_data.values().map(|c| c.len() as u32).sum();
+                let missing_len = entry.total_data_bytes.saturating_sub(known_bytes_sum) as usize;
+
+                let mut recovered = vec![0u8; missing_len];
+                for (byte_i, rec_byte) in recovered.iter_mut().enumerate() {
+                    let mut b = parity.get(byte_i).copied().unwrap_or(0);
+                    for chunk in entry.received_data.values() {
+                        b ^= chunk.get(byte_i).copied().unwrap_or(0);
+                    }
+                    *rec_byte = b;
+                }
+
+                entry.received_data.insert(missing_idx, recovered);
+
+                // Now assemble full group
+                let mut assembled = Vec::with_capacity(entry.total_data_bytes as usize);
                 for i in 0..k {
-                    if !entry.received_data.contains_key(&i) {
-                        missing_index = Some(i);
-                        break;
+                    if let Some(chunk) = entry.received_data.get(&i) {
+                        assembled.extend_from_slice(chunk);
                     }
                 }
-
-                if let Some(missing_idx) = missing_index {
-                    let known_bytes_sum: u32 =
-                        entry.received_data.values().map(|c| c.len() as u32).sum();
-                    let missing_len =
-                        entry.total_data_bytes.saturating_sub(known_bytes_sum) as usize;
-
-                    let mut recovered = vec![0u8; missing_len];
-                    for (byte_i, rec_byte) in recovered.iter_mut().enumerate() {
-                        let mut b = parity.get(byte_i).copied().unwrap_or(0);
-                        for chunk in entry.received_data.values() {
-                            b ^= chunk.get(byte_i).copied().unwrap_or(0);
-                        }
-                        *rec_byte = b;
-                    }
-
-                    entry.received_data.insert(missing_idx, recovered);
-
-                    // Now assemble full group
-                    let mut assembled = Vec::with_capacity(entry.total_data_bytes as usize);
-                    for i in 0..k {
-                        if let Some(chunk) = entry.received_data.get(&i) {
-                            assembled.extend_from_slice(chunk);
-                        }
-                    }
-                    self.mark_completed(gid);
-                    return Ok(Some((gid, assembled, is_last)));
-                }
+                self.mark_completed(gid);
+                return Ok(Some((gid, assembled, is_last)));
             }
         }
 

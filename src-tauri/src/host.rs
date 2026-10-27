@@ -10,12 +10,12 @@
 use crate::AppError;
 use orchardpane_pairing::{PinPolicy, PinTracker, PinUpdate};
 use orchardpane_rfb_protocol::{GuestInfo, HostAuthMode};
-use orchardpane_screen_capture::{enumerate_displays, exclude_window_from_capture, DisplayInfo};
+use orchardpane_screen_capture::{DisplayInfo, enumerate_displays, exclude_window_from_capture};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
 /// How long the host task may take to honour the shutdown watch before it is
@@ -426,8 +426,8 @@ impl HostManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn test_session(task_handle: JoinHandle<()>) -> ActiveHostSession {
         let (shutdown_tx, _shutdown_rx) = watch::channel(false);
@@ -451,10 +451,12 @@ mod tests {
         assert!(manager.kick_guest("guest-1").await.is_err());
         assert!(manager.set_guest_permission("guest-1", true).await.is_err());
         assert!(manager.switch_display(2).await.is_err());
-        assert!(manager
-            .send_host_clipboard("hello".to_string())
-            .await
-            .is_err());
+        assert!(
+            manager
+                .send_host_clipboard("hello".to_string())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

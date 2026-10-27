@@ -12,22 +12,22 @@
     clippy::cast_possible_truncation
 )]
 
-use std::ffi::{c_void, CString};
+use std::ffi::{CString, c_void};
 
+use jni::JNIEnv;
 use jni::objects::{JByteArray, JIntArray, JLongArray, JObject, JString};
 use jni::sys::{jboolean, jint, jlong};
-use jni::JNIEnv;
 
 use crate::ffi::{
-    opv2_sender_feedback, opv2_sender_free, opv2_sender_get_stats, opv2_sender_local_port,
-    opv2_sender_nack, opv2_sender_new, opv2_sender_new_authenticated,
+    Opv2Decision, Opv2SenderStats, opv2_sender_feedback, opv2_sender_free, opv2_sender_get_stats,
+    opv2_sender_local_port, opv2_sender_nack, opv2_sender_new, opv2_sender_new_authenticated,
     opv2_sender_new_authenticated_session, opv2_sender_send_audio, opv2_sender_send_frame,
-    opv2_sender_set_bitrate, Opv2Decision, Opv2SenderStats,
+    opv2_sender_set_bitrate,
 };
 
 const INVALID: jint = -1;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeNew(
     mut env: JNIEnv<'_>,
@@ -116,7 +116,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeNew(
     handle as jlong
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeSendFrame(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -146,7 +146,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeSendFrame(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeSendAudio(
     env: JNIEnv<'_>,
@@ -187,7 +187,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeSendAudio(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeNack(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -216,7 +216,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeNack(
 
 /// Applies a receiver report. `out` receives four ints: target bitrate (bps),
 /// FEC parity shards, `changed | reason << 8`, and resolution percent.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeFeedback(
     env: JNIEnv<'_>,
@@ -265,7 +265,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeFeedback(
     status
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeSetBitrate(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -279,7 +279,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeSetBitrate(
     unsafe { opv2_sender_set_bitrate(handle as *mut c_void, bitrate_bps as u32) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeLocalPort(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -294,7 +294,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeLocalPort(
 
 /// Fills `out` with: frames sent, packets sent, bytes sent, dropped frames,
 /// dropped packets, retransmits, send errors.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeStats(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -321,7 +321,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeStats(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Sender_nativeFree(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
