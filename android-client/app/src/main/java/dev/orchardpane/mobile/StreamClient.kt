@@ -645,7 +645,7 @@ class StreamClient(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (timeout: SocketTimeoutException) {
-                Log.e(TAG, "timeout")
+                Log.e(TAG, "timeout: ${timeout.message}")
                 if (currentCoroutineContext().isActive) {
                     _status.value = "stream timeout; reconnecting"
                 }
@@ -660,7 +660,7 @@ class StreamClient(
                     _status.value = "disconnected; reconnecting"
                 }
             } catch (busy: HostBusyException) {
-                Log.w(TAG, "host busy")
+                Log.w(TAG, "host busy: ${busy.message}")
                 if (currentCoroutineContext().isActive) {
                     _status.value = "host already streaming to another client; retrying"
                 }

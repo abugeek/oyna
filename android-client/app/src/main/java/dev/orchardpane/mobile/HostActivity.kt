@@ -92,7 +92,9 @@ class HostActivity : Activity() {
             addView(button("Enable touch control") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
             addView(button("Start sharing") { requestCapture() }, matchWidth(16.dp))
             addView(button("Stop sharing") {
-                startService(Intent(this@HostActivity, ScreenHostService::class.java).setAction(ScreenHostService.ACTION_STOP))
+                val stopIntent = Intent(this@HostActivity, ScreenHostService::class.java)
+                    .setAction(ScreenHostService.ACTION_STOP)
+                startService(stopIntent)
                 status.text = "Sharing stopped."
             })
         }
@@ -110,7 +112,11 @@ class HostActivity : Activity() {
         refreshCode()
         val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
             ?.contains("$packageName/${RemoteInputService::class.java.name}") == true
-        accessibilityView.text = if (enabled) "Touch control is enabled." else "Touch control is off: viewers can only watch."
+        accessibilityView.text = if (enabled) {
+            "Touch control is enabled."
+        } else {
+            "Touch control is off: viewers can only watch."
+        }
     }
 
     override fun onDestroy() {

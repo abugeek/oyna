@@ -166,8 +166,12 @@ class ScreenHostService : Service() {
 
     private fun startInForeground() {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Screen sharing", NotificationManager.IMPORTANCE_LOW))
-        manager.createNotificationChannel(NotificationChannel(CONSENT_CHANNEL, "Viewer requests", NotificationManager.IMPORTANCE_HIGH))
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Screen sharing", NotificationManager.IMPORTANCE_LOW),
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(CONSENT_CHANNEL, "Viewer requests", NotificationManager.IMPORTANCE_HIGH),
+        )
         val notification = Notification.Builder(this, CHANNEL)
             .setContentTitle("OrchardPane is sharing this screen")
             .setContentText("Viewers on your network can ask to watch. Stop sharing to end.")
@@ -223,11 +227,18 @@ class ScreenHostService : Service() {
             "orchardpane-host", width, height, densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null,
         )
-        getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        getSystemService(DisplayManager::class.java)
+            .registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
         audio = PlaybackAudioCapture(this, projection, streamStartUs) { opus, ptsUs ->
             val session = synchronized(clientLock) { client }
             if (session != null && session.ready && session.audioOn) {
-                session.sender?.sendAudio(opus, ptsUs, PlaybackAudioCapture.SAMPLE_RATE, 2, PlaybackAudioCapture.FRAME_US)
+                session.sender?.sendAudio(
+                    opus,
+                    ptsUs,
+                    PlaybackAudioCapture.SAMPLE_RATE,
+                    2,
+                    PlaybackAudioCapture.FRAME_US,
+                )
             }
         }
         running.set(true)
@@ -250,7 +261,8 @@ class ScreenHostService : Service() {
                 server = socket
                 thread(name = "orchard-accept") { acceptLoop(socket) }
                 advertise(store != null)
-                Log.i(TAG, "listening on port $PORT, ${if (store != null) "pinned TLS pairing" else "unpaired LAN mode"}")
+                val modeLabel = if (store != null) "pinned TLS pairing" else "unpaired LAN mode"
+                Log.i(TAG, "listening on port $PORT, $modeLabel")
             } catch (error: Exception) {
                 Log.e(TAG, "could not start host listener", error)
                 stopSelf()
@@ -290,8 +302,8 @@ class ScreenHostService : Service() {
      * size. The display listener runs on the main thread.
      */
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) {}
-        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
         override fun onDisplayChanged(displayId: Int) {
             if (displayId != Display.DEFAULT_DISPLAY || !running.get()) return
             val (newWidth, newHeight) = captureSize()
@@ -503,7 +515,13 @@ class ScreenHostService : Service() {
             session.close()
             if (synchronized(clientLock) { client } == null) audio?.stop()
             session.sender?.let { sender ->
-                sender.stats()?.let { Log.i(TAG, "OPV2 sender: ${it[0]} frames, ${it[1]} packets, ${it[3]} dropped frames, ${it[5]} retransmits") }
+                sender.stats()?.let {
+                    Log.i(
+                        TAG,
+                        "OPV2 sender: ${it[0]} frames, ${it[1]} packets, " +
+                            "${it[3]} dropped frames, ${it[5]} retransmits",
+                    )
+                }
                 sender.close()
             }
         }
@@ -513,7 +531,11 @@ class ScreenHostService : Service() {
      * Takes the single viewer slot. A live session from another address keeps it.
      * With [takeOver], a stale session from the same address is closed and replaced.
      */
-    private fun claimSlot(session: ClientSession, address: String, takeOver: Boolean): Boolean = synchronized(clientLock) {
+    private fun claimSlot(
+        session: ClientSession,
+        address: String,
+        takeOver: Boolean,
+    ): Boolean = synchronized(clientLock) {
         session.address = address
         val existing = client
         if (existing == null || existing.socket.isClosed) {
@@ -551,7 +573,11 @@ class ScreenHostService : Service() {
                 this, id * 3 + listOf("control", "watch", "refuse").indexOf(answer), intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            return Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_menu_view), label, pending).build()
+            return Notification.Action.Builder(
+                Icon.createWithResource(this, android.R.drawable.ic_menu_view),
+                label,
+                pending,
+            ).build()
         }
         val notification = Notification.Builder(this, CONSENT_CHANNEL)
             .setContentTitle("$peer wants to view this screen")
@@ -1121,13 +1147,11 @@ class ScreenHostService : Service() {
             codecConfig: ByteArray?,
             pool: FrameBufferPool,
         ): Frame {
-            val prependConfig = if (keyframe && codecConfig != null && codecConfig.isNotEmpty() &&
+            val hasConfig = codecConfig != null && codecConfig.isNotEmpty()
+            val needsConfigPrepend = keyframe &&
+                hasConfig &&
                 !bufferStartsWithParameterSets(buffer, offset, size)
-            ) {
-                codecConfig
-            } else {
-                null
-            }
+            val prependConfig = if (needsConfigPrepend) codecConfig else null
             val configSize = prependConfig?.size ?: 0
             val totalSize = configSize + size
             val target = pool.acquire(totalSize)

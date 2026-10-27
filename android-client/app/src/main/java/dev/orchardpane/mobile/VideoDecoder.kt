@@ -303,7 +303,11 @@ class VideoDecoder(
                         telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
                         decoded++
                         if (decoded % 600L == 0L) {
-                            Log.i(TAG, "decoded=$decoded pts=${info.presentationTimeUs} jitterBuffer=${clock.currentDelayMs}ms")
+                            Log.i(
+                                TAG,
+                                "decoded=$decoded pts=${info.presentationTimeUs} " +
+                                    "jitterBuffer=${clock.currentDelayMs}ms",
+                            )
                         }
                     }
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
