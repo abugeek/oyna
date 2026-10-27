@@ -553,8 +553,12 @@ fn derive_vector_bytes(
 
     let mut host_id = Vec::with_capacity(64);
     for byte in binding {
-        host_id.push(HEX_DIGITS[usize::from(byte >> 4)]);
-        host_id.push(HEX_DIGITS[usize::from(byte & 0x0f)]);
+        if let Some(high) = HEX_DIGITS.get(usize::from(byte >> 4)) {
+            host_id.push(*high);
+        }
+        if let Some(low) = HEX_DIGITS.get(usize::from(byte & 0x0f)) {
+            host_id.push(*low);
+        }
     }
     let client_len = u8::try_from(client_id.len()).ok()?;
     let host_len = u8::try_from(host_id.len()).ok()?;
@@ -588,8 +592,9 @@ fn derive_vector_bytes(
     transcript.extend_from_slice(server_pake);
 
     let mut ikm = Zeroizing::new([0u8; 64]);
-    ikm[..32].copy_from_slice(k1);
-    ikm[32..].copy_from_slice(k2);
+    let (ikm_first, ikm_second) = ikm.split_at_mut(32);
+    ikm_first.copy_from_slice(k1);
+    ikm_second.copy_from_slice(k2);
     let hkdf = Hkdf::<Sha256>::new(Some(&transcript), ikm.as_ref());
     let mut k_client = Zeroizing::new([0u8; 32]);
     let mut k_server = Zeroizing::new([0u8; 32]);
@@ -629,6 +634,10 @@ fn derive_vector_bytes(
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "the JNI golden-vector test slices a fixed packed result"
+)]
 mod tests {
     use super::*;
 

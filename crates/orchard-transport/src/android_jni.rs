@@ -25,7 +25,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNew(
     _this: JObject<'_>,
     session_id: jint,
 ) -> jlong {
-    opv2_receiver_new(session_id as u32) as jlong
+    opv2_receiver_new(session_id.cast_unsigned()) as jlong
 }
 
 #[unsafe(no_mangle)]
@@ -44,7 +44,8 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNewAuthent
     // SAFETY: `bytes` is alive for the duration of the call and the length was
     // checked to be exactly one pairing token.
     unsafe {
-        opv2_receiver_new_authenticated(session_id as u32, bytes.as_ptr(), bytes.len()) as jlong
+        opv2_receiver_new_authenticated(session_id.cast_unsigned(), bytes.as_ptr(), bytes.len())
+            as jlong
     }
 }
 
@@ -66,7 +67,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNewAuthent
     // SAFETY: `token` and `nonce` are alive for the call and their lengths were checked.
     unsafe {
         opv2_receiver_new_authenticated_session(
-            session_id as u32,
+            session_id.cast_unsigned(),
             token.as_ptr(),
             token.len(),
             nonce.as_ptr(),
@@ -95,13 +96,14 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeIngest(
     // SAFETY: The Kotlin caller passes a live handle and a readable array. The
     // JNI array elements are pinned/copied by the VM only for this call; the
     // receiver copies the bytes it needs before returning.
-    let elements = match unsafe { env.get_array_elements(&data, ReleaseMode::NoCopyBack) } {
-        Ok(elements) => elements,
-        Err(_) => return -1,
+    let Ok(elements) = (unsafe { env.get_array_elements(&data, ReleaseMode::NoCopyBack) }) else {
+        return -1;
     };
     if length > elements.len() {
         return -1;
     }
+    // SAFETY: `elements` is the pinned JNI array for `length` readable bytes and
+    // the receiver copies what it needs before returning.
     unsafe {
         opv2_receiver_ingest(
             handle as *mut c_void,
@@ -297,7 +299,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeSealNack(
     if length == 0 {
         return std::ptr::null_mut();
     }
-    match env.byte_array_from_slice(&sealed[..length]) {
+    match env.byte_array_from_slice(sealed.get(..length).unwrap_or_default()) {
         Ok(array) => array.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }
@@ -321,8 +323,8 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeReport(
         opv2_receiver_report(
             handle as *mut c_void,
             report.as_mut_ptr(),
-            rtt_ms.max(0) as u32,
-            frame_interval_ms.max(0) as u32,
+            rtt_ms.max(0).cast_unsigned(),
+            frame_interval_ms.max(0).cast_unsigned(),
         )
     };
     if status != 0 {
