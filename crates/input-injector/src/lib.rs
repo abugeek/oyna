@@ -102,6 +102,12 @@ impl InputInjector {
             return;
         }
 
+        #[cfg(not(target_os = "windows"))]
+        {
+            // No native pointer injection outside Windows.
+            let _ = (x, y);
+        }
+
         #[cfg(target_os = "windows")]
         {
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -230,6 +236,12 @@ impl InputInjector {
             return;
         }
 
+        #[cfg(not(target_os = "windows"))]
+        {
+            // No native pointer injection outside Windows.
+            let _ = (dx, dy, scroll_x, scroll_y);
+        }
+
         #[cfg(target_os = "windows")]
         {
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -312,143 +324,145 @@ impl InputInjector {
     /// Deltas are the stream protocol's pixels (positive = up / right); see
     /// [`wheel_units`]. Does nothing when mouse input is not permitted.
     pub fn inject_scroll(&mut self, scroll_x: i16, scroll_y: i16, permission: &GuestPermission) {
-        if !permission.allow_mouse || (scroll_x == 0 && scroll_y == 0) {
-            return;
-        }
+        if permission.allow_mouse && (scroll_x != 0 || scroll_y != 0) {
+            #[cfg(target_os = "windows")]
+            {
+                use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+                    INPUT, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_WHEEL, SendInput,
+                };
 
-        #[cfg(target_os = "windows")]
-        {
-            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-                INPUT, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_WHEEL, SendInput,
-            };
-
-            let mut inputs = Vec::new();
-            if scroll_y != 0 {
-                inputs.push(make_relative_mouse_input(
-                    0,
-                    0,
-                    MOUSEEVENTF_WHEEL,
-                    wheel_units(scroll_y) as u32,
-                ));
-            }
-            if scroll_x != 0 {
-                inputs.push(make_relative_mouse_input(
-                    0,
-                    0,
-                    MOUSEEVENTF_HWHEEL,
-                    wheel_units(scroll_x) as u32,
-                ));
-            }
-            // SAFETY: `inputs` is a live Vec of initialized INPUT values;
-            // SendInput only reads it during this call.
-            unsafe {
-                SendInput(
-                    inputs.len() as u32,
-                    inputs.as_mut_ptr(),
-                    std::mem::size_of::<INPUT>() as i32,
-                );
+                let mut inputs = Vec::new();
+                if scroll_y != 0 {
+                    inputs.push(make_relative_mouse_input(
+                        0,
+                        0,
+                        MOUSEEVENTF_WHEEL,
+                        wheel_units(scroll_y) as u32,
+                    ));
+                }
+                if scroll_x != 0 {
+                    inputs.push(make_relative_mouse_input(
+                        0,
+                        0,
+                        MOUSEEVENTF_HWHEEL,
+                        wheel_units(scroll_x) as u32,
+                    ));
+                }
+                // SAFETY: `inputs` is a live Vec of initialized INPUT values;
+                // SendInput only reads it during this call.
+                unsafe {
+                    SendInput(
+                        inputs.len() as u32,
+                        inputs.as_mut_ptr(),
+                        std::mem::size_of::<INPUT>() as i32,
+                    );
+                }
             }
         }
     }
 
     /// Inject an RFB key event (down/up + X11 keysym).
     pub fn inject_key(&mut self, down: bool, keysym: u32, permission: &GuestPermission) {
-        if !permission.allow_keyboard {
-            return;
-        }
-
-        #[cfg(target_os = "windows")]
-        {
-            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-                INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-                KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, SendInput,
-            };
-
-            // Shift/Ctrl/Alt/Command must be injected as the generic modifier VK
-            // with its physical scan code. SendInput accepts VK_LSHIFT (0xA0)
-            // and the low-level hook sees it, but Windows' ToUnicode translation
-            // does not treat it as a held modifier, so Shift+A arrives as 'a'.
-            let modifier = match keysym {
-                0xFFE1 => Some((0x10u16, 0x2Au16, 0u32)), // Left Shift
-                0xFFE2 => Some((0x10, 0x36, 0)),          // Right Shift
-                0xFFE3 => Some((0x11, 0x1D, 0)),          // Left Control
-                0xFFE4 => Some((0x11, 0x1D, KEYEVENTF_EXTENDEDKEY)), // Right Control
-                0xFFE9 => Some((0x12, 0x38, 0)),          // Left Option / Alt
-                0xFFEA => Some((0x12, 0x38, KEYEVENTF_EXTENDEDKEY)), // Right Option
-                0xFFE7 => Some((0x5B, 0x5B, KEYEVENTF_EXTENDEDKEY)), // Left Command
-                0xFFE8 => Some((0x5C, 0x5C, KEYEVENTF_EXTENDEDKEY)), // Right Command
-                _ => None,
-            };
-
-            if let Some((vk, scan, extra)) = modifier {
-                let key = PressedKey {
-                    vk,
-                    scan,
-                    extended: extra & KEYEVENTF_EXTENDEDKEY != 0,
+        if permission.allow_keyboard {
+            #[cfg(target_os = "windows")]
+            {
+                use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+                    INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+                    KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, SendInput,
                 };
-                if down {
-                    self.pressed_keys.insert(key);
-                } else {
-                    self.pressed_keys.remove(&key);
-                }
-                // SAFETY: INPUT is a plain C struct; zero is a valid start and
-                // every field sent to SendInput is set before the call.
-                unsafe {
-                    let mut input: INPUT = std::mem::zeroed();
-                    input.r#type = INPUT_KEYBOARD;
-                    input.Anonymous.ki = KEYBDINPUT {
-                        wVk: 0,
-                        wScan: scan,
-                        dwFlags: KEYEVENTF_SCANCODE
-                            | extra
-                            | if down { 0 } else { KEYEVENTF_KEYUP },
-                        time: 0,
-                        dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
-                    };
-                    SendInput(1, &mut input, std::mem::size_of::<INPUT>() as i32);
-                }
-            } else if let Some(vk) = keysym::keysym_to_win_vk(keysym) {
-                let key = PressedKey {
-                    vk,
-                    scan: 0,
-                    extended: false,
-                };
-                if down {
-                    self.pressed_keys.insert(key);
-                } else {
-                    self.pressed_keys.remove(&key);
-                }
 
-                // SAFETY: INPUT is a plain C struct; zero is a valid start and
-                // every field sent to SendInput is set before the call.
-                unsafe {
-                    let mut input: INPUT = std::mem::zeroed();
-                    input.r#type = INPUT_KEYBOARD;
-                    input.Anonymous.ki = KEYBDINPUT {
-                        wVk: vk,
-                        wScan: 0,
-                        dwFlags: if down { 0 } else { KEYEVENTF_KEYUP },
-                        time: 0,
-                        dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
+                // Shift/Ctrl/Alt/Command must be injected as the generic modifier VK
+                // with its physical scan code. SendInput accepts VK_LSHIFT (0xA0)
+                // and the low-level hook sees it, but Windows' ToUnicode translation
+                // does not treat it as a held modifier, so Shift+A arrives as 'a'.
+                let modifier = match keysym {
+                    0xFFE1 => Some((0x10u16, 0x2Au16, 0u32)), // Left Shift
+                    0xFFE2 => Some((0x10, 0x36, 0)),          // Right Shift
+                    0xFFE3 => Some((0x11, 0x1D, 0)),          // Left Control
+                    0xFFE4 => Some((0x11, 0x1D, KEYEVENTF_EXTENDEDKEY)), // Right Control
+                    0xFFE9 => Some((0x12, 0x38, 0)),          // Left Option / Alt
+                    0xFFEA => Some((0x12, 0x38, KEYEVENTF_EXTENDEDKEY)), // Right Option
+                    0xFFE7 => Some((0x5B, 0x5B, KEYEVENTF_EXTENDEDKEY)), // Left Command
+                    0xFFE8 => Some((0x5C, 0x5C, KEYEVENTF_EXTENDEDKEY)), // Right Command
+                    _ => None,
+                };
+
+                if let Some((vk, scan, extra)) = modifier {
+                    let key = PressedKey {
+                        vk,
+                        scan,
+                        extended: extra & KEYEVENTF_EXTENDEDKEY != 0,
                     };
-                    SendInput(1, &mut input, std::mem::size_of::<INPUT>() as i32);
-                }
-            } else if down && (0x20..=0xFFFF).contains(&keysym) {
-                // Unicode character input fallback
-                // SAFETY: INPUT is a plain C struct; zero is a valid start and
-                // every field sent to SendInput is set before the call.
-                unsafe {
-                    let mut input: INPUT = std::mem::zeroed();
-                    input.r#type = INPUT_KEYBOARD;
-                    input.Anonymous.ki = KEYBDINPUT {
-                        wVk: 0,
-                        wScan: keysym as u16,
-                        dwFlags: KEYEVENTF_UNICODE,
-                        time: 0,
-                        dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
+                    if down {
+                        self.pressed_keys.insert(key);
+                    } else {
+                        self.pressed_keys.remove(&key);
+                    }
+                    // SAFETY: INPUT is a plain C struct; zero is a valid start and
+                    // every field sent to SendInput is set before the call.
+                    unsafe {
+                        let mut input: INPUT = std::mem::zeroed();
+                        input.r#type = INPUT_KEYBOARD;
+                        input.Anonymous.ki = KEYBDINPUT {
+                            wVk: 0,
+                            wScan: scan,
+                            dwFlags: KEYEVENTF_SCANCODE
+                                | extra
+                                | if down { 0 } else { KEYEVENTF_KEYUP },
+                            time: 0,
+                            dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
+                        };
+                        SendInput(1, &mut input, std::mem::size_of::<INPUT>() as i32);
+                    }
+                } else if let Some(vk) = keysym::keysym_to_win_vk(keysym) {
+                    let key = PressedKey {
+                        vk,
+                        scan: 0,
+                        extended: false,
                     };
-                    SendInput(1, &mut input, std::mem::size_of::<INPUT>() as i32);
+                    if down {
+                        self.pressed_keys.insert(key);
+                    } else {
+                        self.pressed_keys.remove(&key);
+                    }
+
+                    // SAFETY: INPUT is a plain C struct; zero is a valid start and
+                    // every field sent to SendInput is set before the call.
+                    unsafe {
+                        let mut input: INPUT = std::mem::zeroed();
+                        input.r#type = INPUT_KEYBOARD;
+                        input.Anonymous.ki = KEYBDINPUT {
+                            wVk: vk,
+                            wScan: 0,
+                            dwFlags: if down { 0 } else { KEYEVENTF_KEYUP },
+                            time: 0,
+                            dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
+                        };
+                        SendInput(1, &mut input, std::mem::size_of::<INPUT>() as i32);
+                    }
+                } else if down && (0x20..=0xFFFF).contains(&keysym) {
+                    // Unicode character input fallback
+                    // SAFETY: INPUT is a plain C struct; zero is a valid start and
+                    // every field sent to SendInput is set before the call.
+                    unsafe {
+                        let mut input: INPUT = std::mem::zeroed();
+                        input.r#type = INPUT_KEYBOARD;
+                        input.Anonymous.ki = KEYBDINPUT {
+                            wVk: 0,
+                            wScan: keysym as u16,
+                            dwFlags: KEYEVENTF_UNICODE,
+                            time: 0,
+                            dwExtraInfo: INJECTED_INPUT_EXTRA_INFO,
+                        };
+                        SendInput(1, &mut input, std::mem::size_of::<INPUT>() as i32);
+                    }
                 }
+            }
+
+            #[cfg(not(target_os = "windows"))]
+            {
+                // No native keyboard injection outside Windows.
+                let _ = (down, keysym);
             }
         }
     }
