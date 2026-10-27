@@ -22,7 +22,13 @@ use crate::{DirtyRect, RfbError};
 const MAX_FRAMEBUFFER_PIXELS: usize = 16_384 * 8_192;
 const MAX_FRAME_BYTES: usize = MAX_FRAMEBUFFER_PIXELS * 4;
 const MAX_COMPRESSED_RECT_BYTES: usize = MAX_FRAME_BYTES + (1024 * 1024);
+/// Largest cursor shape accepted from a peer. Real cursors are at most
+/// 256x256 (Retina), so anything larger is a memory bomb.
+const MAX_CURSOR_PIXELS: usize = 256 * 256;
 const DECOMPRESS_CHUNK: usize = 256 * 1024;
+/// Read network payloads in bounded chunks so a declared length alone never
+/// forces a matching allocation.
+const READ_CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CursorShape {
@@ -190,11 +196,23 @@ impl FrameDecoder {
         if encoding >= 0 || encoding == -320 {
             self.last_frame_encoding = Some(encoding);
         }
+
+        // A framebuffer rectangle cannot be larger than the framebuffer. This
+        // keeps a short hostile header from reserving a frame-sized buffer
+        // before any pixel data arrives; partially visible rectangles are still
+        // clipped by `emit_rect`.
+        let is_framebuffer_rect = matches!(encoding, 0 | 1 | 6 | 16 | 0x3ea | -320);
+        if is_framebuffer_rect && (w > self.width || h > self.height) {
+            return Err(RfbError::RectOutOfBounds(format!(
+                "rectangle {w}x{h} exceeds the {}x{} framebuffer",
+                self.width, self.height
+            )));
+        }
+
         match encoding {
             0 => {
                 let byte_len = rgba_byte_len(w, h)?;
-                let mut raw = vec![0u8; byte_len];
-                stream.read_exact(&mut raw).await?;
+                let mut raw = read_exact_dynamic(stream, byte_len).await?;
                 bgra_to_rgba_in_place(&mut raw);
                 Ok(self.emit_rect(x, y, w, h, raw))
             }
@@ -287,15 +305,21 @@ impl FrameDecoder {
             }
             -232 => Ok(Some(DecodedUpdate::CursorMoved { x, y })),
             -239 => {
+                let cursor_pixels = usize::from(w)
+                    .checked_mul(usize::from(h))
+                    .ok_or_else(|| RfbError::Decode("RichCursor size overflow".to_string()))?;
+                if cursor_pixels > MAX_CURSOR_PIXELS {
+                    return Err(RfbError::Decode(format!(
+                        "RichCursor {w}x{h} exceeds the maximum of {MAX_CURSOR_PIXELS} pixels"
+                    )));
+                }
                 let pixel_len = rgba_byte_len(w, h)?;
                 let mask_row_bytes = (w as usize).div_ceil(8);
                 let mask_len = mask_row_bytes.checked_mul(h as usize).ok_or_else(|| {
                     RfbError::Decode("RichCursor mask length overflow".to_string())
                 })?;
-                let mut pixels = vec![0u8; pixel_len];
-                let mut mask = vec![0u8; mask_len];
-                stream.read_exact(&mut pixels).await?;
-                stream.read_exact(&mut mask).await?;
+                let mut pixels = read_exact_dynamic(stream, pixel_len).await?;
+                let mask = read_exact_dynamic(stream, mask_len).await?;
 
                 for row in 0..(h as usize) {
                     for col in 0..(w as usize) {
@@ -607,9 +631,27 @@ async fn read_blob<R: AsyncReadExt + Unpin>(
             "{label} payload length {len} exceeds limit {max_len}"
         )));
     }
-    let mut buf = vec![0u8; len];
-    stream.read_exact(&mut buf).await?;
-    Ok(buf)
+    read_exact_dynamic(stream, len).await
+}
+
+/// Reads exactly `len` bytes while growing the buffer only as data arrives.
+///
+/// Allocating `vec![0u8; len]` up front lets a short hostile message reserve
+/// the full declared size before the peer has sent anything.
+async fn read_exact_dynamic<R: AsyncReadExt + Unpin>(
+    stream: &mut R,
+    len: usize,
+) -> Result<Vec<u8>, RfbError> {
+    let mut out = Vec::with_capacity(len.min(READ_CHUNK_BYTES));
+    let mut remaining = len;
+    while remaining > 0 {
+        let chunk = remaining.min(READ_CHUNK_BYTES);
+        let start = out.len();
+        out.resize(start + chunk, 0);
+        stream.read_exact(&mut out[start..]).await?;
+        remaining -= chunk;
+    }
+    Ok(out)
 }
 
 /// Decompresses one zlib-flushed rectangle chunk directly into the output
@@ -1300,6 +1342,17 @@ mod tests {
 
         let mut decompressor = Decompress::new(true);
         assert!(decompress_stream_chunk(&mut decompressor, &compressed, 1024).is_err());
+    }
+
+    #[tokio::test]
+    async fn rejects_rect_larger_than_framebuffer_before_allocating() {
+        let mut decoder = FrameDecoder::new(64, 48);
+        let mut cursor = std::io::Cursor::new(Vec::<u8>::new());
+        let err = decoder
+            .decode_rect(&mut cursor, 0, 0, 128, 96, 0)
+            .await
+            .expect_err("rect larger than the framebuffer must be rejected");
+        assert!(matches!(err, RfbError::RectOutOfBounds(_)), "got {err:?}");
     }
 
     #[test]
