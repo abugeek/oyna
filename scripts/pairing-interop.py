@@ -265,6 +265,16 @@ def run_case(commands: dict[str, Path], direction: str, case: str) -> tuple[bool
     host = None
     proxy = None
     try:
+        if host_role == "swift":
+            # The Swift harness loads the Rust HostIdentity files rather than
+            # generating a certificate of its own; create them first.
+            created = subprocess.run(
+                [str(commands["rust-host"]), "--identity-only", "--key-file", str(key_file)],
+                capture_output=True, text=True, timeout=60, check=False,
+            )
+            if created.returncode != 0:
+                return False, f"identity creation failed: {created.stderr[-400:]}"
+
         host = Participant(
             "host",
             host_argv(host_role, host_binary, key_file, clients_file, PIN, compare_tokens),
