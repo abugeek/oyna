@@ -1,5 +1,8 @@
 name: Build & Release OrchardPane Installers
 
+permissions:
+  contents: read
+
 on:
   push:
     tags:
@@ -10,13 +13,16 @@ jobs:
   test-rust-crates:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Run Workspace Unit Tests
         run: cargo test --workspace --exclude orchardpane-tauri
 
   build-tauri:
     needs: test-rust-crates
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -27,21 +33,32 @@ jobs:
             args: "--target aarch64-apple-darwin"
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # The macOS host is built by `npm run prepare:host` (beforeBuildCommand) and
       # needs the Swift toolchain that apple-client-core requires.
-      - uses: maxim-lobanov/setup-xcode@v1
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         if: matrix.platform == 'macos-latest'
         with:
           xcode-version: latest-stable
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 20
       - name: Install UI dependencies
         working-directory: ./ui
-        run: npm install
-      - uses: tauri-apps/tauri-action@v0
+        run: npm ci
+      - name: Generate Software Bill of Materials (SBOM)
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          format: spdx-json
+          output-file: "orchardpane-sbom-${{ matrix.platform }}.spdx.json"
+      - name: Upload SBOM Artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: "sbom-${{ matrix.platform }}"
+          path: "orchardpane-sbom-${{ matrix.platform }}.spdx.json"
+      - uses: tauri-apps/tauri-action@6a45448f17a006facb105cc5257b3edbc353038a # v0.5.18
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # macOS signing and notarization. All optional: without the secrets the
