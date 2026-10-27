@@ -1,4 +1,4 @@
-import { useState, useEffect, type FC, type FormEvent } from "react";
+import { useState, useEffect, type FC, type SyntheticEvent } from "react";
 import type { PeerOsKind, PeerProtocol } from "../types/ipc";
 import { ipc } from "../lib/ipc";
 
@@ -45,7 +45,7 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
     }
   }, [initial?.peerId, initial?.hasSavedPassword]);
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = async (e: SyntheticEvent) => {
     e.preventDefault();
     setLoading(true);
     setError(null);

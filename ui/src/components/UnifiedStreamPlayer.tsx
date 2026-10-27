@@ -64,6 +64,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const [fpsVal, setFpsVal] = useState(0);
   const [rttMsVal, setRttMsVal] = useState(0);
   const [decodeLatencyMs, setDecodeLatencyMs] = useState<number>(2.4);
+  const decodeLatencyRef = useRef<number | null>(null);
   const [streamMetrics, setStreamMetrics] = useState<StreamMetrics | null>(null);
   const decodeStartTimeRef = useRef<number>(0);
   const frameCountRef = useRef(0);
@@ -246,16 +247,17 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         setFpsVal(Math.round(frameCountRef.current / elapsed));
         frameCountRef.current = 0;
         lastFpsTimeRef.current = now;
+        if (decodeLatencyRef.current !== null) {
+          setDecodeLatencyMs(decodeLatencyRef.current);
+        }
       }
       if (isOrchardStream) {
         ipc("get_orchard_stream_metrics", { streamId })
           .then((m) => {
-            if (m) {
-              setStreamMetrics(m);
-              if (m.rttMs) setRttMsVal(Math.round(m.rttMs));
-            }
+            setStreamMetrics(m);
+            if (m.rttMs) setRttMsVal(Math.round(m.rttMs));
           })
-          .catch(() => {});
+          .catch(warnOnReject("get_orchard_stream_metrics"));
       }
     }, 1000);
     return () => window.clearInterval(timer);
@@ -322,7 +324,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
           }
           if (decodeStartTimeRef.current > 0) {
             const diff = performance.now() - decodeStartTimeRef.current;
-            setDecodeLatencyMs(Math.round(diff * 10) / 10);
+            decodeLatencyRef.current = Math.round(diff * 10) / 10;
           }
           if (pendingFrameRef.current) {
             pendingFrameRef.current.close();
@@ -372,6 +374,36 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               hardwareAcceleration: "prefer-hardware",
             });
             decoderReadyRef.current = true;
+
+            // Drain pre-configure chunks: drop until first keyframe, then decode in order
+            const pending = pendingEncodedRef.current;
+            pendingEncodedRef.current = [];
+            const firstKeyIdx = pending.findIndex((entry) => entry.keyframe);
+            if (firstKeyIdx !== -1) {
+              for (const entry of pending.slice(firstKeyIdx)) {
+                try {
+                  decodeStartTimeRef.current = performance.now();
+                  if (info.codec === "hevc") {
+                    const prefixed = toLengthPrefixed(entry.data, false);
+                    decoder.decode(new EncodedVideoChunk({
+                      type: entry.keyframe ? "key" : "delta",
+                      timestamp: entry.timestamp,
+                      data: prefixed,
+                    }));
+                  } else {
+                    decoder.decode(new EncodedVideoChunk({
+                      type: entry.keyframe ? "key" : "delta",
+                      timestamp: entry.timestamp,
+                      data: entry.data,
+                    }));
+                  }
+                } catch (replayErr) {
+                  console.warn("Decode replay error:", replayErr);
+                  void ipc("request_orchard_keyframe", { streamId }).catch(warnOnReject("keyframe"));
+                  break;
+                }
+              }
+            }
           } catch (cfgErr) {
             console.warn("Decoder config fallback:", cfgErr);
           }
@@ -386,6 +418,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
     return () => {
       cancelled = true;
       decoderReadyRef.current = false;
+      pendingEncodedRef.current = [];
       if (pendingFrameRef.current) {
         pendingFrameRef.current.close();
         pendingFrameRef.current = null;
@@ -460,7 +493,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const handlePointerDown = (e: ReactMouseEvent<HTMLCanvasElement>) => {
     onFocus?.();
     if (mode === "game" && !isPointerLocked) {
-      canvasRef.current?.requestPointerLock();
+      void canvasRef.current?.requestPointerLock();
       void ipc("set_viewport_capture_active", { active: true }).catch(warnOnReject("hook_on"));
     }
 
@@ -933,7 +966,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Codec & Protocol:</span>
-                <strong style={{ color: "#f8fafc" }}>{streamInfo?.codec?.toUpperCase() || "H264"} · {streamInfo?.transport?.toUpperCase() || (isOrchardStream ? "UDP" : "TCP")}</strong>
+                <strong style={{ color: "#f8fafc" }}>{streamInfo?.codec.toUpperCase() || "H264"} · {streamInfo?.transport.toUpperCase() || (isOrchardStream ? "UDP" : "TCP")}</strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Active Mode:</span>

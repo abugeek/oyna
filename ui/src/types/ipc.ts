@@ -72,8 +72,8 @@ export interface SavedPeerProfile {
   name: string;
   host: string;
   port: number;
-  osKind: string;
-  protocol: string;
+  osKind: PeerOsKind;
+  protocol: PeerProtocol;
   width: number;
   height: number;
   rttMs: number | null;
@@ -319,6 +319,16 @@ export type MacSystemGesture =
   | "WinShowDesktop"
   | "WinLock";
 
+export type ControlMessage =
+  | { Hello: { client_name: string; quality_mode: StreamingQualityMode } }
+  | { Welcome: { server_name: string; width: number; height: number; fps: number; chosen_codec: number } }
+  | { PointerInput: { button_mask: number; x: number; y: number } }
+  | { KeyInput: { down: boolean; keysym: number } }
+  | { QoSFeedback: { rtt_ms: number; decode_time_ms: number; packet_loss_pct: number; fps: number } }
+  | { Ping: { timestamp_us: number } }
+  | { Pong: { timestamp_us: number } }
+  | { FileChunk: { transfer_id: number; file_name: string; offset: number; total_bytes: number; data: number[]; is_last: boolean } };
+
 /**
  * Every Tauri command the UI calls: its arguments (camelCase, without the Rust-side
  * State/AppHandle/Window parameters) and what it resolves to. `args: null` means the
@@ -343,9 +353,10 @@ export interface IpcCommands {
   trigger_mac_gesture: { args: { macId: string; gesture: MacSystemGesture }; result: void };
   send_clipboard_to_mac: { args: { macId: string; text: string }; result: void };
   switch_remote_display: { args: { macId: string; displayId: number }; result: void };
-  transfer_file_to_peer: { args: { macId: string; fileName: string; data: number[] | Uint8Array }; result: string };
+  transfer_file_to_peer: { args: { macId: string; fileName: string; data: number[] }; result: string };
   set_streaming_quality_mode: { args: { macId: string | null; mode: StreamingQualityMode }; result: void };
   get_streaming_metrics: { args: { macId: string | null }; result: StreamingMetrics };
+  report_qos_feedback: { args: { macId?: string | null; feedback: ControlMessage }; result: void };
   set_terminal_passthrough: { args: { enabled: boolean }; result: void };
   set_viewport_capture_active: { args: { active: boolean }; result: void };
   // Saved peers
@@ -422,6 +433,7 @@ export interface IpcCommands {
   kick_guest: { args: { guestId: string }; result: void };
   set_guest_permission: { args: { guestId: string; viewOnly: boolean }; result: void };
   switch_host_display: { args: { displayId: number }; result: void };
+  send_host_clipboard: { args: { text: string }; result: void };
   start_orchard_windows_host: {
     args: {
       port?: number | null;
@@ -456,8 +468,9 @@ export interface IpcCommands {
   native_video_supports_codec: { args: { codec: number }; result: boolean };
   // Misc
   write_local_clipboard: { args: { text: string }; result: void };
-  save_debug_frame: { args: { width: number; height: number; rgba: number[] | Uint8Array }; result: string };
+  save_debug_frame: { args: { width: number; height: number; rgba: number[] }; result: string };
   stream_test_config: { args: null; result: StreamTestConfig };
+  stream_default_host: { args: null; result: string | null };
   ui_trace: { args: { event: string; detail?: string | null }; result: void };
 }
 
@@ -533,6 +546,7 @@ export interface IpcEvents {
   "peer-audio-frame": AudioPayload;
   "mac-clipboard-update": ClipboardPayload;
   "mac-cursor-update": CursorUpdatePayload;
+  "mac-frame-update": FrameBatchPayload;
   "file-transfer-progress": TransferProgressPayload;
   "host-guest-connected": { guest_id: string; addr: string };
   "host-guest-disconnected": { guest_id: string };

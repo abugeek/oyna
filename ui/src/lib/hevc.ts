@@ -55,34 +55,33 @@ function removeEmulationPrevention(data: Uint8Array): Uint8Array {
 }
 
 export function splitAnnexB(data: Uint8Array): HevcNalUnit[] {
-  const starts: number[] = [];
+  const nals: Array<{ startCode: number; payloadStart: number }> = [];
   let index = 0;
   while (index + 3 <= data.length) {
-    if (data[index] === 0 && data[index + 1] === 0 && data[index + 2] === 1) {
-      starts.push(index + 3);
-      index += 3;
-    } else if (
+    if (
       index + 4 <= data.length &&
       data[index] === 0 &&
       data[index + 1] === 0 &&
       data[index + 2] === 0 &&
       data[index + 3] === 1
     ) {
-      starts.push(index + 4);
+      nals.push({ startCode: index, payloadStart: index + 4 });
       index += 4;
+    } else if (data[index] === 0 && data[index + 1] === 0 && data[index + 2] === 1) {
+      nals.push({ startCode: index, payloadStart: index + 3 });
+      index += 3;
     } else {
       index += 1;
     }
   }
 
   const units: HevcNalUnit[] = [];
-  for (let unit = 0; unit < starts.length; unit += 1) {
-    const start = starts[unit];
-    const next = starts[unit + 1] ?? data.length;
-    if (start === undefined || next <= start) {
-      continue;
-    }
-    let end = next;
+  for (let unit = 0; unit < nals.length; unit += 1) {
+    const cur = nals[unit];
+    if (!cur) continue;
+    const start = cur.payloadStart;
+    const nextStartCode = nals[unit + 1]?.startCode ?? data.length;
+    let end = nextStartCode;
     while (end > start && data[end - 1] === 0) {
       end -= 1;
     }
@@ -124,7 +123,8 @@ export function parseHevcSps(sps: Uint8Array): HevcSpsInfo | null {
       levelIdc,
       numTemporalLayers: maxSubLayersMinusOne + 1,
     };
-  } catch {
+  } catch (err: unknown) {
+    console.debug("Malformed or truncated SPS bitstream:", err);
     return null;
   }
 }
