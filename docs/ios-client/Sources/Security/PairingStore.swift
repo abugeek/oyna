@@ -1,4 +1,5 @@
 import Foundation
+import OrchardStreamCore
 import Security
 
 enum PairingStore {
