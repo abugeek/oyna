@@ -15,6 +15,13 @@ ring = "0.17"
 socket2 = "0.6"
 jni = { version = "0.21.1", optional = true }
 
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "fragment"
+harness = false
+
 [features]
 default = []
 android-jni = ["dep:jni"]

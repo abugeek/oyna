@@ -42,6 +42,8 @@ base64 = "0.22"
 zstd = "0.13"
 lz4_flex = "0.11"
 reed-solomon-erasure = "6.0"
+criterion = "0.8.2"
+stats_alloc = "0.1.10"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

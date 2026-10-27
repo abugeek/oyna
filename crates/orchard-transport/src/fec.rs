@@ -121,23 +121,41 @@ impl FecEncoder {
             });
         }
 
-        let shard_len = data.iter().map(Vec::len).max().unwrap_or(0);
+        let mut shards = data.to_vec();
+        shards.extend((0..self.config.parity_shards).map(|_| Vec::new()));
+        self.encode_shards(&mut shards)?;
+        Ok(shards.split_off(usize::from(self.config.data_shards)))
+    }
+
+    /// Encodes parity in place into a caller-owned `K + M` shard buffer.
+    ///
+    /// The first `K` entries hold data and the last `M` are overwritten with
+    /// parity. Every shard is zero-padded to the longest one, exactly like
+    /// [`Self::parity`]. Reusing the same buffer across groups avoids per-group
+    /// shard allocations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for the wrong shard count, an empty group, or a codec
+    /// failure.
+    pub fn encode_shards(&self, shards: &mut [Vec<u8>]) -> Result<(), FecError> {
+        if shards.len() != self.config.total_shards() {
+            return Err(FecError::WrongShardCount {
+                expected: self.config.total_shards(),
+                actual: shards.len(),
+            });
+        }
+
+        let shard_len = shards.iter().map(Vec::len).max().unwrap_or(0);
         if shard_len == 0 {
             return Err(FecError::EmptyShard);
         }
+        for shard in shards.iter_mut() {
+            shard.resize(shard_len, 0);
+        }
 
-        let mut shards: Vec<Vec<u8>> = data
-            .iter()
-            .map(|shard| {
-                let mut padded = vec![0u8; shard_len];
-                padded[..shard.len()].copy_from_slice(shard);
-                padded
-            })
-            .collect();
-        shards.extend((0..self.config.parity_shards).map(|_| vec![0u8; shard_len]));
-
-        self.codec.encode(&mut shards)?;
-        Ok(shards.split_off(usize::from(self.config.data_shards)))
+        self.codec.encode(shards)?;
+        Ok(())
     }
 }
 
@@ -287,6 +305,23 @@ mod tests {
                 required: 4
             })
         ));
+    }
+
+    #[test]
+    fn encode_shards_matches_parity() {
+        let config = FecConfig::new(4, 2).unwrap();
+        let encoder = FecEncoder::new(config).unwrap();
+        let original = data();
+        let parity = encoder.parity(&original).unwrap();
+
+        let mut shards = original;
+        shards.extend((0..config.parity_shards).map(|_| Vec::new()));
+        encoder.encode_shards(&mut shards).unwrap();
+
+        assert_eq!(
+            &shards[usize::from(config.data_shards)..],
+            parity.as_slice()
+        );
     }
 
     #[test]

@@ -4,6 +4,9 @@
 //! size, fragment bounds, and its group's `K`/`M`, so a partial tail group is
 //! still self-describing.
 
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
+
 use thiserror::Error;
 
 use crate::fec::{FecConfig, FecEncoder, FecError};
@@ -32,6 +35,10 @@ pub struct Fragmenter {
     config: FecConfig,
     next_sequence: u32,
     next_group_id: u16,
+    /// Reed-Solomon encoders reused per `(k, m)` group shape.
+    encoders: HashMap<(u8, u8), FecEncoder>,
+    /// `K + M` shard buffers reused across groups.
+    shard_buffers: Vec<Vec<u8>>,
 }
 
 impl Fragmenter {
@@ -64,6 +71,8 @@ impl Fragmenter {
             config,
             next_sequence: 0,
             next_group_id: 0,
+            encoders: HashMap::new(),
+            shard_buffers: Vec::new(),
         })
     }
 
@@ -122,19 +131,34 @@ impl Fragmenter {
         }
 
         for group in frame.data.chunks(group_data_size) {
-            let data_shards: Vec<Vec<u8>> = group
-                .chunks(self.payload_size)
-                .map(<[u8]>::to_vec)
-                .collect();
-            let data_count =
-                u8::try_from(data_shards.len()).map_err(|_| FragmentError::TooManyFragments)?;
-            let group_config = FecConfig::new(data_count, self.config.parity_shards)?;
-            let encoder = FecEncoder::new(group_config)?;
-            let parity = encoder.parity(&data_shards)?;
+            let data_count = u8::try_from(group.len().div_ceil(self.payload_size))
+                .map_err(|_| FragmentError::TooManyFragments)?;
+            let parity_count = self.config.parity_shards;
+            let total_shards = usize::from(data_count) + usize::from(parity_count);
+            let shard_len = group.len().min(self.payload_size);
+            if self.shard_buffers.len() < total_shards {
+                self.shard_buffers.resize_with(total_shards, Vec::new);
+            }
+            for shard in &mut self.shard_buffers[..total_shards] {
+                shard.clear();
+                shard.resize(shard_len, 0);
+            }
+            for (index, chunk) in group.chunks(self.payload_size).enumerate() {
+                self.shard_buffers[index][..chunk.len()].copy_from_slice(chunk);
+            }
+
+            let encoder = match self.encoders.entry((data_count, parity_count)) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    entry.insert(FecEncoder::new(FecConfig::new(data_count, parity_count)?)?)
+                }
+            };
+            encoder.encode_shards(&mut self.shard_buffers[..total_shards])?;
+
             let group_id = self.next_group_id;
             self.next_group_id = self.next_group_id.wrapping_add(1);
 
-            for (index, shard) in data_shards.iter().enumerate() {
+            for (index, shard) in group.chunks(self.payload_size).enumerate() {
                 let fragment_index = fragment_base
                     .checked_add(u16::try_from(index).map_err(|_| FragmentError::TooManyFragments)?)
                     .ok_or(FragmentError::TooManyFragments)?;
@@ -169,7 +193,10 @@ impl Fragmenter {
                 self.next_sequence = self.next_sequence.wrapping_add(1);
             }
 
-            for (index, shard) in parity.iter().enumerate() {
+            for (index, shard) in self.shard_buffers[usize::from(data_count)..total_shards]
+                .iter()
+                .enumerate()
+            {
                 let parity_index = usize::from(data_count) + index;
                 let fec_index =
                     u8::try_from(parity_index).map_err(|_| FragmentError::TooManyFragments)?;
@@ -310,6 +337,35 @@ mod tests {
         assert!(tail_parity.is_parity());
         assert_eq!(tail_parity.fec_parity_count, 2);
         assert_eq!(tail_parity.fec_index, 1);
+    }
+
+    #[test]
+    fn encodes_two_different_frames_back_to_back_and_both_decode() {
+        use crate::reassembler::{FrameAssembler, Ingest};
+
+        let mut fragmenter = fragmenter();
+        let first = vec![0x11; 300];
+        let second = vec![0x22; 200];
+        let mut assembler = FrameAssembler::new(7);
+        let mut completed = Vec::new();
+
+        for (frame_id, data) in [(1, &first), (2, &second)] {
+            let packets = fragmenter
+                .fragment(FrameRef {
+                    frame_id,
+                    pts_us: frame_id * 1000,
+                    keyframe: true,
+                    data,
+                })
+                .unwrap();
+            for packet in packets {
+                if let Ingest::Frame(frame) = assembler.ingest_datagram(&packet).unwrap() {
+                    completed.push(frame.data);
+                }
+            }
+        }
+
+        assert_eq!(completed, vec![first, second]);
     }
 
     #[test]

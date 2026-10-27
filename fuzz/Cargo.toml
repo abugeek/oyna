@@ -12,6 +12,7 @@ libfuzzer-sys = "0.4"
 orchardpane-transport = { path = "../crates/orchard-transport" }
 orchardpane-rfb-protocol = { path = "../crates/rfb-protocol" }
 tokio = { version = "1.40", features = ["full"] }
+orchardpane-orchard-stream = { path = "../crates/orchard-stream" }
 
 [[bin]]
 name = "packet"
@@ -51,6 +52,20 @@ bench = false
 [[bin]]
 name = "rfb_handshake"
 path = "fuzz_targets/rfb_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tile_codec_decode"
+path = "fuzz_targets/tile_codec_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fec_multicast_ingest"
+path = "fuzz_targets/fec_multicast_ingest.rs"
 test = false
 doc = false
 bench = false
