@@ -2034,12 +2034,13 @@ export function StreamView({
       if (relativeMouse && relativeMouseAvailable && !pointerLocked() && event.isTrusted) {
         void Promise.resolve(
           canvas.requestPointerLock({ unadjustedMovement: true }),
-        ).catch(() => {
+        ).catch((err: unknown) => {
+          console.debug("unadjustedMovement pointer lock rejected, trying fallback:", err);
           try {
             void canvas.requestPointerLock();
-          } catch (err: unknown) {
+          } catch (fallbackErr: unknown) {
             // Pointer lock is unavailable; leave absolute input in control.
-            console.debug("requestPointerLock fallback rejected:", err);
+            console.debug("requestPointerLock fallback rejected:", fallbackErr);
           }
         });
         return;

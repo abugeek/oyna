@@ -257,7 +257,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
             setStreamMetrics(m);
             if (m.rttMs) setRttMsVal(Math.round(m.rttMs));
           })
-          .catch(() => {});
+          .catch(warnOnReject("get_orchard_stream_metrics"));
       }
     }, 1000);
     return () => window.clearInterval(timer);
