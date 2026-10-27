@@ -738,7 +738,14 @@ pub async fn open_paired_v2(
     let (config, observed) = pin_mode_client_config()?;
     let connector = TlsConnector::from(Arc::new(config));
     let server_name = ServerName::try_from(SERVER_NAME).map_err(|_| PairingError::InvalidCode)?;
-    let mut tls = connector.connect(server_name, stream).await?;
+    let mut tls = timeout(AUTH_TIMEOUT, connector.connect(server_name, stream))
+        .await
+        .map_err(|_| {
+            PairingError::Io(std::io::Error::new(
+                ErrorKind::TimedOut,
+                "pairing TLS handshake timed out",
+            ))
+        })??;
     let binding = observed
         .get()
         .ok_or(PairingError::ChannelBindingUnavailable)?;
