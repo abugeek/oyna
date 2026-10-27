@@ -439,6 +439,7 @@ export interface IpcCommands {
   get_host_addresses: { args: null; result: HostAddressInfo[] };
   start_hosting: { args: { req: StartHostRequest }; result: HostStatus };
   stop_hosting: { args: null; result: void };
+  rotate_host_pin: { args: null; result: void };
   kick_guest: { args: { guestId: string }; result: void };
   set_guest_permission: { args: { guestId: string; viewOnly: boolean }; result: void };
   switch_host_display: { args: { displayId: number }; result: void };
@@ -563,6 +564,12 @@ export interface IpcEvents {
   "host-clipboard-update": HostClipboardPayload;
   "host-started": { port: number; display: string };
   "host-stopped": null;
+  "host-pin-updated": {
+    pin: string | null;
+    attempts_remaining: number;
+    expires_at_ms: number | null;
+    active: boolean;
+  };
   "hook-key-event": HookKeyPayload;
   "orchard-stream-closed": string;
   "orchard-open-stream": null;
