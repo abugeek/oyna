@@ -180,22 +180,27 @@ static std::vector<NSData *> OrchardSplitAnnexB(NSData *data) {
     std::vector<NSData *> units;
     const uint8_t *bytes = static_cast<const uint8_t *>(data.bytes);
     const NSUInteger length = data.length;
+    // Start-code offsets, not payload offsets: the payload of a unit ends where
+    // the next start code begins, otherwise the next 00 00 01 prefix is copied
+    // into the NAL and corrupts it.
     std::vector<NSUInteger> starts;
     NSUInteger index = 0;
     while (index + 3 <= length) {
         if (bytes[index] == 0 && bytes[index + 1] == 0 && bytes[index + 2] == 1) {
-            starts.push_back(index + 3);
+            starts.push_back(index);
             index += 3;
         } else if (index + 4 <= length && bytes[index] == 0 && bytes[index + 1] == 0 &&
                    bytes[index + 2] == 0 && bytes[index + 3] == 1) {
-            starts.push_back(index + 4);
+            starts.push_back(index);
             index += 4;
         } else {
             index += 1;
         }
     }
     for (size_t unit = 0; unit < starts.size(); unit++) {
-        const NSUInteger start = starts[unit];
+        const NSUInteger marker = starts[unit];
+        const NSUInteger start =
+            marker + (bytes[marker + 2] == 1 ? 3 : 4);
         const NSUInteger next = unit + 1 < starts.size() ? starts[unit + 1] : length;
         if (next <= start) {
             continue;

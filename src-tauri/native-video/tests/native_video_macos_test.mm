@@ -78,7 +78,7 @@ void TestAnnexBSplit() {
     const std::vector<NSData *> units = OrchardSplitAnnexB(data);
     ORCHARD_CHECK(units.size() == 3);
     if (units.size() == 3) {
-        ORCHARD_CHECK(units[0].length == 5);
+        ORCHARD_CHECK(units[0].length == 4);
         ORCHARD_CHECK(OrchardH264NalType(units[0]) == 7);
         ORCHARD_CHECK(units[1].length == 4);
         ORCHARD_CHECK(OrchardH264NalType(units[1]) == 8);
