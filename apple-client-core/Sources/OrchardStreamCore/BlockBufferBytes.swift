@@ -5,6 +5,7 @@ public enum BlockBufferError: Error, Equatable {
     case empty
     case getDataPointer(OSStatus)
     case copyDataBytes(OSStatus)
+    case appendMemoryBlock(OSStatus)
 }
 
 /// The complete contents of a `CMBlockBuffer` as one contiguous byte range.
