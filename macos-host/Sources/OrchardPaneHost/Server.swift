@@ -4,6 +4,7 @@ import Darwin
 import CoreGraphics
 import CoreMedia
 import CoreVideo
+import CryptoKit
 import COPV2
 import OrchardStreamCore
 import ScreenCaptureKit
