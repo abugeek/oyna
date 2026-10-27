@@ -1,5 +1,6 @@
 package dev.orchardpane.mobile
 
+import android.os.Looper
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -7,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -106,7 +108,7 @@ class StreamClient(
         val lostBefore: Int = 0,
     )
 
-    private data class Packet(val kind: Int, val payload: ByteArray)
+    internal data class Packet(val kind: Int, val payload: ByteArray)
 
     /**
      * Input/control queue that keeps a TCP stall from replaying stale motion.
@@ -287,14 +289,27 @@ class StreamClient(
     }
 
     private val outgoing = OutboundQueue()
+    // Discrete input/control packets must never be dropped (SUSPEND); telemetry,
+    // feedback, NACKs, and keepalives may drop the oldest entry (DROP_OLDEST).
+    internal val inputPackets = Channel<ByteArray>(
+        capacity = OUTBOUND_CHANNEL_CAPACITY,
+        onBufferOverflow = BufferOverflow.SUSPEND,
+    )
+    internal val telemetryPackets = Channel<ByteArray>(
+        capacity = OUTBOUND_CHANNEL_CAPACITY,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
     private val outgoingSignal = Channel<Unit>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    private val lock = Any()
+    private val teardownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
     private var socket: Socket? = null
 
     @Volatile
-    private var output: OutputStream? = null
+    private var writerJob: Job? = null
+
+    @Volatile
+    private var keepaliveJob: Job? = null
 
     @Volatile
     private var connected = false
@@ -365,11 +380,9 @@ class StreamClient(
             return
         }
         job = scope.launch {
-            val writer = launch { writerLoop() }
             try {
                 connectionLoop()
             } finally {
-                writer.cancel()
                 closeSocket()
             }
         }
@@ -380,8 +393,11 @@ class StreamClient(
         job = null
         scope.cancel()
         closeSocket()
+        teardownScope.cancel()
         frames.close()
         outgoing.clear()
+        inputPackets.close()
+        telemetryPackets.close()
         outgoingSignal.close()
         opusDecoder?.close()
         audio.close()
@@ -430,7 +446,45 @@ class StreamClient(
     }
 
     private fun enqueue(packet: Packet) {
-        outgoing.add(packet)
+        when {
+            packet.kind == TYPE_FEEDBACK || packet.kind == TYPE_NACK || packet.kind == TYPE_PING -> {
+                enqueueTelemetry(encodePacket(packet.kind, packet.payload))
+            }
+            packet.kind == TYPE_MOUSE && packet.payload.size >= 6 &&
+                (packet.payload[5].toInt() == ACTION_MOVE || packet.payload[5].toInt() == ACTION_RELATIVE) -> {
+                outgoing.add(packet)
+                outgoingSignal.trySend(Unit)
+            }
+            else -> {
+                // Flush any coalesced pointer/relative movement before discrete input/control events
+                // so ordering is preserved.
+                while (true) {
+                    val pending = outgoing.poll() ?: break
+                    enqueueInput(encodePacket(pending.kind, pending.payload))
+                }
+                enqueueInput(encodePacket(packet.kind, packet.payload))
+            }
+        }
+    }
+
+    internal fun enqueueTelemetry(encodedPacket: ByteArray) {
+        telemetryPackets.trySend(encodedPacket)
+        outgoingSignal.trySend(Unit)
+    }
+
+    internal fun enqueueInput(encodedPacket: ByteArray) {
+        if (inputPackets.trySend(encodedPacket).isSuccess) {
+            outgoingSignal.trySend(Unit)
+            return
+        }
+        scope.launch {
+            inputPackets.send(encodedPacket)
+            outgoingSignal.trySend(Unit)
+        }
+    }
+
+    internal suspend fun sendInputSuspended(encodedPacket: ByteArray) {
+        inputPackets.send(encodedPacket)
         outgoingSignal.trySend(Unit)
     }
 
@@ -438,12 +492,7 @@ class StreamClient(
         if (!connected) {
             return
         }
-        val payload = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN).apply {
-            put(if (down) 1 else 0)
-            put(0)
-            putInt(keysym)
-        }.array()
-        enqueue(Packet(TYPE_KEY, payload))
+        enqueue(Packet(TYPE_KEY, keyPayload(down, keysym)))
     }
 
     fun requestKeyframe() {
@@ -525,15 +574,7 @@ class StreamClient(
         if (!connected) {
             return
         }
-        val payload = if (value == null) {
-            byteArrayOf(command.toByte())
-        } else {
-            ByteBuffer.allocate(5).order(ByteOrder.BIG_ENDIAN).apply {
-                put(command.toByte())
-                putInt(value)
-            }.array()
-        }
-        enqueue(Packet(TYPE_CONTROL, payload))
+        enqueue(Packet(TYPE_CONTROL, controlPayload(command, value)))
     }
 
     private fun clipboardBytes(text: String): ByteArray? {
@@ -553,29 +594,48 @@ class StreamClient(
         return bytes.copyOf(end)
     }
 
-    private suspend fun writerLoop() {
+    private suspend fun writerLoop(stream: OutputStream) {
         while (currentCoroutineContext().isActive) {
-            val packet = outgoing.poll()
-            if (packet == null) {
+            val encoded = pollNextOutboundPacket()
+            if (encoded == null) {
                 outgoingSignal.receive()
                 continue
             }
             if (!handshakeComplete) {
-                // The hello is written directly so no queued control/report
-                // can reach the host before it.
                 continue
             }
-            val stream = synchronized(lock) { output } ?: continue
             try {
-                synchronized(lock) {
-                    stream.write(packet(packet.kind, packet.payload))
-                    stream.flush()
-                }
+                stream.write(encoded)
+                stream.flush()
             } catch (error: IOException) {
-                _status.value = "send failed: ${error.message ?: error.javaClass.simpleName}"
+                if (currentCoroutineContext().isActive) {
+                    _status.value = "send failed: ${error.message ?: error.javaClass.simpleName}"
+                }
                 closeSocket()
+                return
             }
         }
+    }
+
+    private fun pollNextOutboundPacket(): ByteArray? {
+        inputPackets.tryReceive().getOrNull()?.let { return it }
+        outgoing.poll()?.let { return encodePacket(it.kind, it.payload) }
+        telemetryPackets.tryReceive().getOrNull()?.let { return it }
+        return null
+    }
+
+    private suspend fun tcpKeepaliveLoop(intervalMs: Long = TCP_KEEPALIVE_INTERVAL_MS) {
+        while (currentCoroutineContext().isActive && connected && !lastUdpTransport) {
+            enqueue(Packet(TYPE_PING, pingPayload()))
+            delay(intervalMs)
+        }
+    }
+
+    internal fun attachSessionForTest(testSocket: Socket, stream: OutputStream) {
+        socket = testSocket
+        connected = true
+        handshakeComplete = true
+        writerJob = scope.launch { writerLoop(stream) }
     }
 
     private suspend fun connectionLoop() {
@@ -585,7 +645,7 @@ class StreamClient(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (timeout: SocketTimeoutException) {
-                Log.e(TAG, "timeout")
+                Log.e(TAG, "timeout: ${timeout.message}")
                 if (currentCoroutineContext().isActive) {
                     _status.value = "stream timeout; reconnecting"
                 }
@@ -600,7 +660,7 @@ class StreamClient(
                     _status.value = "disconnected; reconnecting"
                 }
             } catch (busy: HostBusyException) {
-                Log.w(TAG, "host busy")
+                Log.w(TAG, "host busy: ${busy.message}")
                 if (currentCoroutineContext().isActive) {
                     _status.value = "host already streaming to another client; retrying"
                 }
@@ -648,10 +708,8 @@ class StreamClient(
             socket = candidate
             input = DataInputStream(BufferedInputStream(candidate.getInputStream()))
         }
-        synchronized(lock) {
-            output = candidate.getOutputStream()
-            connected = true
-        }
+        val stream = candidate.getOutputStream()
+        connected = true
         _status.value = if (pairing != null) {
             "connected $host:$port (pinned TLS 1.3)"
         } else {
@@ -688,11 +746,8 @@ class StreamClient(
             }
         }
         val hello = helloPacket()
-        synchronized(lock) {
-            val stream = output ?: throw IOException("stream closed before hello")
-            stream.write(hello)
-            stream.flush()
-        }
+        stream.write(hello)
+        stream.flush()
 
         val reply = readPacket(input)
         Log.i(TAG, "ack kind=${reply.kind} size=${reply.payload.size}")
@@ -716,7 +771,12 @@ class StreamClient(
             }
             throw IOException("host rejected hello (status $lastAckStatus)")
         }
+        handshakeComplete = true
+        writerJob?.cancel()
+        writerJob = scope.launch { writerLoop(stream) }
         if (lastUdpTransport) {
+            keepaliveJob?.cancel()
+            keepaliveJob = null
             val datagram = udpSocket
             val receiver = udpReceiver
             val nonce = lastSessionNonce
@@ -741,8 +801,9 @@ class StreamClient(
             udpReceiver = null
             udpPort = 0
             udpSessionId = 0
+            keepaliveJob?.cancel()
+            keepaliveJob = scope.launch { tcpKeepaliveLoop() }
         }
-        handshakeComplete = true
         requestKeyframe()
         sendControl(CONTROL_CAPABILITIES)
 
@@ -751,10 +812,17 @@ class StreamClient(
             when (packet.kind) {
                 TYPE_ACK -> {
                     if (applyAck(packet.payload)) {
+                        if (!lastUdpTransport && keepaliveJob?.isActive != true) {
+                            keepaliveJob = scope.launch { tcpKeepaliveLoop() }
+                        } else if (lastUdpTransport) {
+                            keepaliveJob?.cancel()
+                            keepaliveJob = null
+                        }
                         requestKeyframe()
                         sendControl(CONTROL_CAPABILITIES)
                     }
                 }
+                TYPE_PONG -> Unit
                 TYPE_VIDEO -> {
                     if (packet.payload.size >= 12) {
                         val ptsUs = ByteBuffer.wrap(packet.payload, 0, 8).order(ByteOrder.BIG_ENDIAN).long
@@ -1374,40 +1442,40 @@ class StreamClient(
         putShort(scrollY.toShort())
     }.array()
 
-    private fun packet(kind: Int, payload: ByteArray): ByteArray {
-        val bytes = ByteArray(HEADER_SIZE + payload.size)
-        MAGIC.copyInto(bytes, 0)
-        bytes[4] = kind.toByte()
-        bytes[12] = (payload.size ushr 24).toByte()
-        bytes[13] = (payload.size ushr 16).toByte()
-        bytes[14] = (payload.size ushr 8).toByte()
-        bytes[15] = payload.size.toByte()
-        payload.copyInto(bytes, HEADER_SIZE)
-        return bytes
-    }
+    private fun packet(kind: Int, payload: ByteArray): ByteArray = encodePacket(kind, payload)
 
-    private fun readPacket(input: DataInputStream): Packet {
-        val header = ByteArray(HEADER_SIZE)
-        input.readFully(header)
-        if (!header.copyOfRange(0, 4).contentEquals(MAGIC)) {
-            throw IOException("bad OPV1 magic")
-        }
-        val length = ByteBuffer.wrap(header, 12, 4).order(ByteOrder.BIG_ENDIAN).int
-        if (length < 0 || length > 16 * 1024 * 1024) {
-            throw IOException("bad OPV1 length $length")
-        }
-        val payload = ByteArray(length)
-        input.readFully(payload)
-        return Packet(header[4].toInt() and 0xFF, payload)
-    }
+    private fun readPacket(input: DataInputStream): Packet = decodePacket(input)
 
-    private fun closeSocket() {
+    internal fun closeSocket() {
         connected = false
         handshakeComplete = false
-        outgoing.clear()
-        synchronized(lock) {
-            output = null
+        // Close the socket first without holding any lock so a writer blocked in
+        // OutputStream.write() or reader blocked in InputStream.read() wakes immediately.
+        val current = socket
+        socket = null
+        runCatching { current?.close() }
+
+        val runningKeepalive = keepaliveJob
+        keepaliveJob = null
+        runningKeepalive?.cancel()
+
+        val runningWriter = writerJob
+        writerJob = null
+        if (runningWriter != null) {
+            runningWriter.cancel()
+            teardownScope.launch {
+                runCatching { runningWriter.cancelAndJoin() }
+            }
         }
+
+        outgoing.clear()
+        while (inputPackets.tryReceive().isSuccess) {
+            // Drain stale input from the terminated connection.
+        }
+        while (telemetryPackets.tryReceive().isSuccess) {
+            // Drain stale telemetry from the terminated connection.
+        }
+
         val runningUdp = udpJob
         udpJob = null
         runningUdp?.cancel()
@@ -1418,9 +1486,6 @@ class StreamClient(
             udpReceiver = null
             receiver?.close()
         }
-        val current = socket
-        socket = null
-        runCatching { current?.close() }
     }
 
     private fun u16(bytes: ByteArray, offset: Int): Int =
@@ -1428,17 +1493,22 @@ class StreamClient(
 
     companion object {
         private const val TAG = "OrchardMobile"
-        private val MAGIC = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
+        internal val MAGIC = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
         private val MAGIC_OPA1 =
             byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte())
-        private const val HEADER_SIZE = 16
-        private const val TYPE_HELLO = 1
-        private const val TYPE_ACK = 2
-        private const val TYPE_VIDEO = 3
-        private const val TYPE_MOUSE = 4
-        private const val TYPE_KEY = 5
-        private const val TYPE_CONTROL = 6
-        private const val TYPE_NACK = 9
+        internal const val HEADER_SIZE = 16
+        internal const val MAX_PACKET_PAYLOAD_BYTES = 16 * 1024 * 1024
+        internal const val OUTBOUND_CHANNEL_CAPACITY = 32
+        internal const val TCP_KEEPALIVE_INTERVAL_MS = 1_000L
+        internal const val TYPE_HELLO = 1
+        internal const val TYPE_ACK = 2
+        internal const val TYPE_VIDEO = 3
+        internal const val TYPE_MOUSE = 4
+        internal const val TYPE_KEY = 5
+        internal const val TYPE_CONTROL = 6
+        internal const val TYPE_PING = 7
+        internal const val TYPE_PONG = 8
+        internal const val TYPE_NACK = 9
         private const val UPLINK_FLAGS_OFFSET = 24
         private const val UPLINK_NACK = 0x01
         private const val SESSION_KEYS = 0x02
@@ -1446,22 +1516,22 @@ class StreamClient(
 
         /** Hello flags bit 2: this client can use per-session media keys. */
         private const val HELLO_SESSION_KEYS = 0x04
-        private const val TYPE_FEEDBACK = 10
-        private const val TYPE_CAPABILITIES = 12
-        private const val TYPE_AUDIO = 13
-        private const val TYPE_CLIPBOARD = 14
-        private const val TYPE_NOTICE = 15
-        private const val CONTROL_REQUEST_KEYFRAME = 1
-        private const val CONTROL_SET_BITRATE = 2
-        private const val CONTROL_FRAME_RATE = 3
-        private const val CONTROL_CAPABILITIES = 20
-        private const val CONTROL_AUDIO = 21
-        private const val CONTROL_SELECT_DISPLAY = 22
-        private const val CONTROL_CLIPBOARD_READ = 23
+        internal const val TYPE_FEEDBACK = 10
+        internal const val TYPE_CAPABILITIES = 12
+        internal const val TYPE_AUDIO = 13
+        internal const val TYPE_CLIPBOARD = 14
+        internal const val TYPE_NOTICE = 15
+        internal const val CONTROL_REQUEST_KEYFRAME = 1
+        internal const val CONTROL_SET_BITRATE = 2
+        internal const val CONTROL_FRAME_RATE = 3
+        internal const val CONTROL_CAPABILITIES = 20
+        internal const val CONTROL_AUDIO = 21
+        internal const val CONTROL_SELECT_DISPLAY = 22
+        internal const val CONTROL_CLIPBOARD_READ = 23
         private const val CLIPBOARD_LIMIT = 65_536
         private const val MAX_DATAGRAM_SIZE = 2_048
-        private const val ACTION_MOVE = 0
-        private const val ACTION_RELATIVE = 4
+        internal const val ACTION_MOVE = 0
+        internal const val ACTION_RELATIVE = 4
         private const val MAX_OUTBOUND_PACKETS = 256
         private const val FEEDBACK_SIZE = 28
         private const val UDP_SILENCE_TIMEOUT_NS = 3_000_000_000L
@@ -1482,6 +1552,53 @@ class StreamClient(
          * aggregate after retries; the platform default buffer can overflow.
          */
         private const val UDP_RECEIVE_BUFFER = 1 shl 20
+
+        internal fun encodePacket(kind: Int, payload: ByteArray): ByteArray {
+            val bytes = ByteArray(HEADER_SIZE + payload.size)
+            MAGIC.copyInto(bytes, 0)
+            bytes[4] = kind.toByte()
+            bytes[12] = (payload.size ushr 24).toByte()
+            bytes[13] = (payload.size ushr 16).toByte()
+            bytes[14] = (payload.size ushr 8).toByte()
+            bytes[15] = payload.size.toByte()
+            payload.copyInto(bytes, HEADER_SIZE)
+            return bytes
+        }
+
+        internal fun decodePacket(input: DataInputStream): Packet {
+            val header = ByteArray(HEADER_SIZE)
+            input.readFully(header)
+            if (!header.copyOfRange(0, 4).contentEquals(MAGIC)) {
+                throw IOException("bad OPV1 magic")
+            }
+            val length = ByteBuffer.wrap(header, 12, 4).order(ByteOrder.BIG_ENDIAN).int
+            if (length < 0 || length > MAX_PACKET_PAYLOAD_BYTES) {
+                throw IOException("bad OPV1 length $length")
+            }
+            val payload = ByteArray(length)
+            input.readFully(payload)
+            return Packet(header[4].toInt() and 0xFF, payload)
+        }
+
+        internal fun pingPayload(timestampUs: Long = System.nanoTime() / 1_000L): ByteArray =
+            ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(timestampUs).array()
+
+        internal fun keyPayload(down: Boolean, keysym: Int): ByteArray =
+            ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN).apply {
+                put(if (down) 1 else 0)
+                put(0)
+                putInt(keysym)
+            }.array()
+
+        internal fun controlPayload(command: Int, value: Int? = null): ByteArray =
+            if (value == null) {
+                byteArrayOf(command.toByte())
+            } else {
+                ByteBuffer.allocate(5).order(ByteOrder.BIG_ENDIAN).apply {
+                    put(command.toByte())
+                    putInt(value)
+                }.array()
+            }
     }
 }
 

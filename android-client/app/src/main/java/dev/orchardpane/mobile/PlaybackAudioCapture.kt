@@ -8,7 +8,7 @@ import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.MediaCodec
-import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.os.SystemClock
@@ -31,16 +31,22 @@ class PlaybackAudioCapture(
 ) {
     private val running = AtomicBoolean(false)
     private var record: AudioRecord? = null
+    @Volatile
     private var encoder: MediaCodec? = null
+    private var pumpThread: Thread? = null
+    private var drainThread: Thread? = null
 
     val available: Boolean
         get() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
-            runCatching { MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS).release() }.isSuccess
+            encoderSupported
 
     @Synchronized
     fun start(): Boolean {
         if (running.get()) return true
-        if (!available) return false
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        if (!encoderSupported) return false
         try {
             val config = AudioPlaybackCaptureConfiguration.Builder(projection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -70,8 +76,8 @@ class PlaybackAudioCapture(
             record = recorder
             encoder = opus
             running.set(true)
-            thread(name = "orchard-audio-in") { pump(recorder, opus) }
-            thread(name = "orchard-audio-out") { drain(opus) }
+            pumpThread = thread(name = "orchard-audio-in") { pump(recorder, opus) }
+            drainThread = thread(name = "orchard-audio-out") { drain(opus) }
             Log.i(TAG, "playback audio capture started")
             return true
         } catch (error: Exception) {
@@ -84,30 +90,34 @@ class PlaybackAudioCapture(
     private fun pump(recorder: AudioRecord, opus: MediaCodec) {
         val pcm = ByteArray(FRAME_BYTES)
         var timestampUs = 0L
-        while (running.get()) {
+        while (running.get() && encoder === opus) {
             var filled = 0
-            while (filled < FRAME_BYTES && running.get()) {
+            while (filled < FRAME_BYTES && running.get() && encoder === opus) {
                 val read = recorder.read(pcm, filled, FRAME_BYTES - filled)
                 if (read < 0) return
                 filled += read
             }
-            if (filled < FRAME_BYTES) return
+            if (filled < FRAME_BYTES || !running.get() || encoder !== opus) return
             val index = try { opus.dequeueInputBuffer(20_000) } catch (_: Exception) { return }
             if (index < 0) continue
-            val buffer = opus.getInputBuffer(index) ?: continue
+            val buffer = try { opus.getInputBuffer(index) } catch (_: Exception) { return } ?: continue
             buffer.clear()
             buffer.put(pcm, 0, FRAME_BYTES)
-            opus.queueInputBuffer(index, 0, FRAME_BYTES, timestampUs, 0)
+            try {
+                opus.queueInputBuffer(index, 0, FRAME_BYTES, timestampUs, 0)
+            } catch (_: Exception) {
+                return
+            }
             timestampUs += FRAME_US
         }
     }
 
     private fun drain(opus: MediaCodec) {
         val info = MediaCodec.BufferInfo()
-        while (running.get()) {
-            val index = try { opus.dequeueOutputBuffer(info, 100_000) } catch (_: Exception) { return }
+        while (running.get() && encoder === opus) {
+            val index = try { opus.dequeueOutputBuffer(info, 20_000) } catch (_: Exception) { return }
             if (index < 0) continue
-            val buffer = opus.getOutputBuffer(index)
+            val buffer = try { opus.getOutputBuffer(index) } catch (_: Exception) { return }
             if (buffer != null && info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
                 buffer.position(info.offset)
                 buffer.limit(info.offset + info.size)
@@ -115,19 +125,37 @@ class PlaybackAudioCapture(
                 buffer.get(packet)
                 onPacket(packet, SystemClock.elapsedRealtimeNanos() / 1000 - streamStartUs)
             }
-            opus.releaseOutputBuffer(index, false)
+            try {
+                opus.releaseOutputBuffer(index, false)
+            } catch (_: Exception) {
+                return
+            }
         }
     }
 
     @Synchronized
     fun stop() {
-        running.set(false)
-        runCatching { record?.stop() }
-        runCatching { record?.release() }
-        runCatching { encoder?.stop() }
-        runCatching { encoder?.release() }
+        val currentRecord = record
+        val currentEncoder = encoder
+        val workers = listOf(pumpThread, drainThread)
         record = null
         encoder = null
+        pumpThread = null
+        drainThread = null
+        CodecLifecycle.teardownMediaCodec(
+            tag = TAG,
+            label = "audio encoder",
+            codec = currentEncoder,
+            workers = workers,
+            joinTimeoutMs = WORKER_JOIN_TIMEOUT_MS,
+            stopFeeding = {
+                running.set(false)
+                currentRecord?.stop()
+            },
+            releaseAuxiliary = {
+                currentRecord?.release()
+            },
+        )
     }
 
     companion object {
@@ -135,6 +163,31 @@ class PlaybackAudioCapture(
         const val FRAME_US = 20_000
         private const val FRAME_BYTES = SAMPLE_RATE / 50 * 2 * 2 // 20 ms, stereo, 16-bit
         private const val BITRATE = 128_000
+        private const val WORKER_JOIN_TIMEOUT_MS = 500L
         private const val TAG = "OrchardAudio"
+
+        /**
+         * Queries [MediaCodecList] once instead of instantiating and releasing an
+         * Opus encoder on every [available] property read (`KOTLIN-02`).
+         */
+        val encoderSupported: Boolean by lazy {
+            runCatching {
+                hasOpusEncoder(
+                    MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.map { info ->
+                        info.isEncoder to info.supportedTypes.toList()
+                    },
+                )
+            }.getOrElse { error ->
+                Log.w(TAG, "could not query Opus encoders", error)
+                false
+            }
+        }
+
+        internal fun hasOpusEncoder(codecs: List<Pair<Boolean, List<String>>>): Boolean =
+            codecs.any { (isEncoder, supportedTypes) ->
+                isEncoder && supportedTypes.any {
+                    it.equals(MediaFormat.MIMETYPE_AUDIO_OPUS, ignoreCase = true)
+                }
+            }
     }
 }

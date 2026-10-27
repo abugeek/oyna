@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -36,7 +37,7 @@ class VideoDecoder(
     /** Called once when this device cannot instantiate the negotiated decoder. */
     private val onDecoderUnsupported: () -> Unit = {},
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
 
     @Volatile
@@ -72,6 +73,7 @@ class VideoDecoder(
         frames: ReceiveChannel<StreamClient.Frame>,
     ) {
         stop()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         job = scope.launch {
             var configured = false
             var configureFailures = 0
@@ -126,6 +128,7 @@ class VideoDecoder(
     fun stop() {
         job?.cancel()
         job = null
+        scope.cancel()
         inFlight.set(0)
         releaseCodec()
     }
@@ -300,7 +303,11 @@ class VideoDecoder(
                         telemetry?.onReleased(info.presentationTimeUs, targetNs, readyNs)
                         decoded++
                         if (decoded % 600L == 0L) {
-                            Log.i(TAG, "decoded=$decoded pts=${info.presentationTimeUs} jitterBuffer=${clock.currentDelayMs}ms")
+                            Log.i(
+                                TAG,
+                                "decoded=$decoded pts=${info.presentationTimeUs} " +
+                                    "jitterBuffer=${clock.currentDelayMs}ms",
+                            )
                         }
                     }
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
@@ -325,16 +332,23 @@ class VideoDecoder(
     @Synchronized
     private fun releaseCodec() {
         val current = codec
-        codec = null
         val output = outputThread
+        val render = renderThread
         outputThread = null
-        if (current != null) {
-            runCatching { current.stop() }.onFailure { Log.w(TAG, "decoder stop failed", it) }
-            output?.join(OUTPUT_JOIN_MS)
-            runCatching { current.release() }.onFailure { Log.w(TAG, "decoder release failed", it) }
-        }
-        renderThread?.quitSafely()
         renderThread = null
+        CodecLifecycle.teardownMediaCodec(
+            tag = TAG,
+            label = "video decoder",
+            codec = current,
+            workers = listOf(output),
+            joinTimeoutMs = OUTPUT_JOIN_MS,
+            stopFeeding = {
+                codec = null
+            },
+            releaseAuxiliary = {
+                render?.quitSafely()
+            },
+        )
     }
 
     private fun findParameterSet(data: ByteArray, wantedType: Int, hevc: Boolean): ByteArray? {

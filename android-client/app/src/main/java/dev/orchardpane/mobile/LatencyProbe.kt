@@ -46,7 +46,7 @@ class LatencyProbe(private val view: View) {
         when (view) {
             is TextureView -> {
                 if (!view.isAvailable) return
-                val copy = view.getBitmap(bitmap) ?: return
+                val copy = view.getBitmap(bitmap)
                 analyze(copy, wallMs)
             }
             is SurfaceView -> {

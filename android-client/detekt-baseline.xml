@@ -1,0 +1,47 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:DecoderCapabilities.kt:DecoderCapabilities$info.isEncoder || (hardwareOnly &amp;&amp; !info.isHardwareAccelerated) || info.name.contains("secure", ignoreCase = true)</ID>
+    <ID>ComplexCondition:MainActivity.kt:MainActivity$action != MotionEvent.ACTION_DOWN &amp;&amp; action != MotionEvent.ACTION_MOVE &amp;&amp; action != MotionEvent.ACTION_UP &amp;&amp; action != MotionEvent.ACTION_CANCEL</ID>
+    <ID>ComplexCondition:StreamClient.kt:StreamClient$udpLossFallback &amp;&amp; hasMedia &amp;&amp; qualityNacks &gt;= nackFloor &amp;&amp; completed &lt; UDP_MIN_FRAME_COMPLETION</ID>
+    <ID>ComplexCondition:StreamClient.kt:StreamClient$udpTransport &amp;&amp; pairing != null &amp;&amp; udpSourcePort != 0 &amp;&amp; payload.size &gt; UPLINK_FLAGS_OFFSET &amp;&amp; (payload[UPLINK_FLAGS_OFFSET].toInt() and SESSION_KEYS) != 0</ID>
+    <ID>CyclomaticComplexMethod:MainActivity.kt:MainActivity$override fun onCreate</ID>
+    <ID>CyclomaticComplexMethod:MainActivity.kt:MainActivity$private fun handleTouch: Boolean</ID>
+    <ID>CyclomaticComplexMethod:MainActivity.kt:MainActivity$private fun showQuality</ID>
+    <ID>CyclomaticComplexMethod:MainActivity.kt:MainActivity$private fun startSession</ID>
+    <ID>CyclomaticComplexMethod:ScreenHostService.kt:ScreenHostService$private fun serve</ID>
+    <ID>CyclomaticComplexMethod:StreamClient.kt:StreamClient$private fun applyAck: Boolean</ID>
+    <ID>CyclomaticComplexMethod:StreamClient.kt:StreamClient$private suspend fun connectOnce</ID>
+    <ID>CyclomaticComplexMethod:StreamClient.kt:StreamClient$private suspend fun udpLoop</ID>
+    <ID>CyclomaticComplexMethod:StreamQuality.kt:StreamQuality.Companion$fun fromIntent: StreamQuality</ID>
+    <ID>LargeClass:MainActivity.kt:MainActivity : ComponentActivity</ID>
+    <ID>LargeClass:StreamClient.kt:StreamClient</ID>
+    <ID>LongMethod:AudioPlayer.kt:AudioPlayer$private suspend fun play</ID>
+    <ID>LongMethod:ConnectActivity.kt:ConnectActivity$override fun onCreate</ID>
+    <ID>LongMethod:MainActivity.kt:MainActivity$override fun onCreate</ID>
+    <ID>LongMethod:MainActivity.kt:MainActivity$private fun handleMouse: Boolean</ID>
+    <ID>LongMethod:MainActivity.kt:MainActivity$private fun handleTouch: Boolean</ID>
+    <ID>LongMethod:MainActivity.kt:MainActivity$private fun showQuality</ID>
+    <ID>LongMethod:MainActivity.kt:MainActivity$private fun startSession</ID>
+    <ID>LongMethod:ScreenHostService.kt:ScreenHostService$private fun serve</ID>
+    <ID>LongMethod:StreamClient.kt:StreamClient$private suspend fun connectOnce</ID>
+    <ID>LongMethod:StreamClient.kt:StreamClient$private suspend fun udpLoop</ID>
+    <ID>LongMethod:StreamTelemetry.kt:StreamTelemetry$fun flush: Report</ID>
+    <ID>LoopWithTooManyJumpStatements:AudioPlayer.kt:AudioPlayer$while</ID>
+    <ID>LoopWithTooManyJumpStatements:DecoderCapabilities.kt:DecoderCapabilities$for</ID>
+    <ID>LoopWithTooManyJumpStatements:LatencyProbe.kt:LatencyProbe$while</ID>
+    <ID>LoopWithTooManyJumpStatements:PlaybackAudioCapture.kt:PlaybackAudioCapture$while</ID>
+    <ID>LoopWithTooManyJumpStatements:StreamClient.kt:StreamClient$while</ID>
+    <ID>LoopWithTooManyJumpStatements:VideoDecoder.kt:VideoDecoder$while</ID>
+    <ID>MaxLineLength:Opv2Sender.kt:Opv2Sender$if</ID>
+    <ID>MaxLineLength:Opv2Sender.kt:Opv2Sender$return if (current == 0L) 2 else nativeSendAudio(current, data, data.size, ptsUs, sampleRate, channels, frameDurationUs)</ID>
+    <ID>MaxLineLength:PairingStore.kt:PairingStore$for (index in expected.indices) difference = difference or (message[4 + index].toInt() xor expected[index].toInt())</ID>
+    <ID>MaxLineLength:PairingStore.kt:PairingStore$socket.outputStream.write(byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte(), 1))</ID>
+    <ID>MaxLineLength:RemoteInputService.kt:RemoteInputService$if</ID>
+    <ID>NestedBlockDepth:StreamClient.kt:StreamClient$private suspend fun udpLoop</ID>
+    <ID>ThrowsCount:StreamClient.kt:StreamClient$private suspend fun connectOnce</ID>
+    <ID>TooManyFunctions:MainActivity.kt:MainActivity : ComponentActivity</ID>
+    <ID>TooManyFunctions:StreamClient.kt:StreamClient</ID>
+  </CurrentIssues>
+</SmellBaseline>
