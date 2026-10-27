@@ -13,6 +13,7 @@ orchardpane-transport = { path = "../crates/orchard-transport" }
 orchardpane-rfb-protocol = { path = "../crates/rfb-protocol" }
 tokio = { version = "1.40", features = ["full"] }
 orchardpane-orchard-stream = { path = "../crates/orchard-stream" }
+orchardpane-pairing = { path = "../crates/pairing" }
 
 [[bin]]
 name = "packet"
@@ -66,6 +67,13 @@ bench = false
 [[bin]]
 name = "fec_multicast_ingest"
 path = "fuzz_targets/fec_multicast_ingest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pairing_v2_server"
+path = "fuzz_targets/pairing_v2_server.rs"
 test = false
 doc = false
 bench = false
