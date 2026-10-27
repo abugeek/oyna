@@ -2,11 +2,12 @@
 #
 # Run manually on the two files:
 #   clang-tidy src-tauri/native-video-windows/OrchardNativeVideoWindows.cpp
-#   clang-tidy src-tauri/native-video/OrchardNativeVideo.mm
-# (the .mm file needs a macOS SDK and a compile_commands.json entry).
+#   clang-tidy src-tauri/native-video/OrchardNativeVideo.mm -- \
+#       -x objective-c++ -std=c++20 -fobjc-arc -fblocks -isysroot "$(xcrun --sdk macosx --show-sdk-path)"
 #
-# clang-tidy is not installed on the Windows WS-07 machine, so these checks
-# have NOT been executed yet; see the WS-07 report.
+# The macOS pass was run with Homebrew LLVM 23 on the Mac; the Windows pass is
+# still outstanding (the Windows machine had no clang-tidy). See the WS-07
+# reports for the hit lists.
 Checks: >
   -*,
   bugprone-*,
@@ -16,10 +17,12 @@ Checks: >
   concurrency-*,
   -bugprone-easily-swappable-parameters,
   -bugprone-narrowing-conversions,
+  -bugprone-signed-bitwise,
   -cert-err33-c,
   -cppcoreguidelines-avoid-c-arrays,
   -cppcoreguidelines-avoid-magic-numbers,
   -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
   -cppcoreguidelines-pro-bounds-pointer-arithmetic,
   -cppcoreguidelines-pro-type-reinterpret-cast,
   -cppcoreguidelines-pro-type-union-access,
@@ -29,6 +32,15 @@ Checks: >
 # caller, and reinterpret_cast for GWLP_USERDATA are part of the ABI, so the
 # noisy checks above are disabled with the reasons inline. Everything else
 # should be fixed or justified in a NOLINT comment that says why.
+#
+# Two additional checks are off for the bitstream parsers:
+#   -bugprone-signed-bitwise: every operand is a uint8_t (promoted to a
+#     non-negative int) or a bool in shift/mask expressions; casting each one
+#     adds noise without changing the result.
+#   -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access: the
+#     bitstream and BMP writers index fixed-size buffers with offsets they
+#     validated immediately before, and cannot throw from inside a C entry
+#     point, so std::vector::at is not an option.
 HeaderFilterRegex: 'src-tauri/native-video(-windows)?/.*'
 WarningsAsErrors: ''
 FormatStyle: file
