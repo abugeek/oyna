@@ -601,6 +601,37 @@ mod tests {
     }
 
     #[test]
+    fn process_frame_unchanged_frame_reports_no_dirty_tiles() {
+        let mut engine = StreamEngine::new(128, 128, StreamingQualityMode::BalancedAdaptive);
+        let frame = vec![17u8; 128 * 128 * 4];
+
+        let output = engine.process_frame(&frame, &frame).expect("process frame");
+
+        assert_eq!(output.dirty_tile_count, 0);
+        assert_eq!(output.refined_tile_count, 0);
+        assert!(output.video_frames.is_empty());
+        assert!(output.refinement_tiles.is_empty());
+        assert_eq!(output.total_encoded_bytes, 0);
+    }
+
+    #[test]
+    fn process_frame_single_pixel_change_marks_one_tile() {
+        let mut engine = StreamEngine::new(128, 128, StreamingQualityMode::BalancedAdaptive);
+        let prev = vec![0u8; 128 * 128 * 4];
+        let mut curr = prev.clone();
+        let index = (10 * 128 + 10) * 4;
+        curr[index] = 255;
+        curr[index + 1] = 255;
+        curr[index + 2] = 255;
+
+        let output = engine.process_frame(&curr, &prev).expect("process frame");
+
+        assert_eq!(output.dirty_tile_count, 1);
+        assert_eq!(output.video_frames.len(), 1);
+        assert!(output.refinement_tiles.is_empty());
+    }
+
+    #[test]
     fn test_process_frame_settling_refinement() {
         let width = 128;
         let height = 128;
