@@ -64,8 +64,10 @@ struct PairingIdentity {
         guard status == errSecSuccess,
               let first = (items as? [[String: Any]])?.first,
               let reference = first[kSecImportItemIdentity as String] else { throw HostError.network("could not load private TLS identity (\(status))") }
-        guard CFGetTypeID(reference as CFTypeRef) == SecIdentityGetTypeID(),
-              let identity = reference as? SecIdentity else { throw HostError.network("invalid imported TLS identity") }
+        guard CFGetTypeID(reference as CFTypeRef) == SecIdentityGetTypeID() else { throw HostError.network("invalid imported TLS identity") }
+        // Security returns an untyped CF reference; the type ID is checked above,
+        // and a CF-to-CF `as` cast is the unconditional form (no force cast).
+        let identity = reference as SecIdentity
         var certificate: SecCertificate?
         guard SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess, let certificate else {
             throw HostError.network("TLS identity has no certificate")
