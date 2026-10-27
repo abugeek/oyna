@@ -103,6 +103,7 @@ export const MacViewport: FC<Props> = ({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const nextAudioTimeRef = useRef<number>(0);
   const localMouseTimerRef = useRef<number | null>(null);
+  const isLocalMouseActiveRef = useRef<boolean>(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const recordIntervalRef = useRef<number | null>(null);
@@ -837,11 +838,15 @@ export const MacViewport: FC<Props> = ({
 
   const handleMouseMove = (e: MouseEvent<HTMLCanvasElement>) => {
     if (!connected) return;
-    setIsLocalMouseActive(true);
+    if (!isLocalMouseActiveRef.current) {
+      isLocalMouseActiveRef.current = true;
+      setIsLocalMouseActive(true);
+    }
     if (localMouseTimerRef.current) {
       window.clearTimeout(localMouseTimerRef.current);
     }
     localMouseTimerRef.current = window.setTimeout(() => {
+      isLocalMouseActiveRef.current = false;
       setIsLocalMouseActive(false);
     }, 1500);
 
