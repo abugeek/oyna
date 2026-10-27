@@ -9,15 +9,33 @@ import OrchardStreamCore
 
 let hostVersion = "0.1.0"
 
-private let logFormatter: DateFormatter = {
-    let formatter = DateFormatter()
-    formatter.dateFormat = "HH:mm:ss.SSS"
-    return formatter
-}()
+/// Serializes whole log lines. `log` is called from the capture, encode,
+/// network and main threads at once, and `print` alone does not keep a line
+/// intact when several threads write.
+private let logLock = NSLock()
+
+/// `[HH:mm:ss.SSS]` for a `gettimeofday` timestamp.
+///
+/// A shared `DateFormatter` is not thread-safe (SWIFT-03). `strftime` into a
+/// stack buffer with reentrant `localtime_r` has no shared state, and keeps the
+/// host's existing log format.
+private func logTimestamp(_ now: timeval) -> String {
+    var local = tm()
+    var seconds = now.tv_sec
+    localtime_r(&seconds, &local)
+    var buffer = [CChar](repeating: 0, count: 16)
+    strftime(&buffer, buffer.count, "%H:%M:%S", &local)
+    return "\(String(cString: buffer)).\(String(format: "%03d", Int(now.tv_usec / 1000)))"
+}
 
 func log(_ message: String) {
-    print("[\(logFormatter.string(from: Date()))] \(message)")
+    var now = timeval()
+    gettimeofday(&now, nil)
+    let line = "[\(logTimestamp(now))] \(message)"
+    logLock.lock()
+    print(line)
     fflush(stdout)
+    logLock.unlock()
 }
 
 struct HostOptions {
