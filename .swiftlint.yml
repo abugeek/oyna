@@ -76,8 +76,6 @@ line_length:
   error: 200
   ignores_comments: true
   ignores_urls: true
-  # SwiftUI text is mostly interpolation; measure the code, not the values.
-  ignores_interpolations: true
 
 file_length:
   warning: 1200

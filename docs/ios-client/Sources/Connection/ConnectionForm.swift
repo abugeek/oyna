@@ -58,7 +58,9 @@ struct ConnectionForm: View {
             StreamSettingsView(session: session)
             HostLibraryView(session: session)
             Section("Touch controls") {
-                Text("Tap to click, drag to move with the left button held, and hold then release to right-click. Slide two fingers to scroll. Pinch to zoom; slide two fingers while zoomed to pan. Trackpad mode moves the pointer without clicking.")
+                Text("Tap to click, drag to move with the left button held, and hold then release to right-click. "
+                    + "Slide two fingers to scroll. Pinch to zoom; slide two fingers while zoomed to pan. "
+                    + "Trackpad mode moves the pointer without clicking.")
             }
         }
         .disabled(session.isConnecting)
