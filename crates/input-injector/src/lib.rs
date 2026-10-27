@@ -5,7 +5,6 @@
 
 #![allow(
     unsafe_code,
-    clippy::undocumented_unsafe_blocks,
     clippy::borrow_as_ptr,
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap,
@@ -116,6 +115,8 @@ impl InputInjector {
                 SM_YVIRTUALSCREEN,
             };
 
+            // SAFETY: SendInput reads the valid INPUT array passed to it for
+            // the duration of the call; no pointer escapes this block.
             unsafe {
                 let v_x = GetSystemMetrics(SM_XVIRTUALSCREEN);
                 let v_y = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -291,6 +292,8 @@ impl InputInjector {
             }
 
             if !inputs.is_empty() {
+                // SAFETY: `inputs` is a live Vec of initialized INPUT values;
+                // SendInput only reads it during this call.
                 unsafe {
                     SendInput(
                         inputs.len() as u32,
@@ -336,6 +339,8 @@ impl InputInjector {
                     wheel_units(scroll_x) as u32,
                 ));
             }
+            // SAFETY: `inputs` is a live Vec of initialized INPUT values;
+            // SendInput only reads it during this call.
             unsafe {
                 SendInput(
                     inputs.len() as u32,
@@ -386,6 +391,8 @@ impl InputInjector {
                 } else {
                     self.pressed_keys.remove(&key);
                 }
+                // SAFETY: INPUT is a plain C struct; zero is a valid start and
+                // every field sent to SendInput is set before the call.
                 unsafe {
                     let mut input: INPUT = std::mem::zeroed();
                     input.r#type = INPUT_KEYBOARD;
@@ -412,6 +419,8 @@ impl InputInjector {
                     self.pressed_keys.remove(&key);
                 }
 
+                // SAFETY: INPUT is a plain C struct; zero is a valid start and
+                // every field sent to SendInput is set before the call.
                 unsafe {
                     let mut input: INPUT = std::mem::zeroed();
                     input.r#type = INPUT_KEYBOARD;
@@ -426,6 +435,8 @@ impl InputInjector {
                 }
             } else if down && (0x20..=0xFFFF).contains(&keysym) {
                 // Unicode character input fallback
+                // SAFETY: INPUT is a plain C struct; zero is a valid start and
+                // every field sent to SendInput is set before the call.
                 unsafe {
                     let mut input: INPUT = std::mem::zeroed();
                     input.r#type = INPUT_KEYBOARD;
@@ -499,6 +510,8 @@ impl InputInjector {
             }
 
             if !inputs.is_empty() {
+                // SAFETY: `inputs` is a live Vec of initialized INPUT values;
+                // SendInput only reads it during this call.
                 unsafe {
                     SendInput(
                         inputs.len() as u32,
@@ -529,6 +542,8 @@ fn make_relative_mouse_input(
 ) -> windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, MOUSEINPUT};
 
+    // SAFETY: INPUT is a plain C struct; zero is a valid start and every field
+    // used by SendInput is set below.
     unsafe {
         let mut input: INPUT = std::mem::zeroed();
         input.r#type = INPUT_MOUSE;
@@ -555,6 +570,8 @@ fn make_mouse_input(
         INPUT, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT,
     };
 
+    // SAFETY: INPUT is a plain C struct; zero is a valid start and every field
+    // used by SendInput is set below.
     unsafe {
         let mut input: INPUT = std::mem::zeroed();
         input.r#type = INPUT_MOUSE;

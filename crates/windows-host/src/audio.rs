@@ -6,7 +6,6 @@
 //! Opus as OPV2 audio datagrams when UDP is active, else type 13 encoding 2.
 #![allow(
     unsafe_code,
-    clippy::undocumented_unsafe_blocks,
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
@@ -218,6 +217,8 @@ fn capture_thread(
     ready: mpsc::Sender<Result<(), HostError>>,
 ) {
     // S_FALSE (already initialised on this thread) is not an error.
+    // SAFETY: COM initialization has no pointer preconditions; this thread
+    // owns the apartment for the lifetime of the capture thread.
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     if com.is_err() {
         tracing::warn!(?com, "CoInitializeEx failed for the audio capture thread");
@@ -274,6 +275,9 @@ struct MixFormat {
 }
 
 fn initialize_capture() -> Result<(IAudioClient, IAudioCaptureClient, MixFormat), HostError> {
+    // SAFETY: COM was initialized on this thread; every returned interface is
+    // reference-counted by the `windows` crate and the mix-format block is
+    // owned by `MixFormatPtr` below.
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None::<&IUnknown>, CLSCTX_ALL)
@@ -407,6 +411,7 @@ fn run_capture(
     let mut last_qpc_ok = false;
     let mut epoch_seen = 0u64;
     while !stop.load(Ordering::Relaxed) {
+        // SAFETY: `capture` is a live IAudioCaptureClient on this thread.
         let mut packet_frames = match unsafe { capture.GetNextPacketSize() } {
             Ok(frames) => frames,
             Err(_) => break,
@@ -420,6 +425,8 @@ fn run_capture(
             let mut frames = 0u32;
             let mut flags = 0u32;
             let mut capture_qpc = 0u64;
+            // SAFETY: `capture` is live and each out-pointer is valid for the
+            // duration of the call.
             if unsafe {
                 capture.GetBuffer(
                     &raw mut data,
@@ -463,6 +470,8 @@ fn run_capture(
                 let bytes = if data.is_null() {
                     &[][..]
                 } else {
+                    // SAFETY: GetBuffer returned `frames * block_align`
+                    // readable bytes valid until ReleaseBuffer.
                     unsafe { std::slice::from_raw_parts(data, frames as usize * mix.block_align) }
                 };
                 let was_empty = pending.is_empty();
@@ -540,12 +549,15 @@ fn run_capture(
                     }
                 }
             }
+            // SAFETY: releases the buffer returned by the GetBuffer above.
             if let Err(error) = unsafe { capture.ReleaseBuffer(frames) } {
                 tracing::warn!(?error, "capture.ReleaseBuffer failed");
             }
+            // SAFETY: `capture` remains a live capture client.
             packet_frames = unsafe { capture.GetNextPacketSize() }.unwrap_or(0);
         }
     }
+    // SAFETY: `client` is the live audio client owned by this thread.
     if let Err(error) = unsafe { client.Stop() } {
         tracing::warn!(?error, "client.Stop failed");
     }
