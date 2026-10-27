@@ -1,3 +1,4 @@
+import { useEffect, useRef, type DependencyList } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type Event, type UnlistenFn } from "@tauri-apps/api/event";
 import type { IpcCommands, IpcEvents } from "../types/ipc";
@@ -45,4 +46,41 @@ export function onIpcEvent<K extends keyof IpcEvents>(
   handler: (event: Event<IpcEvents[K]>) => void,
 ): Promise<UnlistenFn> {
   return listen<IpcEvents[K]>(name, handler);
+}
+
+/**
+ * Hook to listen for Rust IPC events safely, eliminating unmount subscription races.
+ * Disposes the subscription cleanly even if unmounted before the listen promise resolves.
+ */
+export function useIpcEvent<K extends keyof IpcEvents>(
+  name: K,
+  handler: (payload: IpcEvents[K]) => void,
+  _deps?: DependencyList,
+): void {
+  const handlerRef = useRef(handler);
+  useEffect(() => {
+    handlerRef.current = handler;
+  });
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
+    onIpcEvent(name, (event) => {
+      if (!disposed) {
+        handlerRef.current(event.payload);
+      }
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(warnOnReject(`listen:${String(name)}`));
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [name]);
 }
