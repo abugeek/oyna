@@ -81,11 +81,11 @@ Line numbers are the audit's, and are only hints. Find the code by the symbol in
 
 | ID | Sev | WS | Where | Issue | Check |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| CI-01 | High | 01 | `.github/workflows/*.yml` | Actions pinned by mutable tag (`@v4`), not SHA. No `permissions:`. No Cargo cache. No `cargo deny`, `swift test` or Android job. `release.yml` uses `npm install`. | ✅ mutable tags · ⬜ rest |
-| SCRIPT-02 | Medium | 01 | `smoke-wgc-restart.ps1`, `prepare-win-host.js`, `mock-opv1-host.py` | Infinite loop on EOF. Ignores `CARGO_TARGET_DIR` / `CARGO_BUILD_TARGET`. Leaks file handles. | ⬜ |
-| TOOL-01 | — | 01 | `deny.toml`, `clippy.toml` | Bring `deny.toml` to the current cargo-deny schema, and add a layering ban (only `orchardpane-tauri` may depend on `tauri`). Add `clippy.toml`. | ✅ `deny.toml` exists, no `clippy.toml` |
+| CI-01 | High | 01 | `.github/workflows/*.yml` | Actions pinned by mutable tag (`@v4`), not SHA. No `permissions:`. No Cargo cache. No `cargo deny`, `swift test` or Android job. `release.yml` uses `npm install`. | ✅ mutable tags · ⬜ rest · **✅ FIXED (WS-01 merged; CI run only checkable on GitHub)** |
+| SCRIPT-02 | Medium | 01 | `smoke-wgc-restart.ps1`, `prepare-win-host.js`, `mock-opv1-host.py` | Infinite loop on EOF. Ignores `CARGO_TARGET_DIR` / `CARGO_BUILD_TARGET`. Leaks file handles. | ⬜ · **✅ FIXED (WS-01 merged; CI run only checkable on GitHub)** |
+| TOOL-01 | — | 01 | `deny.toml`, `clippy.toml` | Bring `deny.toml` to the current cargo-deny schema, and add a layering ban (only `orchardpane-tauri` may depend on `tauri`). Add `clippy.toml`. | ✅ `deny.toml` exists, no `clippy.toml` · **✅ FIXED (WS-01 merged; CI run only checkable on GitHub)** |
 | TOOL-02 | — | 08 | `ui/eslint.config.js`, `ui/tsconfig.json` | Adopt type-checked strict rules and `no-restricted-imports` for raw Tauri APIs. Add stricter compiler flags, introduced gradually. | ⬜ · **✅ FIXED (WS-08 merged)** |
-| TOOL-03 | — | 01 / 09 / 10 | — | No `.editorconfig`, SwiftLint, detekt/ktlint, ruff, PSScriptAnalyzer, gitleaks or pre-commit hooks. | ✅ files absent |
+| TOOL-03 | — | 01 / 09 / 10 | — | No `.editorconfig`, SwiftLint, detekt/ktlint, ruff, PSScriptAnalyzer, gitleaks or pre-commit hooks. | ✅ files absent · **✅ FIXED (WS-01 merged; CI run only checkable on GitHub)** |
 | TOOL-04 | — | 07 | `src-tauri/build.rs` | No warning flags (`/W4`, `-Wall`) and no sanitizer build switch for the native video code. | ⬜ |
 
 ## Performance items (from the audit's §5.2, ranked by its estimates)
