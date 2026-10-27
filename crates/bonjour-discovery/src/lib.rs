@@ -170,77 +170,118 @@ pub fn pick_primary_ip(addrs: &[IpAddr]) -> Option<IpAddr> {
     addrs.first().copied()
 }
 
+/// Browses `_rfb._tcp` until `timeout` elapses, returning the resolved
+/// services that have at least one non-local address.
+///
+/// The receive is awaited on the async runtime rather than a blocking
+/// `recv_timeout`: the old implementation polled a channel synchronously, so a
+/// scan held the worker thread for its whole duration and starved every other
+/// task (timers, IPC, frames) on that worker.
+async fn browse_rfb_services(
+    local_ips: &HashSet<IpAddr>,
+    timeout: Duration,
+) -> Vec<mdns_sd::ServiceInfo> {
+    let mut services = Vec::new();
+    let Ok(mdns) = ServiceDaemon::new() else {
+        return services;
+    };
+    let Ok(receiver) = mdns.browse(RFB_MDNS_SERVICE) else {
+        if let Err(error) = mdns.shutdown() {
+            tracing::debug!(?error, "mdns.shutdown failed");
+        }
+        return services;
+    };
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, receiver.recv_async()).await {
+            Ok(Ok(ServiceEvent::ServiceResolved(info))) => {
+                let has_remote = info
+                    .get_addresses()
+                    .iter()
+                    .any(|ip| !local_ips.contains(ip));
+                if has_remote {
+                    services.push(info);
+                }
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                tracing::debug!(?error, "mDNS receiver closed during discovery");
+                break;
+            }
+            Err(_) => break,
+        }
+    }
+    if let Err(error) = mdns.shutdown() {
+        tracing::debug!(?error, "mdns.shutdown failed");
+    }
+    services
+}
+
 pub async fn scan_mac_minis(timeout_ms: u64) -> Vec<DiscoveredMac> {
     let local_ips = get_local_ip_set();
     let mut seen_ips: HashSet<IpAddr> = HashSet::new();
     let mut by_canonical_key: HashMap<String, DiscoveredMac> = HashMap::new();
 
     // 1. Bonjour mDNS Browse Phase
-    if let Ok(mdns) = ServiceDaemon::new() {
-        if let Ok(receiver) = mdns.browse(RFB_MDNS_SERVICE) {
-            let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-            while Instant::now() < deadline {
-                if let Ok(ServiceEvent::ServiceResolved(info)) =
-                    receiver.recv_timeout(Duration::from_millis(60))
-                {
-                    let remote_addrs: Vec<IpAddr> = info
-                        .get_addresses()
-                        .iter()
-                        .copied()
-                        .filter(|ip| !local_ips.contains(ip))
-                        .collect();
+    let services = browse_rfb_services(&local_ips, Duration::from_millis(timeout_ms)).await;
+    for info in services {
+        let remote_addrs: Vec<IpAddr> = info
+            .get_addresses()
+            .iter()
+            .copied()
+            .filter(|ip| !local_ips.contains(ip))
+            .collect();
 
-                    if remote_addrs.is_empty() {
-                        continue;
-                    }
-
-                    for ip in &remote_addrs {
-                        seen_ips.insert(*ip);
-                    }
-
-                    let port = info.get_port();
-                    if let Some(primary_ip) = pick_primary_ip(&remote_addrs) {
-                        let primary_ip_str = primary_ip.to_string();
-                        let (rtt_ms, is_apple) = probe_rfb_banner(&primary_ip_str, port).await;
-
-                        let clean_instance = clean_service_fullname(info.get_fullname());
-                        let raw_host = info.get_hostname().trim_end_matches('.');
-                        let canonical_key = if raw_host.is_empty() {
-                            primary_ip_str.clone()
-                        } else {
-                            raw_host.to_lowercase()
-                        };
-
-                        let alternate_ips: Vec<String> = remote_addrs
-                            .iter()
-                            .filter(|ip| **ip != primary_ip)
-                            .map(ToString::to_string)
-                            .collect();
-
-                        let peer = DiscoveredMac {
-                            instance_name: clean_instance,
-                            hostname: raw_host.to_string(),
-                            ip: primary_ip_str,
-                            port,
-                            rtt_ms,
-                            is_apple_screen_sharing: is_apple,
-                            alternate_ips,
-                        };
-
-                        // Merge if canonical key exists
-                        if let Some(existing) = by_canonical_key.get_mut(&canonical_key) {
-                            if peer.rtt_ms.unwrap_or(9999.0) < existing.rtt_ms.unwrap_or(9999.0) {
-                                *existing = peer;
-                            }
-                        } else {
-                            by_canonical_key.insert(canonical_key, peer);
-                        }
-                    }
-                }
-            }
+        if remote_addrs.is_empty() {
+            continue;
         }
-        if let Err(error) = mdns.shutdown() {
-            tracing::debug!(?error, "mdns.shutdown failed");
+
+        for ip in &remote_addrs {
+            seen_ips.insert(*ip);
+        }
+
+        let port = info.get_port();
+        if let Some(primary_ip) = pick_primary_ip(&remote_addrs) {
+            let primary_ip_str = primary_ip.to_string();
+            let (rtt_ms, is_apple) = probe_rfb_banner(&primary_ip_str, port).await;
+
+            let clean_instance = clean_service_fullname(info.get_fullname());
+            let raw_host = info.get_hostname().trim_end_matches('.');
+            let canonical_key = if raw_host.is_empty() {
+                primary_ip_str.clone()
+            } else {
+                raw_host.to_lowercase()
+            };
+
+            let alternate_ips: Vec<String> = remote_addrs
+                .iter()
+                .filter(|ip| **ip != primary_ip)
+                .map(ToString::to_string)
+                .collect();
+
+            let peer = DiscoveredMac {
+                instance_name: clean_instance,
+                hostname: raw_host.to_string(),
+                ip: primary_ip_str,
+                port,
+                rtt_ms,
+                is_apple_screen_sharing: is_apple,
+                alternate_ips,
+            };
+
+            // Merge if canonical key exists
+            if let Some(existing) = by_canonical_key.get_mut(&canonical_key) {
+                if peer.rtt_ms.unwrap_or(9999.0) < existing.rtt_ms.unwrap_or(9999.0) {
+                    *existing = peer;
+                }
+            } else {
+                by_canonical_key.insert(canonical_key, peer);
+            }
         }
     }
 
@@ -316,6 +357,10 @@ pub struct OrchardHost {
 /// This is deliberately separate from [`scan_mac_minis`]: that one browses
 /// `_rfb._tcp` and also probes port 5900, which is the RFB path. OrchardStream
 /// listens on its own port and may not expose Screen Sharing at all.
+///
+/// This function is synchronous and blocks its calling thread for up to
+/// `timeout_ms` plus a short /24 port sweep; call it from `spawn_blocking`, not
+/// from an async worker.
 pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
     let local_ips = get_local_ip_set();
     let mut hosts: Vec<OrchardHost> = Vec::new();
@@ -581,6 +626,41 @@ mod tests {
         assert_eq!(
             clean_service_fullname("Studio-PC._orchardpane._tcp.local."),
             "Studio-PC"
+        );
+    }
+
+    /// A discovery scan must not monopolise the async worker it runs on.
+    ///
+    /// The pre-fix implementation polled `receiver.recv_timeout` in a loop
+    /// inside an `async fn`, so the busy-poll held the worker thread for the
+    /// whole timeout and any co-scheduled task (timers, IPC, frame dispatch)
+    /// only resumed afterwards.
+    #[tokio::test(flavor = "current_thread")]
+    async fn test_browse_rfb_services_does_not_starve_the_async_worker() {
+        const BROWSE_TIMEOUT: Duration = Duration::from_millis(800);
+        const CONCURRENT_SLEEP: Duration = Duration::from_millis(30);
+
+        let local_ips = get_local_ip_set();
+        let browse =
+            tokio::spawn(async move { browse_rfb_services(&local_ips, BROWSE_TIMEOUT).await });
+
+        let started = Instant::now();
+        tokio::time::sleep(CONCURRENT_SLEEP).await;
+        let concurrent_latency = started.elapsed();
+
+        let services = browse.await.unwrap_or_default();
+        let browse_duration = started.elapsed();
+
+        // Guard against a vacuous pass: if the mDNS daemon could not start the
+        // browse returns immediately and the starvation scenario never ran.
+        assert!(
+            browse_duration >= BROWSE_TIMEOUT / 2,
+            "browse returned in {browse_duration:?}, so the block never ran ({} services)",
+            services.len()
+        );
+        assert!(
+            concurrent_latency < Duration::from_millis(200),
+            "concurrent task was starved for {concurrent_latency:?} while discovery polled mDNS"
         );
     }
 
