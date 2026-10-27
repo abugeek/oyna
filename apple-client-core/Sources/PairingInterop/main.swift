@@ -376,32 +376,37 @@ private func saveTokens(clientsFile: String, tokens: [String: PairingToken]) {
 
 // MARK: - Entry point
 
-private func parse(_ arguments: [String]) -> (String, [String: String], [String]) {
-    guard let role = arguments.first else { return ("", [:], []) }
+private struct ParsedArguments {
+    var role = ""
     var options: [String: String] = [:]
     var flags: [String] = []
+}
+
+private func parse(_ arguments: [String]) -> ParsedArguments {
+    guard let role = arguments.first else { return ParsedArguments() }
+    var parsed = ParsedArguments(role: role)
     var index = 1
     while index < arguments.count {
         let argument = arguments[index]
         if argument.hasPrefix("--") {
             if index + 1 < arguments.count, !arguments[index + 1].hasPrefix("--") {
-                options[argument] = arguments[index + 1]
+                parsed.options[argument] = arguments[index + 1]
                 index += 2
                 continue
             }
-            flags.append(argument)
+            parsed.flags.append(argument)
         }
         index += 1
     }
-    return (role, options, flags)
+    return parsed
 }
 
 let parsed = parse(Array(CommandLine.arguments.dropFirst()))
-let printToken = parsed.2.contains("--print-token")
-switch parsed.0 {
+let printToken = parsed.flags.contains("--print-token")
+switch parsed.role {
 case "host":
     do {
-        try await runHost(parsed.1, printToken: printToken)
+        try await runHost(parsed.options, printToken: printToken)
         exit(0)
     } catch {
         emit("{\"event\":\"result\",\"ok\":false,\"error\":\"\(errorKind(error))\"}")
@@ -410,7 +415,7 @@ case "host":
     }
 case "client":
     do {
-        try await runClient(parsed.1, printToken: printToken)
+        try await runClient(parsed.options, printToken: printToken)
         exit(0)
     } catch {
         emit("{\"event\":\"result\",\"ok\":false,\"error\":\"\(errorKind(error))\"}")

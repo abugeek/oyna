@@ -327,6 +327,19 @@ public final class PairingV2Client {
     }
 }
 
+/// The host's result of verifying `OPC2`.
+public struct PairingV2Verified: Sendable {
+    public let confirm: Data
+    public let token: PairingToken
+    public let clientId: String
+
+    public init(confirm: Data, token: PairingToken, clientId: String) {
+        self.confirm = confirm
+        self.token = token
+        self.clientId = clientId
+    }
+}
+
 /// Host half of the OPA2 state machine, driven through the Rust C ABI.
 public final class PairingV2Server {
     private var context: OpaquePointer?
@@ -377,7 +390,7 @@ public final class PairingV2Server {
 
     /// Verifies `OPC2` and returns `OPS2`, the token to store for this client and
     /// the client id it belongs to.
-    public func verify(clientConfirm: Data) throws -> (confirm: Data, token: PairingToken, clientId: String) {
+    public func verify(clientConfirm: Data) throws -> PairingV2Verified {
         guard clientConfirm.count == PairingV2Limits.confirmLength else {
             if let reason = PairingV2Frames.abortReason(clientConfirm) {
                 throw PairingV2FrameError.abort(reason, detail: 0)
@@ -411,7 +424,8 @@ public final class PairingV2Server {
               pairingClientIdIsValid(clientId) else {
             throw PairingV2Error.wrongState
         }
-        return (Data(confirm), try PairingToken(bytes: Data(tokenBytes)), clientId)
+        return PairingV2Verified(confirm: Data(confirm), token: try PairingToken(bytes: Data(tokenBytes)),
+                                 clientId: clientId)
     }
 
     private func check(_ status: Int32) throws {

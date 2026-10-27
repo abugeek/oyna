@@ -47,9 +47,12 @@ actor HostTransport {
             parameters = NWParameters(tls: nil, tcp: tcp)
         }
         if let name = settings.serviceName {
-            connection = NWConnection(to: .service(name: name, type: "_orchardpane._tcp", domain: settings.serviceDomain ?? "local.", interface: nil), using: parameters)
+            connection = NWConnection(to: .service(name: name, type: "_orchardpane._tcp",
+                                                   domain: settings.serviceDomain ?? "local.", interface: nil),
+                                      using: parameters)
         } else {
-            connection = NWConnection(host: NWEndpoint.Host(settings.host.trimmingCharacters(in: .whitespacesAndNewlines)), port: port, using: parameters)
+            let host = NWEndpoint.Host(settings.host.trimmingCharacters(in: .whitespacesAndNewlines))
+            connection = NWConnection(host: host, port: port, using: parameters)
         }
     }
 
