@@ -1152,20 +1152,14 @@ where
                             }
                         }
                         CONTROL_AUDIO => {
-                            let mode = AudioMode::from_control(event.value, opus_offered);
-                            let previous = audio_mode.swap(mode as u8, Ordering::Relaxed);
-                            if previous != mode as u8 {
-                                let route = match (mode, sender.is_some()) {
-                                    (AudioMode::Opus, true) => " over OPV2 UDP",
-                                    (AudioMode::Opus, false) => " over TCP",
-                                    _ => "",
-                                };
-                                tracing::info!(
-                                    value = event.value,
-                                    "client audio: {}{route}",
-                                    mode.name()
-                                );
-                            }
+                            handle_audio_control(
+                                access,
+                                peer,
+                                event,
+                                &audio_mode,
+                                opus_offered,
+                                sender.is_some(),
+                            );
                         }
                         CONTROL_CLIPBOARD_READ if permission.allow_clipboard => {
                             // Opening the clipboard retries with short sleeps;
@@ -1182,7 +1176,15 @@ where
                                 tracing::debug!(?error, "packet_tx.send failed");
                             }
                         }
-                        _ => handle_control(event, &flags, sender.as_ref(), fps, bitrate_kbps),
+                        _ => handle_control(
+                            access,
+                            peer,
+                            event,
+                            &flags,
+                            sender.as_ref(),
+                            fps,
+                            bitrate_kbps,
+                        ),
                     }
                 }
             }
@@ -1374,12 +1376,22 @@ fn scaled_dimension(base: u32, percent: u8) -> u32 {
 }
 
 fn handle_control(
+    access: ViewerAccess,
+    peer: SocketAddr,
     event: ControlEvent,
     flags: &CaptureFlags,
     sender: Option<&Arc<ThreadedSender>>,
     fps: u32,
     bitrate_kbps: u32,
 ) {
+    if access.view_only && protocol::view_only_control_allowed(event.command) == Some(false) {
+        tracing::warn!(
+            %peer,
+            command = event.command,
+            "view-only guest control command rejected"
+        );
+        return;
+    }
     match event.command {
         CONTROL_REQUEST_KEYFRAME => {
             flags.force_keyframe.store(true, Ordering::Relaxed);
@@ -1413,6 +1425,40 @@ fn handle_control(
         }
         _ => {}
     }
+}
+
+/// Applies control 21. Returns false when a view-only guest is denied.
+///
+/// `audio_mode` is per connection (each `serve_client` owns its own
+/// `AudioCapture` and state), but the operator's policy blocks view-only
+/// guests from changing it regardless.
+fn handle_audio_control(
+    access: ViewerAccess,
+    peer: SocketAddr,
+    event: ControlEvent,
+    audio_mode: &AtomicU8,
+    opus_offered: bool,
+    sender_available: bool,
+) -> bool {
+    if access.view_only && protocol::view_only_control_allowed(event.command) == Some(false) {
+        tracing::warn!(
+            %peer,
+            command = event.command,
+            "view-only guest control command rejected"
+        );
+        return false;
+    }
+    let mode = AudioMode::from_control(event.value, opus_offered);
+    let previous = audio_mode.swap(mode as u8, Ordering::Relaxed);
+    if previous != mode as u8 {
+        let route = match (mode, sender_available) {
+            (AudioMode::Opus, true) => " over OPV2 UDP",
+            (AudioMode::Opus, false) => " over TCP",
+            _ => "",
+        };
+        tracing::info!(value = event.value, "client audio: {}{route}", mode.name());
+    }
+    true
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1949,6 +1995,183 @@ mod tests {
             "the viewer slot must be released"
         );
         drop(client);
+    }
+
+    struct NullSink;
+
+    impl FrameSink for NullSink {
+        fn deliver(&self, _data: &[u8], _keyframe: bool, _pts_us: u64, _c: u64, _s: u64) {}
+    }
+
+    fn control_flags(fps: u32, bitrate_bps: u32) -> CaptureFlags {
+        CaptureFlags {
+            stop: Arc::new(AtomicBool::new(false)),
+            force_keyframe: Arc::new(AtomicBool::new(false)),
+            wgc_closed: Arc::new(AtomicBool::new(false)),
+            epoch_us: Arc::new(AtomicU64::new(0)),
+            sink: Arc::new(NullSink),
+            fps,
+            bitrate_bps,
+            desired_width: std::sync::atomic::AtomicU32::new(1280),
+            desired_height: std::sync::atomic::AtomicU32::new(720),
+            desired_bitrate_bps: std::sync::atomic::AtomicU32::new(bitrate_bps),
+            desired_fps: std::sync::atomic::AtomicU32::new(fps),
+            codec: 1,
+            encode_quality: false,
+        }
+    }
+
+    fn test_peer() -> SocketAddr {
+        "127.0.0.1:54321".parse().expect("peer address")
+    }
+
+    /// RUST-15: a view-only guest must not reach the encoder controls.
+    #[test]
+    fn view_only_control_cannot_change_encoder_state() {
+        let flags = control_flags(30, 8_000_000);
+        let view_only = ViewerAccess { view_only: true };
+
+        handle_control(
+            view_only,
+            test_peer(),
+            ControlEvent {
+                command: CONTROL_SET_BITRATE,
+                value: 1_000,
+            },
+            &flags,
+            None,
+            30,
+            80_000,
+        );
+        assert_eq!(
+            flags.desired_bitrate_bps.load(Ordering::Relaxed),
+            8_000_000,
+            "view-only SET_BITRATE changed the encoder target"
+        );
+        assert!(
+            !flags.force_keyframe.load(Ordering::Relaxed),
+            "view-only SET_BITRATE forced a keyframe"
+        );
+
+        handle_control(
+            view_only,
+            test_peer(),
+            ControlEvent {
+                command: CONTROL_SET_FPS,
+                value: 60,
+            },
+            &flags,
+            None,
+            30,
+            80_000,
+        );
+        assert_eq!(
+            flags.desired_fps.load(Ordering::Relaxed),
+            30,
+            "view-only SET_FPS changed the encoder target"
+        );
+    }
+
+    /// RUST-15: the operator blocked control 21 for view-only guests even
+    /// though it only affects this connection's own audio stream.
+    #[test]
+    fn view_only_control_cannot_change_audio_state() {
+        let audio_mode = AtomicU8::new(AudioMode::Off as u8);
+        let applied = handle_audio_control(
+            ViewerAccess { view_only: true },
+            test_peer(),
+            ControlEvent {
+                command: CONTROL_AUDIO,
+                value: 1,
+            },
+            &audio_mode,
+            true,
+            false,
+        );
+        assert!(!applied, "view-only CONTROL_AUDIO was applied");
+        assert_eq!(
+            audio_mode.load(Ordering::Relaxed),
+            AudioMode::Off as u8,
+            "view-only CONTROL_AUDIO changed the audio mode"
+        );
+    }
+
+    /// RUST-15: the two commands a view-only guest needs for its own stream
+    /// stay allowed.
+    #[test]
+    fn view_only_can_request_keyframe_and_capabilities() {
+        let flags = control_flags(30, 8_000_000);
+        handle_control(
+            ViewerAccess { view_only: true },
+            test_peer(),
+            ControlEvent {
+                command: CONTROL_REQUEST_KEYFRAME,
+                value: 0,
+            },
+            &flags,
+            None,
+            30,
+            80_000,
+        );
+        assert!(
+            flags.force_keyframe.load(Ordering::Relaxed),
+            "view-only REQUEST_KEYFRAME was not honoured"
+        );
+        assert_eq!(
+            protocol::view_only_control_allowed(CONTROL_REQUEST_CAPABILITIES),
+            Some(true),
+            "view-only REQUEST_CAPABILITIES must stay allowed"
+        );
+    }
+
+    /// RUST-15: non-view-only guests keep the old behaviour.
+    #[test]
+    fn non_view_only_control_still_applies() {
+        let flags = control_flags(30, 8_000_000);
+        let control = ViewerAccess { view_only: false };
+
+        handle_control(
+            control,
+            test_peer(),
+            ControlEvent {
+                command: CONTROL_SET_BITRATE,
+                value: 4_000,
+            },
+            &flags,
+            None,
+            30,
+            80_000,
+        );
+        assert_eq!(flags.desired_bitrate_bps.load(Ordering::Relaxed), 4_000_000);
+        assert!(flags.force_keyframe.load(Ordering::Relaxed));
+
+        handle_control(
+            control,
+            test_peer(),
+            ControlEvent {
+                command: CONTROL_SET_FPS,
+                value: 60,
+            },
+            &flags,
+            None,
+            30,
+            80_000,
+        );
+        assert_eq!(flags.desired_fps.load(Ordering::Relaxed), 60);
+
+        let audio_mode = AtomicU8::new(AudioMode::Off as u8);
+        assert!(handle_audio_control(
+            control,
+            test_peer(),
+            ControlEvent {
+                command: CONTROL_AUDIO,
+                value: 1,
+            },
+            &audio_mode,
+            true,
+            false,
+        ));
+        assert_eq!(audio_mode.load(Ordering::Relaxed), AudioMode::Pcm as u8);
     }
 
     #[test]
