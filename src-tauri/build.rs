@@ -51,7 +51,7 @@ fn main() {
         println!("cargo:rerun-if-env-changed=ORCHARD_NATIVE_SANITIZE");
         match std::env::var("ORCHARD_NATIVE_SANITIZE") {
             Ok(value) if value.eq_ignore_ascii_case("address") => {
-                build.flag("/fsanitize=address").flag("/Zi");
+                build.flag("/fsanitize=address");
                 println!(
                     "cargo:warning=ORCHARD_NATIVE_SANITIZE=address: native video is instrumented; \
                      the Rust link still needs the ASan runtime (use the tests/run-tests.ps1 harness)"
