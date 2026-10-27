@@ -64,10 +64,10 @@ Line numbers are the audit's, and are only hints. Find the code by the symbol in
 
 | ID | Sev | WS | Where | Issue | Check |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| KOTLIN-01 | High | 10 | `StreamClient.kt`: `writerLoop`, `closeSocket` | The writer holds `synchronized(lock)` during a blocking `write`. `closeSocket()` (called from main) waits for the same lock, which can cause an ANR. | ✅ structure (`closeSocket` takes `lock` at 1408; writer takes it at 570) |
-| KOTLIN-02 | High | 10 | `PlaybackAudioCapture.kt`: `stop`, `available`; `ScreenHostService.kt`: `rotateEncoderIfNeeded` | `MediaCodec` stopped and released without joining its worker threads. `available` creates a codec on every property read. | ⬜ |
-| KOTLIN-03 | High | 10 | `ScreenHostService.kt` | Encoder input `Surface` never released. `sendVideo` holds `clientLock` across up to 40 × `sleep(5)` calls. Four heap copies per frame. | ⬜ |
-| KOTLIN-04 | High | 10 | `ScreenHostService.kt` accept path; `MainActivity.kt` scopes | `soTimeout = 0`, so one hung client wedges the host. `MainActivity.scope` and `VideoDecoder.scope` are never cancelled. | ⬜ |
+| KOTLIN-01 | High | 10 | `StreamClient.kt`: `writerLoop`, `closeSocket` | The writer holds `synchronized(lock)` during a blocking `write`. `closeSocket()` (called from main) waits for the same lock, which can cause an ANR. | ✅ structure (`closeSocket` takes `lock` at 1408; writer takes it at 570) · **✅ FIXED (WS-10 merged; JVM tests only, device checks pending)** |
+| KOTLIN-02 | High | 10 | `PlaybackAudioCapture.kt`: `stop`, `available`; `ScreenHostService.kt`: `rotateEncoderIfNeeded` | `MediaCodec` stopped and released without joining its worker threads. `available` creates a codec on every property read. | ⬜ · **✅ FIXED (WS-10 merged; JVM tests only, device checks pending)** |
+| KOTLIN-03 | High | 10 | `ScreenHostService.kt` | Encoder input `Surface` never released. `sendVideo` holds `clientLock` across up to 40 × `sleep(5)` calls. Four heap copies per frame. | ⬜ · **✅ FIXED (WS-10 merged; JVM tests only, device checks pending)** |
+| KOTLIN-04 | High | 10 | `ScreenHostService.kt` accept path; `MainActivity.kt` scopes | `soTimeout = 0`, so one hung client wedges the host. `MainActivity.scope` and `VideoDecoder.scope` are never cancelled. | ⬜ · **🟡 FIXED except one DISPUTED sub-claim: MainActivity has no scope field (uses lifecycleScope and cancels its jobs) (WS-10 merged)** |
 
 ## C / C++ / Objective-C++
 
@@ -98,7 +98,7 @@ Line numbers are the audit's, and are only hints. Find the code by the symbol in
 | PERF-3 | 05 / 02 | Double-buffer the GDI capturer. Share frames as `Arc<[u8]>`/`Bytes` across RFB viewers instead of cloning per viewer. |
 | PERF-4 | 08 | Keep per-frame values in refs instead of React state. Reuse the WebGPU uniform buffer. **FIXED (WS-08)** |
 | PERF-5 | 04 | Cache the Reed–Solomon encoder and shard buffers in `Fragmenter`. · **✅ FIXED (WS-04 merged)** |
-| PERF-6 | 10 / 05 | Write the header first and the payload directly on Android (no 4× copy). Use a zero-copy bitstream slice on Windows NVENC. |
+| PERF-6 | 10 / 05 | Write the header first and the payload directly on Android (no 4× copy). Use a zero-copy bitstream slice on Windows NVENC. **Android part FIXED (WS-10); NVENC part FIXED (WS-05)** |
 | PERF-7 | 02 / 09 | Stop the ZRLE palette scan early once there are more than 16 colors. Cache `CGEventSource`. **macOS part FIXED (WS-09)** |
 
 ## Found during the program (not in the original audit)
@@ -111,3 +111,7 @@ Line numbers are the audit's, and are only hints. Find the code by the symbol in
 | EXTRA-04 | `macos-host`, `macos-client` | Swift 6 strict concurrency not enabled: `macos-host` emits 58 warnings with `-strict-concurrency=complete`, `macos-client` has 32 errors in Swift 6 mode (mostly main-actor `NSView` access). Needs an isolation redesign, not `@unchecked Sendable`. `apple-client-core` is already Swift 6 with 0 warnings. | ⬜ open (WS-09b) |
 | EXTRA-05 | UI, `windows-host` | After WS-03: the desktop viewer cannot PIN-pair with macOS/Android hosts until a legacy-consent UI exists; the host panel shows a PIN that expires after 120 s / one use. Blockers for the master PR. | ⬜ open (WS-08c consent UI, WS-03c `host-pin-updated` event) |
 | EXTRA-06 | `ui/src/lib/ipc.ts` `uploadFileToPeer`, `MacViewport.tsx` | File drop now uses the raw-body command `transfer_file_to_peer_bytes`. Covered by a mocked-invoke test only. **Device pass: drop a real file onto a Mac viewport and confirm it arrives.** If it fails, revert `uploadFileToPeer` to `Array.from(bytes)` with the old `transfer_file_to_peer` command (still in the backend). | ⬜ needs device test |
+| EXTRA-07 | `android-client/.../ConnectActivity.kt` | `quality/base` did not compile for Android: `8f.dp` called an `Int.dp` extension on a Float. Found and fixed by WS-10. | ✅ fixed (WS-10 merged) |
+| EXTRA-08 | `android-client/app/lint-baseline.xml` | The Android lint baseline records "Implementing a custom X509TrustManager is error-prone and likely to be insecure": the legacy OPA1 PIN mode trusts any certificate. It is baselined, not fixed. Must be removed from the baseline when WS-03b ports pairing v2 to Kotlin. | ⬜ open (WS-03b) |
+| EXTRA-09 | `PairingStore.kt` `authenticate` | Sets `socket.soTimeout = 0` after the handshake instead of restoring the caller's timeout. `ScreenHostService` re-applies its timeout as a workaround. Owner: WS-03b. | ⬜ open (WS-03b) |
+| EXTRA-10 | `android-client` | detekt is pinned to `2.0.0-alpha.6` (an alpha). It is the only line that supports Kotlin 2.4 / AGP 9.4 (the stable 1.x line ends at 1.23.8). Revisit when a stable 2.x ships. ktlint runs report-only with 1,279 findings (WS-14 formats). | ℹ️ accepted risk |
