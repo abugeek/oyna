@@ -47,7 +47,7 @@ public final class BlockBufferBytes {
         guard totalLength > 0 else { throw BlockBufferError.empty }
         self.block = block
         count = totalLength
-        if lengthAtOffset >= totalLength || true { // TEMPORARY: old over-read, revert
+        if lengthAtOffset >= totalLength {
             bytes = UnsafeRawPointer(pointer)
             storage = nil
             isContiguous = true
