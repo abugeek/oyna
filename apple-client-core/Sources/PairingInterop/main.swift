@@ -196,6 +196,10 @@ private func errorKind(_ error: Error) -> String {
 
 // MARK: - Identity
 
+private func debugStep(_ step: String) {
+    FileHandle.standardError.write(Data("[step] \(step)\n".utf8))
+}
+
 private func pem(_ der: Data, label: String) -> String {
     let encoded = der.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
     return "-----BEGIN \(label)-----\n\(encoded)\n-----END \(label)-----\n"
@@ -213,6 +217,7 @@ private func loadIdentity(keyFile: String) throws -> HostTLSIdentity {
     let certPath = directory.appendingPathComponent("host.cert.der")
     let keyPath = directory.appendingPathComponent("private-key.der")
     let certDER = try Data(contentsOf: certPath)
+    debugStep("read cert")
     let keyDER = try Data(contentsOf: keyPath)
 
     let scratch = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -224,6 +229,7 @@ private func loadIdentity(keyFile: String) throws -> HostTLSIdentity {
     let passwordFile = scratch.appendingPathComponent("password")
     let archive = scratch.appendingPathComponent("identity.p12")
     try Data(pem(certDER, label: "CERTIFICATE").utf8).write(to: certPEM)
+    debugStep("wrote cert pem")
     try Data(pem(keyDER, label: "PRIVATE KEY").utf8).write(to: keyPEM)
     var passwordBytes = [UInt8](repeating: 0, count: 24)
     guard SecRandomCopyBytes(kSecRandomDefault, passwordBytes.count, &passwordBytes) == errSecSuccess else {
@@ -238,7 +244,8 @@ private func loadIdentity(keyFile: String) throws -> HostTLSIdentity {
                          "-out", archive.path, "-passout", "file:" + passwordFile.path]
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
-    try process.run()
+    do { try process.run() } catch { debugStep("process.run threw \(error)"); throw error }
+    debugStep("openssl ran")
     process.waitUntilExit()
     guard process.terminationStatus == 0 else {
         throw PairingV2SessionError.protocolViolation("pkcs12 export failed")
