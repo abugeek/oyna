@@ -2,18 +2,20 @@
 """Replay an Annex-B test stream as an OPV1 host for mobile-client tests.
 
 Generate the clip with the macOS host (no Screen Recording permission needed):
-  macos-host/.build/release/orchardpane-host --encodetest --seconds 3 --fps 30 --out /tmp/opv-test.h264
+  macos-host/.build/release/orchardpane-host --encodetest --seconds 3 \
+    --fps 30 --out /tmp/opv-test.h264
 Then run this on the machine the phone/emulator can reach:
 
 The stream file is the macos-host encodetest format:
   [u32 length][u8 keyframe][annex-b access unit]
 """
+
 import argparse
 import socket
 import struct
-import sys
 import threading
 import time
+from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("stream", nargs="?", default="/tmp/opv-test.h264")
@@ -28,17 +30,19 @@ parser.add_argument("--stall-once-after", type=int, default=0)
 parser.add_argument("--corrupt-once-at", type=int, default=0)
 args = parser.parse_args()
 STREAM, PORT, FPS = args.stream, args.port, args.fps
-CODEC = 2 if args.codec == "hevc" or (args.codec is None and STREAM.endswith((".h265", ".hevc"))) else 1
+CODEC = (
+    2 if args.codec == "hevc" or (args.codec is None and STREAM.endswith((".h265", ".hevc"))) else 1
+)
 MAGIC = b"OPV1"
 fault_lock = threading.Lock()
 fault_claimed = False
 
 
-def log(line):
+def log(line: str) -> None:
     print(line, flush=True)
 
 
-def packet(kind, payload, flags=0):
+def packet(kind: int, payload: bytes, flags: int = 0) -> bytes:
     return (
         MAGIC
         + bytes([kind, flags])
@@ -49,7 +53,7 @@ def packet(kind, payload, flags=0):
     )
 
 
-def recv_exact(sock, count):
+def recv_exact(sock: socket.socket, count: int) -> bytes:
     data = bytearray()
     while len(data) < count:
         chunk = sock.recv(count - len(data))
@@ -59,12 +63,12 @@ def recv_exact(sock, count):
     return bytes(data)
 
 
-def load_frames(path):
-    data = open(path, "rb").read()
-    frames = []
+def load_frames(path: str | Path) -> list[tuple[bool, bytes]]:
+    data = Path(path).read_bytes()
+    frames: list[tuple[bool, bytes]] = []
     offset = 0
     while offset + 5 <= len(data):
-        length = struct.unpack(">I", data[offset:offset + 4])[0]
+        length = struct.unpack(">I", data[offset : offset + 4])[0]
         keyframe = data[offset + 4] != 0
         start = offset + 5
         payload_length = length - 1  # length includes the keyframe byte
@@ -142,8 +146,18 @@ def serve_client(client, address, frames):
             return
         requested_codec = hello[2]
         status = 0 if requested_codec == CODEC else 2
-        ack = struct.pack(">BBHHHIffB", status, CODEC, args.width, args.height, FPS, 0,
-                          float(args.width), float(args.height), 0)
+        ack = struct.pack(
+            ">BBHHHIffB",
+            status,
+            CODEC,
+            args.width,
+            args.height,
+            FPS,
+            0,
+            float(args.width),
+            float(args.height),
+            0,
+        )
         client.sendall(packet(2, ack))
         if status:
             log(f"REJECT codec={requested_codec}; retry codec={CODEC}")
@@ -159,7 +173,11 @@ def serve_client(client, address, frames):
         deadline = time.monotonic()
         while True:
             for keyframe, data in frames:
-                if inject_fault and args.disconnect_once_after and sent >= args.disconnect_once_after:
+                if (
+                    inject_fault
+                    and args.disconnect_once_after
+                    and sent >= args.disconnect_once_after
+                ):
                     log("FAULT disconnect")
                     client.shutdown(socket.SHUT_RDWR)
                     return
@@ -172,14 +190,12 @@ def serve_client(client, address, frames):
                 if inject_fault and args.corrupt_once_at and sent == args.corrupt_once_at:
                     data = b"malformed access unit"
                     log("FAULT corrupt video")
-                payload = (struct.pack(">Q", pts)
-                           + bytes([1 if keyframe else 0, 0, 0, 0])
-                           + data)
+                payload = struct.pack(">Q", pts) + bytes([1 if keyframe else 0, 0, 0, 0]) + data
                 encoded = packet(3, payload, 1 if keyframe else 0)
                 chunk_size = args.fragment_size or len(encoded)
                 with write_lock:
                     for offset in range(0, len(encoded), chunk_size):
-                        client.sendall(encoded[offset:offset + chunk_size])
+                        client.sendall(encoded[offset : offset + chunk_size])
                 sent += 1
                 pts += int(1_000_000 / FPS)
                 deadline += interval
@@ -195,4 +211,3 @@ def serve_client(client, address, frames):
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
