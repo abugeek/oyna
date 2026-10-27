@@ -31,6 +31,7 @@ use crate::capture::{
     WindowsCaptureControl,
 };
 use crate::consent;
+use crate::error::HostError;
 use crate::protocol::AudioMode;
 use crate::protocol::{
     self, ControlEvent, FeedbackEvent, GamepadEvent, Hello, KeyEvent, MouseEvent, NackEvent,
@@ -104,7 +105,7 @@ fn host_codecs() -> CodecSet {
     *HOST_CODECS.get_or_init(probe_hardware_encoders)
 }
 
-pub async fn run(args: HostArgs) -> Result<(), String> {
+pub async fn run(args: HostArgs) -> Result<(), HostError> {
     let (_tx, rx) = tokio::sync::watch::channel(false);
     run_with_shutdown(args, rx).await
 }
@@ -112,7 +113,7 @@ pub async fn run(args: HostArgs) -> Result<(), String> {
 pub async fn run_with_shutdown(
     args: HostArgs,
     mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
-) -> Result<(), String> {
+) -> Result<(), HostError> {
     tracing::info!(
         fps = args.fps,
         bitrate_kbps = args.bitrate_kbps,
@@ -279,7 +280,7 @@ async fn handle_connection(
     args: HostArgs,
     pairing: Option<Arc<HostIdentity>>,
     active_viewers: Arc<AtomicUsize>,
-) -> Result<(), String> {
+) -> Result<(), HostError> {
     // Reserve a slot before the TLS/hello exchange so clients beyond the cap
     // cannot race the others into the capture/encoder setup.
     let slot = ViewerSlot::acquire(&active_viewers, args.max_viewers.max(1));
@@ -298,8 +299,8 @@ async fn handle_connection(
                 tracing::info!(%peer, "paired client authenticated");
                 stream
             }
-            Ok(Err(error)) => return Err(format!("paired handshake: {error}")),
-            Err(_) => return Err("paired handshake timed out".to_string()),
+            Ok(Err(error)) => return Err(HostError::Pairing(error.to_string())),
+            Err(_) => return Err(HostError::Timeout("paired handshake")),
         };
         admit_and_serve(
             stream,
@@ -322,7 +323,7 @@ async fn admit_and_serve<S>(
     args: &HostArgs,
     has_slot: bool,
     media_token: Option<&[u8; 32]>,
-) -> Result<(), String>
+) -> Result<(), HostError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -337,7 +338,7 @@ where
 
 /// Reads the new client's hello and answers with the protocol's busy status
 /// instead of leaving the TCP connection queued behind the active session.
-async fn reject_busy<S>(stream: S, peer: SocketAddr) -> Result<(), String>
+async fn reject_busy<S>(stream: S, peer: SocketAddr) -> Result<(), HostError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -347,7 +348,7 @@ where
 
 /// Answers the hello with `status`. A viewer the host user declined also gets
 /// the busy status: no dedicated refusal code exists that old clients parse.
-async fn reject_with<S>(mut stream: S, peer: SocketAddr, status: u8) -> Result<(), String>
+async fn reject_with<S>(mut stream: S, peer: SocketAddr, status: u8) -> Result<(), HostError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -357,19 +358,22 @@ where
             .map_err(|_| "busy handshake timed out".to_string())?
             .map_err(|error| format!("read hello: {error}"))?;
     if kind != TYPE_HELLO {
-        return Err(format!("expected hello, got packet type {kind}"));
+        return Err(HostError::Protocol(format!(
+            "expected hello, got packet type {kind}"
+        )));
     }
-    let hello = Hello::parse(&payload).ok_or_else(|| "malformed hello".to_string())?;
+    let hello = Hello::parse(&payload)
+        .ok_or_else(|| HostError::Protocol("malformed hello".to_string()))?;
     tracing::debug!(%peer, codec = hello.codec, status, "rejecting client");
     let ack = protocol::hello_ack(status, hello.codec, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0);
     stream
         .write_all(&ack)
         .await
-        .map_err(|error| format!("write busy ack: {error}"))?;
+        .map_err(|error| HostError::Message(format!("write busy ack: {error}")))?;
     stream
         .flush()
         .await
-        .map_err(|error| format!("flush busy ack: {error}"))
+        .map_err(|error| HostError::Message(format!("flush busy ack: {error}")))
 }
 
 fn hex_fingerprint(bytes: &[u8]) -> String {
@@ -470,7 +474,7 @@ async fn serve_client<S>(
     args: &HostArgs,
     access: ViewerAccess,
     media_token: Option<&[u8; 32]>,
-) -> Result<(), String>
+) -> Result<(), HostError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -506,22 +510,21 @@ where
         }
     });
 
-    let (kind, payload) = match tokio::time::timeout(
-        HELLO_TIMEOUT,
-        protocol::read_packet(&mut read_half),
-    )
-    .await
-    {
-        Ok(packet) => packet.map_err(|error| format!("read hello: {error}"))?,
-        Err(_) => {
-            tracing::warn!(%peer, "client did not send a hello in time; dropping the connection");
-            return Err("read hello: timed out".to_string());
-        }
+    let hello_read =
+        tokio::time::timeout(HELLO_TIMEOUT, protocol::read_packet(&mut read_half)).await;
+    let (kind, payload) = if let Ok(packet) = hello_read {
+        packet.map_err(|error| HostError::Protocol(format!("read hello: {error}")))?
+    } else {
+        tracing::warn!(%peer, "client did not send a hello in time; dropping the connection");
+        return Err(HostError::Timeout("read hello"));
     };
     if kind != TYPE_HELLO {
-        return Err(format!("expected hello, got packet type {kind}"));
+        return Err(HostError::Protocol(format!(
+            "expected hello, got packet type {kind}"
+        )));
     }
-    let hello = Hello::parse(&payload).ok_or_else(|| "malformed hello".to_string())?;
+    let hello = Hello::parse(&payload)
+        .ok_or_else(|| HostError::Protocol("malformed hello".to_string()))?;
     tracing::info!(
         version = hello.version,
         codec = hello.codec,
@@ -536,7 +539,10 @@ where
     );
     if hello.version != 1 {
         send_ack(&packet_tx, 3, 1, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0).await;
-        return Err(format!("unsupported protocol version {}", hello.version));
+        return Err(HostError::Protocol(format!(
+            "unsupported protocol version {}",
+            hello.version
+        )));
     }
     let chosen = codec::select(
         ClientRequest {
@@ -547,12 +553,12 @@ where
     );
     let Some(chosen) = chosen else {
         send_ack(&packet_tx, 2, 1, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0).await;
-        return Err(format!(
+        return Err(HostError::Protocol(format!(
             "no common codec: client asked for {} (mask {:?}), host encodes {}",
             hello.codec,
             hello.codec_mask,
             host_codecs().txt_list()
-        ));
+        )));
     };
     let codec = chosen.wire_id();
     tracing::info!(%peer, codec = chosen.name(), "session codec selected");
@@ -817,10 +823,12 @@ where
         let (kind, payload) =
             match tokio::time::timeout(IDLE_TIMEOUT, protocol::read_packet(&mut read_half)).await {
                 Ok(Ok(packet)) => packet,
-                Ok(Err(error)) => break Err(format!("read packet: {error}")),
+                Ok(Err(error)) => {
+                    break Err(HostError::Protocol(format!("read packet: {error}")));
+                }
                 Err(_) => {
                     tracing::warn!(%peer, "client idle for {IDLE_TIMEOUT:?}; dropping the connection");
-                    break Err("read packet: idle timeout".to_string());
+                    break Err(HostError::Timeout("read packet: idle"));
                 }
             };
         if log_input {
@@ -1496,7 +1504,10 @@ mod tests {
         tokio::task::yield_now().await;
         tokio::time::advance(HELLO_TIMEOUT + Duration::from_millis(1)).await;
         let result = task.await.expect("serve_client task");
-        assert!(result.is_err(), "the silent client must be dropped");
+        assert!(
+            matches!(result, Err(HostError::Timeout("read hello"))),
+            "the silent client must be dropped with a typed timeout, got {result:?}"
+        );
         assert_eq!(
             active.load(Ordering::Acquire),
             0,

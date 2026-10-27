@@ -19,7 +19,6 @@
 
 #![cfg(target_os = "windows")]
 #![allow(unsafe_code)]
-#![allow(clippy::undocumented_unsafe_blocks)]
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -35,8 +34,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW,
     PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowsHookExW,
     TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, HC_ACTION, KBDLLHOOKSTRUCT,
-    LLKHF_INJECTED, MSG, WH_KEYBOARD_LL, WM_CHAR, WM_KEYDOWN, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    LLKHF_EXTENDED, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL, WM_CHAR, WM_KEYDOWN, WM_SYSKEYDOWN,
+    WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 const MAGIC: &[u8; 4] = b"OPV1";
@@ -47,6 +46,8 @@ const TYPE_KEY: u8 = 5;
 #[derive(Debug, Clone)]
 struct HookEvent {
     vk: u32,
+    scan: u32,
+    flags: u32,
     injected: bool,
     down: bool,
 }
@@ -69,6 +70,8 @@ fn observations() -> &'static Arc<Mutex<Observations>> {
     OBSERVATIONS.get_or_init(|| Arc::new(Mutex::new(Observations::default())))
 }
 
+// SAFETY: Windows invokes this hook with a valid `KBDLLHOOKSTRUCT` in
+// `lparam` while the hook is installed; every other result is forwarded.
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == i32::try_from(HC_ACTION).unwrap_or(0) {
         let info = &*(lparam as *const KBDLLHOOKSTRUCT);
@@ -76,14 +79,19 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         if let Ok(mut observations) = observations().lock() {
             observations.hook.push(HookEvent {
                 vk: info.vkCode,
+                scan: info.scanCode,
+                flags: info.flags,
                 injected: info.flags & LLKHF_INJECTED != 0,
                 down,
             });
         }
     }
+    // SAFETY: forwards the same hook arguments Windows passed in.
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
 
+// SAFETY: Windows invokes this window procedure with a live `hwnd` and the
+// message arguments that belong to it.
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
     message: u32,
@@ -95,12 +103,15 @@ unsafe extern "system" fn window_proc(
             if let Ok(mut observations) = observations().lock() {
                 observations.window.push(WindowEvent { message, wparam });
             }
+            // SAFETY: default handling for this live window and message.
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         WM_TIMER => {
+            // SAFETY: `PostQuitMessage` has no pointer preconditions.
             unsafe { PostQuitMessage(0) };
             0
         }
+        // SAFETY: default handling for this live window and message.
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
 }
@@ -110,6 +121,8 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 fn create_probe_window() -> Result<HWND, String> {
+    // SAFETY: the window class, name and title buffers live until each call
+    // returns, and the window procedure matches the registered class.
     unsafe {
         let instance = GetModuleHandleW(std::ptr::null());
         if instance.is_null() {
@@ -284,6 +297,12 @@ fn keyboard_packets_reach_a_focused_window() -> Result<(), String> {
                 .map_err(|error| format!("send key: {error}"))?;
             thread::sleep(Duration::from_millis(80));
         }
+        // Leave an extended modifier held and disconnect without releasing it.
+        // `release_all` must send a scan-code + extended key-up, not a plain
+        // VK 0x11 key-up (RUST-13).
+        send_packet(&mut stream, TYPE_KEY, &key_packet(true, 0xFFE4))
+            .map_err(|error| format!("send right control: {error}"))?;
+        thread::sleep(Duration::from_millis(80));
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline && !client_stop.load(Ordering::Relaxed) {
             thread::sleep(Duration::from_millis(50));
@@ -292,6 +311,8 @@ fn keyboard_packets_reach_a_focused_window() -> Result<(), String> {
     });
 
     // Pump messages while the hook and the probe window are alive.
+    // SAFETY: `hwnd` is a live probe window, `message` is a valid MSG, and the
+    // hook handle is unhooked exactly once before this block ends.
     unsafe {
         let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), std::ptr::null_mut(), 0);
         if hook.is_null() {
@@ -343,6 +364,19 @@ fn keyboard_packets_reach_a_focused_window() -> Result<(), String> {
             "Windows did not observe an injected {name} key down (vk {vk:#x}); got {injected_down:?}"
         );
     }
+
+    let right_control_release = observed.hook.iter().find(|event| {
+        event.injected
+            && !event.down
+            && event.vk == 0x11
+            && event.scan == 0x1D
+            && event.flags & LLKHF_EXTENDED != 0
+    });
+    assert!(
+        right_control_release.is_some(),
+        "disconnect did not release Right Control with scan code 0x1D and LLKHF_EXTENDED; hook events: {:#?}",
+        observed.hook
+    );
 
     let chars: Vec<char> = observed
         .window

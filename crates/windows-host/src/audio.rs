@@ -25,6 +25,7 @@ use std::time::Duration;
 use tokio::sync::mpsc as tokio_mpsc;
 
 use crate::capture::{host_monotonic_us, qpc_us};
+use crate::error::{EncodeError, HostError};
 use crate::opus::{self, OpusFrameEncoder};
 use crate::protocol::AudioMode;
 use orchardpane_transport::{AudioFormat, ThreadedSender};
@@ -144,7 +145,7 @@ impl AudioCapture {
         epoch_us: Arc<AtomicU64>,
         bitrate_bps: i32,
         redundancy: u8,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, HostError> {
         if let Some(sender) = &output.sender {
             if redundancy > 0 {
                 if let Err(error) = sender.set_audio_redundancy(redundancy) {
@@ -174,11 +175,11 @@ impl AudioCapture {
             }
             Err(RecvTimeoutError::Timeout) => {
                 stop.store(true, Ordering::Relaxed);
-                Err("audio capture initialization timed out".to_string())
+                Err(HostError::Audio("audio capture initialization timed out".to_string()))
             }
             Err(RecvTimeoutError::Disconnected) => {
                 stop.store(true, Ordering::Relaxed);
-                Err("audio capture thread exited during initialization".to_string())
+                Err(HostError::Audio("audio capture thread exited during initialization".to_string()))
             }
         }
     }
@@ -210,7 +211,7 @@ fn capture_thread(
     stop: Arc<AtomicBool>,
     epoch_us: Arc<AtomicU64>,
     bitrate_bps: i32,
-    ready: mpsc::Sender<Result<(), String>>,
+    ready: mpsc::Sender<Result<(), HostError>>,
 ) {
     // S_FALSE (already initialised on this thread) is not an error.
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -268,7 +269,7 @@ struct MixFormat {
     is_float: bool,
 }
 
-fn initialize_capture() -> Result<(IAudioClient, IAudioCaptureClient, MixFormat), String> {
+fn initialize_capture() -> Result<(IAudioClient, IAudioCaptureClient, MixFormat), HostError> {
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None::<&IUnknown>, CLSCTX_ALL)
@@ -283,7 +284,7 @@ fn initialize_capture() -> Result<(IAudioClient, IAudioCaptureClient, MixFormat)
             .GetMixFormat()
             .map_err(|error| format!("get audio mix format: {error}"))?;
         if format_ptr.is_null() {
-            return Err("audio mix format is null".to_string());
+            return Err(HostError::Audio("audio mix format is null".to_string()));
         }
         // Free the COM-allocated mix format on every return path, including a
         // failed `Initialize` below.
@@ -295,10 +296,10 @@ fn initialize_capture() -> Result<(IAudioClient, IAudioCaptureClient, MixFormat)
         let sample_rate = format.nSamplesPerSec;
         let block_align = format.nBlockAlign;
         if channels == 0 || sample_rate == 0 || bits_per_sample < 8 || block_align == 0 {
-            return Err(format!(
+            return Err(HostError::Audio(format!(
                 "unsupported audio mix format tag={} rate={} channels={} bits={} block={}",
                 format_tag, sample_rate, channels, bits_per_sample, block_align
-            ));
+            )));
         }
         let is_float =
             format_tag == 3 || (format_tag == 0xFFFE && matches!(bits_per_sample, 32 | 64));
@@ -350,7 +351,7 @@ impl OpusStream {
     }
 
     /// Encodes one 20 ms chunk of PCM16 LE bytes; None means "send PCM".
-    fn encode(&mut self, pcm: &[u8]) -> Option<Result<Vec<u8>, String>> {
+    fn encode(&mut self, pcm: &[u8]) -> Option<Result<Vec<u8>, EncodeError>> {
         if self.failed {
             return None;
         }

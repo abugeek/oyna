@@ -12,6 +12,8 @@ pub mod clipboard;
 #[cfg(target_os = "windows")]
 pub mod consent;
 #[cfg(target_os = "windows")]
+pub mod error;
+#[cfg(target_os = "windows")]
 pub mod host;
 #[cfg(target_os = "windows")]
 pub mod opus;
@@ -19,6 +21,8 @@ pub mod protocol;
 #[cfg(target_os = "windows")]
 pub mod wmf;
 
+#[cfg(target_os = "windows")]
+pub use error::{CaptureError, EncodeError, HostError};
 #[cfg(target_os = "windows")]
 pub use host::{run, run_with_shutdown, HostArgs};
 

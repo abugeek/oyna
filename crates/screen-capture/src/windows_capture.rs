@@ -37,6 +37,8 @@ unsafe extern "system" fn monitor_enum_proc(
     // SAFETY: `EnumDisplayMonitors` passes back the `&mut Vec<DisplayInfo>`
     // pointer we supplied, which outlives the synchronous enumeration.
     let displays = unsafe { &mut *(lparam as *mut Vec<DisplayInfo>) };
+    // SAFETY: MONITORINFOEXW is a plain C struct whose zero value has a null
+    // device-name string and zeroed geometry, both valid until filled below.
     let mut mi: MONITORINFOEXW = unsafe { std::mem::zeroed() };
     mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
 
@@ -181,6 +183,8 @@ struct DibSection {
 
 impl DibSection {
     fn create(hdc: HDC, width: u16, height: u16) -> Result<Self, CaptureError> {
+        // SAFETY: BITMAPINFO is a plain C struct; zero is a valid start and
+        // every field used by CreateDIBSection is set below.
         let mut bmi: BITMAPINFO = unsafe { std::mem::zeroed() };
         bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
         bmi.bmiHeader.biWidth = i32::from(width);
@@ -338,6 +342,8 @@ impl WindowsGdiCapturer {
         }
 
         // Capture cursor position
+        // SAFETY: POINT is a plain C struct; zero is a valid value and
+        // GetCursorPos overwrites it.
         let mut pt: POINT = unsafe { std::mem::zeroed() };
         // SAFETY: `pt` is a valid POINT out-pointer.
         let cursor = if unsafe { GetCursorPos(&mut pt) } != 0 {
@@ -359,7 +365,7 @@ impl WindowsGdiCapturer {
         // Calculate dirty tiles against the previous frame before this buffer
         // becomes the new previous frame.
         let dirty_rects =
-            compute_dirty_rects_64x64(&self.pool.previous(), &rgba, self.width, self.height);
+            compute_dirty_rects_64x64(self.pool.previous(), &rgba, self.width, self.height);
         let rgba = self.pool.publish(rgba);
 
         let timestamp_ms = SystemTime::now()
@@ -379,6 +385,7 @@ impl WindowsGdiCapturer {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS};

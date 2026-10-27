@@ -7,8 +7,9 @@
 #![allow(clippy::cast_sign_loss)]
 #![allow(clippy::cast_possible_wrap)]
 
-use std::error::Error;
 use std::mem::ManuallyDrop;
+
+use crate::error::EncodeError;
 use windows::core::GUID;
 use windows::Win32::Media::MediaFoundation::{
     CLSID_MSH264EncoderMFT, IMFMediaBuffer, IMFSample, IMFTransform, MFCreateMediaType,
@@ -91,7 +92,7 @@ impl WmfH264Encoder {
         height: u32,
         fps: u32,
         bitrate_bps: u32,
-    ) -> Result<Self, Box<dyn Error>> {
+    ) -> Result<Self, EncodeError> {
         let width = width.max(2) & !1;
         let height = height.max(2) & !1;
         let fps = fps.max(1);
@@ -160,7 +161,7 @@ impl WmfH264Encoder {
         bgra_data: &[u8],
         pts_us: u64,
         force_keyframe: bool,
-    ) -> Result<(Vec<u8>, bool), Box<dyn Error>> {
+    ) -> Result<(Vec<u8>, bool), EncodeError> {
         let width = self.width as usize;
         let height = self.height as usize;
         let expected_bgra_len = width * height * 4;
@@ -346,6 +347,7 @@ pub fn is_h264_keyframe(data: &[u8]) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -406,7 +408,7 @@ mod tests {
                         .unwrap_or_default(),
                     ..Default::default()
                 };
-                GetProcessMemoryInfo(
+                let result = GetProcessMemoryInfo(
                     windows::Win32::System::Threading::GetCurrentProcess(),
                     // SAFETY: `PROCESS_MEMORY_COUNTERS_EX` is
                     // `PROCESS_MEMORY_COUNTERS` plus the trailing
@@ -414,9 +416,8 @@ mod tests {
                     // reads; the API accepts the EX struct via this cast.
                     std::ptr::from_mut(&mut counters).cast::<PROCESS_MEMORY_COUNTERS>(),
                     counters.cb,
-                )
-                .ok()
-                .expect("GetProcessMemoryInfo");
+                );
+                assert!(result.is_ok(), "GetProcessMemoryInfo failed");
                 u64::try_from(counters.PrivateUsage).unwrap_or(u64::MAX)
             }
         }
