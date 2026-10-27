@@ -164,14 +164,12 @@ impl ZstdDeltaTileDecoder {
         let flags = payload[0];
         // Every length below is validated against the caller's cap before any
         // allocation or decompression.
-        let uncompressed_len = u32::from_le_bytes(
-            payload[1..5]
-                .try_into()
-                .map_err(|_| TileCodecError::PayloadTooShort {
-                    len: payload.len(),
-                    min: 5,
-                })?,
-        ) as usize;
+        let uncompressed_len = u32::from_le_bytes(payload[1..5].try_into().map_err(|_| {
+            TileCodecError::PayloadTooShort {
+                len: payload.len(),
+                min: 5,
+            }
+        })?) as usize;
         if uncompressed_len > max_tile_bytes {
             return Err(TileCodecError::TooLarge {
                 len: uncompressed_len,
@@ -244,12 +242,13 @@ impl ZstdDeltaTileDecoder {
         max_tile_bytes: usize,
         out: &mut [u8],
     ) -> Result<(), TileCodecError> {
-        let (size_bytes, block) = compressed
-            .split_first_chunk::<4>()
-            .ok_or(TileCodecError::PayloadTooShort {
-                len: compressed.len(),
-                min: 4,
-            })?;
+        let (size_bytes, block) =
+            compressed
+                .split_first_chunk::<4>()
+                .ok_or(TileCodecError::PayloadTooShort {
+                    len: compressed.len(),
+                    min: 4,
+                })?;
         let embedded_len = u32::from_le_bytes(*size_bytes) as usize;
         if embedded_len > max_tile_bytes {
             return Err(TileCodecError::TooLarge {

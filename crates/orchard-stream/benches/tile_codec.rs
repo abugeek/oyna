@@ -1,9 +1,7 @@
 //! 64x64 tile encode/decode throughput for zstd and lz4.
 
 use criterion::{criterion_group, criterion_main, Criterion, Throughput};
-use orchardpane_orchard_stream::{
-    TileCompression, ZstdDeltaTileDecoder, ZstdDeltaTileEncoder,
-};
+use orchardpane_orchard_stream::{TileCompression, ZstdDeltaTileDecoder, ZstdDeltaTileEncoder};
 
 const TILE_BYTES: usize = 64 * 64 * 4;
 
@@ -20,8 +18,8 @@ fn bench_tile_codec(criterion: &mut Criterion) {
         ("zstd", TileCompression::Zstd),
         ("lz4", TileCompression::Lz4),
     ] {
-        let encoded = match encoder.encode_tile(&curr, &prev, codec) {
-            Ok(encoded) => encoded,
+        let tile_payload = match encoder.encode_tile(&curr, &prev, codec) {
+            Ok(payload) => payload,
             Err(error) => {
                 eprintln!("tile encode failed for {label}: {error}");
                 return;
@@ -43,9 +41,10 @@ fn bench_tile_codec(criterion: &mut Criterion) {
         });
         group.bench_function("decode", |bencher| {
             bencher.iter(|| {
-                if let Ok(output) =
-                    decoder.decode_tile(std::hint::black_box(&encoded), std::hint::black_box(&prev))
-                {
+                if let Ok(output) = decoder.decode_tile(
+                    std::hint::black_box(&tile_payload),
+                    std::hint::black_box(&prev),
+                ) {
                     std::hint::black_box(output);
                 }
             });

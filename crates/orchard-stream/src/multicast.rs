@@ -316,7 +316,9 @@ impl FecDecoder {
         if header.is_parity {
             entry.parity = Some(packet.payload);
         } else {
-            entry.received_data.insert(header.chunk_index, packet.payload);
+            entry
+                .received_data
+                .insert(header.chunk_index, packet.payload);
         }
 
         // Check if group is complete

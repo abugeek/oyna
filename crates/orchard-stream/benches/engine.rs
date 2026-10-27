@@ -64,8 +64,11 @@ fn bench_engine(criterion: &mut Criterion) {
         for dirty_percent in [0_usize, 5, 100] {
             let (curr, prev) = make_frames(width, height, dirty_percent);
 
-            let mut alloc_engine =
-                StreamEngine::new(width as u32, height as u32, StreamingQualityMode::BalancedAdaptive);
+            let mut alloc_engine = StreamEngine::new(
+                width as u32,
+                height as u32,
+                StreamingQualityMode::BalancedAdaptive,
+            );
             report_allocations(
                 &format!("{width}x{height} {dirty_percent}% dirty"),
                 64,
@@ -76,8 +79,11 @@ fn bench_engine(criterion: &mut Criterion) {
                 },
             );
 
-            let mut engine =
-                StreamEngine::new(width as u32, height as u32, StreamingQualityMode::BalancedAdaptive);
+            let mut engine = StreamEngine::new(
+                width as u32,
+                height as u32,
+                StreamingQualityMode::BalancedAdaptive,
+            );
             if let Ok(output) = engine.process_frame(&curr, &prev) {
                 std::hint::black_box(output);
             }
@@ -85,8 +91,8 @@ fn bench_engine(criterion: &mut Criterion) {
             group.throughput(Throughput::Bytes(curr.len() as u64));
             group.bench_function(format!("{dirty_percent}_percent_dirty"), |bencher| {
                 bencher.iter(|| {
-                    if let Ok(output) =
-                        engine.process_frame(std::hint::black_box(&curr), std::hint::black_box(&prev))
+                    if let Ok(output) = engine
+                        .process_frame(std::hint::black_box(&curr), std::hint::black_box(&prev))
                     {
                         std::hint::black_box(output);
                     }

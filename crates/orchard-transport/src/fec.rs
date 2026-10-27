@@ -318,7 +318,10 @@ mod tests {
         shards.extend((0..config.parity_shards).map(|_| Vec::new()));
         encoder.encode_shards(&mut shards).unwrap();
 
-        assert_eq!(&shards[usize::from(config.data_shards)..], parity.as_slice());
+        assert_eq!(
+            &shards[usize::from(config.data_shards)..],
+            parity.as_slice()
+        );
     }
 
     #[test]

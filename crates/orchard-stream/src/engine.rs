@@ -220,12 +220,12 @@ impl StreamEngine {
                 required: usize::MAX,
             },
         )?;
-        let required = stride
-            .checked_mul(self.height as usize)
-            .ok_or(crate::tile_codec::TileCodecError::FrameSizeMismatch {
+        let required = stride.checked_mul(self.height as usize).ok_or(
+            crate::tile_codec::TileCodecError::FrameSizeMismatch {
                 len: curr_bgra.len(),
                 required: usize::MAX,
-            })?;
+            },
+        )?;
 
         // Validate both frames once, here. Every tile then indexes within
         // `required`, because x/tile_w are bounded by width and y/tile_h by
@@ -282,7 +282,15 @@ impl StreamEngine {
 
                     // In UltraText mode, encode every dirty tile immediately as lossless delta
                     if self.quality_mode == StreamingQualityMode::UltraText {
-                        fill_tile(&mut self.scratch_curr, curr_bgra, stride, x, y, tile_w, tile_h);
+                        fill_tile(
+                            &mut self.scratch_curr,
+                            curr_bgra,
+                            stride,
+                            x,
+                            y,
+                            tile_w,
+                            tile_h,
+                        );
                         if let Some(prev) = prev_frame {
                             fill_tile(&mut self.scratch_prev, prev, stride, x, y, tile_w, tile_h);
                         } else {
@@ -319,7 +327,15 @@ impl StreamEngine {
                     }
                     if should_refine {
                         refined_tiles += 1;
-                        fill_tile(&mut self.scratch_curr, curr_bgra, stride, x, y, tile_w, tile_h);
+                        fill_tile(
+                            &mut self.scratch_curr,
+                            curr_bgra,
+                            stride,
+                            x,
+                            y,
+                            tile_w,
+                            tile_h,
+                        );
                         // Not dirty, so the previous tile is identical to this one.
                         let compressed = self.tile_encoder.encode_tile(
                             &self.scratch_curr,
@@ -568,15 +584,7 @@ fn tile_changed(
 
 /// Copies one tile into a reusable buffer. Only called for dirty tiles that
 /// actually need a contiguous slice for the tile encoder.
-fn fill_tile(
-    dst: &mut Vec<u8>,
-    src: &[u8],
-    stride: usize,
-    x: usize,
-    y: usize,
-    w: usize,
-    h: usize,
-) {
+fn fill_tile(dst: &mut Vec<u8>, src: &[u8], stride: usize, x: usize, y: usize, w: usize, h: usize) {
     let row_bytes = w * 4;
     dst.clear();
     dst.reserve(w * h * 4);

@@ -193,8 +193,7 @@ impl Fragmenter {
                 self.next_sequence = self.next_sequence.wrapping_add(1);
             }
 
-            for (index, shard) in self.shard_buffers
-                [usize::from(data_count)..total_shards]
+            for (index, shard) in self.shard_buffers[usize::from(data_count)..total_shards]
                 .iter()
                 .enumerate()
             {
