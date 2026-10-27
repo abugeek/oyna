@@ -20,6 +20,8 @@ use crate::{DirtyRect, RfbError};
 /// 16K x 8K is enough for any current multi-display Mac layout while keeping a
 /// single canvas allocation below 512 MiB.
 const MAX_FRAMEBUFFER_PIXELS: usize = 16_384 * 8_192;
+/// Largest width or height accepted for a framebuffer or resize.
+const MAX_FRAMEBUFFER_DIMENSION: u16 = 16_384;
 const MAX_FRAME_BYTES: usize = MAX_FRAMEBUFFER_PIXELS * 4;
 const MAX_COMPRESSED_RECT_BYTES: usize = MAX_FRAME_BYTES + (1024 * 1024);
 /// Largest cursor shape accepted from a peer. Real cursors are at most
@@ -90,6 +92,11 @@ fn is_zlib_stream_header(payload: &[u8]) -> bool {
 }
 
 fn rgba_byte_len(width: u16, height: u16) -> Result<usize, RfbError> {
+    if width > MAX_FRAMEBUFFER_DIMENSION || height > MAX_FRAMEBUFFER_DIMENSION {
+        return Err(RfbError::Decode(format!(
+            "Rectangle {width}x{height} exceeds the maximum dimension of {MAX_FRAMEBUFFER_DIMENSION}"
+        )));
+    }
     let pixels = usize::from(width)
         .checked_mul(usize::from(height))
         .ok_or_else(|| RfbError::Decode(format!("Rectangle {width}x{height} overflows usize")))?;
@@ -1342,6 +1349,15 @@ mod tests {
 
         let mut decompressor = Decompress::new(true);
         assert!(decompress_stream_chunk(&mut decompressor, &compressed, 1024).is_err());
+    }
+
+    #[test]
+    fn rejects_absurd_framebuffer_dimensions() {
+        let mut decoder = FrameDecoder::new(64, 48);
+        let err = decoder
+            .resize_canvas(255, 65_450)
+            .expect_err("absurd resize dimension must be rejected");
+        assert!(matches!(err, RfbError::Decode(_)), "got {err:?}");
     }
 
     #[tokio::test]
