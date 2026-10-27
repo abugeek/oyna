@@ -273,7 +273,6 @@ pub async fn run_with_shutdown(
         let store_path = token_store_path(&key_file);
         let store = load_token_store(store_path.clone()).await;
         tracing::info!(
-            pin = %tracker.pin(),
             fingerprint = %hex_fingerprint(identity.fingerprint()),
             allow_legacy_pairing = args.allow_legacy_pairing,
             "6-digit PIN pairing enabled for OrchardStream"
@@ -499,7 +498,6 @@ async fn handle_connection(
             Ok(Err(error)) => {
                 if let Some(tracker) = pin_guard.as_ref() {
                     tracing::info!(
-                        pin = %tracker.pin(),
                         remaining = tracker.attempts_remaining(),
                         %error,
                         "pairing PIN state after a failed attempt"
@@ -510,9 +508,6 @@ async fn handle_connection(
             Err(_) => return Err(HostError::Timeout("paired handshake")),
         };
         tracing::info!(%peer, protocol = ?paired.protocol(), "paired client authenticated");
-        if let Some(tracker) = pin_guard.as_ref() {
-            tracing::info!(pin = %tracker.pin(), "pairing PIN after a completed pairing");
-        }
         drop(pin_guard);
 
         if let Some(client_id) = paired.client_id() {
@@ -1714,6 +1709,65 @@ mod tests {
             .expect("token reconnect after OPA2 enrolment");
         drop(tls);
         stop_test_host(host).await;
+    }
+
+    #[derive(Clone, Default)]
+    struct LogBuffer(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogBuffer {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("log buffer").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn e2e_logs_never_contain_the_pin() {
+        let buffer = LogBuffer::default();
+        let writer = buffer.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_max_level(tracing::Level::TRACE)
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+
+        // A successful pairing logs the startup and completion paths.
+        let success_host = start_test_host(false).await;
+        let stream = TcpStream::connect(("127.0.0.1", success_host.port))
+            .await
+            .expect("connect success host");
+        let (tls, _key) = open_paired_v2(stream, E2E_PIN, "client-log-test")
+            .await
+            .expect("OPA2 pairing");
+        drop(tls);
+        stop_test_host(success_host).await;
+
+        // Five wrong PIN tokens exercise the failure path and the rotation.
+        let failure_host = start_test_host(true).await;
+        for _ in 0..5 {
+            let stream = TcpStream::connect(("127.0.0.1", failure_host.port))
+                .await
+                .expect("connect failure host");
+            let wrong = PairingKey::from_pin("000000");
+            assert!(open_paired(stream, &wrong).await.is_err());
+        }
+        stop_test_host(failure_host).await;
+
+        drop(guard);
+        let output =
+            String::from_utf8(buffer.0.lock().expect("log buffer").clone()).expect("utf-8 logs");
+        assert!(
+            !output.contains(E2E_PIN),
+            "the live PIN leaked into tracing: {output}"
+        );
+        assert!(
+            !output.contains("pin=") && !output.contains("pin ="),
+            "a pin tracing field leaked: {output}"
+        );
     }
 
     #[tokio::test]

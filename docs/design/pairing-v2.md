@@ -482,9 +482,9 @@ not a protocol cost.
 - Confirmation MACs are checked with `hmac::Mac::verify_slice` (constant time).
   The legacy token comparison keeps `constant_time_eq`.
 - PINs, tokens, PAKE messages, and confirmation values are never logged as
-  diagnostic fields. The host is the exception by design: it logs the current
-  PIN because that log is how the CLI/user displays the code to read out. No
-  token, PAKE message or MAC is ever logged.
+  diagnostic fields. The host must expose the PIN to its own UI or operator
+  through a non-log channel; tracing gets only the peer address, remaining
+  attempts and an error kind. No token, PAKE message or MAC is ever logged.
 - `Debug` for `PairingKey` already redacts the token; new secret-bearing types
   implement redacted `Debug` and do not derive `Debug` on raw arrays.
 
