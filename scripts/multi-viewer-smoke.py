@@ -13,6 +13,7 @@ Starts nothing itself: run the host first, e.g.
 Windows only. `viewonly` and `consent` move the real mouse cursor briefly.
 Uses the legacy (unpaired) OPV1 TCP path, so do not pass --pairing-key-file.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -112,8 +113,7 @@ def test_cap(host: str, port: int, cap: int) -> bool:
     for viewer in viewers:
         viewer.start()
     ok = all(
-        check(f"{v.name} accepted", v.wait_ack(15) == ACK_OK, f"status={v.status}")
-        for v in viewers
+        check(f"{v.name} accepted", v.wait_ack(15) == ACK_OK, f"status={v.status}") for v in viewers
     )
     time.sleep(4)
     ok &= all(
@@ -132,8 +132,10 @@ def test_cap(host: str, port: int, cap: int) -> bool:
     survivor = viewers[-1]
     time.sleep(2)
     if survivor is not viewers[0]:
-        ok &= check("remaining viewer still streams", survivor.video > 10, f"packets={survivor.video}")
-    for viewer in viewers[1:] + [again]:
+        ok &= check(
+            "remaining viewer still streams", survivor.video > 10, f"packets={survivor.video}"
+        )
+    for viewer in [*viewers[1:], again]:
         viewer.close()
     return ok
 
@@ -179,18 +181,18 @@ def click_dialog(label: str, timeout: float = 10.0) -> bool:
     while time.time() < end:
         found: list[int] = []
 
-        def top(hwnd: int, _: int) -> bool:
+        def top(hwnd: int, _: int, targets: list[int] = found) -> bool:
             if _title(hwnd).startswith("OrchardPane connection request"):
-                found.append(hwnd)
+                targets.append(hwnd)
             return True
 
         user32.EnumWindows(WNDENUMPROC(top), 0)
         for dialog in found:
             buttons: list[int] = []
 
-            def child(hwnd: int, _: int) -> bool:
+            def child(hwnd: int, _: int, btn_targets: list[int] = buttons) -> bool:
                 if label.lower() in _title(hwnd).replace("&", "").lower():
-                    buttons.append(hwnd)
+                    btn_targets.append(hwnd)
                 return True
 
             user32.EnumChildWindows(dialog, WNDENUMPROC(child), 0)
@@ -203,7 +205,11 @@ def click_dialog(label: str, timeout: float = 10.0) -> bool:
 
 def test_consent(host: str, port: int) -> bool:
     ok = True
-    for answer, expected, moves in (("Yes", ACK_OK, True), ("No", ACK_OK, False), ("Cancel", ACK_BUSY, None)):
+    for answer, expected, moves in (
+        ("Yes", ACK_OK, True),
+        ("No", ACK_OK, False),
+        ("Cancel", ACK_BUSY, None),
+    ):
         viewer = Viewer(host, port, answer)
         viewer.start()
         clicked = click_dialog(answer)
@@ -228,7 +234,9 @@ def test_consent(host: str, port: int) -> bool:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawTextHelpFormatter
+    )
     parser.add_argument("mode", choices=["cap", "viewonly", "control", "consent"])
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5901)

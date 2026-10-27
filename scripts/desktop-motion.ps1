@@ -8,6 +8,8 @@ param(
     [int]$Seconds = 0
 )
 
+$targetSeconds = $Seconds
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
@@ -44,7 +46,7 @@ $timer.Add_Tick({
     $form.BackColor = [System.Drawing.Color]::FromArgb(255, $hue, (255 - $hue))
     $elapsed = $watch.Elapsed.TotalSeconds
     $label.Text = "{0:0.0} Hz" -f ($script:frame / [Math]::Max(0.001, $elapsed))
-    if ($Seconds -gt 0 -and $elapsed -ge $Seconds) {
+    if ($targetSeconds -gt 0 -and $elapsed -ge $targetSeconds) {
         $timer.Stop()
         $form.Close()
     }

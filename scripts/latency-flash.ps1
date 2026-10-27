@@ -21,6 +21,7 @@ Add-Type -AssemblyName System.Drawing
 if (-not $LogPath) {
     $LogPath = Join-Path $env:TEMP "orchard-latency-flash.csv"
 }
+$playBeep = [bool]$Beep
 
 # Build a short, faded 1 kHz click in memory. It is only used as an onset
 # marker for the A/V analysis; the analyzer measures the recorded sound, not
@@ -88,15 +89,15 @@ $timer.Add_Tick({
     $label.Text = "{0}`n#{1}" -f ($(if ($script:white) { "HOST FLASH" } else { "HOST DARK" })), $script:sequence
     $now = [DateTime]::UtcNow
     "{0:o},{1},{2}" -f $now, $script:sequence, [int]$script:white | Add-Content -Path $LogPath -Encoding utf8
-    if ($Beep -and $script:white) {
+    if ($playBeep -and $script:white) {
         $sound.Play()
     }
 })
 
 $form.Add_KeyDown({
-    param($sender, $event)
-    if ($event.KeyCode -eq [System.Windows.Forms.Keys]::Escape) {
-        $sender.Close()
+    param($src, $keyArgs)
+    if ($keyArgs.KeyCode -eq [System.Windows.Forms.Keys]::Escape) {
+        $src.Close()
     }
 })
 $form.Add_Shown({

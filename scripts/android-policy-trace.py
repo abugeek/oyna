@@ -32,8 +32,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--name", default="Android 2.4 GHz trace")
-    parser.add_argument("--intent", default="balanced",
-                        choices=["saver", "balanced", "quality", "latency"])
+    parser.add_argument(
+        "--intent", default="balanced", choices=["saver", "balanced", "quality", "latency"]
+    )
     parser.add_argument("--display-hz", type=int, default=60)
     parser.add_argument("--max-width", type=int, default=1920)
     parser.add_argument("--max-height", type=int, default=1080)
@@ -79,44 +80,48 @@ def main() -> int:
             if now_ms <= previous_ms:
                 continue
             previous_ms = now_ms
-            samples.append({
-                # The policy ignores updates inside the first sample interval;
-                # start the clock at one second so the first sample is used.
-                "now_ms": now_ms + 1_000,
-                "decode_p50_ms": 0,
-                "decode_p95_ms": 0,
-                "arrived_fps": arrived,
-                "presented_fps": presented,
-                "dropped_frames": dropped,
-                "late_frames": 0,
-                "decode_queue": queue,
-                "rtt_ms": rtt,
-                "loss_ppm": 0,
-                "nack_ppm": 0,
-                "arrival_gap_p95_ms": gap,
-                "thermal": "nominal",
-                "low_power": False,
-            })
+            samples.append(
+                {
+                    # The policy ignores updates inside the first sample interval;
+                    # start the clock at one second so the first sample is used.
+                    "now_ms": now_ms + 1_000,
+                    "decode_p50_ms": 0,
+                    "decode_p95_ms": 0,
+                    "arrived_fps": arrived,
+                    "presented_fps": presented,
+                    "dropped_frames": dropped,
+                    "late_frames": 0,
+                    "decode_queue": queue,
+                    "rtt_ms": rtt,
+                    "loss_ppm": 0,
+                    "nack_ppm": 0,
+                    "arrival_gap_p95_ms": gap,
+                    "thermal": "nominal",
+                    "low_power": False,
+                }
+            )
 
     if len(samples) < 10:
         print(f"only {len(samples)} samples found; expected at least 10", file=sys.stderr)
         return 1
 
     trace = {
-        "scenarios": [{
-            "name": args.name,
-            "capabilities": {
-                "display_hz": args.display_hz,
-                "h264": {
-                    "hardware": True,
-                    "max_width": args.max_width,
-                    "max_height": args.max_height,
-                    "max_fps": args.max_fps,
+        "scenarios": [
+            {
+                "name": args.name,
+                "capabilities": {
+                    "display_hz": args.display_hz,
+                    "h264": {
+                        "hardware": True,
+                        "max_width": args.max_width,
+                        "max_height": args.max_height,
+                        "max_fps": args.max_fps,
+                    },
                 },
-            },
-            "intent": args.intent,
-            "samples": samples,
-        }]
+                "intent": args.intent,
+                "samples": samples,
+            }
+        ]
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(trace, indent=2) + "\n", encoding="utf-8")

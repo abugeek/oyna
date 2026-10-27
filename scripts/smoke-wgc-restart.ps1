@@ -57,7 +57,10 @@ for attempt in (1, 2):
                 length = struct.unpack('>I', data[12:16])[0]
                 body = b''
                 while len(body) < length:
-                    body += sock.recv(length - len(body))
+                    chunk = sock.recv(length - len(body))
+                    if not chunk:
+                        raise SystemExit(f'session {attempt}: connection closed while reading packet body')
+                    body += chunk
             except socket.timeout:
                 continue
             if data[4] == 2:
