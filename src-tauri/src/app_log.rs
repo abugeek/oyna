@@ -163,11 +163,11 @@ pub(crate) fn stream_default_host() -> Option<String> {
 /// Trace an event reported by the React UI. This is intentionally tiny and
 /// unconditional on macOS; it is the only observability channel a packaged
 /// webview exposes.
-#[tauri::command]
 #[expect(
     clippy::needless_pass_by_value,
     reason = "the API deliberately takes ownership"
 )]
+#[tauri::command]
 pub(crate) fn ui_trace(event: String, detail: Option<String>) {
     append(&format!(
         "[ui] {event}{}",

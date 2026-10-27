@@ -1640,11 +1640,11 @@ fn spawn_clock(tx: mpsc::Sender<Vec<u8>>, cancel: CancellationToken) -> JoinHand
     })
 }
 
-#[tauri::command]
 #[expect(
     clippy::too_many_arguments,
     reason = "the function mirrors a fixed wire or FFI signature"
 )]
+#[tauri::command]
 pub(crate) async fn connect_orchard_stream(
     app: AppHandle,
     state: tauri::State<'_, StreamManager>,
@@ -2056,11 +2056,11 @@ pub(crate) async fn stop_orchard_windows_host(
     Ok(())
 }
 
-#[tauri::command]
 #[expect(
     clippy::needless_pass_by_value,
     reason = "the API deliberately takes ownership"
 )]
+#[tauri::command]
 pub(crate) fn save_debug_frame(width: u32, height: u32, rgba: Vec<u8>) -> Result<String, String> {
     if width == 0 || height == 0 || width > 2048 || height > 2048 {
         return Err("invalid debug frame size".to_string());
@@ -2139,11 +2139,11 @@ pub(crate) async fn get_orchard_stream_metrics(
     Ok(snapshot)
 }
 
-#[tauri::command]
 #[expect(
     clippy::too_many_arguments,
     reason = "the function mirrors a fixed wire or FFI signature"
 )]
+#[tauri::command]
 pub(crate) async fn send_orchard_pointer(
     state: tauri::State<'_, StreamManager>,
     x: u16,
@@ -2195,11 +2195,11 @@ pub(crate) async fn send_orchard_keysym(
     Ok(())
 }
 
-#[tauri::command]
 #[expect(
     clippy::too_many_arguments,
     reason = "the function mirrors a fixed wire or FFI signature"
 )]
+#[tauri::command]
 pub(crate) async fn send_orchard_gamepad(
     state: tauri::State<'_, StreamManager>,
     id: u8,

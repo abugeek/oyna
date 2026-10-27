@@ -483,11 +483,11 @@ pub(crate) use stub::{
     disable, enable, push_frame, reset_stream, set_frame, stats, supports_codec,
 };
 
-#[tauri::command]
 #[expect(
     clippy::too_many_arguments,
     reason = "the function mirrors a fixed wire or FFI signature"
 )]
+#[tauri::command]
 pub(crate) async fn enable_native_video(
     window: tauri::WebviewWindow,
     x: f64,
