@@ -8,11 +8,10 @@
 //     build.
 //   * Opt-in sanitizer: set ORCHARD_NATIVE_SANITIZE=address|thread|undefined.
 //     On Windows only "address" is available (/fsanitize=address); other values
-//     print a warning and are ignored. On macOS the matching -fsanitize flag is
-//     added to the native unit and to the final link. The instrumented code
-//     lives in a static library, so the final Rust link must also carry the
-//     sanitizer runtime. The supported way to exercise the native video helpers
-//     is the non-GUI harness:
+//     print a warning and are ignored. On macOS the native unit is built with
+//     the matching -fsanitize flag and the final Rust link gets that clang
+//     runtime, because Rust links with -nodefaultlibs. The supported way to
+//     exercise the native video helpers is the non-GUI harness:
 //       src-tauri/native-video/tests/run-tests.sh address   # or thread
 //   * The Tauri app itself was not launched under a sanitizer: the macOS screen
 //     is locked and the operator runs device tests separately.
@@ -37,26 +36,50 @@ fn main() {
         match std::env::var("ORCHARD_NATIVE_SANITIZE") {
             Ok(value) if !value.is_empty() => {
                 let sanitizer = value.to_ascii_lowercase();
-                match sanitizer.as_str() {
+                let runtime = match sanitizer.as_str() {
                     "address" => {
-                        build.flag("-fsanitize=address").flag("-fno-omit-frame-pointer");
-                        println!("cargo:rustc-link-arg=-fsanitize=address");
+                        build
+                            .flag("-fsanitize=address")
+                            .flag("-fno-omit-frame-pointer");
+                        Some("clang_rt.asan_osx_dynamic")
                     }
                     "thread" => {
                         build.flag("-fsanitize=thread");
-                        println!("cargo:rustc-link-arg=-fsanitize=thread");
+                        Some("clang_rt.tsan_osx_dynamic")
                     }
                     "undefined" => {
                         build
                             .flag("-fsanitize=undefined")
                             .flag("-fno-sanitize-recover=all");
-                        println!("cargo:rustc-link-arg=-fsanitize=undefined");
+                        Some("clang_rt.ubsan_osx_dynamic")
                     }
                     _ => {
                         println!(
                             "cargo:warning=ORCHARD_NATIVE_SANITIZE={value} is not recognized; \
                              use address, thread or undefined"
                         );
+                        None
+                    }
+                };
+                if let Some(runtime) = runtime {
+                    // Rust links the final binary with -nodefaultlibs, so the
+                    // compiler driver does not add the sanitizer runtime for
+                    // the instrumented static library. Point the link at the
+                    // runtime that belongs to the same clang.
+                    match std::process::Command::new("clang")
+                        .arg("--print-resource-dir")
+                        .output()
+                    {
+                        Ok(output) if output.status.success() => {
+                            let dir = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                            println!("cargo:rustc-link-search=native={dir}/lib/darwin");
+                            println!("cargo:rustc-link-lib=dylib={runtime}");
+                            println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}/lib/darwin");
+                        }
+                        _ => println!(
+                            "cargo:warning=could not read `clang --print-resource-dir`; \
+                             link {runtime} into the final binary manually"
+                        ),
                     }
                 }
             }
