@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use orchardpane_mac_input_bridge::MacInputBridge;
-use orchardpane_pairing::{open_paired, PairingKey};
+use orchardpane_pairing::{open_paired, open_paired_v2, PairingError, PairingKey};
 use orchardpane_transport::codec::{self, Codec};
 use orchardpane_transport::{
     encode_feedback, encode_nack, AudioDatagram, AudioJitter, CompletedFrame, FrameReorderer,
@@ -907,8 +907,19 @@ struct StreamRequest {
 
 enum OpenFailure {
     /// The host answered `.unsupported`, so another codec may work.
-    Unsupported,
+    Unsupported(Option<PairingKey>),
+    /// The host only speaks OPA1; the caller must ask the user first.
+    LegacyRequired,
     Message(String),
+}
+
+/// A pairing credential plus the caller's explicit legacy choice.
+struct PairingAttempt<'a> {
+    key: &'a PairingKey,
+    /// The original PIN text, required for OPA2 PIN enrolment.
+    pin: Option<&'a str>,
+    /// Set only after the user explicitly consented to legacy pairing.
+    allow_legacy: bool,
 }
 
 fn new_session_id() -> u32 {
@@ -921,7 +932,8 @@ fn new_session_id() -> u32 {
 async fn open_session(
     address: &str,
     request: &StreamRequest,
-    pairing_key: Option<&PairingKey>,
+    pairing: Option<&PairingAttempt<'_>>,
+    client_id: &str,
 ) -> Result<OpenedSession, OpenFailure> {
     let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(address))
         .await
@@ -936,17 +948,82 @@ async fn open_session(
 
     // Pinned TLS is authenticated before the first OPV1 byte. Paired OPV2
     // datagrams are sealed with a key derived from the pairing token.
-    let stream: BoxedStream = if let Some(key) = pairing_key {
-        let tls = tokio::time::timeout(Duration::from_secs(15), open_paired(stream, key))
-            .await
-            .map_err(|_| OpenFailure::Message(format!("TLS pairing with {address}: timed out")))?
-            .map_err(|error| {
-                OpenFailure::Message(format!("TLS pairing with {address}: {error}"))
-            })?;
-        Box::new(tls)
+    let (stream, paired_key): (BoxedStream, Option<PairingKey>) = if let Some(pairing) = pairing {
+        if pairing.key.is_pin() {
+            if pairing.allow_legacy {
+                let tls =
+                    tokio::time::timeout(Duration::from_secs(15), open_paired(stream, pairing.key))
+                        .await
+                        .map_err(|_| {
+                            OpenFailure::Message(format!("TLS pairing with {address}: timed out"))
+                        })?
+                        .map_err(|error| {
+                            OpenFailure::Message(format!("TLS pairing with {address}: {error}"))
+                        })?;
+                (Box::new(tls), None)
+            } else {
+                let pin = pairing.pin.ok_or_else(|| {
+                    OpenFailure::Message("PIN pairing is missing the PIN text".to_string())
+                })?;
+                match tokio::time::timeout(
+                    Duration::from_secs(15),
+                    open_paired_v2(stream, pin, client_id),
+                )
+                .await
+                {
+                    Ok(Ok((tls, key))) => {
+                        let saved_address = address.to_string();
+                        let saved_code = key.encode();
+                        let saved = tauri::async_runtime::spawn_blocking(move || {
+                            crate::storage::save_pairing_code(&saved_address, &saved_code)
+                        })
+                        .await;
+                        match saved {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => {
+                                tracing::warn!(%error, %address, "failed to persist the pairing code");
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, %address, "pairing save task failed");
+                            }
+                        }
+                        (Box::new(tls), Some(key))
+                    }
+                    Ok(Err(PairingError::LegacyRejected)) => {
+                        return Err(OpenFailure::LegacyRequired);
+                    }
+                    Ok(Err(error)) => {
+                        return Err(OpenFailure::Message(format!(
+                            "PAKE pairing with {address}: {error}"
+                        )));
+                    }
+                    Err(_) => {
+                        return Err(OpenFailure::Message(format!(
+                            "PAKE pairing with {address}: timed out"
+                        )));
+                    }
+                }
+            }
+        } else {
+            let tls =
+                tokio::time::timeout(Duration::from_secs(15), open_paired(stream, pairing.key))
+                    .await
+                    .map_err(|_| {
+                        OpenFailure::Message(format!("TLS pairing with {address}: timed out"))
+                    })?
+                    .map_err(|error| {
+                        OpenFailure::Message(format!("TLS pairing with {address}: {error}"))
+                    })?;
+            (Box::new(tls), None)
+        }
     } else {
-        Box::new(stream)
+        (Box::new(stream), None)
     };
+    let has_pairing = paired_key.is_some() || pairing.is_some();
+    let media_token = paired_key
+        .as_ref()
+        .or_else(|| pairing.map(|pairing| pairing.key))
+        .map(|key| *key.token());
 
     let use_udp = request.udp;
     let mut udp_socket = None;
@@ -976,7 +1053,7 @@ async fn open_session(
             request.quality_percent,
             // A paired UDP session asks the host for per-session media keys.
             request.flags
-                | if pairing_key.is_some() && udp_port.is_some() {
+                | if has_pairing && udp_port.is_some() {
                     HELLO_SESSION_KEYS
                 } else {
                     0
@@ -1001,7 +1078,7 @@ async fn open_session(
         )));
     }
     if payload.first() == Some(&2) {
-        return Err(OpenFailure::Unsupported);
+        return Err(OpenFailure::Unsupported(paired_key));
     }
     let parsed = parse_ack(&payload).map_err(OpenFailure::Message)?;
     let udp = if parsed.udp {
@@ -1019,7 +1096,6 @@ async fn open_session(
                 tracing::info!(%target, "UDP punch sent from the media socket");
             }
         }
-        let media_token = pairing_key.map(|key| *key.token());
         // Uplink datagrams are always sealed, so only paired sessions use it.
         let uplink_target = match (media_token.is_some() && parsed.uplink_nack, udp_peer_ip) {
             (true, Some(peer_ip)) => Some(SocketAddr::new(peer_ip, parsed.udp_source_port)),
@@ -1045,7 +1121,7 @@ async fn open_session(
         } else {
             "udp".to_string()
         };
-    } else if pairing_key.is_some() {
+    } else if has_pairing {
         info.transport = "tls".to_string();
     } else {
         info.transport = "tcp".to_string();
@@ -1064,13 +1140,28 @@ async fn open_session(
 async fn open_with_fallback(
     address: &str,
     request: &StreamRequest,
-    pairing_key: Option<&PairingKey>,
+    pairing: Option<&PairingAttempt<'_>>,
+    client_id: &str,
 ) -> Result<OpenedSession, String> {
+    let mut key = pairing.map(|pairing| pairing.key.clone());
+    let mut allow_legacy = pairing.is_some_and(|pairing| pairing.allow_legacy);
+    let pin = pairing.and_then(|pairing| pairing.pin);
     let mut attempt = *request;
     loop {
-        match open_session(address, &attempt, pairing_key).await {
+        let attempt_pairing = key.as_ref().map(|key| PairingAttempt {
+            key,
+            pin,
+            allow_legacy,
+        });
+        match open_session(address, &attempt, attempt_pairing.as_ref(), client_id).await {
             Ok(session) => return Ok(session),
-            Err(OpenFailure::Unsupported) => {
+            Err(OpenFailure::Unsupported(new_key)) => {
+                if let Some(new_key) = new_key {
+                    // The PIN was consumed by the OPA2 enrolment. Retry with the
+                    // long-term token, not with the PIN.
+                    key = Some(new_key);
+                    allow_legacy = false;
+                }
                 let offered = attempt
                     .codec_mask
                     .unwrap_or_else(|| Codec::from_wire(attempt.codec).map_or(0, Codec::mask_bit));
@@ -1089,6 +1180,12 @@ async fn open_with_fallback(
                     codec_mask: Some(mask),
                     ..attempt
                 };
+            }
+            Err(OpenFailure::LegacyRequired) => {
+                return Err(format!(
+                    "{address} may only support legacy pairing; ask the user before \
+                     allowing legacy pairing"
+                ));
             }
             Err(OpenFailure::Message(message)) => return Err(message),
         }
@@ -1535,19 +1632,45 @@ pub(crate) async fn connect_orchard_stream(
     match_refresh: Option<bool>,
     transport: Option<String>,
     pairing_key: Option<String>,
+    allow_legacy_pairing: Option<bool>,
     stream_id: Option<String>,
     on_frame: Channel<InvokeResponseBody>,
 ) -> Result<StreamInfo, String> {
     let stream_id = stream_key(stream_id);
     let native = stream_id == DEFAULT_STREAM;
     let address = format!("{host}:{port}");
-    let pairing_key = pairing_key
+    let pairing_text = if let Some(code) = pairing_key
         .as_deref()
         .map(str::trim)
         .filter(|code| !code.is_empty())
+    {
+        Some(code.to_string())
+    } else {
+        let saved_address = address.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::storage::load_pairing_code(&saved_address)
+        })
+        .await
+        .map_err(|error| format!("saved pairing task: {error}"))?
+    };
+    let pairing_key = pairing_text
+        .as_deref()
         .map(PairingKey::parse)
         .transpose()
         .map_err(|error| format!("pairing code: {error}"))?;
+    let client_id = tauri::async_runtime::spawn_blocking(crate::storage::load_or_create_client_id)
+        .await
+        .map_err(|error| format!("client id task: {error}"))?
+        .map_err(|error| error.to_string())?;
+    let pairing = pairing_key.as_ref().map(|key| PairingAttempt {
+        key,
+        pin: if key.is_pin() {
+            pairing_text.as_deref()
+        } else {
+            None
+        },
+        allow_legacy: allow_legacy_pairing.unwrap_or(false),
+    });
     crate::app_log::append(&format!(
         "connect request address={address} codec={codec:?} transport={transport:?} paired={} fps={fps:?} bitrate={bitrate_kbps:?}",
         pairing_key.is_some()
@@ -1573,7 +1696,7 @@ pub(crate) async fn connect_orchard_stream(
         read_half,
         mut write_half,
         udp,
-    } = open_with_fallback(&address, &request, pairing_key.as_ref())
+    } = open_with_fallback(&address, &request, pairing.as_ref(), &client_id)
         .await
         .map_err(|error| {
             crate::app_log::append(&format!("connect failed: {error}"));
@@ -1850,6 +1973,7 @@ pub(crate) async fn start_orchard_windows_host(
             log_input: false,
             pairing_key_file: None,
             pairing_pin: None,
+            allow_legacy_pairing: true,
             opus: true,
             audio_bitrate_kbps: 192,
             audio_redundancy: 0,

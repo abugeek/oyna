@@ -2,8 +2,9 @@
 
 use crate::AppError;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const KEYRING_SERVICE: &str = "dev.orchardpane.app";
 
@@ -25,14 +26,17 @@ pub(crate) struct SavedPeerProfile {
     pub last_connected_at: Option<i64>,
 }
 
-fn get_peers_file_path() -> PathBuf {
+fn config_directory() -> PathBuf {
     let mut dir = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
     dir.push("orchardpane");
     if let Err(e) = fs::create_dir_all(&dir) {
         tracing::warn!(error = %e, path = %dir.display(), "Failed to create config directory");
     }
-    dir.push("peers.json");
     dir
+}
+
+fn get_peers_file_path() -> PathBuf {
+    config_directory().join("peers.json")
 }
 
 pub(crate) fn load_saved_peers() -> Vec<SavedPeerProfile> {
@@ -57,6 +61,76 @@ pub(crate) fn save_saved_peers(peers: &[SavedPeerProfile]) -> Result<(), AppErro
         context: format!("write {}", path.display()),
         source,
     })
+}
+
+fn restrict_file(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
+            tracing::warn!(%error, path = %path.display(), "Failed to restrict file permissions");
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+/// Path of the host identity used when this app hosts a stream.
+pub(crate) fn host_identity_path() -> PathBuf {
+    config_directory().join("host-identity.key")
+}
+
+fn client_id_path() -> PathBuf {
+    config_directory().join("client-id")
+}
+
+/// Loads the per-installation client id, creating it on first use.
+pub(crate) fn load_or_create_client_id() -> Result<String, AppError> {
+    let path = client_id_path();
+    if let Ok(existing) = fs::read_to_string(&path) {
+        let existing = existing.trim();
+        if orchardpane_pairing::validate_client_id(existing).is_ok() {
+            return Ok(existing.to_string());
+        }
+    }
+    let client_id = orchardpane_pairing::generate_client_id();
+    fs::write(&path, &client_id).map_err(|source| AppError::Io {
+        context: format!("write {}", path.display()),
+        source,
+    })?;
+    restrict_file(&path);
+    Ok(client_id)
+}
+
+fn pairings_file_path() -> PathBuf {
+    config_directory().join("pairings.json")
+}
+
+/// Loads the stored pairing code for one `host:port`, if present.
+pub(crate) fn load_pairing_code(address: &str) -> Option<String> {
+    let contents = fs::read_to_string(pairings_file_path()).ok()?;
+    let map: HashMap<String, String> = serde_json::from_str(&contents).ok()?;
+    map.get(address).cloned()
+}
+
+/// Persists the pairing code returned by a v2 enrolment.
+pub(crate) fn save_pairing_code(address: &str, code: &str) -> Result<(), AppError> {
+    let path = pairings_file_path();
+    let mut map: HashMap<String, String> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|contents| serde_json::from_str(&contents).ok())
+        .unwrap_or_default();
+    map.insert(address.to_string(), code.to_string());
+    let json = serde_json::to_string_pretty(&map)
+        .map_err(|error| AppError::Message(format!("serialize pairings: {error}")))?;
+    fs::write(&path, json).map_err(|source| AppError::Io {
+        context: format!("write {}", path.display()),
+        source,
+    })?;
+    restrict_file(&path);
+    Ok(())
 }
 
 pub(crate) fn save_keyring_password(peer_id: &str, password: &str) -> Result<(), AppError> {
