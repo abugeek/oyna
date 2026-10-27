@@ -1,0 +1,58 @@
+# Detekt configuration for OrchardPane Android client (WS-10 / TOOL-03).
+# Uses buildUponDefaultConfig = true in build.gradle.kts.
+
+complexity:
+  active: true
+  LongMethod:
+    active: true
+    allowedLines: 80
+  LongParameterList:
+    active: true
+    allowedFunctionParameters: 8
+    allowedConstructorParameters: 12
+  CyclomaticComplexMethod:
+    active: true
+    allowedComplexity: 25
+  LargeClass:
+    active: true
+    allowedLines: 800
+  TooManyFunctions:
+    active: true
+    allowedFunctionsPerFile: 30
+    allowedFunctionsPerClass: 30
+
+coroutines:
+  active: true
+  GlobalCoroutineUsage:
+    active: true
+  RedundantSuspendModifier:
+    active: true
+  SleepInsteadOfDelay:
+    active: true
+  SuspendFunWithFlowReturnType:
+    active: true
+
+exceptions:
+  active: true
+  SwallowedException:
+    active: true
+  TooGenericExceptionCaught:
+    active: false
+
+potential-bugs:
+  active: true
+
+performance:
+  active: true
+
+style:
+  active: true
+  MagicNumber:
+    active: false
+  ReturnCount:
+    active: false
+  WildcardImport:
+    active: true
+  MaxLineLength:
+    active: true
+    maxLineLength: 120
