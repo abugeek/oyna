@@ -54,11 +54,11 @@ Line numbers are the audit's, and are only hints. Find the code by the symbol in
 
 | ID | Sev | WS | Where | Issue | Check |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| SWIFT-01 | High | 09 | `macos-host/.../Encoder.swift` (AVCC → Annex-B), `docs/ios-client/BroadcastSpike/Extension/SampleHandler.swift` | `CMBlockBufferGetDataPointer` with `lengthAtOffsetOut: nil`, then reads `totalLength` bytes. That over-reads if the block buffer isn't contiguous. | 🟡 contiguity risk is real · ❌ the "unaligned `storeBytes` traps" claim: since Swift 5.7 (SE-0349), `UnsafeMutableRawPointer.storeBytes(of:toByteOffset:as:)` allows unaligned stores. Check the Swift version in use, then decide. |
-| SWIFT-02 | High | 09 | `HostClipboard.swift`, `Capturer.swift`, `Server.swift` | `DispatchQueue.main.sync` without a main-thread check, so it deadlocks when already on main. `DispatchSemaphore.wait()` bridges to async code. | ⬜ |
-| SWIFT-03 | High | 09 | `FramePacer.swift`: `restartTimer`; `main.swift`: `log(_:)` | Audit claim: the `fps <= 60` guard freezes video above 60 fps. Also `pool = nil` is set outside the lock, and a global `DateFormatter` is used from several threads. | ❌ **the guard is deliberate**: `Server.swift:574` only creates a `FramePacer` when `steadyCadence && fps <= 60`; above 60 fps frames come straight from the capture callback. · ⬜ the `pool`/`DateFormatter` races are worth checking. |
-| SWIFT-04 | High | 09 | `OPV2Receiver.swift`, `AudioPacket.swift`, `OpusAudioPacket.swift`, `PlaybackClock.swift` | `Int64(ptsUs)` traps when a wire `UInt64` is above `Int64.max`, so a hostile packet crashes the client. | ⬜ (very likely: Swift traps on overflowing integer conversion) |
-| SWIFT-05 | Medium | 09 / 12 | `macos-host/.../Input.swift`; `macos-host/.../Protocol.swift` | New `CGEventSource` per input event. About 500 lines duplicating `OrchardStreamCore`. | ⬜ |
+| SWIFT-01 | High | 09 | `macos-host/.../Encoder.swift` (AVCC → Annex-B), `docs/ios-client/BroadcastSpike/Extension/SampleHandler.swift` | `CMBlockBufferGetDataPointer` with `lengthAtOffsetOut: nil`, then reads `totalLength` bytes. That over-reads if the block buffer isn't contiguous. | 🟡 contiguity risk is real · ❌ the "unaligned `storeBytes` traps" claim: since Swift 5.7 (SE-0349), `UnsafeMutableRawPointer.storeBytes(of:toByteOffset:as:)` allows unaligned stores. Check the Swift version in use, then decide. · **🟡 PARTLY FIXED (WS-09 merged): non-contiguous CMBlockBuffer reads fixed; unaligned-storeBytes claim DISPUTED (SE-0349)** |
+| SWIFT-02 | High | 09 | `HostClipboard.swift`, `Capturer.swift`, `Server.swift` | `DispatchQueue.main.sync` without a main-thread check, so it deadlocks when already on main. `DispatchSemaphore.wait()` bridges to async code. | ⬜ · **✅ FIXED (WS-09 merged)** |
+| SWIFT-03 | High | 09 | `FramePacer.swift`: `restartTimer`; `main.swift`: `log(_:)` | Audit claim: the `fps <= 60` guard freezes video above 60 fps. Also `pool = nil` is set outside the lock, and a global `DateFormatter` is used from several threads. | ❌ **the guard is deliberate**: `Server.swift:574` only creates a `FramePacer` when `steadyCadence && fps <= 60`; above 60 fps frames come straight from the capture callback. · ⬜ the `pool`/`DateFormatter` races are worth checking. · **🟡 races fixed (WS-09 merged, no TSan run); fps<=60 guard DISPUTED and commented** |
+| SWIFT-04 | High | 09 | `OPV2Receiver.swift`, `AudioPacket.swift`, `OpusAudioPacket.swift`, `PlaybackClock.swift` | `Int64(ptsUs)` traps when a wire `UInt64` is above `Int64.max`, so a hostile packet crashes the client. | ⬜ (very likely: Swift traps on overflowing integer conversion) · **✅ FIXED (WS-09 merged)** |
+| SWIFT-05 | Medium | 09 / 12 | `macos-host/.../Input.swift`; `macos-host/.../Protocol.swift` | New `CGEventSource` per input event. About 500 lines duplicating `OrchardStreamCore`. | ⬜ · **✅ FIXED (WS-09 merged)** |
 
 ## Kotlin / Android
 
@@ -99,4 +99,14 @@ Line numbers are the audit's, and are only hints. Find the code by the symbol in
 | PERF-4 | 08 | Keep per-frame values in refs instead of React state. Reuse the WebGPU uniform buffer. **FIXED (WS-08)** |
 | PERF-5 | 04 | Cache the Reed–Solomon encoder and shard buffers in `Fragmenter`. · **✅ FIXED (WS-04 merged)** |
 | PERF-6 | 10 / 05 | Write the header first and the payload directly on Android (no 4× copy). Use a zero-copy bitstream slice on Windows NVENC. |
-| PERF-7 | 02 / 09 | Stop the ZRLE palette scan early once there are more than 16 colors. Cache `CGEventSource`. |
+| PERF-7 | 02 / 09 | Stop the ZRLE palette scan early once there are more than 16 colors. Cache `CGEventSource`. **macOS part FIXED (WS-09)** |
+
+## Found during the program (not in the original audit)
+
+| ID | Where | What | Status |
+| :--- | :--- | :--- | :--- |
+| EXTRA-01 | `macos-host/.../Server.swift` | `quality/base` did not compile for macOS: `SHA256` used without `import CryptoKit`. Found by WS-09; confirmed by the orchestrator on the Mac. | ✅ fixed (WS-09 merged) |
+| EXTRA-02 | `apple-client-core` `UpgradeTests.pairingRequiresFullEntropyKey` / `PairingCode.swift` | Test expects `PairingCode.key(from: "123456") == nil` but the code returns a key for a 6-digit PIN. The test fails on `quality/base` too. Either the test is stale (legacy PIN mode is intended) or the code is wrong. Owner: WS-03b. | ⬜ open |
+| EXTRA-03 | `OrchardNativeVideo.mm` `OrchardSplitAnnexB` | Copied the next start code into every NAL but the last (same defect as UI-01's HEVC split). Found by WS-07 macOS half while writing tests. | ✅ fixed (WS-07 macOS half merged) |
+| EXTRA-04 | `macos-host`, `macos-client` | Swift 6 strict concurrency not enabled: `macos-host` emits 58 warnings with `-strict-concurrency=complete`, `macos-client` has 32 errors in Swift 6 mode (mostly main-actor `NSView` access). Needs an isolation redesign, not `@unchecked Sendable`. `apple-client-core` is already Swift 6 with 0 warnings. | ⬜ open (WS-09b) |
+| EXTRA-05 | UI, `windows-host` | After WS-03: the desktop viewer cannot PIN-pair with macOS/Android hosts until a legacy-consent UI exists; the host panel shows a PIN that expires after 120 s / one use. Blockers for the master PR. | ⬜ open (WS-08c consent UI, WS-03c `host-pin-updated` event) |
