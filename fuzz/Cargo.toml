@@ -10,6 +10,8 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 orchardpane-transport = { path = "../crates/orchard-transport" }
+orchardpane-rfb-protocol = { path = "../crates/rfb-protocol" }
+tokio = { version = "1.40", features = ["full"] }
 
 [[bin]]
 name = "packet"
@@ -28,6 +30,27 @@ bench = false
 [[bin]]
 name = "receiver"
 path = "fuzz_targets/receiver.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rfb_server_messages"
+path = "fuzz_targets/rfb_server_messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rfb_client_decoder"
+path = "fuzz_targets/rfb_client_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rfb_handshake"
+path = "fuzz_targets/rfb_handshake.rs"
 test = false
 doc = false
 bench = false
