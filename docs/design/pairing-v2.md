@@ -590,7 +590,8 @@ Implementation notes (phase 1 wiring):
 
 - `crates/windows-host` creates or loads `<key_file>.identity` and stores v2
   tokens in `<key_file>.clients.json`, keyed by `client_id` and written with
-  `0600` on Unix. `--pairing-pin` without a key file uses
+  `0600` where POSIX permissions exist (Windows inherits the user profile ACL).
+  `--pairing-pin` without a key file uses
   `%LOCALAPPDATA%\orchardpane\host-identity.key`.
 - The host accepts OPA1 token reconnects from the token store even when legacy
   *PIN* pairing is disabled; the policy only gates the deterministic
