@@ -31,7 +31,7 @@ export const FileDropOverlay: FC<Props> = ({
       onDrop={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        if (e.dataTransfer.files.length > 0) {
           onDropFiles(e.dataTransfer.files);
         }
       }}

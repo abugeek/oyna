@@ -32,8 +32,8 @@ export const TelemetryOverlay: FC<Props> = ({
   const lossPct = metrics ? metrics.packet_loss_pct.toFixed(1) : "0.0";
   const codec = metrics ? metrics.active_codec : "H264";
   const mode = metrics ? metrics.current_mode : "BalancedAdaptive";
-  const negotiatedEncoding = metrics?.active_encoding?.trim() ?? "";
-  const transport = metrics?.transport?.trim() || "RFB";
+  const negotiatedEncoding = metrics?.active_encoding.trim() ?? "";
+  const transport = metrics?.transport.trim() || "RFB";
   const streamFps = metrics ? metrics.stream_fps : 0;
   const streamFrameTimeMs = metrics && metrics.frame_time_ms > 0 ? metrics.frame_time_ms.toFixed(1) : "0.0";
   const streamFpsColor = streamFps >= 55 ? "#4ade80" : streamFps >= 30 ? "#facc15" : "#f87171";

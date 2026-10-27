@@ -1217,7 +1217,9 @@ export function StreamView({
       }
     };
     void poll();
-    const timer = window.setInterval(poll, 1_000);
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 1_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -1379,7 +1381,7 @@ export function StreamView({
           }
           frameCountRef.current += 1;
         const now = performance.now();
-        const ptsUs = Number(frame.timestamp);
+        const ptsUs = frame.timestamp;
         const arrivalAt = arrivalByPtsRef.current.get(ptsUs) ?? now;
         arrivalByPtsRef.current.delete(ptsUs);
 
@@ -1786,6 +1788,7 @@ export function StreamView({
       return;
     }
     let cancelled = false;
+    const isCancelled = () => cancelled;
     void (async () => {
       try {
         const nativeStatsResult = await ipc("enable_native_video", {
@@ -1795,7 +1798,7 @@ export function StreamView({
           fps: info.fps,
           codec: info.codec === "av1" ? 3 : info.codec === "hevc" ? 2 : 1,
         });
-        if (cancelled) {
+        if (isCancelled()) {
           await ipc("disable_native_video").catch(warnOnReject("disable_native_video"));
           return;
         }
@@ -2033,7 +2036,7 @@ export function StreamView({
           canvas.requestPointerLock({ unadjustedMovement: true }),
         ).catch(() => {
           try {
-            canvas.requestPointerLock();
+            void canvas.requestPointerLock();
           } catch (err: unknown) {
             // Pointer lock is unavailable; leave absolute input in control.
             console.debug("requestPointerLock fallback rejected:", err);
@@ -2605,16 +2608,14 @@ export function StreamView({
                   ? ` | rtt ${streamMetrics.rttMs.toFixed(0)} ms | enc ${streamMetrics.encodeMs.toFixed(0)} ms | xfer ${streamMetrics.transitMs.toFixed(0)} ms | cap→present ${(streamMetrics.captureAgeMs + nativeStats.presentLatencyMs).toFixed(1)} ms`
                   : ""}
                 {relativeMouse && relativeMouseAvailable
-                  ? nativeActive && IS_WINDOWS
+                  ? IS_WINDOWS
                     ? nativeRelativeActive
                       ? " | relative mouse active (Esc releases)"
                       : " | enabling relative mouse…"
                     : relativeLocked
                       ? " | pointer locked (Esc releases)"
                       : " | click the video to lock the pointer"
-                  : nativeActive
-                    ? " | native input: absolute"
-                    : ""}
+                  : " | native input: absolute"}
               </span>
             </div>
           )}
@@ -2738,16 +2739,16 @@ export function StreamView({
               }}
             >
               <div style={{ color: "#93a0ba", marginBottom: 3 }}>
-                {info.width}?{info.height} @ {info.fps} ? {codecLabel(info.codec)} ? {(info.transport ?? transportMode).toUpperCase()}
+                {info.width}×{info.height} @ {info.fps} · {codecLabel(info.codec)} · {info.transport.toUpperCase()}
               </div>
               <div>
-                dec {frameRate} ? shown {presentRate} ? rAF {displayRate} Hz
+                dec {frameRate} · shown {presentRate} · rAF {displayRate} Hz
               </div>
               <div>
-                cadence ?{frameJitter.toFixed(1)} ms ? lag {clientLag50.toFixed(0)}/{clientLag.toFixed(0)} ms
+                cadence ±{frameJitter.toFixed(1)} ms · lag {clientLag50.toFixed(0)}/{clientLag.toFixed(0)} ms
               </div>
               <div>
-                net ?{arrivalJitter.toFixed(1)} ms ? queue {queueDepth} ? drop {outputDrops}/{drawDrops}
+                net ±{arrivalJitter.toFixed(1)} ms · queue {queueDepth} · drop {outputDrops}/{drawDrops}
               </div>
               {streamMetrics ? (
                 <div>

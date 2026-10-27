@@ -51,7 +51,7 @@ describe("ipc library helpers", () => {
         resolveListen = resolve;
       });
 
-      vi.mocked(eventApi.listen).mockReturnValue(listenPromise as Promise<eventApi.UnlistenFn>);
+      vi.mocked(eventApi.listen).mockReturnValue(listenPromise);
 
       const handler = vi.fn();
       function TestComponent() {
@@ -63,14 +63,14 @@ describe("ipc library helpers", () => {
       document.body.appendChild(container);
       const root = createRoot(container);
 
-      await act(async () => {
+      act(() => {
         root.render(React.createElement(TestComponent));
       });
 
       expect(eventApi.listen).toHaveBeenCalledWith("host-stopped", expect.any(Function));
 
       // Unmount while listen promise is still pending
-      await act(async () => {
+      act(() => {
         root.unmount();
       });
       container.remove();

@@ -254,10 +254,8 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       if (isOrchardStream) {
         ipc("get_orchard_stream_metrics", { streamId })
           .then((m) => {
-            if (m) {
-              setStreamMetrics(m);
-              if (m.rttMs) setRttMsVal(Math.round(m.rttMs));
-            }
+            setStreamMetrics(m);
+            if (m.rttMs) setRttMsVal(Math.round(m.rttMs));
           })
           .catch(() => {});
       }
@@ -495,7 +493,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const handlePointerDown = (e: ReactMouseEvent<HTMLCanvasElement>) => {
     onFocus?.();
     if (mode === "game" && !isPointerLocked) {
-      canvasRef.current?.requestPointerLock();
+      void canvasRef.current?.requestPointerLock();
       void ipc("set_viewport_capture_active", { active: true }).catch(warnOnReject("hook_on"));
     }
 
@@ -968,7 +966,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Codec & Protocol:</span>
-                <strong style={{ color: "#f8fafc" }}>{streamInfo?.codec?.toUpperCase() || "H264"} · {streamInfo?.transport?.toUpperCase() || (isOrchardStream ? "UDP" : "TCP")}</strong>
+                <strong style={{ color: "#f8fafc" }}>{streamInfo?.codec.toUpperCase() || "H264"} · {streamInfo?.transport.toUpperCase() || (isOrchardStream ? "UDP" : "TCP")}</strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Active Mode:</span>

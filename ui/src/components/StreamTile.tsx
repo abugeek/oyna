@@ -69,7 +69,8 @@ export const StreamTile: FC<StreamTileProps> = ({
   const playerRef = useRef<TileOpusPlayer | null>(null);
 
   // Everything the connect closure needs, so reconnecting never re-subscribes.
-  const aliveRef = useRef(true);
+  const aliveRef = useRef<boolean>(true);
+  const isAlive = () => aliveRef.current;
   const decoderRef = useRef<VideoDecoder | null>(null);
   const queueRef = useRef<VideoFrame[]>([]);
   const drawRequestedRef = useRef(false);
@@ -263,7 +264,7 @@ export const StreamTile: FC<StreamTileProps> = ({
         streamId,
         onFrame: channel,
       });
-      if (!aliveRef.current) {
+      if (!isAlive()) {
         // Unmounted while connecting; the queued cleanup disconnects the stream.
         return;
       }
@@ -288,7 +289,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       }
     } catch (error: unknown) {
       closeDecoder();
-      if (!aliveRef.current) {
+      if (!isAlive()) {
         return;
       }
       const reason = String(error);

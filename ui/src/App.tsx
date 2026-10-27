@@ -15,7 +15,7 @@ import type {
 import { ipc, useIpcEvent, warnOnReject } from "./lib/ipc";
 
 function detectOsKind(isApple: boolean, desktopName: string, selectedKind: PeerOsKind): PeerOsKind {
-  if (selectedKind && selectedKind !== "unknown") return selectedKind;
+  if (selectedKind !== "unknown") return selectedKind;
   if (isApple) return "macos";
   const lower = desktopName.toLowerCase();
   if (lower.includes("windows") || lower.includes("tightvnc") || lower.includes("ultravnc")) {
@@ -80,7 +80,7 @@ export function App() {
     activePeerIdRef.current = activePeerId;
   }, [activePeerId]);
 
-  const toggleFullscreen = useCallback(async () => {
+  const toggleFullscreen = useCallback(() => {
     setIsFullscreen((prev) => {
       const next = !prev;
       getCurrentWindow()
@@ -314,7 +314,7 @@ export function App() {
     ipc("list_saved_peers")
       .then((saved) => {
         if (cancelled) return;
-        if (saved && saved.length > 0) {
+        if (saved.length > 0) {
           const mapped: PeerDevice[] = saved.map((p) => ({
             id: p.id,
             name: p.name,
@@ -326,7 +326,7 @@ export function App() {
             rttMs: p.rttMs ?? null,
             hasSavedPassword: p.hasSavedPassword,
             savedUsername: p.savedUsername,
-            osKind: (p.osKind as PeerOsKind) || "macos",
+            osKind: p.osKind === "unknown" ? "macos" : p.osKind,
           }));
           setPeers(mapped);
           const first = mapped[0];
@@ -425,13 +425,17 @@ export function App() {
             console.warn("Failed to send clipboard to peer:", err);
           });
         }
-      } catch {
+      } catch (err: unknown) {
         // Clipboard read may be blocked if document focus is restricted
+        console.debug("Clipboard sync on focus ignored:", err);
       }
     };
 
-    window.addEventListener("focus", syncLocalClipboard);
-    return () => window.removeEventListener("focus", syncLocalClipboard);
+    const onFocus = () => {
+      void syncLocalClipboard();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, [activePeer]);
 
   // Global Studio shortcuts (Ctrl+K palette, Ctrl+B sidebar, F11 fullscreen, Alt+1/2/3 layout, Ctrl+` cycle)
@@ -459,7 +463,7 @@ export function App() {
         setShowCommandPalette((prev) => !prev);
       } else if (e.key === "F11") {
         e.preventDefault();
-        void toggleFullscreen();
+        toggleFullscreen();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setSidebarCollapsed((prev) => !prev);
@@ -844,7 +848,7 @@ export function App() {
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleRemovePeer(peer.id);
+                          void handleRemovePeer(peer.id);
                         }}
                         style={{
                           background: "transparent",

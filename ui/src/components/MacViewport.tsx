@@ -228,8 +228,7 @@ export const MacViewport: FC<Props> = ({
     };
     try {
       if (!audioCtxRef.current) {
-        const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        audioCtxRef.current = new AudioContextClass();
+        audioCtxRef.current = new AudioContext();
       }
       const ctx = audioCtxRef.current;
       if (ctx.state === "suspended") {
@@ -395,6 +394,7 @@ export const MacViewport: FC<Props> = ({
   // Resolution changes are handled synchronously by `resizeGpuTexture`.
   useEffect(() => {
     let disposed = false;
+    const isDisposed = () => disposed;
     let createdDevice: GPUDevice | null = null;
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -403,27 +403,27 @@ export const MacViewport: FC<Props> = ({
     const initialHeight = Math.max(1, Math.min(MAX_TEXTURE_DIMENSION, canvas.height || 1));
 
     const setupGpu = async () => {
-      if (!navigator.gpu) {
+      if (!("gpu" in navigator)) {
         setIsWebGpu(false);
         setRendererReady(true);
         return;
       }
       try {
         const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
-        if (disposed) return;
+        if (isDisposed()) return;
         if (!adapter) {
           setIsWebGpu(false);
           setRendererReady(true);
           return;
         }
         const device = await adapter.requestDevice();
-        if (disposed) {
+        if (isDisposed()) {
           device.destroy();
           return;
         }
         createdDevice = device;
         const context = canvas.getContext("webgpu");
-        if (disposed) {
+        if (isDisposed()) {
           device.destroy();
           createdDevice = null;
           return;
@@ -488,7 +488,7 @@ export const MacViewport: FC<Props> = ({
           ],
         });
 
-        if (!disposed) {
+        if (!isDisposed()) {
           gpuResourcesRef.current = {
             device,
             context,
@@ -507,7 +507,7 @@ export const MacViewport: FC<Props> = ({
           createdDevice = null;
         }
       } catch (err) {
-        if (!disposed) {
+        if (!isDisposed()) {
           console.warn("WebGPU setup skipped or failed, using Canvas2D:", err);
           setIsWebGpu(false);
           setRendererReady(true);
@@ -950,7 +950,7 @@ export const MacViewport: FC<Props> = ({
   useEffect(() => {
     const onSnapshotEvent = (e: Event) => {
       const custom = e as CustomEvent<{ macId?: string }>;
-      if (!custom.detail?.macId || custom.detail.macId === macId) {
+      if (!custom.detail.macId || custom.detail.macId === macId) {
         handleTakeSnapshot();
       }
     };
@@ -1333,7 +1333,7 @@ export const MacViewport: FC<Props> = ({
         <select
           value={qualityMode}
           onChange={(e) => {
-            void handleQualityModeChange(e.target.value as StreamingQualityMode);
+            handleQualityModeChange(e.target.value as StreamingQualityMode);
           }}
           onMouseDown={(e) => e.stopPropagation()}
           style={{

@@ -55,7 +55,8 @@ describe("opusAudio packet framing", () => {
       const frames = parseTcpOpus(msg);
       expect(frames).not.toBeNull();
       expect(frames).toHaveLength(1);
-      const frame = frames![0]!;
+      if (!frames || !frames[0]) throw new Error("expected frame");
+      const frame = frames[0];
       expect(frame.ptsUs).toBe(1_000_000);
       expect(frame.sampleRate).toBe(48_000);
       expect(frame.channels).toBe(2);
@@ -99,12 +100,13 @@ describe("opusAudio packet framing", () => {
 
       const frame = parseUdpOpus(msg);
       expect(frame).not.toBeNull();
-      expect(frame!.ptsUs).toBe(5_000_000);
-      expect(frame!.channels).toBe(2);
-      expect(frame!.lostBefore).toBe(1);
-      expect(frame!.sampleRate).toBe(48_000);
-      expect(frame!.durationUs).toBe(20_000);
-      expect(frame!.data).toEqual(payload);
+      if (!frame) throw new Error("expected frame");
+      expect(frame.ptsUs).toBe(5_000_000);
+      expect(frame.channels).toBe(2);
+      expect(frame.lostBefore).toBe(1);
+      expect(frame.sampleRate).toBe(48_000);
+      expect(frame.durationUs).toBe(20_000);
+      expect(frame.data).toEqual(payload);
     });
 
     it("rejects UDP Opus packet exceeding OPUS_MAX_PACKET_BYTES", () => {
