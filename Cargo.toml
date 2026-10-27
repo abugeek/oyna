@@ -60,7 +60,7 @@ pedantic = { level = "warn", priority = -1 }
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
-todo = "warn"
+todo = "deny"
 unimplemented = "deny"
 dbg_macro = "deny"
 undocumented_unsafe_blocks = "deny"
