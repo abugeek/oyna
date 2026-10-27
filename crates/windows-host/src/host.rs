@@ -819,22 +819,30 @@ where
         })
     });
 
+    // Tauri pings every second and Android sends a receiver report every
+    // second while UDP is active. A TCP-only Android viewer sends nothing
+    // between input events, so only arm the idle deadline after the client has
+    // shown that it sends keepalives; otherwise a static watcher would be
+    // disconnected even though it is receiving video.
+    let mut keepalive_seen = false;
     let result = loop {
-        let (kind, payload) = match tokio::time::timeout(
-            IDLE_TIMEOUT,
-            protocol::read_packet(&mut read_half),
-        )
-        .await
-        {
-            Ok(Ok(packet)) => packet,
-            Ok(Err(error)) => {
-                break Err(HostError::Protocol(format!("read packet: {error}")));
-            }
-            Err(_) => {
+        let packet = if keepalive_seen {
+            if let Ok(packet) =
+                tokio::time::timeout(IDLE_TIMEOUT, protocol::read_packet(&mut read_half)).await
+            {
+                packet
+            } else {
                 tracing::warn!(%peer, "client idle for {IDLE_TIMEOUT:?}; dropping the connection");
                 break Err(HostError::Timeout("read packet: idle"));
             }
+        } else {
+            protocol::read_packet(&mut read_half).await
         };
+        let (kind, payload) =
+            packet.map_err(|error| HostError::Protocol(format!("read packet: {error}")))?;
+        if matches!(kind, TYPE_PING | TYPE_FEEDBACK) {
+            keepalive_seen = true;
+        }
         if log_input {
             tracing::debug!(%peer, kind, length = payload.len(), "input packet");
         }
