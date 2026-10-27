@@ -259,19 +259,36 @@ class PairingV2Test {
         val tracker = PinTracker(initialPin = "482190")
 
         // 1. Unsupported version (version = 2)
-        val badVersionHello = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '2'.code.toByte(), 2, 4)
+        val badVersionHello = byteArrayOf(
+            'O'.code.toByte(),
+            'P'.code.toByte(),
+            'A'.code.toByte(),
+            '2'.code.toByte(),
+            2,
+            4,
+        )
         val out1 = ByteArrayOutputStream()
         val err1 = runCatching {
             PairingV2Protocol.acceptPairing(ByteArrayInputStream(badVersionHello), out1, binding, tracker)
         }.exceptionOrNull()
-        assertTrue("expected PairingUnsupportedVersionException, got $err1", err1 is PairingUnsupportedVersionException)
+        assertTrue(
+            "expected PairingUnsupportedVersionException, got $err1",
+            err1 is PairingUnsupportedVersionException,
+        )
         assertArrayEquals(
             byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), 'E'.code.toByte(), 5, 2),
             out1.toByteArray(),
         )
 
         // 2. Oversized client_id length (65 > MAX_CLIENT_ID_LEN) rejected before allocation
-        val oversizedIdHello = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '2'.code.toByte(), 1, 65)
+        val oversizedIdHello = byteArrayOf(
+            'O'.code.toByte(),
+            'P'.code.toByte(),
+            'A'.code.toByte(),
+            '2'.code.toByte(),
+            1,
+            65,
+        )
         val out2 = ByteArrayOutputStream()
         val err2 = runCatching {
             PairingV2Protocol.acceptPairing(ByteArrayInputStream(oversizedIdHello), out2, binding, tracker)
@@ -305,7 +322,10 @@ class PairingV2Test {
                 channelBinding = binding,
             )
         }.exceptionOrNull()
-        assertTrue("expected LegacyPairingRequiredException on EOF, got $errEof", errEof is LegacyPairingRequiredException)
+        assertTrue(
+            "expected LegacyPairingRequiredException on EOF, got $errEof",
+            errEof is LegacyPairingRequiredException,
+        )
 
         // Case B: Server replies with OPA1\x01
         val opa1Reply = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte(), 1)
@@ -318,7 +338,10 @@ class PairingV2Test {
                 channelBinding = binding,
             )
         }.exceptionOrNull()
-        assertTrue("expected LegacyPairingRequiredException on OPA1, got $errOpa1", errOpa1 is LegacyPairingRequiredException)
+        assertTrue(
+            "expected LegacyPairingRequiredException on OPA1, got $errOpa1",
+            errOpa1 is LegacyPairingRequiredException,
+        )
 
         // Case C: Server sends OPAE reason 4 (LegacyRejected)
         val opaeLegacy = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), 'E'.code.toByte(), 4, 0)
@@ -331,7 +354,10 @@ class PairingV2Test {
                 channelBinding = binding,
             )
         }.exceptionOrNull()
-        assertTrue("expected LegacyPairingRequiredException on OPAE(4), got $errAbort", errAbort is LegacyPairingRequiredException)
+        assertTrue(
+            "expected LegacyPairingRequiredException on OPAE(4), got $errAbort",
+            errAbort is LegacyPairingRequiredException,
+        )
     }
 
     @Test
@@ -377,7 +403,10 @@ class PairingV2Test {
                 allowLegacyPairing = false,
             )
         }.exceptionOrNull()
-        assertTrue("expected LegacyPairingRequiredException, got $legacyErr", legacyErr is LegacyPairingRequiredException)
+        assertTrue(
+            "expected LegacyPairingRequiredException, got $legacyErr",
+            legacyErr is LegacyPairingRequiredException,
+        )
     }
 
     @Test

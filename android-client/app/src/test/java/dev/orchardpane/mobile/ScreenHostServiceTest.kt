@@ -155,13 +155,22 @@ class ScreenHostServiceTest {
             override fun getSoTimeout(): Int = currentTimeout
         }
 
-        // Simulate PairingStore.authenticate(socket) resetting soTimeout = 0 at line 103.
+        // PairingStore.authenticate saves and restores the caller's soTimeout (EXTRA-09).
         ScreenHostService.prepareHandshakeSocket(fakeSocket) {
-            fakeSocket.soTimeout = 0
+            PairingV2Protocol.authenticateSocketWithTimeoutRestore(
+                socket = fakeSocket,
+                authTimeoutMs = PairingStore.AUTH_TIMEOUT_MS,
+            ) {
+                // Inside authenticate, AUTH_TIMEOUT_MS is active.
+            }
         }
         assertEquals(ScreenHostService.HANDSHAKE_TIMEOUT_MS, fakeSocket.soTimeout)
         assertEquals(
-            listOf(ScreenHostService.HANDSHAKE_TIMEOUT_MS, 0, ScreenHostService.HANDSHAKE_TIMEOUT_MS),
+            listOf(
+                ScreenHostService.HANDSHAKE_TIMEOUT_MS,
+                PairingStore.AUTH_TIMEOUT_MS,
+                ScreenHostService.HANDSHAKE_TIMEOUT_MS,
+            ),
             recordedTimeouts,
         )
 
