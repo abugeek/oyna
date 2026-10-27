@@ -15,5 +15,17 @@ zstd.workspace = true
 lz4_flex.workspace = true
 rand.workspace = true
 
+[dev-dependencies]
+criterion.workspace = true
+stats_alloc.workspace = true
+
+[[bench]]
+name = "engine"
+harness = false
+
+[[bench]]
+name = "tile_codec"
+harness = false
+
 [lints]
 workspace = true
