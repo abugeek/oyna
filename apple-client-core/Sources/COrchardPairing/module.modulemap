@@ -1,0 +1,8 @@
+module COrchardPairing {
+    // The pairing v2 C ABI lives in the Rust crate so every platform runs the
+    // same PAKE and key schedule. This shim only points the module at the
+    // canonical header; `apple-client-core/Package.swift` links the static
+    // library (liborchardpane_pairing.a).
+    header "shim.h"
+    export *
+}
