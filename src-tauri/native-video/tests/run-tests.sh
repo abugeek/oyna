@@ -28,6 +28,18 @@ out_dir="${TMPDIR:-/tmp}/orchard-native-video-tests"
 mkdir -p "$out_dir"
 binary="$out_dir/native_video_macos_test${sanitizer:+-$sanitizer}"
 
+# The iOS/macOS receiver header must be self-contained and C/C++ safe.
+repo_root="$(cd "$script_dir/../../.." && pwd)"
+header_check="$out_dir/opv2_receiver_header_check"
+printf '#include "opv2_receiver.h"\n#include "opv2.h"\nint main(void) { return 0; }\n' > "$header_check.c"
+clang -x c -std=c11 -Wall -Wextra -Werror -isysroot "$sdk" \
+    -I"$repo_root/docs/ios-client/Transport" \
+    -I"$repo_root/crates/orchard-transport/include" -fsyntax-only "$header_check.c"
+clang++ -x c++ -std=c++20 -Wall -Wextra -Werror -isysroot "$sdk" \
+    -I"$repo_root/docs/ios-client/Transport" \
+    -I"$repo_root/crates/orchard-transport/include" -fsyntax-only "$header_check.c"
+echo "opv2_receiver.h and opv2.h compile as C and C++"
+
 flags="-std=c++20 -fobjc-arc -fblocks -Wall -Wextra -Werror -g -O1 -isysroot $sdk"
 if [ -n "$sanitizer" ]; then
     flags="$flags -fsanitize=$sanitizer -fno-omit-frame-pointer"
