@@ -18,6 +18,7 @@ Requirements: Python 3.9+, numpy, opencv-python, and ffmpeg on PATH for the
 audio track. The camera must see both screens in the same frame and must not
 auto-expose aggressively. Use a manual/fixed exposure if possible.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -27,8 +28,8 @@ import subprocess
 import sys
 import tempfile
 import wave
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 try:
     import cv2
@@ -51,7 +52,7 @@ def percentile(values: Iterable[float], fraction: float) -> float:
     return ordered[min(len(ordered) - 1, int(len(ordered) * fraction))]
 
 
-def luma_series(capture: "cv2.VideoCapture", roi: tuple[int, int, int, int], limit: int | None):
+def luma_series(capture: cv2.VideoCapture, roi: tuple[int, int, int, int], limit: int | None):
     x, y, width, height = roi
     values: list[float] = []
     frame = 0
@@ -103,9 +104,21 @@ def extract_audio(path: Path) -> tuple[np.ndarray, int] | None:
         wav_path = Path(directory) / "audio.wav"
         result = subprocess.run(
             [
-                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                "-i", str(path), "-vn", "-ac", "1", "-ar", "48000",
-                "-f", "wav", str(wav_path),
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                str(path),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "48000",
+                "-f",
+                "wav",
+                str(wav_path),
             ],
             capture_output=True,
             text=True,
@@ -217,7 +230,11 @@ def main() -> int:
     latencies = match_after(host_edges, client_edges, args.max_latency_ms)
     audio = extract_audio(args.video)
     offsets = (
-        av_skew(client_edges, audio_onsets(audio[0], audio[1], args.audio_threshold), args.max_latency_ms)
+        av_skew(
+            client_edges,
+            audio_onsets(audio[0], audio[1], args.audio_threshold),
+            args.max_latency_ms,
+        )
         if audio
         else []
     )
@@ -242,7 +259,10 @@ def main() -> int:
     if args.json:
         args.json.write_text(text + "\n", encoding="utf-8")
     if result["glass_to_glass"]["samples"] == 0:
-        print("warning: no host/client flash pairs; check ROIs, polarity, and --min-contrast", file=sys.stderr)
+        print(
+            "warning: no host/client flash pairs; check ROIs, polarity, and --min-contrast",
+            file=sys.stderr,
+        )
     return 0
 
 

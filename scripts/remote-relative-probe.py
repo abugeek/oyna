@@ -14,9 +14,11 @@ Expected on the host (with --log-input):
     input: mouse peer=192.168.1.3 x=65521 y=65526 ... action=4
 and the host cursor should end up +25,+15 pixels from where it started.
 """
+
 from __future__ import annotations
 
 import argparse
+import contextlib
 import socket
 import struct
 import sys
@@ -46,20 +48,17 @@ def hello(udp_port: int, udp_session: int) -> bytes:
     # version, codec, flags, width, height, fps, bitrate kbps, quality, then
     # the UDP media advertisement. The probe never binds the UDP socket; this
     # only keeps TCP video from back-pressuring the input stream.
-    payload = (
-        struct.pack(
-            ">HBBHHHIB",
-            HELLO_VERSION,
-            CODEC_HEVC,
-            HELLO_FLAG_UDP,
-            1280,
-            720,
-            30,
-            2000,
-            72,
-        )
-        + struct.pack(">HI", udp_port & 0xFFFF, udp_session & 0xFFFFFFFF)
-    )
+    payload = struct.pack(
+        ">HBBHHHIB",
+        HELLO_VERSION,
+        CODEC_HEVC,
+        HELLO_FLAG_UDP,
+        1280,
+        720,
+        30,
+        2000,
+        72,
+    ) + struct.pack(">HI", udp_port & 0xFFFF, udp_session & 0xFFFFFFFF)
     return packet(TYPE_HELLO, payload)
 
 
@@ -123,10 +122,8 @@ def main() -> int:
         sock.sendall(mouse(-15, -10))
         time.sleep(args.hold)
         print("sent relative deltas: (40,25), (-15,-10); net (25,15)")
-        try:
+        with contextlib.suppress(OSError):
             sock.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass
         return 0
     finally:
         sock.close()

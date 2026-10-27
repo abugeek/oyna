@@ -16,6 +16,7 @@ compositor/scanout after the TextureView latch, so true glass-to-glass is
 higher by roughly one to two display refreshes on each side. Use the camera
 procedure in docs/verification/latency-and-fuzz.md for the acceptance number.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -133,7 +134,9 @@ def parse_stats(lines: list[str]) -> dict[str, object]:
         "decode_latency_p95_ms": summary(tri("dlat", 1)),
         "jitter_buffer_ms": summary(ints("jb")),
         "decoder_queue": summary(ints("dq")),
-        "drops_channel_input_waitkey_stale": [sum(d[i] for d in drops) for i in range(4)] if drops else [],
+        "drops_channel_input_waitkey_stale": [sum(d[i] for d in drops) for i in range(4)]
+        if drops
+        else [],
         "keyframes": sum(int(r.get("key", 0)) for r in rows),
         "udp_nacks": sum(int(r.get("nack", 0)) for r in rows),
         # NACKs that went out as sealed UDP datagrams instead of over TCP.
@@ -144,8 +147,9 @@ def parse_stats(lines: list[str]) -> dict[str, object]:
     }
 
 
-def parse_probe(lines: list[str], offset_ms: float,
-                host_clock_offset_ms: float = 0.0) -> dict[str, float]:
+def parse_probe(
+    lines: list[str], offset_ms: float, host_clock_offset_ms: float = 0.0
+) -> dict[str, float]:
     values = []
     for line in lines:
         match = PROBE_RE.search(line)
@@ -173,8 +177,12 @@ def main() -> None:
     parser.add_argument("--seconds", type=int, default=30)
     parser.add_argument("--label", default="run")
     parser.add_argument(
-        "--launch", metavar="EXTRAS",
-        help="(re)launch the activity with these `am start` extras, e.g. \"--ez udp true\"; '' for none",
+        "--launch",
+        metavar="EXTRAS",
+        help=(
+            "(re)launch the activity with these `am start` extras, "
+            "e.g. \"--ez udp true\"; '' for none"
+        ),
     )
     parser.add_argument("--host", default="192.168.1.3")
     parser.add_argument("--port", default="5901")
@@ -184,7 +192,9 @@ def main() -> None:
     parser.add_argument("--analyze", metavar="LOG", help="only analyze a saved logcat dump")
     parser.add_argument("--offset", type=float, default=0.0, help="clock offset for --analyze")
     parser.add_argument(
-        "--host-clock-offset-ms", type=float, default=0.0,
+        "--host-clock-offset-ms",
+        type=float,
+        default=0.0,
         help="streaming host clock minus this PC clock, if the machines are not NTP-synced",
     )
     args = parser.parse_args()
@@ -192,10 +202,15 @@ def main() -> None:
     if args.analyze:
         with open(args.analyze, encoding="utf-8") as handle:
             saved = handle.read().splitlines()
-        print(json.dumps({
-            "stats": parse_stats(saved),
-            "probe_latency_ms": parse_probe(saved, args.offset, args.host_clock_offset_ms),
-        }, indent=2))
+        print(
+            json.dumps(
+                {
+                    "stats": parse_stats(saved),
+                    "probe_latency_ms": parse_probe(saved, args.offset, args.host_clock_offset_ms),
+                },
+                indent=2,
+            )
+        )
         return
 
     offset, rtt = clock_offset_ms()
@@ -206,20 +221,45 @@ def main() -> None:
         with open(args.pairing_file, encoding="utf-8") as handle:
             pairing = handle.read().strip()
         command = [
-            "adb", "shell", "am", "start", "-n", "dev.orchardpane.mobile/.MainActivity",
-            "--es", "host", args.host, "--ei", "port", args.port, "--es", "pairing", pairing,
+            "adb",
+            "shell",
+            "am",
+            "start",
+            "-n",
+            "dev.orchardpane.mobile/.MainActivity",
+            "--es",
+            "host",
+            args.host,
+            "--ei",
+            "port",
+            args.port,
+            "--es",
+            "pairing",
+            pairing,
             *shlex.split(args.launch),
         ]
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
     time.sleep(args.seconds)
     log = subprocess.run(
-        ["adb", "logcat", "-d", "-v", "time", "OrchardStats:I", "OrchardProbe:I", "OrchardMobile:I", "*:S"],
-        check=True, capture_output=True, text=True,
+        [
+            "adb",
+            "logcat",
+            "-d",
+            "-v",
+            "time",
+            "OrchardStats:I",
+            "OrchardProbe:I",
+            "OrchardMobile:I",
+            "*:S",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.splitlines()
     if args.log_out:
         with open(args.log_out, "w", encoding="utf-8") as handle:
             handle.write("\n".join(log))
-    offset_end, rtt_end = clock_offset_ms(20)
+    offset_end, _rtt_end = clock_offset_ms(20)
     audio = [AUDIO_RE.search(line) for line in log]
     audio = [m for m in audio if m]
     result = {
@@ -230,7 +270,9 @@ def main() -> None:
         "stats": parse_stats(log),
         "probe_latency_ms": parse_probe(log, (offset + offset_end) / 2, args.host_clock_offset_ms),
         "audio_last": audio[-1].group(0) if audio else None,
-        "transport_lines": [l for l in log if "streaming" in l or "switching" in l or "OPV2" in l][-5:],
+        "transport_lines": [
+            line for line in log if "streaming" in line or "switching" in line or "OPV2" in line
+        ][-5:],
     }
     text = json.dumps(result, indent=2)
     print(text)
