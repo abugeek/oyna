@@ -60,6 +60,8 @@ DIRECTIONS = {
     "rust-host/rust-client": ("rust", "rust"),
     "rust-host/swift-client": ("rust", "swift"),
     "swift-host/rust-client": ("swift", "rust"),
+    "rust-host/kotlin-client": ("rust", "kotlin"),
+    "kotlin-host/rust-client": ("kotlin", "rust"),
 }
 
 
@@ -69,6 +71,30 @@ def default_rust_example(name: str) -> Path:
 
 def default_swift_interop() -> Path:
     return ROOT / "apple-client-core" / ".build" / "release" / f"pairing-interop{EXE}"
+
+
+def resolve_kotlin_prefix(explicit_binary: Path | None) -> list[str] | None:
+    if explicit_binary is not None:
+        return [str(explicit_binary)] if explicit_binary.is_file() else None
+    debug_dir = ROOT / "android-client" / "app" / "build" / "tmp" / "kotlin-classes" / "debug"
+    test_dir = ROOT / "android-client" / "app" / "build" / "tmp" / "kotlin-classes" / "debugUnitTest"
+    if not (debug_dir.is_dir() and test_dir.is_dir()):
+        return None
+    gradle_cache = Path.home() / ".gradle" / "caches" / "modules-2" / "files-2.1" / "org.jetbrains.kotlin" / "kotlin-stdlib"
+    stdlib_jars = sorted(gradle_cache.rglob("kotlin-stdlib-*.jar")) if gradle_cache.is_dir() else []
+    stdlib_jars = [j for j in stdlib_jars if not j.name.endswith("-sources.jar") and not j.name.endswith("-javadoc.jar")]
+    if not stdlib_jars:
+        return None
+    java_candidates = [
+        Path(os.environ["JAVA_HOME"]) / "bin" / f"java{EXE}" if "JAVA_HOME" in os.environ else None,
+        Path("/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/java"),
+        Path(shutil.which("java")) if shutil.which("java") else None,
+    ]
+    java_bin = next((c for c in java_candidates if c is not None and c.is_file()), None)
+    if java_bin is None:
+        return None
+    classpath = os.pathsep.join([str(test_dir), str(debug_dir), str(stdlib_jars[-1])])
+    return [str(java_bin), "-cp", classpath, "dev.orchardpane.mobile.PairingInteropCli"]
 
 
 class Participant:
@@ -214,41 +240,55 @@ class CertificateSwapProxy:
         shutil.rmtree(self.directory, ignore_errors=True)
 
 
-def host_argv(role: str, binary: Path, key_file: Path, clients_file: Path,
-              pin: str, print_token: bool) -> list[str]:
+def host_argv(role: str, commands: dict[str, Path | list[str] | None], key_file: Path,
+              clients_file: Path, pin: str, print_token: bool) -> list[str]:
     shared = ["--port", "0", "--pin", pin, "--key-file", str(key_file),
               "--clients-file", str(clients_file)]
     if print_token:
         shared.append("--print-token")
     if role == "swift":
-        return [str(binary), "host"] + shared
-    return [str(binary)] + shared
+        return [str(commands["swift"]), "host"] + shared
+    if role == "kotlin":
+        prefix = commands["kotlin"]
+        assert isinstance(prefix, list)
+        return prefix + ["host"] + shared
+    return [str(commands["rust-host"])] + shared
 
 
-def client_argv(role: str, binary: Path, port: int, pin: str,
+def client_argv(role: str, commands: dict[str, Path | list[str] | None], port: int, pin: str,
                 print_token: bool) -> list[str]:
     shared = ["--host", "127.0.0.1", "--port", str(port), "--pin", pin,
               "--client-id", CLIENT_ID]
     if print_token:
         shared.append("--print-token")
     if role == "swift":
-        return [str(binary), "client"] + shared
-    return [str(binary)] + shared
+        return [str(commands["swift"]), "client"] + shared
+    if role == "kotlin":
+        prefix = commands["kotlin"]
+        assert isinstance(prefix, list)
+        return prefix + ["client"] + shared
+    return [str(commands["rust-client"])] + shared
 
 
-def binary_for(role: str, side: str, commands: dict[str, Path]) -> Path:
+def role_available(role: str, side: str, commands: dict[str, Path | list[str] | None]) -> bool:
     if role == "rust":
-        return commands[f"rust-{side}"]
-    return commands["swift"]
+        binary = commands[f"rust-{side}"]
+        return isinstance(binary, Path) and binary.is_file()
+    if role == "swift":
+        binary = commands["swift"]
+        return isinstance(binary, Path) and binary.is_file()
+    if role == "kotlin":
+        prefix = commands.get("kotlin")
+        return isinstance(prefix, list) and len(prefix) > 0
+    return False
 
 
-def run_case(commands: dict[str, Path], direction: str, case: str) -> tuple[bool, str]:
+def run_case(commands: dict[str, Path | list[str] | None], direction: str, case: str) -> tuple[bool, str]:
     host_role, client_role = DIRECTIONS[direction]
-    host_binary = binary_for(host_role, "host", commands)
-    client_binary = binary_for(client_role, "client", commands)
-    for binary in (host_binary, client_binary):
-        if not binary.is_file():
-            return False, f"missing interop binary {binary}"
+    if not role_available(host_role, "host", commands):
+        return False, f"missing host interop runner for {host_role}"
+    if not role_available(client_role, "client", commands):
+        return False, f"missing client interop runner for {client_role}"
     if case == "mitm" and not ssl.HAS_TLSv1_3:
         return False, (
             "this Python has no TLS 1.3 (Apple's system python3.9 uses LibreSSL); "
@@ -265,9 +305,9 @@ def run_case(commands: dict[str, Path], direction: str, case: str) -> tuple[bool
     host = None
     proxy = None
     try:
-        if host_role == "swift":
-            # The Swift harness loads the Rust HostIdentity files rather than
-            # generating a certificate of its own; create them first.
+        if host_role in {"swift", "kotlin"}:
+            # The Swift and Kotlin harnesses load the Rust HostIdentity files rather than
+            # generating a certificate of their own; create them first.
             created = subprocess.run(
                 [str(commands["rust-host"]), "--identity-only", "--key-file", str(key_file)],
                 capture_output=True, text=True, timeout=60, check=False,
@@ -277,7 +317,7 @@ def run_case(commands: dict[str, Path], direction: str, case: str) -> tuple[bool
 
         host = Participant(
             "host",
-            host_argv(host_role, host_binary, key_file, clients_file, PIN, compare_tokens),
+            host_argv(host_role, commands, key_file, clients_file, PIN, compare_tokens),
         )
         listening = host.next_event("listening")
         target_port = int(listening["port"])
@@ -298,7 +338,7 @@ def run_case(commands: dict[str, Path], direction: str, case: str) -> tuple[bool
 
         client = Participant(
             "client",
-            client_argv(client_role, client_binary, target_port, pin, compare_tokens),
+            client_argv(client_role, commands, target_port, pin, compare_tokens),
         )
         try:
             client_result = client.next_event("result")
@@ -368,13 +408,15 @@ def main() -> int:
     parser.add_argument("--rust-client", type=Path, default=default_rust_example("interop_client"))
     parser.add_argument("--swift-interop", type=Path, default=default_swift_interop())
     parser.add_argument("--kotlin-interop", type=Path, default=None,
-                        help="reserved for the Kotlin agent: same host/client contract")
+                        help="optional launcher for the Kotlin participant")
     options = parser.parse_args()
 
-    commands = {
+    kotlin_prefix = resolve_kotlin_prefix(options.kotlin_interop)
+    commands: dict[str, Path | list[str] | None] = {
         "rust-host": options.rust_host,
         "rust-client": options.rust_client,
         "swift": options.swift_interop,
+        "kotlin": kotlin_prefix,
     }
     if not options.rust_host.is_file() or not options.rust_client.is_file():
         print(
@@ -383,7 +425,7 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
-    if options.kotlin_interop is not None and not options.kotlin_interop.is_file():
+    if options.kotlin_interop is not None and kotlin_prefix is None:
         print(f"Kotlin interop binary not found: {options.kotlin_interop}", file=sys.stderr)
         return 2
 
@@ -395,8 +437,8 @@ def main() -> int:
     else:
         directions = [
             name for name in DIRECTIONS
-            if binary_for(DIRECTIONS[name][0], "host", commands).is_file()
-            and binary_for(DIRECTIONS[name][1], "client", commands).is_file()
+            if role_available(DIRECTIONS[name][0], "host", commands)
+            and role_available(DIRECTIONS[name][1], "client", commands)
         ]
 
     failures = 0
@@ -420,9 +462,9 @@ def main() -> int:
     if not options.swift_interop.is_file():
         print(f"NOTE: Swift interop binary missing ({options.swift_interop}); "
               "Swift directions were skipped or failed.")
-    if options.kotlin_interop is None:
-        print("NOTE: Kotlin cases are not wired yet (pass --kotlin-interop once "
-              "the Kotlin binary exists).")
+    if kotlin_prefix is None:
+        print("NOTE: Kotlin classes missing (run ./gradlew compileDebugUnitTestKotlin in android-client); "
+              "Kotlin directions were skipped or failed.")
     return 0 if failures == 0 else 1
 
 

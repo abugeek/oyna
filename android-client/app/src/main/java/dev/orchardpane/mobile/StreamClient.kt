@@ -35,6 +35,7 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -62,6 +63,10 @@ class StreamClient(
     private val requestedHeight: Int = 720,
     @Volatile private var requestedBitrateKbps: Int = 6_000,
     private val requestedQualityPercent: Int = 72,
+    private val pairingStore: PairingStore? = null,
+    private val clientId: String = pairingStore?.clientId ?: PairingV2Protocol.generateClientId(),
+    @Volatile private var allowLegacyPinFallback: Boolean = false,
+    private val onPairedKeyEnrolled: ((PairingKey) -> Unit)? = null,
 ) {
     data class Frame(
         val data: ByteArray,
@@ -244,6 +249,8 @@ class StreamClient(
     val clipboardText: StateFlow<String?> = _clipboardText.asStateFlow()
     private val _notice = MutableStateFlow("")
     val notice: StateFlow<String> = _notice.asStateFlow()
+    private val _legacyPairingRequired = MutableStateFlow<LegacyPairingRequiredException?>(null)
+    val legacyPairingRequired: StateFlow<LegacyPairingRequiredException?> = _legacyPairingRequired.asStateFlow()
     private val _audioEnabled = MutableStateFlow(true)
     val audioEnabled: StateFlow<Boolean> = _audioEnabled.asStateFlow()
 
@@ -319,8 +326,11 @@ class StreamClient(
 
     private var job: Job? = null
 
-    private val pairing: PairingKey? = PairingKey.parse(pairingCode)
-    private val pairingInvalid = !pairingCode.isNullOrBlank() && pairing == null
+    private val initialPairing: PairingKey? =
+        PairingKey.parse(pairingCode) ?: pairingStore?.loadPairedHost(host, port)
+    @Volatile
+    private var pairing: PairingKey? = initialPairing
+    private val pairingInvalid = !pairingCode.isNullOrBlank() && PairingKey.parse(pairingCode) == null
 
     // OPV2 datagrams are encrypted when a pairing token is present.
     private val udpPreferred = udp && Opv2Receiver.available
@@ -664,6 +674,13 @@ class StreamClient(
                 if (currentCoroutineContext().isActive) {
                     _status.value = "host already streaming to another client; retrying"
                 }
+            } catch (legacy: LegacyPairingRequiredException) {
+                Log.w(TAG, "host does not support OPA2; explicit user consent required for OPA1")
+                if (currentCoroutineContext().isActive) {
+                    _legacyPairingRequired.value = legacy
+                    _status.value = "legacy host requires confirmation to pair"
+                }
+                break
             } catch (error: IOException) {
                 Log.e(TAG, "connection failed", error)
                 if (currentCoroutineContext().isActive) {
@@ -868,6 +885,10 @@ class StreamClient(
 
     private fun authenticatePairing(secure: SSLSocket, input: DataInputStream) {
         val key = pairing ?: throw IOException("pairing key missing")
+        if (key.isPin && !allowLegacyPinFallback) {
+            authenticateOpa2Pin(secure, input, key)
+            return
+        }
         val message = ByteArray(36)
         MAGIC_OPA1.copyInto(message, 0)
         key.token.copyInto(message, 4)
@@ -880,6 +901,24 @@ class StreamClient(
             throw IOException("paired authentication rejected")
         }
         Log.i(TAG, "OPA1 pairing authenticated")
+    }
+
+    private fun authenticateOpa2Pin(secure: SSLSocket, input: DataInputStream, key: PairingKey) {
+        val peerCert = secure.session.peerCertificates.firstOrNull()
+            ?: throw IOException("host sent no certificate")
+        val pin = key.pinCode ?: throw IOException("pairing PIN missing")
+        val binding = MessageDigest.getInstance("SHA-256").digest(peerCert.encoded)
+        val enrolled = PairingV2Protocol.pairClient(
+            input = input,
+            output = secure.outputStream,
+            pin = pin,
+            clientId = clientId,
+            channelBinding = binding,
+        )
+        pairing = enrolled
+        pairingStore?.savePairedHost(host, port, enrolled)
+        onPairedKeyEnrolled?.invoke(enrolled)
+        Log.i(TAG, "OPA2 pairing authenticated")
     }
 
     private fun applyAck(payload: ByteArray): Boolean {

@@ -3093,6 +3093,7 @@ dependencies = [
  "base64 0.22.1",
  "hkdf",
  "hmac",
+ "jni",
  "pake-cpace",
  "rand",
  "rcgen",

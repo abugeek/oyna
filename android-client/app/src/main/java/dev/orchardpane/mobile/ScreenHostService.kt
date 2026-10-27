@@ -557,7 +557,7 @@ class ScreenHostService : Service() {
     }
 
     /** Pairing token for authenticated UDP; null means a plaintext LAN session. */
-    private fun mediaToken(): ByteArray? = pairing?.token
+    private fun mediaToken(): ByteArray? = pairing?.sessionToken ?: pairing?.token
 
     /**
      * Asks the person holding the phone, through a heads-up notification with
@@ -1092,16 +1092,15 @@ class ScreenHostService : Service() {
         internal const val VIDEO_TOTAL_HEADER_SIZE = OPV1_HEADER_SIZE + VIDEO_SUBHEADER_SIZE
 
         /**
-         * Configures [HANDSHAKE_TIMEOUT_MS] before and immediately after
-         * [authenticate] (`PairingStore.authenticate` resets `soTimeout = 0`,
-         * so re-applying [HANDSHAKE_TIMEOUT_MS] prevents `readPacket` from
-         * blocking forever on a half-open connection — `KOTLIN-04`).
+         * Configures [HANDSHAKE_TIMEOUT_MS] before [authenticate].
+         * `PairingStore.authenticate` saves and restores the caller's `soTimeout`
+         * (`EXTRA-09`), so `readPacket` remains protected by [HANDSHAKE_TIMEOUT_MS]
+         * (`KOTLIN-04`).
          */
         internal fun prepareHandshakeSocket(socket: Socket, authenticate: () -> Unit = {}) {
             socket.tcpNoDelay = true
             socket.soTimeout = HANDSHAKE_TIMEOUT_MS
             authenticate()
-            socket.soTimeout = HANDSHAKE_TIMEOUT_MS
         }
 
         internal fun prepareStreamSocket(socket: Socket) {
