@@ -249,6 +249,12 @@ def run_case(commands: dict[str, Path], direction: str, case: str) -> tuple[bool
     for binary in (host_binary, client_binary):
         if not binary.is_file():
             return False, f"missing interop binary {binary}"
+    if case == "mitm" and not ssl.HAS_TLSv1_3:
+        return False, (
+            "this Python has no TLS 1.3 (Apple's system python3.9 uses LibreSSL); "
+            "run the driver with a TLS 1.3-capable interpreter, e.g. "
+            "/opt/homebrew/bin/python3.13"
+        )
 
     workdir = Path(tempfile.mkdtemp(prefix="orchardpane-interop-"))
     key_file = workdir / "host.key"
