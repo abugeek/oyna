@@ -26,6 +26,7 @@ use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
+use tokio_util::sync::CancellationToken;
 
 const MAGIC: &[u8; 4] = b"OPV1";
 const HEADER_SIZE: usize = 16;
@@ -62,6 +63,23 @@ const UDP_LOSS_ENV: &str = "ORCHARDSTREAM_UDP_LOSS_PERCENT";
 const NACK_TICK: Duration = Duration::from_millis(2);
 const FEEDBACK_TICK: Duration = Duration::from_millis(100);
 const UDP_REORDER_GRACE: Duration = Duration::from_millis(12);
+/// Longest silence tolerated from the peer before a session is torn down.
+///
+/// The client sends a `TYPE_PING` every second and every host answers with a
+/// `TYPE_PONG` over the same TCP connection, so twenty seconds of complete
+/// silence means the peer or the path is gone. Without this deadline a
+/// half-open TCP connection (sleep, VPN flap, host crash) left the reader
+/// blocked forever and the UI showing a frozen last frame.
+const PEER_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Longest a single queued packet may take to reach the socket before the
+/// writer gives up on the connection.
+const STREAM_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long stream tasks may take to observe cancellation before they are
+/// aborted.
+const CONNECTION_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
+
 /// Delay before the second copy of a sealed UDP NACK. Uplink loss is bursty,
 /// so each NACK goes out twice 5-10 ms apart; the host drops whichever copy
 /// arrives second as a replay.
@@ -390,13 +408,38 @@ type BoxedStream = Box<dyn ClientStream>;
 type BoxedReadHalf = ReadHalf<BoxedStream>;
 type BoxedWriteHalf = WriteHalf<BoxedStream>;
 
+/// One open stream and every task that feeds it.
+///
+/// Teardown is always the same three steps — cancel, join with a timeout,
+/// abort the stragglers — so it lives in [`Connection::shutdown`] instead of
+/// being repeated (and forgotten) at each call site.
 struct Connection {
     tx: mpsc::Sender<Vec<u8>>,
     audio: AudioHandle,
-    reader: JoinHandle<()>,
-    udp_reader: Option<JoinHandle<()>>,
-    clock_reader: JoinHandle<()>,
     metrics: MetricsHandle,
+    /// Stops the writer, the TCP reader, the UDP reader and the clock.
+    cancel: CancellationToken,
+    /// Writer, reader(s) and clock, joined on teardown.
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl Connection {
+    async fn shutdown(mut self) {
+        self.cancel.cancel();
+        for mut handle in self.tasks.drain(..) {
+            if tokio::time::timeout(CONNECTION_SHUTDOWN_TIMEOUT, &mut handle)
+                .await
+                .is_err()
+            {
+                tracing::warn!(
+                    timeout_ms = CONNECTION_SHUTDOWN_TIMEOUT.as_millis(),
+                    "Stream task ignored cancellation; aborting"
+                );
+                handle.abort();
+            }
+        }
+        // Dropping `tx` after the tasks have stopped releases the writer queue.
+    }
 }
 
 /// Stream id used by the full-screen OrchardStream overlay. Only this stream may
@@ -436,7 +479,9 @@ impl Drop for StreamManager {
     fn drop(&mut self) {
         if let Ok(mut guard) = self.windows_host.lock() {
             if let Some(host) = guard.take() {
-                let _ = host.shutdown_tx.send(true);
+                if let Err(error) = host.shutdown_tx.send(true) {
+                    tracing::debug!(%error, "windows host already stopped");
+                }
                 host.task.abort();
             }
         }
@@ -676,6 +721,36 @@ async fn read_packet<R: AsyncRead + Unpin>(reader: &mut R) -> Result<(u8, Vec<u8
         .await
         .map_err(|e| format!("read payload: {e}"))?;
     Ok((header[4], payload))
+}
+
+/// Outcome of one bounded peer read.
+#[derive(Debug)]
+enum PeerRead {
+    Packet(u8, Vec<u8>),
+    /// No byte arrived within the idle deadline.
+    Idle,
+    Cancelled,
+}
+
+/// Reads one packet with an idle deadline and cancellation.
+///
+/// Every await on the peer's socket goes through this helper so a silent or
+/// half-open connection can never block a reader task forever.
+async fn read_packet_bounded<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    cancel: &CancellationToken,
+    idle: Duration,
+) -> Result<PeerRead, String> {
+    let read = tokio::time::timeout(idle, read_packet(reader));
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Ok(PeerRead::Cancelled),
+        result = read => match result {
+            Ok(Ok((kind, payload))) => Ok(PeerRead::Packet(kind, payload)),
+            Ok(Err(error)) => Err(error),
+            Err(_elapsed) => Ok(PeerRead::Idle),
+        },
+    }
 }
 
 fn mouse_packet(x: u16, y: u16, buttons: u8, action: u8, scroll_x: i16, scroll_y: i16) -> Vec<u8> {
@@ -1111,19 +1186,29 @@ fn spawn_tcp_reader(
     tx: mpsc::Sender<Vec<u8>>,
     video_over_tcp: bool,
     stream_id: String,
+    cancel: CancellationToken,
 ) -> JoinHandle<()> {
     let native = stream_id == DEFAULT_STREAM;
     tokio::spawn(async move {
         let mut first_packet = true;
         let mut logged_audio = false;
         loop {
-            let (kind, payload) = match read_packet(&mut read_half).await {
-                Ok(packet) => packet,
-                Err(error) => {
-                    crate::app_log::append(&format!("tcp reader stopped: {error}"));
-                    break;
-                }
-            };
+            let (kind, payload) =
+                match read_packet_bounded(&mut read_half, &cancel, PEER_IDLE_TIMEOUT).await {
+                    Ok(PeerRead::Packet(kind, payload)) => (kind, payload),
+                    Ok(PeerRead::Idle) => {
+                        crate::app_log::append(&format!(
+                            "tcp reader saw no packets for {}s; closing session",
+                            PEER_IDLE_TIMEOUT.as_secs()
+                        ));
+                        break;
+                    }
+                    Ok(PeerRead::Cancelled) => break,
+                    Err(error) => {
+                        crate::app_log::append(&format!("tcp reader stopped: {error}"));
+                        break;
+                    }
+                };
             if first_packet {
                 crate::app_log::append(&format!(
                     "tcp reader first packet kind={kind} len={}",
@@ -1249,6 +1334,7 @@ fn spawn_udp_reader(
     on_frame: Channel<InvokeResponseBody>,
     metrics: MetricsHandle,
     stream_id: String,
+    cancel: CancellationToken,
 ) -> JoinHandle<()> {
     let native = stream_id == DEFAULT_STREAM;
     tokio::spawn(async move {
@@ -1283,6 +1369,11 @@ fn spawn_udp_reader(
 
         loop {
             tokio::select! {
+                biased;
+                // Media-only reader: session liveness is owned by the TCP reader,
+                // which has the ping/pong idle deadline. Cancellation still has to
+                // be observed even when no datagram ever arrives.
+                () = cancel.cancelled() => break,
                 result = udp.socket.recv_from(&mut buffer) => {
                     let Ok((length, _source)) = result else {
                         break;
@@ -1407,13 +1498,20 @@ fn send_audio(on_frame: &Channel<InvokeResponseBody>, messages: Vec<Vec<u8>>) ->
     true
 }
 
-fn spawn_clock(tx: mpsc::Sender<Vec<u8>>) -> JoinHandle<()> {
+fn spawn_clock(tx: mpsc::Sender<Vec<u8>>, cancel: CancellationToken) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
-            tick.tick().await;
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => break,
+                _ = tick.tick() => {}
+            }
             if let Err(error) = tx.try_send(ping_packet(client_monotonic_us())) {
+                if matches!(error, mpsc::error::TrySendError::Closed(_)) {
+                    break;
+                }
                 tracing::debug!(?error, "tx.try_send failed");
             }
         }
@@ -1501,20 +1599,51 @@ pub(crate) async fn connect_orchard_stream(
     ));
 
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64);
-    tokio::spawn(async move {
-        while let Some(packet) = rx.recv().await {
-            if write_half.write_all(&packet).await.is_err() {
-                break;
+    let cancel = CancellationToken::new();
+    let mut tasks: Vec<JoinHandle<()>> = Vec::new();
+    tasks.push(tokio::spawn({
+        let cancel = cancel.clone();
+        async move {
+            loop {
+                let packet = tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => break,
+                    packet = rx.recv() => match packet {
+                        Some(packet) => packet,
+                        None => break,
+                    },
+                };
+                let write =
+                    tokio::time::timeout(STREAM_WRITE_TIMEOUT, write_half.write_all(&packet));
+                let result = tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => break,
+                    result = write => result,
+                };
+                match result {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        tracing::debug!(%error, "stream writer stopped");
+                        break;
+                    }
+                    Err(_elapsed) => {
+                        tracing::warn!(
+                            timeout_ms = STREAM_WRITE_TIMEOUT.as_millis(),
+                            "stream write stalled; dropping connection"
+                        );
+                        break;
+                    }
+                }
             }
         }
-    });
+    }));
 
     let metrics: MetricsHandle = Arc::new(StdMutex::new(StreamMetricsState::default()));
     let audio: AudioHandle = Arc::new(StdMutex::new(AudioNegotiation::default()));
-    let (reader, udp_reader) = if let Some(udp) = udp {
+    if let Some(udp) = udp {
         // Even when video bypasses TCP via OPV2, the TCP reader must stay
         // alive for audio, clipboard, notices, and capability updates.
-        let tcp_reader = spawn_tcp_reader(
+        tasks.push(spawn_tcp_reader(
             app.clone(),
             read_half,
             Some(on_frame.clone()),
@@ -1523,32 +1652,31 @@ pub(crate) async fn connect_orchard_stream(
             tx.clone(),
             false,
             stream_id.clone(),
-        );
-        let udp_reader = spawn_udp_reader(
+            cancel.clone(),
+        ));
+        tasks.push(spawn_udp_reader(
             app,
             udp,
             tx.clone(),
             on_frame,
             Arc::clone(&metrics),
             stream_id.clone(),
-        );
-        (tcp_reader, Some(udp_reader))
+            cancel.clone(),
+        ));
     } else {
-        (
-            spawn_tcp_reader(
-                app,
-                read_half,
-                Some(on_frame),
-                Arc::clone(&metrics),
-                Arc::clone(&audio),
-                tx.clone(),
-                true,
-                stream_id.clone(),
-            ),
-            None,
-        )
-    };
-    let clock_reader = spawn_clock(tx.clone());
+        tasks.push(spawn_tcp_reader(
+            app,
+            read_half,
+            Some(on_frame),
+            Arc::clone(&metrics),
+            Arc::clone(&audio),
+            tx.clone(),
+            true,
+            stream_id.clone(),
+            cancel.clone(),
+        ));
+    }
+    tasks.push(spawn_clock(tx.clone(), cancel.clone()));
     // The macOS host sends capabilities (and its audio codecs) only on
     // request; the Windows host also sends them unprompted.
     if let Err(error) = tx.try_send(control_packet(CONTROL_CAPABILITIES, 0)) {
@@ -1560,18 +1688,13 @@ pub(crate) async fn connect_orchard_stream(
         Connection {
             tx,
             audio,
-            reader,
-            udp_reader,
-            clock_reader,
             metrics,
+            cancel,
+            tasks,
         },
     );
     if let Some(previous) = replaced {
-        previous.reader.abort();
-        previous.clock_reader.abort();
-        if let Some(udp_reader) = previous.udp_reader {
-            udp_reader.abort();
-        }
+        previous.shutdown().await;
     }
 
     Ok(info)
@@ -1584,12 +1707,9 @@ pub(crate) async fn disconnect_orchard_stream(
 ) -> Result<(), String> {
     let key = stream_key(stream_id);
     let native = key == DEFAULT_STREAM;
-    if let Some(connection) = state.inner.lock().await.remove(&key) {
-        connection.reader.abort();
-        connection.clock_reader.abort();
-        if let Some(udp_reader) = connection.udp_reader {
-            udp_reader.abort();
-        }
+    let connection = state.inner.lock().await.remove(&key);
+    if let Some(connection) = connection {
+        connection.shutdown().await;
     }
     if native {
         crate::native_video::reset_stream();
@@ -1642,7 +1762,14 @@ pub(crate) async fn send_orchard_clipboard(
 ) -> Result<usize, String> {
     let text = match text {
         Some(text) => text,
-        None => local_clipboard_text()?,
+        None => {
+            // Reading the system clipboard can block while another process
+            // holds it (Windows clipboard chain), so it must not run on an
+            // async worker thread.
+            tokio::task::spawn_blocking(local_clipboard_text)
+                .await
+                .map_err(|error| format!("clipboard task failed: {error}"))??
+        }
     };
     if text.len() > CLIPBOARD_LIMIT {
         return Err(format!(
@@ -1707,7 +1834,9 @@ pub(crate) async fn start_orchard_windows_host(
             .lock()
             .map_err(|_| "stream host state poisoned".to_string())?;
         if let Some(previous) = guard.take() {
-            let _ = previous.shutdown_tx.send(true);
+            if let Err(error) = previous.shutdown_tx.send(true) {
+                tracing::debug!(%error, "previous windows host already stopped");
+            }
             previous.task.abort();
         }
 
@@ -1765,7 +1894,9 @@ pub(crate) async fn stop_orchard_windows_host(
         .lock()
         .map_err(|_| "Windows host state poisoned".to_string())?;
     if let Some(host) = guard.take() {
-        let _ = host.shutdown_tx.send(true);
+        if let Err(error) = host.shutdown_tx.send(true) {
+            tracing::debug!(%error, "windows host already stopped");
+        }
         host.task.abort();
         tracing::info!("Windows NVENC host stopped");
     }
@@ -2391,6 +2522,89 @@ mod tests {
         assert_eq!(
             u32::from_be_bytes([packet[18], packet[19], packet[20], packet[21]]),
             0xFFE1
+        );
+    }
+
+    #[tokio::test]
+    async fn peer_read_times_out_instead_of_blocking_forever() {
+        // A half-open connection delivers no bytes at all; the read must end.
+        let (mut reader, _writer) = tokio::io::duplex(64);
+        let cancel = CancellationToken::new();
+        let result = tokio::time::timeout(
+            Duration::from_secs(1),
+            read_packet_bounded(&mut reader, &cancel, Duration::from_millis(50)),
+        )
+        .await
+        .expect("a silent peer must hit the idle deadline");
+        assert!(matches!(result, Ok(PeerRead::Idle)), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn peer_read_is_interrupted_by_cancellation() {
+        let (mut reader, _writer) = tokio::io::duplex(64);
+        let cancel = CancellationToken::new();
+        let token = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            token.cancel();
+        });
+        let result = tokio::time::timeout(
+            Duration::from_secs(1),
+            read_packet_bounded(&mut reader, &cancel, Duration::from_secs(30)),
+        )
+        .await
+        .expect("cancellation must interrupt an idle read");
+        assert!(matches!(result, Ok(PeerRead::Cancelled)), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn peer_read_returns_a_complete_packet() {
+        let (mut reader, mut writer) = tokio::io::duplex(256);
+        writer
+            .write_all(&packet(TYPE_PONG, 0, &[1, 2, 3]))
+            .await
+            .expect("write packet");
+        let result = read_packet_bounded(
+            &mut reader,
+            &CancellationToken::new(),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("read packet");
+        assert!(
+            matches!(&result, PeerRead::Packet(TYPE_PONG, payload) if payload == &[1, 2, 3]),
+            "expected a complete PONG packet, got {result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn connection_shutdown_cancels_joins_and_aborts() {
+        let (tx, _rx) = mpsc::channel::<Vec<u8>>(1);
+        let cancel = CancellationToken::new();
+        let observed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&observed);
+        let token = cancel.clone();
+        let reader = tokio::spawn(async move {
+            token.cancelled().await;
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        // A task that ignores cancellation must be aborted, not awaited forever.
+        let stubborn = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(600)).await;
+        });
+        let connection = Connection {
+            tx,
+            audio: Arc::new(StdMutex::new(AudioNegotiation::default())),
+            metrics: Arc::new(StdMutex::new(StreamMetricsState::default())),
+            cancel,
+            tasks: vec![reader, stubborn],
+        };
+        tokio::time::timeout(Duration::from_secs(2), connection.shutdown())
+            .await
+            .expect("shutdown must bound how long a stubborn task delays teardown");
+        assert!(
+            observed.load(std::sync::atomic::Ordering::SeqCst),
+            "stream tasks must observe cancellation"
         );
     }
 }

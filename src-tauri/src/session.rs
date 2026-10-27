@@ -1059,14 +1059,11 @@ impl MacSessionHandle {
         let dispatch_mac_id = read_mac_id.clone();
         let cancel_dispatch = cancel_reader.clone();
         let dispatcher_task = tokio::spawn(async move {
-            loop {
-                let Some((mut frame_w, mut frame_h, mut rects)) = (tokio::select! {
-                    biased;
-                    () = cancel_dispatch.cancelled() => None,
-                    batch = dispatch_rx.recv() => batch,
-                }) else {
-                    break;
-                };
+            while let Some((mut frame_w, mut frame_h, mut rects)) = tokio::select! {
+                biased;
+                () = cancel_dispatch.cancelled() => None,
+                batch = dispatch_rx.recv() => batch,
+            } {
                 // Coalesce any additional dirty-rect batches that queued up while
                 // WebView2 IPC was delivering the previous batch, preserving exact
                 // causal ordering of rectangles without blocking the TCP socket reader.
@@ -1471,17 +1468,22 @@ mod tests {
             "a full dispatch channel must stall the reader instead of dropping or growing"
         );
 
-        assert_eq!(rx.recv().await.expect("batch").0, 1);
-        assert!(tokio::time::timeout(Duration::from_secs(1), blocked)
-            .await
-            .expect("send must resume once a slot frees")
-            .expect("send task"));
+        let first_batch = rx.recv().await;
+        assert!(
+            matches!(&first_batch, Some((1, 1, rects)) if rects.is_empty()),
+            "expected a queued batch, got {first_batch:?}"
+        );
+        let resumed = tokio::time::timeout(Duration::from_secs(1), blocked).await;
+        assert!(
+            matches!(resumed, Ok(Ok(true))),
+            "send must resume once a slot frees, got {resumed:?}"
+        );
         // The resumed batch is appended behind the batches that were already
         // queued; ordering of already-decoded rectangles is preserved.
-        for _ in 0..FRAME_DISPATCH_CAPACITY - 1 {
-            assert_eq!(rx.recv().await.expect("batch").0, 1);
+        for expected in [1u16, 1, 1, 2] {
+            let batch = rx.recv().await;
+            assert_eq!(batch.map(|(width, _, _)| width), Some(expected));
         }
-        assert_eq!(rx.recv().await.expect("batch").0, 2);
     }
 
     #[tokio::test]
@@ -1499,12 +1501,10 @@ mod tests {
         });
         tokio::time::sleep(Duration::from_millis(20)).await;
         cancel.cancel();
+        let cancelled = tokio::time::timeout(Duration::from_secs(1), blocked).await;
         assert!(
-            !tokio::time::timeout(Duration::from_secs(1), blocked)
-                .await
-                .expect("cancellation must unblock a reader waiting on a full channel")
-                .expect("send task"),
-            "a cancelled send must report failure so the reader exits"
+            matches!(cancelled, Ok(Ok(false))),
+            "cancellation must unblock a reader waiting on a full channel, got {cancelled:?}"
         );
     }
 
@@ -1522,16 +1522,25 @@ mod tests {
 
         // The pending barrier is delivered before the queued ones, and carries
         // the coalesced accounting and newest geometry.
-        let first = queue.next(&mut rx).await.expect("pending barrier");
-        assert_eq!(first.replies, 5, "reply accounting must stay exact");
-        assert_eq!((first.width, first.height), (1024, 768));
-        assert_eq!(first.frame_encoding, Some(0x3ea));
+        let first = queue.next(&mut rx).await;
+        assert!(
+            matches!(
+                &first,
+                Some(barrier)
+                    if barrier.replies == 5
+                        && barrier.width == 1024
+                        && barrier.height == 768
+                        && barrier.frame_encoding == Some(0x3ea)
+            ),
+            "coalesced barrier must keep exact accounting, got {first:?}"
+        );
         assert!(
             queue.take_pending().is_none(),
             "pending slot must be consumed exactly once"
         );
         for _ in 0..FRAME_BARRIER_CAPACITY {
-            assert_eq!(rx.try_recv().expect("queued barrier").replies, 1);
+            let queued = rx.try_recv();
+            assert!(matches!(queued, Ok(barrier) if barrier.replies == 1));
         }
         assert!(rx.try_recv().is_err());
     }
@@ -1551,9 +1560,11 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(600)).await;
         }));
 
-        tokio::time::timeout(Duration::from_secs(2), tasks.shutdown())
-            .await
-            .expect("shutdown must bound how long a stubborn task can delay teardown");
+        let shutdown = tokio::time::timeout(Duration::from_secs(2), tasks.shutdown()).await;
+        assert!(
+            shutdown.is_ok(),
+            "shutdown must bound how long a stubborn task can delay teardown"
+        );
         assert!(
             observed.load(Ordering::SeqCst),
             "tasks must observe cancellation"
@@ -1565,10 +1576,12 @@ mod tests {
         // Rebuilding a session binds the same multicast/socket ports again; a
         // task that never exits would keep them occupied and break reconnect.
         for _ in 0..50 {
-            let socket = tokio::net::UdpSocket::bind("127.0.0.1:0")
-                .await
-                .expect("bind ephemeral socket");
-            let port = socket.local_addr().expect("local addr").port();
+            let bound = tokio::net::UdpSocket::bind("127.0.0.1:0").await;
+            assert!(bound.is_ok(), "bind an ephemeral socket");
+            let Ok(socket) = bound else { continue };
+            let Some(port) = socket.local_addr().ok().map(|address| address.port()) else {
+                continue;
+            };
             let mut tasks = SessionTasks::new();
             let token = tasks.token();
             tasks.push(tokio::spawn(async move {
@@ -1577,11 +1590,11 @@ mod tests {
             }));
 
             tasks.shutdown().await;
-            tokio::net::UdpSocket::bind(("127.0.0.1", port))
-                .await
-                .unwrap_or_else(|error| {
-                    panic!("port {port} was not released after shutdown: {error}")
-                });
+            let rebound = tokio::net::UdpSocket::bind(("127.0.0.1", port)).await;
+            assert!(
+                rebound.is_ok(),
+                "port {port} was not released after shutdown: {rebound:?}"
+            );
         }
     }
 
