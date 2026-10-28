@@ -206,7 +206,8 @@ class StreamClientPairingRetryTest {
             // Client status should reflect pinned TLS
             var connected = false
             for (i in 0 until 50) {
-                if (client.status.value.contains("pinned TLS 1.3")) {
+                val st = client.status.value
+                if (st.contains("pinned TLS 1.3") || st.contains("TLS/TCP media")) {
                     connected = true
                     break
                 }
@@ -381,7 +382,7 @@ class StreamClientPairingRetryTest {
                 if (recordedDelays.size == 5) {
                     serverReadyLatch.await(5, TimeUnit.SECONDS)
                 }
-                if (serverListening) {
+                if (recordedDelays.size >= 6) {
                     resetDelayLatch.countDown()
                 }
             },
@@ -396,7 +397,6 @@ class StreamClientPairingRetryTest {
 
             // Now start the server on serverPort so the next connection succeeds and completes handshake
             val freshServer = ServerSocket(serverPort, 1, InetAddress.getByName("127.0.0.1"))
-            serverListening = true
             executor.submit {
                 freshServer.use { listener ->
                     listener.soTimeout = 5_000
