@@ -15,19 +15,28 @@ class AvSyncAnchor(
     private val maxCorrectionMs: Double = 40.0,
     private val maxStepMs: Double = 5.0,
     private val decayStepMs: Double = 3.0,
-    /** Start correcting when audio is later than this many ms. */
-    private val growBelowMs: Double = -20.0,
+    /** Audio later than this is clearly audible; target a tighter offset. */
+    private val severeBelowMs: Double = -45.0,
+    private val severeTargetMs: Double = 20.0,
+    private val normalTargetMs: Double = 30.0,
     /** Give the delay back when audio is no longer later than this. */
     private val releaseAboveMs: Double = -10.0,
 ) {
     var correctionMs: Double = 0.0
         private set
+    private var severe = false
 
     /** Returns the video delay to apply for this one-second sample. */
     fun onSample(offsetMs: Double): Double {
         if (!offsetMs.isFinite()) return correctionMs
-        if (offsetMs < growBelowMs) {
-            val wanted = (-offsetMs - 10.0).coerceAtLeast(0.0)
+        if (offsetMs < severeBelowMs) severe = true
+        if (offsetMs > -normalTargetMs) severe = false
+        // Tolerance is asymmetric: audio late by 30 ms is not noticed, so a
+        // normal sample only needs to reach -30 ms. A severe offset (>45 ms)
+        // targets -20 ms instead.
+        val target = if (severe) severeTargetMs else normalTargetMs
+        if (offsetMs < -target) {
+            val wanted = (-offsetMs - target).coerceAtLeast(0.0)
             correctionMs = (correctionMs + minOf(maxStepMs, wanted))
                 .coerceAtMost(maxCorrectionMs)
         } else if (offsetMs > releaseAboveMs) {
@@ -39,5 +48,6 @@ class AvSyncAnchor(
 
     fun reset() {
         correctionMs = 0.0
+        severe = false
     }
 }
