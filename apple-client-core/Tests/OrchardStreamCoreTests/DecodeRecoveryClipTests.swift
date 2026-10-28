@@ -11,12 +11,15 @@ import XCTest
 /// non-key frames while waiting, and recovers on the next IDR.
 ///
 /// Generate a clip with at least two keyframes (the host's keyframe interval is
-/// 10 s):
+/// 10 s). HEVC is used for the proof because VideoToolbox conceals a short
+/// H.264 reference gap in this clip, while HEVC reports the same bad-data error
+/// class (`-12909`) as the live stall:
 ///
 /// ```sh
-/// .build/debug/orchardpane-host --encodetest --seconds 12 --max-width 1920 \
-///   --max-height 1080 --fps 60 --bitrate 50000 --out /tmp/ws13f/sample-h264.bin
-/// ORCHARPANE_DECODE_SAMPLE=/tmp/ws13f/sample-h264.bin \
+/// .build/debug/orchardpane-host --encodetest --codec hevc --seconds 12 \
+///   --max-width 1920 --max-height 1080 --fps 60 --bitrate 50000 \
+///   --out /tmp/ws13f/sample-hevc.bin
+/// ORCHARPANE_DECODE_SAMPLE=/tmp/ws13f/sample-hevc.bin \
 ///   swift test -c release --filter DecodeRecoveryClipTests
 /// ```
 final class DecodeRecoveryClipTests: XCTestCase {
@@ -37,7 +40,7 @@ final class DecodeRecoveryClipTests: XCTestCase {
 
     func testDeletedAccessUnitRequestsAKeyframeAndRecoversOnTheNextIDR() throws {
         guard let path = ProcessInfo.processInfo.environment["ORCHARPANE_DECODE_SAMPLE"] else {
-            throw XCTSkip("set ORCHARPANE_DECODE_SAMPLE to a 12 s --encodetest clip")
+            throw XCTSkip("set ORCHARPANE_DECODE_SAMPLE to a 12 s --encodetest HEVC clip")
         }
         let records = try Self.loadRecords(path)
         let keyframeIndices = records.enumerated().compactMap { $0.element.keyframe ? $0.offset : nil }
