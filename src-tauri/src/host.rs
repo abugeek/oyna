@@ -267,6 +267,7 @@ impl HostManager {
                 max_viewers: 4,
                 require_consent: false,
                 view_only: req.default_view_only,
+                latency_sample: 60,
             };
 
             let (shutdown_tx, shutdown_rx) = watch::channel(false);
