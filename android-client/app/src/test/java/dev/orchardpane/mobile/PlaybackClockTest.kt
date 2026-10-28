@@ -465,7 +465,7 @@ class PlaybackClockTest {
         var arrival = 2_000_000_000L
         repeat(10) { clock.onAvOffsetSample(-55.0, arrival) }
         assertTrue("correction should build, was ${clock.avCorrectionMs}", clock.avCorrectionMs > 0L)
-        repeat(12) {
+        repeat(20) {
             ptsUs += 33_333L
             arrival += 2_000_000_000L
             clock.videoTargetNanos(ptsUs, arrival + 13_000_000L, arrival)
