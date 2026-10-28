@@ -243,6 +243,112 @@ class PlaybackClockTest {
     }
 
     @Test
+    fun staticDesktopCadenceWithTransitTailsDoesNotInflateTarget() {
+        // Measured on the Honor phone: the host re-encodes a static desktop at
+        // ~25-28 fps (ptsgap 35-40 ms) and transit varies by 0-25 ms, with an
+        // occasional 60 ms tail. The hold must follow the spread, not the
+        // distance from the single fastest frame in the window.
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 150_000_000L,
+            initialDelayNs = 35_000_000L,
+        )
+        clock.setFrameRate(60)
+        clock.setSourceFrameRate(28)
+        var ptsUs = 10_000_000L
+        var readyNs = 2_000_000_000L
+        val baseTransitNs = readyNs - ptsUs * 1_000L
+        var seed = 0x1357L
+        fun nextExcessNs(): Long {
+            seed = (seed * 1_103_515_245L + 12_345L) and 0x7FFF_FFFFL
+            val roll = seed % 100
+            return when {
+                roll < 70 -> (seed % 12) * 1_000_000L
+                roll < 95 -> (12 + seed % 14) * 1_000_000L
+                else -> (40 + seed % 21) * 1_000_000L
+            }
+        }
+        for (i in 0 until 28 * 60) {
+            ptsUs += 35_700L
+            val excess = if (i % 280 == 0) 0L else nextExcessNs()
+            readyNs = ptsUs * 1_000L + baseTransitNs + excess
+            clock.videoTargetNanos(ptsUs, readyNs)
+        }
+        assertTrue(
+            "static desktop hold must stay near the transit spread, was ${clock.currentDelayMs} ms " +
+                "(p90=${clock.p90ExcessMs} req=${clock.requiredDelayMs})",
+            clock.currentDelayMs <= 45L,
+        )
+    }
+
+    @Test
+    fun motionWithOccasionalTailDoesNotClampAtCeiling() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 150_000_000L,
+            initialDelayNs = 35_000_000L,
+        )
+        clock.setFrameRate(60)
+        clock.setSourceFrameRate(28)
+        var ptsUs = 10_000_000L
+        var readyNs = 2_000_000_000L
+        val baseTransitNs = readyNs - ptsUs * 1_000L
+        var seed = 0x2468L
+        for (i in 0 until 28 * 60) {
+            ptsUs += 35_700L
+            seed = (seed * 1_103_515_245L + 12_345L) and 0x7FFF_FFFFL
+            val excess = when {
+                i % 84 == 0 -> 100L * 1_000_000L
+                seed % 100 < 80 -> (seed % 10) * 1_000_000L
+                else -> (10 + seed % 20) * 1_000_000L
+            }
+            readyNs = ptsUs * 1_000L + baseTransitNs + excess
+            clock.videoTargetNanos(ptsUs, readyNs)
+        }
+        assertTrue(
+            "isolated tails must not clamp the hold at the ceiling, was ${clock.currentDelayMs} ms",
+            clock.currentDelayMs <= 60L,
+        )
+    }
+
+    @Test
+    fun repeatedOutagesKeepHoldAndRecoverAfterwards() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 250_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        clock.setFrameRate(60)
+        clock.setSourceFrameRate(28)
+        var ptsUs = 10_000_000L
+        var readyNs = 2_000_000_000L
+        val baseTransitNs = readyNs - ptsUs * 1_000L
+        var now = 0L
+        var maxHold = 0L
+        // Ten seconds of the BT coexistence pattern: 200 ms outage every 600 ms.
+        for (i in 0 until 28 * 10) {
+            ptsUs += 35_700L
+            now += 35_700_000L
+            val inBurst = now % 600_000_000L < 200_000_000L
+            val excess = if (inBurst) 200L * 1_000_000L else 4L * 1_000_000L
+            readyNs = ptsUs * 1_000L + baseTransitNs + excess
+            clock.videoTargetNanos(ptsUs, readyNs)
+            if (i > 28 * 2) maxHold = maxOf(maxHold, clock.currentDelayMs)
+        }
+        assertTrue("hold must absorb the outage, peaked at $maxHold ms", maxHold >= 150L)
+        // Bluetooth off: five seconds of calm.
+        for (i in 0 until 28 * 5) {
+            ptsUs += 35_700L
+            readyNs = ptsUs * 1_000L + baseTransitNs + 4_000_000L
+            clock.videoTargetNanos(ptsUs, readyNs)
+        }
+        assertTrue(
+            "hold must recover after the outages stop, was ${clock.currentDelayMs} ms",
+            clock.currentDelayMs <= 35L,
+        )
+    }
+
+    @Test
     fun diagnosticReportingProvidesTargetReasonWithoutAllocations() {
         val clock = PlaybackClock(
             minDelayNs = 8_000_000L,
