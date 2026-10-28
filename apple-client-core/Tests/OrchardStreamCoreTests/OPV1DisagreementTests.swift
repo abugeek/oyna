@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import OrchardStreamCore
 
 // One test per implementation disagreement in `docs/design/opv1-wire.md`
@@ -31,7 +32,8 @@ final class OPV1DisagreementTests: XCTestCase {
     func testD04PayloadAboveSixteenMiBIsRejectedBeforeTheBody() throws {
         let oversized = OPV1Header(
             kind: PacketType.video.wireID,
-            payloadLength: UInt32(OPV1Header.maximumPayload + 1)).encoded
+            payloadLength: UInt32(OPV1Header.maximumPayload + 1)
+        ).encoded
         XCTAssertEqual(oversized.count, OPV1Header.size)
         XCTAssertThrowsError(try OPV1Frame.decode(oversized)) { error in
             XCTAssertEqual((error as? OPV1Error)?.code, "length_exceeds_max")

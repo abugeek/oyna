@@ -77,15 +77,15 @@ public struct OPV1Header: Equatable, Sendable {
         }
         let base = data.startIndex
         guard data[base] == magic[0],
-              data[base + 1] == magic[1],
-              data[base + 2] == magic[2],
-              data[base + 3] == magic[3]
+            data[base + 1] == magic[1],
+            data[base + 2] == magic[2],
+            data[base + 3] == magic[3]
         else {
             throw OPV1Error.badMagic
         }
         guard let reserved: UInt16 = data.unsignedBE(6),
-              let sequence: UInt32 = data.unsignedBE(8),
-              let payloadLength: UInt32 = data.unsignedBE(12)
+            let sequence: UInt32 = data.unsignedBE(8),
+            let payloadLength: UInt32 = data.unsignedBE(12)
         else {
             throw OPV1Error.truncated(needed: size, actual: data.count)
         }

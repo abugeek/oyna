@@ -45,11 +45,11 @@ public struct HelloRequest: Equatable, Sendable {
 
     public static func parse(_ payload: Data) -> HelloRequest? {
         guard payload.count >= minimumLength,
-              let version: UInt16 = payload.unsignedBE(0),
-              let width: UInt16 = payload.unsignedBE(4),
-              let height: UInt16 = payload.unsignedBE(6),
-              let fps: UInt16 = payload.unsignedBE(8),
-              let bitrate: UInt32 = payload.unsignedBE(10)
+            let version: UInt16 = payload.unsignedBE(0),
+            let width: UInt16 = payload.unsignedBE(4),
+            let height: UInt16 = payload.unsignedBE(6),
+            let fps: UInt16 = payload.unsignedBE(8),
+            let bitrate: UInt32 = payload.unsignedBE(10)
         else { return nil }
         let base = payload.startIndex
         let flags = payload[base + 3]
@@ -59,8 +59,8 @@ public struct HelloRequest: Equatable, Sendable {
         if flags & 0x02 != 0 {
             // Flag bit 1 with fewer than 21 bytes is malformed.
             guard payload.count >= 21,
-                  let port: UInt16 = payload.unsignedBE(15),
-                  let session: UInt32 = payload.unsignedBE(17)
+                let port: UInt16 = payload.unsignedBE(15),
+                let session: UInt32 = payload.unsignedBE(17)
             else { return nil }
             udpPort = port
             udpSession = session
@@ -95,10 +95,10 @@ public struct MouseEvent: Equatable, Sendable {
 
     public static func parse(_ payload: Data) -> MouseEvent? {
         guard payload.count >= 12,
-              let x: UInt16 = payload.unsignedBE(0),
-              let y: UInt16 = payload.unsignedBE(2),
-              let scrollXBits: UInt16 = payload.unsignedBE(8),
-              let scrollYBits: UInt16 = payload.unsignedBE(10)
+            let x: UInt16 = payload.unsignedBE(0),
+            let y: UInt16 = payload.unsignedBE(2),
+            let scrollXBits: UInt16 = payload.unsignedBE(8),
+            let scrollYBits: UInt16 = payload.unsignedBE(10)
         else { return nil }
         let base = payload.startIndex
         let raw = payload[base + 5]
@@ -120,7 +120,7 @@ public struct KeyEvent: Equatable, Sendable {
 
     public static func parse(_ payload: Data) -> KeyEvent? {
         guard payload.count >= 6,
-              let keysym: UInt32 = payload.unsignedBE(2)
+            let keysym: UInt32 = payload.unsignedBE(2)
         else { return nil }
         return KeyEvent(down: payload[payload.startIndex] != 0, keysym: keysym)
     }
@@ -151,8 +151,8 @@ public struct NackEvent: Equatable, Sendable {
 
     public static func parse(_ payload: Data) -> NackEvent? {
         guard payload.count >= 8,
-              let frameID: UInt32 = payload.unsignedBE(0),
-              let group: UInt16 = payload.unsignedBE(4)
+            let frameID: UInt32 = payload.unsignedBE(0),
+            let group: UInt16 = payload.unsignedBE(4)
         else { return nil }
         let count = Int(payload[payload.startIndex + 6])
         guard count > 0, payload.count == 7 + count else { return nil }
@@ -177,14 +177,14 @@ public struct FeedbackEvent: Equatable, Sendable {
 
     public static func parse(_ payload: Data) -> FeedbackEvent? {
         guard payload.count >= 28,
-              let received: UInt32 = payload.unsignedBE(0),
-              let lost: UInt32 = payload.unsignedBE(4),
-              let nacks: UInt32 = payload.unsignedBE(8),
-              let recovered: UInt32 = payload.unsignedBE(12),
-              let rtt: UInt32 = payload.unsignedBE(16),
-              let gap: UInt32 = payload.unsignedBE(20),
-              let decodeQueue: UInt16 = payload.unsignedBE(24),
-              let playoutQueue: UInt16 = payload.unsignedBE(26)
+            let received: UInt32 = payload.unsignedBE(0),
+            let lost: UInt32 = payload.unsignedBE(4),
+            let nacks: UInt32 = payload.unsignedBE(8),
+            let recovered: UInt32 = payload.unsignedBE(12),
+            let rtt: UInt32 = payload.unsignedBE(16),
+            let gap: UInt32 = payload.unsignedBE(20),
+            let decodeQueue: UInt16 = payload.unsignedBE(24),
+            let playoutQueue: UInt16 = payload.unsignedBE(26)
         else { return nil }
         return FeedbackEvent(
             receivedPackets: received,
@@ -211,11 +211,11 @@ public struct GamepadEvent: Equatable, Sendable {
 
     public static func parse(_ payload: Data) -> GamepadEvent? {
         guard payload.count >= 13,
-              let buttons: UInt16 = payload.unsignedBE(1),
-              let leftXBits: UInt16 = payload.unsignedBE(5),
-              let leftYBits: UInt16 = payload.unsignedBE(7),
-              let rightXBits: UInt16 = payload.unsignedBE(9),
-              let rightYBits: UInt16 = payload.unsignedBE(11)
+            let buttons: UInt16 = payload.unsignedBE(1),
+            let leftXBits: UInt16 = payload.unsignedBE(5),
+            let leftYBits: UInt16 = payload.unsignedBE(7),
+            let rightXBits: UInt16 = payload.unsignedBE(9),
+            let rightYBits: UInt16 = payload.unsignedBE(11)
         else { return nil }
         let base = payload.startIndex
         return GamepadEvent(
@@ -249,9 +249,9 @@ public struct PongEvent: Equatable, Sendable {
 
     public init?(payload: Data) {
         guard payload.count >= 24,
-              let clientSend: UInt64 = payload.unsignedBE(0),
-              let hostReceive: UInt64 = payload.unsignedBE(8),
-              let hostSend: UInt64 = payload.unsignedBE(16)
+            let clientSend: UInt64 = payload.unsignedBE(0),
+            let hostReceive: UInt64 = payload.unsignedBE(8),
+            let hostSend: UInt64 = payload.unsignedBE(16)
         else { return nil }
         clientSendMicroseconds = clientSend
         hostReceiveMicroseconds = hostReceive
@@ -428,10 +428,10 @@ public enum OPV1Audio {
         pcm: Data
     ) -> Data? {
         guard [24_000, 44_100, 48_000].contains(sampleRate),
-              [1, 2].contains(channels),
-              !pcm.isEmpty,
-              pcm.count.isMultiple(of: Int(channels) * 2),
-              pcm.count <= Int(sampleRate) * Int(channels) * 2 / 5
+            [1, 2].contains(channels),
+            !pcm.isEmpty,
+            pcm.count.isMultiple(of: Int(channels) * 2),
+            pcm.count <= Int(sampleRate) * Int(channels) * 2 / 5
         else { return nil }
         var data = Data()
         data.appendBE(ptsMicroseconds)
