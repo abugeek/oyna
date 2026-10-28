@@ -324,6 +324,11 @@ public struct TimingPercentiles: Equatable, Sendable {
         self.p99Microseconds = p99Microseconds
     }
 
+    /// Short-label convenience for tests and compact call sites.
+    public init(p50: UInt32, p95: UInt32, p99: UInt32) {
+        self.init(p50Microseconds: p50, p95Microseconds: p95, p99Microseconds: p99)
+    }
+
     /// Convenience for tests and call sites that read a histogram snapshot.
     public init(_ percentiles: LatencyPercentiles) {
         self.init(
