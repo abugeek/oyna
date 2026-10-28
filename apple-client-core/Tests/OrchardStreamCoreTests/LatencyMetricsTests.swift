@@ -135,8 +135,8 @@ final class LatencyMetricsTests: XCTestCase {
 
         // A better sample replaces it (offset 0, rtt 1000).
         XCTAssertTrue(offset.record(
-            clientSendMicroseconds: 10_000, hostReceiveMicroseconds: 11_000,
-            hostSendMicroseconds: 11_000, clientReceiveMicroseconds: 12_000))
+            clientSendMicroseconds: 10_000, hostReceiveMicroseconds: 10_500,
+            hostSendMicroseconds: 10_500, clientReceiveMicroseconds: 11_000))
         XCTAssertEqual(offset.offsetMicroseconds, 0)
         XCTAssertEqual(offset.rttMicroseconds, 1_000)
         XCTAssertEqual(offset.hostToClient(5_000), 5_000)
