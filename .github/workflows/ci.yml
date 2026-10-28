@@ -82,7 +82,9 @@ jobs:
       # The UI's command table must match the #[tauri::command] signatures.
       - name: Check IPC table against Rust commands
         working-directory: .
-        run: node scripts/check-ipc.mjs
+        run: |
+          node --test scripts/check-ipc.test.mjs
+          node scripts/check-ipc.mjs
 
   cargo-deny:
     name: Cargo Deny (Advisories, Bans, Licenses, Sources)
