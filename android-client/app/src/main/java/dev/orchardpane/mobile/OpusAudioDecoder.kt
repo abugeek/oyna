@@ -211,7 +211,12 @@ class OpusAudioDecoder(
     companion object {
         private const val TAG = "OrchardMobile"
         private const val INPUT_TIMEOUT_US = 10_000L
-        private const val OUTPUT_TIMEOUT_US = 2_000L
+        /**
+         * Wait long enough for this frame's PCM to come out. With a 2 ms
+         * timeout the output of frame N waited for input N+1 and added a full
+         * 20 ms frame to the audio path (measured submit_delay 21-27 ms).
+         */
+        private const val OUTPUT_TIMEOUT_US = 20_000L
         private const val MAX_PENDING_META = 64
         private const val SEEK_PREROLL_NS = 80_000_000L
         private const val ENCODER_LOOKAHEAD_US = 6_500L

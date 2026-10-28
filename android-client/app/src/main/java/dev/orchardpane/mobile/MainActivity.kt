@@ -589,6 +589,7 @@ class MainActivity : ComponentActivity() {
             minDelayNs = minDelayNs,
             maxDelayNs = maxDelayNs,
             initialDelayNs = initialJitterMs * 1_000_000L,
+            avAnchorEnabled = intent.getBooleanExtra("avAnchor", false),
         )
         playbackClock = clock
         currentHostFps = quality.fps
@@ -609,6 +610,7 @@ class MainActivity : ComponentActivity() {
             "jb=${clock.currentDelayMs} req=${clock.requiredDelayMs} " +
                 "p85=${clock.p90ExcessMs} why=${clock.lastReason} " +
                 "grows=${clock.growEvents} shrinks=${clock.shrinkEvents} " +
+                "tl=${clock.timelineDeltaMs} av=${clock.avCorrectionMs} " +
                 "aq=${audioPlayer?.queueMs ?: -1} at=${audioPlayer?.targetLeadMs ?: -1} " +
                 "dq=${videoDecoder.queueDepth} " +
                 stream.takeUdpCounters().trimEnd()
@@ -933,6 +935,9 @@ class MainActivity : ComponentActivity() {
      *
      * Positive offset means audio is ahead of video.
      */
+    private fun ptsDiffMs(value: Long, reference: Long): Double =
+        if (reference != Long.MIN_VALUE) (value - reference) / 1_000.0 else Double.NaN
+
     private fun logAudioSync() {
         val sync = audioPlayer?.syncSample()
         if (sync == null) {
@@ -951,21 +956,19 @@ class MainActivity : ComponentActivity() {
         // that says what the viewer actually sees.
         val glassPts = telemetry?.scheduledVideoPts(now) ?: Long.MIN_VALUE
         val slot = telemetry?.scheduledVideoSlot(now)
+        val slotPts = slot?.first ?: Long.MIN_VALUE
         val slotAgeMs = if (slot != null) (now - slot.second) / 1_000_000 else -1
-        val offsetMs = if (videoPts != Long.MIN_VALUE) {
-            (sync.hostPtsUs - videoPts) / 1_000.0
-        } else {
-            Double.NaN
-        }
-        val glassOffsetMs = if (glassPts != Long.MIN_VALUE) {
-            (sync.hostPtsUs - glassPts) / 1_000.0
-        } else {
-            Double.NaN
-        }
-        val headGlassOffsetMs = if (glassPts != Long.MIN_VALUE) {
-            (sync.headPtsUs - glassPts) / 1_000.0
-        } else {
-            Double.NaN
+        val offsetMs = ptsDiffMs(sync.hostPtsUs, videoPts)
+        val glassOffsetMs = ptsDiffMs(sync.hostPtsUs, glassPts)
+        val headGlassOffsetMs = ptsDiffMs(sync.headPtsUs, glassPts)
+        // The frame actually on screen is slot.first; glassPts advances inside
+        // the slot for pacing and overstates the content time by the slot age.
+        val slotOffsetMs = ptsDiffMs(sync.hostPtsUs, slotPts)
+        val headSlotOffsetMs = ptsDiffMs(sync.headPtsUs, slotPts)
+        if (!slotOffsetMs.isNaN() && audioTsAgeMs <= 500) {
+            // A stale hardware timestamp after the sound stops must not keep
+            // feeding the anchor old offsets (and video delay) forever.
+            playbackClock?.onAvOffsetSample(slotOffsetMs)
         }
         avHud = if (glassOffsetMs.isNaN()) {
             ""
@@ -979,14 +982,22 @@ class MainActivity : ComponentActivity() {
         val glassText = if (glassOffsetMs.isNaN()) "na" else "%.1f".format(Locale.US, glassOffsetMs)
         val headGlassText =
             if (headGlassOffsetMs.isNaN()) "na" else "%.1f".format(Locale.US, headGlassOffsetMs)
+        val slotText = if (slotOffsetMs.isNaN()) "na" else "%.1f".format(Locale.US, slotOffsetMs)
+        val headSlotText =
+            if (headSlotOffsetMs.isNaN()) "na" else "%.1f".format(Locale.US, headSlotOffsetMs)
         Log.i(
             "OrchardAvSync",
             "offset_ms=$offsetText offset_glass_ms=$glassText " +
-                "offset_head_glass_ms=$headGlassText audio_pts=${sync.hostPtsUs} " +
+                "offset_head_glass_ms=$headGlassText " +
+                "offset_slot_ms=$slotText offset_head_slot_ms=$headSlotText " +
+                "avcorr_ms=${playbackClock?.avCorrectionMs ?: 0} " +
+                "audio_pts=${sync.hostPtsUs} " +
                 "head_pts=${sync.headPtsUs} head_vs_ts_ms=${sync.headVsTimestampMs} " +
                 "video_pts=${if (videoPts == Long.MIN_VALUE) -1 else videoPts} " +
                 "video_glass_pts=${if (glassPts == Long.MIN_VALUE) -1 else glassPts} " +
                 "audio_frame=${sync.framePosition} audio_ts_age_ms=$audioTsAgeMs " +
+                "audio_recv_to_audible_ms=${sync.receivedToAudibleMs} " +
+                "audio_submit_delay_ms=${sync.submitDelayMs} underruns=${sync.underruns} " +
                 "audio_queue_ms=${sync.queueMs} target_lead_ms=${sync.targetLeadMs} " +
                 "hw_latency_ms=${sync.hardwareLatencyMs} write_lead_ms=${sync.writeLeadMs} " +
                 "buffered_ms=${sync.bufferedMs} write_head_pts=${sync.writeHeadPtsUs} " +

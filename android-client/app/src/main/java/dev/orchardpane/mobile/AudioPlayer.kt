@@ -68,7 +68,15 @@ class AudioPlayer(
     @Volatile private var packetsDropped = 0L
 
     /** One written packet range mapped onto AudioTrack's frame position. */
-    private data class FrameMark(val startFrame: Long, val endFrame: Long, val ptsUs: Long)
+    private data class FrameMark(
+        val startFrame: Long,
+        val endFrame: Long,
+        val ptsUs: Long,
+        /** Local time the Opus input reached the client (before decode). */
+        val receivedNs: Long,
+        /** Input arrival to PCM handed to AudioTrack (decode + scheduling queue). */
+        val submitDelayMs: Long,
+    )
 
     private val frameMarks = ArrayDeque<FrameMark>()
     private var writtenFrames = 0L
@@ -91,6 +99,14 @@ class AudioPlayer(
         val headPtsUs: Long,
         /** Difference between the playback head and the timestamped position. */
         val headVsTimestampMs: Long,
+        /** Local time the audible sample reached the client. */
+        val receivedNs: Long,
+        /** Receive (Opus input) to hardware presentation: decode + queue + device. */
+        val receivedToAudibleMs: Long,
+        /** Input arrival to the PCM being written: decode + player queue. */
+        val submitDelayMs: Long,
+        /** Cumulative AudioTrack underrun count. */
+        val underruns: Long,
     )
 
     /**
@@ -105,13 +121,14 @@ class AudioPlayer(
         if (rate <= 0) return null
         val timestamp = AudioTimestamp()
         if (!current.getTimestamp(timestamp)) return null
-        val ptsUs = synchronized(frameMarks) {
+        val mark = synchronized(frameMarks) {
             frameMarks.firstOrNull {
                 timestamp.framePosition >= it.startFrame && timestamp.framePosition < it.endFrame
-            }?.let { mark ->
-                mark.ptsUs + (timestamp.framePosition - mark.startFrame) * 1_000_000L / rate
             }
         } ?: return null
+        val ptsUs = mark.ptsUs +
+            (timestamp.framePosition - mark.startFrame) * 1_000_000L / rate
+        val receivedNs = mark.receivedNs
         val writeHeadPtsUs = synchronized(frameMarks) {
             frameMarks.lastOrNull()?.let { mark ->
                 mark.ptsUs + (mark.endFrame - mark.startFrame) * 1_000_000L / rate
@@ -145,6 +162,10 @@ class AudioPlayer(
             bufferedMs = bufferedFrames.coerceAtLeast(0L) * 1_000L / rate,
             headPtsUs = headPtsUs,
             headVsTimestampMs = (headFrame - timestamp.framePosition) * 1_000L / rate,
+            receivedNs = receivedNs,
+            receivedToAudibleMs = (timestamp.nanoTime - receivedNs) / NANOS_PER_MILLI,
+            submitDelayMs = mark.submitDelayMs,
+            underruns = runCatching { current.underrunCount.toLong() }.getOrDefault(-1L),
         )
     }
 
@@ -295,7 +316,13 @@ class AudioPlayer(
             if (framesWritten > 0) {
                 synchronized(frameMarks) {
                     frameMarks.addLast(
-                        FrameMark(startFrame, startFrame + framesWritten, packet.ptsUs),
+                        FrameMark(
+                            startFrame = startFrame,
+                            endFrame = startFrame + framesWritten,
+                            ptsUs = packet.ptsUs,
+                            receivedNs = packet.receivedNs,
+                            submitDelayMs = (System.nanoTime() - packet.receivedNs) / NANOS_PER_MILLI,
+                        ),
                     )
                     writtenFrames = startFrame + framesWritten
                     // Ten seconds at 20 ms per packet; the device buffer is
@@ -403,9 +430,12 @@ class AudioPlayer(
                 .build()
             val bytesPerFrame = channelCount * 2
             val capacityFrames = bufferSize / bytesPerFrame
-            // Target low-latency audio buffer: ~24 ms (e.g. 1152 frames at 48kHz,
-            // or 2-3 fast mixer bursts). This avoids holding ~80ms in the device buffer.
-            val targetFrames = (rate * 24 / 1000).coerceAtLeast(192)
+            // Target low-latency audio buffer: ~40 ms (1920 frames at 48 kHz).
+            // A 24 ms buffer underran about once a second on this phone because
+            // the timestamp position updates in steps and the writer cannot see
+            // the last few milliseconds; 40 ms covers writer wake-up and
+            // decoder-output jitter without a perceptible delay.
+            val targetFrames = (rate * 40 / 1000).coerceAtLeast(192)
             val actualFrames = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
                 val configured = created.setBufferSizeInFrames(targetFrames)
                 if (configured > 0) configured else capacityFrames
@@ -481,13 +511,13 @@ class AudioPlayer(
          * device buffer is then permanently full and `write()` blocks, so the
          * queue has to be flushed rather than written down.
          */
-        private const val MAX_BUFFERED_NS = 60 * NANOS_PER_MILLI
+        private const val MAX_BUFFERED_NS = 80 * NANOS_PER_MILLI
 
         /**
          * A packet whose slot is this far in the past cannot be played on
          * time any more; skipping it walks the queue back to the live edge.
          */
-        private const val LATE_DROP_NS = 25 * NANOS_PER_MILLI
+        private const val LATE_DROP_NS = 40 * NANOS_PER_MILLI
         private const val UNDERRUN_NS = 500 * NANOS_PER_MILLI
     }
 }

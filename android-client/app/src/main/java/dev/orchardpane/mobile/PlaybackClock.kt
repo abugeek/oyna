@@ -25,11 +25,18 @@ class PlaybackClock(
     private val minDelayNs: Long = 8_000_000L,
     private val maxDelayNs: Long = 150_000_000L,
     initialDelayNs: Long = 35_000_000L,
+    /**
+     * Opt-in: delay video towards late audio. Off by default because it costs
+     * 20-30 ms of video latency to move audio that is already within the
+     * perceptual tolerance (audio up to ~100 ms behind video is rarely noticed).
+     */
+    private val avAnchorEnabled: Boolean = false,
 ) {
     private val lock = Any()
     private val video = TransitBaseline(BASELINE_SECONDS)
     private val audio = TransitBaseline(BASELINE_SECONDS)
     private val excess = TransitJitterEstimator(EXCESS_WINDOW, EXCESS_BUCKET_NS)
+    private val avAnchor = AvSyncAnchor()
     private val controller = JitterTargetController(
         initialNs = initialDelayNs,
         minNs = minDelayNs,
@@ -44,6 +51,7 @@ class PlaybackClock(
     private var lastRequiredDelayNs = initialDelayNs
     private var lastP90ExcessNs = 0L
     private var lastReasonCode = "init"
+    private var lastAvSampleNs = 0L
 
     /** Buffering currently applied above the fastest recent path, for telemetry. */
     val currentDelayMs: Long
@@ -56,6 +64,39 @@ class PlaybackClock(
     /** High-percentile (85th) excess transit variation across recent history, for telemetry. */
     val p90ExcessMs: Long
         get() = synchronized(lock) { lastP90ExcessNs / 1_000_000L }
+
+    /** Robust video arrival baseline, for A/V diagnosis. */
+    val videoBaselineMs: Long
+        get() = synchronized(lock) { video.value?.div(1_000_000L) ?: -1L }
+
+    /** Robust audio arrival baseline, for A/V diagnosis. */
+    val audioBaselineMs: Long
+        get() = synchronized(lock) { audio.value?.div(1_000_000L) ?: -1L }
+
+    /**
+     * Audio minus video arrival baseline. Zero means both streams took the
+     * same path; a positive value is audio arriving later than video.
+     */
+    val timelineDeltaMs: Long
+        get() = synchronized(lock) {
+            val videoValue = video.value ?: return@synchronized -999L
+            val audioValue = audio.value ?: return@synchronized -999L
+            (audioValue - videoValue) / 1_000_000L
+        }
+
+    /** Video delay currently added by the A/V anchor, for telemetry. */
+    val avCorrectionMs: Long
+        get() = synchronized(lock) { avAnchor.correctionMs.toLong() }
+
+    /**
+     * One on-screen A/V offset sample (audio PTS minus displayed frame PTS,
+     * negative when audio is late). Called once per second from the logger.
+     */
+    fun onAvOffsetSample(offsetMs: Double, nowNs: Long = System.nanoTime()) = synchronized(lock) {
+        if (!avAnchorEnabled) return@synchronized
+        lastAvSampleNs = nowNs
+        avAnchor.onSample(offsetMs)
+    }
 
     /** Reason code for the last target shift ("spike", "floor", "calm", "hold"). */
     val lastReason: String
@@ -134,9 +175,18 @@ class PlaybackClock(
             lastReasonCode = "clamp_max"
         }
         appliedDelayNs = applied
+        // If audio has stopped, do not keep the video delayed for the rest of
+        // the session: release the anchor slowly, one sample per timeout.
+        if (lastAvSampleNs != 0L && arrival - lastAvSampleNs > AV_SAMPLE_TIMEOUT_NS) {
+            avAnchor.onSample(0.0)
+            lastAvSampleNs = arrival
+        }
+        // The anchor only delays video: audio keeps the shared offset so the
+        // correction shifts video towards the already-late audio, not both.
         val offset = baseline + applied
         appliedOffsetNs = offset
-        ptsUs * 1_000L + offset
+        val avCorrectionNs = (avAnchor.correctionMs * 1_000_000.0).toLong()
+        ptsUs * 1_000L + offset + avCorrectionNs
     }
 
     /** Playout time for an audio packet received at [receivedNs]. */
@@ -175,6 +225,8 @@ class PlaybackClock(
         audio.reset()
         excess.clear()
         controller.reset(defaultDelayNs)
+        avAnchor.reset()
+        lastAvSampleNs = 0L
         appliedOffsetNs = null
         appliedDelayNs = defaultDelayNs
         lastRequiredDelayNs = defaultDelayNs
@@ -199,5 +251,7 @@ class PlaybackClock(
          * display slot without folding decoder variation into network jitter.
          */
         const val DECODE_ALLOWANCE_NS = 16_000_000L
+        /** Release the A/V anchor when no audio sample arrived for this long. */
+        const val AV_SAMPLE_TIMEOUT_NS = 1_200_000_000L
     }
 }

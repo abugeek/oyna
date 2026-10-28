@@ -90,31 +90,22 @@ class StreamTelemetry(
         get() = synchronized(lock) { lastVideoPresentNs }
 
     /**
-     * Host PTS that the display timeline says is on screen at [nowNs].
+     * Host PTS of the video frame actually on screen at [nowNs].
      *
-     * Uses the render timestamp submitted with each frame rather than the
-     * render callback, which reports some frames after they were already
-     * scanned out. A frame stays visible until the next frame's slot, so the
-     * PTS advances with the clock inside its own slot.
+     * This is the PTS of the most recently released frame whose display slot
+     * has started; the frame content does not advance inside its slot. The
+     * previous version interpolated the PTS forward by the time elapsed in the
+     * slot, which made audio look 20-40 ms later than it was (the slot age)
+     * and inflated `offset_glass_ms`.
      */
     fun scheduledVideoPts(nowNs: Long): Long? = synchronized(lock) {
         var current: Pair<Long, Long>? = null
-        var next: Pair<Long, Long>? = null
         for (entry in releaseTargets) {
             if (entry.second <= nowNs) {
                 if (current == null || entry.second > current.second) current = entry
-            } else if (next == null || entry.second < next.second) {
-                next = entry
             }
         }
-        val shown = current ?: return@synchronized null
-        val elapsedUs = (nowNs - shown.second) / 1_000L
-        val advanceUs = if (next != null) {
-            elapsedUs.coerceAtMost((next.first - shown.first).coerceAtLeast(0L))
-        } else {
-            elapsedUs
-        }
-        shown.first + advanceUs
+        current?.first
     }
 
     /** Release time of the frame the schedule says is on screen at [nowNs]. */

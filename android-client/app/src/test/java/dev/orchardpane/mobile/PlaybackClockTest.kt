@@ -430,6 +430,68 @@ class PlaybackClockTest {
     }
 
     @Test
+    fun avAnchorDelaysVideoOnly() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 150_000_000L,
+            initialDelayNs = 25_000_000L,
+            avAnchorEnabled = true,
+        )
+        clock.setFrameRate(60)
+        val ptsUs = 10_000_000L
+        val arrivedNs = 2_000_000_000L
+        repeat(10) { clock.onAvOffsetSample(-55.0) }
+        val video = clock.videoTargetNanos(ptsUs, arrivedNs + 13_000_000L, arrivedNs)
+        val audio = clock.audioTargetNanos(ptsUs, arrivedNs)
+        val separationMs = (video - audio) / 1_000_000L
+        assertTrue(
+            "video must wait for late audio by the correction, was $separationMs ms",
+            separationMs >= 20L,
+        )
+        assertTrue(
+            "correction must be bounded, was ${clock.avCorrectionMs} ms",
+            clock.avCorrectionMs <= 40L,
+        )
+    }
+
+    @Test
+    fun avAnchorIsOffByDefault() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 150_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        clock.setFrameRate(60)
+        repeat(10) { clock.onAvOffsetSample(-90.0) }
+        val arrivedNs = 2_000_000_000L
+        val video = clock.videoTargetNanos(10_000_000L, arrivedNs + 13_000_000L, arrivedNs)
+        val audio = clock.audioTargetNanos(10_000_000L, arrivedNs)
+        assertEquals(0L, clock.avCorrectionMs)
+        assertEquals(video, audio)
+    }
+
+    @Test
+    fun avCorrectionIsReleasedWhenAudioStops() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 150_000_000L,
+            initialDelayNs = 25_000_000L,
+            avAnchorEnabled = true,
+        )
+        clock.setFrameRate(60)
+        var ptsUs = 10_000_000L
+        var arrival = 2_000_000_000L
+        repeat(10) { clock.onAvOffsetSample(-55.0, arrival) }
+        assertTrue("correction should build, was ${clock.avCorrectionMs}", clock.avCorrectionMs > 0L)
+        repeat(20) {
+            ptsUs += 33_333L
+            arrival += 2_000_000_000L
+            clock.videoTargetNanos(ptsUs, arrival + 13_000_000L, arrival)
+        }
+        assertEquals(0L, clock.avCorrectionMs)
+    }
+
+    @Test
     fun diagnosticReportingProvidesTargetReasonWithoutAllocations() {
         val clock = PlaybackClock(
             minDelayNs = 8_000_000L,
