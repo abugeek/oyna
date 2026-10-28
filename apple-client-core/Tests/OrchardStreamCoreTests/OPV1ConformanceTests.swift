@@ -37,7 +37,7 @@ struct OPV1Vector {
 }
 
 enum OPV1VectorCorpus {
-    static let expectedCount = 44
+    static let expectedCount = 45
 
     static func named(_ name: String) throws -> OPV1Vector {
         guard let vector = try load().first(where: { $0.name == name }) else {
@@ -155,7 +155,7 @@ enum OPV1VectorCorpus {
 }
 
 final class OPV1ConformanceTests: XCTestCase {
-    func testCorpusHasFortyFourUniqueWellFormedEntries() throws {
+    func testCorpusHasFortyFiveUniqueWellFormedEntries() throws {
         let vectors = try OPV1VectorCorpus.load()
         XCTAssertEqual(vectors.count, OPV1VectorCorpus.expectedCount)
         XCTAssertEqual(Set(vectors.map(\.name)).count, vectors.count)

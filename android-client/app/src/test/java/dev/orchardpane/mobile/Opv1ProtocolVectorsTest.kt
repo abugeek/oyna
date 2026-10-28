@@ -21,7 +21,7 @@ class Opv1ProtocolVectorsTest {
             ?: error("resource opv1-vectors.json not found in test classpath")
         val jsonText = stream.bufferedReader().use { it.readText() }
         val array = JSONArray(jsonText)
-        assertEquals(44, array.length())
+        assertEquals(45, array.length())
 
         var decodedCount = 0
         var errorCount = 0
