@@ -1,15 +1,20 @@
 import { useState, useEffect, useCallback, type FC } from "react";
 import type { DisplayInfo, HostAddressInfo, HostStatus } from "../types/ipc";
-import { ipc, useIpcEvent } from "../lib/ipc";
+import { ipc, useIpcEvent, warnOnReject } from "../lib/ipc";
 
 export const HostControlPanel: FC = () => {
   const [running, setRunning] = useState<boolean>(false);
   const [displays, setDisplays] = useState<DisplayInfo[]>([]);
   const [hostAddresses, setHostAddresses] = useState<HostAddressInfo[]>([]);
   const [selectedDisplayId, setSelectedDisplayId] = useState<number>(1);
-  const [pinValue, setPinValue] = useState<string>(() =>
+  const [initialPin, setInitialPin] = useState<string>(() =>
     Math.floor(100000 + Math.random() * 900000).toString(),
   );
+  const [livePin, setLivePin] = useState<string | null>(null);
+  const [pinActive, setPinActive] = useState<boolean>(false);
+  const [attemptsRemaining, setAttemptsRemaining] = useState<number | null>(null);
+  const [expiresAtMs, setExpiresAtMs] = useState<number | null>(null);
+  const [currentTime, setCurrentTime] = useState<number>(() => Date.now());
   const [copiedPin, setCopiedPin] = useState<boolean>(false);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const [askFirst, setAskFirst] = useState<boolean>(false);
@@ -18,6 +23,35 @@ export const HostControlPanel: FC = () => {
   const [busy, setBusy] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [hostStatus, setHostStatus] = useState<HostStatus | null>(null);
+
+  const clearPanelState = useCallback(() => {
+    setRunning(false);
+    setHostStatus(null);
+    setLivePin(null);
+    setPinActive(false);
+    setExpiresAtMs(null);
+    setAttemptsRemaining(null);
+    setCopiedPin(false);
+    setCopiedLink(false);
+    setInitialPin(Math.floor(100000 + Math.random() * 900000).toString());
+  }, []);
+
+  useEffect(() => {
+    if (expiresAtMs === null) {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      setCurrentTime(Date.now());
+    }, 1000);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [expiresAtMs]);
+
+  const remainingSeconds =
+    expiresAtMs !== null
+      ? Math.max(0, Math.ceil((expiresAtMs - currentTime) / 1000))
+      : null;
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -72,24 +106,40 @@ export const HostControlPanel: FC = () => {
   }, [refreshStatus]);
 
   useIpcEvent("host-started", () => {
-    void refreshStatus();
+    void refreshStatus().catch(warnOnReject("refreshStatus"));
   }, [refreshStatus]);
 
   useIpcEvent("host-stopped", () => {
-    void refreshStatus();
-  }, [refreshStatus]);
+    clearPanelState();
+    void refreshStatus().catch(warnOnReject("refreshStatus"));
+  }, [clearPanelState, refreshStatus]);
 
   useIpcEvent("host-guest-connected", () => {
-    void refreshStatus();
+    void refreshStatus().catch(warnOnReject("refreshStatus"));
   }, [refreshStatus]);
 
   useIpcEvent("host-guest-disconnected", () => {
-    void refreshStatus();
+    void refreshStatus().catch(warnOnReject("refreshStatus"));
   }, [refreshStatus]);
 
   useIpcEvent("host-display-switched", () => {
-    void refreshStatus();
+    void refreshStatus().catch(warnOnReject("refreshStatus"));
   }, [refreshStatus]);
+
+  useIpcEvent("host-pin-updated", (payload) => {
+    if (payload.active && payload.pin) {
+      setCurrentTime(Date.now());
+      setLivePin(payload.pin);
+      setPinActive(true);
+      setAttemptsRemaining(payload.attempts_remaining);
+      setExpiresAtMs(payload.expires_at_ms);
+    } else {
+      setLivePin(null);
+      setPinActive(false);
+      setAttemptsRemaining(null);
+      setExpiresAtMs(null);
+    }
+  });
 
   const handleKickGuest = async (guestId: string) => {
     setError(null);
@@ -150,15 +200,14 @@ export const HostControlPanel: FC = () => {
     try {
       if (running) {
         await ipc("stop_hosting");
-        setRunning(false);
-        setHostStatus(null);
+        clearPanelState();
       } else {
         const fps = modePreset === "game" ? 120 : 60;
         const bitrateKbps = modePreset === "game" ? 80_000 : 50_000;
         const status = await ipc("start_hosting", {
           req: {
             display_id: selectedDisplayId,
-            auth_mode: { Pin: pinValue },
+            auth_mode: { Pin: initialPin },
             port: 5901,
             default_view_only: viewOnly,
             mode: modePreset,
@@ -168,7 +217,7 @@ export const HostControlPanel: FC = () => {
         });
         setHostStatus(status);
         setRunning(true);
-        console.info(`Started hosting at ${fps}fps / ${bitrateKbps}kbps with PIN ${pinValue}`);
+        console.info(`Started hosting at ${fps}fps / ${bitrateKbps}kbps`);
       }
     } catch (err: unknown) {
       setError(String(err));
@@ -178,8 +227,9 @@ export const HostControlPanel: FC = () => {
   };
 
   const copyPin = async () => {
+    if (!livePin) return;
     try {
-      await navigator.clipboard.writeText(pinValue);
+      await navigator.clipboard.writeText(livePin);
       setCopiedPin(true);
       setTimeout(() => setCopiedPin(false), 2000);
     } catch (err: unknown) {
@@ -187,15 +237,20 @@ export const HostControlPanel: FC = () => {
     }
   };
 
-  const generateNewPin = () => {
-    const num = Math.floor(100000 + Math.random() * 900000);
-    setPinValue(num.toString());
+  const handleRotatePin = async () => {
+    setError(null);
+    try {
+      await ipc("rotate_host_pin");
+    } catch (err: unknown) {
+      setError(String(err));
+    }
   };
 
   const copyInviteLink = async () => {
+    if (!livePin) return;
     const bestIp = hostAddresses.find((a) => a.is_vpn_or_tailscale)?.ip || hostAddresses[0]?.ip || "127.0.0.1";
     const port = hostStatus?.bound_port || 5901;
-    const invite = `orchardpane://${bestIp}:${port}?pin=${pinValue}`;
+    const invite = `orchardpane://${bestIp}:${port}?pin=${livePin}`;
     try {
       await navigator.clipboard.writeText(invite);
       setCopiedLink(true);
@@ -299,49 +354,73 @@ export const HostControlPanel: FC = () => {
             marginBottom: "24px",
           }}
         >
-          <div>
-            <div style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px" }}>
-              Pairing PIN (Give to viewer)
+          {pinActive && livePin ? (
+            <>
+              <div>
+                <div style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                  Pairing PIN (Give to viewer)
+                </div>
+                <div style={{ fontSize: "1.75rem", fontWeight: 800, color: "#38bdf8", letterSpacing: "4px", fontFamily: "monospace", marginTop: "4px" }}>
+                  {livePin.slice(0, 3)} {livePin.slice(3)}
+                </div>
+                <div style={{ fontSize: "0.75rem", color: "#94a3b8", marginTop: "4px", display: "flex", gap: "10px" }}>
+                  {remainingSeconds !== null && (
+                    <span>
+                      expires in {String(Math.floor(remainingSeconds / 60)).padStart(2, "0")}:{String(remainingSeconds % 60).padStart(2, "0")}
+                    </span>
+                  )}
+                  {attemptsRemaining !== null && (
+                    <span>
+                      {attemptsRemaining} attempt{attemptsRemaining === 1 ? "" : "s"} remaining
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: "8px" }}>
+                <button
+                  onClick={() => void copyPin()}
+                  style={{
+                    padding: "8px 14px",
+                    backgroundColor: copiedPin ? "#10b981" : "#1e293b",
+                    color: "#fff",
+                    border: "1px solid #334155",
+                    borderRadius: "8px",
+                    fontSize: "0.8125rem",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    transition: "background-color 0.2s",
+                  }}
+                >
+                  {copiedPin ? "✓ Copied" : "Copy PIN"}
+                </button>
+                <button
+                  onClick={() => void handleRotatePin()}
+                  style={{
+                    padding: "8px 12px",
+                    backgroundColor: "#1e293b",
+                    color: "#94a3b8",
+                    border: "1px solid #334155",
+                    borderRadius: "8px",
+                    fontSize: "0.8125rem",
+                    cursor: "pointer",
+                  }}
+                  title="Generate new PIN"
+                  aria-label="Generate new PIN"
+                >
+                  🔄
+                </button>
+              </div>
+            </>
+          ) : (
+            <div>
+              <div style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                Pairing PIN
+              </div>
+              <div style={{ fontSize: "0.875rem", color: "#94a3b8", marginTop: "6px" }}>
+                Pairing PIN is not active.
+              </div>
             </div>
-            <div style={{ fontSize: "1.75rem", fontWeight: 800, color: "#38bdf8", letterSpacing: "4px", fontFamily: "monospace", marginTop: "4px" }}>
-              {pinValue.slice(0, 3)} {pinValue.slice(3)}
-            </div>
-          </div>
-          <div style={{ display: "flex", gap: "8px" }}>
-            <button
-              onClick={() => void copyPin()}
-              style={{
-                padding: "8px 14px",
-                backgroundColor: copiedPin ? "#10b981" : "#1e293b",
-                color: "#fff",
-                border: "1px solid #334155",
-                borderRadius: "8px",
-                fontSize: "0.8125rem",
-                fontWeight: 600,
-                cursor: "pointer",
-                transition: "background-color 0.2s",
-              }}
-            >
-              {copiedPin ? "✓ Copied" : "Copy PIN"}
-            </button>
-            {!running && (
-              <button
-                onClick={generateNewPin}
-                style={{
-                  padding: "8px 12px",
-                  backgroundColor: "#1e293b",
-                  color: "#94a3b8",
-                  border: "1px solid #334155",
-                  borderRadius: "8px",
-                  fontSize: "0.8125rem",
-                  cursor: "pointer",
-                }}
-                title="Generate new PIN"
-              >
-                🔄
-              </button>
-            )}
-          </div>
+          )}
         </div>
 
         {/* Network Addresses & Invite Link */}
@@ -352,21 +431,23 @@ export const HostControlPanel: FC = () => {
                 Network IP Addresses
               </span>
               <div style={{ display: "flex", gap: "8px" }}>
-                <button
-                  onClick={() => void copyInviteLink()}
-                  style={{
-                    background: copiedLink ? "#10b981" : "rgba(59, 130, 246, 0.15)",
-                    border: copiedLink ? "1px solid #10b981" : "1px solid rgba(59, 130, 246, 0.3)",
-                    color: copiedLink ? "#fff" : "#60a5fa",
-                    borderRadius: "6px",
-                    padding: "4px 10px",
-                    fontSize: "0.75rem",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
-                >
-                  {copiedLink ? "✓ Invite Copied" : "📋 Copy Invite Link"}
-                </button>
+                {pinActive && livePin && (
+                  <button
+                    onClick={() => void copyInviteLink()}
+                    style={{
+                      background: copiedLink ? "#10b981" : "rgba(59, 130, 246, 0.15)",
+                      border: copiedLink ? "1px solid #10b981" : "1px solid rgba(59, 130, 246, 0.3)",
+                      color: copiedLink ? "#fff" : "#60a5fa",
+                      borderRadius: "6px",
+                      padding: "4px 10px",
+                      fontSize: "0.75rem",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {copiedLink ? "✓ Invite Copied" : "📋 Copy Invite Link"}
+                  </button>
+                )}
                 {running && (
                   <button
                     onClick={() => void handleSendHostClipboard()}

@@ -143,16 +143,18 @@ describe("ipc library helpers", () => {
       expect(isLegacyPairingRequired("legacy_pairing_required:prompt user")).toBe(true);
     });
 
-    it("matches temporary fallback phrase for unmerged WS-03c backend", () => {
+    it("rejects messages with only the old fallback phrase without prefix", () => {
       expect(
         isLegacyPairingRequired("192.168.1.10:5901 may only support legacy pairing; ask the user before allowing legacy pairing"),
-      ).toBe(true);
+      ).toBe(false);
+      expect(
+        isLegacyPairingRequired(new Error("host may only support legacy pairing; ask user")),
+      ).toBe(false);
     });
 
-    it("matches Error instances with prefix or fallback phrase in message", () => {
+    it("matches Error instances with prefix in message", () => {
       expect(new Error("legacy_pairing_required: host requires legacy pairing")).toBeInstanceOf(Error);
       expect(isLegacyPairingRequired(new Error("legacy_pairing_required: host requires legacy pairing"))).toBe(true);
-      expect(isLegacyPairingRequired(new Error("host may only support legacy pairing; ask user"))).toBe(true);
     });
 
     it("rejects unrelated errors and non-error values", () => {
