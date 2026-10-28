@@ -269,11 +269,10 @@ pub struct WindowsGdiCapturer {
     pool: FramePool,
 }
 
-// SAFETY: GDI handles are process-wide and not thread-affine. `capture_frame`
-// takes `&mut self`, so moving the capturer to another thread cannot create
-// concurrent access to its DCs or DIB bits. `Sync` is deliberately not
-// implemented: the raw `bits` pointer must only be used through `&mut self`.
-unsafe impl Send for WindowsGdiCapturer {}
+// WindowsGdiCapturer owns GDI handles (MemoryDc, ScreenDc, DibSection) which
+// have thread affinity under Win32 GDI (CreateCompatibleDC / SelectObject).
+// Therefore, WindowsGdiCapturer does not implement Send or Sync; callers must
+// keep it on the thread that created it.
 
 impl WindowsGdiCapturer {
     /// Create a new capturer for a specific display.
@@ -437,5 +436,39 @@ mod tests {
             after <= before.saturating_add(2),
             "GDI objects grew from {before} to {after} over 100 capturers"
         );
+    }
+
+    /// EXTRA-13 / RUST-12: Verify the dedicated-thread ownership model.
+    /// `WindowsGdiCapturer` is `!Send` and `!Sync` because Win32 memory DCs
+    /// have thread affinity. It must be created and driven on a dedicated
+    /// worker thread, with captured frames (`CapturedFrame: Send`) communicated
+    /// over channels.
+    #[test]
+    #[ignore = "needs an interactive display"]
+    fn gdi_capturer_runs_on_dedicated_thread_and_delivers_frames_via_channel() {
+        let Some(display) = enumerate_windows_displays().into_iter().next() else {
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let worker = std::thread::spawn(move || {
+            let mut capturer = WindowsGdiCapturer::new(&display).expect("create capturer");
+            let result = capturer.capture_frame();
+            tx.send(result).expect("send capture result over channel");
+        });
+        let result = rx.recv().expect("receive from owning thread");
+        match result {
+            Ok(frame) => {
+                assert!(frame.width > 0);
+                assert!(frame.height > 0);
+                assert!(!frame.rgba.is_empty());
+            }
+            Err(CaptureError::BitBlt) => {
+                // When running under a locked screen or non-interactive session,
+                // Win32 BitBlt fails with ERROR_ACCESS_DENIED (5). Creation and
+                // thread ownership succeeded.
+            }
+            Err(other) => panic!("unexpected capture error: {other:?}"),
+        }
+        worker.join().expect("join worker thread");
     }
 }

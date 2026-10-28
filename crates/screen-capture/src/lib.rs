@@ -176,7 +176,7 @@ pub fn exclude_window_from_capture(hwnd: isize, exclude: bool) -> bool {
 }
 
 /// Unified cross-platform screen capturer trait.
-pub trait ScreenCapturer: Send {
+pub trait ScreenCapturer {
     fn capture_frame(&mut self) -> Result<CapturedFrame, CaptureError>;
 }
 
