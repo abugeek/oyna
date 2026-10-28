@@ -91,14 +91,7 @@ class StreamClientPairingRetryTest {
                 putFloat(1280f)
                 putFloat(720f)
             }.array()
-            val ackPacket = ByteArray(4 + ackPayload.size).apply {
-                this[0] = StreamClient.TYPE_ACK.toByte()
-                this[1] = ((ackPayload.size shr 16) and 0xFF).toByte()
-                this[2] = ((ackPayload.size shr 8) and 0xFF).toByte()
-                this[3] = (ackPayload.size and 0xFF).toByte()
-                ackPayload.copyInto(this, 4)
-            }
-            stream.write(ackPacket)
+            stream.write(StreamClient.encodePacket(StreamClient.TYPE_ACK, ackPayload))
             stream.flush()
         }
     }
@@ -370,6 +363,7 @@ class StreamClientPairingRetryTest {
     fun reconnectDelaySequenceBacksOffAndResets() {
         val recordedDelays = CopyOnWriteArrayList<Long>()
         val delayCount = CountDownLatch(5)
+        val serverReadyLatch = CountDownLatch(1)
         val resetDelayLatch = CountDownLatch(1)
         var serverListening = false
 
@@ -384,6 +378,9 @@ class StreamClientPairingRetryTest {
             delayFn = { ms ->
                 recordedDelays.add(ms)
                 delayCount.countDown()
+                if (recordedDelays.size == 5) {
+                    serverReadyLatch.await(5, TimeUnit.SECONDS)
+                }
                 if (serverListening) {
                     resetDelayLatch.countDown()
                 }
@@ -414,6 +411,7 @@ class StreamClientPairingRetryTest {
                     }
                 }
             }
+            serverReadyLatch.countDown()
 
             assertTrue("Must capture post-reset reconnect delay", resetDelayLatch.await(5, TimeUnit.SECONDS))
             assertEquals(
