@@ -23,6 +23,10 @@ serde_json.workspace = true
 name = "fragment"
 harness = false
 
+[[bench]]
+name = "latency"
+harness = false
+
 [features]
 default = []
 android-jni = ["dep:jni"]

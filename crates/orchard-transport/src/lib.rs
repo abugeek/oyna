@@ -21,6 +21,7 @@ pub mod crypto;
 pub mod fec;
 pub mod ffi;
 pub mod fragment;
+pub mod latency;
 pub mod nack;
 pub mod opv1;
 pub mod pacer;
