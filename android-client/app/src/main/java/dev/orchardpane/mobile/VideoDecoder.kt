@@ -54,6 +54,7 @@ class VideoDecoder(
     )
 
     private val feedTimes = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+    private val arrivalTimes = java.util.concurrent.ConcurrentHashMap<Long, Long>()
     private val releaseTimes = java.util.concurrent.ConcurrentHashMap<Long, ReleaseStamp>()
 
     @Volatile
@@ -367,6 +368,11 @@ class VideoDecoder(
             val oldest = feedTimes.keys().nextElement()
             feedTimes.remove(oldest)
         }
+        arrivalTimes[frame.ptsUs] = frame.arrivedNs
+        if (arrivalTimes.size > 120) {
+            val oldest = arrivalTimes.keys().nextElement()
+            arrivalTimes.remove(oldest)
+        }
         inFlight.incrementAndGet()
         telemetry?.onFed(frame.ptsUs, nowNs)
         return true
@@ -393,7 +399,11 @@ class VideoDecoder(
                             val decodeUs = ((readyNs - fedNs) / 1000L).coerceAtLeast(0L)
                             latencyWindow?.record(LatencyStage.DECODE, decodeUs)
                         }
-                        val targetNs = clock.videoTargetNanos(info.presentationTimeUs, readyNs)
+                        val targetNs = clock.videoTargetNanos(
+                            info.presentationTimeUs,
+                            readyNs,
+                            arrivalTimes.remove(info.presentationTimeUs) ?: readyNs,
+                        )
                         val releaseNs = when (presentMode) {
                             PRESENT_MODE_IMMEDIATE -> readyNs
                             PRESENT_MODE_TARGET_RAW -> maxOf(targetNs, readyNs)
@@ -447,6 +457,7 @@ class VideoDecoder(
         outputThread = null
         renderThread = null
         feedTimes.clear()
+        arrivalTimes.clear()
         releaseTimes.clear()
         CodecLifecycle.teardownMediaCodec(
             tag = TAG,

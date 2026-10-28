@@ -2,6 +2,7 @@ package dev.orchardpane.mobile
 
 import android.util.Log
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Per-second video pipeline telemetry, logged under the `OrchardStats` tag.
@@ -56,6 +57,14 @@ class StreamTelemetry(
     private var hostSkips = 0
     private val arrivalGapsUs = IntSamples()
     private val excessDelayUs = IntSamples()
+    /** |arrival gap - PTS gap|: transit change with the source cadence removed. */
+    private val transitDeltaUs = IntSamples()
+    /** |this arrival gap - the previous one|: raw arrival timing noise. */
+    private val arrivalJitterUs = IntSamples()
+    /** |this PTS gap - the previous one|: irregular source cadence. */
+    private val ptsCadenceJitterUs = IntSamples()
+    private var previousArrivalGapUs = -1
+    private var previousPtsGapUs = -1
     private var windowMinDelayUs = Long.MAX_VALUE
     private val baselineMins = ArrayDeque<Long>()
 
@@ -165,6 +174,11 @@ class StreamTelemetry(
                 arrivalGapsUs.clear()
                 ptsGapsUs.clear()
                 excessDelayUs.clear()
+                transitDeltaUs.clear()
+                arrivalJitterUs.clear()
+                ptsCadenceJitterUs.clear()
+                previousArrivalGapUs = -1
+                previousPtsGapUs = -1
                 arrivalByPts.clear()
                 fedByPts.clear()
                 lastVideoPtsUs = Long.MIN_VALUE
@@ -176,7 +190,12 @@ class StreamTelemetry(
             if (keyframe) arrivedKeyframes++
             videoBytes += bytes
             if (lastArrivalNs != 0L) {
-                arrivalGapsUs.add(((nowNs - lastArrivalNs) / 1_000L).toInt())
+                val arrivalGapUs = ((nowNs - lastArrivalNs) / 1_000L).toInt()
+                arrivalGapsUs.add(arrivalGapUs)
+                if (previousArrivalGapUs >= 0) {
+                    arrivalJitterUs.add(abs(arrivalGapUs - previousArrivalGapUs))
+                }
+                previousArrivalGapUs = arrivalGapUs
             }
             lastArrivalNs = nowNs
             if (windowFirstPtsUs == Long.MIN_VALUE) windowFirstPtsUs = ptsUs
@@ -185,6 +204,13 @@ class StreamTelemetry(
             if (lastPtsUs != Long.MIN_VALUE && ptsUs > lastPtsUs) {
                 val gapUs = ptsUs - lastPtsUs
                 ptsGapsUs.add(gapUs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                if (previousPtsGapUs >= 0) {
+                    ptsCadenceJitterUs.add(abs(gapUs.toInt() - previousPtsGapUs))
+                }
+                previousPtsGapUs = gapUs.toInt()
+                if (previousArrivalGapUs >= 0) {
+                    transitDeltaUs.add(abs(previousArrivalGapUs - gapUs.toInt()))
+                }
                 // The host skipped at least one source frame (capture or encode).
                 if (gapUs > 1_500_000L / fps) hostSkips++
             }
@@ -290,6 +316,9 @@ class StreamTelemetry(
                 append(" gap=").append(arrivalGapsUs.summaryMs())
                 append(" ptsgap=").append(ptsGapsUs.summaryMs()).append(" hskip=").append(hostSkips)
                 append(" qdelay=").append(excessDelayUs.summaryMs())
+                append(" jit=").append(transitDeltaUs.summaryMs())
+                append(" ajit=").append(arrivalJitterUs.summaryMs())
+                append(" pjit=").append(ptsCadenceJitterUs.summaryMs())
                 append(" fed=").append(fed).append(" dec=").append(decoded)
                 append(" drop=").append(Drop.entries.joinToString("/") { drops[it.ordinal].toString() })
                 append(" late=").append(lateReleases).append(':').append(releaseLateUs.summaryMs())
@@ -330,6 +359,11 @@ class StreamTelemetry(
             audioBytes = 0
             arrivalGapsUs.clear()
             ptsGapsUs.clear()
+            transitDeltaUs.clear()
+            arrivalJitterUs.clear()
+            ptsCadenceJitterUs.clear()
+            previousArrivalGapUs = -1
+            previousPtsGapUs = -1
             windowFirstPtsUs = Long.MIN_VALUE
             windowLastPtsUs = Long.MIN_VALUE
             windowPtsFrames = 0
