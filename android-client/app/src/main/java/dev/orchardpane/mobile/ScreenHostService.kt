@@ -421,6 +421,11 @@ class ScreenHostService : Service() {
                 socket.close()
                 return
             }
+            if (hello.size > MAX_HELLO_PAYLOAD) {
+                Log.w(TAG, "hello payload ${hello.size} exceeds policy cap $MAX_HELLO_PAYLOAD")
+                socket.close()
+                return
+            }
             val request = HelloRequest.parse(hello)
             if (request == null || request.version != 1) {
                 session.send(packet(TYPE_ACK, helloAck(STATUS_BAD_REQUEST, session)))
@@ -498,11 +503,10 @@ class ScreenHostService : Service() {
                 val (type, payload) = readPacket(input)
                 when (type) {
                     TYPE_PING -> {
-                        val reply = ByteBuffer.allocate(24)
-                        reply.put(payload, 0, minOf(8, payload.size)).position(8)
-                        reply.putLong(SystemClock.elapsedRealtimeNanos() / 1000)
-                        reply.putLong(SystemClock.elapsedRealtimeNanos() / 1000)
-                        session.send(packet(TYPE_PONG, reply.array()))
+                        val clientSendUs = Opv1Protocol.PingPayload.parse(payload)
+                        val nowUs = SystemClock.elapsedRealtimeNanos() / 1000
+                        val reply = Opv1Protocol.PongPayload.encode(clientSendUs, nowUs, nowUs)
+                        session.send(packet(TYPE_PONG, reply))
                     }
                     TYPE_CONTROL -> handleControl(session, payload)
                     TYPE_NACK -> handleNack(session, payload)
@@ -605,35 +609,41 @@ class ScreenHostService : Service() {
     }
 
     private fun handleControl(session: ClientSession, payload: ByteArray) {
-        if (payload.isEmpty()) return
-        val value = if (payload.size >= 5) ByteBuffer.wrap(payload).getInt(1) else 0
-        when (payload[0].toInt()) {
+        val control = Opv1Protocol.ControlPayload.parse(payload) ?: return
+        when (control.command) {
             CONTROL_KEYFRAME -> requestKeyframe()
             CONTROL_CAPABILITIES -> session.send(capabilitiesPacket())
             CONTROL_AUDIO -> {
                 // 2 = Opus, only offered over OPV2 UDP; anything else turns audio off.
-                val wantOpus = value == 2 && session.sender != null && audio?.available == true
+                val wantOpus = control.value == 2L && session.sender != null && audio?.available == true
                 session.audioOn = wantOpus
                 if (wantOpus) audio?.start() else audio?.stop()
                 Log.i(TAG, "viewer audio: ${if (wantOpus) "Opus over UDP" else "off"}")
             }
+            else -> Unit // D-09: unknown command ignored, connection stays open
         }
     }
 
     private fun handleMouse(session: ClientSession, payload: ByteArray) {
-        if (session.viewOnly || payload.size < 12) return
+        if (session.viewOnly) return
+        val mouse = Opv1Protocol.MousePayload.parse(payload) ?: return // D-08: unknown mouse action ignored
         val service = RemoteInputService.instance ?: return
-        val b = ByteBuffer.wrap(payload)
         service.pointer(
-            b.getShort(0).toInt() and 0xFFFF, b.getShort(2).toInt() and 0xFFFF,
-            payload[4].toInt() and 0xFF, payload[5].toInt() and 0xFF, b.getShort(10).toInt(), width, height,
+            mouse.x and 0xFFFF,
+            mouse.y and 0xFFFF,
+            mouse.buttons,
+            mouse.action,
+            mouse.scrollY,
+            width,
+            height,
         )
     }
 
     private fun handleKey(session: ClientSession, payload: ByteArray) {
-        if (session.viewOnly || payload.size < 6) return
+        if (session.viewOnly) return
+        val key = Opv1Protocol.KeyPayload.parse(payload) ?: return
         val service = RemoteInputService.instance ?: return
-        service.key(payload[0].toInt() != 0, ByteBuffer.wrap(payload).getInt(2).toLong() and 0xFFFFFFFFL)
+        service.key(key.down, key.keysym)
     }
 
     private fun capabilitiesPacket(): ByteArray {
@@ -646,22 +656,22 @@ class ScreenHostService : Service() {
 
     private fun handleNack(session: ClientSession, payload: ByteArray) {
         val sender = session.sender ?: return
-        if (payload.size < 7) return
-        val buffer = ByteBuffer.wrap(payload)
-        val frameId = buffer.getInt(0)
-        val groupId = buffer.getShort(4).toInt() and 0xFFFF
-        val count = payload[6].toInt() and 0xFF
-        if (count == 0 || payload.size != 7 + count) return
-        sender.nack(frameId, groupId, payload.copyOfRange(7, 7 + count))
+        val nack = Opv1Protocol.NackPayload.parse(payload) ?: return // D-10: exactly 7 + count
+        sender.nack(nack.frameId, nack.groupId, nack.indices)
     }
 
     private fun handleFeedback(session: ClientSession, payload: ByteArray) {
         val sender = session.sender ?: return
-        if (payload.size < 28) return
-        val b = ByteBuffer.wrap(payload)
+        val feedback = Opv1Protocol.FeedbackPayload.parse(payload) ?: return
         val decision = sender.feedback(
-            b.getInt(0), b.getInt(4), b.getInt(8), b.getInt(12), b.getInt(16), b.getInt(20),
-            b.getShort(24).toInt() and 0xFFFF, b.getShort(26).toInt() and 0xFFFF,
+            feedback.receivedPackets.toInt(),
+            feedback.lostPackets.toInt(),
+            feedback.nackRequests.toInt(),
+            feedback.fecRecoveredPackets.toInt(),
+            feedback.rttMs.toInt(),
+            feedback.arrivalGapP95Ms.toInt(),
+            feedback.decodeQueueDepth,
+            feedback.playoutQueueDepth,
         ) ?: return
         if (!decision.changed) return
         val target = decision.bitrateBps.coerceIn(1_000_000, session.bitrateCap)
@@ -774,20 +784,23 @@ class ScreenHostService : Service() {
     private fun helloAck(status: Int, session: ClientSession): ByteArray {
         val sender = session.sender
         val nonce = if (sender != null) session.sessionNonce else null
-        val ack = ByteBuffer.allocate(25 + (nonce?.size ?: 0))
-        ack.put(status.toByte())
-        ack.put(1) // H.264
-        ack.putShort(width.toShort()).putShort(height.toShort()).putShort(FPS.toShort())
-        ack.putInt(0) // display id
-        ack.putFloat(width.toFloat()).putFloat(height.toFloat())
-        ack.put(if (sender != null) 1 else 0) // transport: 1 = OPV2 UDP
-        ack.put(0) // pointer coordinates are video pixels
-        ack.putShort((sender?.localPort ?: 0).toShort())
         var flags = if (sender != null && mediaToken() != null) UPLINK_NACK else 0
         if (nonce != null) flags = flags or SESSION_KEYS
-        ack.put(flags.toByte())
-        if (nonce != null) ack.put(nonce)
-        return ack.array()
+        return Opv1Protocol.HelloAckPayload(
+            status = status,
+            codec = 1, // H.264
+            width = width,
+            height = height,
+            fps = FPS,
+            displayId = 0L,
+            displayWidthPts = width.toFloat(),
+            displayHeightPts = height.toFloat(),
+            transport = if (sender != null) 1 else 0,
+            inputSpace = 0, // pointer coordinates are video pixels
+            udpSourcePort = sender?.localPort ?: 0,
+            uplinkFlags = flags,
+            sessionNonce = nonce,
+        ).encode()
     }
 
     override fun onDestroy() {
@@ -923,21 +936,15 @@ class ScreenHostService : Service() {
     ) {
         companion object {
             fun parse(payload: ByteArray): HelloRequest? {
-                if (payload.size < 14) return null
-                val b = ByteBuffer.wrap(payload)
-                val flags = payload[3].toInt() and 0xFF
-                var port: Int? = null
-                var session: Int? = null
-                if (flags and 0x02 != 0) {
-                    if (payload.size < 21) return null
-                    port = b.getShort(15).toInt() and 0xFFFF
-                    session = b.getInt(17)
-                    if (port == 0 || session == 0) { port = null; session = null }
-                }
+                val parsed = Opv1Protocol.HelloPayload.parse(payload) ?: return null
                 return HelloRequest(
-                    b.getShort(0).toInt() and 0xFFFF, b.getShort(4).toInt() and 0xFFFF,
-                    b.getShort(6).toInt() and 0xFFFF, b.getInt(10), port, session,
-                    flags and 0x04 != 0,
+                    version = parsed.version,
+                    width = parsed.width,
+                    height = parsed.height,
+                    bitrateKbps = parsed.bitrateKbps,
+                    udpPort = parsed.udpPort?.takeIf { it != 0 && (parsed.udpSession ?: 0) != 0 },
+                    udpSession = parsed.udpSession?.takeIf { it != 0 && (parsed.udpPort ?: 0) != 0 },
+                    wantsSessionKeys = parsed.sessionKeys,
                 )
             }
         }
@@ -1010,29 +1017,12 @@ class ScreenHostService : Service() {
         fun size(): Int = queue.size
     }
 
-    private fun packet(type: Int, payload: ByteArray): ByteArray {
-        val out = ByteBuffer.allocate(16 + payload.size)
-        out.put(MAGIC).put(type.toByte()).put(0).putShort(0).putInt(0).putInt(payload.size).put(payload)
-        return out.array()
-    }
+    private fun packet(type: Int, payload: ByteArray): ByteArray =
+        Opv1Protocol.encode(Opv1Protocol.PacketType.fromWire(type), payload = payload)
 
     private fun readPacket(input: InputStream): Pair<Int, ByteArray> {
-        val header = readFully(input, 16)
-        require(header.copyOfRange(0, 4).contentEquals(MAGIC)) { "bad magic" }
-        val length = ByteBuffer.wrap(header, 12, 4).int
-        require(length in 0..MAX_PAYLOAD) { "bad length $length" }
-        return header[4].toInt() to readFully(input, length)
-    }
-
-    private fun readFully(input: InputStream, count: Int): ByteArray {
-        val bytes = ByteArray(count)
-        var offset = 0
-        while (offset < count) {
-            val read = input.read(bytes, offset, count - offset)
-            if (read < 0) throw EOFException("connection closed")
-            offset += read
-        }
-        return bytes
+        val packet = Opv1Protocol.decodePacket(input)
+        return packet.kind.wireId to packet.payload
     }
 
     companion object {
@@ -1051,9 +1041,9 @@ class ScreenHostService : Service() {
         private const val FPS = 30
         private const val BITRATE = 8_000_000
         private const val MAX_LONG_SIDE = 1280
-        private const val MAX_PAYLOAD = 1 shl 20
+        private const val MAX_HELLO_PAYLOAD = 4096
         private const val MAX_GOP_FRAMES = 150
-        private val MAGIC = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
+        internal val MAGIC = Opv1Protocol.MAGIC
         private const val TYPE_HELLO = 1
         private const val TYPE_ACK = 2
         private const val TYPE_VIDEO = 3
