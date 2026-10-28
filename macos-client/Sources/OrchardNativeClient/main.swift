@@ -172,6 +172,9 @@ private final class HostConnection {
         self.bitrate = bitrate
         self.renderer = renderer
         self.latency = latency
+        renderer.onKeyframeRequest = { [weak self] in
+            self?.requestKeyframe()
+        }
     }
 
     deinit {
@@ -194,6 +197,7 @@ private final class HostConnection {
             stopped = true
             policy.shutdown()
             stopPings()
+            renderer.setConnectionReady(false)
             retryTimer?.cancel()
             retryTimer = nil
             if let connection {
@@ -229,6 +233,7 @@ private final class HostConnection {
         case .ready:
             policy.connectionReady(at: monotonicMicroseconds())
             log("connected to \(host):\(port) (attempt \(policy.attempt))")
+            renderer.setConnectionReady(true)
             sendHello()
             startPings()
             receive(from: connection)
@@ -253,6 +258,7 @@ private final class HostConnection {
         guard self.connection === connection else { return }
         self.connection = nil
         stopPings()
+        renderer.setConnectionReady(false)
         connection.stateUpdateHandler = nil
         connection.cancel()
         let decision = policy.connectionFailed(
@@ -345,6 +351,16 @@ private final class HostConnection {
     ) {
         send(OPV1Packet.mouse(x: x, y: y, buttons: buttons, action: action,
                               scrollX: scrollX, scrollY: scrollY).encoded)
+    }
+
+    /// Sends the shared control command 1, but only while the connection is
+    /// ready. The renderer's policy has already rate-limited the request.
+    private func requestKeyframe() {
+        queue.async { [weak self] in
+            guard let self, self.policy.pingsAllowed, self.connection != nil else { return }
+            let packet = OPV1Packet.control(ControlCommand.requestKeyframe.rawValue)
+            self.send(packet.encoded, reportFailure: false)
+        }
     }
 
     private func receive(from activeConnection: NWConnection) {
@@ -444,6 +460,15 @@ private final class NativeRenderer {
     private var decompressionSession: VTDecompressionSession?
     private var loggedHardwareStatus = false
     private let latency: ClientLatency
+    private var recovery = DecodeRecoveryPolicy()
+    /// Set by HostConnection; called on the renderer queue when the policy asks
+    /// for a keyframe. The connection layer checks readiness again.
+    var onKeyframeRequest: (() -> Void)?
+    /// Diagnostic fault injection (`ORCHARD_FAULT_DROP_FRAMES`): drop this many
+    /// consecutive non-key access units once per 10 s before the decoder.
+    private let faultDropCount: Int
+    private var faultDropsRemaining = 0
+    private var lastFaultDropUs: UInt64 = 0
     private var fps: Int = 120
     private var frames: UInt64 = 0
     private var keyframes: UInt64 = 0
@@ -451,9 +476,14 @@ private final class NativeRenderer {
 
     init(latency: ClientLatency) {
         self.latency = latency
+        let rawFaults = ProcessInfo.processInfo.environment["ORCHARD_FAULT_DROP_FRAMES"] ?? ""
+        self.faultDropCount = min(max(Int(rawFaults) ?? 0, 0), 600)
         displayLayer.videoGravity = .resizeAspect
         displayLayer.backgroundColor = NSColor.black.cgColor
         displayLayer.isOpaque = true
+        if faultDropCount > 0 {
+            log("fault injection enabled: drop \(faultDropCount) non-key access units every 10 s")
+        }
     }
 
     deinit {
@@ -490,13 +520,35 @@ private final class NativeRenderer {
                 self.decompressionSession = nil
             }
             self.formatDescription = nil
+            self.recovery.resetForNewSession()
             self.displayLayer.flush()
+        }
+    }
+
+    /// Tracks the TCP connection state for the decode-recovery policy: no
+    /// keyframe request is sent while disconnected.
+    func setConnectionReady(_ ready: Bool) {
+        queue.async { [weak self] in
+            self?.recovery.setConnected(ready)
         }
     }
 
     func push(accessUnit: Data, ptsUs: UInt64, keyframe: Bool) {
         queue.async { [weak self] in
             guard let self else { return }
+            let now = monotonicMicroseconds()
+            let frame = self.recovery.videoFrame(isKeyframe: keyframe, at: now)
+            if let recovered = frame.recoveredAfterMicroseconds {
+                let status = frame.lastStatus.map(String.init) ?? "unknown"
+                log("decode failed (\(status)) x \(frame.burstFailures), requested keyframe "
+                    + "\(frame.burstRequests)x, recovered after \(recovered / 1_000) ms")
+            }
+            if frame.decision == .dropWaitingForKeyframe {
+                return
+            }
+            if self.shouldInjectFault(now: now, keyframe: keyframe) {
+                return
+            }
             let nals = (keyframe || self.frames == 0) ? splitAnnexB(accessUnit) : []
             if self.frames == 0 {
                 log("first video frame bytes=\(accessUnit.count) nals=\(nals.count) key=\(keyframe)")
@@ -554,7 +606,7 @@ private final class NativeRenderer {
                 log("frame \(self.frames - 1) encoded=\(encodedSize) pts=\(ptsUs)")
             }
             if let session = self.decompressionSession {
-                self.decode(session: session, sampleBuffer: sampleBuffer, ptsUs: ptsUs)
+                self.decode(session: session, sampleBuffer: sampleBuffer)
             } else {
                 self.enqueueCompressed(sampleBuffer)
             }
@@ -562,14 +614,35 @@ private final class NativeRenderer {
         }
     }
 
+    /// Diagnostic-only: drops N consecutive non-key access units before the
+    /// decoder at most once per 10 s, to provoke reference loss. Off unless
+    /// `ORCHARD_FAULT_DROP_FRAMES` is set to a positive number.
+    private func shouldInjectFault(now: UInt64, keyframe: Bool) -> Bool {
+        guard faultDropCount > 0 else { return false }
+        if keyframe {
+            faultDropsRemaining = 0
+            return false
+        }
+        if faultDropsRemaining > 0 {
+            faultDropsRemaining -= 1
+            return true
+        }
+        guard lastFaultDropUs == 0 || now &- lastFaultDropUs >= 10_000_000 else {
+            return false
+        }
+        lastFaultDropUs = now
+        faultDropsRemaining = faultDropCount - 1
+        log("fault injection: dropping \(faultDropCount) non-key access units")
+        return true
+    }
+
     /// Decodes with VideoToolbox so `decode_us` is a real measurement. The
-    /// display layer receives decoded BGRA frames; if the decoder cannot be
-    /// created, the compressed frame still goes to the layer and decode_us is
-    /// reported as not measured.
+    /// display layer receives decoded NV12 frames. A decode error enters the
+    /// recovery policy and drops access units until the requested keyframe;
+    /// the compressed fallback is used only when no decoder could be created.
     private func decode(
         session: VTDecompressionSession,
-        sampleBuffer: CMSampleBuffer,
-        ptsUs: UInt64
+        sampleBuffer: CMSampleBuffer
     ) {
         let submitUs = monotonicMicroseconds()
         var infoFlags: VTDecodeInfoFlags = []
@@ -583,8 +656,7 @@ private final class NativeRenderer {
             let finishedUs = monotonicMicroseconds()
             let decodeUs = finishedUs >= submitUs ? finishedUs - submitUs : 0
             guard status == noErr, let imageBuffer else {
-                log("VideoToolbox decode failed: \(status) pts=\(ptsUs)")
-                self.enqueueCompressed(sampleBuffer)
+                self.recordDecodeFailure(status: status)
                 return
             }
             self.logHardwareStatus(session)
@@ -592,8 +664,17 @@ private final class NativeRenderer {
             self.present(imageBuffer, presentationTime: presentationTime)
         }
         if status != noErr {
-            log("VTDecompressionSessionDecodeFrame failed: \(status)")
-            enqueueCompressed(sampleBuffer)
+            recordDecodeFailure(status: status)
+        }
+    }
+
+    /// One policy update per failure; only the policy decides when a keyframe
+    /// request is due, so a burst cannot send one request per frame.
+    private func recordDecodeFailure(status: OSStatus) {
+        let action = recovery.decodeFailed(
+            at: monotonicMicroseconds(), status: Int32(status))
+        if action.requestKeyframe {
+            onKeyframeRequest?()
         }
     }
 
@@ -653,6 +734,10 @@ private final class NativeRenderer {
         let now = Date()
         guard now.timeIntervalSince(lastLog) >= 1.0 else { return }
         log("frames=\(frames) keyframes=\(keyframes) layerStatus=\(displayLayer.status.rawValue)")
+        log("decode_errors=\(recovery.totalDecodeFailures) "
+            + "keyframe_requests=\(recovery.totalKeyframeRequests) "
+            + "decode_recoveries=\(recovery.totalRecoveries) "
+            + "decode_dropped=\(recovery.droppedFrames)")
         log(latency.summary())
         lastLog = now
     }
