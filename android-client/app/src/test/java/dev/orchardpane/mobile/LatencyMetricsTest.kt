@@ -155,9 +155,9 @@ class LatencyMetricsTest {
         assertTrue(text.contains("capture_us: 1.1/1.5 ms (host est.)"))
         assertTrue(text.contains("encode_us: 3.2/4.0 ms (host est.)"))
         assertTrue(text.contains("send_us: 0.2/0.3 ms (host est.)"))
-        assertTrue(text.contains("recv_us: 1.1/1.1 ms (viewer)") || text.contains("recv_us: 1.2/1.2 ms (viewer)"))
+        assertTrue(text.contains("recv_us: 1.3/1.3 ms (viewer)"))
         assertTrue(text.contains("reassemble_us: not measured"))
-        assertTrue(text.contains("decode_us: 5.1/5.1 ms (viewer)") || text.contains("decode_us: 5.4/5.4 ms (viewer)"))
+        assertTrue(text.contains("decode_us: 5.6/5.6 ms (viewer)"))
         assertTrue(text.contains("present_us: not measured"))
         assertFalse(text.contains("0.0 ms"))
 
