@@ -401,11 +401,19 @@ class AudioPlayer(
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .setBufferSizeInBytes(bufferSize)
                 .build()
+            val bytesPerFrame = channelCount * 2
+            val capacityFrames = bufferSize / bytesPerFrame
+            // Target low-latency audio buffer: ~24 ms (e.g. 1152 frames at 48kHz,
+            // or 2-3 fast mixer bursts). This avoids holding ~80ms in the device buffer.
+            val targetFrames = (rate * 24 / 1000).coerceAtLeast(192)
+            val actualFrames = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                val configured = created.setBufferSizeInFrames(targetFrames)
+                if (configured > 0) configured else capacityFrames
+            } else {
+                capacityFrames
+            }
             created.play()
-            // The buffer duration is the floor for how far the playhead can
-            // trail the write head. The hardware timestamp measurement below
-            // reports the real value; this is the scheduling fallback.
-            val bufferMs = bufferSize.toLong() * 1_000 / (rate.toLong() * channelCount * 2)
+            val bufferMs = actualFrames.toLong() * 1_000 / rate.toLong()
             track = created
             sampleRate = rate
             channels = channelCount
@@ -466,14 +474,14 @@ class AudioPlayer(
         private const val RESET_JUMP_NS = 2_000 * NANOS_PER_MILLI
 
         /** Write this far ahead of the packet's playout slot. */
-        private const val WRITE_SAFETY_NS = 40 * NANOS_PER_MILLI
+        private const val WRITE_SAFETY_NS = 20 * NANOS_PER_MILLI
         /**
          * Audio queued ahead of the playhead beyond this means the writer has
          * fallen behind (typically the connection-start packet burst). The
          * device buffer is then permanently full and `write()` blocks, so the
          * queue has to be flushed rather than written down.
          */
-        private const val MAX_BUFFERED_NS = 100 * NANOS_PER_MILLI
+        private const val MAX_BUFFERED_NS = 60 * NANOS_PER_MILLI
 
         /**
          * A packet whose slot is this far in the past cannot be played on

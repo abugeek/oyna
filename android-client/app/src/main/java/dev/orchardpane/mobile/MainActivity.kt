@@ -574,9 +574,9 @@ class MainActivity : ComponentActivity() {
             },
         )
         val initialJitterMs = when {
-            quality.maxJitterMs <= 80 -> 20L
-            quality.maxJitterMs <= 180 -> 35L
-            else -> 50L
+            quality.maxJitterMs <= 80 -> 15L
+            quality.maxJitterMs <= 180 -> 20L
+            else -> 35L
         }.coerceAtMost(quality.maxJitterMs.toLong())
         val clock = PlaybackClock(
             maxDelayNs = quality.maxJitterMs * 1_000_000L,
@@ -590,7 +590,9 @@ class MainActivity : ComponentActivity() {
             onKeyframeNeeded = { stream.requestKeyframe() },
             onDecoderUnsupported = { runOnUiThread { handleDecoderUnsupported() } },
             latencyWindow = stream.latencyWindow,
-        )
+        ).apply {
+            presentMode = intent.getIntExtra("presentMode", VideoDecoder.PRESENT_MODE_VSYNC_ALIGNED)
+        }
         stats.setLatencyProvider {
             val snapshot = stream.latencyWindow.takeSnapshot(1000L)
             LatencyFormatter.formatLatencyStages(snapshot, stream.lastHostWindow)
@@ -612,9 +614,9 @@ class MainActivity : ComponentActivity() {
         // packet against the queue actually inside AudioTrack, so this value
         // no longer adds latency once the stream is running.
         val audioLeadMs = when {
-            quality.maxJitterMs <= 80 -> 20
-            quality.maxJitterMs <= 180 -> 35
-            else -> 60
+            quality.maxJitterMs <= 80 -> 15
+            quality.maxJitterMs <= 180 -> 20
+            else -> 35
         }
         val player = AudioPlayer(clock, writeLeadMs = audioLeadMs).also { it.start() }
         client = stream
