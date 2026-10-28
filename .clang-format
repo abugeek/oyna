@@ -21,6 +21,6 @@ AlignAfterOpenBracket: Align
 BinPackArguments: true
 BinPackParameters: true
 IndentCaseLabels: false
-SortIncludes: CaseSensitive
+SortIncludes: Never
 IncludeBlocks: Preserve
 SpacesBeforeTrailingComments: 1
