@@ -185,16 +185,18 @@ private final class HostConnection {
         }
     }
 
-    /// Stops the retry loop, pings and the current socket. Idempotent.
+    /// Stops the retry loop, pings and the current socket. Idempotent. Uses a
+    /// synchronous hop so application termination cannot exit before the
+    /// timers and socket are cancelled.
     func shutdown() {
-        queue.async { [weak self] in
-            guard let self, !self.stopped else { return }
-            self.stopped = true
-            self.policy.shutdown()
-            self.stopPings()
-            self.retryTimer?.cancel()
-            self.retryTimer = nil
-            if let connection = self.connection {
+        queue.sync {
+            guard !stopped else { return }
+            stopped = true
+            policy.shutdown()
+            stopPings()
+            retryTimer?.cancel()
+            retryTimer = nil
+            if let connection {
                 self.connection = nil
                 connection.stateUpdateHandler = nil
                 connection.cancel()
