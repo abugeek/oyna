@@ -422,11 +422,11 @@ private final class NativeRenderer {
     ) {
         let submitUs = monotonicMicroseconds()
         var infoFlags: VTDecodeInfoFlags = []
-        let status = VTDecompressionSessionDecodeFrameWithOutputHandler(
+        let status = VTDecompressionSessionDecodeFrame(
             session,
-            sampleBuffer,
-            [],
-            &infoFlags
+            sampleBuffer: sampleBuffer,
+            flags: [],
+            infoFlagsOut: &infoFlags
         ) { [weak self] status, _, imageBuffer, presentationTime, _ in
             guard let self else { return }
             let finishedUs = monotonicMicroseconds()
