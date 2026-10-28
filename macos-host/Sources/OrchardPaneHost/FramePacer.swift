@@ -13,11 +13,12 @@ final class FramePacer {
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "orchardpane.frame-pacer", qos: .userInteractive)
     private let encodeQueue = DispatchQueue(label: "orchardpane.frame-encode", qos: .userInteractive)
-    private let emit: (CVPixelBuffer, UInt64) -> Void
+    private let emit: (CVPixelBuffer, UInt64, UInt32) -> Void
     private let maxInFlight: Int
     private var fps: Int
     private var timer: DispatchSourceTimer?
     private var pending: CVPixelBuffer?
+    private var pendingCaptureUs: UInt32 = 0
     private var last: CVPixelBuffer?
     private var lastRealNs: UInt64 = 0
     private var emitted: UInt64 = 0
@@ -34,7 +35,7 @@ final class FramePacer {
     private var lastLogNs: UInt64 = 0
     private var activity: NSObjectProtocol?
 
-    init(fps: Int, maxInFlight: Int = 4, emit: @escaping (CVPixelBuffer, UInt64) -> Void) {
+    init(fps: Int, maxInFlight: Int = 4, emit: @escaping (CVPixelBuffer, UInt64, UInt32) -> Void) {
         self.fps = max(1, fps)
         self.maxInFlight = max(1, maxInFlight)
         self.emit = emit
@@ -53,7 +54,7 @@ final class FramePacer {
     }
 
     /// Called from ScreenCaptureKit's serial capture queue.
-    func submit(_ buffer: CVPixelBuffer) {
+    func submit(_ buffer: CVPixelBuffer, captureUs: UInt32) {
         let now = DispatchTime.now().uptimeNanoseconds
         lock.lock()
         guard running else {
@@ -61,6 +62,7 @@ final class FramePacer {
             return
         }
         pending = buffer
+        pendingCaptureUs = captureUs
         lastRealNs = now
         lock.unlock()
     }
@@ -161,6 +163,8 @@ final class FramePacer {
         }
         let pendingFrame = pending
         pending = nil
+        let pendingCaptureUs = self.pendingCaptureUs
+        self.pendingCaptureUs = 0
         let lastFrame = last
         let withinWindow = lastFrame != nil && lastRealNs != 0 &&
             now &- lastRealNs <= 4 * intervalNs
@@ -173,7 +177,9 @@ final class FramePacer {
             emitted &+= 1
             lock.unlock()
             let pts = now / 1_000
-            encodeQueue.async { [weak self] in self?.emit(pendingFrame, pts) }
+            encodeQueue.async { [weak self] in
+                self?.emit(pendingFrame, pts, pendingCaptureUs)
+            }
             return
         }
         guard withinWindow, let lastFrame else { return }
@@ -187,13 +193,17 @@ final class FramePacer {
         let pts = now / 1_000
         encodeQueue.async { [weak self] in
             guard let self else { return }
+            let copyStartUs = hostMonotonicMicros()
             guard let copied = self.copyBuffer(lastFrame) else {
                 self.lock.lock()
                 self.emitted &-= 1
                 self.lock.unlock()
                 return
             }
-            self.emit(copied, pts)
+            // A repeated frame pays the pool copy in the capture stage.
+            let copyEndUs = hostMonotonicMicros()
+            let copyUs = copyEndUs >= copyStartUs ? copyEndUs - copyStartUs : 0
+            self.emit(copied, pts, UInt32(clamping: copyUs))
         }
     }
 

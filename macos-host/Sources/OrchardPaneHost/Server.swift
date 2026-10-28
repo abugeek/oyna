@@ -381,6 +381,12 @@ final class ClientSession {
     private var inputFrameSize = CGSize.zero
     private var restartingMedia = false
     private var lastUplinkLog = Date.distantPast
+    /// Per-frame host stage histograms and the last completed one-second window.
+    private let latencyWindow = LatencyWindow()
+    private let latencySampler: LatencySampler
+    private let latencyLock = NSLock()
+    private var latencySnapshot = LatencySnapshot(windowMilliseconds: 1_000, stages: [])
+    private var lastLatencyRotateUs: UInt64 = 0
 
     /// An authenticated OPV2 sender reads sealed client NACKs from its UDP
     /// socket, so the client can skip the TCP control stream for repairs.
@@ -401,6 +407,7 @@ final class ClientSession {
         self.options = options
         self.viewOnly = options.viewOnly
         self.mediaToken = nil
+        self.latencySampler = LatencySampler(interval: options.latencySample)
     }
 
     func run() {
@@ -593,10 +600,11 @@ final class ClientSession {
         activeBitrateKbps = bitrate
 
         if options.steadyCadence && fps <= 60 {
-            let pacer = FramePacer(fps: fps) { [weak encoder] pixelBuffer, ptsMicros in
+            let pacer = FramePacer(fps: fps) { [weak encoder] pixelBuffer, ptsMicros, captureUs in
                 encoder?.encode(pixelBuffer: pixelBuffer,
                                 ptsMicros: ptsMicros,
-                                captureHostUs: hostMonotonicMicros())
+                                captureHostUs: hostMonotonicMicros(),
+                                captureUs: captureUs)
             }
             framePacer = pacer
             pacer.start()
@@ -604,9 +612,11 @@ final class ClientSession {
             framePacer = nil
         }
         capturer.onFrame = { [weak self, weak encoder] pixelBuffer, time in
+            let captureStartUs = hostMonotonicMicros()
             guard let self else { return }
             if let pacer = self.framePacer {
-                pacer.submit(pixelBuffer)
+                pacer.submit(
+                    pixelBuffer, captureUs: Self.elapsedMicroseconds(since: captureStartUs))
                 return
             }
             guard let encoder else { return }
@@ -616,7 +626,8 @@ final class ClientSession {
                 : hostMonotonicMicros()
             encoder.encode(pixelBuffer: pixelBuffer,
                            ptsMicros: micros,
-                           captureHostUs: hostMonotonicMicros())
+                           captureHostUs: hostMonotonicMicros(),
+                           captureUs: Self.elapsedMicroseconds(since: captureStartUs))
         }
         capturer.onAudio = { [weak self, weak encoder] samples in
             guard let self, let encoder else { return }
@@ -1118,8 +1129,9 @@ final class ClientSession {
         guard let sender = udpSender else {
             return sendVideo(frame)
         }
-        let pts = UInt32(truncatingIfNeeded: frame.ptsMicros)
         let sendHostUs = hostMonotonicMicros()
+        let sendStartUs = hostMonotonicMicros()
+        let pts = UInt32(truncatingIfNeeded: frame.ptsMicros)
         let retained = RetainedFramePayload(frame.buffer)
         let context = Unmanaged.passRetained(retained).toOpaque()
         let result: Int32
@@ -1149,6 +1161,9 @@ final class ClientSession {
             releaseRetainedFramePayload(context)
             return false
         }
+        let sendUs = Self.elapsedMicroseconds(since: sendStartUs)
+        recordLatency(frame: frame, sendUs: sendUs, sendHostUs: sendHostUs)
+        maybeSendTiming(frame: frame, sendHostUs: sendHostUs, sendUs: sendUs)
         if result == 1 {
             // The bounded transport queue is full. Dropping the newest frame
             // keeps latency bounded; the next keyframe resynchronizes the
@@ -1159,11 +1174,10 @@ final class ClientSession {
             log("OPV2 UDP send failed (code \(result))")
             return false
         }
-        maybeSendTiming(frame: frame, sendHostUs: sendHostUs)
         return true
     }
 
-    private func maybeSendTiming(frame: VideoFrame, sendHostUs: UInt64) {
+    private func maybeSendTiming(frame: VideoFrame, sendHostUs: UInt64, sendUs: UInt32) {
         // Capture starts before the hello ACK is written. Never let a timing
         // packet overtake that ACK on the TCP stream, or the client will read
         // the timing packet as its handshake reply.
@@ -1180,38 +1194,112 @@ final class ClientSession {
         timingLock.unlock()
         guard due else { return }
 
-        let encodeUs = sendHostUs >= frame.captureHostUs
+        let captureToSendUs = sendHostUs >= frame.captureHostUs
             ? sendHostUs - frame.captureHostUs
             : 0
+        let stages: TimingStages?
+        if let captureUs = frame.captureUs, let encodeUs = frame.encodeUs {
+            stages = TimingStages(
+                captureMicroseconds: captureUs,
+                encodeMicroseconds: encodeUs,
+                sendMicroseconds: sendUs)
+        } else {
+            // A mock/replay frame has no measured stages; send the legacy form
+            // rather than reporting fabricated zeros.
+            stages = nil
+        }
+        var window: TimingWindow?
+        if stages != nil {
+            latencyLock.lock()
+            let snapshot = latencySnapshot
+            latencyLock.unlock()
+            window = TimingWindow(snapshot: snapshot)
+        }
         let payload = TimingPayload(
             framePTSMicroseconds: UInt32(truncatingIfNeeded: frame.ptsMicros),
             captureHostMicroseconds: frame.captureHostUs,
             sendHostMicroseconds: sendHostUs,
-            captureToSendMicroseconds: UInt32(clamping: encodeUs)
+            captureToSendMicroseconds: UInt32(clamping: captureToSendUs),
+            stages: stages,
+            window: window
         ).encoded
         timingQueue.async { [weak self] in
             self?.sendPacket(type: .timing, flags: 0, payload: payload)
         }
     }
 
+    /// Records one measured frame in the one-second host window.
+    private func recordLatency(frame: VideoFrame, sendUs: UInt32, sendHostUs: UInt64) {
+        guard let captureUs = frame.captureUs, let encodeUs = frame.encodeUs else { return }
+        latencyWindow.record(.capture, microseconds: captureUs)
+        latencyWindow.record(.encode, microseconds: encodeUs)
+        latencyWindow.record(.send, microseconds: sendUs)
+        if latencySampler.shouldSample() {
+            log("latency frame pts=\(frame.ptsMicros) capture_us=\(captureUs) "
+                + "encode_us=\(encodeUs) send_us=\(sendUs)")
+        }
+        rotateLatencyWindow(sendHostUs: sendHostUs)
+    }
+
+    /// Rotates the one-second window and logs its host stages.
+    private func rotateLatencyWindow(sendHostUs: UInt64) {
+        var snapshot: LatencySnapshot?
+        latencyLock.lock()
+        let last = lastLatencyRotateUs
+        if last == 0 || sendHostUs &- last >= 1_000_000 {
+            lastLatencyRotateUs = sendHostUs
+            let taken = latencyWindow.takeSnapshot(windowMilliseconds: 1_000)
+            latencySnapshot = taken
+            snapshot = taken
+        }
+        latencyLock.unlock()
+        guard let snapshot else { return }
+        let capture = snapshot.percentiles(for: .capture)
+        let encode = snapshot.percentiles(for: .encode)
+        let send = snapshot.percentiles(for: .send)
+        log("latency host capture_us=\(capture.p50Microseconds)/\(capture.p95Microseconds)/"
+            + "\(capture.p99Microseconds) encode_us=\(encode.p50Microseconds)/"
+            + "\(encode.p95Microseconds)/\(encode.p99Microseconds) send_us="
+            + "\(send.p50Microseconds)/\(send.p95Microseconds)/\(send.p99Microseconds) "
+            + "samples=\(capture.samples)")
+    }
+
+    private static func elapsedMicroseconds(since startUs: UInt64) -> UInt32 {
+        let now = hostMonotonicMicros()
+        return UInt32(clamping: now >= startUs ? now - startUs : 0)
+    }
+
     @discardableResult
     private func sendVideo(_ frame: VideoFrame) -> Bool {
         writeLock.lock()
-        defer { writeLock.unlock() }
-        guard ready, !closed else { return false }
+        guard ready, !closed else {
+            writeLock.unlock()
+            return false
+        }
         seq &+= 1
+        let sendHostUs = hostMonotonicMicros()
+        let sendStartUs = hostMonotonicMicros()
         let packet: Data
         do {
             packet = try frame.encode(type: .video, seq: seq)
         } catch {
+            writeLock.unlock()
             log("client: cannot encode video frame: \(error)")
             return false
         }
-        if !writeAll(fd, packet) {
+        // TCP send_us is packetisation only: the blocking socket write is
+        // network transit and does not belong in the host CPU stage.
+        let sendUs = Self.elapsedMicroseconds(since: sendStartUs)
+        let written = writeAll(fd, packet)
+        if !written {
             closed = true
-            return false
         }
-        return true
+        writeLock.unlock()
+        if written {
+            recordLatency(frame: frame, sendUs: sendUs, sendHostUs: sendHostUs)
+            maybeSendTiming(frame: frame, sendHostUs: sendHostUs, sendUs: sendUs)
+        }
+        return written
     }
 
     private func sendPacket(type: PacketType, flags: UInt8, payload: Data) {

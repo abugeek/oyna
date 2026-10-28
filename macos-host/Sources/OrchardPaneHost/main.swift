@@ -85,6 +85,9 @@ struct HostOptions {
     var viewOnly: Bool = false
     var mockStream: String?
     var serviceName: String?
+    /// One traced/logged frame in N (default 60). The histogram still records
+    /// every frame; this only controls the per-frame log line.
+    var latencySample: UInt32 = 60
     var help: Bool = false
 
     static let usage = """
@@ -119,6 +122,7 @@ struct HostOptions {
       --require-consent   ask at this Mac before serving each viewer
       --view-only         viewers can watch but not control
       --mock-stream PATH  replay an encodetest clip, synthetic stereo audio, and mock displays
+      --latency-sample N  log one frame in N with its capture/encode/send stages (default 60, 1-600)
       --selftest          capture and encode for --seconds, write an Annex-B file
       --encodetest        encode a synthetic pattern (no capture permission)
       --seconds N         selftest duration in seconds (default 5)
@@ -264,6 +268,13 @@ struct HostOptions {
                 options.viewOnly = true
             case "--mock-stream":
                 options.mockStream = try nextValue(argument)
+            case "--latency-sample":
+                let value = try nextValue(argument)
+                guard let sample = UInt32(value) else {
+                    throw HostError.unsupported("invalid latency sample: \(value)")
+                }
+                // The documented range is 1...600; zero behaves as one.
+                options.latencySample = min(max(sample, 1), 600)
             case "--help", "-h":
                 options.help = true
             default:

@@ -111,18 +111,39 @@ struct VideoFrame {
     let ptsMicros: UInt64
     /// Host monotonic capture time in microseconds (DispatchTime base).
     let captureHostUs: UInt64
+    /// Host capture stage in microseconds, when it was measured.
+    let captureUs: UInt32?
+    /// Host encode stage in microseconds, when it was measured.
+    let encodeUs: UInt32?
     let keyframe: Bool
     let buffer: FrameBuffer
 
-    init(ptsMicros: UInt64, captureHostUs: UInt64, keyframe: Bool, buffer: FrameBuffer) {
+    init(
+        ptsMicros: UInt64,
+        captureHostUs: UInt64,
+        captureUs: UInt32? = nil,
+        encodeUs: UInt32? = nil,
+        keyframe: Bool,
+        buffer: FrameBuffer
+    ) {
         self.ptsMicros = ptsMicros
         self.captureHostUs = captureHostUs
+        self.captureUs = captureUs
+        self.encodeUs = encodeUs
         self.keyframe = keyframe
         self.buffer = buffer
     }
 
-    init(ptsMicros: UInt64, captureHostUs: UInt64, keyframe: Bool, data: Data) {
+    init(
+        ptsMicros: UInt64,
+        captureHostUs: UInt64,
+        captureUs: UInt32? = nil,
+        encodeUs: UInt32? = nil,
+        keyframe: Bool,
+        data: Data
+    ) {
         self.init(ptsMicros: ptsMicros, captureHostUs: captureHostUs,
+                  captureUs: captureUs, encodeUs: encodeUs,
                   keyframe: keyframe, buffer: .data(data))
     }
 
