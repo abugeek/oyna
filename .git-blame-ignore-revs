@@ -10,3 +10,6 @@
 
 # WS-14: swift-format over all Swift sources
 16152df8ef18c5effdd6c2164d0321a9a848dacc
+
+# WS-14: clang-format over native-video-windows C++
+85cf68282f692b7042ca84b2e2eb0e2d30debf1c
