@@ -30,7 +30,7 @@ class AvSyncAnchor(
     fun onSample(offsetMs: Double): Double {
         if (!offsetMs.isFinite()) return correctionMs
         if (offsetMs < severeBelowMs) severe = true
-        if (offsetMs > -normalTargetMs) severe = false
+        if (offsetMs > -severeTargetMs) severe = false
         // Tolerance is asymmetric: audio late by 30 ms is not noticed, so a
         // normal sample only needs to reach -30 ms. A severe offset (>45 ms)
         // targets -20 ms instead.
