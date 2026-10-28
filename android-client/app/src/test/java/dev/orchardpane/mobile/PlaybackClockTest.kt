@@ -31,13 +31,15 @@ class PlaybackClockTest {
         // Feed an initial frame to anchor baseline
         clock.videoTargetNanos(basePtsUs, baseReadyNs)
 
-        // Feed a frame that arrives 40ms late
+        // Feed a frame that arrives 120 ms late (an outage-sized spike; an
+        // isolated 30-40 ms tail is deliberately shown late instead of
+        // raising the hold for the following seconds).
         val latePtsUs = basePtsUs + 16_667L
-        val lateReadyNs = baseReadyNs + 16_667_000L + 40_000_000L
+        val lateReadyNs = baseReadyNs + 16_667_000L + 120_000_000L
         clock.videoTargetNanos(latePtsUs, lateReadyNs)
 
         // The applied jitter delay must have adapted upward to absorb the late arrival
-        assertTrue(clock.currentDelayMs >= 40L)
+        assertTrue(clock.currentDelayMs >= 100L)
     }
 
     @Test
