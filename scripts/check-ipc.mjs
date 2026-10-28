@@ -56,29 +56,168 @@ function splitParams(text) {
 // `Request` carries the raw body and headers (see `transfer_file_to_peer_bytes`).
 const INJECTED = /^(?:(?:tauri::)?(?:State|AppHandle|Window|WebviewWindow)|(?:tauri::)?(?:ipc::)?Request)\b/;
 
-/** Rust command name -> sorted camelCase argument names. */
-function rustCommands() {
+/** Rust command name -> sorted camelCase argument names from a single file's source. */
+export function parseCommandsFromSource(text) {
+  const normalized = text.replace(/\r\n/g, "\n");
   const commands = new Map();
-  const header = /#\[tauri::command\][^\n]*\n(?:\s*#\[[^\n]*\]\n)*\s*(?:pub(?:\([a-z]+\))?\s+)?(?:async\s+)?fn\s+(\w+)\s*(?:<[^>]*>)?\s*\(/g;
-  for (const file of rustFiles(join(root, "src-tauri", "src"))) {
-    const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
-    for (const match of text.matchAll(header)) {
-      let depth = 1;
-      let i = match.index + match[0].length;
-      const start = i;
-      while (depth > 0 && i < text.length) {
-        if (text[i] === "(") depth += 1;
-        if (text[i] === ")") depth -= 1;
+  let i = 0;
+
+  while (i < normalized.length) {
+    if (/\s/.test(normalized[i])) {
+      i += 1;
+      continue;
+    }
+    if (normalized.startsWith("//", i)) {
+      const nextNl = normalized.indexOf("\n", i);
+      i = nextNl === -1 ? normalized.length : nextNl + 1;
+      continue;
+    }
+    if (normalized.startsWith("/*", i)) {
+      const closeIdx = normalized.indexOf("*/", i + 2);
+      i = closeIdx === -1 ? normalized.length : closeIdx + 2;
+      continue;
+    }
+    if (normalized[i] === '"') {
+      i += 1;
+      while (i < normalized.length) {
+        if (normalized[i] === "\\" && i + 1 < normalized.length) {
+          i += 2;
+          continue;
+        }
+        if (normalized[i] === '"') {
+          i += 1;
+          break;
+        }
         i += 1;
       }
-      const args = [];
-      for (const param of splitParams(text.slice(start, i - 1))) {
-        const colon = param.indexOf(":");
-        const name = param.slice(0, colon).replace(/^mut\s+/, "").trim();
-        const type = param.slice(colon + 1).trim();
-        if (!INJECTED.test(type)) args.push(camel(name));
+      continue;
+    }
+
+    if (normalized.startsWith("#[tauri::command", i)) {
+      let depth = 0;
+      let inString = false;
+      let stringChar = "";
+      while (i < normalized.length) {
+        const c = normalized[i];
+        if (inString) {
+          if (c === "\\" && i + 1 < normalized.length) {
+            i += 2;
+            continue;
+          }
+          if (c === stringChar) {
+            inString = false;
+          }
+          i += 1;
+          continue;
+        }
+        if (c === '"' || c === "'") {
+          inString = true;
+          stringChar = c;
+        } else if (c === "[" || c === "(") {
+          depth += 1;
+        } else if (c === "]" || c === ")") {
+          depth -= 1;
+          if (depth === 0) {
+            i += 1;
+            break;
+          }
+        }
+        i += 1;
       }
-      commands.set(match[1], args.sort());
+
+      while (i < normalized.length) {
+        while (i < normalized.length && /\s/.test(normalized[i])) {
+          i += 1;
+        }
+        if (i >= normalized.length) break;
+
+        if (normalized.startsWith("//", i)) {
+          const nextNl = normalized.indexOf("\n", i);
+          i = nextNl === -1 ? normalized.length : nextNl + 1;
+          continue;
+        }
+
+        if (normalized.startsWith("/*", i)) {
+          const closeIdx = normalized.indexOf("*/", i + 2);
+          i = closeIdx === -1 ? normalized.length : closeIdx + 2;
+          continue;
+        }
+
+        if (normalized.startsWith("#[", i)) {
+          i += 2;
+          let attrDepth = 1;
+          let attrString = false;
+          let attrQuote = "";
+          while (i < normalized.length && attrDepth > 0) {
+            const c = normalized[i];
+            if (attrString) {
+              if (c === "\\" && i + 1 < normalized.length) {
+                i += 2;
+                continue;
+              }
+              if (c === attrQuote) {
+                attrString = false;
+              }
+              i += 1;
+              continue;
+            }
+            if (c === '"' || c === "'") {
+              attrString = true;
+              attrQuote = c;
+            } else if (c === "[" || c === "(") {
+              attrDepth += 1;
+            } else if (c === "]" || c === ")") {
+              attrDepth -= 1;
+            }
+            i += 1;
+          }
+          continue;
+        }
+
+        const rest = normalized.slice(i);
+        const fnMatch = rest.match(/^(?:pub(?:\([a-z_]+\))?\s+)?(?:async\s+)?fn\s+([a-zA-Z0-9_]+)\s*(?:<[^>]*>)?\s*\(/);
+        if (fnMatch) {
+          const name = fnMatch[1];
+          let p = i + fnMatch[0].length;
+          let parenDepth = 1;
+          const startParams = p;
+          while (parenDepth > 0 && p < normalized.length) {
+            if (normalized[p] === "(") parenDepth += 1;
+            if (normalized[p] === ")") parenDepth -= 1;
+            p += 1;
+          }
+          const paramStr = normalized.slice(startParams, p - 1);
+          const args = [];
+          for (const param of splitParams(paramStr)) {
+            const colon = param.indexOf(":");
+            if (colon === -1) continue;
+            const paramName = param.slice(0, colon).replace(/^mut\s+/, "").trim();
+            const paramType = param.slice(colon + 1).trim();
+            if (!INJECTED.test(paramType)) {
+              args.push(camel(paramName));
+            }
+          }
+          commands.set(name, args.sort());
+          i = p;
+        }
+        break;
+      }
+      continue;
+    }
+
+    i += 1;
+  }
+
+  return commands;
+}
+
+/** Rust command name -> sorted camelCase argument names. */
+export function rustCommands() {
+  const commands = new Map();
+  for (const file of rustFiles(join(root, "src-tauri", "src"))) {
+    const text = readFileSync(file, "utf8");
+    for (const [name, args] of parseCommandsFromSource(text)) {
+      commands.set(name, args);
     }
   }
   return commands;
@@ -238,67 +377,73 @@ const ALLOWED_PENDING_EVENTS = new Set([
   "host-clipboard-update",
 ]);
 
-const rust = rustCommands();
-const registered = rustRegisteredCommands();
-const table = tableCommands();
-const problems = [];
+export function runIpcCheck() {
+  const rust = rustCommands();
+  const registered = rustRegisteredCommands();
+  const table = tableCommands();
+  const problems = [];
 
-// Direction 1: TS -> Rust
-for (const [name, tsArgs] of table) {
-  const rustArgs = rust.get(name);
-  if (!rustArgs) {
-    problems.push(`${name}: listed in IpcCommands but no #[tauri::command] has that name`);
-    continue;
+  // Direction 1: TS -> Rust
+  for (const [name, tsArgs] of table) {
+    const rustArgs = rust.get(name);
+    if (!rustArgs) {
+      problems.push(`${name}: listed in IpcCommands but no #[tauri::command] has that name`);
+      continue;
+    }
+    if (!registered.has(name)) {
+      problems.push(`${name}: listed in IpcCommands but not registered in generate_handler!`);
+      continue;
+    }
+    const merged = [...new Set(tsArgs)];
+    if (merged.join(",") !== rustArgs.join(",")) {
+      problems.push(`${name}: UI arguments [${merged.join(", ")}] but Rust expects [${rustArgs.join(", ")}]`);
+    }
   }
-  if (!registered.has(name)) {
-    problems.push(`${name}: listed in IpcCommands but not registered in generate_handler!`);
-    continue;
+
+  // Direction 2: Rust -> TS (every registered command must be in IpcCommands)
+  for (const name of registered) {
+    if (!table.has(name)) {
+      problems.push(`${name}: registered in generate_handler! but missing from IpcCommands`);
+    }
   }
-  const merged = [...new Set(tsArgs)];
-  if (merged.join(",") !== rustArgs.join(",")) {
-    problems.push(`${name}: UI arguments [${merged.join(", ")}] but Rust expects [${rustArgs.join(", ")}]`);
+
+  // Event check (bidirectional)
+  const emitted = rustEvents();
+  const declaredEvents = tableEvents();
+
+  for (const event of emitted) {
+    if (!declaredEvents.has(event)) {
+      problems.push(`${event}: emitted in src-tauri/src but missing from IpcEvents`);
+    }
   }
-}
 
-// Direction 2: Rust -> TS (every registered command must be in IpcCommands)
-for (const name of registered) {
-  if (!table.has(name)) {
-    problems.push(`${name}: registered in generate_handler! but missing from IpcCommands`);
+  for (const event of declaredEvents) {
+    if (!emitted.has(event) && !ALLOWED_PENDING_EVENTS.has(event)) {
+      problems.push(`${event}: declared in IpcEvents but never emitted in src-tauri/src`);
+    }
   }
-}
 
-// Event check (bidirectional)
-const emitted = rustEvents();
-const declaredEvents = tableEvents();
-
-for (const event of emitted) {
-  if (!declaredEvents.has(event)) {
-    problems.push(`${event}: emitted in src-tauri/src but missing from IpcEvents`);
+  // Raw invoke/listen import bans
+  for (const violation of checkRestrictedImports()) {
+    problems.push(violation);
   }
-}
 
-for (const event of declaredEvents) {
-  if (!emitted.has(event) && !ALLOWED_PENDING_EVENTS.has(event)) {
-    problems.push(`${event}: declared in IpcEvents but never emitted in src-tauri/src`);
+  if (table.size === 0) {
+    problems.push("no commands were read from IpcCommands; the parser needs updating");
   }
+
+  if (problems.length > 0) {
+    console.error(`IPC check failed (${problems.length} problem${problems.length === 1 ? "" : "s"}):`);
+    for (const problem of problems) console.error(`  - ${problem}`);
+    process.exit(1);
+  }
+
+  console.log(
+    `IPC check passed: ${table.size} commands checked (all registered in Rust), ` +
+    `${declaredEvents.size} events verified, raw invoke/listen imports clean.`
+  );
 }
 
-// Raw invoke/listen import bans
-for (const violation of checkRestrictedImports()) {
-  problems.push(violation);
+if (process.argv[1] && resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()) {
+  runIpcCheck();
 }
-
-if (table.size === 0) {
-  problems.push("no commands were read from IpcCommands; the parser needs updating");
-}
-
-if (problems.length > 0) {
-  console.error(`IPC check failed (${problems.length} problem${problems.length === 1 ? "" : "s"}):`);
-  for (const problem of problems) console.error(`  - ${problem}`);
-  process.exit(1);
-}
-
-console.log(
-  `IPC check passed: ${table.size} commands checked (all registered in Rust), ` +
-  `${declaredEvents.size} events verified, raw invoke/listen imports clean.`
-);
