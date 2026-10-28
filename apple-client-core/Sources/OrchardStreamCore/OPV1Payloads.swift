@@ -411,10 +411,10 @@ public struct TimingPayload: Equatable, Sendable {
     /// the reserved word at 36 is ignored, and a longer tail is ignored.
     public init?(payload: Data) {
         guard payload.count >= Self.legacyLength,
-              let pts: UInt32 = payload.unsignedBE(0),
-              let capture: UInt64 = payload.unsignedBE(4),
-              let send: UInt64 = payload.unsignedBE(12),
-              let captureToSend: UInt32 = payload.unsignedBE(20)
+            let pts: UInt32 = payload.unsignedBE(0),
+            let capture: UInt64 = payload.unsignedBE(4),
+            let send: UInt64 = payload.unsignedBE(12),
+            let captureToSend: UInt32 = payload.unsignedBE(20)
         else { return nil }
         self.framePTSMicroseconds = pts
         self.captureHostMicroseconds = capture
@@ -422,9 +422,10 @@ public struct TimingPayload: Equatable, Sendable {
         self.captureToSendMicroseconds = captureToSend
 
         if payload.count >= Self.stagesLength,
-           let stageCapture: UInt32 = payload.unsignedBE(24),
-           let stageEncode: UInt32 = payload.unsignedBE(28),
-           let stageSend: UInt32 = payload.unsignedBE(32) {
+            let stageCapture: UInt32 = payload.unsignedBE(24),
+            let stageEncode: UInt32 = payload.unsignedBE(28),
+            let stageSend: UInt32 = payload.unsignedBE(32)
+        {
             stages = TimingStages(
                 captureMicroseconds: stageCapture,
                 encodeMicroseconds: stageEncode,
@@ -434,16 +435,17 @@ public struct TimingPayload: Equatable, Sendable {
         }
 
         if payload.count >= Self.windowLength,
-           let captureP50: UInt32 = payload.unsignedBE(40),
-           let captureP95: UInt32 = payload.unsignedBE(44),
-           let captureP99: UInt32 = payload.unsignedBE(48),
-           let encodeP50: UInt32 = payload.unsignedBE(52),
-           let encodeP95: UInt32 = payload.unsignedBE(56),
-           let encodeP99: UInt32 = payload.unsignedBE(60),
-           let sendP50: UInt32 = payload.unsignedBE(64),
-           let sendP95: UInt32 = payload.unsignedBE(68),
-           let sendP99: UInt32 = payload.unsignedBE(72),
-           let samples: UInt32 = payload.unsignedBE(76) {
+            let captureP50: UInt32 = payload.unsignedBE(40),
+            let captureP95: UInt32 = payload.unsignedBE(44),
+            let captureP99: UInt32 = payload.unsignedBE(48),
+            let encodeP50: UInt32 = payload.unsignedBE(52),
+            let encodeP95: UInt32 = payload.unsignedBE(56),
+            let encodeP99: UInt32 = payload.unsignedBE(60),
+            let sendP50: UInt32 = payload.unsignedBE(64),
+            let sendP95: UInt32 = payload.unsignedBE(68),
+            let sendP99: UInt32 = payload.unsignedBE(72),
+            let samples: UInt32 = payload.unsignedBE(76)
+        {
             window = TimingWindow(
                 capture: TimingPercentiles(
                     p50Microseconds: captureP50, p95Microseconds: captureP95,

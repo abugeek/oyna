@@ -98,9 +98,11 @@ final class LatencyMetricsTests: XCTestCase {
 
     func testSamplerMatchesTheRustSequence() {
         let sampler = LatencySampler(interval: 3)
-        XCTAssertEqual((0..<6).map { _ in sampler.shouldSample() }, [
-            true, false, false, true, false, false,
-        ])
+        XCTAssertEqual(
+            (0..<6).map { _ in sampler.shouldSample() },
+            [
+                true, false, false, true, false, false,
+            ])
         let always = LatencySampler(interval: 1)
         XCTAssertTrue(always.shouldSample())
         XCTAssertTrue(always.shouldSample())
@@ -119,24 +121,27 @@ final class LatencyMetricsTests: XCTestCase {
         XCTAssertFalse(offset.hasSample)
 
         // Symmetric: t0=0, t1=1000, t2=1000, t3=4000 (the Rust test values).
-        XCTAssertTrue(offset.record(
-            clientSendMicroseconds: 0, hostReceiveMicroseconds: 1_000,
-            hostSendMicroseconds: 1_000, clientReceiveMicroseconds: 4_000))
+        XCTAssertTrue(
+            offset.record(
+                clientSendMicroseconds: 0, hostReceiveMicroseconds: 1_000,
+                hostSendMicroseconds: 1_000, clientReceiveMicroseconds: 4_000))
         XCTAssertEqual(offset.offsetMicroseconds, -1_000)
         XCTAssertEqual(offset.rttMicroseconds, 4_000)
         XCTAssertEqual(offset.observedRTTMicroseconds, 4_000)
         XCTAssertEqual(offset.hostToClient(5_000), 6_000)
 
         // A worse sample leaves the offset untouched.
-        XCTAssertFalse(offset.record(
-            clientSendMicroseconds: 0, hostReceiveMicroseconds: 2_000,
-            hostSendMicroseconds: 2_000, clientReceiveMicroseconds: 9_000))
+        XCTAssertFalse(
+            offset.record(
+                clientSendMicroseconds: 0, hostReceiveMicroseconds: 2_000,
+                hostSendMicroseconds: 2_000, clientReceiveMicroseconds: 9_000))
         XCTAssertEqual(offset.offsetMicroseconds, -1_000)
 
         // A better sample replaces it (offset 0, rtt 1000).
-        XCTAssertTrue(offset.record(
-            clientSendMicroseconds: 10_000, hostReceiveMicroseconds: 10_500,
-            hostSendMicroseconds: 10_500, clientReceiveMicroseconds: 11_000))
+        XCTAssertTrue(
+            offset.record(
+                clientSendMicroseconds: 10_000, hostReceiveMicroseconds: 10_500,
+                hostSendMicroseconds: 10_500, clientReceiveMicroseconds: 11_000))
         XCTAssertEqual(offset.offsetMicroseconds, 0)
         XCTAssertEqual(offset.rttMicroseconds, 1_000)
         XCTAssertEqual(offset.hostToClient(5_000), 5_000)
@@ -144,16 +149,18 @@ final class LatencyMetricsTests: XCTestCase {
 
     func testClockOffsetDiscardsNegativeRTTAndFloorsTheMidpoint() {
         var negative = LatencyClockOffset()
-        XCTAssertFalse(negative.record(
-            clientSendMicroseconds: 1_000, hostReceiveMicroseconds: 0,
-            hostSendMicroseconds: 5_000, clientReceiveMicroseconds: 1_000))
+        XCTAssertFalse(
+            negative.record(
+                clientSendMicroseconds: 1_000, hostReceiveMicroseconds: 0,
+                hostSendMicroseconds: 5_000, clientReceiveMicroseconds: 1_000))
         XCTAssertFalse(negative.hasSample)
 
         // hostSpan = 1, clientSpan = -2: the floor midpoint is -1, not 0.
         var odd = LatencyClockOffset()
-        XCTAssertTrue(odd.record(
-            clientSendMicroseconds: 0, hostReceiveMicroseconds: 1,
-            hostSendMicroseconds: 2, clientReceiveMicroseconds: 4))
+        XCTAssertTrue(
+            odd.record(
+                clientSendMicroseconds: 0, hostReceiveMicroseconds: 1,
+                hostSendMicroseconds: 2, clientReceiveMicroseconds: 4))
         XCTAssertEqual(odd.offsetMicroseconds, -1)
         XCTAssertEqual(odd.rttMicroseconds, 3)
     }
