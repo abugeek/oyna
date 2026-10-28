@@ -429,9 +429,7 @@ private final class HostConnection {
             case .EHOSTUNREACH: return .hostUnreachable
             default: return .other
             }
-        case .dns, .tls:
-            return .other
-        @unknown default:
+        default:
             return .other
         }
     }
