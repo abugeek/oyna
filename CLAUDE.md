@@ -12,6 +12,14 @@
 - **Typecheck**: `npm --prefix ui run typecheck`
 - **Lint**: `npm --prefix ui run lint`
 - **Build**: `npm --prefix ui run build`
+- **Test**: `npm --prefix ui run test`
+- **Format check**: `npm --prefix ui run format:check` (fix with `npm --prefix ui run format`)
+
+### Native clients
+- **Swift** (`apple-client-core/`, `macos-client/`, `macos-host/`): `swift test` / `swift build`; format with `swift format -i --configuration .swift-format <files>`
+- **Android** (`android-client/`): `bash gradlew testDebugUnitTest lint detekt`
+- **Protocol vectors**: `cargo test -p orchardpane-transport --test opv1_vectors` (corpus `tests/conformance/opv1-vectors.json`; regenerate with `cargo run -p orchardpane-transport --example gen_opv1_vectors`)
+- **Latency**: see `docs/design/latency-budget.md` and `docs/verification/latency-runbook.md`
 
 ### IPC consistency
 - **Check UI command table against Rust**: `npm run check:ipc` (also runs in CI)
