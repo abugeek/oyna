@@ -225,7 +225,7 @@ class PlaybackClock(
      * or recovery from a Wi-Fi / Bluetooth outage burst): give frames back quickly.
      */
     private fun shrinkCalm(surplusNs: Long): Long =
-        if (surplusNs >= 2 * frameIntervalNs) FAST_SHRINK_CALM_NS else SHRINK_CALM_NS
+        if (surplusNs >= frameIntervalNs) FAST_SHRINK_CALM_NS else SHRINK_CALM_NS
 
     private fun adapt(lateByNs: Long, nowNs: Long) {
         if (lateByNs + MARGIN_NS > delayNs) {
@@ -274,7 +274,7 @@ class PlaybackClock(
         /** A one-off spike is forgotten within seconds; a recurring one keeps the floor up. */
         const val DECAY_PER_SECOND_NS = 10_000_000L
         /** Calm time required before giving back one frame of buffering. */
-        const val SHRINK_CALM_NS = 1_500_000_000L
+        const val SHRINK_CALM_NS = 1_000_000_000L
         const val FAST_SHRINK_CALM_NS = 400_000_000L
     }
 }
