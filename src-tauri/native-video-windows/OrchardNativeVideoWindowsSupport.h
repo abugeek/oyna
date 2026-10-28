@@ -21,7 +21,8 @@
 #include <limits>
 #include <mutex>
 
-namespace ovwin {
+namespace ovwin
+{
 
 // Upper bound for one encoded frame crossing the FFI boundary. Frames larger
 // than this are rejected instead of allocated: 64 MiB is far above any legal
@@ -37,36 +38,43 @@ inline constexpr int kMaxWindowExtent = 16384;
 // decoder for a keyframe; see OrchardNativeVideoWindows.cpp.
 inline constexpr std::size_t kMaxQueuedFrames = 8;
 
-struct StreamConfig {
+struct StreamConfig
+{
     int codec = 2;
     int stream_width = 0;
     int stream_height = 0;
     int fps = 120;
 };
 
-inline int SanitizeCodec(int codec) {
+inline int SanitizeCodec(int codec)
+{
     return codec >= 1 && codec <= 3 ? codec : 2;
 }
 
-inline int ClampDimension(int value) {
+inline int ClampDimension(int value)
+{
     return std::clamp(value, 1, kMaxStreamDimension);
 }
 
-inline int ClampFps(int value) {
+inline int ClampFps(int value)
+{
     return std::clamp(value, 1, kMaxFps);
 }
 
-inline int ClampWindowExtent(int value) {
+inline int ClampWindowExtent(int value)
+{
     return std::clamp(value, 2, kMaxWindowExtent);
 }
 
-inline int ClampWindowOrigin(int value) {
+inline int ClampWindowOrigin(int value)
+{
     return std::clamp(value, -kMaxWindowExtent, kMaxWindowExtent);
 }
 
 // Configuration used by create(). Non-positive sizes fall back to 1080p, which
 // matches the old inline defaults.
-inline StreamConfig CreateConfig(int codec, int stream_width, int stream_height, int fps) {
+inline StreamConfig CreateConfig(int codec, int stream_width, int stream_height, int fps)
+{
     StreamConfig config;
     config.codec = SanitizeCodec(codec);
     config.stream_width = stream_width > 0 ? ClampDimension(stream_width) : 1920;
@@ -77,22 +85,24 @@ inline StreamConfig CreateConfig(int codec, int stream_width, int stream_height,
 
 // Configuration used by configure(). Non-positive sizes and fps keep the
 // current value; an unknown codec keeps the current codec too.
-inline StreamConfig Reconfigure(const StreamConfig &current,
-                                int codec,
-                                int stream_width,
-                                int stream_height,
-                                int fps) {
+inline StreamConfig Reconfigure(const StreamConfig& current, int codec, int stream_width,
+                                int stream_height, int fps)
+{
     StreamConfig next = current;
-    if (codec >= 1 && codec <= 3) {
+    if (codec >= 1 && codec <= 3)
+    {
         next.codec = codec;
     }
-    if (stream_width > 0) {
+    if (stream_width > 0)
+    {
         next.stream_width = ClampDimension(stream_width);
     }
-    if (stream_height > 0) {
+    if (stream_height > 0)
+    {
         next.stream_height = ClampDimension(stream_height);
     }
-    if (fps > 0) {
+    if (fps > 0)
+    {
         next.fps = ClampFps(fps);
     }
     return next;
@@ -100,17 +110,20 @@ inline StreamConfig Reconfigure(const StreamConfig &current,
 
 // A frame must be non-empty, fit the DWORD size Media Foundation takes, and
 // stay below the allocation bound.
-inline bool FrameLengthAllowed(std::size_t length) {
+inline bool FrameLengthAllowed(std::size_t length)
+{
     return length > 0 && length <= kMaxFrameBytes &&
            length <= static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max());
 }
 
 // Encoded frame PTS is carried in microseconds and Media Foundation wants
 // 100-ns units. Reject values whose multiplication would overflow LONGLONG.
-inline bool PtsUsToHundredNs(std::uint64_t pts_us, std::int64_t *out) {
+inline bool PtsUsToHundredNs(std::uint64_t pts_us, std::int64_t* out)
+{
     constexpr std::uint64_t kMaxPtsUs =
         static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) / 10;
-    if (out == nullptr || pts_us > kMaxPtsUs) {
+    if (out == nullptr || pts_us > kMaxPtsUs)
+    {
         return false;
     }
     *out = static_cast<std::int64_t>(pts_us) * 10;
@@ -120,21 +133,25 @@ inline bool PtsUsToHundredNs(std::uint64_t pts_us, std::int64_t *out) {
 // Publishes StreamConfig values atomically with respect to readers, and tags
 // each publication with a monotonically increasing generation. The decode
 // thread snapshots when the generation it last saw changes.
-class ConfigStore {
-public:
+class ConfigStore
+{
+  public:
     ConfigStore() = default;
-    ConfigStore(const ConfigStore &) = delete;
-    ConfigStore &operator=(const ConfigStore &) = delete;
+    ConfigStore(const ConfigStore&) = delete;
+    ConfigStore& operator=(const ConfigStore&) = delete;
 
-    StreamConfig Snapshot(std::uint64_t *generation = nullptr) const {
+    StreamConfig Snapshot(std::uint64_t* generation = nullptr) const
+    {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (generation != nullptr) {
+        if (generation != nullptr)
+        {
             *generation = generation_;
         }
         return config_;
     }
 
-    std::uint64_t Publish(const StreamConfig &config) {
+    std::uint64_t Publish(const StreamConfig& config)
+    {
         const std::lock_guard<std::mutex> lock(mutex_);
         config_ = config;
         return ++generation_;
@@ -142,14 +159,15 @@ public:
 
     // The decoder discovers the real frame size after a stream change. Keep
     // codec/fps from the last publisher and update only the size.
-    std::uint64_t PublishStreamSize(int width, int height) {
+    std::uint64_t PublishStreamSize(int width, int height)
+    {
         const std::lock_guard<std::mutex> lock(mutex_);
         config_.stream_width = width;
         config_.stream_height = height;
         return ++generation_;
     }
 
-private:
+  private:
     mutable std::mutex mutex_;
     StreamConfig config_;
     std::uint64_t generation_ = 0;

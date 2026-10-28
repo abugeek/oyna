@@ -15,12 +15,15 @@
 #include <thread>
 #include <vector>
 
-namespace {
+namespace
+{
 
 int g_failures = 0;
 
-void Check(bool condition, const char *expression, int line) {
-    if (!condition) {
+void Check(bool condition, const char* expression, int line)
+{
+    if (!condition)
+    {
         std::fprintf(stderr, "FAIL line %d: %s\n", line, expression);
         ++g_failures;
     }
@@ -28,7 +31,8 @@ void Check(bool condition, const char *expression, int line) {
 
 #define CHECK(expression) Check((expression), #expression, __LINE__)
 
-void TestCreateConfig() {
+void TestCreateConfig()
+{
     const ovwin::StreamConfig defaults = ovwin::CreateConfig(0, 0, 0, 0);
     CHECK(defaults.codec == 2);
     CHECK(defaults.stream_width == 1920);
@@ -41,15 +45,15 @@ void TestCreateConfig() {
     CHECK(requested.stream_height == 720);
     CHECK(requested.fps == 60);
 
-    const ovwin::StreamConfig clamped =
-        ovwin::CreateConfig(9, 1000000, 1000000, 1000000);
+    const ovwin::StreamConfig clamped = ovwin::CreateConfig(9, 1000000, 1000000, 1000000);
     CHECK(clamped.codec == 2);
     CHECK(clamped.stream_width == ovwin::kMaxStreamDimension);
     CHECK(clamped.stream_height == ovwin::kMaxStreamDimension);
     CHECK(clamped.fps == ovwin::kMaxFps);
 }
 
-void TestReconfigure() {
+void TestReconfigure()
+{
     ovwin::StreamConfig config = ovwin::CreateConfig(1, 1920, 1080, 60);
 
     // Zero/unknown values keep the current field.
@@ -66,7 +70,8 @@ void TestReconfigure() {
     CHECK(changed.fps == 90);
 }
 
-void TestFrameLength() {
+void TestFrameLength()
+{
     CHECK(!ovwin::FrameLengthAllowed(0));
     CHECK(ovwin::FrameLengthAllowed(1));
     CHECK(ovwin::FrameLengthAllowed(ovwin::kMaxFrameBytes));
@@ -76,7 +81,8 @@ void TestFrameLength() {
         static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()) + 1));
 }
 
-void TestPtsConversion() {
+void TestPtsConversion()
+{
     std::int64_t value = -1;
     CHECK(ovwin::PtsUsToHundredNs(0, &value));
     CHECK(value == 0);
@@ -93,7 +99,8 @@ void TestPtsConversion() {
     CHECK(!ovwin::PtsUsToHundredNs(0, nullptr));
 }
 
-void TestConfigPublication() {
+void TestConfigPublication()
+{
     ovwin::ConfigStore store;
     std::uint64_t generation = 0;
     CHECK(store.Snapshot(&generation).stream_width == 0);
@@ -130,7 +137,8 @@ void TestConfigPublication() {
     CHECK(generation == size_generation);
 }
 
-void TestConcurrentConfigReads() {
+void TestConcurrentConfigReads()
+{
     ovwin::ConfigStore store;
     constexpr int kWriterIterations = 200000;
     constexpr int kReaderCount = 4;
@@ -150,23 +158,30 @@ void TestConcurrentConfigReads() {
     std::atomic<int> bad_reads{0};
     std::vector<std::thread> readers;
     readers.reserve(kReaderCount);
-    for (int index = 0; index < kReaderCount; ++index) {
-        readers.emplace_back([&store, &done, &bad_reads] {
-            while (!done.load(std::memory_order_acquire)) {
-                const ovwin::StreamConfig value = store.Snapshot();
-                const bool known_pair =
-                    (value.stream_width == 640 && value.stream_height == 480) ||
-                    (value.stream_width == 1280 && value.stream_height == 720) ||
-                    (value.stream_width == 1920 && value.stream_height == 1080);
-                if (!known_pair) {
-                    bad_reads.fetch_add(1, std::memory_order_relaxed);
+    for (int index = 0; index < kReaderCount; ++index)
+    {
+        readers.emplace_back(
+            [&store, &done, &bad_reads]
+            {
+                while (!done.load(std::memory_order_acquire))
+                {
+                    const ovwin::StreamConfig value = store.Snapshot();
+                    const bool known_pair =
+                        (value.stream_width == 640 && value.stream_height == 480) ||
+                        (value.stream_width == 1280 && value.stream_height == 720) ||
+                        (value.stream_width == 1920 && value.stream_height == 1080);
+                    if (!known_pair)
+                    {
+                        bad_reads.fetch_add(1, std::memory_order_relaxed);
+                    }
                 }
-            }
-        });
+            });
     }
 
-    for (int iteration = 0; iteration < kWriterIterations; ++iteration) {
-        switch (iteration % 3) {
+    for (int iteration = 0; iteration < kWriterIterations; ++iteration)
+    {
+        switch (iteration % 3)
+        {
         case 0:
             store.Publish(a);
             break;
@@ -179,7 +194,8 @@ void TestConcurrentConfigReads() {
         }
     }
     done.store(true, std::memory_order_release);
-    for (std::thread &reader : readers) {
+    for (std::thread& reader : readers)
+    {
         reader.join();
     }
     CHECK(bad_reads.load() == 0);
@@ -190,7 +206,8 @@ void TestConcurrentConfigReads() {
 
 } // namespace
 
-int main() {
+int main()
+{
     TestCreateConfig();
     TestReconfigure();
     TestFrameLength();
@@ -198,7 +215,8 @@ int main() {
     TestConfigPublication();
     TestConcurrentConfigReads();
 
-    if (g_failures != 0) {
+    if (g_failures != 0)
+    {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
     }
