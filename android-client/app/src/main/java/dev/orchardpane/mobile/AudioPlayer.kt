@@ -74,6 +74,8 @@ class AudioPlayer(
         val ptsUs: Long,
         /** Local time the Opus input reached the client (before decode). */
         val receivedNs: Long,
+        /** Input arrival to PCM handed to AudioTrack (decode + scheduling queue). */
+        val submitDelayMs: Long,
     )
 
     private val frameMarks = ArrayDeque<FrameMark>()
@@ -101,6 +103,10 @@ class AudioPlayer(
         val receivedNs: Long,
         /** Receive (Opus input) to hardware presentation: decode + queue + device. */
         val receivedToAudibleMs: Long,
+        /** Input arrival to the PCM being written: decode + player queue. */
+        val submitDelayMs: Long,
+        /** Cumulative AudioTrack underrun count. */
+        val underruns: Long,
     )
 
     /**
@@ -158,6 +164,8 @@ class AudioPlayer(
             headVsTimestampMs = (headFrame - timestamp.framePosition) * 1_000L / rate,
             receivedNs = receivedNs,
             receivedToAudibleMs = (timestamp.nanoTime - receivedNs) / NANOS_PER_MILLI,
+            submitDelayMs = mark.submitDelayMs,
+            underruns = runCatching { current.underrunCount.toLong() }.getOrDefault(-1L),
         )
     }
 
@@ -313,6 +321,7 @@ class AudioPlayer(
                             endFrame = startFrame + framesWritten,
                             ptsUs = packet.ptsUs,
                             receivedNs = packet.receivedNs,
+                            submitDelayMs = (System.nanoTime() - packet.receivedNs) / NANOS_PER_MILLI,
                         ),
                     )
                     writtenFrames = startFrame + framesWritten

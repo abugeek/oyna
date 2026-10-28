@@ -1007,6 +1007,7 @@ class MainActivity : ComponentActivity() {
                 "video_glass_pts=${if (glassPts == Long.MIN_VALUE) -1 else glassPts} " +
                 "audio_frame=${sync.framePosition} audio_ts_age_ms=$audioTsAgeMs " +
                 "audio_recv_to_audible_ms=${sync.receivedToAudibleMs} " +
+                "audio_submit_delay_ms=${sync.submitDelayMs} underruns=${sync.underruns} " +
                 "audio_queue_ms=${sync.queueMs} target_lead_ms=${sync.targetLeadMs} " +
                 "hw_latency_ms=${sync.hardwareLatencyMs} write_lead_ms=${sync.writeLeadMs} " +
                 "buffered_ms=${sync.bufferedMs} write_head_pts=${sync.writeHeadPtsUs} " +
