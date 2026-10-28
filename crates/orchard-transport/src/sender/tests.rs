@@ -1,0 +1,460 @@
+#![expect(
+    clippy::indexing_slicing,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
+use super::queue::PopTimeout;
+use super::*;
+use crate::packet::{HEADER_SIZE, PacketHeader, PacketType};
+use std::net::UdpSocket;
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+
+#[test]
+fn sends_a_frame_as_udp_datagrams() {
+    let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let sender = ThreadedSender::new(SenderConfig {
+        session_id: 77,
+        peer: sink.local_addr().unwrap(),
+        target_bitrate_bps: 8_000_000,
+        data_shards: 4,
+        parity_shards: 1,
+        queue_frames: 4,
+        max_datagram_size: HEADER_SIZE + 8,
+        heartbeat_interval: Duration::from_secs(60),
+    })
+    .unwrap();
+
+    let frame_id = sender
+        .send_frame(&(0..37).collect::<Vec<u8>>(), 1234, false)
+        .unwrap();
+    let received = receive_media(&sink, 7);
+    assert_eq!(received.len(), 7);
+    for packet in &received {
+        let (header, _) = PacketHeader::parse(packet).unwrap();
+        assert_eq!(header.session_id, 77);
+        assert_eq!(header.frame_id, frame_id);
+        assert_eq!(header.frame_size, 37);
+    }
+    // The sender thread bumps its counters just after `send` returns, so
+    // the last datagram can be read here before its increment lands.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut stats = sender.stats();
+    while stats.packets_sent < 7 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(1));
+        stats = sender.stats();
+    }
+    assert_eq!(stats.frames_sent, 1);
+    assert_eq!(stats.packets_sent, 7);
+    assert_eq!(stats.dropped_frames, 0);
+    assert!(
+        stats.dscp_marked || cfg!(windows),
+        "unix stacks accept IP_TOS"
+    );
+}
+
+/// Collects `count` media datagrams, skipping idle heartbeats.
+fn receive_media(sink: &UdpSocket, count: usize) -> Vec<Vec<u8>> {
+    let mut received = Vec::new();
+    let mut buffer = [0u8; 256];
+    for _ in 0..64 {
+        let Ok((length, _)) = sink.recv_from(&mut buffer) else {
+            break;
+        };
+        let (header, _) = PacketHeader::parse(&buffer[..length]).unwrap();
+        if header.packet_type.is_media() {
+            received.push(buffer[..length].to_vec());
+        }
+        if received.len() == count {
+            break;
+        }
+    }
+    received
+}
+
+#[test]
+fn parity_follows_data_after_the_spread_and_keyframes_get_more() {
+    let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let sender = ThreadedSender::new(SenderConfig {
+        session_id: 5,
+        peer: sink.local_addr().unwrap(),
+        target_bitrate_bps: 8_000_000,
+        data_shards: 4,
+        parity_shards: 1,
+        queue_frames: 4,
+        max_datagram_size: HEADER_SIZE + 8,
+        heartbeat_interval: Duration::from_secs(60),
+    })
+    .unwrap();
+
+    // 37 bytes = 5 fragments in groups of 4 + 1; a keyframe is boosted to
+    // KEYFRAME_MIN_PARITY parity shards per group.
+    sender
+        .send_frame(&(0..37).collect::<Vec<u8>>(), 1, true)
+        .unwrap();
+    let expected = 5 + 2 * usize::from(KEYFRAME_MIN_PARITY);
+    let started = Instant::now();
+    let mut arrivals = Vec::new();
+    let mut buffer = [0u8; 256];
+    while arrivals.len() < expected {
+        let (length, _) = sink.recv_from(&mut buffer).unwrap();
+        let (header, _) = PacketHeader::parse(&buffer[..length]).unwrap();
+        if header.packet_type.is_media() {
+            arrivals.push((header.packet_type, started.elapsed()));
+        }
+    }
+    let first_parity = arrivals
+        .iter()
+        .position(|(kind, _)| *kind == crate::packet::PacketType::Parity)
+        .unwrap();
+    assert_eq!(first_parity, 5, "all data shards go out before any parity");
+    assert!(
+        arrivals[first_parity].1 >= PARITY_SPREAD.checked_sub(Duration::from_millis(1)).unwrap()
+    );
+
+    // The boost is per keyframe: the next inter-frame uses the base parity.
+    sender.send_frame(&[1, 2, 3], 2, false).unwrap();
+    let next = receive_media(&sink, 2);
+    let kinds: Vec<_> = next
+        .iter()
+        .map(|packet| PacketHeader::parse(packet).unwrap().0)
+        .map(|header| (header.packet_type, header.fec_parity_count))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            (crate::packet::PacketType::Video, 1),
+            (crate::packet::PacketType::Parity, 1)
+        ]
+    );
+}
+
+#[test]
+fn queue_evicts_the_oldest_frame() {
+    let queue = CommandQueue::new(2);
+    let stats = SenderStats::default();
+    for frame_id in 0..3 {
+        queue
+            .push_frame(
+                Command::Frame {
+                    frame_id,
+                    pts_us: frame_id,
+                    keyframe: false,
+                    data: FrameData::Owned(vec![frame_id as u8]),
+                },
+                &stats,
+            )
+            .unwrap();
+    }
+    let mut ids = Vec::new();
+    queue.close();
+    loop {
+        match queue.pop_timeout(Duration::ZERO) {
+            PopTimeout::Command(Command::Frame { frame_id, .. }) => ids.push(frame_id),
+            PopTimeout::Command(_) => {}
+            PopTimeout::Timeout | PopTimeout::Closed => break,
+        }
+    }
+    assert_eq!(ids, vec![1, 2]);
+    assert_eq!(stats.snapshot().dropped_frames, 1);
+}
+
+unsafe extern "C" fn release_borrowed(context: *mut c_void) {
+    // SAFETY: The test hands over one Arc strong reference per frame.
+    let count = unsafe { Arc::from_raw(context.cast::<AtomicUsize>()) };
+    count.fetch_add(1, Ordering::SeqCst);
+}
+
+#[test]
+fn borrowed_frame_releases_once_on_eviction_and_close() {
+    let released = Arc::new(AtomicUsize::new(0));
+    let mut bytes = [1u8, 2, 3];
+    let context = Arc::into_raw(Arc::clone(&released))
+        .cast::<c_void>()
+        .cast_mut();
+    let stats = SenderStats::default();
+    let queue = CommandQueue::new(1);
+    queue
+        .push_frame(
+            Command::Frame {
+                frame_id: 1,
+                pts_us: 1,
+                keyframe: false,
+                data: FrameData::Borrowed(BorrowedFrame {
+                    ptr: NonNull::new(bytes.as_mut_ptr()).unwrap(),
+                    len: bytes.len(),
+                    context,
+                    release: release_borrowed,
+                }),
+            },
+            &stats,
+        )
+        .unwrap();
+    queue
+        .push_frame(
+            Command::Frame {
+                frame_id: 2,
+                pts_us: 2,
+                keyframe: false,
+                data: FrameData::Owned(vec![4]),
+            },
+            &stats,
+        )
+        .unwrap();
+    assert_eq!(released.load(Ordering::SeqCst), 1);
+    drop(queue);
+
+    let mut bytes = [5u8, 6];
+    let context = Arc::into_raw(Arc::clone(&released))
+        .cast::<c_void>()
+        .cast_mut();
+    let queue = CommandQueue::new(1);
+    queue
+        .push_frame(
+            Command::Frame {
+                frame_id: 3,
+                pts_us: 3,
+                keyframe: false,
+                data: FrameData::Borrowed(BorrowedFrame {
+                    ptr: NonNull::new(bytes.as_mut_ptr()).unwrap(),
+                    len: bytes.len(),
+                    context,
+                    release: release_borrowed,
+                }),
+            },
+            &stats,
+        )
+        .unwrap();
+    queue.close();
+    drop(queue);
+    assert_eq!(released.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn sends_idle_heartbeats_without_frames() {
+    let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let sender = ThreadedSender::new(SenderConfig {
+        session_id: 91,
+        peer: sink.local_addr().unwrap(),
+        target_bitrate_bps: 8_000_000,
+        data_shards: 4,
+        parity_shards: 1,
+        queue_frames: 4,
+        max_datagram_size: HEADER_SIZE + 8,
+        heartbeat_interval: Duration::from_millis(50),
+    })
+    .unwrap();
+
+    let mut buffer = [0u8; 128];
+    for _ in 0..3 {
+        let (length, _) = sink.recv_from(&mut buffer).unwrap();
+        let (header, payload) = PacketHeader::parse(&buffer[..length]).unwrap();
+        assert_eq!(header.packet_type, crate::packet::PacketType::Ping);
+        assert_eq!(header.session_id, 91);
+        assert_eq!(payload.len(), 8);
+    }
+    assert!(sender.stats().heartbeats_sent >= 3);
+}
+
+#[test]
+fn reports_a_stable_nonzero_local_port_for_udp_punch() {
+    let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    let sender = ThreadedSender::new(SenderConfig {
+        session_id: 19,
+        peer: sink.local_addr().unwrap(),
+        target_bitrate_bps: 8_000_000,
+        data_shards: 4,
+        parity_shards: 1,
+        queue_frames: 4,
+        max_datagram_size: HEADER_SIZE + 8,
+        heartbeat_interval: SenderConfig::default_heartbeat_interval(),
+    })
+    .unwrap();
+    let port = sender.local_port();
+    assert_ne!(port, 0);
+    assert_eq!(sender.local_port(), port);
+    // The same socket must remain able to send after a client punch. On
+    // loopback the punch itself only proves the advertised port is live.
+    let client = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    client
+        .send_to(&[0u8], ("127.0.0.1", port))
+        .expect("punch datagram");
+    sender
+        .send_frame(&[1, 2, 3], 7, true)
+        .expect("frame after punch");
+    let mut buffer = [0u8; 128];
+    sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let _ = sink.recv_from(&mut buffer).expect("sender still emits");
+}
+
+#[test]
+fn sends_sealed_audio_ahead_of_video_and_repairs_audio_nacks() {
+    use crate::audio::{AUDIO_NACK_GROUP, AudioDatagram};
+    let token = [9u8; 32];
+    let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let sender = ThreadedSender::new_authenticated(
+        SenderConfig {
+            session_id: 21,
+            peer: sink.local_addr().unwrap(),
+            target_bitrate_bps: 8_000_000,
+            data_shards: 4,
+            parity_shards: 1,
+            queue_frames: 8,
+            max_datagram_size: SenderConfig::default_max_datagram_size(),
+            heartbeat_interval: Duration::from_secs(60),
+        },
+        &token,
+    )
+    .unwrap();
+    let format = AudioFormat {
+        sample_rate: 48_000,
+        channels: 2,
+        frame_duration_us: 20_000,
+    };
+    sender.set_audio_redundancy(1).unwrap();
+    sender.send_audio(&[1; 200], 0, format).unwrap();
+    sender.send_audio(&[2; 200], 20_000, format).unwrap();
+    sender
+        .nack(NackRequest {
+            frame_id: 0,
+            pts_us: 0,
+            fec_group_id: AUDIO_NACK_GROUP,
+            indices: vec![0],
+        })
+        .unwrap();
+
+    let cipher = MediaCipher::from_token(&token).unwrap();
+    let mut audio = Vec::new();
+    let mut buffer = [0u8; 2048];
+    while audio.len() < 3 {
+        let (length, _) = sink.recv_from(&mut buffer).unwrap();
+        assert!(
+            PacketHeader::parse(&buffer[..length]).is_err()
+                || buffer[5] & crate::crypto::AUTHENTICATED_FLAG != 0,
+            "paired audio is never plaintext"
+        );
+        let (_, plain) = cipher.open(21, &buffer[..length]).unwrap();
+        let (header, payload) = PacketHeader::parse(&plain).unwrap();
+        if header.packet_type == PacketType::Audio {
+            audio.push((
+                header.is_retransmit(),
+                AudioDatagram::from_packet(&header, payload).unwrap(),
+            ));
+        }
+    }
+    let sequences: Vec<Vec<u32>> = audio
+        .iter()
+        .map(|(_, datagram)| datagram.frames.iter().map(|f| f.sequence).collect())
+        .collect();
+    assert_eq!(sequences, vec![vec![0], vec![1, 0], vec![0]]);
+    assert!(!audio[0].0 && !audio[1].0 && audio[2].0);
+    let stats = sender.stats();
+    assert_eq!(stats.audio_sent, 2);
+    assert_eq!(stats.audio_retransmits, 1);
+    assert!(sender.send_audio(&[], 0, format).is_err());
+}
+
+#[test]
+fn authenticated_sender_answers_sealed_udp_nacks_once() {
+    let token = [5u8; 32];
+    let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    sink.set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let sender = ThreadedSender::new_authenticated(
+        SenderConfig {
+            session_id: 33,
+            peer: sink.local_addr().unwrap(),
+            target_bitrate_bps: 8_000_000,
+            data_shards: 4,
+            parity_shards: 1,
+            queue_frames: 4,
+            max_datagram_size: HEADER_SIZE + AUTH_OVERHEAD + 8,
+            heartbeat_interval: Duration::from_secs(60),
+        },
+        &token,
+    )
+    .unwrap();
+    let host = ("127.0.0.1", sender.local_port());
+    let downlink = MediaCipher::from_token(&token).unwrap();
+    let frame_id = sender.send_frame(&[1, 2, 3], 9, false).unwrap();
+
+    // Drain the original frame (one data shard, one parity shard).
+    let retransmits = |sink: &UdpSocket| {
+        let mut count = 0;
+        let mut buffer = [0u8; 256];
+        while let Ok((length, _)) = sink.recv_from(&mut buffer) {
+            let (_, plain) = downlink.open(33, &buffer[..length]).unwrap();
+            let (header, _) = PacketHeader::parse(&plain).unwrap();
+            if header.packet_type.is_media() && header.is_retransmit() {
+                count += 1;
+            }
+        }
+        count
+    };
+    assert_eq!(retransmits(&sink), 0);
+
+    // A plaintext NACK and the punch byte are ignored.
+    let request = NackRequest {
+        frame_id,
+        pts_us: 9,
+        fec_group_id: 0,
+        indices: vec![0],
+    };
+    sink.send_to(&[0u8], host).unwrap();
+    sink.send_to(&crate::control::encode_nack(&request).unwrap(), host)
+        .unwrap();
+    assert_eq!(retransmits(&sink), 0);
+
+    // The sealed NACK is sent twice; only the first copy is answered.
+    let mut sealer = crate::uplink::UplinkSealer::from_token(33, &token).unwrap();
+    let datagram = sealer.seal_nack(&request).unwrap();
+    sink.send_to(&datagram, host).unwrap();
+    sink.send_to(&datagram, host).unwrap();
+    assert_eq!(retransmits(&sink), 1);
+    let stats = sender.stats();
+    assert_eq!(stats.uplink_nacks, 1);
+    assert_eq!(stats.uplink_rejected, 3);
+    assert_eq!(stats.retransmits, 1);
+}
+
+#[test]
+fn plaintext_sender_does_not_read_uplink_nacks() {
+    let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    let sender = ThreadedSender::new(SenderConfig {
+        session_id: 34,
+        peer: sink.local_addr().unwrap(),
+        target_bitrate_bps: 8_000_000,
+        data_shards: 4,
+        parity_shards: 1,
+        queue_frames: 4,
+        max_datagram_size: HEADER_SIZE + 8,
+        heartbeat_interval: Duration::from_secs(60),
+    })
+    .unwrap();
+    assert!(sender.uplink.is_none());
+}
+
+#[test]
+fn rejects_bad_config() {
+    let peer = "127.0.0.1:9".parse().unwrap();
+    assert!(
+        ThreadedSender::new(SenderConfig {
+            session_id: 1,
+            peer,
+            target_bitrate_bps: 0,
+            data_shards: 4,
+            parity_shards: 1,
+            queue_frames: 4,
+            max_datagram_size: HEADER_SIZE + 8,
+            heartbeat_interval: SenderConfig::default_heartbeat_interval(),
+        })
+        .is_err()
+    );
+}

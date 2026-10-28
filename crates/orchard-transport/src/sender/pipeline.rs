@@ -1,0 +1,308 @@
+use std::collections::VecDeque;
+use std::net::UdpSocket;
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::audio::{AUDIO_NACK_GROUP, AudioSendState};
+use crate::crypto::MediaCipher;
+use crate::fragment::{Fragmenter, FrameRef};
+use crate::pacer::{Pacer, PacerConfig};
+use crate::packet::{PacketHeader, PacketType, frame_checksum};
+use crate::retransmit::RetransmitCache;
+
+use super::command::Command;
+use super::queue::{CommandQueue, PopTimeout};
+use super::{
+    DEFAULT_BURST_BYTES, HEARTBEAT_PAYLOAD_SIZE, KEYFRAME_MIN_PARITY, PACING_MULTIPLIER,
+    PARITY_SPREAD, SenderStats,
+};
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
+pub(super) fn sender_loop(
+    queue: &CommandQueue,
+    socket: &UdpSocket,
+    fragmenter: &mut Fragmenter,
+    cache: &mut RetransmitCache,
+    pacer: &mut Pacer,
+    audio: &mut AudioSendState,
+    stats: &SenderStats,
+    session_id: u32,
+    datagram_limit: usize,
+    heartbeat_interval: Duration,
+    cipher: Option<&MediaCipher>,
+) {
+    let mut crypto_counter = crate::crypto::random_counter_base();
+    let mut heartbeat_sequence = 0u32;
+    let started = Instant::now();
+    let mut next_heartbeat = started;
+    let mut deferred_parity: VecDeque<(Instant, Vec<u8>)> = VecDeque::new();
+    let mut parity = fragmenter.parity_shards();
+    loop {
+        let now = Instant::now();
+        let mut wakeup = next_heartbeat;
+        if let Some((due, _)) = deferred_parity.front() {
+            wakeup = wakeup.min(*due);
+        }
+        let wait = wakeup.saturating_duration_since(now);
+        match queue.pop_timeout(wait) {
+            PopTimeout::Closed => break,
+            PopTimeout::Timeout => {}
+            PopTimeout::Command(command) => match command {
+                Command::Frame {
+                    frame_id,
+                    pts_us,
+                    keyframe,
+                    data,
+                } => {
+                    let boosted = keyframe && parity < KEYFRAME_MIN_PARITY;
+                    if boosted && fragmenter.set_parity_shards(KEYFRAME_MIN_PARITY).is_err() {
+                        stats.send_errors.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let framed = fragmenter.fragment(FrameRef {
+                        frame_id,
+                        pts_us,
+                        keyframe,
+                        data: data.as_slice(),
+                    });
+                    if boosted && fragmenter.set_parity_shards(parity).is_err() {
+                        stats.send_errors.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let Ok(packets) = framed else {
+                        stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    };
+                    if cache.insert_batch(&packets).is_err() {
+                        stats.send_errors.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let parity_due = Instant::now() + PARITY_SPREAD;
+                    for packet in packets {
+                        if is_parity(&packet) {
+                            deferred_parity.push_back((parity_due, packet));
+                            continue;
+                        }
+                        send_paced(
+                            socket,
+                            pacer,
+                            &packet,
+                            stats,
+                            false,
+                            session_id,
+                            cipher,
+                            &mut crypto_counter,
+                        );
+                    }
+                    stats.frames_sent.fetch_add(1, Ordering::Relaxed);
+                }
+                Command::Audio {
+                    pts_us,
+                    format,
+                    data,
+                } => match audio.next_datagram(session_id, datagram_limit, format, pts_us, &data) {
+                    Ok(packet) => {
+                        // Count before sending so a reader that has seen the
+                        // datagram also sees the counter.
+                        stats.audio_sent.fetch_add(1, Ordering::Relaxed);
+                        send_once(
+                            socket,
+                            &packet,
+                            stats,
+                            session_id,
+                            cipher,
+                            &mut crypto_counter,
+                        );
+                    }
+                    Err(_) => {
+                        stats.send_errors.fetch_add(1, Ordering::Relaxed);
+                    }
+                },
+                Command::SetAudioRedundancy(frames) => {
+                    audio.set_redundancy(usize::from(frames));
+                }
+                Command::Nack(request) if request.fec_group_id == AUDIO_NACK_GROUP => {
+                    for packet in audio.retransmit(&request) {
+                        // Count before sending so a reader that has seen the
+                        // datagram also sees the counter.
+                        stats.audio_retransmits.fetch_add(1, Ordering::Relaxed);
+                        send_once(
+                            socket,
+                            &packet,
+                            stats,
+                            session_id,
+                            cipher,
+                            &mut crypto_counter,
+                        );
+                    }
+                }
+                Command::Nack(request) => {
+                    for packet in cache.retransmit(&request) {
+                        send_paced(
+                            socket,
+                            pacer,
+                            &packet,
+                            stats,
+                            true,
+                            session_id,
+                            cipher,
+                            &mut crypto_counter,
+                        );
+                    }
+                }
+                Command::SetBitrate(bitrate) => {
+                    if let Ok(config) =
+                        PacerConfig::new(bitrate, PACING_MULTIPLIER, DEFAULT_BURST_BYTES)
+                        && let Ok(next) = Pacer::new(config)
+                    {
+                        *pacer = next;
+                    }
+                }
+                Command::SetParity(shards) => {
+                    if fragmenter.set_parity_shards(shards).is_ok() {
+                        parity = shards;
+                    }
+                }
+            },
+        }
+
+        let now = Instant::now();
+        while deferred_parity.front().is_some_and(|(due, _)| *due <= now) {
+            if let Some((_, packet)) = deferred_parity.pop_front() {
+                send_paced(
+                    socket,
+                    pacer,
+                    &packet,
+                    stats,
+                    false,
+                    session_id,
+                    cipher,
+                    &mut crypto_counter,
+                );
+            }
+        }
+
+        let now = Instant::now();
+        if now >= next_heartbeat {
+            let elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+            let packet = heartbeat_packet(session_id, heartbeat_sequence, elapsed_us);
+            heartbeat_sequence = heartbeat_sequence.wrapping_add(1);
+            // Count before sending so a reader that has seen the datagram
+            // also sees the counter.
+            stats.heartbeats_sent.fetch_add(1, Ordering::Relaxed);
+            send_once(
+                socket,
+                &packet,
+                stats,
+                session_id,
+                cipher,
+                &mut crypto_counter,
+            );
+            next_heartbeat = now + heartbeat_interval;
+        }
+    }
+}
+
+fn is_parity(packet: &[u8]) -> bool {
+    packet
+        .get(5)
+        .is_some_and(|flags| flags & crate::packet::PacketFlags::FEC_PARITY != 0)
+}
+
+fn heartbeat_packet(session_id: u32, sequence: u32, elapsed_us: u64) -> Vec<u8> {
+    let payload = elapsed_us.to_be_bytes();
+    let header = PacketHeader {
+        packet_type: PacketType::Ping,
+        flags: 0,
+        session_id,
+        sequence,
+        frame_id: 0,
+        pts_us: u32::try_from(elapsed_us & u64::from(u32::MAX)).unwrap_or(0),
+        frame_size: 0,
+        fragment_index: 0,
+        fragment_count: 0,
+        fec_group_id: 0,
+        fec_index: 0,
+        fec_data_count: 0,
+        fec_parity_count: 0,
+        payload_len: u16::try_from(HEARTBEAT_PAYLOAD_SIZE).unwrap_or(0),
+        frame_checksum: frame_checksum(&payload),
+    };
+    header.encode(&payload).unwrap_or_default()
+}
+
+fn seal_packet<'a>(
+    packet: &'a [u8],
+    stats: &SenderStats,
+    session_id: u32,
+    cipher: Option<&MediaCipher>,
+    crypto_counter: &mut u64,
+) -> Option<std::borrow::Cow<'a, [u8]>> {
+    use std::borrow::Cow;
+    if let Some(cipher) = cipher {
+        if let Ok(sealed) = cipher.seal(session_id, *crypto_counter, packet) {
+            *crypto_counter = (*crypto_counter).wrapping_add(1);
+            Some(Cow::Owned(sealed))
+        } else {
+            stats.send_errors.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+    } else {
+        Some(Cow::Borrowed(packet))
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
+fn send_paced(
+    socket: &UdpSocket,
+    pacer: &mut Pacer,
+    packet: &[u8],
+    stats: &SenderStats,
+    retransmit: bool,
+    session_id: u32,
+    cipher: Option<&MediaCipher>,
+    crypto_counter: &mut u64,
+) {
+    let Some(wire) = seal_packet(packet, stats, session_id, cipher, crypto_counter) else {
+        return;
+    };
+    let bytes = u32::try_from(wire.len()).unwrap_or(u32::MAX);
+    let delay = pacer.schedule(Instant::now(), bytes);
+    if !delay.is_zero() {
+        thread::sleep(delay);
+    }
+    match socket.send(&wire) {
+        Ok(sent) => {
+            stats.packets_sent.fetch_add(1, Ordering::Relaxed);
+            stats
+                .bytes_sent
+                .fetch_add(u64::try_from(sent).unwrap_or(u64::MAX), Ordering::Relaxed);
+            if retransmit {
+                stats.retransmits.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        Err(_) => {
+            stats.send_errors.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+fn send_once(
+    socket: &UdpSocket,
+    packet: &[u8],
+    stats: &SenderStats,
+    session_id: u32,
+    cipher: Option<&MediaCipher>,
+    crypto_counter: &mut u64,
+) {
+    let Some(wire) = seal_packet(packet, stats, session_id, cipher, crypto_counter) else {
+        return;
+    };
+    if socket.send(&wire).is_err() {
+        stats.send_errors.fetch_add(1, Ordering::Relaxed);
+    }
+}
