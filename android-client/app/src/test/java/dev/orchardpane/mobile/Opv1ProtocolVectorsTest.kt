@@ -9,14 +9,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.InputStream
 import java.math.BigInteger
 
 class Opv1ProtocolVectorsTest {
 
     @Test
     fun conformanceVectorsAll44Entries() {
-        val stream = javaClass.classLoader?.getResourceAsStream("opv1-vectors.json")
-            ?: fail("resource opv1-vectors.json not found in test classpath")
+        val stream: InputStream = javaClass.classLoader?.getResourceAsStream("opv1-vectors.json")
+            ?: error("resource opv1-vectors.json not found in test classpath")
         val jsonText = stream.bufferedReader().use { it.readText() }
         val array = JSONArray(jsonText)
         assertEquals(44, array.length())
