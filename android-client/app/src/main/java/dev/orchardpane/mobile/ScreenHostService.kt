@@ -761,7 +761,7 @@ class ScreenHostService : Service() {
             3_500L
         }
         val sendStartNs = System.nanoTime()
-        val activeClient: Session?
+        val activeClient: ClientSession?
         synchronized(clientLock) {
             if (gop.isEmpty() && !keyframe) return
             val entry = extractFrameToPool(
@@ -795,6 +795,17 @@ class ScreenHostService : Service() {
         }
         val sendUs = ((System.nanoTime() - sendStartNs) / 1000L).coerceAtLeast(0L)
 
+        recordHostMetrics(ptsUs, nowUs, captureUs, encodeUs, sendUs)
+        maybeSendTiming(activeClient, ptsUs, nowUs, captureUs, encodeUs, sendUs)
+    }
+
+    private fun recordHostMetrics(
+        ptsUs: Long,
+        nowUs: Long,
+        captureUs: Long,
+        encodeUs: Long,
+        sendUs: Long,
+    ) {
         latencyWindow.record(LatencyStage.CAPTURE, captureUs)
         latencyWindow.record(LatencyStage.ENCODE, encodeUs)
         latencyWindow.record(LatencyStage.SEND, sendUs)
@@ -820,40 +831,47 @@ class ScreenHostService : Service() {
                     "send_p50=${snd.p50Us} send_p95=${snd.p95Us} samples=${cap.samples}",
             )
         }
+    }
 
-        if (activeClient != null) {
-            if (lastTimingUs == 0L || nowUs - lastTimingUs >= 500_000L) {
-                lastTimingUs = nowUs
-                val snapshot = lastSnapshot
-                val hostWindow = if (snapshot != null && snapshot.stage(LatencyStage.CAPTURE).samples > 0L) {
-                    val cap = snapshot.stage(LatencyStage.CAPTURE)
-                    val enc = snapshot.stage(LatencyStage.ENCODE)
-                    val snd = snapshot.stage(LatencyStage.SEND)
-                    Opv1Protocol.HostTimingWindow(
-                        capture = Opv1Protocol.StageWindow(cap.p50Us, cap.p95Us, cap.p99Us),
-                        encode = Opv1Protocol.StageWindow(enc.p50Us, enc.p95Us, enc.p99Us),
-                        send = Opv1Protocol.StageWindow(snd.p50Us, snd.p95Us, snd.p99Us),
-                        samples = cap.samples,
-                    )
-                } else {
-                    null
-                }
-                val timingPayload = Opv1Protocol.TimingPayload(
-                    framePts = ptsUs,
-                    captureHostUs = (nowUs - encodeUs - captureUs).coerceAtLeast(0L),
-                    sendHostUs = nowUs,
-                    estimateUs = (encodeUs + captureUs).coerceAtLeast(0L),
-                    captureUs = captureUs,
-                    encodeUs = encodeUs,
-                    sendUs = sendUs,
-                    hostWindow = hostWindow,
-                )
-                try {
-                    activeClient.send(packet(TYPE_TIMING, timingPayload.encode()))
-                } catch (e: Exception) {
-                    Log.d(TAG, "failed to send timing packet: ${e.message}")
-                }
-            }
+    private fun maybeSendTiming(
+        clientSession: ClientSession?,
+        ptsUs: Long,
+        nowUs: Long,
+        captureUs: Long,
+        encodeUs: Long,
+        sendUs: Long,
+    ) {
+        val session = clientSession ?: return
+        if (lastTimingUs != 0L && nowUs - lastTimingUs < 500_000L) return
+        lastTimingUs = nowUs
+        val snapshot = lastSnapshot
+        val hostWindow = if (snapshot != null && snapshot.stage(LatencyStage.CAPTURE).samples > 0L) {
+            val cap = snapshot.stage(LatencyStage.CAPTURE)
+            val enc = snapshot.stage(LatencyStage.ENCODE)
+            val snd = snapshot.stage(LatencyStage.SEND)
+            Opv1Protocol.HostTimingWindow(
+                capture = Opv1Protocol.StageWindow(cap.p50Us, cap.p95Us, cap.p99Us),
+                encode = Opv1Protocol.StageWindow(enc.p50Us, enc.p95Us, enc.p99Us),
+                send = Opv1Protocol.StageWindow(snd.p50Us, snd.p95Us, snd.p99Us),
+                samples = cap.samples,
+            )
+        } else {
+            null
+        }
+        val timingPayload = Opv1Protocol.TimingPayload(
+            framePts = ptsUs,
+            captureHostUs = (nowUs - encodeUs - captureUs).coerceAtLeast(0L),
+            sendHostUs = nowUs,
+            estimateUs = (encodeUs + captureUs).coerceAtLeast(0L),
+            captureUs = captureUs,
+            encodeUs = encodeUs,
+            sendUs = sendUs,
+            hostWindow = hostWindow,
+        )
+        try {
+            session.send(packet(TYPE_TIMING, timingPayload.encode()))
+        } catch (e: Exception) {
+            Log.d(TAG, "failed to send timing packet: ${e.message}")
         }
     }
 
