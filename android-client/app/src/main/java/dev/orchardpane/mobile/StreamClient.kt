@@ -67,6 +67,7 @@ class StreamClient(
     private val clientId: String = pairingStore?.clientId ?: PairingV2Protocol.generateClientId(),
     @Volatile private var allowLegacyPinFallback: Boolean = false,
     private val onPairedKeyEnrolled: ((PairingKey) -> Unit)? = null,
+    private val delayFn: suspend (Long) -> Unit = { delay(it) },
 ) {
     data class Frame(
         val data: ByteArray,
@@ -692,7 +693,7 @@ class StreamClient(
             if (!currentCoroutineContext().isActive) {
                 break
             }
-            delay(1_000)
+            delayFn(1_000)
         }
     }
 

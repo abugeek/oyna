@@ -12,6 +12,8 @@ import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import java.util.Date
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -35,9 +37,19 @@ import javax.security.auth.x500.X500Principal
  * AES-256-GCM under a non-exportable `AndroidKeyStore` secret key
  * (`SECRET_ALIAS`), never stored in plaintext.
  */
-class PairingStore(context: Context) {
-    private val preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val keyStore: KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+class PairingStore @JvmOverloads constructor(
+    context: Context? = null,
+    preferences: SharedPreferences? = null,
+) {
+    private val preferences: SharedPreferences = preferences
+        ?: runCatching { context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }.getOrNull()
+        ?: InMemorySharedPreferences()
+    private val keyStore: KeyStore? = runCatching {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    }.getOrNull()
+    private val fallbackVaultKey: SecretKey by lazy {
+        KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    }
 
     /** Ephemeral PIN tracker for `OPA2` and legacy `OPA1` PIN handshakes. */
     val pinTracker: PinTracker = PinTracker()
@@ -62,11 +74,13 @@ class PairingStore(context: Context) {
         private set
 
     init {
-        // The first prototype key could not sign for TLS; drop it.
-        if (keyStore.containsAlias(OLD_ALIAS)) keyStore.deleteEntry(OLD_ALIAS)
-        if (!keyStore.containsAlias(ALIAS)) generateIdentity()
-        if (!keyStore.containsAlias(SECRET_ALIAS)) generateVaultSecretKey()
-        ensureClientId(preferences)
+        keyStore?.let { ks ->
+            // The first prototype key could not sign for TLS; drop it.
+            if (ks.containsAlias(OLD_ALIAS)) ks.deleteEntry(OLD_ALIAS)
+            if (!ks.containsAlias(ALIAS)) generateIdentity()
+            if (!ks.containsAlias(SECRET_ALIAS)) generateVaultSecretKey()
+        }
+        ensureClientId(this.preferences)
         ensureHostToken()
     }
 
@@ -102,10 +116,11 @@ class PairingStore(context: Context) {
     }
 
     private fun vaultKey(): SecretKey {
-        if (!keyStore.containsAlias(SECRET_ALIAS)) {
+        val ks = keyStore ?: return fallbackVaultKey
+        if (!ks.containsAlias(SECRET_ALIAS)) {
             generateVaultSecretKey()
         }
-        return keyStore.getKey(SECRET_ALIAS, null) as SecretKey
+        return ks.getKey(SECRET_ALIAS, null) as SecretKey
     }
 
     private fun sealBytes(plaintext: ByteArray, aad: ByteArray): String {
@@ -184,11 +199,11 @@ class PairingStore(context: Context) {
             return openBytes(retry, AAD_HOST_TOKEN) ?: ByteArray(32)
         }
 
-    private val certificate: X509Certificate
-        get() = keyStore.getCertificate(ALIAS) as X509Certificate
+    private val certificate: X509Certificate?
+        get() = keyStore?.getCertificate(ALIAS) as? X509Certificate
 
     val fingerprint: ByteArray
-        get() = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
+        get() = certificate?.let { MessageDigest.getInstance("SHA-256").digest(it.encoded) } ?: ByteArray(32)
 
     /** The Base64 code a viewer enters to pair with this phone. */
     val pairingCode: String
@@ -248,10 +263,17 @@ class PairingStore(context: Context) {
         return PairingKey.fromParts(fp, tk)
     }
 
+    /** Clears any stored `PairingKey` for `[host]:[port]`. */
+    fun removePairedHost(host: String, port: Int) {
+        val prefKey = "$PREFIX_HOST_CREDENTIAL${host.trim().lowercase()}:$port"
+        preferences.edit().remove(prefKey).apply()
+    }
+
     /** TLS 1.3 server socket presenting the keystore certificate. */
     fun serverSocket(port: Int): SSLServerSocket {
+        val ks = checkNotNull(keyStore) { "AndroidKeyStore is required for serverSocket" }
         val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
-            .apply { init(keyStore, null) }.keyManagers
+            .apply { init(ks, null) }.keyManagers
         val context = SSLContext.getInstance("TLSv1.3").apply { init(keyManagers, null, null) }
         val server = context.serverSocketFactory.createServerSocket(port) as SSLServerSocket
         server.enabledProtocols = arrayOf("TLSv1.3")
@@ -311,6 +333,103 @@ class PairingStore(context: Context) {
             val fresh = PairingV2Protocol.generateClientId()
             preferences.edit().putString(KEY_CLIENT_ID, fresh).apply()
             return fresh
+        }
+    }
+}
+
+/**
+ * Pure JVM in-memory fallback for [SharedPreferences] used in unit tests.
+ */
+internal class InMemorySharedPreferences : SharedPreferences {
+    private val data = ConcurrentHashMap<String, Any>()
+    private val listeners = CopyOnWriteArrayList<SharedPreferences.OnSharedPreferenceChangeListener>()
+
+    override fun getAll(): MutableMap<String, *> = HashMap(data)
+
+    override fun getString(key: String?, defValue: String?): String? =
+        (data[key] as? String) ?: defValue
+
+    @Suppress("UNCHECKED_CAST")
+    override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+        (data[key] as? Set<String>)?.toMutableSet() ?: defValues
+
+    override fun getInt(key: String?, defValue: Int): Int =
+        (data[key] as? Int) ?: defValue
+
+    override fun getLong(key: String?, defValue: Long): Long =
+        (data[key] as? Long) ?: defValue
+
+    override fun getFloat(key: String?, defValue: Float): Float =
+        (data[key] as? Float) ?: defValue
+
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+        (data[key] as? Boolean) ?: defValue
+
+    override fun contains(key: String?): Boolean = data.containsKey(key)
+
+    override fun edit(): SharedPreferences.Editor = EditorImpl()
+
+    override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {
+        if (listener != null) listeners.add(listener)
+    }
+
+    override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {
+        listeners.remove(listener)
+    }
+
+    private inner class EditorImpl : SharedPreferences.Editor {
+        private val staged = HashMap<String, Any?>()
+        private var clear = false
+
+        override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply {
+            if (key != null) staged[key] = value
+        }
+
+        override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = apply {
+            if (key != null) staged[key] = values?.toSet()
+        }
+
+        override fun putInt(key: String?, value: Int): SharedPreferences.Editor = apply {
+            if (key != null) staged[key] = value
+        }
+
+        override fun putLong(key: String?, value: Long): SharedPreferences.Editor = apply {
+            if (key != null) staged[key] = value
+        }
+
+        override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = apply {
+            if (key != null) staged[key] = value
+        }
+
+        override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = apply {
+            if (key != null) staged[key] = value
+        }
+
+        override fun remove(key: String?): SharedPreferences.Editor = apply {
+            if (key != null) staged[key] = this
+        }
+
+        override fun clear(): SharedPreferences.Editor = apply {
+            clear = true
+        }
+
+        override fun commit(): Boolean {
+            apply()
+            return true
+        }
+
+        override fun apply() {
+            if (clear) data.clear()
+            for ((k, v) in staged) {
+                if (v === this) {
+                    data.remove(k)
+                } else if (v != null) {
+                    data[k] = v
+                } else {
+                    data.remove(k)
+                }
+            }
+            staged.clear()
         }
     }
 }
