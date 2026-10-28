@@ -460,6 +460,9 @@ private final class NativeRenderer {
     private var decompressionSession: VTDecompressionSession?
     private var loggedHardwareStatus = false
     private let latency: ClientLatency
+    /// Guards the recovery policy and the one-time hardware log; the decode
+    /// output handler runs on VideoToolbox's thread, not the renderer queue.
+    private let stateLock = NSLock()
     private var recovery = DecodeRecoveryPolicy()
     /// Set by HostConnection; called on the renderer queue when the policy asks
     /// for a keyframe. The connection layer checks readiness again.
@@ -520,7 +523,7 @@ private final class NativeRenderer {
                 self.decompressionSession = nil
             }
             self.formatDescription = nil
-            self.recovery.resetForNewSession()
+            self.withRecovery { $0.resetForNewSession() }
             self.displayLayer.flush()
         }
     }
@@ -528,16 +531,27 @@ private final class NativeRenderer {
     /// Tracks the TCP connection state for the decode-recovery policy: no
     /// keyframe request is sent while disconnected.
     func setConnectionReady(_ ready: Bool) {
-        queue.async { [weak self] in
-            self?.recovery.setConnected(ready)
-        }
+        withRecovery { $0.setConnected(ready) }
+    }
+
+    private struct RecoveryCounters {
+        let errors: Int
+        let requests: Int
+        let recoveries: Int
+        let dropped: Int
+    }
+
+    private func withRecovery<T>(_ body: (inout DecodeRecoveryPolicy) -> T) -> T {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return body(&recovery)
     }
 
     func push(accessUnit: Data, ptsUs: UInt64, keyframe: Bool) {
         queue.async { [weak self] in
             guard let self else { return }
             let now = monotonicMicroseconds()
-            let frame = self.recovery.videoFrame(isKeyframe: keyframe, at: now)
+            let frame = self.withRecovery { $0.videoFrame(isKeyframe: keyframe, at: now) }
             if let recovered = frame.recoveredAfterMicroseconds {
                 let status = frame.lastStatus.map(String.init) ?? "unknown"
                 log("decode failed (\(status)) x \(frame.burstFailures), requested keyframe "
@@ -671,8 +685,9 @@ private final class NativeRenderer {
     /// One policy update per failure; only the policy decides when a keyframe
     /// request is due, so a burst cannot send one request per frame.
     private func recordDecodeFailure(status: OSStatus) {
-        let action = recovery.decodeFailed(
-            at: monotonicMicroseconds(), status: Int32(status))
+        let action = withRecovery {
+            $0.decodeFailed(at: monotonicMicroseconds(), status: Int32(status))
+        }
         if action.requestKeyframe {
             onKeyframeRequest?()
         }
@@ -733,11 +748,16 @@ private final class NativeRenderer {
     private func logStats() {
         let now = Date()
         guard now.timeIntervalSince(lastLog) >= 1.0 else { return }
+        let counters = withRecovery {
+            RecoveryCounters(
+                errors: $0.totalDecodeFailures,
+                requests: $0.totalKeyframeRequests,
+                recoveries: $0.totalRecoveries,
+                dropped: $0.droppedFrames)
+        }
         log("frames=\(frames) keyframes=\(keyframes) layerStatus=\(displayLayer.status.rawValue)")
-        log("decode_errors=\(recovery.totalDecodeFailures) "
-            + "keyframe_requests=\(recovery.totalKeyframeRequests) "
-            + "decode_recoveries=\(recovery.totalRecoveries) "
-            + "decode_dropped=\(recovery.droppedFrames)")
+        log("decode_errors=\(counters.errors) keyframe_requests=\(counters.requests) "
+            + "decode_recoveries=\(counters.recoveries) decode_dropped=\(counters.dropped)")
         log(latency.summary())
         lastLog = now
     }
@@ -792,7 +812,9 @@ private final class NativeRenderer {
             VTDecompressionSessionInvalidate(previous)
             decompressionSession = nil
         }
+        stateLock.lock()
         loggedHardwareStatus = false
+        stateLock.unlock()
         var session: VTDecompressionSession?
         // NV12 (420v) avoids VideoToolbox's BGRA colour-conversion copy. The
         // offline profile measured 3.3 ms p50 with BGRA vs 1.5 ms with 420v at
@@ -820,9 +842,13 @@ private final class NativeRenderer {
     }
 
     /// Logs once whether VideoToolbox chose the hardware decoder. The property
-    /// can be unavailable until the first frame, so decode() retries it.
+    /// can be unavailable until the first frame, so decode() retries it. The
+    /// callback can run on VideoToolbox's thread, so the flag is locked.
     private func logHardwareStatus(_ session: VTDecompressionSession) {
-        guard !loggedHardwareStatus else { return }
+        stateLock.lock()
+        let alreadyLogged = loggedHardwareStatus
+        stateLock.unlock()
+        guard !alreadyLogged else { return }
         var value: CFTypeRef?
         let status = VTSessionCopyProperty(
             session,
@@ -839,7 +865,11 @@ private final class NativeRenderer {
             hardware = nil
         }
         guard let hardware else { return }
+        stateLock.lock()
+        let shouldLog = !loggedHardwareStatus
         loggedHardwareStatus = true
+        stateLock.unlock()
+        guard shouldLog else { return }
         log("VideoToolbox decoder: \(hardware ? "hardware" : "software")")
     }
 }
