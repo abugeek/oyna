@@ -25,22 +25,28 @@ class AvSyncAnchor(
     var correctionMs: Double = 0.0
         private set
     private var severe = false
+    private var smoothedMs: Double? = null
 
     /** Returns the video delay to apply for this one-second sample. */
     fun onSample(offsetMs: Double): Double {
         if (!offsetMs.isFinite()) return correctionMs
-        if (offsetMs < severeBelowMs) severe = true
-        if (offsetMs > -severeTargetMs) severe = false
+        // Low-pass the per-second measurement: one bad slot sample must not
+        // swing the video target by tens of milliseconds.
+        val previous = smoothedMs
+        val offset = if (previous == null) offsetMs else previous + 0.4 * (offsetMs - previous)
+        smoothedMs = offset
+        if (offset < severeBelowMs) severe = true
+        if (offset > -severeTargetMs) severe = false
         // Tolerance is asymmetric: audio late by 30 ms is not noticed, so a
         // normal sample only needs to reach -30 ms. A severe offset (>45 ms)
         // targets -20 ms instead.
         val target = if (severe) severeTargetMs else normalTargetMs
-        if (offsetMs < -target) {
-            val wanted = (-offsetMs - target).coerceAtLeast(0.0)
+        if (offset < -target) {
+            val wanted = (-offset - target).coerceAtLeast(0.0)
             correctionMs = (correctionMs + minOf(maxStepMs, wanted))
                 .coerceAtMost(maxCorrectionMs)
-        } else if (offsetMs > releaseAboveMs) {
-            correctionMs = (correctionMs - minOf(decayStepMs, offsetMs + 10.0))
+        } else if (offset > releaseAboveMs) {
+            correctionMs = (correctionMs - minOf(decayStepMs, offset + 10.0))
                 .coerceAtLeast(0.0)
         }
         return correctionMs
@@ -49,5 +55,6 @@ class AvSyncAnchor(
     fun reset() {
         correctionMs = 0.0
         severe = false
+        smoothedMs = null
     }
 }
