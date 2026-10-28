@@ -68,7 +68,13 @@ class AudioPlayer(
     @Volatile private var packetsDropped = 0L
 
     /** One written packet range mapped onto AudioTrack's frame position. */
-    private data class FrameMark(val startFrame: Long, val endFrame: Long, val ptsUs: Long)
+    private data class FrameMark(
+        val startFrame: Long,
+        val endFrame: Long,
+        val ptsUs: Long,
+        /** Local time the Opus input reached the client (before decode). */
+        val receivedNs: Long,
+    )
 
     private val frameMarks = ArrayDeque<FrameMark>()
     private var writtenFrames = 0L
@@ -91,6 +97,10 @@ class AudioPlayer(
         val headPtsUs: Long,
         /** Difference between the playback head and the timestamped position. */
         val headVsTimestampMs: Long,
+        /** Local time the audible sample reached the client. */
+        val receivedNs: Long,
+        /** Receive (Opus input) to hardware presentation: decode + queue + device. */
+        val receivedToAudibleMs: Long,
     )
 
     /**
@@ -105,13 +115,14 @@ class AudioPlayer(
         if (rate <= 0) return null
         val timestamp = AudioTimestamp()
         if (!current.getTimestamp(timestamp)) return null
-        val ptsUs = synchronized(frameMarks) {
+        val mark = synchronized(frameMarks) {
             frameMarks.firstOrNull {
                 timestamp.framePosition >= it.startFrame && timestamp.framePosition < it.endFrame
-            }?.let { mark ->
-                mark.ptsUs + (timestamp.framePosition - mark.startFrame) * 1_000_000L / rate
             }
         } ?: return null
+        val ptsUs = mark.ptsUs +
+            (timestamp.framePosition - mark.startFrame) * 1_000_000L / rate
+        val receivedNs = mark.receivedNs
         val writeHeadPtsUs = synchronized(frameMarks) {
             frameMarks.lastOrNull()?.let { mark ->
                 mark.ptsUs + (mark.endFrame - mark.startFrame) * 1_000_000L / rate
@@ -145,6 +156,8 @@ class AudioPlayer(
             bufferedMs = bufferedFrames.coerceAtLeast(0L) * 1_000L / rate,
             headPtsUs = headPtsUs,
             headVsTimestampMs = (headFrame - timestamp.framePosition) * 1_000L / rate,
+            receivedNs = receivedNs,
+            receivedToAudibleMs = (timestamp.nanoTime - receivedNs) / NANOS_PER_MILLI,
         )
     }
 
@@ -295,7 +308,12 @@ class AudioPlayer(
             if (framesWritten > 0) {
                 synchronized(frameMarks) {
                     frameMarks.addLast(
-                        FrameMark(startFrame, startFrame + framesWritten, packet.ptsUs),
+                        FrameMark(
+                            startFrame = startFrame,
+                            endFrame = startFrame + framesWritten,
+                            ptsUs = packet.ptsUs,
+                            receivedNs = packet.receivedNs,
+                        ),
                     )
                     writtenFrames = startFrame + framesWritten
                     // Ten seconds at 20 ms per packet; the device buffer is

@@ -57,6 +57,25 @@ class PlaybackClock(
     val p90ExcessMs: Long
         get() = synchronized(lock) { lastP90ExcessNs / 1_000_000L }
 
+    /** Robust video arrival baseline, for A/V diagnosis. */
+    val videoBaselineMs: Long
+        get() = synchronized(lock) { video.value?.div(1_000_000L) ?: -1L }
+
+    /** Robust audio arrival baseline, for A/V diagnosis. */
+    val audioBaselineMs: Long
+        get() = synchronized(lock) { audio.value?.div(1_000_000L) ?: -1L }
+
+    /**
+     * Audio minus video arrival baseline. Zero means both streams took the
+     * same path; a positive value is audio arriving later than video.
+     */
+    val timelineDeltaMs: Long
+        get() = synchronized(lock) {
+            val videoValue = video.value ?: return@synchronized -999L
+            val audioValue = audio.value ?: return@synchronized -999L
+            (audioValue - videoValue) / 1_000_000L
+        }
+
     /** Reason code for the last target shift ("spike", "floor", "calm", "hold"). */
     val lastReason: String
         get() = synchronized(lock) { lastReasonCode }

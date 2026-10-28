@@ -609,6 +609,7 @@ class MainActivity : ComponentActivity() {
             "jb=${clock.currentDelayMs} req=${clock.requiredDelayMs} " +
                 "p85=${clock.p90ExcessMs} why=${clock.lastReason} " +
                 "grows=${clock.growEvents} shrinks=${clock.shrinkEvents} " +
+                "tl=${clock.timelineDeltaMs} " +
                 "aq=${audioPlayer?.queueMs ?: -1} at=${audioPlayer?.targetLeadMs ?: -1} " +
                 "dq=${videoDecoder.queueDepth} " +
                 stream.takeUdpCounters().trimEnd()
@@ -951,6 +952,7 @@ class MainActivity : ComponentActivity() {
         // that says what the viewer actually sees.
         val glassPts = telemetry?.scheduledVideoPts(now) ?: Long.MIN_VALUE
         val slot = telemetry?.scheduledVideoSlot(now)
+        val slotPts = slot?.first ?: Long.MIN_VALUE
         val slotAgeMs = if (slot != null) (now - slot.second) / 1_000_000 else -1
         val offsetMs = if (videoPts != Long.MIN_VALUE) {
             (sync.hostPtsUs - videoPts) / 1_000.0
@@ -967,6 +969,18 @@ class MainActivity : ComponentActivity() {
         } else {
             Double.NaN
         }
+        // The frame actually on screen is slot.first; glassPts advances inside
+        // the slot for pacing and overstates the content time by the slot age.
+        val slotOffsetMs = if (slotPts != Long.MIN_VALUE) {
+            (sync.hostPtsUs - slotPts) / 1_000.0
+        } else {
+            Double.NaN
+        }
+        val headSlotOffsetMs = if (slotPts != Long.MIN_VALUE) {
+            (sync.headPtsUs - slotPts) / 1_000.0
+        } else {
+            Double.NaN
+        }
         avHud = if (glassOffsetMs.isNaN()) {
             ""
         } else {
@@ -979,14 +993,20 @@ class MainActivity : ComponentActivity() {
         val glassText = if (glassOffsetMs.isNaN()) "na" else "%.1f".format(Locale.US, glassOffsetMs)
         val headGlassText =
             if (headGlassOffsetMs.isNaN()) "na" else "%.1f".format(Locale.US, headGlassOffsetMs)
+        val slotText = if (slotOffsetMs.isNaN()) "na" else "%.1f".format(Locale.US, slotOffsetMs)
+        val headSlotText =
+            if (headSlotOffsetMs.isNaN()) "na" else "%.1f".format(Locale.US, headSlotOffsetMs)
         Log.i(
             "OrchardAvSync",
             "offset_ms=$offsetText offset_glass_ms=$glassText " +
-                "offset_head_glass_ms=$headGlassText audio_pts=${sync.hostPtsUs} " +
+                "offset_head_glass_ms=$headGlassText " +
+                "offset_slot_ms=$slotText offset_head_slot_ms=$headSlotText " +
+                "audio_pts=${sync.hostPtsUs} " +
                 "head_pts=${sync.headPtsUs} head_vs_ts_ms=${sync.headVsTimestampMs} " +
                 "video_pts=${if (videoPts == Long.MIN_VALUE) -1 else videoPts} " +
                 "video_glass_pts=${if (glassPts == Long.MIN_VALUE) -1 else glassPts} " +
                 "audio_frame=${sync.framePosition} audio_ts_age_ms=$audioTsAgeMs " +
+                "audio_recv_to_audible_ms=${sync.receivedToAudibleMs} " +
                 "audio_queue_ms=${sync.queueMs} target_lead_ms=${sync.targetLeadMs} " +
                 "hw_latency_ms=${sync.hardwareLatencyMs} write_lead_ms=${sync.writeLeadMs} " +
                 "buffered_ms=${sync.bufferedMs} write_head_pts=${sync.writeHeadPtsUs} " +
