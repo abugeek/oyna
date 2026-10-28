@@ -93,7 +93,7 @@ class StreamClientPairingRetryTest {
         fun sendAck(stream: java.io.OutputStream) {
             val ackPayload = ByteBuffer.allocate(24).order(ByteOrder.BIG_ENDIAN).apply {
                 put(0) // status: ok
-                put(VideoCodec.H264.wireId.toByte())
+                put(VideoCodec.H264.wire.toByte())
                 putShort(1280.toShort())
                 putShort(720.toShort())
                 putShort(60.toShort())
