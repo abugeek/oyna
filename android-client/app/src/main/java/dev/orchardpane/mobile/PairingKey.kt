@@ -96,6 +96,17 @@ class PairingKey private constructor(
 }
 
 /**
+ * Thrown when the host presents a TLS certificate whose SHA-256 fingerprint does
+ * not match the enrolled [PairingKey].
+ *
+ * This failure is terminal (`EXTRA-18`): reconnecting is stopped and re-pairing
+ * requires an explicit user action with a fresh PIN.
+ */
+class HostIdentityChangedException(
+    message: String = "host identity changed: pairing certificate pin mismatch",
+) : CertificateException(message)
+
+/**
  * Trust manager that replaces public-PKI and hostname validation with the
  * certificate pin from the pairing code. A different certificate is never
  * accepted once paired (`isPin == false`), even if it chains to a trusted CA.
@@ -115,7 +126,7 @@ class PinnedTrustManager(private val key: PairingKey) : X509TrustManager {
     override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
         val leaf = chain?.firstOrNull() ?: throw CertificateException("host sent no certificate")
         if (!key.pinMatches(leaf.encoded)) {
-            throw CertificateException("pairing certificate pin mismatch")
+            throw HostIdentityChangedException()
         }
     }
 

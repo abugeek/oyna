@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
     private var udp = true
     private var quality = StreamQuality()
     private var pairingCode: String? = null
+    private val pairingStore by lazy { PairingStore(applicationContext) }
     private var wifiLock: WifiManager.WifiLock? = null
     private var telemetry: StreamTelemetry? = null
     private var playbackClock: PlaybackClock? = null
@@ -308,7 +309,7 @@ class MainActivity : ComponentActivity() {
         )
 
         pairingButton = actionButton(
-            getString(if (pairingCode != null) R.string.pairing_on else R.string.pairing_symbol),
+            getString(if (isPairingConfigured()) R.string.pairing_on else R.string.pairing_symbol),
             getString(R.string.pairing_description),
         ) { showPairing() }
         relativeButton = actionButton(
@@ -564,6 +565,13 @@ class MainActivity : ComponentActivity() {
             requestedHeight = quality.height,
             requestedBitrateKbps = quality.bitrateKbps,
             requestedQualityPercent = quality.qualityPercent,
+            pairingStore = pairingStore,
+            onPairedKeyEnrolled = {
+                runOnUiThread {
+                    pairingCode = null
+                    updatePairingButton()
+                }
+            },
         )
         val initialJitterMs = when {
             quality.maxJitterMs <= 80 -> 20L
@@ -995,15 +1003,19 @@ class MainActivity : ComponentActivity() {
         lastVideoSize = null
     }
 
+    private fun isPairingConfigured(): Boolean =
+        pairingCode != null || pairingStore.loadPairedHost(host, port) != null
+
     private fun updatePairingButton() {
         if (!::pairingButton.isInitialized) {
             return
         }
+        val isPaired = isPairingConfigured()
         pairingButton.text = getString(
-            if (pairingCode != null) R.string.pairing_on else R.string.pairing_symbol,
+            if (isPaired) R.string.pairing_on else R.string.pairing_symbol,
         )
         pairingButton.setBackgroundColor(
-            if (pairingCode != null) 0xCC1F6F3F.toInt() else 0x99000000.toInt(),
+            if (isPaired) 0xCC1F6F3F.toInt() else 0x99000000.toInt(),
         )
     }
 
@@ -1429,16 +1441,18 @@ class MainActivity : ComponentActivity() {
                     return@setOnClickListener
                 }
                 pairingCode = code
+                pairingStore.removePairedHost(host, port)
                 updatePairingButton()
                 dialog.dismiss()
                 Log.i("OrchardMobile", "pinned TLS pairing enabled")
                 restartSession()
             }
-            if (pairingCode == null) {
+            if (!isPairingConfigured()) {
                 dialog.getButton(AlertDialog.BUTTON_NEUTRAL).visibility = View.GONE
             } else {
                 dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                     pairingCode = null
+                    pairingStore.removePairedHost(host, port)
                     updatePairingButton()
                     dialog.dismiss()
                     Log.i("OrchardMobile", "pinned TLS pairing cleared")

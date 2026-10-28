@@ -171,6 +171,7 @@ class StreamClientPairingRetryTest {
         }
         val executor = Executors.newSingleThreadExecutor()
         val authReceivedLatch = CountDownLatch(1)
+        val testCompleteLatch = CountDownLatch(1)
 
         val client = StreamClient(
             host = "127.0.0.1",
@@ -202,6 +203,7 @@ class StreamClientPairingRetryTest {
                         val hello = StreamClient.decodePacket(input)
                         assertEquals(StreamClient.TYPE_HELLO, hello.kind)
                         Fixture.sendAck(sslConn.outputStream)
+                        testCompleteLatch.await(5, TimeUnit.SECONDS)
                     }
                 }
             }
@@ -218,6 +220,7 @@ class StreamClientPairingRetryTest {
                 Thread.sleep(50)
             }
             assertTrue("client status must indicate pinned TLS 1.3 connection: ${client.status.value}", connected)
+            testCompleteLatch.countDown()
         } finally {
             client.stop()
             executor.shutdownNow()
@@ -367,27 +370,60 @@ class StreamClientPairingRetryTest {
     fun reconnectDelaySequenceBacksOffAndResets() {
         val recordedDelays = CopyOnWriteArrayList<Long>()
         val delayCount = CountDownLatch(5)
+        val resetDelayLatch = CountDownLatch(1)
+        var serverListening = false
 
-        // Find an unused local port without running a server on it
-        val unusedPort = ServerSocket(0).use { it.localPort }
+        val serverSocket = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val serverPort = serverSocket.localPort
+        serverSocket.close() // Start closed so attempts fail initially
 
         val client = StreamClient(
             host = "127.0.0.1",
-            port = unusedPort,
+            port = serverPort,
             udp = false,
             delayFn = { ms ->
                 recordedDelays.add(ms)
                 delayCount.countDown()
+                if (serverListening) {
+                    resetDelayLatch.countDown()
+                }
             },
         )
 
+        val executor = Executors.newSingleThreadExecutor()
         try {
             client.start()
             assertTrue("Must capture 5 consecutive backoff delays", delayCount.await(5, TimeUnit.SECONDS))
-            val expected = listOf(1_000L, 2_000L, 4_000L, 8_000L, 10_000L)
-            assertEquals("backoff sequence must double up to 10s cap", expected, recordedDelays.take(5))
+            val expectedBackoff = listOf(1_000L, 2_000L, 4_000L, 8_000L, 10_000L)
+            assertEquals("backoff sequence must double up to 10s cap", expectedBackoff, recordedDelays.take(5))
+
+            // Now start the server on serverPort so the next connection succeeds and completes handshake
+            val freshServer = ServerSocket(serverPort, 1, InetAddress.getByName("127.0.0.1"))
+            serverListening = true
+            executor.submit {
+                freshServer.use { listener ->
+                    listener.soTimeout = 5_000
+                    val conn = listener.accept()
+                    conn.use { rawConn ->
+                        rawConn.soTimeout = 5_000
+                        val input = DataInputStream(rawConn.getInputStream())
+                        val hello = StreamClient.decodePacket(input)
+                        assertEquals(StreamClient.TYPE_HELLO, hello.kind)
+                        Fixture.sendAck(rawConn.getOutputStream())
+                        // Handshake is now complete in client. Close socket to trigger reconnection!
+                    }
+                }
+            }
+
+            assertTrue("Must capture post-reset reconnect delay", resetDelayLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(
+                "reconnect delay must reset to initial 1s after completed handshake",
+                1_000L,
+                recordedDelays.last(),
+            )
         } finally {
             client.stop()
+            executor.shutdownNow()
         }
     }
 }
