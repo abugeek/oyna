@@ -440,6 +440,7 @@ private final class NativeRenderer {
     private let queue = DispatchQueue(label: "orchard.native.video")
     private var formatDescription: CMVideoFormatDescription?
     private var decompressionSession: VTDecompressionSession?
+    private var loggedHardwareStatus = false
     private let latency: ClientLatency
     private var fps: Int = 120
     private var frames: UInt64 = 0
@@ -584,6 +585,7 @@ private final class NativeRenderer {
                 self.enqueueCompressed(sampleBuffer)
                 return
             }
+            self.logHardwareStatus(session)
             self.latency.recordDecode(UInt32(clamping: decodeUs))
             self.present(imageBuffer, presentationTime: presentationTime)
         }
@@ -703,9 +705,14 @@ private final class NativeRenderer {
             VTDecompressionSessionInvalidate(previous)
             decompressionSession = nil
         }
+        loggedHardwareStatus = false
         var session: VTDecompressionSession?
+        // NV12 (420v) avoids VideoToolbox's BGRA colour-conversion copy. The
+        // offline profile measured 3.3 ms p50 with BGRA vs 1.5 ms with 420v at
+        // 1080p60; AVSampleBufferDisplayLayer accepts NV12 directly.
         let attributes: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
         ]
         let status = VTDecompressionSessionCreate(
             allocator: kCFAllocatorDefault,
@@ -721,7 +728,32 @@ private final class NativeRenderer {
         _ = VTSessionSetProperty(
             session, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         decompressionSession = session
-        log("VideoToolbox decode session ready")
+        logHardwareStatus(session)
+        log("VideoToolbox decode session ready (420v NV12, realtime)")
+    }
+
+    /// Logs once whether VideoToolbox chose the hardware decoder. The property
+    /// can be unavailable until the first frame, so decode() retries it.
+    private func logHardwareStatus(_ session: VTDecompressionSession) {
+        guard !loggedHardwareStatus else { return }
+        var value: CFTypeRef?
+        let status = VTSessionCopyProperty(
+            session,
+            key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder as CFString,
+            allocator: kCFAllocatorDefault,
+            valueOut: &value)
+        guard status == noErr, let value else { return }
+        let hardware: Bool?
+        if let number = value as? NSNumber {
+            hardware = number.boolValue
+        } else if let flag = value as? Bool {
+            hardware = flag
+        } else {
+            hardware = nil
+        }
+        guard let hardware else { return }
+        loggedHardwareStatus = true
+        log("VideoToolbox decoder: \(hardware ? "hardware" : "software")")
     }
 }
 

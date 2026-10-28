@@ -47,6 +47,19 @@ final class DecodeProfileTests: XCTestCase {
         private var callbackBody: [UInt32] = []
         private var completed = 0
         private var failures = 0
+        private var wrapResult: String?
+
+        func recordWrap(_ succeeded: Bool) {
+            condition.lock()
+            if wrapResult == nil { wrapResult = succeeded ? "ok" : "failed" }
+            condition.unlock()
+        }
+
+        func wrapStatus() -> String {
+            condition.lock()
+            defer { condition.unlock() }
+            return wrapResult ?? "none"
+        }
 
         func record(
             submitUs: UInt64,
@@ -184,8 +197,12 @@ final class DecodeProfileTests: XCTestCase {
                 sampleBuffer: sampleBuffer,
                 flags: flags,
                 infoFlagsOut: &infoFlags
-            ) { status, _, _, _, _ in
+            ) { status, _, imageBuffer, presentationTime, _ in
                 let outputUs = monotonicMicroseconds()
+                if index == warmup, let imageBuffer {
+                    collector.recordWrap(
+                        Self.canWrap(imageBuffer, presentationTime: presentationTime))
+                }
                 collector.record(
                     submitUs: submitUs,
                     outputUs: outputUs,
@@ -224,7 +241,31 @@ final class DecodeProfileTests: XCTestCase {
                 + "n=\(snapshot.submitToOutput.count) failures=\(snapshot.failures) "
                 + "submit_to_output_us=\(p50)/\(p95)/\(p99) "
                 + "call_return_us=\(call50)/\(call95) "
-                + "callback_body_p95_us=\(body95) measured=\(measured)")
+                + "callback_body_p95_us=\(body95) wrap=\(collector.wrapStatus()) "
+                + "measured=\(measured)")
+    }
+
+    /// Confirms the production present path can wrap the decoded buffer into a
+    /// CMSampleBuffer (the same two calls as NativeRenderer.present).
+    private static func canWrap(_ imageBuffer: CVImageBuffer, presentationTime: CMTime) -> Bool {
+        var format: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(
+            allocator: kCFAllocatorDefault,
+            imageBuffer: imageBuffer,
+            formatDescriptionOut: &format) == noErr,
+              let format
+        else { return false }
+        var timing = CMSampleTimingInfo(
+            duration: .invalid,
+            presentationTimeStamp: presentationTime,
+            decodeTimeStamp: .invalid)
+        var sampleBuffer: CMSampleBuffer?
+        return CMSampleBufferCreateReadyWithImageBuffer(
+            allocator: kCFAllocatorDefault,
+            imageBuffer: imageBuffer,
+            formatDescription: format,
+            sampleTiming: &timing,
+            sampleBufferOut: &sampleBuffer) == noErr && sampleBuffer != nil
     }
 
     private static func hardwareStatus(_ session: VTDecompressionSession) -> String {
