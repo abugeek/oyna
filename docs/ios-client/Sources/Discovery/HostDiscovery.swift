@@ -33,5 +33,8 @@ final class HostDiscovery {
         browser.start(queue: DispatchQueue(label: "dev.orchardpane.discovery"))
     }
 
-    func stop() { browser?.cancel(); browser = nil }
+    func stop() {
+        browser?.cancel()
+        browser = nil
+    }
 }

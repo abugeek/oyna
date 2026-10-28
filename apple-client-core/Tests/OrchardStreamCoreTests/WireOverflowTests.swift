@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import OrchardStreamCore
 
 // Decode boundaries must reject values a client cannot represent, instead of
@@ -14,7 +15,7 @@ private func pcmPayload(pts: UInt64) -> Data {
     var payload = Data()
     payload.appendBE(pts)
     payload.appendBE(UInt32(48_000))
-    payload.append(contentsOf: [2, 1]) // stereo, encoding 1 (PCM)
+    payload.append(contentsOf: [2, 1])  // stereo, encoding 1 (PCM)
     payload.appendBE(UInt16(0))
     payload.append(contentsOf: [0, 0, 0, 0])
     return payload
@@ -25,7 +26,7 @@ private func opusPayload(pts: UInt64) -> Data {
     var payload = Data()
     payload.appendBE(pts)
     payload.appendBE(UInt32(48_000))
-    payload.append(contentsOf: [2, 2]) // stereo, encoding 2 (Opus)
+    payload.append(contentsOf: [2, 2])  // stereo, encoding 2 (Opus)
     payload.appendBE(UInt16(960))
     payload.appendBE(UInt16(3))
     payload.append(contentsOf: [0xAA, 0xBB, 0xCC])

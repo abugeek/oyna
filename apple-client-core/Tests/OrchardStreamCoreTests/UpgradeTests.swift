@@ -1,11 +1,14 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
-import CoreGraphics
 import Testing
+
 @testable import OrchardStreamCore
 
 @Test func audioRejectsMalformedLengthsAndFormats() throws {
-    var payload = Data(); payload.appendBE(UInt64(42)); payload.appendBE(UInt32(48_000))
+    var payload = Data()
+    payload.appendBE(UInt64(42))
+    payload.appendBE(UInt32(48_000))
     payload.append(contentsOf: [2, 1, 0, 0, 0, 0, 0xff, 0x7f])
     let audio = try AudioPacket(payload: payload)
     #expect(audio.frameCount == 1 && audio.channels == 2 && audio.ptsMicroseconds == 42)
@@ -78,8 +81,11 @@ import Testing
 @Test func newControlsRemainBackwardCompatible() {
     #expect(OPV1Packet.hello(codec: .hevc, width: 1280, height: 720, fps: 60, bitrate: 20_000).payload.count == 15)
     #expect(OPV1Packet.hello(codec: .hevc, width: 1280, height: 720, fps: 60, bitrate: 20_000).payload[14] == 72)
-    #expect(OPV1Packet.hello(codec: .hevc, width: 1280, height: 720, fps: 60, bitrate: 20_000,
-                             quality: 84).payload[14] == 84)
+    #expect(
+        OPV1Packet.hello(
+            codec: .hevc, width: 1280, height: 720, fps: 60, bitrate: 20_000,
+            quality: 84
+        ).payload[14] == 84)
     let udp = OPV1Packet.hello(codec: .h264, width: 1280, height: 720, fps: 60, bitrate: 20_000, udpPort: 5555, sessionID: 123)
     #expect(udp.payload.count == 21 && udp.payload[3] == 2)
     #expect(udp.payload[14] == 72)

@@ -1,6 +1,7 @@
 import CoreMedia
 import Foundation
 import Testing
+
 @testable import OrchardStreamCore
 
 /// A chained `CMBlockBuffer` and the memory it borrows, released in that order.
@@ -21,8 +22,9 @@ private final class ChainedBlock {
     /// allocation so no two runs are adjacent (which would look contiguous).
     init(parts: [[UInt8]]) throws {
         var chain: CMBlockBuffer?
-        let create = CMBlockBufferCreateEmpty(allocator: kCFAllocatorDefault, capacity: UInt32(parts.count),
-                                              flags: 0, blockBufferOut: &chain)
+        let create = CMBlockBufferCreateEmpty(
+            allocator: kCFAllocatorDefault, capacity: UInt32(parts.count),
+            flags: 0, blockBufferOut: &chain)
         guard create == kCMBlockBufferNoErr, let chain else {
             throw BlockBufferError.getDataPointer(create)
         }
@@ -34,10 +36,11 @@ private final class ChainedBlock {
                 memory.advanced(by: 1024).copyMemory(from: base, byteCount: part.count)
             }
             allocations.append(memory)
-            let append = CMBlockBufferAppendMemoryBlock(chain, memoryBlock: memory.advanced(by: 1024),
-                                                        length: part.count, blockAllocator: kCFAllocatorNull,
-                                                        customBlockSource: nil, offsetToData: 0,
-                                                        dataLength: part.count, flags: 0)
+            let append = CMBlockBufferAppendMemoryBlock(
+                chain, memoryBlock: memory.advanced(by: 1024),
+                length: part.count, blockAllocator: kCFAllocatorNull,
+                customBlockSource: nil, offsetToData: 0,
+                dataLength: part.count, flags: 0)
             guard append == kCMBlockBufferNoErr else {
                 throw BlockBufferError.appendMemoryBlock(append)
             }
@@ -62,8 +65,10 @@ private final class ChainedBlock {
     var lengthAtOffset = 0
     var totalLength = 0
     var pointer: UnsafeMutablePointer<Int8>?
-    #expect(CMBlockBufferGetDataPointer(chain.buffer, atOffset: 0, lengthAtOffsetOut: &lengthAtOffset,
-                                        totalLengthOut: &totalLength, dataPointerOut: &pointer) == kCMBlockBufferNoErr)
+    #expect(
+        CMBlockBufferGetDataPointer(
+            chain.buffer, atOffset: 0, lengthAtOffsetOut: &lengthAtOffset,
+            totalLengthOut: &totalLength, dataPointerOut: &pointer) == kCMBlockBufferNoErr)
     #expect(totalLength == 20)
     #expect(lengthAtOffset < totalLength)
     #expect(CMBlockBufferIsRangeContiguous(chain.buffer, atOffset: 0, length: 20) == false)
@@ -104,9 +109,9 @@ private final class ChainedBlock {
         }
     }
     #expect(units([]).isEmpty)
-    #expect(units([0, 0, 0]).isEmpty)                    // truncated prefix
-    #expect(units([0, 0, 0, 0, 0x65]).isEmpty)           // zero-length unit
-    #expect(units([0, 0, 0, 5, 0x65, 0x66]).isEmpty)     // length past the end
+    #expect(units([0, 0, 0]).isEmpty)  // truncated prefix
+    #expect(units([0, 0, 0, 0, 0x65]).isEmpty)  // zero-length unit
+    #expect(units([0, 0, 0, 5, 0x65, 0x66]).isEmpty)  // length past the end
     #expect(units([0, 0, 0, 2, 0x65, 0x66, 0, 0, 0, 9]).map(\.offset) == [4])
     #expect(units([2, 0x65, 0x66, 0], lengthSize: 1).map(\.length) == [2])
     // An out-of-range header length is clamped, never used as an index.

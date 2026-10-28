@@ -1,9 +1,9 @@
-import AppKit
 import AVFoundation
+import AppKit
 import CoreMedia
 import Network
-import VideoToolbox
 import OrchardStreamCore
+import VideoToolbox
 
 private let logQueue = DispatchQueue(label: "orchard.native.log")
 private let logPath = "/tmp/orchard-native.log"
@@ -264,16 +264,18 @@ private final class HostConnection {
         let decision = policy.connectionFailed(
             at: monotonicMicroseconds(), reason: Self.failureReason(error))
         if decision.showLocalNetworkHint {
-            log("macOS Local Network permission may be missing "
-                + "(System Settings > Privacy & Security > Local Network)")
+            log(
+                "macOS Local Network permission may be missing "
+                    + "(System Settings > Privacy & Security > Local Network)")
         }
         guard let nextAttempt = decision.nextAttempt else {
             log("connection stopped")
             return
         }
         let delayMilliseconds = decision.delayMicroseconds / 1_000
-        log("\(message) (attempt \(decision.attempt)); retrying in "
-            + "\(delayMilliseconds) ms as attempt \(nextAttempt)")
+        log(
+            "\(message) (attempt \(decision.attempt)); retrying in "
+                + "\(delayMilliseconds) ms as attempt \(nextAttempt)")
         scheduleRetry(afterMicroseconds: decision.delayMicroseconds)
     }
 
@@ -295,20 +297,25 @@ private final class HostConnection {
 
     private func send(_ data: Data, reportFailure: Bool = true) {
         guard let connection else { return }
-        connection.send(content: data, completion: .contentProcessed { error in
-            // A failed ping must not produce a line per second; the connection
-            // state handler reports the outage once.
-            if reportFailure, let error {
-                log("send failed: \(error)")
-            }
-        })
+        connection.send(
+            content: data,
+            completion: .contentProcessed { error in
+                // A failed ping must not produce a line per second; the connection
+                // state handler reports the outage once.
+                if reportFailure, let error {
+                    log("send failed: \(error)")
+                }
+            })
     }
 
     private func sendHello() {
         guard !sentHello else { return }
         sentHello = true
-        send(OPV1Packet.hello(codec: .hevc, width: width, height: height,
-                              fps: fps, bitrate: bitrate).encoded)
+        send(
+            OPV1Packet.hello(
+                codec: .hevc, width: width, height: height,
+                fps: fps, bitrate: bitrate
+            ).encoded)
         log("hello sent \(width)x\(height)@\(fps) \(bitrate) kbps")
     }
 
@@ -349,8 +356,11 @@ private final class HostConnection {
         scrollX: Int16 = 0,
         scrollY: Int16 = 0
     ) {
-        send(OPV1Packet.mouse(x: x, y: y, buttons: buttons, action: action,
-                              scrollX: scrollX, scrollY: scrollY).encoded)
+        send(
+            OPV1Packet.mouse(
+                x: x, y: y, buttons: buttons, action: action,
+                scrollX: scrollX, scrollY: scrollY
+            ).encoded)
     }
 
     /// Sends the shared control command 1, but only while the connection is
@@ -369,12 +379,14 @@ private final class HostConnection {
             maximumLength: 1 << 20
         ) { [weak self, weak activeConnection] data, _, complete, error in
             guard let self, let activeConnection,
-                  self.connection === activeConnection else { return }
+                self.connection === activeConnection
+            else { return }
             if let data, !data.isEmpty {
                 let arrivalUs = monotonicMicroseconds()
                 do {
                     for arrival in try self.framer.append(
-                        data, receivedAtMicroseconds: arrivalUs) {
+                        data, receivedAtMicroseconds: arrivalUs)
+                    {
                         self.latency.recordReceive(arrival.receiveMicroseconds)
                         self.handlePacket(arrival.packet)
                     }
@@ -554,8 +566,9 @@ private final class NativeRenderer {
             let frame = self.withRecovery { $0.videoFrame(isKeyframe: keyframe, at: now) }
             if let recovered = frame.recoveredAfterMicroseconds {
                 let status = frame.lastStatus.map(String.init) ?? "unknown"
-                log("decode failed (\(status)) x \(frame.burstFailures), requested keyframe "
-                    + "\(frame.burstRequests)x, recovered after \(recovered / 1_000) ms")
+                log(
+                    "decode failed (\(status)) x \(frame.burstFailures), requested keyframe "
+                        + "\(frame.burstRequests)x, recovered after \(recovered / 1_000) ms")
             }
             if frame.decision == .dropWaitingForKeyframe {
                 self.logStats()
@@ -697,24 +710,26 @@ private final class NativeRenderer {
 
     private func present(_ imageBuffer: CVImageBuffer, presentationTime: CMTime) {
         var imageFormat: CMVideoFormatDescription?
-        guard CMVideoFormatDescriptionCreateForImageBuffer(
-            allocator: kCFAllocatorDefault,
-            imageBuffer: imageBuffer,
-            formatDescriptionOut: &imageFormat) == noErr,
-              let imageFormat
+        guard
+            CMVideoFormatDescriptionCreateForImageBuffer(
+                allocator: kCFAllocatorDefault,
+                imageBuffer: imageBuffer,
+                formatDescriptionOut: &imageFormat) == noErr,
+            let imageFormat
         else { return }
         var timing = CMSampleTimingInfo(
             duration: .invalid,
             presentationTimeStamp: presentationTime,
             decodeTimeStamp: .invalid)
         var sampleBuffer: CMSampleBuffer?
-        guard CMSampleBufferCreateReadyWithImageBuffer(
-            allocator: kCFAllocatorDefault,
-            imageBuffer: imageBuffer,
-            formatDescription: imageFormat,
-            sampleTiming: &timing,
-            sampleBufferOut: &sampleBuffer) == noErr,
-              let sampleBuffer
+        guard
+            CMSampleBufferCreateReadyWithImageBuffer(
+                allocator: kCFAllocatorDefault,
+                imageBuffer: imageBuffer,
+                formatDescription: imageFormat,
+                sampleTiming: &timing,
+                sampleBufferOut: &sampleBuffer) == noErr,
+            let sampleBuffer
         else { return }
         CMSetAttachment(
             sampleBuffer,
@@ -758,8 +773,9 @@ private final class NativeRenderer {
                 dropped: $0.droppedFrames)
         }
         log("frames=\(frames) keyframes=\(keyframes) layerStatus=\(displayLayer.status.rawValue)")
-        log("decode_errors=\(counters.errors) keyframe_requests=\(counters.requests) "
-            + "decode_recoveries=\(counters.recoveries) decode_dropped=\(counters.dropped)")
+        log(
+            "decode_errors=\(counters.errors) keyframe_requests=\(counters.requests) "
+                + "decode_recoveries=\(counters.recoveries) decode_dropped=\(counters.dropped)")
         log(latency.summary())
         lastLog = now
     }
@@ -767,8 +783,9 @@ private final class NativeRenderer {
     private func buildFormatDescription(from nals: [NalUnit]) {
         let selected = nals.filter { $0.type == 32 || $0.type == 33 || $0.type == 34 }
         guard selected.contains(where: { $0.type == 32 }),
-              selected.contains(where: { $0.type == 33 }),
-              selected.contains(where: { $0.type == 34 }) else {
+            selected.contains(where: { $0.type == 33 }),
+            selected.contains(where: { $0.type == 34 })
+        else {
             log("keyframe has no VPS/SPS/PPS")
             return
         }
@@ -1025,37 +1042,37 @@ private final class VideoView: NSView {
 
     private func keysym(for event: NSEvent) -> UInt32? {
         switch event.keyCode {
-        case 36: return 0xff0d // Return
-        case 48: return 0xff09 // Tab
-        case 51: return 0xff08 // Backspace
-        case 53: return 0xff1b // Escape
-        case 76: return 0xff8d // Keypad Enter
-        case 117: return 0xffff // Forward Delete
-        case 114: return 0xff63 // Insert / Help
-        case 115: return 0xff50 // Home
-        case 119: return 0xff57 // End
-        case 116: return 0xff55 // Page Up
-        case 121: return 0xff56 // Page Down
-        case 123: return 0xff51 // Left
-        case 124: return 0xff53 // Right
-        case 125: return 0xff54 // Down
-        case 126: return 0xff52 // Up
-        case 122: return 0xffbe // F1
-        case 120: return 0xffbf // F2
-        case 99: return 0xffc0 // F3
-        case 118: return 0xffc1 // F4
-        case 96: return 0xffc2 // F5
-        case 97: return 0xffc3 // F6
-        case 98: return 0xffc4 // F7
-        case 100: return 0xffc5 // F8
-        case 101: return 0xffc6 // F9
-        case 109: return 0xffc7 // F10
-        case 103: return 0xffc8 // F11
-        case 111: return 0xffc9 // F12
-        case 56, 60: return 0xffe1 // Shift
-        case 59, 62: return 0xffe3 // Control
-        case 58, 61: return 0xffe9 // Option
-        case 55, 54: return 0xffe7 // Command -> Meta
+        case 36: return 0xff0d  // Return
+        case 48: return 0xff09  // Tab
+        case 51: return 0xff08  // Backspace
+        case 53: return 0xff1b  // Escape
+        case 76: return 0xff8d  // Keypad Enter
+        case 117: return 0xffff  // Forward Delete
+        case 114: return 0xff63  // Insert / Help
+        case 115: return 0xff50  // Home
+        case 119: return 0xff57  // End
+        case 116: return 0xff55  // Page Up
+        case 121: return 0xff56  // Page Down
+        case 123: return 0xff51  // Left
+        case 124: return 0xff53  // Right
+        case 125: return 0xff54  // Down
+        case 126: return 0xff52  // Up
+        case 122: return 0xffbe  // F1
+        case 120: return 0xffbf  // F2
+        case 99: return 0xffc0  // F3
+        case 118: return 0xffc1  // F4
+        case 96: return 0xffc2  // F5
+        case 97: return 0xffc3  // F6
+        case 98: return 0xffc4  // F7
+        case 100: return 0xffc5  // F8
+        case 101: return 0xffc6  // F9
+        case 109: return 0xffc7  // F10
+        case 103: return 0xffc8  // F11
+        case 111: return 0xffc9  // F12
+        case 56, 60: return 0xffe1  // Shift
+        case 59, 62: return 0xffe3  // Control
+        case 58, 61: return 0xffe9  // Option
+        case 55, 54: return 0xffe7  // Command -> Meta
         default:
             guard let scalar = event.charactersIgnoringModifiers?.unicodeScalars.first else {
                 return nil
@@ -1099,8 +1116,8 @@ private final class VideoView: NSView {
     }
 }
 
-private extension Comparable {
-    func clamped(to range: ClosedRange<Self>) -> Self {
+extension Comparable {
+    fileprivate func clamped(to range: ClosedRange<Self>) -> Self {
         min(max(self, range.lowerBound), range.upperBound)
     }
 }

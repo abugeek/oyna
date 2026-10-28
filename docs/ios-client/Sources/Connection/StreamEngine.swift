@@ -1,6 +1,6 @@
 import Foundation
-import OrchardStreamCore
 import OSLog
+import OrchardStreamCore
 import Synchronization
 
 actor StreamEngine {
@@ -47,10 +47,12 @@ actor StreamEngine {
     private var policyTargetBitrateKbps: Int
     private let policyLogger = Logger(subsystem: "dev.orchardpane.mobile", category: "policy")
 
-    init(settings: ConnectionSettings, credential: HostTransport.Credential? = nil,
-         policyCapabilities: PolicyCapabilities? = nil,
-         policyIntent: StreamIntent = .balanced, policyActive: Bool = false,
-         policyStartMode: PolicyMode? = nil) throws {
+    init(
+        settings: ConnectionSettings, credential: HostTransport.Credential? = nil,
+        policyCapabilities: PolicyCapabilities? = nil,
+        policyIntent: StreamIntent = .balanced, policyActive: Bool = false,
+        policyStartMode: PolicyMode? = nil
+    ) throws {
         self.settings = settings
         transport = try HostTransport(settings: settings, credential: credential)
         quality = QualityController(bitrate: settings.bitrate)
@@ -63,12 +65,13 @@ actor StreamEngine {
             mediaToken = nil
         }
         if let policyCapabilities,
-           policyActive || ProcessInfo.processInfo.arguments.contains("--policy-shadow"),
-           let bridge = StreamPolicyBridge(
-               capabilities: policyCapabilities,
-               intent: policyIntent,
-               startMode: policyStartMode,
-               nowMS: UInt64(ProcessInfo.processInfo.systemUptime * 1000)) {
+            policyActive || ProcessInfo.processInfo.arguments.contains("--policy-shadow"),
+            let bridge = StreamPolicyBridge(
+                capabilities: policyCapabilities,
+                intent: policyIntent,
+                startMode: policyStartMode,
+                nowMS: UInt64(ProcessInfo.processInfo.systemUptime * 1000))
+        {
             policy = bridge
             self.policyActive = policyActive
         }
@@ -94,10 +97,13 @@ actor StreamEngine {
                 udpPort = try await udp.open()
                 receiver = try OPV2Receiver(sessionID: sessionID, token: mediaToken)
             }
-            try await transport.send([.hello(codec: settings.codec, width: UInt16(settings.width),
-                height: UInt16(settings.height), fps: UInt16(settings.fps), bitrate: UInt32(settings.bitrate),
-                quality: UInt8(settings.quality), udpPort: udpPort, sessionID: sessionID,
-                codecMask: settings.codec.mask)])
+            try await transport.send([
+                .hello(
+                    codec: settings.codec, width: UInt16(settings.width),
+                    height: UInt16(settings.height), fps: UInt16(settings.fps), bitrate: UInt32(settings.bitrate),
+                    quality: UInt8(settings.quality), udpPort: udpPort, sessionID: sessionID,
+                    codecMask: settings.codec.mask)
+            ])
             let (events, continuation) = AsyncThrowingStream<IncomingEvent, Error>.makeStream(
                 bufferingPolicy: .bufferingOldest(ReceiveQueue.datagramCapacity + 64))
             let pendingTick = Mutex(false)
@@ -190,15 +196,16 @@ actor StreamEngine {
             streamDescription = stream
             metrics.displayID = stream.displayID
             decoder = VideoDecoder(stream: stream)
-            metrics.transport = if settings.paired && stream.transport == 1 {
-                "TLS 1.3 + AES-GCM UDP"
-            } else if settings.paired {
-                "TLS 1.3"
-            } else if stream.transport == 1 {
-                "UDP / OPV2"
-            } else {
-                "TCP"
-            }
+            metrics.transport =
+                if settings.paired && stream.transport == 1 {
+                    "TLS 1.3 + AES-GCM UDP"
+                } else if settings.paired {
+                    "TLS 1.3"
+                } else if stream.transport == 1 {
+                    "UDP / OPV2"
+                } else {
+                    "TCP"
+                }
             lastVideo = ProcessInfo.processInfo.systemUptime
             lastDecoderReset = lastVideo
             await callbacks.onStream(stream)
@@ -232,7 +239,9 @@ actor StreamEngine {
             }
             metrics.audioBuffers += 1
         case 14:
-            guard packet.payload.count <= 65_536, let text = String(data: packet.payload, encoding: .utf8) else { throw WireError.malformed("clipboard text") }
+            guard packet.payload.count <= 65_536, let text = String(data: packet.payload, encoding: .utf8) else {
+                throw WireError.malformed("clipboard text")
+            }
             await callbacks.onClipboard(text)
         case 15:
             await callbacks.onNotice(String(decoding: packet.payload.prefix(2048), as: UTF8.self))
@@ -311,7 +320,11 @@ actor StreamEngine {
             if !tcpControls.isEmpty { try await transport.send(tcpControls) }
             // A lost frame breaks only the reference chain. Keep the
             // VideoToolbox session and skip to the next IDR.
-            if keyframe { metrics.droppedFrames += 1; decoder?.awaitKeyframe(); try await requestKeyframe() }
+            if keyframe {
+                metrics.droppedFrames += 1
+                decoder?.awaitKeyframe()
+                try await requestKeyframe()
+            }
             for frame in receiver.frames() { try await decode(frame, callbacks: callbacks) }
             await deliverUDPAudio(callbacks: callbacks)
         }
@@ -330,37 +343,45 @@ actor StreamEngine {
         }
         if let udp { metrics.udpQueueDrops = udp.drops.value }
         metrics.skippedFrames = decoder?.skippedFrames ?? metrics.skippedFrames
-        if settings.adaptiveQuality, !policyActive, let next = quality.update(
-            decodeMilliseconds: metrics.decodeMilliseconds,
-            fps: Int(streamDescription?.fps ?? 60),
-            constrained: constrained) {
+        if settings.adaptiveQuality, !policyActive,
+            let next = quality.update(
+                decodeMilliseconds: metrics.decodeMilliseconds,
+                fps: Int(streamDescription?.fps ?? 60),
+                constrained: constrained)
+        {
             try await transport.send([.control(2, value: UInt32(next))])
         }
         lastFrameCount = metrics.frameCount
         lastBytes = metrics.receivedBytes
         lastVideoBytes = videoBytes
         lastReport = now
-        decodeTotal = 0; decodeCount = 0
+        decodeTotal = 0
+        decodeCount = 0
         if let stats = receiver?.audioStats(), stats.received > 0 {
             metrics.audioRecoveredFrames = Int(clamping: stats.recovered)
             metrics.audioNacks = Int(clamping: stats.nacks)
         }
         if let policy {
-            let delta = metrics.droppedFrames >= lastPolicyDropped
+            let delta =
+                metrics.droppedFrames >= lastPolicyDropped
                 ? metrics.droppedFrames - lastPolicyDropped : 0
             lastPolicyDropped = metrics.droppedFrames
             let measurements = PolicyMeasurements.current(
                 metrics: metrics, droppedDelta: UInt32(clamping: delta))
-            if let decision = policy.update(measurements: measurements,
-                                            nowMS: UInt64(now * 1000)) {
+            if let decision = policy.update(
+                measurements: measurements,
+                nowMS: UInt64(now * 1000))
+            {
                 let currentWidth = Int(streamDescription?.width ?? 0)
                 let currentHeight = Int(streamDescription?.height ?? 0)
-                let geometryChanged = policyActive
+                let geometryChanged =
+                    policyActive
                     && (decision.mode.width != currentWidth
                         || decision.mode.height != currentHeight
                         || decision.mode.videoCodec != streamDescription?.codec)
                 metrics.policyMode = decision.mode.summary
-                metrics.policyReason = geometryChanged
+                metrics.policyReason =
+                    geometryChanged
                     ? "\(decision.reason)-reconnect" : decision.reason
                 if policyActive {
                     if geometryChanged {
@@ -383,18 +404,22 @@ actor StreamEngine {
         }
         await callbacks.onMetrics(metrics)
         lastPing = UInt64(now * 1_000_000)
-        var ping = Data(); ping.appendBE(lastPing)
+        var ping = Data()
+        ping.appendBE(lastPing)
         try await transport.send([OPV1Packet(kind: 7, payload: ping)])
         if let receiver, streamDescription?.transport == 1 {
-            try await transport.send([receiver.report(rtt: UInt32(clamping: Int(metrics.rttMilliseconds)), fps: streamDescription?.fps ?? 60)])
+            try await transport.send([
+                receiver.report(rtt: UInt32(clamping: Int(metrics.rttMilliseconds)), fps: streamDescription?.fps ?? 60)
+            ])
         }
     }
 
     /// Control 21 value: Opus only when this device decodes it and the host
     /// lists it in capabilities; PCM otherwise (older hosts, older clients).
     private var audioControlValue: UInt32 {
-        AudioNegotiation.controlValue(enabled: audioEnabled, clientDecodesOpus: OpusSupport.isAvailable,
-                                      hostCodecs: hostAudioCodecs)
+        AudioNegotiation.controlValue(
+            enabled: audioEnabled, clientDecodesOpus: OpusSupport.isAvailable,
+            hostCodecs: hostAudioCodecs)
     }
 
     /// Opus frames released in order by the OPV2 jitter buffer.
@@ -438,8 +463,7 @@ actor StreamEngine {
     private func applyFrameRateConstraint() async {
         guard supportsFrameRateControl else { return }
         let fps = constrained ? min(30, policyTargetFPS) : policyTargetFPS
-        do { try await transport.send([.control(3, value: UInt32(fps))]) }
-        catch { await close() }
+        do { try await transport.send([.control(3, value: UInt32(fps))]) } catch { await close() }
     }
 
     func selectDisplay(_ id: UInt32) async throws {
@@ -449,8 +473,7 @@ actor StreamEngine {
 
     func setAudio(_ enabled: Bool) async {
         audioEnabled = enabled
-        do { try await transport.send([.control(21, value: audioControlValue)]) }
-        catch { await close() }
+        do { try await transport.send([.control(21, value: audioControlValue)]) } catch { await close() }
     }
 
     func close() async {

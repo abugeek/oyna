@@ -1,11 +1,11 @@
-import Foundation
-import Dispatch
-import Darwin
-import CoreMedia
 import CoreGraphics
+import CoreMedia
 import CoreVideo
-import ScreenCaptureKit
+import Darwin
+import Dispatch
+import Foundation
 import OrchardStreamCore
+import ScreenCaptureKit
 
 let hostVersion = "0.1.0"
 
@@ -91,53 +91,53 @@ struct HostOptions {
     var help: Bool = false
 
     static let usage = """
-    orchardpane-host \(hostVersion) — low-latency macOS screen streaming host
+        orchardpane-host \(hostVersion) — low-latency macOS screen streaming host
 
-    Usage:
-      orchardpane-host [options]
+        Usage:
+          orchardpane-host [options]
 
-    Options:
-      --port N            TCP port to listen on (default 5901)
-      --name NAME         host name shown in nearby-host discovery
-      --fps N             maximum capture/encode frame rate (default 144)
-      --bitrate N         bitrate ceiling in kbps (default 20000)
-      --codec NAME        auto (default), h264, or hevc
-      --rc NAME           quality (default) or vbr
-      --quality N         constant-quality target 0.5...0.95 (default 0.72)
-      --max-width N       clamp the streamed width (default: native display)
-      --max-height N      clamp the streamed height (default: native display)
-      --match-refresh     let clients switch the display refresh rate (default)
-      --no-match-refresh  never change the display refresh rate
-      --steady-cadence    pace <=60 fps capture on a dedicated encode queue
-      --show-cursor       draw the pointer into the captured frames
-      --audio-bitrate N   Opus bitrate in kbps for clients that negotiate it (default 192)
-      --audio-redundancy N  repeat the previous N Opus frames in each UDP audio datagram, 0-3 (default 0)
-      --no-opus           offer only PCM audio
-      --hide-cursor       do not capture the pointer (default)
-      --list-displays     print available displays and exit
-      --pairing-key-file PATH  enable TLS 1.3 pairing; create a private key file if absent
-      --pairing-pin PIN        enable TLS 1.3 pairing with a 6-digit numeric PIN
-      --no-legacy-pairing      reject the legacy OPA1 PIN handshake (OPA2 only)
-      --max-viewers N     simultaneous viewers, one capture+encoder each (default 4, max 8)
-      --require-consent   ask at this Mac before serving each viewer
-      --view-only         viewers can watch but not control
-      --mock-stream PATH  replay an encodetest clip, synthetic stereo audio, and mock displays
-      --latency-sample N  log one frame in N with its capture/encode/send stages (default 60, 1-600)
-      --selftest          capture and encode for --seconds, write an Annex-B file
-      --encodetest        encode a synthetic pattern (no capture permission)
-      --seconds N         selftest duration in seconds (default 5)
-      --out PATH          output file (default orchardpane-{selftest,encodetest}.{h264,h265})
-      --help              show this help
+        Options:
+          --port N            TCP port to listen on (default 5901)
+          --name NAME         host name shown in nearby-host discovery
+          --fps N             maximum capture/encode frame rate (default 144)
+          --bitrate N         bitrate ceiling in kbps (default 20000)
+          --codec NAME        auto (default), h264, or hevc
+          --rc NAME           quality (default) or vbr
+          --quality N         constant-quality target 0.5...0.95 (default 0.72)
+          --max-width N       clamp the streamed width (default: native display)
+          --max-height N      clamp the streamed height (default: native display)
+          --match-refresh     let clients switch the display refresh rate (default)
+          --no-match-refresh  never change the display refresh rate
+          --steady-cadence    pace <=60 fps capture on a dedicated encode queue
+          --show-cursor       draw the pointer into the captured frames
+          --audio-bitrate N   Opus bitrate in kbps for clients that negotiate it (default 192)
+          --audio-redundancy N  repeat the previous N Opus frames in each UDP audio datagram, 0-3 (default 0)
+          --no-opus           offer only PCM audio
+          --hide-cursor       do not capture the pointer (default)
+          --list-displays     print available displays and exit
+          --pairing-key-file PATH  enable TLS 1.3 pairing; create a private key file if absent
+          --pairing-pin PIN        enable TLS 1.3 pairing with a 6-digit numeric PIN
+          --no-legacy-pairing      reject the legacy OPA1 PIN handshake (OPA2 only)
+          --max-viewers N     simultaneous viewers, one capture+encoder each (default 4, max 8)
+          --require-consent   ask at this Mac before serving each viewer
+          --view-only         viewers can watch but not control
+          --mock-stream PATH  replay an encodetest clip, synthetic stereo audio, and mock displays
+          --latency-sample N  log one frame in N with its capture/encode/send stages (default 60, 1-600)
+          --selftest          capture and encode for --seconds, write an Annex-B file
+          --encodetest        encode a synthetic pattern (no capture permission)
+          --seconds N         selftest duration in seconds (default 5)
+          --out PATH          output file (default orchardpane-{selftest,encodetest}.{h264,h265})
+          --help              show this help
 
-    Permissions:
-      Screen Recording is required for capture, Accessibility for remote input.
-      Grant both to the terminal you launch this from (or to the binary).
+        Permissions:
+          Screen Recording is required for capture, Accessibility for remote input.
+          Grant both to the terminal you launch this from (or to the binary).
 
-    The client connects with the OrchardStream Video v1 protocol and receives
-    H.264 or HEVC Annex-B access units plus a 12-byte pts/keyframe prefix.
-    The host advertises _orchardpane._tcp on Bonjour so the Windows app can
-    find it without typing an IP address.
-    """
+        The client connects with the OrchardStream Video v1 protocol and receives
+        H.264 or HEVC Annex-B access units plus a 12-byte pts/keyframe prefix.
+        The host advertises _orchardpane._tcp on Bonjour so the Windows app can
+        find it without typing an IP address.
+        """
 
     static func parse(_ arguments: [String]) throws -> HostOptions {
         var options = HostOptions()
@@ -372,18 +372,20 @@ func runSelfTest(_ options: HostOptions) throws {
     let (width, height) = fitSize(display: display, maxWidth: options.maxWidth, maxHeight: options.maxHeight)
     let codec = options.codec ?? .h264
     let defaultPath = "orchardpane-selftest.h264"
-    let outputPath = options.outPath == defaultPath
+    let outputPath =
+        options.outPath == defaultPath
         ? "orchardpane-selftest.\(codec.fileExtension)"
         : options.outPath
     log("selftest: \(width)x\(height) \(codec.label) @ \(options.fps) fps, \(options.bitrateKbps) kbps, \(options.rateControl.rawValue)")
 
-    let encoder = try VideoEncoder.create(codec: codec,
-                                         width: width,
-                                         height: height,
-                                         fps: options.fps,
-                                         bitrateKbps: options.bitrateKbps,
-                                         rateControl: options.rateControl,
-                                         qualityFactor: options.qualityFactor)
+    let encoder = try VideoEncoder.create(
+        codec: codec,
+        width: width,
+        height: height,
+        fps: options.fps,
+        bitrateKbps: options.bitrateKbps,
+        rateControl: options.rateControl,
+        qualityFactor: options.qualityFactor)
     let capturer = ScreenCapturer()
     capturer.configure(display: display)
 
@@ -402,10 +404,11 @@ func runSelfTest(_ options: HostOptions) throws {
         let micros: UInt64 = seconds.isFinite && seconds >= 0 ? UInt64(seconds * 1_000_000) : 0
         let nowUs = hostMonotonicMicros()
         let captureUs: UInt64 = nowUs >= acquisitionStartUs ? nowUs - acquisitionStartUs : 0
-        encoder.encode(pixelBuffer: buffer,
-                       ptsMicros: micros,
-                       captureHostUs: hostMonotonicMicros(),
-                       captureUs: UInt32(clamping: captureUs))
+        encoder.encode(
+            pixelBuffer: buffer,
+            ptsMicros: micros,
+            captureHostUs: hostMonotonicMicros(),
+            captureUs: UInt32(clamping: captureUs))
         stats.recordCapture()
     }
 
@@ -426,8 +429,10 @@ func runSelfTest(_ options: HostOptions) throws {
     let snapshot = stats.snapshot()
     let fps = Double(snapshot.frames) / options.seconds
     let kbps = Double(snapshot.bytes * 8) / options.seconds / 1000
-    print(String(format: "selftest: captured=%ld encoded=%ld keyframes=%ld bytes=%ld fps=%.1f kbps=%.0f",
-                 snapshot.captured, snapshot.frames, snapshot.keyframes, snapshot.bytes, fps, kbps))
+    print(
+        String(
+            format: "selftest: captured=%ld encoded=%ld keyframes=%ld bytes=%ld fps=%.1f kbps=%.0f",
+            snapshot.captured, snapshot.frames, snapshot.keyframes, snapshot.bytes, fps, kbps))
     print("selftest: wrote \(outputPath) — open it with VLC or QuickTime")
 }
 
@@ -438,18 +443,22 @@ func runEncodeTest(_ options: HostOptions) throws {
     let width = max(2, (options.maxWidth > 0 ? options.maxWidth : 1280) & ~1)
     let height = max(2, (options.maxHeight > 0 ? options.maxHeight : 720) & ~1)
     let codec = options.codec ?? .h264
-    let path = options.outPath == "orchardpane-selftest.h264"
+    let path =
+        options.outPath == "orchardpane-selftest.h264"
         ? "orchardpane-encodetest.\(codec.fileExtension)"
         : options.outPath
-    log("encodetest: \(width)x\(height) \(codec.label) @ \(options.fps) fps for \(options.seconds)s, \(options.bitrateKbps) kbps, \(options.rateControl.rawValue)")
+    log(
+        "encodetest: \(width)x\(height) \(codec.label) @ \(options.fps) fps for \(options.seconds)s, \(options.bitrateKbps) kbps, \(options.rateControl.rawValue)"
+    )
 
-    let encoder = try VideoEncoder.create(codec: codec,
-                                         width: width,
-                                         height: height,
-                                         fps: options.fps,
-                                         bitrateKbps: options.bitrateKbps,
-                                         rateControl: options.rateControl,
-                                         qualityFactor: options.qualityFactor)
+    let encoder = try VideoEncoder.create(
+        codec: codec,
+        width: width,
+        height: height,
+        fps: options.fps,
+        bitrateKbps: options.bitrateKbps,
+        rateControl: options.rateControl,
+        qualityFactor: options.qualityFactor)
     _ = FileManager.default.createFile(atPath: path, contents: nil)
     guard let handle = FileHandle(forWritingAtPath: path) else {
         throw HostError.capture("cannot write \(path)")
@@ -478,9 +487,10 @@ func runEncodeTest(_ options: HostOptions) throws {
         guard let buffer = makeTestFrame(width: width, height: height, index: index) else {
             throw HostError.capture("cannot allocate a test pixel buffer")
         }
-        encoder.encode(pixelBuffer: buffer,
-                       ptsMicros: UInt64(index) * frameDuration,
-                       captureHostUs: hostMonotonicMicros())
+        encoder.encode(
+            pixelBuffer: buffer,
+            ptsMicros: UInt64(index) * frameDuration,
+            captureHostUs: hostMonotonicMicros())
     }
 
     encoder.invalidate()
@@ -488,8 +498,10 @@ func runEncodeTest(_ options: HostOptions) throws {
     try? handle.close()
 
     let snapshot = stats.snapshot()
-    print(String(format: "encodetest: encoded=%ld keyframes=%ld bytes=%ld",
-                 snapshot.frames, snapshot.keyframes, snapshot.bytes))
+    print(
+        String(
+            format: "encodetest: encoded=%ld keyframes=%ld bytes=%ld",
+            snapshot.frames, snapshot.keyframes, snapshot.bytes))
     print("encodetest: wrote \(path)")
 }
 
@@ -497,10 +509,11 @@ func makeTestFrame(width: Int, height: Int, index: Int) -> CVPixelBuffer? {
     var buffer: CVPixelBuffer?
     let format = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     let attributes: [CFString: Any] = [
-        kCVPixelBufferIOSurfacePropertiesKey: [String: Any]() as CFDictionary,
+        kCVPixelBufferIOSurfacePropertiesKey: [String: Any]() as CFDictionary
     ]
-    var status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, format,
-                                     attributes as CFDictionary, &buffer)
+    var status = CVPixelBufferCreate(
+        kCFAllocatorDefault, width, height, format,
+        attributes as CFDictionary, &buffer)
     if status != kCVReturnSuccess {
         status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, format, nil, &buffer)
     }
@@ -585,10 +598,13 @@ if options.mockStream == nil, !CGPreflightScreenCaptureAccess() {
     log("warning: Screen Recording permission not granted yet — macOS will prompt on first capture")
 }
 if options.mockStream == nil, !InputInjector.ensureAccessibility() {
-    log("warning: Accessibility permission not granted — remote keyboard/mouse will be dropped until you enable it in System Settings > Privacy & Security > Accessibility")
+    log(
+        "warning: Accessibility permission not granted — remote keyboard/mouse will be dropped until you enable it in System Settings > Privacy & Security > Accessibility"
+    )
 }
 
-let advertiser = HostAdvertiser(port: options.port, paired: options.pairingKeyFile != nil || options.pairingPin != nil, name: options.serviceName)
+let advertiser = HostAdvertiser(
+    port: options.port, paired: options.pairingKeyFile != nil || options.pairingPin != nil, name: options.serviceName)
 advertiser.start()
 
 let server = StreamServer(options: options)

@@ -8,8 +8,9 @@ public struct VideoViewport: Sendable {
     public init() {}
 
     public func unproject(_ point: CGPoint, bounds: CGSize) -> CGPoint {
-        CGPoint(x: (point.x - bounds.width / 2 - pan.width) / scale + bounds.width / 2,
-                y: (point.y - bounds.height / 2 - pan.height) / scale + bounds.height / 2)
+        CGPoint(
+            x: (point.x - bounds.width / 2 - pan.width) / scale + bounds.width / 2,
+            y: (point.y - bounds.height / 2 - pan.height) / scale + bounds.height / 2)
     }
 
     public mutating func constrain(to bounds: CGSize) {

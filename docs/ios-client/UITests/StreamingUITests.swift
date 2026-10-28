@@ -11,7 +11,9 @@ final class StreamingUITests: XCTestCase {
         let host = app.buttons["OrchardPane Paired Mock"]
         XCTAssertTrue(host.waitForExistence(timeout: 10), app.debugDescription)
         host.tap()
-        app.swipeDown(); app.swipeDown(); app.swipeDown()
+        app.swipeDown()
+        app.swipeDown()
+        app.swipeDown()
         XCTAssertEqual(app.textFields["hostAddress"].value as? String, "OrchardPane Paired Mock")
         XCTAssertTrue(app.buttons.containing(NSPredicate(format: "label CONTAINS 'Connection security, Paired'")).firstMatch.exists)
     }
@@ -19,7 +21,10 @@ final class StreamingUITests: XCTestCase {
     func testPairedAudioClipboardDisplaysAndLandscape() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--host", "127.0.0.1", "--port", "15903", "--codec", "h264", "--pairing-document", "pairing.key", "--diagnostics", "--udp", "--autoconnect"]
+        app.launchArguments = [
+            "--host", "127.0.0.1", "--port", "15903", "--codec", "h264", "--pairing-document", "pairing.key", "--diagnostics", "--udp",
+            "--autoconnect",
+        ]
         app.launch()
         XCTAssertTrue(app.staticTexts["decodedFrames"].waitForExistence(timeout: 20), app.debugDescription)
         let audio = app.staticTexts["audioBuffers"]
@@ -173,7 +178,10 @@ final class StreamingUITests: XCTestCase {
         expectation(for: NSPredicate(format: "label != 'Decoded 0 frames' AND label != 'Decoded 1 frames'"), evaluatedWith: frames)
         waitForExpectations(timeout: 20)
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", expectedCodec)).firstMatch.exists)
-        if udp { XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'UDP / OPV2'")).firstMatch.waitForExistence(timeout: 5)) }
+        if udp {
+            XCTAssertTrue(
+                app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'UDP / OPV2'")).firstMatch.waitForExistence(timeout: 5))
+        }
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "\(expectedCodec) playback"
         attachment.lifetime = .keepAlways

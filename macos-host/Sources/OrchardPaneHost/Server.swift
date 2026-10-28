@@ -1,10 +1,10 @@
-import Foundation
-import Dispatch
-import Darwin
+import COPV2
 import CoreGraphics
 import CoreMedia
 import CoreVideo
-import COPV2
+import Darwin
+import Dispatch
+import Foundation
 import OrchardStreamCore
 import ScreenCaptureKit
 
@@ -54,8 +54,10 @@ final class StreamStats {
             let byteDelta = bytes - bytesAtReport
             let fps = Double(frameDelta) / elapsed
             let mbps = Double(byteDelta * 8) / elapsed / 1_000_000
-            log(String(format: "stream: %.1f fps, %.1f Mbps, %ld frames, %ld keyframes",
-                       fps, mbps, frames, keyframes))
+            log(
+                String(
+                    format: "stream: %.1f fps, %.1f Mbps, %ld frames, %ld keyframes",
+                    fps, mbps, frames, keyframes))
             lastReport = now
             framesAtReport = frames
             bytesAtReport = bytes
@@ -236,7 +238,8 @@ private func askHostUser(peer: String) -> ViewerDecision {
     // Only characters an IP address can contain reach the AppleScript source.
     let safePeer = String(peer.filter { $0.isHexDigit || $0 == "." || $0 == ":" })
     let label = safePeer.isEmpty ? "A device" : safePeer
-    let script = "display dialog \"\(label) wants to view this screen.\" "
+    let script =
+        "display dialog \"\(label) wants to view this screen.\" "
         + "with title \"OrchardPane connection request\" "
         + "buttons {\"Refuse\", \"Watch only\", \"Allow control\"} "
         + "default button \"Refuse\" cancel button \"Refuse\" giving up after 25"
@@ -273,8 +276,9 @@ final class StreamServer {
 
     func run() throws {
         let isPaired = options.pairingKeyFile != nil || options.pairingPin != nil
-        let listener = try makeListener(port: !isPaired ? options.port : 0,
-                                        loopback: isPaired)
+        let listener = try makeListener(
+            port: !isPaired ? options.port : 0,
+            loopback: isPaired)
         if isPaired {
             var address = sockaddr_in()
             var length = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -285,11 +289,12 @@ final class StreamServer {
             // Each connection authenticates on its own and the bridge hands the
             // accepted token to the backend session; there is no host-wide media
             // token any more (OPA2 derives one per pairing).
-            let secure = try PairedListener(port: options.port,
-                                            backendPort: UInt16(bigEndian: address.sin_port),
-                                            keyFile: options.pairingKeyFile,
-                                            pin: options.pairingPin,
-                                            allowLegacyPairing: options.allowLegacyPairing)
+            let secure = try PairedListener(
+                port: options.port,
+                backendPort: UInt16(bigEndian: address.sin_port),
+                keyFile: options.pairingKeyFile,
+                pin: options.pairingPin,
+                allowLegacyPairing: options.allowLegacyPairing)
             pairedListener = secure
             secure.start()
             if options.pairingPin != nil {
@@ -313,8 +318,9 @@ final class StreamServer {
             viewerLock.unlock()
 
             if alreadyBusy {
-                let ack = encodeHelloAck(status: .busy, codec: 1, width: 0, height: 0,
-                                         fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
+                let ack = encodeHelloAck(
+                    status: .busy, codec: 1, width: 0, height: 0,
+                    fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
                 _ = writeAll(clientFD, encodePacket(type: .helloAck, flags: 0, seq: 0, payload: ack))
                 close(clientFD)
                 log("rejected client: \(options.maxViewers) viewer(s) already connected")
@@ -418,14 +424,16 @@ final class ClientSession {
         defer { cleanup() }
 
         guard let headerData = readExact(fd, OPV1Header.size),
-              let header = try? OPV1Header.decode(headerData),
-              header.type == .hello else {
+            let header = try? OPV1Header.decode(headerData),
+            header.type == .hello
+        else {
             log("client: expected a hello packet")
             return
         }
         guard Int(header.payloadLength) <= maximumHelloPayload,
-              let helloData = readExact(fd, Int(header.payloadLength)),
-              let hello = HelloRequest.parse(helloData) else {
+            let helloData = readExact(fd, Int(header.payloadLength)),
+            let hello = HelloRequest.parse(helloData)
+        else {
             log("client: malformed hello")
             return
         }
@@ -434,15 +442,17 @@ final class ClientSession {
             return
         }
         guard let codec = VideoCodec(rawValue: hello.codec) else {
-            let ack = encodeHelloAck(status: .unsupported, codec: VideoCodec.h264.rawValue, width: 0, height: 0,
-                                     fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
+            let ack = encodeHelloAck(
+                status: .unsupported, codec: VideoCodec.h264.rawValue, width: 0, height: 0,
+                fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
             sendPacket(type: .helloAck, flags: 0, payload: ack)
             log("client: requested unknown codec \(hello.codec)")
             return
         }
         if let forced = options.codec, forced != codec {
-            let ack = encodeHelloAck(status: .unsupported, codec: forced.rawValue, width: 0, height: 0,
-                                     fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
+            let ack = encodeHelloAck(
+                status: .unsupported, codec: forced.rawValue, width: 0, height: 0,
+                fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
             sendPacket(type: .helloAck, flags: 0, payload: ack)
             log("client: requested \(codec.label) but this host is pinned to \(forced.label)")
             return
@@ -453,8 +463,9 @@ final class ClientSession {
             switch askHostUser(peer: peer) {
             case .refuse:
                 log("host user refused the viewer \(peer)")
-                let ack = encodeHelloAck(status: .busy, codec: hello.codec, width: 0, height: 0,
-                                         fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
+                let ack = encodeHelloAck(
+                    status: .busy, codec: hello.codec, width: 0, height: 0,
+                    fps: 0, displayID: 0, pointWidth: 0, pointHeight: 0)
                 sendPacket(type: .helloAck, flags: 0, payload: ack)
                 return
             case .watchOnly:
@@ -478,9 +489,10 @@ final class ClientSession {
             if case HostError.unsupported = error {
                 status = .unsupported
             }
-            let failure = encodeHelloAck(status: status, codec: hello.codec,
-                                         width: 0, height: 0, fps: 0, displayID: 0,
-                                         pointWidth: 0, pointHeight: 0)
+            let failure = encodeHelloAck(
+                status: status, codec: hello.codec,
+                width: 0, height: 0, fps: 0, displayID: 0,
+                pointWidth: 0, pointHeight: 0)
             sendPacket(type: .helloAck, flags: 0, payload: failure)
             return
         }
@@ -488,10 +500,12 @@ final class ClientSession {
         readLoop()
     }
 
-    private func startStream(hello: HelloRequest,
-                             resolutionPercent: Int = 100,
-                             bitrateOverride: Int? = nil,
-                             restart: Bool = false) throws {
+    private func startStream(
+        hello: HelloRequest,
+        resolutionPercent: Int = 100,
+        bitrateOverride: Int? = nil,
+        restart: Bool = false
+    ) throws {
         lastHello = hello
         if let path = options.mockStream {
             try startReplay(hello: hello, path: path)
@@ -508,10 +522,11 @@ final class ClientSession {
         // scanning out at 120 Hz. The client opts in with hello flag bit 0;
         // the host operator can still disable the switch with --no-match-refresh.
         if !restart && options.matchRefresh && hello.matchDisplayRefresh {
-            let actualRefresh = matchDisplayRefresh(displayID: display.displayID,
-                                                    width: pixelWidth,
-                                                    height: pixelHeight,
-                                                    fps: requestedFps)
+            let actualRefresh = matchDisplayRefresh(
+                displayID: display.displayID,
+                width: pixelWidth,
+                height: pixelHeight,
+                fps: requestedFps)
             if actualRefresh > 0, Double(requestedFps) > actualRefresh + 0.5 {
                 fps = max(1, Int(actualRefresh.rounded()))
                 log("display refresh limits the stream to \(fps) fps (requested \(requestedFps))")
@@ -522,10 +537,12 @@ final class ClientSession {
         // can still ask for something smaller, but never for an upscale.
         let capWidth = options.maxWidth > 0 ? min(options.maxWidth, pixelWidth) : pixelWidth
         let capHeight = options.maxHeight > 0 ? min(options.maxHeight, pixelHeight) : pixelHeight
-        let requestedWidth = hello.desiredWidth == 0
+        let requestedWidth =
+            hello.desiredWidth == 0
             ? capWidth
             : min(Int(hello.desiredWidth), capWidth)
-        let requestedHeight = hello.desiredHeight == 0
+        let requestedHeight =
+            hello.desiredHeight == 0
             ? capHeight
             : min(Int(hello.desiredHeight), capHeight)
 
@@ -556,20 +573,23 @@ final class ClientSession {
 
         // The viewer negotiates its own rate, but the operator's --bitrate is a
         // hard ceiling so a remote user cannot saturate a constrained link.
-        let bitrate = min(min(max(1000, bitrateOverride ?? Int(hello.bitrateKbps)),
-                              max(1000, options.bitrateKbps)), 100_000)
+        let bitrate = min(
+            min(
+                max(1000, bitrateOverride ?? Int(hello.bitrateKbps)),
+                max(1000, options.bitrateKbps)), 100_000)
 
         let codec = VideoCodec(rawValue: hello.codec) ?? .h264
         let qualityFactor = hello.qualityPercent.map { Double($0) / 100.0 } ?? options.qualityFactor
         let encoder: VideoEncoder
         do {
-            encoder = try VideoEncoder.create(codec: codec,
-                                              width: width,
-                                              height: height,
-                                              fps: fps,
-                                              bitrateKbps: bitrate,
-                                              rateControl: options.rateControl,
-                                              qualityFactor: qualityFactor)
+            encoder = try VideoEncoder.create(
+                codec: codec,
+                width: width,
+                height: height,
+                fps: fps,
+                bitrateKbps: bitrate,
+                rateControl: options.rateControl,
+                qualityFactor: qualityFactor)
         } catch {
             // Let the client fall back to H.264 instead of staring at a dead
             // socket when an encoder is unavailable on this machine.
@@ -590,21 +610,23 @@ final class ClientSession {
 
         // A resolution restart keeps the existing connected UDP socket: the
         // client keeps sending to the port advertised in the original ACK.
-        let udpSourcePort: UInt16? = if restart {
-            udpSender.map { opv2_sender_local_port($0) }
-        } else {
-            startUDPSender(hello: hello, bitrate: bitrate)
-        }
+        let udpSourcePort: UInt16? =
+            if restart {
+                udpSender.map { opv2_sender_local_port($0) }
+            } else {
+                startUDPSender(hello: hello, bitrate: bitrate)
+            }
         let udpActive = udpSourcePort != nil
         activeResolutionPercent = scale
         activeBitrateKbps = bitrate
 
         if options.steadyCadence && fps <= 60 {
             let pacer = FramePacer(fps: fps) { [weak encoder] pixelBuffer, ptsMicros, captureUs in
-                encoder?.encode(pixelBuffer: pixelBuffer,
-                                ptsMicros: ptsMicros,
-                                captureHostUs: hostMonotonicMicros(),
-                                captureUs: captureUs)
+                encoder?.encode(
+                    pixelBuffer: pixelBuffer,
+                    ptsMicros: ptsMicros,
+                    captureHostUs: hostMonotonicMicros(),
+                    captureUs: captureUs)
             }
             framePacer = pacer
             pacer.start()
@@ -620,13 +642,15 @@ final class ClientSession {
             }
             guard let encoder else { return }
             let seconds = CMTimeGetSeconds(time)
-            let micros: UInt64 = seconds.isFinite && seconds >= 0
+            let micros: UInt64 =
+                seconds.isFinite && seconds >= 0
                 ? UInt64(seconds * 1_000_000)
                 : hostMonotonicMicros()
-            encoder.encode(pixelBuffer: pixelBuffer,
-                           ptsMicros: micros,
-                           captureHostUs: hostMonotonicMicros(),
-                           captureUs: Self.elapsedMicroseconds(since: acquisitionStartUs))
+            encoder.encode(
+                pixelBuffer: pixelBuffer,
+                ptsMicros: micros,
+                captureHostUs: hostMonotonicMicros(),
+                captureUs: Self.elapsedMicroseconds(since: acquisitionStartUs))
         }
         capturer.onAudio = { [weak self, weak encoder] samples in
             guard let self, let encoder else { return }
@@ -695,7 +719,9 @@ final class ClientSession {
         }
         writeLock.unlock()
 
-        log("streaming \(width)x\(height) \(codec.label) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID), \(options.rateControl.rawValue), \(udpActive ? "UDP/OPV2" : "TCP/OPV1")")
+        log(
+            "streaming \(width)x\(height) \(codec.label) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID), \(options.rateControl.rawValue), \(udpActive ? "UDP/OPV2" : "TCP/OPV1")"
+        )
     }
 
     private func readLoop() {
@@ -721,7 +747,9 @@ final class ClientSession {
                 if !viewOnly, let event = MouseEvent.parse(payload) {
                     injector?.postMouse(event)
                     if options.mockStream != nil {
-                        log("MOCK MOUSE x=\(event.x) y=\(event.y) buttons=\(event.buttons) action=\(event.actionRaw) scroll=\(event.scrollX),\(event.scrollY)")
+                        log(
+                            "MOCK MOUSE x=\(event.x) y=\(event.y) buttons=\(event.buttons) action=\(event.actionRaw) scroll=\(event.scrollX),\(event.scrollY)"
+                        )
                     }
                 }
             case .key:
@@ -737,19 +765,22 @@ final class ClientSession {
                 // An empty or short ping is valid; the missing timestamp is 0.
                 let clientSend = PingEvent.parse(payload).clientSendMicroseconds
                 let received = hostMonotonicMicros()
-                sendPacket(type: .pong, flags: 0, payload: PongPayload(
-                    clientSendMicroseconds: clientSend,
-                    hostReceiveMicroseconds: received,
-                    hostSendMicroseconds: hostMonotonicMicros()
-                ).encoded)
+                sendPacket(
+                    type: .pong, flags: 0,
+                    payload: PongPayload(
+                        clientSendMicroseconds: clientSend,
+                        hostReceiveMicroseconds: received,
+                        hostSendMicroseconds: hostMonotonicMicros()
+                    ).encoded)
             case .nack:
                 if let event = NackEvent.parse(payload), let sender = udpSender {
                     event.indices.withUnsafeBufferPointer { buffer in
-                        _ = opv2_sender_nack(sender,
-                                             event.frameID,
-                                             event.fecGroupID,
-                                             buffer.baseAddress,
-                                             buffer.count)
+                        _ = opv2_sender_nack(
+                            sender,
+                            event.frameID,
+                            event.fecGroupID,
+                            buffer.baseAddress,
+                            buffer.count)
                     }
                 }
             case .feedback:
@@ -758,21 +789,23 @@ final class ClientSession {
                         lastUplinkLog = Date()
                         logUplinkStats(sender, final: false)
                     }
-                    var decision = Opv2Decision(target_bitrate_bps: 0,
-                                                fec_parity_shards: 0,
-                                                changed: 0,
-                                                reason: 0,
-                                                resolution_percent: 100)
-                    let result = opv2_sender_feedback(sender,
-                                                      event.receivedPackets,
-                                                      event.lostPackets,
-                                                      event.nackRequests,
-                                                      event.fecRecoveredPackets,
-                                                      event.rttMs,
-                                                      event.arrivalGapP95Ms,
-                                                      event.decodeQueue,
-                                                      event.playoutQueue,
-                                                      &decision)
+                    var decision = Opv2Decision(
+                        target_bitrate_bps: 0,
+                        fec_parity_shards: 0,
+                        changed: 0,
+                        reason: 0,
+                        resolution_percent: 100)
+                    let result = opv2_sender_feedback(
+                        sender,
+                        event.receivedPackets,
+                        event.lostPackets,
+                        event.nackRequests,
+                        event.fecRecoveredPackets,
+                        event.rttMs,
+                        event.arrivalGapP95Ms,
+                        event.decodeQueue,
+                        event.playoutQueue,
+                        &decision)
                     if result == 0, decision.changed != 0 {
                         let kbps = max(1000, Int(decision.target_bitrate_bps / 1000))
                         activeBitrateKbps = kbps
@@ -783,20 +816,21 @@ final class ClientSession {
                         }
                         let targetResolution = Int(decision.resolution_percent)
                         if (50...100).contains(targetResolution),
-                           targetResolution != activeResolutionPercent {
+                            targetResolution != activeResolutionPercent
+                        {
                             do {
                                 try reconfigureResolution(percent: targetResolution)
                             } catch {
-                                sendPacket(type: .notice, flags: 0,
-                                           payload: OPV1Notice.payload("Resolution change failed: \(error)"))
+                                sendPacket(
+                                    type: .notice, flags: 0,
+                                    payload: OPV1Notice.payload("Resolution change failed: \(error)"))
                             }
                         }
                     }
                 }
             case .clipboard:
                 guard !viewOnly, let text = OPV1Clipboard.text(from: payload) else { continue }
-                if options.mockStream == nil { HostClipboard.write(text) }
-                else { log("MOCK clipboard received bytes=\(payload.count)") }
+                if options.mockStream == nil { HostClipboard.write(text) } else { log("MOCK clipboard received bytes=\(payload.count)") }
             case .gamepad:
                 // Type 16 is a valid extension. This host has no gamepad
                 // support, so it ignores the packet like any unknown type (D-11).
@@ -829,8 +863,9 @@ final class ClientSession {
         case .setFps:
             let requested = min(max(1, Int(event.value)), options.fps)
             if let capturer {
-                do { try updateCaptureFpsSync(capturer, fps: requested) }
-                catch { sendPacket(type: .notice, flags: 0, payload: OPV1Notice.payload("Frame rate update failed: \(error)")) }
+                do { try updateCaptureFpsSync(capturer, fps: requested) } catch {
+                    sendPacket(type: .notice, flags: 0, payload: OPV1Notice.payload("Frame rate update failed: \(error)"))
+                }
             }
             if requested > 60 {
                 framePacer?.stop()
@@ -841,8 +876,9 @@ final class ClientSession {
         case .capabilities:
             sendCapabilities()
         case .audio:
-            let encoding = AudioNegotiation.hostEncoding(controlValue: event.value,
-                                                         hostEncodesOpus: opusOffered)
+            let encoding = AudioNegotiation.hostEncoding(
+                controlValue: event.value,
+                hostEncodesOpus: opusOffered)
             writeLock.lock()
             let changed = audioEncoding != encoding
             audioEncoding = encoding
@@ -863,12 +899,15 @@ final class ClientSession {
                 if options.mockStream == nil {
                     let displays = try availableDisplayList()
                     guard displays.contains(where: { $0.id == event.value }) else { throw HostError.capture("display unavailable") }
-                } else if ![1, 2].contains(event.value) { throw HostError.capture("mock display unavailable") }
+                } else if ![1, 2].contains(event.value) {
+                    throw HostError.capture("mock display unavailable")
+                }
                 stopMedia()
                 selectedDisplayID = event.value
-                try startStream(hello: hello,
-                                 resolutionPercent: activeResolutionPercent,
-                                 bitrateOverride: activeBitrateKbps)
+                try startStream(
+                    hello: hello,
+                    resolutionPercent: activeResolutionPercent,
+                    bitrateOverride: activeBitrateKbps)
             } catch {
                 sendPacket(type: .notice, flags: 0, payload: OPV1Notice.payload("Display switch failed: \(error)"))
             }
@@ -890,23 +929,27 @@ final class ClientSession {
 
     private func availableDisplayList() throws -> [RemoteDisplay] {
         if options.mockStream != nil {
-            return [RemoteDisplay(id: 1, name: "Mock primary", width: 1280, height: 720),
-                    RemoteDisplay(id: 2, name: "Mock secondary", width: 1280, height: 720)]
+            return [
+                RemoteDisplay(id: 1, name: "Mock primary", width: 1280, height: 720),
+                RemoteDisplay(id: 2, name: "Mock secondary", width: 1280, height: 720),
+            ]
         }
         return try SyncBridge.await(timeout: 10) {
             try await ScreenCapturer.availableDisplays().map {
-                RemoteDisplay(id: $0.displayID, name: "Display \($0.displayID)",
-                              width: Int(CGDisplayPixelsWide($0.displayID)),
-                              height: Int(CGDisplayPixelsHigh($0.displayID)))
+                RemoteDisplay(
+                    id: $0.displayID, name: "Display \($0.displayID)",
+                    width: Int(CGDisplayPixelsWide($0.displayID)),
+                    height: Int(CGDisplayPixelsHigh($0.displayID)))
             }
         }
     }
 
     private func sendCapabilities() {
         do {
-            let features = HostFeatures(audio: true, clipboard: true, displays: try availableDisplayList(),
-                                        frameRateControl: options.mockStream == nil, heartbeat: true,
-                                        audioCodecs: opusOffered ? ["pcm", "opus"] : ["pcm"])
+            let features = HostFeatures(
+                audio: true, clipboard: true, displays: try availableDisplayList(),
+                frameRateControl: options.mockStream == nil, heartbeat: true,
+                audioCodecs: opusOffered ? ["pcm", "opus"] : ["pcm"])
             sendPacket(type: .capabilities, flags: 0, payload: try JSONEncoder().encode(features))
         } catch { log("capabilities unavailable: \(error)") }
     }
@@ -917,7 +960,8 @@ final class ClientSession {
         let fps = min(max(1, Int(hello.fps)), options.fps)
         let udpSourcePort = startUDPSender(hello: hello, bitrate: min(Int(hello.bitrateKbps), options.bitrateKbps))
         let udpActive = udpSourcePort != nil
-        let ack = encodeHelloAck(status: .ok, codec: hello.codec, width: 1280, height: 720,
+        let ack = encodeHelloAck(
+            status: .ok, codec: hello.codec, width: 1280, height: 720,
             fps: UInt16(fps), displayID: selectedDisplayID == 0 ? 1 : selectedDisplayID, pointWidth: 1280, pointHeight: 720,
             transport: udpActive ? 1 : 0, udpSourcePort: udpSourcePort ?? 0,
             uplinkFlags: udpUplinkFlags)
@@ -944,16 +988,20 @@ final class ClientSession {
                 index += 1
                 deadline += 1 / Double(fps)
                 let delay = deadline - ProcessInfo.processInfo.systemUptime
-                if delay > 0 { Thread.sleep(forTimeInterval: delay) }
-                else if delay < -0.5 { deadline = ProcessInfo.processInfo.systemUptime }
+                if delay > 0 {
+                    Thread.sleep(forTimeInterval: delay)
+                } else if delay < -0.5 {
+                    deadline = ProcessInfo.processInfo.systemUptime
+                }
             }
         }
     }
 
     private func startUDPSender(hello: HelloRequest, bitrate: Int) -> UInt16? {
         guard hello.useUdp, let port = hello.udpPort,
-              let session = hello.udpSession, port != 0,
-              let peer = peerOverride ?? peerIPv4(fd) else { return nil }
+            let session = hello.udpSession, port != 0,
+            let peer = peerOverride ?? peerIPv4(fd)
+        else { return nil }
         if let mediaToken, mediaToken.count == 32 {
             udpSender = mediaToken.withUnsafeBytes { token in
                 peer.withCString { peerPointer in
@@ -1001,7 +1049,8 @@ final class ClientSession {
         case .pcm:
             // A sender must never put an empty PCM body on the wire (D-14).
             if let pts = rebase(samples.ptsMicros),
-               let payload = AudioCapture.pcmPayload(samples, ptsMicros: pts) {
+                let payload = AudioCapture.pcmPayload(samples, ptsMicros: pts)
+            {
                 sendPacket(type: .audio, flags: 0, payload: payload)
             }
         case .opus:
@@ -1019,14 +1068,16 @@ final class ClientSession {
                 if let sender {
                     let result = packet.withUnsafeBytes { raw -> Int32 in
                         guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
-                        return opv2_sender_send_audio(sender, base, packet.count, pts,
-                                                      OpusEncoder.sampleRate, OpusEncoder.channels,
-                                                      UInt32(OpusEncoder.frameMicros))
+                        return opv2_sender_send_audio(
+                            sender, base, packet.count, pts,
+                            OpusEncoder.sampleRate, OpusEncoder.channels,
+                            UInt32(OpusEncoder.frameMicros))
                     }
                     if result != 0 { log("OPV2 audio send failed (code \(result))") }
                 } else {
-                    sendPacket(type: .audio, flags: 0,
-                               payload: OpusAudioPacket(ptsMicroseconds: pts, frames: [packet]).payload)
+                    sendPacket(
+                        type: .audio, flags: 0,
+                        payload: OpusAudioPacket(ptsMicroseconds: pts, frames: [packet]).payload)
                 }
             }
             logAudioStats(sender: sender)
@@ -1035,14 +1086,18 @@ final class ClientSession {
 
     private func logAudioStats(sender: UnsafeMutableRawPointer?) {
         let now = hostMonotonicMicros()
-        if audioStatsLoggedUs == 0 { audioStatsLoggedUs = now; return }
+        if audioStatsLoggedUs == 0 {
+            audioStatsLoggedUs = now
+            return
+        }
         let elapsed = now &- audioStatsLoggedUs
         guard elapsed >= 10_000_000 else { return }
         var sent: UInt64 = 0
         var repaired: UInt64 = 0
         if let sender { opv2_sender_get_audio_stats(sender, &sent, &repaired) }
-        log("opus audio \(opusBytesSinceLog * 8 / Int(max(1, elapsed / 1_000))) kbps"
-            + (sender == nil ? " (TCP)" : ", udp datagrams=\(sent) repairs=\(repaired)"))
+        log(
+            "opus audio \(opusBytesSinceLog * 8 / Int(max(1, elapsed / 1_000))) kbps"
+                + (sender == nil ? " (TCP)" : ", udp datagrams=\(sent) repairs=\(repaired)"))
         opusBytesSinceLog = 0
         audioStatsLoggedUs = now
     }
@@ -1084,13 +1139,15 @@ final class ClientSession {
         log("ABR resolution \(previous)% -> \(target)%")
         stopVideoOnly()
         do {
-            try startStream(hello: hello, resolutionPercent: target,
-                            bitrateOverride: activeBitrateKbps, restart: true)
+            try startStream(
+                hello: hello, resolutionPercent: target,
+                bitrateOverride: activeBitrateKbps, restart: true)
             encoder?.requestKeyframe()
         } catch {
             log("resolution restart failed: \(error); restoring \(previous)%")
-            try? startStream(hello: hello, resolutionPercent: previous,
-                             bitrateOverride: activeBitrateKbps, restart: true)
+            try? startStream(
+                hello: hello, resolutionPercent: previous,
+                bitrateOverride: activeBitrateKbps, restart: true)
             encoder?.requestKeyframe()
             throw error
         }
@@ -1135,26 +1192,28 @@ final class ClientSession {
         let context = Unmanaged.passRetained(retained).toOpaque()
         let result: Int32
         if let block = retained.block {
-            result = opv2_sender_send_frame_borrowed(sender,
-                                                     block.pointer,
-                                                     block.length,
-                                                     pts,
-                                                     frame.keyframe ? 1 : 0,
-                                                     context,
-                                                     releaseRetainedFramePayload)
+            result = opv2_sender_send_frame_borrowed(
+                sender,
+                block.pointer,
+                block.length,
+                pts,
+                frame.keyframe ? 1 : 0,
+                context,
+                releaseRetainedFramePayload)
         } else if let data = retained.data {
             result = data.withUnsafeBytes { raw -> Int32 in
                 guard let base = raw.bindMemory(to: UInt8.self).baseAddress else {
                     releaseRetainedFramePayload(context)
                     return -1
                 }
-                return opv2_sender_send_frame_borrowed(sender,
-                                                       base,
-                                                       data.count,
-                                                       pts,
-                                                       frame.keyframe ? 1 : 0,
-                                                       context,
-                                                       releaseRetainedFramePayload)
+                return opv2_sender_send_frame_borrowed(
+                    sender,
+                    base,
+                    data.count,
+                    pts,
+                    frame.keyframe ? 1 : 0,
+                    context,
+                    releaseRetainedFramePayload)
             }
         } else {
             releaseRetainedFramePayload(context)
@@ -1193,7 +1252,8 @@ final class ClientSession {
         timingLock.unlock()
         guard due else { return }
 
-        let captureToSendUs = sendHostUs >= frame.captureHostUs
+        let captureToSendUs =
+            sendHostUs >= frame.captureHostUs
             ? sendHostUs - frame.captureHostUs
             : 0
         let stages: TimingStages?
@@ -1234,8 +1294,9 @@ final class ClientSession {
         latencyWindow.record(.encode, microseconds: encodeUs)
         latencyWindow.record(.send, microseconds: sendUs)
         if latencySampler.shouldSample() {
-            log("latency frame pts=\(frame.ptsMicros) capture_us=\(captureUs) "
-                + "encode_us=\(encodeUs) send_us=\(sendUs)")
+            log(
+                "latency frame pts=\(frame.ptsMicros) capture_us=\(captureUs) "
+                    + "encode_us=\(encodeUs) send_us=\(sendUs)")
         }
         rotateLatencyWindow(sendHostUs: sendHostUs)
     }
@@ -1256,11 +1317,12 @@ final class ClientSession {
         let capture = snapshot.percentiles(for: .capture)
         let encode = snapshot.percentiles(for: .encode)
         let send = snapshot.percentiles(for: .send)
-        log("latency host capture_us=\(capture.p50Microseconds)/\(capture.p95Microseconds)/"
-            + "\(capture.p99Microseconds) encode_us=\(encode.p50Microseconds)/"
-            + "\(encode.p95Microseconds)/\(encode.p99Microseconds) send_us="
-            + "\(send.p50Microseconds)/\(send.p95Microseconds)/\(send.p99Microseconds) "
-            + "samples=\(capture.samples)")
+        log(
+            "latency host capture_us=\(capture.p50Microseconds)/\(capture.p95Microseconds)/"
+                + "\(capture.p99Microseconds) encode_us=\(encode.p50Microseconds)/"
+                + "\(encode.p95Microseconds)/\(encode.p99Microseconds) send_us="
+                + "\(send.p50Microseconds)/\(send.p95Microseconds)/\(send.p99Microseconds) "
+                + "samples=\(capture.samples)")
     }
 
     private static func elapsedMicroseconds(since startUs: UInt64) -> UInt32 {

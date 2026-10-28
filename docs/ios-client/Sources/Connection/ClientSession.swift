@@ -1,7 +1,7 @@
 import Foundation
+import OSLog
 import Observation
 import OrchardStreamCore
-import OSLog
 import QuartzCore
 import UIKit
 
@@ -65,7 +65,10 @@ final class ClientSession {
 
     func connect() {
         disconnect()
-        guard settings.isValid else { errorMessage = "Enter a valid host, port, and stream size."; return }
+        guard settings.isValid else {
+            errorMessage = "Enter a valid host, port, and stream size."
+            return
+        }
         var credential: HostTransport.Credential?
         if settings.paired {
             let entered = pairingCode.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -79,8 +82,13 @@ final class ClientSession {
                     errorMessage = "Paste the complete pairing code provided by the host."
                     return
                 }
-                do { try PairingStore.save(key, id: settings.id); pairingCode = "" }
-                catch { errorMessage = error.localizedDescription; return }
+                do {
+                    try PairingStore.save(key, id: settings.id)
+                    pairingCode = ""
+                } catch {
+                    errorMessage = error.localizedDescription
+                    return
+                }
                 credential = .stored(key)
             } else if let stored = PairingStore.load(id: settings.id), stored.count == 64 {
                 credential = .stored(stored)
@@ -112,12 +120,13 @@ final class ClientSession {
                     let policyRequested = automatic || arguments.contains("--policy-shadow")
                     let policyCapabilities = policyRequested ? PolicyCapabilities.current() : nil
                     if automatic, let policyCapabilities,
-                       let policy = StreamPolicyBridge(
-                           capabilities: policyCapabilities,
-                           intent: settings.intent,
-                           startMode: policyStartMode,
-                           nowMS: UInt64(ProcessInfo.processInfo.systemUptime * 1000)),
-                       let mode = policy.mode {
+                        let policy = StreamPolicyBridge(
+                            capabilities: policyCapabilities,
+                            intent: settings.intent,
+                            startMode: policyStartMode,
+                            nowMS: UInt64(ProcessInfo.processInfo.systemUptime * 1000)),
+                        let mode = policy.mode
+                    {
                         settings.width = mode.width
                         settings.height = mode.height
                         settings.fps = mode.fps
@@ -126,12 +135,13 @@ final class ClientSession {
                         settings.codec = mode.videoCodec
                         attempt = settings
                     }
-                    let engine = try StreamEngine(settings: attempt,
-                                                  credential: credential,
-                                                  policyCapabilities: policyCapabilities,
-                                                  policyIntent: settings.intent,
-                                                  policyActive: automatic,
-                                                  policyStartMode: policyStartMode)
+                    let engine = try StreamEngine(
+                        settings: attempt,
+                        credential: credential,
+                        policyCapabilities: policyCapabilities,
+                        policyIntent: settings.intent,
+                        policyActive: automatic,
+                        policyStartMode: policyStartMode)
                     self.engine = engine
                     try await engine.run(callbacks: callbacks(engine: engine, generation: id, attempt: sessionAttempt))
                     throw ClientError.message("The stream ended.")
@@ -154,11 +164,12 @@ final class ClientSession {
                     guard generation == id, !Task.isCancelled else { return }
                     endAttempt()
                     if case WireError.rejected(2) = error, !usedFallback {
-                        let fallback: VideoCodec? = switch attempt.codec {
-                        case .av1: VideoCodec.hevc
-                        case .hevc: VideoCodec.h264
-                        case .h264: nil
-                        }
+                        let fallback: VideoCodec? =
+                            switch attempt.codec {
+                            case .av1: VideoCodec.hevc
+                            case .hevc: VideoCodec.h264
+                            case .h264: nil
+                            }
                         if let fallback {
                             attempt.codec = fallback
                             usedFallback = true
@@ -171,7 +182,7 @@ final class ClientSession {
                     // Busy or temporarily unavailable capture can recover after unlock.
                     case WireError.rejected(1), WireError.rejected(3): permanent = false
                     case ClientError.pairing, ClientError.authentication, ClientError.legacyPairingRequired,
-                         WireError.rejected:
+                        WireError.rejected:
                         permanent = true
                     default: permanent = false
                     }
@@ -188,98 +199,107 @@ final class ClientSession {
                     let delay = RetryPolicy.delay(attempt: retries)
                     retries += 1
                     reconnectCount += 1
-                    do { try await Task.sleep(for: delay) }
-                    catch { return }
+                    do { try await Task.sleep(for: delay) } catch { return }
                 }
             }
         }
     }
 
     private func callbacks(engine: StreamEngine, generation id: UUID, attempt: UUID) -> StreamCallbacks {
-        StreamCallbacks(onStream: { [weak self] stream in
-            guard let self, self.generation == id, self.attemptID == attempt else { return }
-            self.stream = stream
-            self.isConnected = true
-            self.isConnecting = false
-            self.decodedFrames = 0
-            self.notice = ""
-            self.presenter.reset()
-            self.status = "\(stream.width) × \(stream.height) · \(stream.fps) fps · \(stream.codec.name)"
-            self.cursor = CGPoint(x: Double(stream.inputWidth) / 2, y: Double(stream.inputHeight) / 2)
-            self.audio.enabled = self.settings.audio
-            UIApplication.shared.isIdleTimerDisabled = true
-            self.startInput(transport: engine.transport, engine: engine, attempt: attempt)
-            self.updateConstraints()
-            do { try self.saveCurrentHost() }
-            catch { self.notice = error.localizedDescription }
-        }, onFrame: { [weak self] frame in
-            guard let self, self.generation == id, self.attemptID == attempt else { return }
-            try self.presenter.display(frame)
-            if frame.count == 1 || frame.count % 30 == 0 { self.decodedFrames = frame.count }
-        }, onFeatures: { [weak self] features in
-            guard let self, self.generation == id, self.attemptID == attempt else { return }
-            self.features = features
-            if !self.initialDisplayApplied, self.settings.displayID != 0,
-               features.displays.contains(where: { $0.id == self.settings.displayID }) {
-                self.initialDisplayApplied = true
-                self.selectDisplay(self.settings.displayID)
-            }
-        }, onAudio: { [weak self] packet in
-            guard let self, self.generation == id, self.attemptID == attempt else { return }
-            do { try await self.audio.play(packet) }
-            catch {
-                guard self.generation == id, self.attemptID == attempt else { return }
-                self.audio.stop()
-                self.notice = "Audio output unavailable: \(error.localizedDescription)"
-            }
-        }, onMetrics: { [weak self] metrics in
-            guard let self, self.generation == id, self.attemptID == attempt else { return }
-            self.metrics = metrics
-            self.metrics.audioPlayedBuffers = self.audio.playedBuffers
-            self.metrics.audioDroppedBuffers = self.audio.droppedBuffers
-            self.metrics.audioLostFrames = self.audio.lostFrames
-            self.metrics.audioDecodeErrors = self.audio.opusErrors
-            self.metrics.audioDropLate = self.audio.droppedLate
-            self.metrics.audioDropEarly = self.audio.droppedEarly
-            self.metrics.audioDropQueueAhead = self.audio.droppedQueueAhead
-            self.metrics.audioSilenceInserts = self.audio.silenceInsertions
-            self.metrics.audioTimelineRestarts = self.audio.timelineRestarts
-            self.metrics.reconnectCount = self.reconnectCount
-            self.logAudioSync()
-            if ProcessInfo.processInfo.arguments.contains("--diagnostics") {
-                do {
-                    let data = try JSONEncoder().encode(self.metrics)
-                    try data.write(to: URL.documentsDirectory.appending(path: "stream-metrics.json"), options: [.atomic, .completeFileProtectionUnlessOpen])
-                } catch { self.logger.error("Could not save diagnostics: \(error.localizedDescription)") }
-            }
-        }, onClipboard: { [weak self] text in
-            guard let self, self.generation == id, self.attemptID == attempt else { return }
-            self.clipboardText = text
-            self.notice = "Host clipboard received. Use Copy to put it on this device."
-        }, onNotice: { [weak self] text in
-            guard let self, self.generation == id, self.attemptID == attempt else { return }
-            self.notice = text
-            if text == "Recovering video…" { self.presenter.reset() }
-        })
+        StreamCallbacks(
+            onStream: { [weak self] stream in
+                guard let self, self.generation == id, self.attemptID == attempt else { return }
+                self.stream = stream
+                self.isConnected = true
+                self.isConnecting = false
+                self.decodedFrames = 0
+                self.notice = ""
+                self.presenter.reset()
+                self.status = "\(stream.width) × \(stream.height) · \(stream.fps) fps · \(stream.codec.name)"
+                self.cursor = CGPoint(x: Double(stream.inputWidth) / 2, y: Double(stream.inputHeight) / 2)
+                self.audio.enabled = self.settings.audio
+                UIApplication.shared.isIdleTimerDisabled = true
+                self.startInput(transport: engine.transport, engine: engine, attempt: attempt)
+                self.updateConstraints()
+                do { try self.saveCurrentHost() } catch { self.notice = error.localizedDescription }
+            },
+            onFrame: { [weak self] frame in
+                guard let self, self.generation == id, self.attemptID == attempt else { return }
+                try self.presenter.display(frame)
+                if frame.count == 1 || frame.count % 30 == 0 { self.decodedFrames = frame.count }
+            },
+            onFeatures: { [weak self] features in
+                guard let self, self.generation == id, self.attemptID == attempt else { return }
+                self.features = features
+                if !self.initialDisplayApplied, self.settings.displayID != 0,
+                    features.displays.contains(where: { $0.id == self.settings.displayID })
+                {
+                    self.initialDisplayApplied = true
+                    self.selectDisplay(self.settings.displayID)
+                }
+            },
+            onAudio: { [weak self] packet in
+                guard let self, self.generation == id, self.attemptID == attempt else { return }
+                do { try await self.audio.play(packet) } catch {
+                    guard self.generation == id, self.attemptID == attempt else { return }
+                    self.audio.stop()
+                    self.notice = "Audio output unavailable: \(error.localizedDescription)"
+                }
+            },
+            onMetrics: { [weak self] metrics in
+                guard let self, self.generation == id, self.attemptID == attempt else { return }
+                self.metrics = metrics
+                self.metrics.audioPlayedBuffers = self.audio.playedBuffers
+                self.metrics.audioDroppedBuffers = self.audio.droppedBuffers
+                self.metrics.audioLostFrames = self.audio.lostFrames
+                self.metrics.audioDecodeErrors = self.audio.opusErrors
+                self.metrics.audioDropLate = self.audio.droppedLate
+                self.metrics.audioDropEarly = self.audio.droppedEarly
+                self.metrics.audioDropQueueAhead = self.audio.droppedQueueAhead
+                self.metrics.audioSilenceInserts = self.audio.silenceInsertions
+                self.metrics.audioTimelineRestarts = self.audio.timelineRestarts
+                self.metrics.reconnectCount = self.reconnectCount
+                self.logAudioSync()
+                if ProcessInfo.processInfo.arguments.contains("--diagnostics") {
+                    do {
+                        let data = try JSONEncoder().encode(self.metrics)
+                        try data.write(
+                            to: URL.documentsDirectory.appending(path: "stream-metrics.json"),
+                            options: [.atomic, .completeFileProtectionUnlessOpen])
+                    } catch { self.logger.error("Could not save diagnostics: \(error.localizedDescription)") }
+                }
+            },
+            onClipboard: { [weak self] text in
+                guard let self, self.generation == id, self.attemptID == attempt else { return }
+                self.clipboardText = text
+                self.notice = "Host clipboard received. Use Copy to put it on this device."
+            },
+            onNotice: { [weak self] text in
+                guard let self, self.generation == id, self.attemptID == attempt else { return }
+                self.notice = text
+                if text == "Recovering video…" { self.presenter.reset() }
+            })
     }
 
     /// Logs the host PTS audible at the hardware output against the frame the
     /// display timeline says is on screen. Positive means audio is ahead.
     private func logAudioSync() {
         guard let sample = audio.syncSample(),
-              let videoPts = presenter.ptsOnScreen(now: CACurrentMediaTime()) else { return }
+            let videoPts = presenter.ptsOnScreen(now: CACurrentMediaTime())
+        else { return }
         let offset = (Double(sample.ptsMicroseconds) - Double(videoPts)) / 1000
         metrics.avOffsetMilliseconds = offset
         metrics.audioPtsUs = sample.ptsMicroseconds
         metrics.videoPtsUs = videoPts
         metrics.audioOutputLatencyMilliseconds = sample.outputLatencySeconds * 1000
         metrics.audioQueuedMilliseconds = sample.queuedMilliseconds
-        print("OrchardAvSync offset_ms=\(String(format: "%.1f", offset)) "
-            + "audio_pts=\(sample.ptsMicroseconds) video_pts=\(videoPts) "
-            + "output_latency_ms=\(String(format: "%.1f", sample.outputLatencySeconds * 1000)) "
-            + "io_buffer_ms=\(String(format: "%.1f", sample.ioBufferSeconds * 1000)) "
-            + "audio_queue_ms=\(String(format: "%.1f", sample.queuedMilliseconds)) "
-            + "played=\(audio.playedBuffers) dropped=\(audio.droppedBuffers)")
+        print(
+            "OrchardAvSync offset_ms=\(String(format: "%.1f", offset)) "
+                + "audio_pts=\(sample.ptsMicroseconds) video_pts=\(videoPts) "
+                + "output_latency_ms=\(String(format: "%.1f", sample.outputLatencySeconds * 1000)) "
+                + "io_buffer_ms=\(String(format: "%.1f", sample.ioBufferSeconds * 1000)) "
+                + "audio_queue_ms=\(String(format: "%.1f", sample.queuedMilliseconds)) "
+                + "played=\(audio.playedBuffers) dropped=\(audio.droppedBuffers)")
     }
 
     private func startInput(transport: HostTransport, engine: StreamEngine, attempt: UUID) {
@@ -326,8 +346,10 @@ final class ClientSession {
         engine = nil
         Task { @concurrent in await oldEngine?.close() }
         Task { @concurrent in
-            do { try await Task.sleep(for: .milliseconds(250)); await oldEngine?.close() }
-            catch { return }
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+                await oldEngine?.close()
+            } catch { return }
         }
         isConnected = false
         isConnecting = false
@@ -397,7 +419,9 @@ final class ClientSession {
     }
 
     func updateConstraints() {
-        let constrained = ProcessInfo.processInfo.isLowPowerModeEnabled || ProcessInfo.processInfo.thermalState == .serious || ProcessInfo.processInfo.thermalState == .critical
+        let constrained =
+            ProcessInfo.processInfo.isLowPowerModeEnabled || ProcessInfo.processInfo.thermalState == .serious
+            || ProcessInfo.processInfo.thermalState == .critical
         let engine = engine
         Task { @concurrent in await engine?.setConstrained(constrained) }
     }
@@ -408,8 +432,7 @@ final class ClientSession {
         settings.displayID = id
         let engine = engine
         Task {
-            do { try await engine?.selectDisplay(id) }
-            catch { notice = error.localizedDescription }
+            do { try await engine?.selectDisplay(id) } catch { notice = error.localizedDescription }
         }
     }
 
@@ -428,7 +451,12 @@ final class ClientSession {
     }
 
     func fetchClipboard() { if features.clipboard { enqueue([.control(23)]) } }
-    func copyClipboard() { if let clipboardText { UIPasteboard.general.string = clipboardText; notice = "Copied host clipboard." } }
+    func copyClipboard() {
+        if let clipboardText {
+            UIPasteboard.general.string = clipboardText
+            notice = "Copied host clipboard."
+        }
+    }
 
     /// Maps a point in the remote view to the host's advertised input space.
     ///
@@ -437,7 +465,8 @@ final class ClientSession {
     /// point (or full video-pixel) space.
     func remotePoint(_ location: CGPoint, in bounds: CGSize, clamp: Bool = false) -> (UInt16, UInt16)? {
         guard let stream else { return nil }
-        return VideoGeometry.remotePoint(location, in: bounds,
+        return VideoGeometry.remotePoint(
+            location, in: bounds,
             width: stream.width, height: stream.height,
             inputWidth: stream.inputWidth, inputHeight: stream.inputHeight, clamp: clamp)
     }
@@ -474,20 +503,28 @@ final class ClientSession {
 
     func trackpadMove(_ delta: CGSize, bounds: CGSize) {
         guard let stream else { return }
-        let scale = max(Double(stream.inputWidth) / max(1, bounds.width),
-                        Double(stream.inputHeight) / max(1, bounds.height))
+        let scale = max(
+            Double(stream.inputWidth) / max(1, bounds.width),
+            Double(stream.inputHeight) / max(1, bounds.height))
         let x = UInt16(min(Double(stream.inputWidth - 1), max(0, cursor.x + delta.width * scale)))
         let y = UInt16(min(Double(stream.inputHeight - 1), max(0, cursor.y + delta.height * scale)))
-        if dragLock && buttons == 0 { enqueue([.mouse(x: x, y: y, buttons: 1, action: 1)]); buttons = 1 }
-        cursor = CGPoint(x: Int(x), y: Int(y)); pointer = (x, y)
+        if dragLock && buttons == 0 {
+            enqueue([.mouse(x: x, y: y, buttons: 1, action: 1)])
+            buttons = 1
+        }
+        cursor = CGPoint(x: Int(x), y: Int(y))
+        pointer = (x, y)
         enqueue([.mouse(x: x, y: y, buttons: buttons, action: 0)])
     }
 
     func scroll(_ delta: CGSize) {
         guard let stream else { return }
         let point = pointer ?? (stream.inputWidth / 2, stream.inputHeight / 2)
-        enqueue([.mouse(x: point.0, y: point.1, buttons: 0, action: 3,
-            scrollX: Int16(clamping: Int(delta.width)), scrollY: Int16(clamping: Int(delta.height)))])
+        enqueue([
+            .mouse(
+                x: point.0, y: point.1, buttons: 0, action: 3,
+                scrollX: Int16(clamping: Int(delta.width)), scrollY: Int16(clamping: Int(delta.height)))
+        ])
     }
 
     func sendText(_ text: String, modifiers: [UInt32] = []) { sendKeys(KeySym.text(text), modifiers: modifiers) }
@@ -517,8 +554,9 @@ final class ClientSession {
         if error is CancellationError { return }
         let text = "\(Date().ISO8601Format())\n\(error.localizedDescription)\n\(String(describing: error))\n"
         do {
-            try text.write(to: URL.documentsDirectory.appending(path: "stream-error.txt"),
-                           atomically: true, encoding: .utf8)
+            try text.write(
+                to: URL.documentsDirectory.appending(path: "stream-error.txt"),
+                atomically: true, encoding: .utf8)
         } catch {
             logger.error("Could not save error diagnostics: \(error.localizedDescription)")
         }

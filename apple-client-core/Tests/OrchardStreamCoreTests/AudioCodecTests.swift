@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import OrchardStreamCore
 
 @Test func opusIsUsedOnlyWhenBothSidesAdvertiseIt() {
@@ -48,21 +49,27 @@ import Testing
 @Test func audioPayloadsDispatchOnTheEncodingByte() throws {
     // PCM keeps the existing path.
     var pcm = Data()
-    pcm.appendBE(UInt64(5_000)); pcm.appendBE(UInt32(48_000)); pcm.append(2); pcm.append(1); pcm.appendBE(UInt16(0))
+    pcm.appendBE(UInt64(5_000))
+    pcm.appendBE(UInt32(48_000))
+    pcm.append(2)
+    pcm.append(1)
+    pcm.appendBE(UInt16(0))
     pcm.append(Data(repeating: 0, count: 960 * 4))
     guard case .pcm(let packet) = try #require(try ReceivedAudio.parse(payload: pcm).first) else {
-        Issue.record("PCM payload was not parsed as PCM"); return
+        Issue.record("PCM payload was not parsed as PCM")
+        return
     }
     #expect(packet.frameCount == 960)
 
     // Opus fans out into one frame per packet, 20 ms apart.
     let opus = OpusAudioPacket(ptsMicroseconds: 1_000_000, frames: [Data([0xFC, 1]), Data([0xFC, 2]), Data([0xFC, 3])])
     let frames = try ReceivedAudio.parse(payload: opus.payload)
-    #expect(frames == [
-        .opus(OpusFrame(ptsMicroseconds: 1_000_000, data: Data([0xFC, 1]))),
-        .opus(OpusFrame(ptsMicroseconds: 1_020_000, data: Data([0xFC, 2]))),
-        .opus(OpusFrame(ptsMicroseconds: 1_040_000, data: Data([0xFC, 3]))),
-    ])
+    #expect(
+        frames == [
+            .opus(OpusFrame(ptsMicroseconds: 1_000_000, data: Data([0xFC, 1]))),
+            .opus(OpusFrame(ptsMicroseconds: 1_020_000, data: Data([0xFC, 2]))),
+            .opus(OpusFrame(ptsMicroseconds: 1_040_000, data: Data([0xFC, 3]))),
+        ])
 
     // A future encoding is ignored; truncated or malformed payloads fail.
     var future = opus.payload

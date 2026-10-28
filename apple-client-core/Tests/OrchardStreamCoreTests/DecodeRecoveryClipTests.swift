@@ -1,11 +1,7 @@
 import CoreMedia
-
 import CoreVideo
-
 import Foundation
-
 import VideoToolbox
-
 import XCTest
 
 /// Offline proof that a missing reference (a deleted P-frame) makes

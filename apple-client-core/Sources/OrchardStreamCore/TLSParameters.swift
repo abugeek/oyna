@@ -35,17 +35,20 @@ public enum TLSParameters {
     public static func pairingPIN(binding: CertificateBinding) -> NWParameters {
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
-        sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, complete in
-            let trust = sec_trust_copy_ref(trust).takeRetainedValue()
-            guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-                  let certificate = chain.first else {
-                complete(false)
-                return
-            }
-            let leaf = SecCertificateCopyData(certificate) as Data
-            binding.record(Data(SHA256.hash(data: leaf)))
-            complete(true)
-        }, DispatchQueue(label: "orchardpane.tls.pin"))
+        sec_protocol_options_set_verify_block(
+            tls.securityProtocolOptions,
+            { _, trust, complete in
+                let trust = sec_trust_copy_ref(trust).takeRetainedValue()
+                guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+                    let certificate = chain.first
+                else {
+                    complete(false)
+                    return
+                }
+                let leaf = SecCertificateCopyData(certificate) as Data
+                binding.record(Data(SHA256.hash(data: leaf)))
+                complete(true)
+            }, DispatchQueue(label: "orchardpane.tls.pin"))
         return parameters(tls)
     }
 
@@ -54,22 +57,25 @@ public enum TLSParameters {
         let fingerprint = Data(key.prefix(32))
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
-        sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, complete in
-            if isPin {
-                // When pairing via PIN, TLS 1.3 provides the encrypted tunnel and
-                // authentication is enforced via the OPA1 token protocol.
-                complete(true)
-                return
-            }
-            let trust = sec_trust_copy_ref(trust).takeRetainedValue()
-            guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let certificate = chain.first else {
-                complete(false); return
-            }
-            let actual = Data(SHA256.hash(data: SecCertificateCopyData(certificate) as Data))
-            // Explicit certificate pinning replaces public-PKI trust for this
-            // private host. A different certificate is never accepted.
-            complete(constantTimeEqual(actual, fingerprint))
-        }, DispatchQueue(label: "orchardpane.tls.pin"))
+        sec_protocol_options_set_verify_block(
+            tls.securityProtocolOptions,
+            { _, trust, complete in
+                if isPin {
+                    // When pairing via PIN, TLS 1.3 provides the encrypted tunnel and
+                    // authentication is enforced via the OPA1 token protocol.
+                    complete(true)
+                    return
+                }
+                let trust = sec_trust_copy_ref(trust).takeRetainedValue()
+                guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let certificate = chain.first else {
+                    complete(false)
+                    return
+                }
+                let actual = Data(SHA256.hash(data: SecCertificateCopyData(certificate) as Data))
+                // Explicit certificate pinning replaces public-PKI trust for this
+                // private host. A different certificate is never accepted.
+                complete(constantTimeEqual(actual, fingerprint))
+            }, DispatchQueue(label: "orchardpane.tls.pin"))
         return parameters(tls)
     }
 

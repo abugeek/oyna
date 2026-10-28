@@ -42,14 +42,18 @@ final class OpusEncoder {
         var created: AudioConverterRef?
         guard AudioConverterNew(&input, &output, &created) == noErr, let created else { return nil }
         var rate = bitrate
-        if AudioConverterSetProperty(created, kAudioConverterEncodeBitRate,
-                                     UInt32(MemoryLayout<UInt32>.size), &rate) != noErr {
+        if AudioConverterSetProperty(
+            created, kAudioConverterEncodeBitRate,
+            UInt32(MemoryLayout<UInt32>.size), &rate) != noErr
+        {
             log("Opus encoder rejected \(bitrate) bps; using its default bitrate")
         }
         var maxPacket: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
-        if AudioConverterGetProperty(created, kAudioConverterPropertyMaximumOutputPacketSize,
-                                     &size, &maxPacket) != noErr || maxPacket == 0 {
+        if AudioConverterGetProperty(
+            created, kAudioConverterPropertyMaximumOutputPacketSize,
+            &size, &maxPacket) != noErr || maxPacket == 0
+        {
             maxPacket = 1276
         }
         converter = created
@@ -91,27 +95,35 @@ final class OpusEncoder {
         var packetCount: UInt32 = 1
         var description = AudioStreamPacketDescription()
         let status = output.withUnsafeMutableBytes { raw -> OSStatus in
-            var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
-                mNumberChannels: 2, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress))
-            return AudioConverterFillComplexBuffer(converter, { _, ioPackets, ioData, _, user in
-                guard let user else { ioPackets.pointee = 0; return kAudioConverterErr_UnspecifiedError }
-                let feed = Unmanaged<Feed>.fromOpaque(user).takeUnretainedValue()
-                if feed.consumed {
-                    // Exactly one 20 ms block per call; "no more data for now".
-                    ioPackets.pointee = 0
-                    return 1
-                }
-                feed.consumed = true
-                ioData.pointee.mNumberBuffers = 1
-                ioData.pointee.mBuffers.mNumberChannels = 2
-                ioData.pointee.mBuffers.mDataByteSize = UInt32(OpusEncoder.samplesPerFrame * 8)
-                ioData.pointee.mBuffers.mData = UnsafeMutableRawPointer(feed.buffer)
-                ioPackets.pointee = UInt32(OpusEncoder.samplesPerFrame)
-                return noErr
-            }, Unmanaged.passUnretained(feed).toOpaque(), &packetCount, &list, &description)
+            var list = AudioBufferList(
+                mNumberBuffers: 1,
+                mBuffers: AudioBuffer(
+                    mNumberChannels: 2, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress))
+            return AudioConverterFillComplexBuffer(
+                converter,
+                { _, ioPackets, ioData, _, user in
+                    guard let user else {
+                        ioPackets.pointee = 0
+                        return kAudioConverterErr_UnspecifiedError
+                    }
+                    let feed = Unmanaged<Feed>.fromOpaque(user).takeUnretainedValue()
+                    if feed.consumed {
+                        // Exactly one 20 ms block per call; "no more data for now".
+                        ioPackets.pointee = 0
+                        return 1
+                    }
+                    feed.consumed = true
+                    ioData.pointee.mNumberBuffers = 1
+                    ioData.pointee.mBuffers.mNumberChannels = 2
+                    ioData.pointee.mBuffers.mDataByteSize = UInt32(OpusEncoder.samplesPerFrame * 8)
+                    ioData.pointee.mBuffers.mData = UnsafeMutableRawPointer(feed.buffer)
+                    ioPackets.pointee = UInt32(OpusEncoder.samplesPerFrame)
+                    return noErr
+                }, Unmanaged.passUnretained(feed).toOpaque(), &packetCount, &list, &description)
         }
         guard packetCount == 1, description.mDataByteSize > 0,
-              Int(description.mDataByteSize) <= output.count else {
+            Int(description.mDataByteSize) <= output.count
+        else {
             if status != noErr && status != 1 { log("Opus encode failed: \(status)") }
             return nil
         }

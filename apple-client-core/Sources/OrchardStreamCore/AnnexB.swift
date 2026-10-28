@@ -125,7 +125,8 @@ public enum AnnexB {
             while index + 3 <= bytes.count {
                 let length: Int
                 if index + 4 <= bytes.count, bytes[index] == 0, bytes[index + 1] == 0,
-                   bytes[index + 2] == 0, bytes[index + 3] == 1 {
+                    bytes[index + 2] == 0, bytes[index + 3] == 1
+                {
                     length = 4
                 } else if bytes[index] == 0, bytes[index + 1] == 0, bytes[index + 2] == 1 {
                     length = 3

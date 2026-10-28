@@ -38,9 +38,10 @@ struct PolicyCodecCapability: Sendable {
     /// if the decoder cannot sustain a mode.
     static func hardware(_ codec: CMVideoCodecType) -> Self {
         let supported = VTIsHardwareDecodeSupported(codec)
-        return Self(available: supported, hardware: supported,
-                    maxWidth: supported ? 4096 : 0, maxHeight: supported ? 2304 : 0,
-                    maxFPS: supported ? 120 : 0)
+        return Self(
+            available: supported, hardware: supported,
+            maxWidth: supported ? 4096 : 0, maxHeight: supported ? 2304 : 0,
+            maxFPS: supported ? 120 : 0)
     }
 
     var cValue: OpPolicyCapability {
@@ -62,9 +63,10 @@ struct PolicyCapabilities: Sendable {
     @MainActor
     static func current() -> Self {
         let display = UInt16(clamping: UIScreen.main.maximumFramesPerSecond)
-        return Self(displayHz: max(30, display),
-                    h264: .hardware(kCMVideoCodecType_H264),
-                    hevc: .hardware(kCMVideoCodecType_HEVC))
+        return Self(
+            displayHz: max(30, display),
+            h264: .hardware(kCMVideoCodecType_H264),
+            hevc: .hardware(kCMVideoCodecType_HEVC))
     }
 
     var cValue: OpPolicyCapabilities {
@@ -125,16 +127,17 @@ struct PolicyDecision: Equatable, Sendable {
     init(_ value: OpPolicyDecision) {
         mode = PolicyMode(value.mode)
         changed = value.changed != 0
-        reason = switch value.reason {
-        case 1: "decode"
-        case 2: "thermal"
-        case 3: "low-power"
-        case 4: "network"
-        case 5: "recover"
-        case 6: "intent"
-        case 7: "capabilities"
-        default: "hold"
-        }
+        reason =
+            switch value.reason {
+            case 1: "decode"
+            case 2: "thermal"
+            case 3: "low-power"
+            case 4: "network"
+            case 5: "recover"
+            case 6: "intent"
+            case 7: "capabilities"
+            default: "hold"
+            }
     }
 }
 
@@ -204,13 +207,16 @@ struct PolicyMeasurements: Sendable {
 final class StreamPolicyBridge {
     private var handle: UnsafeMutableRawPointer?
 
-    init?(capabilities: PolicyCapabilities, intent: StreamIntent,
-          startMode: PolicyMode? = nil, nowMS: UInt64 = 0) {
+    init?(
+        capabilities: PolicyCapabilities, intent: StreamIntent,
+        startMode: PolicyMode? = nil, nowMS: UInt64 = 0
+    ) {
         var status: Int32 = -1
         let handle: UnsafeMutableRawPointer?
         if let startMode {
-            handle = op_policy_new_at(capabilities.cValue, intent.rawValue,
-                                      startMode.cValue, nowMS, &status)
+            handle = op_policy_new_at(
+                capabilities.cValue, intent.rawValue,
+                startMode.cValue, nowMS, &status)
         } else {
             handle = op_policy_new(capabilities.cValue, intent.rawValue, &status)
         }

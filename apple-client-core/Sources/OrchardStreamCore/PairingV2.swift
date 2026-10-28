@@ -294,8 +294,9 @@ public final class PairingV2Client {
                 return PAIR_V2_INVALID
             }
             return tokenBytes.withUnsafeMutableBufferPointer { token in
-                pair_v2_client_finish(context, replyBase, reply.count, &confirm, confirm.count,
-                                      &length, token.baseAddress)
+                pair_v2_client_finish(
+                    context, replyBase, reply.count, &confirm, confirm.count,
+                    &length, token.baseAddress)
             }
         }
         try check(status)
@@ -412,20 +413,23 @@ public final class PairingV2Server {
                 return PAIR_V2_INVALID
             }
             return tokenBytes.withUnsafeMutableBufferPointer { token in
-                pair_v2_server_verify(context, base, frame.count, &confirm, confirm.count, &length,
-                                      token.baseAddress, &clientIdBytes, clientIdBytes.count)
+                pair_v2_server_verify(
+                    context, base, frame.count, &confirm, confirm.count, &length,
+                    token.baseAddress, &clientIdBytes, clientIdBytes.count)
             }
         }
         try check(status)
         guard length == PairingV2Limits.confirmLength else { throw PairingV2Error.wrongState }
         let idBytes = clientIdBytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
         guard idBytes.allSatisfy({ $0 >= 0x21 && $0 <= 0x7e }),
-              let clientId = String(bytes: idBytes, encoding: .utf8),
-              pairingClientIdIsValid(clientId) else {
+            let clientId = String(bytes: idBytes, encoding: .utf8),
+            pairingClientIdIsValid(clientId)
+        else {
             throw PairingV2Error.wrongState
         }
-        return PairingV2Verified(confirm: Data(confirm), token: try PairingToken(bytes: Data(tokenBytes)),
-                                 clientId: clientId)
+        return PairingV2Verified(
+            confirm: Data(confirm), token: try PairingToken(bytes: Data(tokenBytes)),
+            clientId: clientId)
     }
 
     private func check(_ status: Int32) throws {

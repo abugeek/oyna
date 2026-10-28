@@ -1,7 +1,8 @@
-import Foundation
 import CoreGraphics
 import CoreMedia
+import Foundation
 import Testing
+
 @testable import OrchardStreamCore
 
 @Test func fragmentedAndCoalescedPackets() throws {
@@ -37,41 +38,43 @@ import Testing
 
 @Test func slicedDataUsesRelativeOffsets() throws {
     let data = Data([255, 1, 2, 3, 4, 5]).dropFirst()
-    #expect(data.unsignedBE(0, as: UInt32.self) == 0x01020304)
+    #expect(data.unsignedBE(0, as: UInt32.self) == 0x0102_0304)
     #expect(data.unsignedBE(-1, as: UInt16.self) == nil)
     #expect(data.unsignedBE(4, as: UInt16.self) == nil)
 }
 
 @Test func annexBExcludesFollowingDelimiterAndHandlesBothSizes() {
-    let bytes = Data([0,0,0,1,0x67,0x12,0x34,0,0,1,0x68,0x56,0,0,0,1,0x65,0x78,0,0])
+    let bytes = Data([0, 0, 0, 1, 0x67, 0x12, 0x34, 0, 0, 1, 0x68, 0x56, 0, 0, 0, 1, 0x65, 0x78, 0, 0])
     let units = AnnexB.split(bytes)
-    #expect(units == [Data([0x67,0x12,0x34]), Data([0x68,0x56]), Data([0x65,0x78])])
-    #expect(AnnexB.lengthPrefixed(units, codec: .h264) == Data([0,0,0,2,0x65,0x78]))
-    #expect(AnnexB.split(Data([0,0,1,0,0,0,1])).isEmpty)
-    #expect(AnnexB.split(Data([1,2,3])).isEmpty)
+    #expect(units == [Data([0x67, 0x12, 0x34]), Data([0x68, 0x56]), Data([0x65, 0x78])])
+    #expect(AnnexB.lengthPrefixed(units, codec: .h264) == Data([0, 0, 0, 2, 0x65, 0x78]))
+    #expect(AnnexB.split(Data([0, 0, 1, 0, 0, 0, 1])).isEmpty)
+    #expect(AnnexB.split(Data([1, 2, 3])).isEmpty)
 }
 
 @Test func hevcParameterSetsAreNotSentAsSlices() {
-    let units = [Data([64,1,5]), Data([66,1,6]), Data([68,1,7]), Data([38,1,8])]
-    #expect(AnnexB.lengthPrefixed(units, codec: .hevc) == Data([0,0,0,3,38,1,8]))
+    let units = [Data([64, 1, 5]), Data([66, 1, 6]), Data([68, 1, 7]), Data([38, 1, 8])]
+    #expect(AnnexB.lengthPrefixed(units, codec: .hevc) == Data([0, 0, 0, 3, 38, 1, 8]))
 }
 
 @Test func avccBlockBufferSkipsParameterSetsAndWritesLengths() throws {
-    let bytes = Data([0,0,0,1,0x67,0x12,0,0,1,0x68,0x56,0,0,0,1,0x65,0x78,0])
+    let bytes = Data([0, 0, 0, 1, 0x67, 0x12, 0, 0, 1, 0x68, 0x56, 0, 0, 0, 1, 0x65, 0x78, 0])
     let (block, size) = try AnnexB.makeAVCCBlockBuffer(bytes, codec: .h264)
     #expect(size == 6)
     var pointer: UnsafeMutablePointer<Int8>?
     var lengthAtOffset = 0
     var totalLength = 0
-    #expect(CMBlockBufferGetDataPointer(block, atOffset: 0,
-        lengthAtOffsetOut: &lengthAtOffset, totalLengthOut: &totalLength,
-        dataPointerOut: &pointer) == kCMBlockBufferNoErr)
+    #expect(
+        CMBlockBufferGetDataPointer(
+            block, atOffset: 0,
+            lengthAtOffsetOut: &lengthAtOffset, totalLengthOut: &totalLength,
+            dataPointerOut: &pointer) == kCMBlockBufferNoErr)
     let output = UnsafeRawBufferPointer(start: pointer, count: size)
-    #expect(Array(output) == [0,0,0,2,0x65,0x78])
+    #expect(Array(output) == [0, 0, 0, 2, 0x65, 0x78])
 }
 
 @Test func helloAckUsesNegotiatedCodecAndRejectsInvalidTransport() throws {
-    var ack = Data([0,1,5,0,2,208,0,30])
+    var ack = Data([0, 1, 5, 0, 2, 208, 0, 30])
     ack.append(Data(repeating: 0, count: 13))
     let stream = try StreamDescription(ack: ack)
     #expect(stream.codec == .h264 && stream.width == 1280 && stream.height == 720 && stream.fps == 30)
@@ -83,18 +86,19 @@ import Testing
 }
 
 @Test func helloAckSeparatesVideoAndInputSpaces() throws {
-    var ack = Data([0,1,5,0,2,208,0,30])
+    var ack = Data([0, 1, 5, 0, 2, 208, 0, 30])
     ack.appendBE(UInt32(7))
     ack.appendBE(Float(3840).bitPattern)
     ack.appendBE(Float(2160).bitPattern)
-    ack.append(contentsOf: [0, 1]) // TCP video, desktop-point input
+    ack.append(contentsOf: [0, 1])  // TCP video, desktop-point input
     ack.appendBE(UInt16(42000))
     let stream = try StreamDescription(ack: ack)
     #expect(stream.width == 1280 && stream.height == 720)
     #expect(stream.inputSpace == 1)
     #expect(stream.udpSourcePort == 42000)
     #expect(stream.inputWidth == 3840 && stream.inputHeight == 2160)
-    let point = VideoGeometry.remotePoint(CGPoint(x: 200, y: 300), in: CGSize(width: 400, height: 600),
+    let point = VideoGeometry.remotePoint(
+        CGPoint(x: 200, y: 300), in: CGSize(width: 400, height: 600),
         width: 1280, height: 720, inputWidth: stream.inputWidth, inputHeight: stream.inputHeight)
     #expect(point?.0 == 1920 && point?.1 == 1080)
 
@@ -106,11 +110,11 @@ import Testing
 }
 
 @Test func helloAckParsesTheUplinkNackFlag() throws {
-    var ack = Data([0,1,5,0,2,208,0,30])
+    var ack = Data([0, 1, 5, 0, 2, 208, 0, 30])
     ack.appendBE(UInt32(1))
     ack.appendBE(Float(1280).bitPattern)
     ack.appendBE(Float(720).bitPattern)
-    ack.append(contentsOf: [1, 0]) // UDP video
+    ack.append(contentsOf: [1, 0])  // UDP video
     ack.appendBE(UInt16(42000))
     // Older hosts send 24 bytes: NACKs stay on TCP.
     #expect(try StreamDescription(ack: ack).supportsUplinkNack == false)
@@ -151,18 +155,18 @@ import Testing
 @Test func videoTimestampAndKeyframeFlags() throws {
     var payload = Data()
     payload.appendBE(UInt64(123456))
-    payload.append(contentsOf: [0,0,0,0,0,0,1,0x65])
+    payload.append(contentsOf: [0, 0, 0, 0, 0, 0, 1, 0x65])
     let frame = try VideoAccessUnit(payload: payload, flags: 1)
     #expect(frame.isKeyframe && frame.ptsMicroseconds == 123456)
-    #expect(frame.data == Data([0,0,1,0x65]))
+    #expect(frame.data == Data([0, 0, 1, 0x65]))
     #expect(throws: WireError.self) { try VideoAccessUnit(payload: Data(repeating: 0, count: 12), flags: 0) }
 }
 
 @Test func inputMatchesWireContract() {
     let mouse = OPV1Packet.mouse(x: 640, y: 360, buttons: 1, action: 1, scrollX: -2, scrollY: 120)
-    #expect(mouse.payload == Data([2,128,1,104,1,1,0,0,255,254,0,120]))
-    #expect(OPV1Packet.key(down: false, keysym: KeySym.control).payload == Data([0,0,0,0,255,227]))
-    #expect(KeySym.text("aé🙂\t\n\u{7f}") == [0x61,0xe9,0x0101f642,KeySym.tab,KeySym.enter,KeySym.backspace])
+    #expect(mouse.payload == Data([2, 128, 1, 104, 1, 1, 0, 0, 255, 254, 0, 120]))
+    #expect(OPV1Packet.key(down: false, keysym: KeySym.control).payload == Data([0, 0, 0, 0, 255, 227]))
+    #expect(KeySym.text("aé🙂\t\n\u{7f}") == [0x61, 0xe9, 0x0101_f642, KeySym.tab, KeySym.enter, KeySym.backspace])
 }
 
 @Test func letterboxMappingRejectsBarsAndClampsActiveDrag() {
@@ -176,17 +180,20 @@ import Testing
 
 @Test func hardwareKeyUpReleasesOriginalKeysymAndModifiers() {
     var keyboard = KeyboardState()
-    #expect(keyboard.event(identity: "a", keysym: 65, down: true, modifiers: [KeySym.shift]) == [
-        .key(down: true, keysym: KeySym.shift), .key(down: true, keysym: 65)
-    ])
-    #expect(keyboard.event(identity: "a", keysym: 97, down: false, modifiers: []) == [
-        .key(down: false, keysym: KeySym.shift), .key(down: false, keysym: 65)
-    ])
+    #expect(
+        keyboard.event(identity: "a", keysym: 65, down: true, modifiers: [KeySym.shift]) == [
+            .key(down: true, keysym: KeySym.shift), .key(down: true, keysym: 65),
+        ])
+    #expect(
+        keyboard.event(identity: "a", keysym: 97, down: false, modifiers: []) == [
+            .key(down: false, keysym: KeySym.shift), .key(down: false, keysym: 65),
+        ])
     #expect(keyboard.releaseAll().isEmpty)
     _ = keyboard.event(identity: "a", keysym: 97, down: true, modifiers: [KeySym.control])
-    #expect(keyboard.event(identity: "a", keysym: 97, down: false, modifiers: [KeySym.control]) == [
-        .key(down: false, keysym: 97), .key(down: false, keysym: KeySym.control)
-    ])
+    #expect(
+        keyboard.event(identity: "a", keysym: 97, down: false, modifiers: [KeySym.control]) == [
+            .key(down: false, keysym: 97), .key(down: false, keysym: KeySym.control),
+        ])
     _ = keyboard.event(identity: "a", keysym: 97, down: true, modifiers: [KeySym.command])
     #expect(keyboard.releaseAll() == [.key(down: false, keysym: 97), .key(down: false, keysym: KeySym.command)])
 }

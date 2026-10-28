@@ -36,8 +36,8 @@ let package = Package(
                 .linkedFramework("CoreVideo"),
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("ApplicationServices"),
-                .linkedFramework("AppKit")
+                .linkedFramework("AppKit"),
             ]
-        )
+        ),
     ]
 )

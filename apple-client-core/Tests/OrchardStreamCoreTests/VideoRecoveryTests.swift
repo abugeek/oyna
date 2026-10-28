@@ -1,4 +1,5 @@
 import Testing
+
 @testable import OrchardStreamCore
 
 /// Feeds access units through the gate like VideoDecoder does: admitted
@@ -7,7 +8,10 @@ import Testing
 private func run(_ gate: inout KeyframeGate, _ script: String, failing: Set<Int> = []) -> String {
     var out = ""
     for (index, step) in script.enumerated() {
-        if step == "L" { gate.awaitKeyframe(); continue }
+        if step == "L" {
+            gate.awaitKeyframe()
+            continue
+        }
         guard gate.admit(isKeyframe: step == "K") else { continue }
         if failing.contains(index) { continue }
         gate.decoded()

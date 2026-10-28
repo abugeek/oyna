@@ -125,7 +125,8 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
                 if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
                     format, parameterSetIndex: index, parameterSetPointerOut: &pointer,
                     parameterSetSizeOut: &size, parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil) == noErr,
-                    let pointer {
+                    let pointer
+                {
                     annexB.append(contentsOf: start)
                     annexB.append(pointer, count: size)
                 }
@@ -134,9 +135,12 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         var lengthAtOffset = 0
         var length = 0
         var data: UnsafeMutablePointer<Int8>?
-        guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: &lengthAtOffset,
-                                          totalLengthOut: &length, dataPointerOut: &data) == noErr,
-              let data, length > 0 else { return }
+        guard
+            CMBlockBufferGetDataPointer(
+                block, atOffset: 0, lengthAtOffsetOut: &lengthAtOffset,
+                totalLengthOut: &length, dataPointerOut: &data) == noErr,
+            let data, length > 0
+        else { return }
 
         // `data` covers `lengthAtOffset` bytes, which is shorter than `length`
         // for a chained block buffer; reading `length` bytes from it over-reads.
@@ -146,14 +150,18 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
             accessUnit.append(Data(bytes: data, count: length))
         } else {
             var copy = [UInt8](repeating: 0, count: length)
-            guard CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length,
-                                             destination: &copy) == kCMBlockBufferNoErr else { return }
+            guard
+                CMBlockBufferCopyDataBytes(
+                    block, atOffset: 0, dataLength: length,
+                    destination: &copy) == kCMBlockBufferNoErr
+            else { return }
             accessUnit = Data(copy)
         }
         var offset = 0
         while offset + 4 <= accessUnit.count {
             let prefix = accessUnit.startIndex + offset
-            let nalLength = UInt32(accessUnit[prefix]) << 24 | UInt32(accessUnit[prefix + 1]) << 16
+            let nalLength =
+                UInt32(accessUnit[prefix]) << 24 | UInt32(accessUnit[prefix + 1]) << 16
                 | UInt32(accessUnit[prefix + 2]) << 8 | UInt32(accessUnit[prefix + 3])
             offset += 4
             guard nalLength > 0, Int(nalLength) <= accessUnit.count - offset else { break }

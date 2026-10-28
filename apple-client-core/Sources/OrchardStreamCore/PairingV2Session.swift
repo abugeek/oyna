@@ -64,8 +64,10 @@ public enum PairingV2ClientHandshake {
     /// A peer that closes, or sends an `OPA1` magic, yields
     /// `.legacyPairingRequired`; this function never attempts OPA1 itself, so an
     /// active attacker cannot force a downgrade.
-    public static func run(stream: PairingV2ByteStream, pin: String, clientId: String,
-                           binding: Data) async throws -> PairingToken {
+    public static func run(
+        stream: PairingV2ByteStream, pin: String, clientId: String,
+        binding: Data
+    ) async throws -> PairingToken {
         let client: PairingV2Client
         do {
             client = try PairingV2Client(pin: pin, clientId: clientId, binding: binding)
@@ -138,8 +140,10 @@ public struct PairingV2HostCredentials: Sendable {
     /// design; flip it off once every port ships.
     public var allowsLegacyPinPairing: Bool
 
-    public init(pin: PairingPinTracker, tokens: [String: PairingToken] = [:],
-                allowsLegacyPinPairing: Bool = true) {
+    public init(
+        pin: PairingPinTracker, tokens: [String: PairingToken] = [:],
+        allowsLegacyPinPairing: Bool = true
+    ) {
         self.pin = pin
         self.tokens = tokens
         self.allowsLegacyPinPairing = allowsLegacyPinPairing
@@ -171,14 +175,17 @@ public enum PairingV2ServerHandshake {
     /// - Parameters:
     ///   - binding: SHA-256 of this host's own leaf certificate.
     ///   - now: injected so tests can expire the PIN.
-    public static func accept(stream: PairingV2ByteStream,
-                              credentials: inout PairingV2HostCredentials,
-                              binding: Data,
-                              now: @escaping @Sendable () -> Date = { Date() }) async throws -> PairingV2Session {
+    public static func accept(
+        stream: PairingV2ByteStream,
+        credentials: inout PairingV2HostCredentials,
+        binding: Data,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) async throws -> PairingV2Session {
         let magic = try await stream.receive(exactly: 4)
         if magic == PairingV2Limits.magic {
-            return try await acceptV2(stream: stream, credentials: &credentials,
-                                      binding: binding, now: now)
+            return try await acceptV2(
+                stream: stream, credentials: &credentials,
+                binding: binding, now: now)
         }
         if magic == PairingV2Limits.legacyMagic {
             return try await acceptV1(stream: stream, credentials: &credentials, now: now)
@@ -187,10 +194,12 @@ public enum PairingV2ServerHandshake {
         throw PairingV2SessionError.abort(.malformed)
     }
 
-    private static func acceptV2(stream: PairingV2ByteStream,
-                                 credentials: inout PairingV2HostCredentials,
-                                 binding: Data,
-                                 now: @escaping @Sendable () -> Date) async throws -> PairingV2Session {
+    private static func acceptV2(
+        stream: PairingV2ByteStream,
+        credentials: inout PairingV2HostCredentials,
+        binding: Data,
+        now: @escaping @Sendable () -> Date
+    ) async throws -> PairingV2Session {
         // "OPA2" is consumed; the hello continues with version, id length, id and
         // the 48-byte step-1 point.
         let header = try await stream.receive(exactly: 2)
@@ -249,8 +258,9 @@ public enum PairingV2ServerHandshake {
             credentials.pin.recordSuccess()
             try await stream.send(verified.confirm)
             credentials.tokens[verified.clientId] = verified.token
-            return PairingV2Session(protocolVersion: .v2, token: verified.token,
-                                    clientId: verified.clientId)
+            return PairingV2Session(
+                protocolVersion: .v2, token: verified.token,
+                clientId: verified.clientId)
         } catch {
             // A wrong PIN and a certificate swap land here together; the host
             // cannot tell them apart, which is the point.
@@ -265,9 +275,11 @@ public enum PairingV2ServerHandshake {
         }
     }
 
-    private static func acceptV1(stream: PairingV2ByteStream,
-                                 credentials: inout PairingV2HostCredentials,
-                                 now: @escaping @Sendable () -> Date) async throws -> PairingV2Session {
+    private static func acceptV1(
+        stream: PairingV2ByteStream,
+        credentials: inout PairingV2HostCredentials,
+        now: @escaping @Sendable () -> Date
+    ) async throws -> PairingV2Session {
         let token = try await stream.receive(exactly: 32)
         if let stored = credentials.accepts(token: token) {
             try await stream.send(Data("OPA1\u{01}".utf8))
@@ -294,13 +306,16 @@ public enum PairingV2ServerHandshake {
         }
         credentials.pin.recordSuccess()
         try await stream.send(Data("OPA1\u{01}".utf8))
-        return PairingV2Session(protocolVersion: .v1, token: try PairingToken(bytes: expected),
-                                clientId: nil)
+        return PairingV2Session(
+            protocolVersion: .v1, token: try PairingToken(bytes: expected),
+            clientId: nil)
     }
 
-    private static func sendAbort(_ stream: PairingV2ByteStream,
-                                  _ reason: PairingV2AbortReason,
-                                  detail: UInt8 = 0) async throws {
+    private static func sendAbort(
+        _ stream: PairingV2ByteStream,
+        _ reason: PairingV2AbortReason,
+        detail: UInt8 = 0
+    ) async throws {
         try await stream.send(PairingV2Limits.abortMagic + Data([reason.rawValue, detail]))
     }
 }
@@ -335,13 +350,15 @@ public actor NWConnectionPairingStream: PairingV2ByteStream {
     public func send(_ data: Data) async throws {
         let box = box
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            box.connection.send(content: data, completion: .contentProcessed { error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume()
-                }
-            })
+            box.connection.send(
+                content: data,
+                completion: .contentProcessed { error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume()
+                    }
+                })
         }
     }
 

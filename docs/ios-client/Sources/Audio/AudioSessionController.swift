@@ -34,7 +34,6 @@ actor AudioSessionController {
             }
         }
         operation = next
-        do { try await next.value }
-        catch { NSLog("Could not release audio session: %@", error.localizedDescription) }
+        do { try await next.value } catch { NSLog("Could not release audio session: %@", error.localizedDescription) }
     }
 }

@@ -17,9 +17,9 @@ public enum VideoCodec: UInt8, CaseIterable, Sendable, Identifiable, Codable {
     /// so the clients build against SDKs that predate `kCMVideoCodecType_AV1`.
     public var codecType: UInt32 {
         switch self {
-        case .h264: 0x61766331 // 'avc1'
-        case .hevc: 0x68766331 // 'hvc1'
-        case .av1: 0x61763031 // 'av01'
+        case .h264: 0x6176_6331  // 'avc1'
+        case .hevc: 0x6876_6331  // 'hvc1'
+        case .av1: 0x6176_3031  // 'av01'
         }
     }
 

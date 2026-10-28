@@ -142,9 +142,10 @@ struct VideoFrame {
         keyframe: Bool,
         data: Data
     ) {
-        self.init(ptsMicros: ptsMicros, captureHostUs: captureHostUs,
-                  captureUs: captureUs, encodeUs: encodeUs,
-                  keyframe: keyframe, buffer: .data(data))
+        self.init(
+            ptsMicros: ptsMicros, captureHostUs: captureHostUs,
+            captureUs: captureUs, encodeUs: encodeUs,
+            keyframe: keyframe, buffer: .data(data))
     }
 
     var data: Data { buffer.data }

@@ -1,10 +1,10 @@
-import Foundation
-import Dispatch
-import ScreenCaptureKit
+import CoreGraphics
 import CoreMedia
 import CoreVideo
-import CoreGraphics
+import Dispatch
+import Foundation
 import OrchardStreamCore
+import ScreenCaptureKit
 
 final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
@@ -24,9 +24,12 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     func configure(display: SCDisplay) {
         self.display = display
         pointSize = CGDisplayBounds(display.displayID).size
-        pixelSize = CGSize(width: CGDisplayPixelsWide(display.displayID),
-                           height: CGDisplayPixelsHigh(display.displayID))
-        log("display \(display.displayID): \(Int(pointSize.width))x\(Int(pointSize.height)) pt, \(Int(pixelSize.width))x\(Int(pixelSize.height)) px")
+        pixelSize = CGSize(
+            width: CGDisplayPixelsWide(display.displayID),
+            height: CGDisplayPixelsHigh(display.displayID))
+        log(
+            "display \(display.displayID): \(Int(pointSize.width))x\(Int(pointSize.height)) pt, \(Int(pixelSize.width))x\(Int(pixelSize.height)) px"
+        )
     }
 
     static func availableDisplays() async throws -> [SCDisplay] {
@@ -116,11 +119,13 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         let acquisitionStartUs = hostMonotonicMicros()
         guard type == .screen, sampleBuffer.isValid else { return }
 
-        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let first = attachments.first,
-              let rawStatus = first[.status] as? Int,
-              let status = SCFrameStatus(rawValue: rawStatus),
-              status == .complete
+        guard
+            let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
+                as? [[SCStreamFrameInfo: Any]],
+            let first = attachments.first,
+            let rawStatus = first[.status] as? Int,
+            let status = SCFrameStatus(rawValue: rawStatus),
+            status == .complete
         else {
             return
         }
@@ -129,7 +134,9 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         if !loggedFormat {
             loggedFormat = true
             let format = CVPixelBufferGetPixelFormatType(pixelBuffer)
-            log("capture buffer: \(CVPixelBufferGetWidth(pixelBuffer))x\(CVPixelBufferGetHeight(pixelBuffer)) format=0x\(String(format: "%08x", format))")
+            log(
+                "capture buffer: \(CVPixelBufferGetWidth(pixelBuffer))x\(CVPixelBufferGetHeight(pixelBuffer)) format=0x\(String(format: "%08x", format))"
+            )
         }
         onFrame?(pixelBuffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer), acquisitionStartUs)
     }

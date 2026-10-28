@@ -1,6 +1,6 @@
-import Foundation
-import CoreGraphics
 import ApplicationServices
+import CoreGraphics
+import Foundation
 import OrchardStreamCore
 
 /// Injects remote mouse and keyboard events into the local session.
@@ -46,7 +46,8 @@ final class InputInjector {
         // An action this host does not know is ignored: no injection and no
         // connection change (D-08).
         guard let action = event.action else { return }
-        let point = VideoGeometry.hostPoint(x: event.x, y: event.y, frameSize: frameSize,
+        let point = VideoGeometry.hostPoint(
+            x: event.x, y: event.y, frameSize: frameSize,
             displayBounds: CGRect(origin: origin, size: pointSize))
         lastPoint = point
 
@@ -183,9 +184,11 @@ final class InputInjector {
     }
 
     private func postKeyEvent(code: CGKeyCode, down: Bool, flags: CGEventFlags) {
-        guard let cgEvent = CGEvent(keyboardEventSource: eventSource,
-                                    virtualKey: code,
-                                    keyDown: down)
+        guard
+            let cgEvent = CGEvent(
+                keyboardEventSource: eventSource,
+                virtualKey: code,
+                keyDown: down)
         else {
             return
         }
@@ -194,9 +197,11 @@ final class InputInjector {
     }
 
     private func postUnicode(_ scalar: Unicode.Scalar, down: Bool) {
-        guard let cgEvent = CGEvent(keyboardEventSource: eventSource,
-                                    virtualKey: 0,
-                                    keyDown: down)
+        guard
+            let cgEvent = CGEvent(
+                keyboardEventSource: eventSource,
+                virtualKey: 0,
+                keyDown: down)
         else {
             return
         }
@@ -218,10 +223,12 @@ final class InputInjector {
     }
 
     private func postMouseEvent(type: CGEventType, point: CGPoint, button: CGMouseButton) {
-        guard let cgEvent = CGEvent(mouseEventSource: eventSource,
-                                    mouseType: type,
-                                    mouseCursorPosition: point,
-                                    mouseButton: button)
+        guard
+            let cgEvent = CGEvent(
+                mouseEventSource: eventSource,
+                mouseType: type,
+                mouseCursorPosition: point,
+                mouseButton: button)
         else {
             return
         }
@@ -233,12 +240,14 @@ final class InputInjector {
 
     private func postScroll(dx: Int16, dy: Int16, point: CGPoint) {
         postMouseEvent(type: .mouseMoved, point: point, button: .left)
-        guard let cgEvent = CGEvent(scrollWheelEvent2Source: eventSource,
-                                    units: .pixel,
-                                    wheelCount: 1,
-                                    wheel1: Int32(dy),
-                                    wheel2: Int32(dx),
-                                    wheel3: 0)
+        guard
+            let cgEvent = CGEvent(
+                scrollWheelEvent2Source: eventSource,
+                units: .pixel,
+                wheelCount: 1,
+                wheel1: Int32(dy),
+                wheel2: Int32(dx),
+                wheel3: 0)
         else {
             return
         }
@@ -297,7 +306,7 @@ final class InputInjector {
             (0x7A, 6), (0x78, 7), (0x63, 8), (0x76, 9), (0x62, 11), (0x71, 12),
             (0x77, 13), (0x65, 14), (0x72, 15), (0x79, 16), (0x74, 17),
             (0x6F, 31), (0x75, 32), (0x69, 34), (0x70, 35), (0x6C, 37),
-            (0x6A, 38), (0x6B, 40), (0x6E, 45), (0x6D, 46)
+            (0x6A, 38), (0x6B, 40), (0x6E, 45), (0x6D, 46),
         ]
         for (lower, code) in letters {
             put(lower, code)
@@ -306,7 +315,7 @@ final class InputInjector {
 
         let digits: [(UInt32, CGKeyCode)] = [
             (0x31, 18), (0x32, 19), (0x33, 20), (0x34, 21), (0x35, 23),
-            (0x36, 22), (0x37, 26), (0x38, 28), (0x39, 25), (0x30, 29)
+            (0x36, 22), (0x37, 26), (0x38, 28), (0x39, 25), (0x30, 29),
         ]
         for (keysym, code) in digits {
             put(keysym, code)
@@ -314,29 +323,40 @@ final class InputInjector {
 
         let shiftedDigits: [(UInt32, CGKeyCode)] = [
             (0x21, 18), (0x40, 19), (0x23, 20), (0x24, 21), (0x25, 23),
-            (0x5E, 22), (0x26, 26), (0x2A, 28), (0x28, 25), (0x29, 29)
+            (0x5E, 22), (0x26, 26), (0x2A, 28), (0x28, 25), (0x29, 29),
         ]
         for (keysym, code) in shiftedDigits {
             put(keysym, code, shift: true)
         }
 
-        put(0x2D, 27); put(0x5F, 27, shift: true)
-        put(0x3D, 24); put(0x2B, 24, shift: true)
-        put(0x5B, 33); put(0x7B, 33, shift: true)
-        put(0x5D, 30); put(0x7D, 30, shift: true)
-        put(0x5C, 42); put(0x7C, 42, shift: true)
-        put(0x3B, 41); put(0x3A, 41, shift: true)
-        put(0x27, 39); put(0x22, 39, shift: true)
-        put(0x2C, 43); put(0x3C, 43, shift: true)
-        put(0x2E, 47); put(0x3E, 47, shift: true)
-        put(0x2F, 44); put(0x3F, 44, shift: true)
-        put(0x60, 50); put(0x7E, 50, shift: true)
+        put(0x2D, 27)
+        put(0x5F, 27, shift: true)
+        put(0x3D, 24)
+        put(0x2B, 24, shift: true)
+        put(0x5B, 33)
+        put(0x7B, 33, shift: true)
+        put(0x5D, 30)
+        put(0x7D, 30, shift: true)
+        put(0x5C, 42)
+        put(0x7C, 42, shift: true)
+        put(0x3B, 41)
+        put(0x3A, 41, shift: true)
+        put(0x27, 39)
+        put(0x22, 39, shift: true)
+        put(0x2C, 43)
+        put(0x3C, 43, shift: true)
+        put(0x2E, 47)
+        put(0x3E, 47, shift: true)
+        put(0x2F, 44)
+        put(0x3F, 44, shift: true)
+        put(0x60, 50)
+        put(0x7E, 50, shift: true)
         put(0x20, 49)
 
-        put(0xFF08, 51)   // BackSpace
-        put(0xFF09, 48)   // Tab
-        put(0xFF0D, 36)   // Return
-        put(0xFF1B, 53)   // Escape
+        put(0xFF08, 51)  // BackSpace
+        put(0xFF09, 48)  // Tab
+        put(0xFF0D, 36)  // Return
+        put(0xFF1B, 53)  // Escape
         put(0xFF63, 114)  // Insert
         put(0xFFFF, 117)  // Delete
         put(0xFF50, 115)  // Home
@@ -353,12 +373,16 @@ final class InputInjector {
             put(0xFFBE + UInt32(index), code)
         }
 
-        put(0xFFE1, 56); put(0xFFE2, 60)   // Shift
-        put(0xFFE3, 59); put(0xFFE4, 62)   // Control
-        put(0xFFE7, 55); put(0xFFE8, 54)   // Command
-        put(0xFFE9, 58); put(0xFFEA, 61)   // Option
-        put(0xFFE5, 57)                    // Caps Lock
-        put(0xFF7F, 71)                    // Num Lock / Clear
+        put(0xFFE1, 56)
+        put(0xFFE2, 60)  // Shift
+        put(0xFFE3, 59)
+        put(0xFFE4, 62)  // Control
+        put(0xFFE7, 55)
+        put(0xFFE8, 54)  // Command
+        put(0xFFE9, 58)
+        put(0xFFEA, 61)  // Option
+        put(0xFFE5, 57)  // Caps Lock
+        put(0xFF7F, 71)  // Num Lock / Clear
 
         return map
     }()

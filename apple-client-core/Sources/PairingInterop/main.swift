@@ -150,8 +150,10 @@ private func awaitReady(connection: NWConnection, queue: DispatchQueue, timeout:
 /// Starts a listener and returns its port. Network.framework requires the
 /// connection handler to be set *before* `start`, otherwise it reports
 /// "Started without setting either new connection handler" and fails EINVAL.
-private func startListener(_ parameters: NWParameters, port: UInt16, queue: DispatchQueue,
-                           connections: ConnectionWaiter) async throws -> (NWListener, UInt16) {
+private func startListener(
+    _ parameters: NWParameters, port: UInt16, queue: DispatchQueue,
+    connections: ConnectionWaiter
+) async throws -> (NWListener, UInt16) {
     let listener: NWListener
     do {
         listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port) ?? .any)
@@ -267,8 +269,10 @@ private func loadIdentity(keyFile: String) throws -> HostTLSIdentity {
 
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
-    process.arguments = ["pkcs12", "-export", "-in", certPEM.path, "-inkey", keyPEM.path,
-                         "-out", archive.path, "-passout", "file:" + passwordFile.path]
+    process.arguments = [
+        "pkcs12", "-export", "-in", certPEM.path, "-inkey", keyPEM.path,
+        "-out", archive.path, "-passout", "file:" + passwordFile.path,
+    ]
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     try process.run()
@@ -281,7 +285,8 @@ private func loadIdentity(keyFile: String) throws -> HostTLSIdentity {
     if #available(macOS 15, *) { options[kSecImportToMemoryOnly as String] = true }
     let status = SecPKCS12Import(try Data(contentsOf: archive) as CFData, options as CFDictionary, &items)
     guard status == errSecSuccess, let first = (items as? [[String: Any]])?.first,
-          let reference = first[kSecImportItemIdentity as String] else {
+        let reference = first[kSecImportItemIdentity as String]
+    else {
         throw PairingV2SessionError.protocolViolation("identity import failed (\(status))")
     }
     guard CFGetTypeID(reference as CFTypeRef) == SecIdentityGetTypeID() else {
@@ -295,8 +300,9 @@ private func loadIdentity(keyFile: String) throws -> HostTLSIdentity {
 
 private func runClient(_ options: [String: String], printToken: Bool) async throws {
     guard let host = options["--host"], let portText = options["--port"],
-          let pin = options["--pin"], let clientId = options["--client-id"],
-          let port = NWEndpoint.Port(portText) else {
+        let pin = options["--pin"], let clientId = options["--client-id"],
+        let port = NWEndpoint.Port(portText)
+    else {
         throw PairingV2SessionError.protocolViolation("missing client arguments")
     }
     let binding = TLSParameters.CertificateBinding()
@@ -317,7 +323,8 @@ private func runClient(_ options: [String: String], printToken: Bool) async thro
 
 private func runHost(_ options: [String: String], printToken: Bool) async throws {
     guard let pin = options["--pin"], let keyFile = options["--key-file"],
-          let clientsFile = options["--clients-file"] else {
+        let clientsFile = options["--clients-file"]
+    else {
         throw PairingV2SessionError.protocolViolation("missing host arguments")
     }
     let requestedPort = UInt16(options["--port"] ?? "0") ?? 0

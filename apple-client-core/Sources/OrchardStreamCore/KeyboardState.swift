@@ -7,8 +7,10 @@ public struct KeyboardState: Sendable {
 
     public init() {}
 
-    public mutating func event(identity: String, keysym: UInt32, down: Bool,
-                                modifiers requested: Set<UInt32>) -> [OPV1Packet] {
+    public mutating func event(
+        identity: String, keysym: UInt32, down: Bool,
+        modifiers requested: Set<UInt32>
+    ) -> [OPV1Packet] {
         var packets = modifiers.subtracting(requested).sorted().map { OPV1Packet.key(down: false, keysym: $0) }
         packets += requested.subtracting(modifiers).sorted().map { .key(down: true, keysym: $0) }
         modifiers = requested
@@ -27,7 +29,8 @@ public struct KeyboardState: Sendable {
     }
 
     public mutating func releaseAll() -> [OPV1Packet] {
-        let packets = keys.values.sorted().map { OPV1Packet.key(down: false, keysym: $0) }
+        let packets =
+            keys.values.sorted().map { OPV1Packet.key(down: false, keysym: $0) }
             + modifiers.sorted().map { .key(down: false, keysym: $0) }
         keys.removeAll()
         modifiers.removeAll()

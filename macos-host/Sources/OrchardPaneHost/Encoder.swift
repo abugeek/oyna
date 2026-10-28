@@ -1,8 +1,8 @@
-import Foundation
-import VideoToolbox
 import CoreMedia
 import CoreVideo
+import Foundation
 import OrchardStreamCore
+import VideoToolbox
 
 enum HostError: Error, CustomStringConvertible {
     case capture(String)
@@ -101,12 +101,14 @@ final class VideoEncoder {
         let encodeStartUs: UInt64
     }
 
-    private init(codec: VideoCodec,
-                 width: Int,
-                 height: Int,
-                 fps: Int,
-                 rateControl: RateControl,
-                 qualityFactor: Double) {
+    private init(
+        codec: VideoCodec,
+        width: Int,
+        height: Int,
+        fps: Int,
+        rateControl: RateControl,
+        qualityFactor: Double
+    ) {
         self.codec = codec
         self.width = width
         self.height = height
@@ -115,19 +117,22 @@ final class VideoEncoder {
         self.qualityFactor = qualityFactor
     }
 
-    static func create(codec: VideoCodec,
-                       width: Int,
-                       height: Int,
-                       fps: Int,
-                       bitrateKbps: Int,
-                       rateControl: RateControl = .quality,
-                       qualityFactor: Double = 0.72) throws -> VideoEncoder {
-        let encoder = VideoEncoder(codec: codec,
-                                   width: width,
-                                   height: height,
-                                   fps: fps,
-                                   rateControl: rateControl,
-                                   qualityFactor: min(0.95, max(0.5, qualityFactor)))
+    static func create(
+        codec: VideoCodec,
+        width: Int,
+        height: Int,
+        fps: Int,
+        bitrateKbps: Int,
+        rateControl: RateControl = .quality,
+        qualityFactor: Double = 0.72
+    ) throws -> VideoEncoder {
+        let encoder = VideoEncoder(
+            codec: codec,
+            width: width,
+            height: height,
+            fps: fps,
+            rateControl: rateControl,
+            qualityFactor: min(0.95, max(0.5, qualityFactor)))
         try encoder.setupSession(bitrateKbps: bitrateKbps)
         return encoder
     }
@@ -219,7 +224,9 @@ final class VideoEncoder {
             throw HostError.encoder("PrepareToEncodeFrames failed (\(prepare))")
         }
         let qualityDetail = rateControl == .quality ? String(format: " %.2f", qualityFactor) : ""
-        log("encoder ready: \(width)x\(height) \(codec.label) @ \(bitrateKbps) kbps, \(fps) fps, \(rateControl.rawValue)\(qualityDetail), \(usedLowLatency ? "low-latency" : "hardware")")
+        log(
+            "encoder ready: \(width)x\(height) \(codec.label) @ \(bitrateKbps) kbps, \(fps) fps, \(rateControl.rawValue)\(qualityDetail), \(usedLowLatency ? "low-latency" : "hardware")"
+        )
     }
 
     /// Applies the common session properties and rate control. Returns whether
@@ -302,8 +309,10 @@ final class VideoEncoder {
             // Text and UI edges keep their detail; motion is allowed to
             // spend up to the cap for a moment.
             if setProperty(Self.constantQualityFactorKey, NSNumber(value: qualityFactor)),
-               setProperty(kVTCompressionPropertyKey_DataRateLimits,
-                           dataRateLimits(kbps: bitrateKbps, factor: 1.15)) {
+                setProperty(
+                    kVTCompressionPropertyKey_DataRateLimits,
+                    dataRateLimits(kbps: bitrateKbps, factor: 1.15))
+            {
                 return true
             }
         }
@@ -311,7 +320,8 @@ final class VideoEncoder {
         // Native variable-rate mode (macOS 26+): the encoder allocates bits to
         // complex frames and clamps the peak to 1.5x the target. This is also
         // the fallback when constant quality is unavailable.
-        let applied = setProperty(Self.variableBitRateKey, NSNumber(value: bps))
+        let applied =
+            setProperty(Self.variableBitRateKey, NSNumber(value: bps))
             && setProperty(Self.vbvMaxBitRateKey, NSNumber(value: bps * 3 / 2))
         if applied {
             return rateControl == .vbr
@@ -388,15 +398,16 @@ final class VideoEncoder {
         // work below belongs to send/packetisation, not encode_us.
         let finishedUs = hostMonotonicMicros()
         guard let format = CMSampleBufferGetFormatDescription(sampleBuffer),
-              let block = CMSampleBufferGetDataBuffer(sampleBuffer)
+            let block = CMSampleBufferGetDataBuffer(sampleBuffer)
         else {
             return
         }
 
         var isKeyframe = true
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[CFString: Any]],
-           let first = attachments.first,
-           let notSync = first[kCMSampleAttachmentKey_NotSync] as? Bool {
+            let first = attachments.first,
+            let notSync = first[kCMSampleAttachmentKey_NotSync] as? Bool
+        {
             isKeyframe = !notSync
         }
 
@@ -445,16 +456,18 @@ final class VideoEncoder {
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         let seconds = CMTimeGetSeconds(pts)
-        let rawPtsMicros: UInt64 = seconds.isFinite && seconds >= 0
+        let rawPtsMicros: UInt64 =
+            seconds.isFinite && seconds >= 0
             ? UInt64(seconds * 1_000_000)
             : 0
         let pending = takePending(ptsMicros: rawPtsMicros)
         let captureHostUs = pending?.captureHostUs ?? finishedUs
         let encodeUs: UInt32?
         if let pending {
-            encodeUs = UInt32(clamping: finishedUs >= pending.encodeStartUs
-                ? finishedUs - pending.encodeStartUs
-                : 0)
+            encodeUs = UInt32(
+                clamping: finishedUs >= pending.encodeStartUs
+                    ? finishedUs - pending.encodeStartUs
+                    : 0)
         } else {
             encodeUs = nil
         }
@@ -469,12 +482,14 @@ final class VideoEncoder {
             ptsMicros -= base
         }
 
-        onFrame?(VideoFrame(ptsMicros: ptsMicros,
-                            captureHostUs: captureHostUs,
-                            captureUs: pending?.captureUs,
-                            encodeUs: encodeUs,
-                            keyframe: isKeyframe,
-                            buffer: .block(buffer)))
+        onFrame?(
+            VideoFrame(
+                ptsMicros: ptsMicros,
+                captureHostUs: captureHostUs,
+                captureUs: pending?.captureUs,
+                encodeUs: encodeUs,
+                keyframe: isKeyframe,
+                buffer: .block(buffer)))
     }
 
     /// Maps a host-clock timestamp (microseconds, same clock as the capture

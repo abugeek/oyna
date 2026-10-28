@@ -23,7 +23,10 @@ final class VideoDecoder {
 
     func reset() {
         if let session { VTDecompressionSessionInvalidate(session) }
-        session = nil; format = nil; parameterSets = []; av1SequenceHeader = nil
+        session = nil
+        format = nil
+        parameterSets = []
+        av1SequenceHeader = nil
         gate.awaitKeyframe()
     }
 
@@ -47,15 +50,18 @@ final class VideoDecoder {
         }
         guard let session, let format, gate.admit(isKeyframe: frame.isKeyframe) else { return nil }
         let (block, encodedSize) = try AnnexB.makeAVCCBlockBuffer(frame.data, codec: stream.codec)
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: Int32(stream.fps)),
+        var timing = CMSampleTimingInfo(
+            duration: CMTime(value: 1, timescale: Int32(stream.fps)),
             presentationTimeStamp: CMTime(value: Int64(frame.ptsMicroseconds), timescale: 1_000_000),
             decodeTimeStamp: .invalid)
         var size = encodedSize
         var sample: CMSampleBuffer?
-        try check(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block,
-            formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1,
-            sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size,
-            sampleBufferOut: &sample), "Create encoded sample")
+        try check(
+            CMSampleBufferCreateReady(
+                allocator: kCFAllocatorDefault, dataBuffer: block,
+                formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1,
+                sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size,
+                sampleBufferOut: &sample), "Create encoded sample")
         guard let sample else { throw ClientError.message("Missing encoded sample.") }
         return try decodeSample(session: session, sample: sample)
     }
@@ -73,15 +79,18 @@ final class VideoDecoder {
         guard let session, let format, gate.admit(isKeyframe: frame.isKeyframe) else { return nil }
         let encoded = Av1.sampleData(frame.data)
         let block = try makeRawBlockBuffer(encoded)
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: Int32(stream.fps)),
+        var timing = CMSampleTimingInfo(
+            duration: CMTime(value: 1, timescale: Int32(stream.fps)),
             presentationTimeStamp: CMTime(value: Int64(frame.ptsMicroseconds), timescale: 1_000_000),
             decodeTimeStamp: .invalid)
         var size = encoded.count
         var sample: CMSampleBuffer?
-        try check(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block,
-            formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1,
-            sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size,
-            sampleBufferOut: &sample), "Create AV1 sample")
+        try check(
+            CMSampleBufferCreateReady(
+                allocator: kCFAllocatorDefault, dataBuffer: block,
+                formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1,
+                sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size,
+                sampleBufferOut: &sample), "Create AV1 sample")
         guard let sample else { throw ClientError.message("Missing encoded AV1 sample.") }
         return try decodeSample(session: session, sample: sample)
     }
@@ -105,16 +114,17 @@ final class VideoDecoder {
 
     private func configureAv1(_ keyframe: Data, sequenceHeader: Data?) throws {
         guard let sequenceHeader,
-              let record = Av1.codecConfigurationRecord(sequenceHeaderObu: sequenceHeader)
+            let record = Av1.codecConfigurationRecord(sequenceHeaderObu: sequenceHeader)
         else {
             throw ClientError.message("AV1 keyframe did not contain a usable sequence header.")
         }
         let atoms: [CFString: Any] = ["av1C" as CFString: record]
         let extensions: [CFString: Any] = [
-            kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: atoms,
+            kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: atoms
         ]
         var newFormat: CMVideoFormatDescription?
-        let formatStatus = CMVideoFormatDescriptionCreate(allocator: kCFAllocatorDefault,
+        let formatStatus = CMVideoFormatDescriptionCreate(
+            allocator: kCFAllocatorDefault,
             codecType: stream.codec.codecType, width: Int32(stream.width), height: Int32(stream.height),
             extensions: extensions as CFDictionary, formatDescriptionOut: &newFormat)
         try check(formatStatus, "Create AV1 format description")
@@ -123,19 +133,22 @@ final class VideoDecoder {
         session = nil
         let attributes: [CFString: Any] = [
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any],
         ]
         let decoderSpecification: [CFString: Any] = [
             kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true,
             kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: atoms,
         ]
-        try check(VTDecompressionSessionCreate(allocator: kCFAllocatorDefault,
-            formatDescription: newFormat, decoderSpecification: decoderSpecification as CFDictionary,
-            imageBufferAttributes: attributes as CFDictionary, outputCallback: nil,
-            decompressionSessionOut: &session), "Create VideoToolbox AV1 decoder")
+        try check(
+            VTDecompressionSessionCreate(
+                allocator: kCFAllocatorDefault,
+                formatDescription: newFormat, decoderSpecification: decoderSpecification as CFDictionary,
+                imageBufferAttributes: attributes as CFDictionary, outputCallback: nil,
+                decompressionSessionOut: &session), "Create VideoToolbox AV1 decoder")
         if let session {
-            VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime,
-                                 value: kCFBooleanTrue)
+            VTSessionSetProperty(
+                session, key: kVTDecompressionPropertyKey_RealTime,
+                value: kCFBooleanTrue)
         }
         format = newFormat
         parameterSets = []
@@ -146,7 +159,8 @@ final class VideoDecoder {
     private func makeRawBlockBuffer(_ data: Data) throws -> CMBlockBuffer {
         guard !data.isEmpty else { throw AnnexBError.emptyAccessUnit }
         var block: CMBlockBuffer?
-        let status = CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault,
+        let status = CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault,
             memoryBlock: nil, blockLength: data.count, blockAllocator: kCFAllocatorDefault,
             customBlockSource: nil, offsetToData: 0, dataLength: data.count,
             flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
@@ -156,14 +170,16 @@ final class VideoDecoder {
         var lengthAtOffset = 0
         var totalLength = 0
         var pointer: UnsafeMutablePointer<Int8>?
-        let pointerStatus = CMBlockBufferGetDataPointer(block, atOffset: 0,
+        let pointerStatus = CMBlockBufferGetDataPointer(
+            block, atOffset: 0,
             lengthAtOffsetOut: &lengthAtOffset, totalLengthOut: &totalLength,
             dataPointerOut: &pointer)
         guard pointerStatus == kCMBlockBufferNoErr, let pointer else {
             throw AnnexBError.blockBufferPointer(pointerStatus)
         }
-        data.copyBytes(to: UnsafeMutableRawPointer(pointer).assumingMemoryBound(to: UInt8.self),
-                       count: data.count)
+        data.copyBytes(
+            to: UnsafeMutableRawPointer(pointer).assumingMemoryBound(to: UInt8.self),
+            count: data.count)
         return block
     }
 
@@ -184,11 +200,13 @@ final class VideoDecoder {
             sizes.withUnsafeBufferPointer { sizeBuffer in
                 guard let pointers = pointerBuffer.baseAddress, let sizes = sizeBuffer.baseAddress else { return OSStatus(-1) }
                 if stream.codec == .hevc {
-                    return CMVideoFormatDescriptionCreateFromHEVCParameterSets(allocator: kCFAllocatorDefault,
+                    return CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                        allocator: kCFAllocatorDefault,
                         parameterSetCount: sets.count, parameterSetPointers: pointers, parameterSetSizes: sizes,
                         nalUnitHeaderLength: 4, extensions: nil, formatDescriptionOut: &newFormat)
                 }
-                return CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: kCFAllocatorDefault,
+                return CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                    allocator: kCFAllocatorDefault,
                     parameterSetCount: sets.count, parameterSetPointers: pointers, parameterSetSizes: sizes,
                     nalUnitHeaderLength: 4, formatDescriptionOut: &newFormat)
             }
@@ -199,19 +217,22 @@ final class VideoDecoder {
         session = nil
         let attributes: [CFString: Any] = [
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any],
         ]
         let decoderSpecification: [CFString: Any] = [
             kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true
         ]
-        try check(VTDecompressionSessionCreate(allocator: kCFAllocatorDefault,
-            formatDescription: newFormat, decoderSpecification: decoderSpecification as CFDictionary,
-            imageBufferAttributes: attributes as CFDictionary, outputCallback: nil,
-            decompressionSessionOut: &session), "Create VideoToolbox decoder")
+        try check(
+            VTDecompressionSessionCreate(
+                allocator: kCFAllocatorDefault,
+                formatDescription: newFormat, decoderSpecification: decoderSpecification as CFDictionary,
+                imageBufferAttributes: attributes as CFDictionary, outputCallback: nil,
+                decompressionSessionOut: &session), "Create VideoToolbox decoder")
         if let session {
             // Real-time decode: do not trade latency for a deeper lookahead.
-            VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime,
-                                 value: kCFBooleanTrue)
+            VTSessionSetProperty(
+                session, key: kVTDecompressionPropertyKey_RealTime,
+                value: kCFBooleanTrue)
         }
         format = newFormat
         parameterSets = sets

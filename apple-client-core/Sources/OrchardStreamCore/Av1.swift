@@ -54,7 +54,7 @@ public enum Av1 {
     /// The whole sequence-header OBU of this temporal unit, if present.
     public static func sequenceHeader(_ data: Data) -> Data? {
         guard let obus = parseObus(data),
-              let obu = obus.first(where: { $0.type == obuSequenceHeader })
+            let obu = obus.first(where: { $0.type == obuSequenceHeader })
         else {
             return nil
         }
@@ -86,7 +86,7 @@ public enum Av1 {
             return nil
         }
         var record = Data()
-        record.append(0x81) // marker = 1, version = 1
+        record.append(0x81)  // marker = 1, version = 1
         record.append((parameters.profile << 5) | (parameters.level & 0x1F))
         var profileByte: UInt8 = parameters.tier << 7
         profileByte |= (parameters.highBitDepth ? 1 : 0) << 6
@@ -132,7 +132,7 @@ public enum Av1 {
     ) throws -> SequenceParameters {
         var parameters = SequenceParameters()
         parameters.profile = UInt8(try reader.read(3))
-        _ = try reader.read(1) // still_picture
+        _ = try reader.read(1)  // still_picture
         let reducedStillPictureHeader = try reader.read(1) != 0
 
         if reducedStillPictureHeader {
@@ -141,35 +141,35 @@ public enum Av1 {
         } else {
             var decoderModelInfoPresent = false
             var bufferDelayLengthMinusOne = 0
-            if try reader.read(1) != 0 { // timing_info_present_flag
-                _ = try reader.read(32) // num_units_in_display_tick
-                _ = try reader.read(32) // time_scale
-                if try reader.read(1) != 0 { // equal_picture_interval
+            if try reader.read(1) != 0 {  // timing_info_present_flag
+                _ = try reader.read(32)  // num_units_in_display_tick
+                _ = try reader.read(32)  // time_scale
+                if try reader.read(1) != 0 {  // equal_picture_interval
                     try reader.skipUvlc()
                 }
                 decoderModelInfoPresent = try reader.read(1) != 0
                 if decoderModelInfoPresent {
                     bufferDelayLengthMinusOne = Int(try reader.read(5))
-                    _ = try reader.read(32) // num_units_in_decoding_tick
-                    _ = try reader.read(10) // buffer removal/presentation lengths
+                    _ = try reader.read(32)  // num_units_in_decoding_tick
+                    _ = try reader.read(10)  // buffer removal/presentation lengths
                 }
             }
             let initialDisplayDelayPresent = try reader.read(1) != 0
             let operatingPointsMinusOne = Int(try reader.read(5))
             for index in 0...operatingPointsMinusOne {
-                _ = try reader.read(12) // operating_point_idc
+                _ = try reader.read(12)  // operating_point_idc
                 let level = UInt8(try reader.read(5))
                 var tier: UInt8 = 0
                 if level > 7, try reader.read(1) != 0 {
                     tier = 1
                 }
                 if decoderModelInfoPresent, try reader.read(1) != 0 {
-                    _ = try reader.read(bufferDelayLengthMinusOne + 1) // decoder_buffer_delay
-                    _ = try reader.read(bufferDelayLengthMinusOne + 1) // encoder_buffer_delay
-                    _ = try reader.read(1) // low_delay_mode_flag
+                    _ = try reader.read(bufferDelayLengthMinusOne + 1)  // decoder_buffer_delay
+                    _ = try reader.read(bufferDelayLengthMinusOne + 1)  // encoder_buffer_delay
+                    _ = try reader.read(1)  // low_delay_mode_flag
                 }
                 if initialDisplayDelayPresent, try reader.read(1) != 0 {
-                    _ = try reader.read(4) // initial_display_delay_minus_1
+                    _ = try reader.read(4)  // initial_display_delay_minus_1
                 }
                 if index == 0 {
                     parameters.level = level
@@ -180,36 +180,37 @@ public enum Av1 {
 
         let frameWidthBits = Int(try reader.read(4)) + 1
         let frameHeightBits = Int(try reader.read(4)) + 1
-        _ = try reader.read(frameWidthBits) // max_frame_width_minus_1
-        _ = try reader.read(frameHeightBits) // max_frame_height_minus_1
+        _ = try reader.read(frameWidthBits)  // max_frame_width_minus_1
+        _ = try reader.read(frameHeightBits)  // max_frame_height_minus_1
 
-        if !reducedStillPictureHeader, try reader.read(1) != 0 { // frame_id_numbers_present_flag
+        if !reducedStillPictureHeader, try reader.read(1) != 0 {  // frame_id_numbers_present_flag
             _ = try reader.read(7)
         }
-        _ = try reader.read(3) // superblock, filter intra, intra edge filter
+        _ = try reader.read(3)  // superblock, filter intra, intra edge filter
 
         if !reducedStillPictureHeader {
-            _ = try reader.read(4) // interintra, masked compound, warped motion, dual filter
+            _ = try reader.read(4)  // interintra, masked compound, warped motion, dual filter
             let enableOrderHint = try reader.read(1) != 0
             if enableOrderHint {
-                _ = try reader.read(2) // jnt_comp, ref_frame_mvs
+                _ = try reader.read(2)  // jnt_comp, ref_frame_mvs
             }
             let chooseScreenContentTools = try reader.read(1) != 0
-            let forceScreenContentTools = chooseScreenContentTools
+            let forceScreenContentTools =
+                chooseScreenContentTools
                 ? 2
                 : Int(try reader.read(1))
-            if forceScreenContentTools != 0, try reader.read(1) == 0 { // seq_choose_integer_mv
-                _ = try reader.read(1) // seq_force_integer_mv
+            if forceScreenContentTools != 0, try reader.read(1) == 0 {  // seq_choose_integer_mv
+                _ = try reader.read(1)  // seq_force_integer_mv
             }
             if enableOrderHint {
-                _ = try reader.read(3) // order_hint_bits_minus_1
+                _ = try reader.read(3)  // order_hint_bits_minus_1
             }
         }
 
-        _ = try reader.read(3) // superres, cdef, restoration
+        _ = try reader.read(3)  // superres, cdef, restoration
         let profile = parameters.profile
         try parseColorConfig(&reader, profile: profile, parameters: &parameters)
-        _ = try reader.read(1) // film_grain_params_present
+        _ = try reader.read(1)  // film_grain_params_present
 
         guard reader.bitOffset <= payloadEnd else { throw Av1Error.malformedSequenceHeader }
         return parameters
@@ -245,18 +246,19 @@ public enum Av1 {
         }
 
         if parameters.monochrome {
-            _ = try reader.read(1) // color_range
+            _ = try reader.read(1)  // color_range
             parameters.chromaSubsamplingX = true
             parameters.chromaSubsamplingY = true
             parameters.chromaSamplePosition = 0
         } else if colorDescriptionPresent,
-                  colorPrimaries == 1, // BT.709
-                  transferCharacteristics == 13, // sRGB
-                  matrixCoefficients == 0 { // identity
+            colorPrimaries == 1,  // BT.709
+            transferCharacteristics == 13,  // sRGB
+            matrixCoefficients == 0
+        {  // identity
             parameters.chromaSubsamplingX = false
             parameters.chromaSubsamplingY = false
         } else {
-            _ = try reader.read(1) // color_range
+            _ = try reader.read(1)  // color_range
             switch profile {
             case 0:
                 parameters.chromaSubsamplingX = true
@@ -267,7 +269,8 @@ public enum Av1 {
             default:
                 if twelveBit {
                     parameters.chromaSubsamplingX = try reader.read(1) != 0
-                    parameters.chromaSubsamplingY = parameters.chromaSubsamplingX
+                    parameters.chromaSubsamplingY =
+                        parameters.chromaSubsamplingX
                         ? try reader.read(1) != 0
                         : false
                 } else {
@@ -281,7 +284,7 @@ public enum Av1 {
             }
         }
 
-        _ = try reader.read(1) // separate_uv_delta_q
+        _ = try reader.read(1)  // separate_uv_delta_q
     }
 
     private static func obuPayload(_ bytes: [UInt8]) -> (start: Int, size: Int)? {

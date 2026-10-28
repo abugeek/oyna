@@ -15,16 +15,18 @@ struct AudioSamples {
 enum AudioCapture {
     static func samples(_ sample: CMSampleBuffer) -> AudioSamples? {
         guard let description = CMSampleBufferGetFormatDescription(sample),
-              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
-              asbd.mFormatID == kAudioFormatLinearPCM, asbd.mBitsPerChannel == 32,
-              asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0,
-              asbd.mSampleRate == 48_000, asbd.mChannelsPerFrame == 2 else { return nil }
+            let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
+            asbd.mFormatID == kAudioFormatLinearPCM, asbd.mBitsPerChannel == 32,
+            asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+            asbd.mSampleRate == 48_000, asbd.mChannelsPerFrame == 2
+        else { return nil }
         let frames = CMSampleBufferGetNumSamples(sample)
         guard frames > 0, frames <= 9600 else { return nil }
         let buffers = AudioBufferList.allocate(maximumBuffers: 2)
         defer { buffers.unsafeMutablePointer.deallocate() }
         var block: CMBlockBuffer?
-        let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sample,
+        let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+            sample,
             bufferListSizeNeededOut: nil, bufferListOut: buffers.unsafeMutablePointer,
             bufferListSize: MemoryLayout<AudioBufferList>.size + MemoryLayout<AudioBuffer>.size,
             blockBufferAllocator: kCFAllocatorDefault, blockBufferMemoryAllocator: kCFAllocatorDefault,
@@ -37,13 +39,16 @@ enum AudioCapture {
             for channel in 0..<2 {
                 let buffer = buffers[planar ? channel : 0]
                 let index = planar ? frame : frame * 2 + channel
-                guard let pointer = buffer.mData?.assumingMemoryBound(to: Float.self), (index + 1) * 4 <= buffer.mDataByteSize else { return nil }
+                guard let pointer = buffer.mData?.assumingMemoryBound(to: Float.self), (index + 1) * 4 <= buffer.mDataByteSize else {
+                    return nil
+                }
                 interleaved[frame * 2 + channel] = pointer[index].isFinite ? min(1, max(-1, pointer[index])) : 0
             }
         }
         let seconds = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
-        return AudioSamples(ptsMicros: seconds.isFinite && seconds >= 0 ? UInt64(seconds * 1_000_000) : 0,
-                            interleaved: interleaved)
+        return AudioSamples(
+            ptsMicros: seconds.isFinite && seconds >= 0 ? UInt64(seconds * 1_000_000) : 0,
+            interleaved: interleaved)
     }
 
     /// OPV1 type 13 PCM payload (encoding 1). Returns nil for a body the

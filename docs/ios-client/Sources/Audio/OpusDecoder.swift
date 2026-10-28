@@ -5,8 +5,9 @@ import OrchardStreamCore
 /// Whether AudioToolbox on this device can decode 48 kHz stereo Opus. The
 /// client asks the host for Opus (control 21 value 2) only when this is true.
 enum OpusSupport {
-    static let isAvailable: Bool = OpusDecoder.makeConverter(
-        sampleRate: 48_000, channels: 2, output: OpusDecoder.outputFormat(sampleRate: 48_000, channels: 2)) != nil
+    static let isAvailable: Bool =
+        OpusDecoder.makeConverter(
+            sampleRate: 48_000, channels: 2, output: OpusDecoder.outputFormat(sampleRate: 48_000, channels: 2)) != nil
 }
 
 /// Decodes one Opus packet at a time with AVAudioConverter.
@@ -26,8 +27,9 @@ final class OpusDecoder {
 
     /// Float32 non-interleaved, the format `AudioPlayback` connects the player with.
     nonisolated static func outputFormat(sampleRate: UInt32, channels: UInt8) -> AVAudioFormat? {
-        AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(sampleRate),
-                      channels: AVAudioChannelCount(channels), interleaved: false)
+        AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: Double(sampleRate),
+            channels: AVAudioChannelCount(channels), interleaved: false)
     }
 
     nonisolated static func opusFormat(sampleRate: UInt32, channels: UInt8) -> AVAudioFormat? {
@@ -40,7 +42,8 @@ final class OpusDecoder {
 
     nonisolated static func makeConverter(sampleRate: UInt32, channels: UInt8, output: AVAudioFormat?) -> AVAudioConverter? {
         guard let output, let input = opusFormat(sampleRate: sampleRate, channels: channels),
-              let converter = AVAudioConverter(from: input, to: output) else { return nil }
+            let converter = AVAudioConverter(from: input, to: output)
+        else { return nil }
         // The host encoder's lookahead is compensated in the PTS instead of
         // trimming decoded samples, so every packet yields a whole frame.
         converter.primeMethod = .none
@@ -55,7 +58,8 @@ final class OpusDecoder {
             throw ClientError.message("Opus packet length \(frame.data.count) is invalid.")
         }
         if converter == nil || output !== format || inputFormat?.sampleRate != Double(frame.sampleRate)
-            || inputFormat?.channelCount != AVAudioChannelCount(frame.channels) {
+            || inputFormat?.channelCount != AVAudioChannelCount(frame.channels)
+        {
             guard let created = Self.makeConverter(sampleRate: frame.sampleRate, channels: frame.channels, output: format) else {
                 errors += 1
                 throw ClientError.message("This device cannot decode Opus audio.")
@@ -65,8 +69,9 @@ final class OpusDecoder {
             output = format
         }
         guard let converter, let inputFormat else { return nil }
-        let packet = AVAudioCompressedBuffer(format: inputFormat, packetCapacity: 1,
-                                             maximumPacketSize: frame.data.count)
+        let packet = AVAudioCompressedBuffer(
+            format: inputFormat, packetCapacity: 1,
+            maximumPacketSize: frame.data.count)
         frame.data.withUnsafeBytes { bytes in
             if let base = bytes.baseAddress { packet.data.copyMemory(from: base, byteCount: bytes.count) }
         }

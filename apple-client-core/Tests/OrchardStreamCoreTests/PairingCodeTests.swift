@@ -1,6 +1,7 @@
-import Foundation
 import CryptoKit
+import Foundation
 import Testing
+
 @testable import OrchardStreamCore
 
 struct PairingCodeTests {
@@ -29,9 +30,9 @@ struct PairingCodeTests {
     }
 
     @Test func malformedCodeReturnsNil() {
-        #expect(PairingCode.parse("12345") == nil) // 5 digits
-        #expect(PairingCode.parse("1234567") == nil) // 7 digits
-        #expect(PairingCode.parse("12a456") == nil) // non-digit
+        #expect(PairingCode.parse("12345") == nil)  // 5 digits
+        #expect(PairingCode.parse("1234567") == nil)  // 7 digits
+        #expect(PairingCode.parse("12a456") == nil)  // non-digit
         #expect(PairingCode.parse("invalid-base64") == nil)
     }
 }

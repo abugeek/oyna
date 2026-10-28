@@ -9,7 +9,9 @@ struct StreamStatsView: View {
                 HStack {
                     Text(session.metrics.transport)
                     Text("\(session.metrics.fps, format: .number.precision(.fractionLength(0))) fps")
-                    Text("V \(session.metrics.videoMegabits, format: .number.precision(.fractionLength(1))) / T \(session.metrics.megabits, format: .number.precision(.fractionLength(1))) Mb/s")
+                    Text(
+                        "V \(session.metrics.videoMegabits, format: .number.precision(.fractionLength(1))) / T \(session.metrics.megabits, format: .number.precision(.fractionLength(1))) Mb/s"
+                    )
                     Text("RTT \(session.metrics.rttMilliseconds, format: .number.precision(.fractionLength(0))) ms")
                     Text("Dec \(session.metrics.decodeP50Milliseconds, format: .number.precision(.fractionLength(1)))")
                         + Text(" / \(session.metrics.decodeP95Milliseconds, format: .number.precision(.fractionLength(1))) ms")

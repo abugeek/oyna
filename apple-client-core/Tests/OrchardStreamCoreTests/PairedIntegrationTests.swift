@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Testing
+
 @testable import OrchardStreamCore
 
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["ORCHARD_PAIRED_TEST"] == "1"))
@@ -23,23 +24,41 @@ struct PairedIntegrationTests: Sendable {
         connection.stateUpdateHandler = { state in
             switch state {
             case .ready:
-                connection.send(content: Data("OPA1".utf8) + key.suffix(32), completion: .contentProcessed { error in
-                    if let error { continuation.finish(throwing: error); return }
-                    connection.receive(minimumIncompleteLength: 5, maximumLength: 5) { data, _, _, error in
-                        if let error { continuation.finish(throwing: error) }
-                        else if data == Data([0x4f, 0x50, 0x41, 0x31, 1]) {
-                            let hello = OPV1Packet.hello(codec: .h264, width: 1280, height: 720, fps: 30, bitrate: 20_000).encoded
-                            connection.send(content: hello, completion: .contentProcessed { error in
-                                if let error { continuation.finish(throwing: error); return }
-                                connection.receive(minimumIncompleteLength: 16, maximumLength: 128) { data, _, _, error in
-                                    if let error { continuation.finish(throwing: error) }
-                                    else if let data { continuation.yield(data); continuation.finish() }
-                                    else { continuation.finish(throwing: CocoaError(.fileReadUnknown)) }
-                                }
-                            })
-                        } else { continuation.finish(throwing: CocoaError(.fileReadNoPermission)) }
-                    }
-                })
+                connection.send(
+                    content: Data("OPA1".utf8) + key.suffix(32),
+                    completion: .contentProcessed { error in
+                        if let error {
+                            continuation.finish(throwing: error)
+                            return
+                        }
+                        connection.receive(minimumIncompleteLength: 5, maximumLength: 5) { data, _, _, error in
+                            if let error {
+                                continuation.finish(throwing: error)
+                            } else if data == Data([0x4f, 0x50, 0x41, 0x31, 1]) {
+                                let hello = OPV1Packet.hello(codec: .h264, width: 1280, height: 720, fps: 30, bitrate: 20_000).encoded
+                                connection.send(
+                                    content: hello,
+                                    completion: .contentProcessed { error in
+                                        if let error {
+                                            continuation.finish(throwing: error)
+                                            return
+                                        }
+                                        connection.receive(minimumIncompleteLength: 16, maximumLength: 128) { data, _, _, error in
+                                            if let error {
+                                                continuation.finish(throwing: error)
+                                            } else if let data {
+                                                continuation.yield(data)
+                                                continuation.finish()
+                                            } else {
+                                                continuation.finish(throwing: CocoaError(.fileReadUnknown))
+                                            }
+                                        }
+                                    })
+                            } else {
+                                continuation.finish(throwing: CocoaError(.fileReadNoPermission))
+                            }
+                        }
+                    })
             case .failed(let error): continuation.finish(throwing: error)
             case .cancelled: continuation.finish(throwing: CocoaError(.userCancelled))
             case .waiting(let error): continuation.finish(throwing: error)
@@ -47,10 +66,15 @@ struct PairedIntegrationTests: Sendable {
             }
         }
         let timer = Task {
-            do { try await Task.sleep(for: .seconds(5)); connection.cancel() }
-            catch { return }
+            do {
+                try await Task.sleep(for: .seconds(5))
+                connection.cancel()
+            } catch { return }
         }
-        defer { timer.cancel(); connection.cancel() }
+        defer {
+            timer.cancel()
+            connection.cancel()
+        }
         connection.start(queue: DispatchQueue(label: "orchard.paired.integration"))
         for try await response in responses { return response }
         throw CocoaError(.fileReadUnknown)

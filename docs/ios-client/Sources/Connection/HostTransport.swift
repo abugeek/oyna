@@ -47,9 +47,11 @@ actor HostTransport {
             parameters = NWParameters(tls: nil, tcp: tcp)
         }
         if let name = settings.serviceName {
-            connection = NWConnection(to: .service(name: name, type: "_orchardpane._tcp",
-                                                   domain: settings.serviceDomain ?? "local.", interface: nil),
-                                      using: parameters)
+            connection = NWConnection(
+                to: .service(
+                    name: name, type: "_orchardpane._tcp",
+                    domain: settings.serviceDomain ?? "local.", interface: nil),
+                using: parameters)
         } else {
             let host = NWEndpoint.Host(settings.host.trimmingCharacters(in: .whitespacesAndNewlines))
             connection = NWConnection(host: host, port: port, using: parameters)
@@ -60,18 +62,25 @@ actor HostTransport {
     /// credential keeps using the OPA1 token on a pinned connection.
     func open() async throws {
         let timer = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(15)); await self?.expire() }
-            catch { return }
+            do {
+                try await Task.sleep(for: .seconds(15))
+                await self?.expire()
+            } catch { return }
         }
         defer { timer.cancel() }
         let (states, continuation) = AsyncThrowingStream<Void, Error>.makeStream()
         connection.stateUpdateHandler = { state in
             switch state {
-            case .ready: continuation.yield(()); continuation.finish()
+            case .ready:
+                continuation.yield(())
+                continuation.finish()
             case .failed(let error):
-                if case .tls = error { continuation.finish(throwing: ClientError.authentication) }
-                else { continuation.finish(throwing: error) }
-            case .waiting: break // Allow a transient path change until the timeout.
+                if case .tls = error {
+                    continuation.finish(throwing: ClientError.authentication)
+                } else {
+                    continuation.finish(throwing: error)
+                }
+            case .waiting: break  // Allow a transient path change until the timeout.
             case .cancelled: continuation.finish(throwing: CancellationError())
             default: break
             }
@@ -132,10 +141,15 @@ actor HostTransport {
     func receive(minimum: Int = 1, maximum: Int = 256 * 1024) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
             connection.receive(minimumIncompleteLength: minimum, maximumLength: maximum) { data, _, complete, error in
-                if let error { continuation.resume(throwing: error) }
-                else if let data, !data.isEmpty { continuation.resume(returning: data) }
-                else if complete { continuation.resume(throwing: ClientError.message("The host closed the stream.")) }
-                else { continuation.resume(throwing: ClientError.message("The host returned an empty read.")) }
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let data, !data.isEmpty {
+                    continuation.resume(returning: data)
+                } else if complete {
+                    continuation.resume(throwing: ClientError.message("The host closed the stream."))
+                } else {
+                    continuation.resume(throwing: ClientError.message("The host returned an empty read."))
+                }
             }
         }
     }
@@ -143,8 +157,11 @@ actor HostTransport {
     func send(_ packets: [OPV1Packet]) async throws {
         var data = Data()
         for packet in packets {
-            data.append(OPV1Packet(kind: packet.kind, flags: packet.flags,
-                                   sequence: sequence, payload: packet.payload).encoded)
+            data.append(
+                OPV1Packet(
+                    kind: packet.kind, flags: packet.flags,
+                    sequence: sequence, payload: packet.payload
+                ).encoded)
             sequence &+= 1
         }
         try await sendRaw(data)
@@ -152,13 +169,17 @@ actor HostTransport {
 
     private func sendRaw(_ data: Data) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.send(content: data, completion: .contentProcessed { error in
-                if let error { continuation.resume(throwing: error) }
-                else { continuation.resume() }
-            })
+            connection.send(
+                content: data,
+                completion: .contentProcessed { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                })
         }
     }
 
     func close() { connection.cancel() }
-    func expire() { timedOut = true; connection.cancel() }
+    func expire() {
+        timedOut = true
+        connection.cancel()
+    }
 }

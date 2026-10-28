@@ -28,10 +28,12 @@ final class VideoPresenter {
 
     func display(_ frame: DecodedFrame) throws {
         var format: CMVideoFormatDescription?
-        let status = CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault,
+        let status = CMVideoFormatDescriptionCreateForImageBuffer(
+            allocator: kCFAllocatorDefault,
             imageBuffer: frame.image.buffer, formatDescriptionOut: &format)
         guard status == noErr, let format else { throw ClientError.video("Describe decoded frame", status) }
-        let timing = CMSampleTimingInfo(duration: .invalid,
+        let timing = CMSampleTimingInfo(
+            duration: .invalid,
             presentationTimeStamp: CMTime(value: Int64(frame.ptsMicroseconds), timescale: 1_000_000),
             decodeTimeStamp: .invalid)
         let sample = try CMSampleBuffer(imageBuffer: frame.image.buffer, formatDescription: format, sampleTiming: timing)
@@ -55,7 +57,8 @@ final class VideoPresenter {
             // packet rather than instantly. After a recovery, rebase on the
             // live frame instead of rewinding to the session start.
             let basePts = rebaseOnNextFrame ? frame.ptsMicroseconds : anchorPts
-            let startPts = basePts > clock.startupDelayUs
+            let startPts =
+                basePts > clock.startupDelayUs
                 ? basePts - clock.startupDelayUs
                 : 0
             synchronizer.setRate(1, time: CMTime(value: Int64(startPts), timescale: 1_000_000))

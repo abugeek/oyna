@@ -36,10 +36,10 @@ struct ClientView: View {
                     }
                     if !fullScreen {
                         Text("Decoded \(session.decodedFrames) frames")
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("decodedFrames")
-                        .padding(.bottom)
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("decodedFrames")
+                            .padding(.bottom)
                     }
                     if session.features.audio && !fullScreen && !showsKeyboard {
                         Text("Audio \(session.metrics.audioPlayedBuffers) played · \(session.metrics.audioDroppedBuffers) dropped")
@@ -49,7 +49,9 @@ struct ClientView: View {
                     if !session.notice.isEmpty && !fullScreen && !showsKeyboard {
                         Text(session.notice).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
                     }
-                } else { ConnectionForm(session: session) }
+                } else {
+                    ConnectionForm(session: session)
+                }
             }
             .safeAreaBar(edge: .bottom) {
                 if showsKeyboard && session.isConnected { RemoteKeyboardView(session: session) }
@@ -75,7 +77,10 @@ struct ClientView: View {
                         Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right", action: toggleFullScreen)
                         Button(showsStats ? "Hide statistics" : "Show statistics", systemImage: "chart.xyaxis.line") { showsStats.toggle() }
                         if session.features.audio {
-                            Button(session.settings.audio ? "Mute host audio" : "Play host audio", systemImage: session.settings.audio ? "speaker.slash" : "speaker.wave.2") {
+                            Button(
+                                session.settings.audio ? "Mute host audio" : "Play host audio",
+                                systemImage: session.settings.audio ? "speaker.slash" : "speaker.wave.2"
+                            ) {
                                 session.setAudio(!session.settings.audio)
                             }
                         }
@@ -98,10 +103,20 @@ struct ClientView: View {
                 }
             }
             .sheet(isPresented: $showsClipboard) { ClipboardView(session: session) }
-            .alert("Connection problem", item: $session.errorMessage) { _ in } message: { Text($0) }
+            .alert("Connection problem", item: $session.errorMessage) { _ in
+            } message: {
+                Text($0)
+            }
         }
     }
 
-    private func toggleKeyboard() { session.releaseInput(); showsKeyboard.toggle() }
-    private func toggleFullScreen() { session.releaseInput(); showsKeyboard = false; fullScreen.toggle() }
+    private func toggleKeyboard() {
+        session.releaseInput()
+        showsKeyboard.toggle()
+    }
+    private func toggleFullScreen() {
+        session.releaseInput()
+        showsKeyboard = false
+        fullScreen.toggle()
+    }
 }

@@ -39,8 +39,10 @@ final class OPV2Receiver {
         while opv2_receiver_pop(handle, &raw) == 1, let data = raw.data {
             if raw.pts_us < previousPTS, previousPTS - raw.pts_us > UInt32.max / 2 { epoch += 1 << 32 }
             previousPTS = raw.pts_us
-            frames.append(VideoAccessUnit(ptsMicroseconds: epoch + UInt64(raw.pts_us),
-                isKeyframe: raw.keyframe != 0, data: Data(bytes: data, count: raw.len)))
+            frames.append(
+                VideoAccessUnit(
+                    ptsMicroseconds: epoch + UInt64(raw.pts_us),
+                    isKeyframe: raw.keyframe != 0, data: Data(bytes: data, count: raw.len)))
         }
         return frames
     }
@@ -51,8 +53,10 @@ final class OPV2Receiver {
         var raw = Opv2ReceivedAudio()
         while frames.count < 64, opv2_receiver_pop_audio(handle, &raw) == 1, let data = raw.data {
             guard raw.encoding == AudioEncoding.opus.rawValue, [1, 2].contains(raw.channels) else { continue }
-            frames.append(OpusFrame(ptsMicroseconds: raw.pts_us, sampleRate: raw.sample_rate, channels: raw.channels,
-                data: Data(bytes: data, count: raw.len), lostBefore: raw.lost_before))
+            frames.append(
+                OpusFrame(
+                    ptsMicroseconds: raw.pts_us, sampleRate: raw.sample_rate, channels: raw.channels,
+                    data: Data(bytes: data, count: raw.len), lostBefore: raw.lost_before))
         }
         return frames
     }

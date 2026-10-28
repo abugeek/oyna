@@ -58,8 +58,10 @@ public struct OpusAudioPacket: Equatable, Sendable {
     public let samplesPerFrame: UInt16
     public let frames: [Data]
 
-    public init(ptsMicroseconds: UInt64, sampleRate: UInt32 = 48_000, channels: UInt8 = 2,
-                samplesPerFrame: UInt16 = 960, frames: [Data]) {
+    public init(
+        ptsMicroseconds: UInt64, sampleRate: UInt32 = 48_000, channels: UInt8 = 2,
+        samplesPerFrame: UInt16 = 960, frames: [Data]
+    ) {
         self.ptsMicroseconds = ptsMicroseconds
         self.sampleRate = sampleRate
         self.channels = channels
@@ -73,26 +75,27 @@ public struct OpusAudioPacket: Equatable, Sendable {
 
     public init(payload: Data) throws {
         guard payload.count > 16,
-              let pts: UInt64 = payload.unsignedBE(0),
-              HostTimestamp.isSchedulable(pts),
-              let rate: UInt32 = payload.unsignedBE(8), [8_000, 12_000, 16_000, 24_000, 48_000].contains(rate),
-              [1, 2].contains(payload[payload.startIndex + 12]),
-              payload[payload.startIndex + 13] == AudioEncoding.opus.rawValue,
-              let samples: UInt16 = payload.unsignedBE(14), samples > 0, UInt32(samples) <= rate / 5
+            let pts: UInt64 = payload.unsignedBE(0),
+            HostTimestamp.isSchedulable(pts),
+            let rate: UInt32 = payload.unsignedBE(8), [8_000, 12_000, 16_000, 24_000, 48_000].contains(rate),
+            [1, 2].contains(payload[payload.startIndex + 12]),
+            payload[payload.startIndex + 13] == AudioEncoding.opus.rawValue,
+            let samples: UInt16 = payload.unsignedBE(14), samples > 0, UInt32(samples) <= rate / 5
         else { throw WireError.malformed("opus audio header") }
         var frames: [Data] = []
         var offset = 16
         while offset < payload.count {
             guard let length: UInt16 = payload.unsignedBE(offset), length > 0,
-                  Int(length) <= Self.maxPacketBytes, offset + 2 + Int(length) <= payload.count,
-                  frames.count < 10
+                Int(length) <= Self.maxPacketBytes, offset + 2 + Int(length) <= payload.count,
+                frames.count < 10
             else { throw WireError.malformed("opus audio frame") }
             let start = payload.startIndex + offset + 2
             frames.append(Data(payload[start..<(start + Int(length))]))
             offset += 2 + Int(length)
         }
-        self.init(ptsMicroseconds: pts, sampleRate: rate, channels: payload[payload.startIndex + 12],
-                  samplesPerFrame: samples, frames: frames)
+        self.init(
+            ptsMicroseconds: pts, sampleRate: rate, channels: payload[payload.startIndex + 12],
+            samplesPerFrame: samples, frames: frames)
     }
 
     public var payload: Data {
@@ -119,8 +122,10 @@ public struct OpusFrame: Equatable, Sendable {
     /// Frames the network lost immediately before this one (OPV2 only).
     public let lostBefore: UInt32
 
-    public init(ptsMicroseconds: UInt64, sampleRate: UInt32 = 48_000, channels: UInt8 = 2,
-                data: Data, lostBefore: UInt32 = 0) {
+    public init(
+        ptsMicroseconds: UInt64, sampleRate: UInt32 = 48_000, channels: UInt8 = 2,
+        data: Data, lostBefore: UInt32 = 0
+    ) {
         self.ptsMicroseconds = ptsMicroseconds
         self.sampleRate = sampleRate
         self.channels = channels
@@ -134,8 +139,9 @@ extension OpusAudioPacket {
     public var timedFrames: [OpusFrame] {
         let step = UInt64(frameDurationMicroseconds)
         return frames.enumerated().map { index, data in
-            OpusFrame(ptsMicroseconds: ptsMicroseconds + UInt64(index) * step,
-                      sampleRate: sampleRate, channels: channels, data: data)
+            OpusFrame(
+                ptsMicroseconds: ptsMicroseconds + UInt64(index) * step,
+                sampleRate: sampleRate, channels: channels, data: data)
         }
     }
 }

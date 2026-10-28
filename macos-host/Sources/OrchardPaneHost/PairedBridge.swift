@@ -1,6 +1,6 @@
+import Darwin
 import Foundation
 import Network
-import Darwin
 import OrchardStreamCore
 
 /// Bridges one authenticated TLS client to the plaintext loopback session.
@@ -18,8 +18,10 @@ final class PairedBridge {
     private let onClose: () -> Void
     private var stopped = false
 
-    init(client: NWConnection, port: NWEndpoint.Port, state: PairingHostState, binding: Data,
-         queue: DispatchQueue, onClose: @escaping () -> Void) {
+    init(
+        client: NWConnection, port: NWEndpoint.Port, state: PairingHostState, binding: Data,
+        queue: DispatchQueue, onClose: @escaping () -> Void
+    ) {
         self.client = client
         self.state = state
         self.binding = binding
@@ -34,7 +36,9 @@ final class PairedBridge {
             switch state {
             case .ready:
                 Task { [weak self] in await self?.authenticate() }
-            case .failed(let error): log("paired handshake failed: \(error)"); self.stop()
+            case .failed(let error):
+                log("paired handshake failed: \(error)")
+                self.stop()
             case .cancelled: self.stop()
             default: break
             }
@@ -70,10 +74,15 @@ final class PairedBridge {
         preamble.append(bytes)
         preamble.append(token.copyBytes())
         log("paired client UDP peer \(peer)")
-        backend.send(content: preamble, completion: .contentProcessed { [weak self] error in
-            guard let self, !self.stopped, error == nil else { self?.stop(); return }
-            self.startBackend()
-        })
+        backend.send(
+            content: preamble,
+            completion: .contentProcessed { [weak self] error in
+                guard let self, !self.stopped, error == nil else {
+                    self?.stop()
+                    return
+                }
+                self.startBackend()
+            })
     }
 
     private func startBackend() {
@@ -81,7 +90,9 @@ final class PairedBridge {
             guard let self else { return }
             if case .ready = backendState {
                 self.startForwarding()
-            } else if case .failed = backendState { self.stop() }
+            } else if case .failed = backendState {
+                self.stop()
+            }
         }
         backend.start(queue: queue)
     }
@@ -93,7 +104,7 @@ final class PairedBridge {
 
     private func clientIPv4() -> String? {
         let endpoint = client.currentPath?.remoteEndpoint ?? client.endpoint
-        guard case let .hostPort(host, _) = endpoint else { return nil }
+        guard case .hostPort(let host, _) = endpoint else { return nil }
         switch host {
         case .ipv4(let address):
             return "\(address)"
@@ -118,12 +129,16 @@ final class PairedBridge {
     private func forward(_ source: NWConnection, to target: NWConnection) {
         source.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, done, error in
             guard let self, !self.stopped else { return }
-            guard error == nil, let data, !data.isEmpty else { self.stop(); return }
-            target.send(content: data, completion: .contentProcessed { [weak self] sendError in
-                guard let self, !self.stopped else { return }
-                if sendError != nil || done { self.stop() }
-                else { self.forward(source, to: target) }
-            })
+            guard error == nil, let data, !data.isEmpty else {
+                self.stop()
+                return
+            }
+            target.send(
+                content: data,
+                completion: .contentProcessed { [weak self] sendError in
+                    guard let self, !self.stopped else { return }
+                    if sendError != nil || done { self.stop() } else { self.forward(source, to: target) }
+                })
         }
     }
 

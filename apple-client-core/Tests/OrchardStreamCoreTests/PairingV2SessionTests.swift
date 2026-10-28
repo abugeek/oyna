@@ -1,6 +1,7 @@
 import Foundation
-import os
 import Testing
+import os
+
 @testable import OrchardStreamCore
 
 // Framing and policy tests for the OPA2 handshakes, driven over an in-memory
@@ -144,10 +145,13 @@ private final class CredentialBox: @unchecked Sendable {
 private let binding = Data(repeating: 0x11, count: 32)
 private let pin = "482190"
 
-private func hostCredentials(pin: String = pin, tokens: [String: PairingToken] = [:],
-                             allowLegacy: Bool = true, now: Date = Date()) throws -> PairingV2HostCredentials {
-    PairingV2HostCredentials(pin: try PairingPinTracker(pin: pin, now: now), tokens: tokens,
-                             allowsLegacyPinPairing: allowLegacy)
+private func hostCredentials(
+    pin: String = pin, tokens: [String: PairingToken] = [:],
+    allowLegacy: Bool = true, now: Date = Date()
+) throws -> PairingV2HostCredentials {
+    PairingV2HostCredentials(
+        pin: try PairingPinTracker(pin: pin, now: now), tokens: tokens,
+        allowsLegacyPinPairing: allowLegacy)
 }
 
 @Test func pairingV2ServerHandshakeCompletesOverAStream() async throws {
@@ -157,8 +161,9 @@ private func hostCredentials(pin: String = pin, tokens: [String: PairingToken] =
     let box = CredentialBox(try hostCredentials())
 
     let server = Task {
-        try await PairingV2ServerHandshake.accept(stream: stream, credentials: &box.credentials,
-                                                 binding: binding)
+        try await PairingV2ServerHandshake.accept(
+            stream: stream, credentials: &box.credentials,
+            binding: binding)
     }
     let reply = await stream.outbound.waitForFrame(0)
     #expect(reply.count == PairingV2Limits.serverReplyLength)
@@ -185,8 +190,9 @@ private func hostCredentials(pin: String = pin, tokens: [String: PairingToken] =
     let box = CredentialBox(try hostCredentials())
 
     let server = Task {
-        try await PairingV2ServerHandshake.accept(stream: stream, credentials: &box.credentials,
-                                                 binding: binding)
+        try await PairingV2ServerHandshake.accept(
+            stream: stream, credentials: &box.credentials,
+            binding: binding)
     }
     let reply = await stream.outbound.waitForFrame(0)
     let finished = try client.finish(serverReply: reply)
@@ -207,8 +213,9 @@ private func hostCredentials(pin: String = pin, tokens: [String: PairingToken] =
     versionStream.inbound.write(Data("OPA2".utf8) + Data([2, 11]))
     let versionBox = CredentialBox(try hostCredentials())
     let versionTask = Task {
-        try await PairingV2ServerHandshake.accept(stream: versionStream, credentials: &versionBox.credentials,
-                                                 binding: binding)
+        try await PairingV2ServerHandshake.accept(
+            stream: versionStream, credentials: &versionBox.credentials,
+            binding: binding)
     }
     await #expect(throws: PairingV2SessionError.abort(.unsupportedVersion)) { try await versionTask.value }
     let versionAbort = await versionStream.outbound.waitForFrame(0)
@@ -219,8 +226,9 @@ private func hostCredentials(pin: String = pin, tokens: [String: PairingToken] =
     idStream.inbound.write(Data("OPA2".utf8) + Data([1, 0]))
     let idBox = CredentialBox(try hostCredentials())
     let idTask = Task {
-        try await PairingV2ServerHandshake.accept(stream: idStream, credentials: &idBox.credentials,
-                                                 binding: binding)
+        try await PairingV2ServerHandshake.accept(
+            stream: idStream, credentials: &idBox.credentials,
+            binding: binding)
     }
     await #expect(throws: PairingV2SessionError.abort(.malformed)) { try await idTask.value }
     let idAbort = await idStream.outbound.waitForFrame(0)
@@ -231,8 +239,9 @@ private func hostCredentials(pin: String = pin, tokens: [String: PairingToken] =
     magicStream.inbound.write(Data("XXXX".utf8))
     let magicBox = CredentialBox(try hostCredentials())
     let magicTask = Task {
-        try await PairingV2ServerHandshake.accept(stream: magicStream, credentials: &magicBox.credentials,
-                                                 binding: binding)
+        try await PairingV2ServerHandshake.accept(
+            stream: magicStream, credentials: &magicBox.credentials,
+            binding: binding)
     }
     await #expect(throws: PairingV2SessionError.abort(.malformed)) { try await magicTask.value }
 
@@ -242,8 +251,9 @@ private func hostCredentials(pin: String = pin, tokens: [String: PairingToken] =
     cutStream.inbound.close()
     let cutBox = CredentialBox(try hostCredentials())
     await #expect(throws: PairingV2SessionError.connectionClosed) {
-        try await PairingV2ServerHandshake.accept(stream: cutStream, credentials: &cutBox.credentials,
-                                                 binding: binding)
+        try await PairingV2ServerHandshake.accept(
+            stream: cutStream, credentials: &cutBox.credentials,
+            binding: binding)
     }
 }
 
@@ -272,8 +282,9 @@ private func hostCredentials(pin: String = pin, tokens: [String: PairingToken] =
     stream.inbound.write(Data("OPA1".utf8) + stored.copyBytes())
     let box = CredentialBox(try hostCredentials(tokens: ["client-old": stored]))
 
-    let session = try await PairingV2ServerHandshake.accept(stream: stream, credentials: &box.credentials,
-                                                            binding: binding)
+    let session = try await PairingV2ServerHandshake.accept(
+        stream: stream, credentials: &box.credentials,
+        binding: binding)
     #expect(session.protocolVersion == .v1)
     #expect(session.clientId == nil)
     #expect(hex(session.token.copyBytes()) == hex(stored.copyBytes()))
@@ -288,8 +299,9 @@ private func hostCredentials(pin: String = pin, tokens: [String: PairingToken] =
     let box = CredentialBox(try hostCredentials(allowLegacy: false))
 
     await #expect(throws: PairingV2SessionError.legacyPairingRequired) {
-        try await PairingV2ServerHandshake.accept(stream: stream, credentials: &box.credentials,
-                                                 binding: binding)
+        try await PairingV2ServerHandshake.accept(
+            stream: stream, credentials: &box.credentials,
+            binding: binding)
     }
     // A v1 client cannot parse an abort frame: nothing is written.
     #expect(stream.outbound.count() == 0)
@@ -301,8 +313,9 @@ private func hostCredentials(pin: String = pin, tokens: [String: PairingToken] =
     stream.inbound.write(Data("OPA1".utf8) + legacy)
     let box = CredentialBox(try hostCredentials(allowLegacy: true))
 
-    let session = try await PairingV2ServerHandshake.accept(stream: stream, credentials: &box.credentials,
-                                                            binding: binding)
+    let session = try await PairingV2ServerHandshake.accept(
+        stream: stream, credentials: &box.credentials,
+        binding: binding)
     #expect(session.protocolVersion == .v1)
     #expect(hex(session.token.copyBytes()) == hex(legacy))
     #expect(box.credentials.pin.state() == .consumed)
@@ -314,8 +327,9 @@ private func hostCredentials(pin: String = pin, tokens: [String: PairingToken] =
     let stream = TestStream()
     stream.inbound.write(Data("OPA1\u{01}".utf8))
     await #expect(throws: PairingV2SessionError.legacyPairingRequired) {
-        try await PairingV2ClientHandshake.run(stream: stream, pin: pin, clientId: "client-0004",
-                                               binding: binding)
+        try await PairingV2ClientHandshake.run(
+            stream: stream, pin: pin, clientId: "client-0004",
+            binding: binding)
     }
     #expect(stream.outbound.count() == 1)
     #expect(stream.outbound.frame(0).prefix(4) == PairingV2Limits.magic)
@@ -323,8 +337,9 @@ private func hostCredentials(pin: String = pin, tokens: [String: PairingToken] =
     let closed = TestStream()
     closed.inbound.close()
     await #expect(throws: PairingV2SessionError.legacyPairingRequired) {
-        try await PairingV2ClientHandshake.run(stream: closed, pin: pin, clientId: "client-0004",
-                                               binding: binding)
+        try await PairingV2ClientHandshake.run(
+            stream: closed, pin: pin, clientId: "client-0004",
+            binding: binding)
     }
 }
 
@@ -332,8 +347,9 @@ private func hostCredentials(pin: String = pin, tokens: [String: PairingToken] =
     let stream = TestStream()
     stream.inbound.write(Data("OPAE".utf8) + Data([3, 0]))
     await #expect(throws: PairingV2SessionError.abort(.tooManyAttempts)) {
-        try await PairingV2ClientHandshake.run(stream: stream, pin: pin, clientId: "client-0005",
-                                               binding: binding)
+        try await PairingV2ClientHandshake.run(
+            stream: stream, pin: pin, clientId: "client-0005",
+            binding: binding)
     }
 }
 

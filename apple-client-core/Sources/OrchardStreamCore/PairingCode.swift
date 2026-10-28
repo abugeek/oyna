@@ -1,5 +1,5 @@
-import Foundation
 import CryptoKit
+import Foundation
 
 /// A parsed pairing credential supporting either a 6-digit numeric PIN
 /// or a legacy 64-byte base64 pairing token.

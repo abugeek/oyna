@@ -1,6 +1,6 @@
 import AVFAudio
-import OrchardStreamCore
 import Observation
+import OrchardStreamCore
 import QuartzCore
 
 @MainActor @Observable
@@ -61,16 +61,18 @@ final class AudioPlayback {
     /// audible now, including the hardware output latency.
     func syncSample() -> SyncSample? {
         guard let format, player.isPlaying,
-              let renderTime = player.lastRenderTime,
-              let playerTime = player.playerTime(forNodeTime: renderTime) else { return nil }
+            let renderTime = player.lastRenderTime,
+            let playerTime = player.playerTime(forNodeTime: renderTime)
+        else { return nil }
         let rate = format.sampleRate
         guard rate > 0 else { return nil }
         let session = AVAudioSession.sharedInstance()
         let hardwareLatency = max(engine.outputNode.presentationLatency, session.outputLatency)
         let audibleSample = Double(playerTime.sampleTime) - hardwareLatency * rate
         guard audibleSample >= 0, audibleSample < Double(nextFrame),
-              let mark = marks.last(where: { Double($0.startFrame) <= audibleSample }),
-              let pts = mark.ptsMicroseconds else { return nil }
+            let mark = marks.last(where: { Double($0.startFrame) <= audibleSample }),
+            let pts = mark.ptsMicroseconds
+        else { return nil }
         let framesIn = max(0, audibleSample - Double(mark.startFrame))
         let ptsUs = pts + UInt64(framesIn / rate * 1_000_000)
         let queued = Double(nextFrame - playerTime.sampleTime) / rate * 1000
@@ -98,7 +100,8 @@ final class AudioPlayback {
         case .pcm(let packet):
             guard let format = try await prepare(sampleRate: packet.sampleRate, channels: packet.channels) else { return }
             guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(packet.frameCount)),
-                  let planes = buffer.floatChannelData else { throw ClientError.message("Could not allocate audio output.") }
+                let planes = buffer.floatChannelData
+            else { throw ClientError.message("Could not allocate audio output.") }
             buffer.frameLength = UInt32(packet.frameCount)
             packet.pcm.withUnsafeBytes { raw in
                 let bytes = raw.bindMemory(to: UInt8.self)
@@ -128,7 +131,8 @@ final class AudioPlayback {
             }
             // Decoding keeps the encoder's lookahead, so output trails the
             // input by 6.5 ms; shift it back onto the video timeline.
-            let pts = frame.ptsMicroseconds > Self.opusLookaheadMicroseconds
+            let pts =
+                frame.ptsMicroseconds > Self.opusLookaheadMicroseconds
                 ? frame.ptsMicroseconds - Self.opusLookaheadMicroseconds : 0
             try schedule(buffer, ptsMicroseconds: pts, format: format)
         }
@@ -250,7 +254,8 @@ final class AudioPlayback {
         let frames = AVAudioFrameCount(max(0, duration * format.sampleRate).rounded())
         guard frames > 0 else { return true }
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
-              let planes = buffer.floatChannelData else { return false }
+            let planes = buffer.floatChannelData
+        else { return false }
         buffer.frameLength = frames
         for channel in 0..<Int(format.channelCount) {
             planes[channel].initialize(repeating: 0, count: Int(frames))

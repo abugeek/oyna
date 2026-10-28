@@ -37,10 +37,11 @@ public struct StreamDescription: Sendable {
         let bytes = [UInt8](ack)
         guard bytes[0] == 0 else { throw WireError.rejected(bytes[0]) }
         guard let codec = VideoCodec(rawValue: bytes[1]),
-              let width: UInt16 = ack.unsignedBE(2), width > 0,
-              let height: UInt16 = ack.unsignedBE(4), height > 0,
-              let fps: UInt16 = ack.unsignedBE(6), fps > 0,
-              bytes[20] <= 1 else { throw WireError.malformed("unsupported helloAck values or transport") }
+            let width: UInt16 = ack.unsignedBE(2), width > 0,
+            let height: UInt16 = ack.unsignedBE(4), height > 0,
+            let fps: UInt16 = ack.unsignedBE(6), fps > 0,
+            bytes[20] <= 1
+        else { throw WireError.malformed("unsupported helloAck values or transport") }
         self.codec = codec
         self.width = width
         self.height = height
@@ -69,7 +70,8 @@ public struct StreamDescription: Sendable {
         self.pointHeight = pointHeight
         self.inputSpace = inputSpace
         self.udpSourcePort = bytes.count >= 24 ? ack.unsignedBE(22) ?? 0 : 0
-        self.supportsUplinkNack = transport == 1 && udpSourcePort != 0
+        self.supportsUplinkNack =
+            transport == 1 && udpSourcePort != 0
             && bytes.count > Self.uplinkFlagsOffset
             && bytes[Self.uplinkFlagsOffset] & Self.uplinkNack != 0
     }

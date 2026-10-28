@@ -166,8 +166,7 @@ final class FramePacer {
         let pendingCaptureUs = self.pendingCaptureUs
         self.pendingCaptureUs = 0
         let lastFrame = last
-        let withinWindow = lastFrame != nil && lastRealNs != 0 &&
-            now &- lastRealNs <= 4 * intervalNs
+        let withinWindow = lastFrame != nil && lastRealNs != 0 && now &- lastRealNs <= 4 * intervalNs
         lock.unlock()
 
         if let pendingFrame {
@@ -234,7 +233,7 @@ final class FramePacer {
         guard let pool else { return nil }
         var destination: CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &destination) == kCVReturnSuccess,
-              let destination
+            let destination
         else {
             return nil
         }
@@ -253,7 +252,7 @@ final class FramePacer {
         let planes = CVPixelBufferGetPlaneCount(source)
         if planes == 0 {
             guard let src = CVPixelBufferGetBaseAddress(source),
-                  let dst = CVPixelBufferGetBaseAddress(destination)
+                let dst = CVPixelBufferGetBaseAddress(destination)
             else { return nil }
             let bytes = CVPixelBufferGetDataSize(source)
             guard bytes <= CVPixelBufferGetDataSize(destination) else { return nil }
@@ -261,16 +260,17 @@ final class FramePacer {
         } else {
             for plane in 0..<planes {
                 guard let src = CVPixelBufferGetBaseAddressOfPlane(source, plane),
-                      let dst = CVPixelBufferGetBaseAddressOfPlane(destination, plane)
+                    let dst = CVPixelBufferGetBaseAddressOfPlane(destination, plane)
                 else { return nil }
                 let srcStride = CVPixelBufferGetBytesPerRowOfPlane(source, plane)
                 let dstStride = CVPixelBufferGetBytesPerRowOfPlane(destination, plane)
                 let planeHeight = CVPixelBufferGetHeightOfPlane(source, plane)
                 let copyBytes = min(srcStride, dstStride)
                 for row in 0..<planeHeight {
-                    memcpy(dst.advanced(by: row * dstStride),
-                           src.advanced(by: row * srcStride),
-                           copyBytes)
+                    memcpy(
+                        dst.advanced(by: row * dstStride),
+                        src.advanced(by: row * srcStride),
+                        copyBytes)
                 }
             }
         }

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import OrchardStreamCore
 
 private struct BitWriter {
@@ -24,27 +25,27 @@ private struct BitWriter {
 /// level 0. It exercises every field the av1C writer reads.
 private func sequenceHeaderObu() -> Data {
     var writer = BitWriter()
-    writer.write(0, 3) // seq_profile
-    writer.write(0, 1) // still_picture
-    writer.write(1, 1) // reduced_still_picture_header
-    writer.write(0, 5) // seq_level_idx[0]
-    writer.write(0, 4) // frame_width_bits_minus_1
-    writer.write(0, 4) // frame_height_bits_minus_1
-    writer.write(0, 1) // max_frame_width_minus_1
-    writer.write(0, 1) // max_frame_height_minus_1
-    writer.write(0, 1) // use_128x128_superblock
-    writer.write(0, 1) // enable_filter_intra
-    writer.write(0, 1) // enable_intra_edge_filter
-    writer.write(0, 1) // enable_superres
-    writer.write(0, 1) // enable_cdef
-    writer.write(0, 1) // enable_restoration
-    writer.write(0, 1) // high_bitdepth
-    writer.write(0, 1) // mono_chrome
-    writer.write(0, 1) // color_description_present_flag
-    writer.write(0, 1) // color_range
-    writer.write(0, 2) // chroma_sample_position
-    writer.write(0, 1) // separate_uv_delta_q
-    writer.write(0, 1) // film_grain_params_present
+    writer.write(0, 3)  // seq_profile
+    writer.write(0, 1)  // still_picture
+    writer.write(1, 1)  // reduced_still_picture_header
+    writer.write(0, 5)  // seq_level_idx[0]
+    writer.write(0, 4)  // frame_width_bits_minus_1
+    writer.write(0, 4)  // frame_height_bits_minus_1
+    writer.write(0, 1)  // max_frame_width_minus_1
+    writer.write(0, 1)  // max_frame_height_minus_1
+    writer.write(0, 1)  // use_128x128_superblock
+    writer.write(0, 1)  // enable_filter_intra
+    writer.write(0, 1)  // enable_intra_edge_filter
+    writer.write(0, 1)  // enable_superres
+    writer.write(0, 1)  // enable_cdef
+    writer.write(0, 1)  // enable_restoration
+    writer.write(0, 1)  // high_bitdepth
+    writer.write(0, 1)  // mono_chrome
+    writer.write(0, 1)  // color_description_present_flag
+    writer.write(0, 1)  // color_range
+    writer.write(0, 2)  // chroma_sample_position
+    writer.write(0, 1)  // separate_uv_delta_q
+    writer.write(0, 1)  // film_grain_params_present
     let payload = writer.data
     return Data([0x0A, UInt8(payload.count)]) + payload
 }
@@ -69,7 +70,7 @@ private func sequenceHeaderObu() -> Data {
 @Test func stripsNonSampleAV1OBUs() {
     let sequence = sequenceHeaderObu()
     let frame = Data([0x32, 0x02, 0x01, 0x02])
-    let temporalUnit = Data([0x12, 0x00]) + sequence + frame + Data([0x7A, 0x00]) // padding
+    let temporalUnit = Data([0x12, 0x00]) + sequence + frame + Data([0x7A, 0x00])  // padding
     #expect(Av1.sampleData(temporalUnit) == sequence + frame)
 }
 
@@ -87,13 +88,14 @@ private func sequenceHeaderObu() -> Data {
     #expect(VideoCodec.hevc.mask == 2)
     #expect(VideoCodec.av1.mask == 4)
     #expect(VideoCodec.av1.name == "AV1")
-    #expect(VideoCodec.av1.codecType == 0x61763031) // 'av01'
+    #expect(VideoCodec.av1.codecType == 0x6176_3031)  // 'av01'
     #expect(!VideoCodec.av1.isAnnexB)
 }
 
 @Test func helloCarriesAOneBitAV1Mask() {
-    let hello = OPV1Packet.hello(codec: .av1, width: 1280, height: 720, fps: 60,
-                                 bitrate: 20_000, codecMask: VideoCodec.av1.mask)
+    let hello = OPV1Packet.hello(
+        codec: .av1, width: 1280, height: 720, fps: 60,
+        bitrate: 20_000, codecMask: VideoCodec.av1.mask)
     #expect(hello.payload.count == 16)
     #expect(hello.payload[2] == 3)
     #expect(hello.payload.last == 4)

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import OrchardStreamCore
 
 // SWIFT-02: `DispatchQueue.main.sync` from the main thread deadlocks, so every

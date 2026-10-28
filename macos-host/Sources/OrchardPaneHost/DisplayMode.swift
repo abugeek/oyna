@@ -1,5 +1,5 @@
-import Foundation
 import CoreGraphics
+import Foundation
 import OrchardStreamCore
 
 /// Returns the refresh rate currently driving a display, or 0 when the
@@ -16,10 +16,12 @@ func currentRefreshRate(displayID: CGDirectDisplayID) -> Double {
 /// Returns the refresh rate in effect afterwards. When no matching mode exists
 /// or the configuration is rejected, the existing mode is left alone.
 @discardableResult
-func matchDisplayRefresh(displayID: CGDirectDisplayID,
-                         width: Int,
-                         height: Int,
-                         fps: Int) -> Double {
+func matchDisplayRefresh(
+    displayID: CGDirectDisplayID,
+    width: Int,
+    height: Int,
+    fps: Int
+) -> Double {
     let current = currentRefreshRate(displayID: displayID)
     guard let allModes = CGDisplayCopyAllDisplayModes(displayID, nil) as? [CGDisplayMode] else {
         log("display \(displayID): cannot enumerate modes (refresh stays \(format(current)) Hz)")
@@ -30,8 +32,7 @@ func matchDisplayRefresh(displayID: CGDirectDisplayID,
         guard mode.refreshRate > 0, mode.isUsableForDesktopGUI() else {
             return false
         }
-        let sameSize = (mode.width == width && mode.height == height) ||
-            (mode.pixelWidth == width && mode.pixelHeight == height)
+        let sameSize = (mode.width == width && mode.height == height) || (mode.pixelWidth == width && mode.pixelHeight == height)
         return sameSize
     }
     guard !modes.isEmpty else {
@@ -73,8 +74,10 @@ private func format(_ refreshRate: Double) -> String {
     String(format: "%.2f", refreshRate)
 }
 
-private func setDisplayModePersistently(displayID: CGDirectDisplayID,
-                                        mode: CGDisplayMode) -> Bool {
+private func setDisplayModePersistently(
+    displayID: CGDirectDisplayID,
+    mode: CGDisplayMode
+) -> Bool {
     // Core Graphics display configuration is not documented as thread-safe;
     // the server handshake runs on a worker queue, so apply it on the main
     // thread where the run loop already services AppKit/TCC callbacks.
@@ -84,7 +87,8 @@ private func setDisplayModePersistently(displayID: CGDirectDisplayID,
     MainThread.run {
         var configuration: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&configuration) == .success,
-              let configuration = configuration else {
+            let configuration = configuration
+        else {
             return
         }
         guard CGConfigureDisplayWithDisplayMode(configuration, displayID, mode, nil) == .success else {

@@ -1,8 +1,8 @@
 import Foundation
 import Network
-import os
 import OrchardStreamCore
 import Synchronization
+import os
 
 /// Counts datagrams discarded because a bounded receive queue was full.
 final class DatagramDropCounter: Sendable {
@@ -30,9 +30,14 @@ actor UDPTransport {
         let (ready, readyContinuation) = AsyncThrowingStream<UInt16, Error>.makeStream()
         let continuation = continuation
         listener.stateUpdateHandler = { [listener] state in
-            if case .ready = state, let port = listener.port { readyContinuation.yield(port.rawValue); readyContinuation.finish() }
-            else if case .failed(let error) = state { readyContinuation.finish(throwing: error) }
-            else if case .cancelled = state { readyContinuation.finish(throwing: CancellationError()) }
+            if case .ready = state, let port = listener.port {
+                readyContinuation.yield(port.rawValue)
+                readyContinuation.finish()
+            } else if case .failed(let error) = state {
+                readyContinuation.finish(throwing: error)
+            } else if case .cancelled = state {
+                readyContinuation.finish(throwing: CancellationError())
+            }
         }
         listener.newConnectionHandler = { [weak self] connection in
             Task { await self?.accept(connection, continuation: continuation) }
@@ -43,14 +48,19 @@ actor UDPTransport {
     }
 
     private func accept(_ connection: NWConnection, continuation: AsyncStream<Data>.Continuation) {
-        guard connections.count < 8 else { connection.cancel(); return }
+        guard connections.count < 8 else {
+            connection.cancel()
+            return
+        }
         connections.append(connection)
         connection.start(queue: DispatchQueue(label: "dev.orchardpane.udp.receive"))
         Self.receive(connection, continuation: continuation, drops: drops)
     }
 
-    nonisolated private static func receive(_ connection: NWConnection, continuation: AsyncStream<Data>.Continuation,
-                                            drops: DatagramDropCounter) {
+    nonisolated private static func receive(
+        _ connection: NWConnection, continuation: AsyncStream<Data>.Continuation,
+        drops: DatagramDropCounter
+    ) {
         connection.receiveMessage { data, _, _, error in
             if let data, data.count <= ReceiveQueue.maxDatagramBytes, case .dropped = continuation.yield(data) { drops.add() }
             if error == nil { receive(connection, continuation: continuation, drops: drops) }
@@ -68,10 +78,12 @@ actor UDPTransport {
         }
         guard let connection else { return false }
         return await withCheckedContinuation { result in
-            connection.send(content: datagram, completion: .contentProcessed { error in
-                if let error { Self.logger.warning("OPV2 UDP NACK send failed: \(error.localizedDescription, privacy: .public)") }
-                result.resume(returning: error == nil)
-            })
+            connection.send(
+                content: datagram,
+                completion: .contentProcessed { error in
+                    if let error { Self.logger.warning("OPV2 UDP NACK send failed: \(error.localizedDescription, privacy: .public)") }
+                    result.resume(returning: error == nil)
+                })
         }
     }
 

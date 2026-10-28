@@ -136,13 +136,13 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
             return URL.documentsDirectory.appending(path: name)
         }
         if let code = document?.path ?? value("--pairing-file"), let data = FileManager.default.contents(atPath: code),
-           let text = String(data: data, encoding: .utf8), let key = OrchardStreamCore.PairingCode.key(from: text) {
+            let text = String(data: data, encoding: .utf8), let key = OrchardStreamCore.PairingCode.key(from: text)
+        {
             // Test harness supplies a file, never a key in command-line arguments.
             do {
                 try PairingStore.save(key, id: id)
                 if let document { try FileManager.default.removeItem(at: document) }
-            }
-            catch { NSLog("Pairing key could not be imported: %@", error.localizedDescription) }
+            } catch { NSLog("Pairing key could not be imported: %@", error.localizedDescription) }
         }
     }
 

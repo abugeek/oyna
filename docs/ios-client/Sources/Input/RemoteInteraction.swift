@@ -1,5 +1,5 @@
-import OrchardStreamCore
 import Observation
+import OrchardStreamCore
 import SwiftUI
 
 @MainActor @Observable
@@ -18,7 +18,11 @@ final class RemoteInteraction {
         var ending: SpatialEventCollection.Event?
         for event in events {
             if event.phase == .active {
-                if touches.isEmpty && origin == nil { origin = event.location; previous = event.location; started = event.timestamp }
+                if touches.isEmpty && origin == nil {
+                    origin = event.location
+                    previous = event.location
+                    started = event.timestamp
+                }
                 touches[event.id] = event.location
             } else {
                 touches.removeValue(forKey: event.id)
@@ -29,7 +33,8 @@ final class RemoteInteraction {
         if points.count >= 2 {
             session.pointerEnded()
             multiple = true
-            let first = points[0], second = points[1]
+            let first = points[0]
+            let second = points[1]
             let center = CGPoint(x: (first.x + second.x) / 2, y: (first.y + second.y) / 2)
             let length = hypot(first.x - second.x, first.y - second.y)
             if let centroid, let distance, distance > 1 {
@@ -44,7 +49,8 @@ final class RemoteInteraction {
                     session.scroll(CGSize(width: delta.width * 2, height: delta.height * 2))
                 }
             }
-            centroid = center; distance = length
+            centroid = center
+            distance = length
         } else if let point = points.first, let origin, !multiple {
             let movement = hypot(point.x - origin.x, point.y - origin.y)
             if session.trackpadMode {
@@ -52,17 +58,22 @@ final class RemoteInteraction {
                 if movement > 4 { dragging = true }
             } else if movement > 3 || dragging {
                 dragging = true
-                session.pointerChanged(location: viewport.unproject(point, bounds: bounds),
+                session.pointerChanged(
+                    location: viewport.unproject(point, bounds: bounds),
                     start: viewport.unproject(origin, bounds: bounds), bounds: bounds)
             }
             previous = point
         } else if points.isEmpty {
             if let ending, ending.phase != .cancelled, !multiple, !dragging, let origin {
-                if session.trackpadMode { session.click(button: ending.timestamp - started >= 0.5 ? 2 : 1) }
-                else if let point = session.remotePoint(viewport.unproject(origin, bounds: bounds),
-                                                         in: bounds) {
-                    session.click(button: ending.timestamp - started >= 0.5 ? 2 : 1,
-                                  point: CGPoint(x: Int(point.0), y: Int(point.1)))
+                if session.trackpadMode {
+                    session.click(button: ending.timestamp - started >= 0.5 ? 2 : 1)
+                } else if let point = session.remotePoint(
+                    viewport.unproject(origin, bounds: bounds),
+                    in: bounds)
+                {
+                    session.click(
+                        button: ending.timestamp - started >= 0.5 ? 2 : 1,
+                        point: CGPoint(x: Int(point.0), y: Int(point.1)))
                 }
             }
             if !session.dragLock { session.pointerEnded() }
@@ -70,11 +81,19 @@ final class RemoteInteraction {
         }
     }
 
-    func cancel(session: ClientSession) { session.releaseInput(); clearTouches() }
+    func cancel(session: ClientSession) {
+        session.releaseInput()
+        clearTouches()
+    }
     func resetZoom() { viewport = VideoViewport() }
 
     private func clearTouches() {
-        touches.removeAll(); origin = nil; previous = nil; centroid = nil; distance = nil
-        dragging = false; multiple = false
+        touches.removeAll()
+        origin = nil
+        previous = nil
+        centroid = nil
+        distance = nil
+        dragging = false
+        multiple = false
     }
 }

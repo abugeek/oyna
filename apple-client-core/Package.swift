@@ -32,7 +32,8 @@ let repositoryRootURL = repositoryRoot(from: #file)
 /// The archive is passed by full path, not `-l`: Cargo also writes a dylib with
 /// the same name whose install name resolves through the rpath, and dyld would
 /// then load a stale copy that may lack the `ffi` feature.
-let pairingLibraryDirectory = ProcessInfo.processInfo.environment["ORCHARDPANE_PAIRING_LIB"]
+let pairingLibraryDirectory =
+    ProcessInfo.processInfo.environment["ORCHARDPANE_PAIRING_LIB"]
     ?? repositoryRootURL.appendingPathComponent("target/release").path
 let pairingStaticLibrary = pairingLibraryDirectory + "/liborchardpane_pairing.a"
 
@@ -62,7 +63,7 @@ let package = Package(
         .testTarget(
             name: "OrchardStreamCoreTests",
             dependencies: ["OrchardStreamCore", "COrchardPairing"]
-        )
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

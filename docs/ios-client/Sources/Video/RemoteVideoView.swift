@@ -14,12 +14,14 @@ struct RemoteVideoView: View {
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 .clipped()
                 .contentShape(.rect)
-                .gesture(SpatialEventGesture()
-                    .onChanged { events in
-                        hasKeyboardFocus = true
-                        interaction.handle(events, session: session, bounds: geometry.size)
-                    }
-                    .onEnded { events in interaction.handle(events, session: session, bounds: geometry.size) })
+                .gesture(
+                    SpatialEventGesture()
+                        .onChanged { events in
+                            hasKeyboardFocus = true
+                            interaction.handle(events, session: session, bounds: geometry.size)
+                        }
+                        .onEnded { events in interaction.handle(events, session: session, bounds: geometry.size) }
+                )
                 .focusable()
                 .focused($hasKeyboardFocus)
                 .onChange(of: hasKeyboardFocus) { if !hasKeyboardFocus { interaction.cancel(session: session) } }
@@ -64,8 +66,9 @@ struct RemoteVideoView: View {
         if press.modifiers.contains(.control) { modifiers.insert(KeySym.control) }
         if press.modifiers.contains(.option) { modifiers.insert(KeySym.option) }
         if press.modifiers.contains(.command) { modifiers.insert(KeySym.command) }
-        session.hardwareKey(key, identity: String(press.key.character).lowercased(),
-                            down: press.phase != .up, modifiers: modifiers)
+        session.hardwareKey(
+            key, identity: String(press.key.character).lowercased(),
+            down: press.phase != .up, modifiers: modifiers)
         return .handled
     }
 }

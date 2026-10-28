@@ -16,19 +16,32 @@ public struct QualityController: Sendable {
     /// controllers lower the bitrate for the same loss event. Decode time and
     /// low-power/thermal state are not visible to the host, so they remain a
     /// client-side concern.
-    public mutating func update(decodeMilliseconds: Double, fps: Int,
-                                 constrained: Bool) -> Int? {
+    public mutating func update(
+        decodeMilliseconds: Double, fps: Int,
+        constrained: Bool
+    ) -> Int? {
         let overloaded = constrained || decodeMilliseconds > 1000 / Double(max(1, fps))
-        if overloaded { badSamples += 1; goodSamples = 0 }
-        else { goodSamples += 1; badSamples = 0 }
+        if overloaded {
+            badSamples += 1
+            goodSamples = 0
+        } else {
+            goodSamples += 1
+            badSamples = 0
+        }
         if badSamples >= 3 {
             badSamples = 0
             let next = max(1000, current * 3 / 4)
-            if next != current { current = next; return next }
+            if next != current {
+                current = next
+                return next
+            }
         } else if goodSamples >= 10 {
             goodSamples = 0
             let next = min(ceiling, current + max(500, current / 10))
-            if next != current { current = next; return next }
+            if next != current {
+                current = next
+                return next
+            }
         }
         return nil
     }

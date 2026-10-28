@@ -13,7 +13,8 @@ public struct VideoAccessUnit: Sendable {
 
     public init(payload: Data, flags: UInt8) throws {
         guard payload.count > 12, let pts: UInt64 = payload.unsignedBE(0),
-              HostTimestamp.isSchedulable(pts) else {
+            HostTimestamp.isSchedulable(pts)
+        else {
             throw WireError.malformed("short video packet or invalid timestamp")
         }
         ptsMicroseconds = pts

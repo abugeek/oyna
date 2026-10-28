@@ -13,7 +13,10 @@ public struct HostFeatures: Codable, Equatable, Sendable {
     /// only; see ``AudioNegotiation``.
     public var audioCodecs: [String]?
 
-    public init(version: Int = 1, audio: Bool = false, clipboard: Bool = false, displays: [RemoteDisplay] = [], frameRateControl: Bool? = nil, heartbeat: Bool? = nil, audioCodecs: [String]? = nil) {
+    public init(
+        version: Int = 1, audio: Bool = false, clipboard: Bool = false, displays: [RemoteDisplay] = [], frameRateControl: Bool? = nil,
+        heartbeat: Bool? = nil, audioCodecs: [String]? = nil
+    ) {
         self.version = version
         self.audio = audio
         self.clipboard = clipboard
