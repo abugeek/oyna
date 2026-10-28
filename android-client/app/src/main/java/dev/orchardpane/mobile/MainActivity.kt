@@ -270,7 +270,7 @@ class MainActivity : ComponentActivity() {
             typeface = Typeface.MONOSPACE
             setPadding(12.dp, 8.dp, 12.dp, 8.dp)
             setBackgroundColor(0xB0000000.toInt())
-            maxLines = 5
+            maxLines = 15
             text = "waiting for stream..."
             visibility = if (intent.getBooleanExtra("showStats", false)) View.VISIBLE else View.GONE
             setOnClickListener { visibility = View.GONE }
@@ -589,7 +589,12 @@ class MainActivity : ComponentActivity() {
             telemetry = stats,
             onKeyframeNeeded = { stream.requestKeyframe() },
             onDecoderUnsupported = { runOnUiThread { handleDecoderUnsupported() } },
+            latencyWindow = stream.latencyWindow,
         )
+        stats.setLatencyProvider {
+            val snapshot = stream.latencyWindow.takeSnapshot(1000L)
+            LatencyFormatter.formatLatencyStages(snapshot, stream.lastHostWindow)
+        }
         stats.setExtra {
             "jb=${clock.currentDelayMs} aq=${audioPlayer?.queueMs ?: -1} " +
                 "at=${audioPlayer?.targetLeadMs ?: -1} dq=${videoDecoder.queueDepth} " +

@@ -126,6 +126,7 @@ class StreamTelemetry(
     private val decodeDurationUs = IntSamples()
 
     private var extra: () -> String = { "" }
+    private var latencyProvider: () -> String = { "" }
 
     fun configure(transport: String, fps: Int) = synchronized(lock) {
         this.transport = transport
@@ -140,6 +141,11 @@ class StreamTelemetry(
     /** Appends caller-owned counters (e.g. UDP receiver stats) to each line. */
     fun setExtra(provider: () -> String) = synchronized(lock) {
         extra = provider
+    }
+
+    /** Appends per-stage latency table (p50/p95) to each line and the HUD. */
+    fun setLatencyProvider(provider: () -> String) = synchronized(lock) {
+        latencyProvider = provider
     }
 
     fun onFrameArrived(ptsUs: Long, bytes: Int, keyframe: Boolean, nowNs: Long = System.nanoTime()) =
@@ -274,6 +280,7 @@ class StreamTelemetry(
             }
             sourceIntervalUs = if (sourceFps > 0) 1_000_000L / sourceFps else 0L
             val more = extra()
+            val latencyText = latencyProvider()
             val line = buildString {
                 append(transport).append(' ')
                 append("arr=").append(arrived).append(" key=").append(arrivedKeyframes)
@@ -291,6 +298,7 @@ class StreamTelemetry(
                 append(" pres=").append(presented).append(" pgap=").append(presentGapsUs.summaryMs())
                 append(" stutter=").append(stutters)
                 if (more.isNotEmpty()) append(' ').append(more)
+                if (latencyText.isNotEmpty()) append(" | ").append(latencyText.replace('\n', ' '))
             }
             hud = buildString {
                 append(transport).append("  src=").append(sourceFps)
@@ -303,6 +311,7 @@ class StreamTelemetry(
                 append("  q ").append(excessDelayUs.summaryMs())
                 append("  dlat ").append(decodeDurationUs.summaryMs())
                 if (more.isNotEmpty()) append('\n').append(more)
+                if (latencyText.isNotEmpty()) append('\n').append(latencyText)
             }
             arrivedFps = arrived
             presentedFps = presented

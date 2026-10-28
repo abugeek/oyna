@@ -115,7 +115,11 @@ class StreamClient(
         val lostBefore: Int = 0,
     )
 
-    internal data class Packet(val kind: Int, val payload: ByteArray)
+    internal data class Packet(
+        val kind: Int,
+        val payload: ByteArray,
+        val recvUs: Long = 0L,
+    )
 
     /**
      * Input/control queue that keeps a TCP stall from replaying stale motion.
@@ -258,6 +262,25 @@ class StreamClient(
 
     private val audio = Channel<AudioPacket>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val audioPackets: ReceiveChannel<AudioPacket> = audio
+
+    val latencyWindow = LatencyWindow()
+    private val latencySampler = LatencySampler(60)
+
+    @Volatile
+    var bestRttUs: Long = 0L
+        private set
+
+    @Volatile
+    var clockOffsetUs: Long = 0L
+        private set
+
+    @Volatile
+    var lastHostWindow: Opv1Protocol.HostTimingWindow? = null
+        private set
+
+    @Volatile
+    var lastHostStages: Triple<Long, Long, Long>? = null
+        private set
 
     private val opusDecoder: OpusAudioDecoder? =
         if (OpusAudioDecoder.supported) OpusAudioDecoder { audio.trySend(it) } else null
@@ -859,11 +882,44 @@ class StreamClient(
                         sendControl(CONTROL_CAPABILITIES)
                     }
                 }
-                TYPE_PONG -> Unit
+                TYPE_PONG -> {
+                    val pong = Opv1Protocol.PongPayload.parse(packet.payload)
+                    if (pong != null) {
+                        val clientRecvUs = System.nanoTime() / 1_000L
+                        val rttUs = (clientRecvUs - pong.clientSendUs).coerceAtLeast(0L)
+                        if (bestRttUs == 0L || rttUs <= bestRttUs) {
+                            bestRttUs = rttUs
+                            val hostSpan = pong.hostRecvUs - pong.clientSendUs
+                            val clientSpan = pong.hostSendUs - clientRecvUs
+                            clockOffsetUs = (hostSpan + clientSpan) / 2L
+                        }
+                    }
+                }
+                TYPE_TIMING -> {
+                    val timing = Opv1Protocol.TimingPayload.parse(packet.payload)
+                    if (timing != null) {
+                        if (timing.captureUs != null && timing.encodeUs != null && timing.sendUs != null) {
+                            lastHostStages = Triple(timing.captureUs, timing.encodeUs, timing.sendUs)
+                        }
+                        if (timing.hostWindow != null) {
+                            lastHostWindow = timing.hostWindow
+                        }
+                    }
+                }
                 TYPE_VIDEO -> {
+                    if (packet.recvUs > 0L) {
+                        latencyWindow.record(LatencyStage.RECV, packet.recvUs)
+                    }
                     if (packet.payload.size >= 12) {
                         val ptsUs = ByteBuffer.wrap(packet.payload, 0, 8).order(ByteOrder.BIG_ENDIAN).long
                         val keyframe = (packet.payload[8].toInt() and 1) != 0
+                        if (latencySampler.shouldSample()) {
+                            Log.d(
+                                TAG,
+                                "sampled video frame pts=$ptsUs recvUs=${packet.recvUs} " +
+                                    "hostStages=$lastHostStages bestRttUs=$bestRttUs",
+                            )
+                        }
                         deliverFrame(
                             Frame(
                                 data = packet.payload.copyOfRange(12, packet.payload.size),
@@ -1140,9 +1196,12 @@ class StreamClient(
             while (currentCoroutineContext().isActive) {
                 try {
                     datagram.length = buffer.size
+                    val recvStart = System.nanoTime()
                     socket.receive(datagram)
+                    val recvUs = ((System.nanoTime() - recvStart) / 1000L).coerceAtLeast(0L)
                     if (datagram.length in 1..buffer.size) {
                         val now = System.nanoTime()
+                        latencyWindow.record(LatencyStage.RECV, recvUs)
                         sawDatagram = true
                         lastDatagramAt = now
                         if (firstDatagramAt == 0L) {
@@ -1156,7 +1215,10 @@ class StreamClient(
                             qualityMediaDatagrams++
                         }
                         udpDatagrams++
+                        val ingestStart = System.nanoTime()
                         val result = receiver.ingest(buffer, datagram.length)
+                        val ingestUs = ((System.nanoTime() - ingestStart) / 1000L).coerceAtLeast(0L)
+                        latencyWindow.record(LatencyStage.REASSEMBLE, ingestUs)
                         if (result != 0 && ingestErrors++ < 5) {
                             Log.w(TAG, "OPV2 UDP ingest error code=$result")
                         }
@@ -1378,10 +1440,21 @@ class StreamClient(
     private fun drainUdpFrames(receiver: Opv2Receiver): Int {
         var received = 0
         repeat(32) {
+            val popStart = System.nanoTime()
             val raw = receiver.pop() ?: return received
+            val popUs = ((System.nanoTime() - popStart) / 1000L).coerceAtLeast(0L)
+            if (popUs > 0L) {
+                latencyWindow.record(LatencyStage.REASSEMBLE, popUs)
+            }
             if (raw.size >= 12) {
                 val ptsUs = ByteBuffer.wrap(raw, 0, 8).order(ByteOrder.BIG_ENDIAN).long
                 val keyframe = (raw[8].toInt() and 1) != 0
+                if (latencySampler.shouldSample()) {
+                    Log.d(
+                        TAG,
+                        "sampled udp video frame pts=$ptsUs hostStages=$lastHostStages bestRttUs=$bestRttUs",
+                    )
+                }
                 deliverFrame(
                     Frame(
                         data = raw.copyOfRange(12, raw.size),
@@ -1547,6 +1620,7 @@ class StreamClient(
         /** Hello flags bit 2: this client can use per-session media keys. */
         private const val HELLO_SESSION_KEYS = 0x04
         internal const val TYPE_FEEDBACK = 10
+        internal const val TYPE_TIMING = 11
         internal const val TYPE_CAPABILITIES = 12
         internal const val TYPE_AUDIO = 13
         internal const val TYPE_CLIPBOARD = 14
@@ -1588,7 +1662,7 @@ class StreamClient(
 
         internal fun decodePacket(input: DataInputStream): Packet {
             val opv1Packet = Opv1Protocol.decodePacket(input)
-            return Packet(opv1Packet.kind.wireId, opv1Packet.payload)
+            return Packet(opv1Packet.kind.wireId, opv1Packet.payload, opv1Packet.recvUs)
         }
 
         internal fun pingPayload(timestampUs: Long = System.nanoTime() / 1_000L): ByteArray =

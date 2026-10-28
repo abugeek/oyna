@@ -67,9 +67,71 @@ class LatencySampler(interval: Int = DEFAULT_INTERVAL) {
 }
 
 /**
- * Log-spaced bucket mathematics identical to Rust's `crates/orchard-transport/src/latency.rs`.
- * 192 buckets covering 1 us through ~67.1 s.
+ * Formats the seven latency stages for telemetry logs and the on-screen HUD.
+ *
+ * Missing stages are labelled "not measured" (never 0.0 ms), and cross-machine
+ * host stages are labelled "host est.".
  */
+object LatencyFormatter {
+    fun formatStageRow(
+        name: String,
+        p50Us: Long,
+        p95Us: Long,
+        samples: Long,
+        source: String,
+    ): String {
+        if (samples <= 0L) {
+            return "$name: not measured"
+        }
+        val p50Ms = String.format(java.util.Locale.ROOT, "%.1f", p50Us / 1000.0)
+        val p95Ms = String.format(java.util.Locale.ROOT, "%.1f", p95Us / 1000.0)
+        return "$name: $p50Ms/$p95Ms ms ($source)"
+    }
+
+    fun formatLatencyStages(
+        snapshot: LatencySnapshot,
+        hostWindow: Opv1Protocol.HostTimingWindow?,
+    ): String {
+        val b = StringBuilder()
+        b.append("Stages (p50/p95):\n")
+        val hostSamples = hostWindow?.samples ?: 0L
+        b.append(formatStageRow(
+            "capture_us",
+            hostWindow?.capture?.p50Us ?: 0L,
+            hostWindow?.capture?.p95Us ?: 0L,
+            hostSamples,
+            "host est.",
+        )).append('\n')
+        b.append(formatStageRow(
+            "encode_us",
+            hostWindow?.encode?.p50Us ?: 0L,
+            hostWindow?.encode?.p95Us ?: 0L,
+            hostSamples,
+            "host est.",
+        )).append('\n')
+        b.append(formatStageRow(
+            "send_us",
+            hostWindow?.send?.p50Us ?: 0L,
+            hostWindow?.send?.p95Us ?: 0L,
+            hostSamples,
+            "host est.",
+        )).append('\n')
+
+        val recv = snapshot.stage(LatencyStage.RECV)
+        b.append(formatStageRow("recv_us", recv.p50Us, recv.p95Us, recv.samples, "viewer")).append('\n')
+
+        val reasm = snapshot.stage(LatencyStage.REASSEMBLE)
+        b.append(formatStageRow("reassemble_us", reasm.p50Us, reasm.p95Us, reasm.samples, "viewer")).append('\n')
+
+        val dec = snapshot.stage(LatencyStage.DECODE)
+        b.append(formatStageRow("decode_us", dec.p50Us, dec.p95Us, dec.samples, "viewer")).append('\n')
+
+        val pres = snapshot.stage(LatencyStage.PRESENT)
+        b.append(formatStageRow("present_us", pres.p50Us, pres.p95Us, pres.samples, "viewer"))
+        return b.toString()
+    }
+}
+
 object LatencyBucketMath {
     const val BUCKET_COUNT = 192
 

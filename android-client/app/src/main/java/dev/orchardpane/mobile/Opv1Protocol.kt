@@ -91,6 +91,7 @@ object Opv1Protocol {
         val header: Header,
         val payload: ByteArray,
         val consumed: Int = HEADER_SIZE + payload.size,
+        val recvUs: Long = 0L,
     ) {
         val kind: PacketType get() = header.kind
         val flags: Int get() = header.flags
@@ -177,17 +178,21 @@ object Opv1Protocol {
         val headerBytes = ByteArray(HEADER_SIZE)
         input.readFully(headerBytes)
         val header = decodeHeader(headerBytes, 0, HEADER_SIZE)
+        val startNs = System.nanoTime()
         val payload = ByteArray(header.payloadLen)
         input.readFully(payload)
-        return Packet(header, payload, HEADER_SIZE + payload.size)
+        val recvUs = ((System.nanoTime() - startNs) / 1000L).coerceAtLeast(0L)
+        return Packet(header, payload, HEADER_SIZE + payload.size, recvUs)
     }
 
     @Throws(IOException::class)
     fun decodePacket(input: InputStream): Packet {
         val headerBytes = readBytesFully(input, HEADER_SIZE)
         val header = decodeHeader(headerBytes, 0, HEADER_SIZE)
+        val startNs = System.nanoTime()
         val payload = readBytesFully(input, header.payloadLen)
-        return Packet(header, payload, HEADER_SIZE + payload.size)
+        val recvUs = ((System.nanoTime() - startNs) / 1000L).coerceAtLeast(0L)
+        return Packet(header, payload, HEADER_SIZE + payload.size, recvUs)
     }
 
     @Throws(Opv1Exception::class)

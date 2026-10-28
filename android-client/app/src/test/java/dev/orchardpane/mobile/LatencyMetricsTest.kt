@@ -136,6 +136,39 @@ class LatencyMetricsTest {
         assertTrue(snapshot.p50Us > 0L)
     }
 
+    @Test
+    fun latencyFormatterOutputsContractStagesAndLabels() {
+        val window = LatencyWindow()
+        window.record(LatencyStage.RECV, 1200L)
+        window.record(LatencyStage.DECODE, 5400L)
+        // reassemble_us and present_us are unrecorded
+
+        val snapshot = window.takeSnapshot(1000L)
+        val hostWindow = Opv1Protocol.HostTimingWindow(
+            capture = Opv1Protocol.StageWindow(p50Us = 1100L, p95Us = 1500L, p99Us = 1800L),
+            encode = Opv1Protocol.StageWindow(p50Us = 3200L, p95Us = 4000L, p99Us = 4500L),
+            send = Opv1Protocol.StageWindow(p50Us = 200L, p95Us = 300L, p99Us = 400L),
+            samples = 60L,
+        )
+
+        val text = LatencyFormatter.formatLatencyStages(snapshot, hostWindow)
+        assertTrue(text.contains("capture_us: 1.1/1.5 ms (host est.)"))
+        assertTrue(text.contains("encode_us: 3.2/4.0 ms (host est.)"))
+        assertTrue(text.contains("send_us: 0.2/0.3 ms (host est.)"))
+        assertTrue(text.contains("recv_us: 1.1/1.1 ms (viewer)") || text.contains("recv_us: 1.2/1.2 ms (viewer)"))
+        assertTrue(text.contains("reassemble_us: not measured"))
+        assertTrue(text.contains("decode_us: 5.1/5.1 ms (viewer)") || text.contains("decode_us: 5.4/5.4 ms (viewer)"))
+        assertTrue(text.contains("present_us: not measured"))
+        assertFalse(text.contains("0.0 ms"))
+
+        // When hostWindow is null or empty
+        val emptyText = LatencyFormatter.formatLatencyStages(snapshot, null)
+        assertTrue(emptyText.contains("capture_us: not measured"))
+        assertTrue(emptyText.contains("encode_us: not measured"))
+        assertTrue(emptyText.contains("send_us: not measured"))
+        assertFalse(emptyText.contains("0.0 ms"))
+    }
+
     private data class TestCase(
         val value: Long,
         val expectedIndex: Int,

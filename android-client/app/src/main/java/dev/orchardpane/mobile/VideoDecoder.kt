@@ -36,6 +36,7 @@ class VideoDecoder(
     private val onKeyframeNeeded: () -> Unit = {},
     /** Called once when this device cannot instantiate the negotiated decoder. */
     private val onDecoderUnsupported: () -> Unit = {},
+    private val latencyWindow: LatencyWindow? = null,
 ) {
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
@@ -44,6 +45,9 @@ class VideoDecoder(
     private var codec: MediaCodec? = null
     private var outputThread: Thread? = null
     private var renderThread: HandlerThread? = null
+
+    private val feedTimes = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+    private val releaseTimes = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
     @Volatile
     private var decoded = 0L
@@ -195,7 +199,14 @@ class VideoDecoder(
                 ).also { it.start() }
                 renderThread = thread
                 decoder.setOnFrameRenderedListener(
-                    { _, ptsUs, nanoTime -> telemetry?.onPresented(nanoTime, ptsUs) },
+                    { _, ptsUs, nanoTime ->
+                        val releasedNs = releaseTimes.remove(ptsUs)
+                        if (releasedNs != null && nanoTime > releasedNs) {
+                            val presentUs = ((nanoTime - releasedNs) / 1000L).coerceAtLeast(0L)
+                            latencyWindow?.record(LatencyStage.PRESENT, presentUs)
+                        }
+                        telemetry?.onPresented(nanoTime, ptsUs)
+                    },
                     Handler(thread.looper),
                 )
             }
@@ -274,9 +285,15 @@ class VideoDecoder(
             return false
         }
         buffer.put(frame.data)
+        val nowNs = System.nanoTime()
         decoder.queueInputBuffer(index, 0, frame.data.size, frame.ptsUs, 0)
+        feedTimes[frame.ptsUs] = nowNs
+        if (feedTimes.size > 120) {
+            val oldest = feedTimes.keys().nextElement()
+            feedTimes.remove(oldest)
+        }
         inFlight.incrementAndGet()
-        telemetry?.onFed(frame.ptsUs)
+        telemetry?.onFed(frame.ptsUs, nowNs)
         return true
     }
 
@@ -296,6 +313,16 @@ class VideoDecoder(
                 when (val index = decoder.dequeueOutputBuffer(info, OUTPUT_TIMEOUT_US)) {
                     in 0..Int.MAX_VALUE -> {
                         val readyNs = System.nanoTime()
+                        val fedNs = feedTimes.remove(info.presentationTimeUs)
+                        if (fedNs != null) {
+                            val decodeUs = ((readyNs - fedNs) / 1000L).coerceAtLeast(0L)
+                            latencyWindow?.record(LatencyStage.DECODE, decodeUs)
+                        }
+                        releaseTimes[info.presentationTimeUs] = readyNs
+                        if (releaseTimes.size > 120) {
+                            val oldest = releaseTimes.keys().nextElement()
+                            releaseTimes.remove(oldest)
+                        }
                         val targetNs = clock.videoTargetNanos(info.presentationTimeUs, readyNs)
                         val releaseNs = vsync?.align(maxOf(targetNs, readyNs)) ?: maxOf(targetNs, readyNs)
                         decoder.releaseOutputBuffer(index, releaseNs)
@@ -336,6 +363,8 @@ class VideoDecoder(
         val render = renderThread
         outputThread = null
         renderThread = null
+        feedTimes.clear()
+        releaseTimes.clear()
         CodecLifecycle.teardownMediaCodec(
             tag = TAG,
             label = "video decoder",
