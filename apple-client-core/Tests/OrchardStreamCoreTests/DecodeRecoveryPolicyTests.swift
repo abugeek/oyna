@@ -13,7 +13,7 @@ final class DecodeRecoveryPolicyTests: XCTestCase {
         XCTAssertTrue(first.firstFailure)
         XCTAssertEqual(first.failuresInBurst, 1)
         for index in 0..<29 {
-            let action = policy.decodeFailed(at: 1_000 + UInt64(index) * 1_000, status: -12_909)
+            let action = policy.decodeFailed(at: 1_000 + UInt64(index) * 10_000, status: -12_909)
             XCTAssertFalse(action.requestKeyframe, "failure \(index + 2)")
         }
         XCTAssertEqual(policy.phase, .waitingForKeyframe)
