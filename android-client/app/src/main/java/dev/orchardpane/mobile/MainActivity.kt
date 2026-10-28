@@ -981,7 +981,9 @@ class MainActivity : ComponentActivity() {
         } else {
             Double.NaN
         }
-        if (!slotOffsetMs.isNaN()) {
+        if (!slotOffsetMs.isNaN() && audioTsAgeMs <= 500) {
+            // A stale hardware timestamp after the sound stops must not keep
+            // feeding the anchor old offsets (and video delay) forever.
             playbackClock?.onAvOffsetSample(slotOffsetMs)
         }
         avHud = if (glassOffsetMs.isNaN()) {
