@@ -113,4 +113,132 @@ class PlaybackClockTest {
             clock.currentDelayMs < 35L,
         )
     }
+
+    @Test
+    fun calmLinkWithIrregularSourceCadenceDoesNotGrow() {
+        // Source delivers frames on screen change (e.g. static desktop with irregular gaps),
+        // but network transit is constant (transit variation = 0).
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 120_000_000L,
+            initialDelayNs = 20_000_000L,
+        )
+        clock.setFrameRate(30)
+        var ptsUs = 1_000_000L
+        var readyNs = 2_000_000_000L
+        val fixedTransitNs = readyNs - ptsUs * 1_000L
+
+        // Initialize baseline
+        clock.videoTargetNanos(ptsUs, readyNs)
+
+        // Irregular gaps in source cadence (static desktop pauses: 33ms, 100ms, 250ms, 16ms, 500ms)
+        val gapsMs = longArrayOf(33, 100, 33, 250, 16, 500, 33, 16, 300, 33)
+        for (repeat in 1..10) {
+            for (gap in gapsMs) {
+                ptsUs += gap * 1_000L
+                readyNs = ptsUs * 1_000L + fixedTransitNs
+                clock.videoTargetNanos(ptsUs, readyNs)
+            }
+        }
+
+        // Delay must NOT grow above initial delay, and must settle near the calm required target
+        assertTrue(
+            "Expected delay not to grow with irregular source cadence, was ${clock.currentDelayMs}ms",
+            clock.currentDelayMs <= 20L,
+        )
+    }
+
+    @Test
+    fun outageBurstsGrowAndRecover() {
+        // Bluetooth/Wi-Fi coexistence pattern: 200ms outage burst every 600ms, then calm.
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 250_000_000L,
+            initialDelayNs = 20_000_000L,
+        )
+        clock.setFrameRate(30)
+        var ptsUs = 10_000_000L
+        var readyNs = 20_000_000_000L
+        val baseTransitNs = readyNs - ptsUs * 1_000L
+
+        // Initial calm frames to settle baseline
+        for (i in 1..30) {
+            ptsUs += 33_333L
+            readyNs = ptsUs * 1_000L + baseTransitNs
+            clock.videoTargetNanos(ptsUs, readyNs)
+        }
+
+        // Simulate 200ms outage: packets during the 200ms freeze arrive together at +200ms
+        val frozenFrames = 6 // 6 * 33.3ms = ~200ms
+        val burstArrivalNs = readyNs + 200_000_000L
+        for (i in 1..frozenFrames) {
+            ptsUs += 33_333L
+            // All arrive in a burst at burstArrivalNs
+            clock.videoTargetNanos(ptsUs, burstArrivalNs + i * 1_000_000L)
+        }
+
+        // Buffer must have grown to absorb the 200ms outage
+        val grownDelay = clock.currentDelayMs
+        assertTrue(
+            "Expected buffer to grow past 100ms during 200ms outage, was ${grownDelay}ms",
+            grownDelay >= 100L,
+        )
+
+        // Now link returns to calm for 5 seconds (150 frames at 30 fps)
+        readyNs = burstArrivalNs + 10_000_000L
+        for (i in 1..150) {
+            ptsUs += 33_333L
+            readyNs += 33_333_333L
+            clock.videoTargetNanos(ptsUs, readyNs)
+        }
+
+        // Buffer must have safely decayed back down towards calm levels (<= 35ms)
+        val recoveredDelay = clock.currentDelayMs
+        assertTrue(
+            "Expected delay to recover below 35ms after 5s of calm, was ${recoveredDelay}ms",
+            recoveredDelay <= 35L,
+        )
+    }
+
+    @Test
+    fun stepChangeInTransitGrowsQuicklyAndDecays() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 150_000_000L,
+            initialDelayNs = 20_000_000L,
+        )
+        clock.setFrameRate(60)
+        var ptsUs = 10_000_000L
+        var readyNs = 20_000_000_000L
+        val baseTransitNs = readyNs - ptsUs * 1_000L
+
+        // Calm baseline for 2 seconds (120 frames)
+        for (i in 1..120) {
+            ptsUs += 16_667L
+            readyNs = ptsUs * 1_000L + baseTransitNs
+            clock.videoTargetNanos(ptsUs, readyNs)
+        }
+
+        // Step change: transit jumps by +50ms for 1.5 seconds (90 frames)
+        for (i in 1..90) {
+            ptsUs += 16_667L
+            readyNs = ptsUs * 1_000L + baseTransitNs + 50_000_000L
+            clock.videoTargetNanos(ptsUs, readyNs)
+        }
+
+        // Must adapt upward quickly
+        val highDelay = clock.currentDelayMs
+        assertTrue("Expected delay to adapt up to at least 50ms, was ${highDelay}ms", highDelay >= 50L)
+
+        // Step change: transit returns to baseline for 4 seconds (240 frames)
+        for (i in 1..240) {
+            ptsUs += 16_667L
+            readyNs = ptsUs * 1_000L + baseTransitNs
+            clock.videoTargetNanos(ptsUs, readyNs)
+        }
+
+        // Must decay back towards baseline
+        val decayedDelay = clock.currentDelayMs
+        assertTrue("Expected delay to decay below 30ms, was ${decayedDelay}ms", decayedDelay <= 30L)
+    }
 }
