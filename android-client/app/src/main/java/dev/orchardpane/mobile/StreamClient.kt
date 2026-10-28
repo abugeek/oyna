@@ -38,6 +38,7 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
 import kotlin.random.Random
@@ -67,6 +68,7 @@ class StreamClient(
     private val clientId: String = pairingStore?.clientId ?: PairingV2Protocol.generateClientId(),
     @Volatile private var allowLegacyPinFallback: Boolean = false,
     private val onPairedKeyEnrolled: ((PairingKey) -> Unit)? = null,
+    private val delayFn: suspend (Long) -> Unit = { delay(it) },
 ) {
     data class Frame(
         val data: ByteArray,
@@ -648,51 +650,69 @@ class StreamClient(
         writerJob = scope.launch { writerLoop(stream) }
     }
 
+    private fun handleConnectionFailure(error: Exception): Boolean = when {
+        error is SocketTimeoutException -> {
+            Log.e(TAG, "timeout: ${error.message}")
+            _status.value = "stream timeout; reconnecting"
+            true
+        }
+        error is EOFException || error is SocketException -> {
+            Log.e(TAG, "socket error: ${error.message}")
+            _status.value = "disconnected; reconnecting"
+            true
+        }
+        error is HostBusyException -> {
+            Log.w(TAG, "host busy: ${error.message}")
+            _status.value = "host already streaming to another client; retrying"
+            true
+        }
+        error is LegacyPairingRequiredException -> {
+            Log.w(TAG, "host does not support OPA2; explicit user consent required for OPA1")
+            _legacyPairingRequired.value = error
+            _status.value = "legacy host requires confirmation to pair"
+            false
+        }
+        isPinPairingFailure(error) -> {
+            Log.w(TAG, "pairing PIN failed terminally: ${error.message}")
+            _status.value = "wrong or expired PIN"
+            false
+        }
+        isHostIdentityChanged(error) -> {
+            Log.w(TAG, "host identity changed; stopping reconnection", error)
+            _status.value = "host identity changed"
+            false
+        }
+        else -> {
+            Log.e(TAG, "connection failed", error)
+            _status.value = "error: ${error.message ?: "I/O"}; reconnecting"
+            true
+        }
+    }
+
     private suspend fun connectionLoop() {
+        var currentBackoffMs = INITIAL_BACKOFF_MS
         while (currentCoroutineContext().isActive) {
+            var completedHandshake = false
+            var shouldRetry = true
             try {
                 connectOnce()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (timeout: SocketTimeoutException) {
-                Log.e(TAG, "timeout: ${timeout.message}")
-                if (currentCoroutineContext().isActive) {
-                    _status.value = "stream timeout; reconnecting"
-                }
-            } catch (closed: EOFException) {
-                Log.e(TAG, "EOF: ${closed.message}")
-                if (currentCoroutineContext().isActive) {
-                    _status.value = "disconnected; reconnecting"
-                }
-            } catch (closed: SocketException) {
-                Log.e(TAG, "socket error: ${closed.message}")
-                if (currentCoroutineContext().isActive) {
-                    _status.value = "disconnected; reconnecting"
-                }
-            } catch (busy: HostBusyException) {
-                Log.w(TAG, "host busy: ${busy.message}")
-                if (currentCoroutineContext().isActive) {
-                    _status.value = "host already streaming to another client; retrying"
-                }
-            } catch (legacy: LegacyPairingRequiredException) {
-                Log.w(TAG, "host does not support OPA2; explicit user consent required for OPA1")
-                if (currentCoroutineContext().isActive) {
-                    _legacyPairingRequired.value = legacy
-                    _status.value = "legacy host requires confirmation to pair"
-                }
-                break
-            } catch (error: IOException) {
-                Log.e(TAG, "connection failed", error)
-                if (currentCoroutineContext().isActive) {
-                    _status.value = "error: ${error.message ?: "I/O"}; reconnecting"
-                }
+            } catch (error: Exception) {
+                shouldRetry = handleConnectionFailure(error)
             } finally {
+                completedHandshake = handshakeComplete
                 closeSocket()
             }
-            if (!currentCoroutineContext().isActive) {
+            if (!shouldRetry || !currentCoroutineContext().isActive) {
                 break
             }
-            delay(1_000)
+            if (completedHandshake) {
+                currentBackoffMs = INITIAL_BACKOFF_MS
+            }
+            val backoffToApply = currentBackoffMs
+            currentBackoffMs = minOf(currentBackoffMs * 2, MAX_BACKOFF_MS)
+            delayFn(backoffToApply)
         }
     }
 
@@ -1638,6 +1658,45 @@ class StreamClient(
                     putInt(value)
                 }.array()
             }
+
+        internal const val INITIAL_BACKOFF_MS = 1_000L
+        internal const val MAX_BACKOFF_MS = 10_000L
+
+        internal fun isHostIdentityChanged(error: Throwable): Boolean {
+            var curr: Throwable? = error
+            while (curr != null) {
+                if (curr is HostIdentityChangedException) return true
+                val msg = curr.message?.lowercase().orEmpty()
+                val isMismatch = msg.contains("host identity changed") || msg.contains("certificate pin mismatch")
+                val isUnknown = msg.contains("certificateunknown") || msg.contains("certificate_unknown")
+                if (isMismatch || isUnknown) {
+                    return true
+                }
+                curr = curr.cause
+            }
+            return false
+        }
+
+        internal fun isPinPairingFailure(error: Throwable): Boolean {
+            var curr: Throwable? = error
+            while (curr != null) {
+                if (curr is PairingConfirmMismatchException ||
+                    curr is PairingPinExpiredException ||
+                    curr is PairingTooManyAttemptsException
+                ) {
+                    return true
+                }
+                val msg = curr.message.orEmpty()
+                if (msg.contains("confirmation mismatch", ignoreCase = true) ||
+                    msg.contains("PIN expired", ignoreCase = true) ||
+                    msg.contains("too many pairing attempts", ignoreCase = true)
+                ) {
+                    return true
+                }
+                curr = curr.cause
+            }
+            return false
+        }
     }
 }
 
