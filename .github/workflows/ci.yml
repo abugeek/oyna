@@ -138,6 +138,31 @@ jobs:
       - name: Smoke Test Fuzz Target (60s)
         run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=60
 
+  native-video-macos:
+    name: Native Video macOS (${{ matrix.sanitizer }})
+    runs-on: macos-latest
+    continue-on-error: true # Non-blocking until verified on GitHub macOS runner
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, thread, undefined]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
+      - name: Run macOS Native Video Harness
+        run: bash src-tauri/native-video/tests/run-tests.sh ${{ matrix.sanitizer }}
+
+  native-video-windows:
+    name: Native Video Windows (MSVC / ASan)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run Windows Native Video Harness
+        shell: pwsh
+        run: pwsh -File src-tauri/native-video-windows/tests/run-tests.ps1
+
   swift-test:
     name: Swift Tests (apple-client-core)
     runs-on: macos-latest
