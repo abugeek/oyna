@@ -934,6 +934,9 @@ class MainActivity : ComponentActivity() {
      *
      * Positive offset means audio is ahead of video.
      */
+    private fun ptsDiffMs(value: Long, reference: Long): Double =
+        if (reference != Long.MIN_VALUE) (value - reference) / 1_000.0 else Double.NaN
+
     private fun logAudioSync() {
         val sync = audioPlayer?.syncSample()
         if (sync == null) {
@@ -954,33 +957,13 @@ class MainActivity : ComponentActivity() {
         val slot = telemetry?.scheduledVideoSlot(now)
         val slotPts = slot?.first ?: Long.MIN_VALUE
         val slotAgeMs = if (slot != null) (now - slot.second) / 1_000_000 else -1
-        val offsetMs = if (videoPts != Long.MIN_VALUE) {
-            (sync.hostPtsUs - videoPts) / 1_000.0
-        } else {
-            Double.NaN
-        }
-        val glassOffsetMs = if (glassPts != Long.MIN_VALUE) {
-            (sync.hostPtsUs - glassPts) / 1_000.0
-        } else {
-            Double.NaN
-        }
-        val headGlassOffsetMs = if (glassPts != Long.MIN_VALUE) {
-            (sync.headPtsUs - glassPts) / 1_000.0
-        } else {
-            Double.NaN
-        }
+        val offsetMs = ptsDiffMs(sync.hostPtsUs, videoPts)
+        val glassOffsetMs = ptsDiffMs(sync.hostPtsUs, glassPts)
+        val headGlassOffsetMs = ptsDiffMs(sync.headPtsUs, glassPts)
         // The frame actually on screen is slot.first; glassPts advances inside
         // the slot for pacing and overstates the content time by the slot age.
-        val slotOffsetMs = if (slotPts != Long.MIN_VALUE) {
-            (sync.hostPtsUs - slotPts) / 1_000.0
-        } else {
-            Double.NaN
-        }
-        val headSlotOffsetMs = if (slotPts != Long.MIN_VALUE) {
-            (sync.headPtsUs - slotPts) / 1_000.0
-        } else {
-            Double.NaN
-        }
+        val slotOffsetMs = ptsDiffMs(sync.hostPtsUs, slotPts)
+        val headSlotOffsetMs = ptsDiffMs(sync.headPtsUs, slotPts)
         if (!slotOffsetMs.isNaN() && audioTsAgeMs <= 500) {
             // A stale hardware timestamp after the sound stops must not keep
             // feeding the anchor old offsets (and video delay) forever.
