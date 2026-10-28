@@ -20,4 +20,17 @@ public struct VideoAccessUnit: Sendable {
         isKeyframe = (payload[payload.startIndex + 8] | flags) & 1 != 0
         data = Data(payload.dropFirst(12))
     }
+
+    /// The 12-byte OPV1 video prefix followed by the access unit.
+    ///
+    /// Payload byte 8 is authoritative for the keyframe bit; the header flag
+    /// mirrors it (`docs/design/opv1-wire.md` section 3.3).
+    public var payload: Data {
+        var encoded = Data()
+        encoded.appendBE(ptsMicroseconds)
+        encoded.append(isKeyframe ? 1 : 0)
+        encoded.append(contentsOf: [0, 0, 0])
+        encoded.append(data)
+        return encoded
+    }
 }

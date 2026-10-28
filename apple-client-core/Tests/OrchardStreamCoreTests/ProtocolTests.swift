@@ -19,14 +19,20 @@ import Testing
     #expect(received == [first, second])
 }
 
-@Test func rejectsInvalidHeadersAndExcessiveLength() throws {
+@Test func rejectsInvalidMagicAndExcessiveLength() throws {
     let packet = OPV1Packet.key(down: true, keysym: 97).encoded
-    for offset in [0, 6, 7, 12] {
+    for offset in [0, 12] {
         var malformed = packet
         malformed[offset] = 255
         var framer = OPV1Framer()
-        #expect(throws: WireError.self) { try framer.append(malformed) }
+        #expect(throws: OPV1Error.self) { try framer.append(malformed) }
     }
+    // Non-zero reserved bytes are ignored on read (D-02).
+    var reserved = packet
+    reserved[6] = 0xbe
+    reserved[7] = 0xef
+    var framer = OPV1Framer()
+    #expect(try framer.append(reserved).count == 1)
 }
 
 @Test func slicedDataUsesRelativeOffsets() throws {
