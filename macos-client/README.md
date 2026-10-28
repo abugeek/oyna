@@ -26,6 +26,22 @@ Local Network permission. If the certificate name differs, override it:
 CODE_SIGN_IDENTITY="Apple Development: ..." bash build.sh
 ```
 
+## Decode recovery and fault injection
+
+A VideoToolbox decode error asks the host for a keyframe through the shared
+control packet (command 1), at most once per 500 ms. While waiting, non-key
+access units are dropped instead of feeding a corrupt reference to the decoder
+or the display layer. The client logs one summary per burst
+(`decode failed (-12909) x N, requested keyframe … recovered after M ms`) and a
+once-per-second `decode_errors=… keyframe_requests=… decode_recoveries=…
+decode_dropped=…` line.
+
+For a deterministic failure test, set `ORCHARD_FAULT_DROP_FRAMES=N` in the
+client environment. It drops `N` consecutive non-key access units before the
+decoder once per 10 s, which produces the same reference-loss errors as a
+network stall. It is a diagnostic option, off by default, and has no effect on
+a normal run.
+
 ## What it proves
 
 - The host handshake and OPV1 video framing can be consumed outside Tauri.
