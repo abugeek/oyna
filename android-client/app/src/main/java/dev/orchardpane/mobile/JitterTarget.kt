@@ -151,6 +151,13 @@ class JitterTargetController(
     private val calmNs: Long = 1_000_000_000L,
     private val decayIntervalNs: Long = 250_000_000L,
     private val maxDecayStepNs: Long = 50_000_000L,
+    /**
+     * A single tail shorter than this is shown late instead of raising the
+     * hold for the next seconds. Two late frames inside [lateBurstNs] still
+     * grow at once, and an outage-sized deficit always grows at once.
+     */
+    private val spikeThresholdNs: Long = 100_000_000L,
+    private val lateBurstNs: Long = 500_000_000L,
 ) {
     private val floorNs = minNs.coerceAtMost(maxNs)
     private val ceilingNs = maxNs.coerceAtLeast(floorNs)
@@ -166,6 +173,7 @@ class JitterTargetController(
         private set
     var reason: String = "init"
         private set
+    private var lastLateNs = Long.MIN_VALUE
 
     /**
      * [excessNs] is this frame's transit above the baseline; [requiredNs] is
@@ -174,12 +182,21 @@ class JitterTargetController(
     fun onFrame(excessNs: Long, requiredNs: Long, nowNs: Long): Long {
         val required = requiredNs.coerceIn(floorNs, ceilingNs)
         val needed = (excessNs + leadNs + marginNs).coerceIn(floorNs, ceilingNs)
-        if (needed > appliedNs) {
-            val step = ((needed - appliedNs + growStepNs - 1) / growStepNs) * growStepNs
-            appliedNs = (appliedNs + step).coerceAtMost(ceilingNs)
-            lastGrowNs = nowNs
-            growCount++
-            reason = if (appliedNs >= ceilingNs && needed > ceilingNs) "clamp_max" else "grow"
+        val deficit = needed - appliedNs
+        if (deficit > 0) {
+            val repeated = lastLateNs != Long.MIN_VALUE && nowNs - lastLateNs <= lateBurstNs
+            lastLateNs = nowNs
+            if (deficit >= spikeThresholdNs || repeated) {
+                val step = ((deficit + growStepNs - 1) / growStepNs) * growStepNs
+                appliedNs = (appliedNs + step).coerceAtMost(ceilingNs)
+                lastGrowNs = nowNs
+                growCount++
+                reason = if (appliedNs >= ceilingNs && needed > ceilingNs) "clamp_max" else "grow"
+            } else {
+                // One isolated tail: display it immediately rather than adding
+                // latency to the next seconds of frames.
+                reason = "late"
+            }
         } else if (required > appliedNs) {
             // The distribution now needs more than the hold in hand: raise the
             // floor immediately rather than waiting for a frame to be late.
@@ -206,6 +223,7 @@ class JitterTargetController(
         appliedNs = initialNs.coerceIn(floorNs, ceilingNs)
         lastGrowNs = 0L
         lastShrinkNs = 0L
+        lastLateNs = Long.MIN_VALUE
         growCount = 0L
         shrinkCount = 0L
         reason = "init"

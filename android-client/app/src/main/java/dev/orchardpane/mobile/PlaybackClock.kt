@@ -189,14 +189,15 @@ class PlaybackClock(
         /** About four seconds of 30 fps history. */
         const val EXCESS_WINDOW = 120
         const val EXCESS_BUCKET_NS = 1_000_000L
-        const val EXCESS_PERCENTILE = 0.90
+        /** High percentile of recent transit variation (85th: tails grow the floor). */
+        const val EXCESS_PERCENTILE = 0.85
         const val MARGIN_NS = 3_000_000L
-        const val MIN_LEAD_NS = 8_000_000L
+        const val MIN_LEAD_NS = 6_000_000L
         /**
          * Measured MediaCodec decode p50/p95 on the Honor TFY-LX1 is 13/20 ms.
          * The hold is anchored at arrival, so this covers decoding before the
          * display slot without folding decoder variation into network jitter.
          */
-        const val DECODE_ALLOWANCE_NS = 18_000_000L
+        const val DECODE_ALLOWANCE_NS = 16_000_000L
     }
 }
