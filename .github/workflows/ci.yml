@@ -163,6 +163,34 @@ jobs:
         shell: pwsh
         run: pwsh -File src-tauri/native-video-windows/tests/run-tests.ps1
 
+  pairing-interop:
+    name: Pairing Interop Matrix (macOS)
+    runs-on: macos-latest
+    continue-on-error: true # Non-blocking until verified on GitHub macOS runner
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build Rust Pairing Crate and Interop Examples
+        run: |
+          cargo build -p orchardpane-pairing --features "ffi jni" --release
+          cargo build -p orchardpane-pairing --examples --release
+      - name: Build Swift Pairing Interop Harness
+        run: swift build -c release --package-path apple-client-core --product pairing-interop
+      # Note: Runs 9 cases across Rust <-> Rust and Rust <-> Swift (happy, wrong-pin, mitm).
+      # Kotlin cases (6 cases: rust-host/kotlin-client, kotlin-host/rust-client) are skipped
+      # when Android SDK / compileDebugUnitTestKotlin classes are not present on the runner.
+      - name: Run Pairing Interop Test Matrix
+        run: python3.13 scripts/pairing-interop.py
+
   swift-test:
     name: Swift Tests (apple-client-core)
     runs-on: macos-latest
