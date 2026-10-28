@@ -3179,6 +3179,7 @@ dependencies = [
  "orchardpane-policy",
  "reed-solomon-erasure",
  "ring",
+ "serde_json",
  "socket2 0.6.5",
  "thiserror 1.0.69",
 ]

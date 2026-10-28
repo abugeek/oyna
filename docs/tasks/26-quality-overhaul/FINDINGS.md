@@ -101,6 +101,20 @@ Line numbers are the audit's, and are only hints. Find the code by the symbol in
 | PERF-6 | 10 / 05 | Write the header first and the payload directly on Android (no 4× copy). Use a zero-copy bitstream slice on Windows NVENC. **Android part FIXED (WS-10); NVENC part FIXED (WS-05)** |
 | PERF-7 | 02 / 09 | Stop the ZRLE palette scan early once there are more than 16 colors. Cache `CGEventSource`. **macOS part FIXED (WS-09)** |
 
+## Cross-language duplication (WS-12)
+
+The audit's "Cross-Language Duplication" finding for the TCP control protocol.
+Full byte-level table: `docs/design/opv1-wire.md` section 7.
+
+| ID | Sev | WS | Where | Issue | Check |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| XL-01 | High | 12 | `crates/windows-host/src/protocol.rs`, `src-tauri/src/stream_client.rs`, `apple-client-core/.../OPV1Framer.swift`, `macos-host/.../Protocol.swift`, `macos-client/.../main.swift`, `android-client/.../StreamClient.kt`, `ScreenHostService.kt` | Seven hand-written copies of the 16-byte `OPV1` header, packet type table, and size checks. No shared corpus, so bounds and malformed-input handling drifted. | ✅ FIXED in Rust (WS-12a): `crates/orchard-transport/src/opv1.rs` + `tests/conformance/opv1-vectors.json`; both Rust hosts are adapters. Swift/Kotlin consolidation = WS-12 steps 4/5 |
+| XL-02 | High | 12 | `apple-client-core/.../OPV1Framer.swift:16-21` vs every other parser | The Swift framer rejects non-zero header reserved bytes; Rust and Kotlin ignore them, so a future sender that sets them works everywhere except the Apple client. | ✅ resolved in spec (ignore reserved); Swift fix pending WS-12 step 4 |
+| XL-03 | High | 12 | `macos-host/.../Protocol.swift:188`, `Server.swift:693-696` vs Rust/Kotlin hosts | The macOS host treats an unassigned packet type as fatal and closes the connection; every other host ignores unknown types, which is required for forward compatibility. | ✅ resolved in spec (ignore unknown); Swift fix pending WS-12 step 4 |
+| XL-04 | High | 12 | `Server.swift:697` (8 MiB), `ScreenHostService.kt:1054` (1 MiB), Rust/Swift-core/Kotlin viewer (16 MiB) | Four different maximum payloads. A frame accepted by the sender can be fatal to one receiver. | ✅ resolved in spec (16 MiB before allocation); Swift/Kotlin fix pending |
+| XL-05 | Medium | 12 | `crates/windows-host/src/codec.rs:173-177` vs `macos-host/.../Protocol.swift:239-273`, `ScreenHostService.kt:925-941` | Rust honours the hello codec mask; the Swift and Android hosts ignore it and use only the desired-codec byte, so AV1-capable clients can be pinned to a worse codec. | ⬜ open for Swift/Android hosts (WS-12 steps 4/5) |
+| XL-06 | Medium | 12 | `helloAck` parsers (`stream_client.rs:634` 20, `main.swift:174` 21, `StreamClient.kt:946` 9); audio (`AudioPacket.swift:21`, `StreamClient.kt:1059`); notice (`StreamClient.kt:885`) | Minimum-length rules differ per client, so the same host packet is accepted, truncated, or dropped depending on the viewer. | ✅ resolved in spec; Swift/Kotlin fix pending |
+
 ## Found during the program (not in the original audit)
 
 | ID | Where | What | Status |

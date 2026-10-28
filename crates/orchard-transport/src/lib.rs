@@ -22,6 +22,7 @@ pub mod fec;
 pub mod ffi;
 pub mod fragment;
 pub mod nack;
+pub mod opv1;
 pub mod pacer;
 pub mod packet;
 pub mod policy_ffi;

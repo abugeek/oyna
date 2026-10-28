@@ -3,6 +3,11 @@
 The macOS host and the OrchardPane client speak a compact binary protocol over
 a single TCP connection. All integers are **big-endian**.
 
+The byte-exact canonical specification, including malformed-input and
+unknown-field rules, is [`docs/design/opv1-wire.md`](../docs/design/opv1-wire.md).
+This file remains the host-oriented overview; where the two disagree, the
+canonical specification wins.
+
 The client connects to the host's TCP port (default `5901`) and immediately
 sends a `hello`. The host answers with `helloAck` and then pushes `video`
 packets. The same connection carries mouse and keyboard packets back to the

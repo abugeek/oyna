@@ -6,25 +6,25 @@
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-pub const MAGIC: [u8; 4] = *b"OPV1";
-pub const HEADER_SIZE: usize = 16;
+use orchardpane_transport::opv1;
+pub use orchardpane_transport::opv1::{HEADER_SIZE, MAGIC, PacketType};
 
-pub const TYPE_HELLO: u8 = 1;
-pub const TYPE_ACK: u8 = 2;
-pub const TYPE_VIDEO: u8 = 3;
-pub const TYPE_MOUSE: u8 = 4;
-pub const TYPE_KEY: u8 = 5;
-pub const TYPE_CONTROL: u8 = 6;
-pub const TYPE_PING: u8 = 7;
-pub const TYPE_PONG: u8 = 8;
-pub const TYPE_NACK: u8 = 9;
-pub const TYPE_FEEDBACK: u8 = 10;
-pub const TYPE_TIMING: u8 = 11;
-pub const TYPE_CAPABILITIES: u8 = 12;
-pub const TYPE_AUDIO: u8 = 13;
-pub const TYPE_CLIPBOARD: u8 = 14;
-pub const TYPE_NOTICE: u8 = 15;
-pub const TYPE_GAMEPAD: u8 = 16;
+pub const TYPE_HELLO: u8 = PacketType::Hello.wire_id();
+pub const TYPE_ACK: u8 = PacketType::HelloAck.wire_id();
+pub const TYPE_VIDEO: u8 = PacketType::Video.wire_id();
+pub const TYPE_MOUSE: u8 = PacketType::Mouse.wire_id();
+pub const TYPE_KEY: u8 = PacketType::Key.wire_id();
+pub const TYPE_CONTROL: u8 = PacketType::Control.wire_id();
+pub const TYPE_PING: u8 = PacketType::Ping.wire_id();
+pub const TYPE_PONG: u8 = PacketType::Pong.wire_id();
+pub const TYPE_NACK: u8 = PacketType::Nack.wire_id();
+pub const TYPE_FEEDBACK: u8 = PacketType::Feedback.wire_id();
+pub const TYPE_TIMING: u8 = PacketType::Timing.wire_id();
+pub const TYPE_CAPABILITIES: u8 = PacketType::Capabilities.wire_id();
+pub const TYPE_AUDIO: u8 = PacketType::Audio.wire_id();
+pub const TYPE_CLIPBOARD: u8 = PacketType::Clipboard.wire_id();
+pub const TYPE_NOTICE: u8 = PacketType::Notice.wire_id();
+pub const TYPE_GAMEPAD: u8 = PacketType::Gamepad.wire_id();
 
 pub const VIDEO_FLAG_KEYFRAME: u8 = 1;
 pub const HELLO_FLAG_UDP: u8 = 0x02;
@@ -208,15 +208,21 @@ pub fn hello_ack_with_nonce(
 }
 
 pub fn packet(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HEADER_SIZE + payload.len());
-    out.extend_from_slice(&MAGIC);
-    out.push(kind);
-    out.push(flags);
-    out.extend_from_slice(&0u16.to_be_bytes());
-    out.extend_from_slice(&0u32.to_be_bytes());
-    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-    out.extend_from_slice(payload);
-    out
+    match opv1::encode_packet(PacketType::from_wire(kind), flags, payload) {
+        Ok(frame) => frame,
+        Err(error) => {
+            // An oversized internal payload is a bug or a pathological encoder
+            // frame. Drop it instead of desynchronising the stream with a
+            // partial header; the writer treats an empty buffer as a no-op.
+            tracing::error!(
+                kind,
+                length = payload.len(),
+                %error,
+                "dropping an OPV1 packet that does not fit the wire limit"
+            );
+            Vec::new()
+        }
+    }
 }
 
 /// Audio state chosen by control 21 (PROTOCOL.md "Opus audio negotiation").
@@ -364,24 +370,17 @@ pub fn pong_packet(client_send_us: u64, host_recv_us: u64, host_send_us: u64) ->
 }
 
 pub async fn read_packet<R: AsyncRead + Unpin>(reader: &mut R) -> std::io::Result<(u8, Vec<u8>)> {
-    let mut header = [0u8; HEADER_SIZE];
-    reader.read_exact(&mut header).await?;
-    if header[0..4] != MAGIC {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "invalid OPV1 magic",
-        ));
-    }
-    let length = u32::from_be_bytes([header[12], header[13], header[14], header[15]]) as usize;
-    if length > 16 * 1024 * 1024 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "OPV1 packet too large",
-        ));
-    }
+    let mut header_bytes = [0u8; HEADER_SIZE];
+    reader.read_exact(&mut header_bytes).await?;
+    let header = opv1::decode_header(&header_bytes).map_err(wire_error)?;
+    let length = header.payload_len_usize().map_err(wire_error)?;
     let mut payload = vec![0u8; length];
     reader.read_exact(&mut payload).await?;
-    Ok((header[4], payload))
+    Ok((header.kind.wire_id(), payload))
+}
+
+fn wire_error(error: opv1::Opv1Error) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, error)
 }
 
 #[derive(Debug, Clone, Copy)]
