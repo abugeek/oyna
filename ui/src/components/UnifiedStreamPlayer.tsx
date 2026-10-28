@@ -5,6 +5,13 @@ import { TileOpusPlayer } from "../lib/tileAudio";
 import { probeOpusDecoder } from "../lib/opusAudio";
 import type { PeerDevice, OrchardStreamInfo, StreamMetrics } from "../types/ipc";
 import { ipc, warnOnReject } from "../lib/ipc";
+import {
+  LocalStageWindow,
+  stageTableRows,
+  type StageName,
+  type StagePercentiles,
+} from "../lib/latency";
+import { LatencyStageTable } from "./LatencyStageTable";
 
 export type StreamMode = "desk" | "game";
 
@@ -66,7 +73,10 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const [decodeLatencyMs, setDecodeLatencyMs] = useState<number>(2.4);
   const decodeLatencyRef = useRef<number | null>(null);
   const [streamMetrics, setStreamMetrics] = useState<StreamMetrics | null>(null);
+  const [localStages, setLocalStages] = useState<Partial<Record<StageName, StagePercentiles>>>({});
   const decodeStartTimeRef = useRef<number>(0);
+  const decodeWindowRef = useRef(new LocalStageWindow());
+  const presentWindowRef = useRef(new LocalStageWindow());
   const frameCountRef = useRef(0);
   const lastFpsTimeRef = useRef(0);
 
@@ -98,6 +108,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
     pendingFrameRef.current = null;
     if (!frame) return;
 
+    // `present_us` is the Canvas2D path: rAF dispatch to the end of drawImage.
+    // The WebGPU path does not exist in this player, so it is not measured.
+    const presentStart = performance.now();
     const canvas = canvasRef.current;
     if (canvas) {
       if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
@@ -109,6 +122,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         ctx.drawImage(frame, 0, 0);
       }
     }
+    presentWindowRef.current.record((performance.now() - presentStart) * 1000);
     frame.close();
   }, []);
 
@@ -255,6 +269,10 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         ipc("get_orchard_stream_metrics", { streamId })
           .then((m) => {
             setStreamMetrics(m);
+            setLocalStages({
+              decode_us: decodeWindowRef.current.take(),
+              present_us: presentWindowRef.current.take(),
+            });
             if (m.rttMs) setRttMsVal(Math.round(m.rttMs));
           })
           .catch(warnOnReject("get_orchard_stream_metrics"));
@@ -325,6 +343,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
           if (decodeStartTimeRef.current > 0) {
             const diff = performance.now() - decodeStartTimeRef.current;
             decodeLatencyRef.current = Math.round(diff * 10) / 10;
+            decodeWindowRef.current.record(diff * 1000);
           }
           if (pendingFrameRef.current) {
             pendingFrameRef.current.close();
@@ -632,6 +651,8 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       }).catch(warnOnReject("rfb_key_up"));
     }
   };
+
+  const stageRows = stageTableRows(streamMetrics, localStages);
 
   return (
     <div
@@ -957,6 +978,12 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                 </div>
               );
             })()}
+
+            {/* Per-stage p50/p95/p99 from the OPV1 timing stream */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ color: "#38bdf8", fontSize: 10, fontWeight: 700 }}>STAGE LATENCY (1s)</div>
+              <LatencyStageTable rows={stageRows} />
+            </div>
 
             {/* Technical Parameters */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 10, color: "#94a3b8" }}>

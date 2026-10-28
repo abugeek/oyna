@@ -260,6 +260,25 @@ export type SetOrchardAudioArgs = {
   opus: boolean;
 };
 
+/** One stage of the capture-to-present path. Names are stable across platforms. */
+export interface StageMetrics {
+  stage:
+    | "capture_us"
+    | "encode_us"
+    | "send_us"
+    | "recv_us"
+    | "reassemble_us"
+    | "decode_us"
+    | "present_us";
+  p50Us: number;
+  p95Us: number;
+  p99Us: number;
+  samples: number;
+  /** True when the stage was measured in another clock domain. */
+  estimated: boolean;
+  source: "host" | "viewer";
+}
+
 /** Per-stream latency and loss figures from `get_orchard_stream_metrics` (camelCase on the wire). */
 export interface StreamMetrics {
   rttMs: number;
@@ -272,6 +291,10 @@ export interface StreamMetrics {
   captureAgeP95Ms: number;
   packetLossPct: number;
   packetLossP95Pct: number;
+  /** Per-stage percentiles over the last aggregation window. */
+  stages: StageMetrics[];
+  /** Length of that window, in milliseconds. */
+  windowMs: number;
 }
 
 /** State of the native (non-WebCodecs) video layer; camelCase on the wire. */
