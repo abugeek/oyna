@@ -216,7 +216,7 @@ class OpusAudioDecoder(
          * timeout the output of frame N waited for input N+1 and added a full
          * 20 ms frame to the audio path (measured submit_delay 21-27 ms).
          */
-        private const val OUTPUT_TIMEOUT_US = 10_000L
+        private const val OUTPUT_TIMEOUT_US = 20_000L
         private const val MAX_PENDING_META = 64
         private const val SEEK_PREROLL_NS = 80_000_000L
         private const val ENCODER_LOOKAHEAD_US = 6_500L
