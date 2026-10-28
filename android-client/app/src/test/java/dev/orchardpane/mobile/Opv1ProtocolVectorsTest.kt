@@ -1,6 +1,7 @@
 package dev.orchardpane.mobile
 
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,83 +38,89 @@ class Opv1ProtocolVectorsTest {
 
             if (entry.has("error")) {
                 errorCount++
-                val expectedCode = entry.getString("error")
-                try {
-                    Opv1Protocol.decodePacket(bytes)
-                    fail("$name: expected Opv1Exception with code $expectedCode, but decode succeeded")
-                } catch (e: Opv1Exception) {
-                    assertEquals("$name: error code mismatch", expectedCode, e.code)
-                }
-                // decodePacketExact must also throw
-                try {
-                    Opv1Protocol.decodePacketExact(bytes)
-                    fail("$name: expected decodePacketExact to throw")
-                } catch (e: Opv1Exception) {
-                    assertTrue(
-                        "$name: expected exact error or payload_length_mismatch",
-                        e.code == expectedCode || e.code == Opv1Protocol.ERROR_PAYLOAD_LENGTH_MISMATCH,
-                    )
-                }
+                assertErrorEntry(name, bytes, entry.getString("error"))
             } else {
                 decodedCount++
-                val decoded = entry.getJSONObject("decoded")
-                val expectedType = decoded.getString("type")
-                val expectedTypeId = decoded.getInt("type_id")
-                val expectedFlags = decoded.getInt("flags")
-                val expectedReserved = decoded.getInt("reserved")
-                val expectedSequence = decoded.getLong("sequence")
-                val expectedPayloadLen = decoded.getInt("payload_len")
-                val expectedConsumed = decoded.getInt("consumed")
-                val expectedPayloadHex = decoded.getString("payload_hex")
-
-                val packet = Opv1Protocol.decodePacket(bytes)
-                assertEquals("$name: type name", expectedType, packet.kind.wireName)
-                assertEquals("$name: type id", expectedTypeId, packet.kind.wireId)
-                assertEquals("$name: flags", expectedFlags, packet.flags)
-                assertEquals("$name: reserved", expectedReserved, packet.reserved)
-                assertEquals("$name: sequence", expectedSequence, packet.sequence)
-                assertEquals("$name: payload_len", expectedPayloadLen, packet.payloadLen)
-                assertEquals("$name: consumed", expectedConsumed, packet.consumed)
-                assertEquals("$name: payload length", expectedPayloadLen, packet.payload.size)
-                assertEquals("$name: payload hex", expectedPayloadHex, bytesToHex(packet.payload))
-
-                val u64Fields = decoded.getJSONObject("u64_fields")
-                val keys = u64Fields.keys()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    val expectedU64Str = u64Fields.getString(key)
-                    val actualU64: BigInteger = when (key) {
-                        "pts_us" -> BigInteger(1, packet.payload.copyOfRange(0, 8))
-                        "client_send_us" -> BigInteger(1, packet.payload.copyOfRange(0, 8))
-                        "host_recv_us" -> BigInteger(1, packet.payload.copyOfRange(8, 16))
-                        "host_send_us" -> BigInteger(1, packet.payload.copyOfRange(16, 24))
-                        "capture_host_us" -> BigInteger(1, packet.payload.copyOfRange(4, 12))
-                        "send_host_us" -> BigInteger(1, packet.payload.copyOfRange(12, 20))
-                        else -> error("$name: unhandled u64_field $key")
-                    }
-                    assertEquals("$name: u64_field $key", expectedU64Str, actualU64.toString())
-                }
-
-                // Round-trip verification:
-                if (packet.consumed == bytes.size) {
-                    val reEncoded = Opv1Protocol.encode(packet)
-                    assertArrayEquals("$name: round-trip re-encode mismatch", bytes, reEncoded)
-                    val exactPacket = Opv1Protocol.decodePacketExact(bytes)
-                    assertEquals(packet, exactPacket)
-                } else {
-                    // D-17: Trailing bytes must be rejected by decodePacketExact
-                    try {
-                        Opv1Protocol.decodePacketExact(bytes)
-                        fail("$name: expected decodePacketExact to reject trailing bytes")
-                    } catch (e: Opv1Exception) {
-                        assertEquals(Opv1Protocol.ERROR_PAYLOAD_LENGTH_MISMATCH, e.code)
-                    }
-                }
+                assertDecodedEntry(name, bytes, entry.getJSONObject("decoded"))
             }
         }
 
         assertEquals("expected 38 valid decodable frames", 38, decodedCount)
         assertEquals("expected 6 error cases", 6, errorCount)
+    }
+
+    private fun assertErrorEntry(name: String, bytes: ByteArray, expectedCode: String) {
+        try {
+            Opv1Protocol.decodePacket(bytes)
+            fail("$name: expected Opv1Exception with code $expectedCode, but decode succeeded")
+        } catch (e: Opv1Exception) {
+            assertEquals("$name: error code mismatch", expectedCode, e.code)
+        }
+        try {
+            Opv1Protocol.decodePacketExact(bytes)
+            fail("$name: expected decodePacketExact to throw")
+        } catch (e: Opv1Exception) {
+            assertTrue(
+                "$name: expected exact error or payload_length_mismatch",
+                e.code == expectedCode || e.code == Opv1Protocol.ERROR_PAYLOAD_LENGTH_MISMATCH,
+            )
+        }
+    }
+
+    private fun assertDecodedEntry(name: String, bytes: ByteArray, decoded: JSONObject) {
+        val expectedType = decoded.getString("type")
+        val expectedTypeId = decoded.getInt("type_id")
+        val expectedFlags = decoded.getInt("flags")
+        val expectedReserved = decoded.getInt("reserved")
+        val expectedSequence = decoded.getLong("sequence")
+        val expectedPayloadLen = decoded.getInt("payload_len")
+        val expectedConsumed = decoded.getInt("consumed")
+        val expectedPayloadHex = decoded.getString("payload_hex")
+
+        val packet = Opv1Protocol.decodePacket(bytes)
+        assertEquals("$name: type name", expectedType, packet.kind.wireName)
+        assertEquals("$name: type id", expectedTypeId, packet.kind.wireId)
+        assertEquals("$name: flags", expectedFlags, packet.flags)
+        assertEquals("$name: reserved", expectedReserved, packet.reserved)
+        assertEquals("$name: sequence", expectedSequence, packet.sequence)
+        assertEquals("$name: payload_len", expectedPayloadLen, packet.payloadLen)
+        assertEquals("$name: consumed", expectedConsumed, packet.consumed)
+        assertEquals("$name: payload length", expectedPayloadLen, packet.payload.size)
+        assertEquals("$name: payload hex", expectedPayloadHex, bytesToHex(packet.payload))
+
+        assertU64Fields(name, packet.payload, decoded.getJSONObject("u64_fields"))
+
+        if (packet.consumed == bytes.size) {
+            val reEncoded = Opv1Protocol.encode(packet)
+            assertArrayEquals("$name: round-trip re-encode mismatch", bytes, reEncoded)
+            val exactPacket = Opv1Protocol.decodePacketExact(bytes)
+            assertEquals(packet, exactPacket)
+        } else {
+            try {
+                Opv1Protocol.decodePacketExact(bytes)
+                fail("$name: expected decodePacketExact to reject trailing bytes")
+            } catch (e: Opv1Exception) {
+                assertEquals(Opv1Protocol.ERROR_PAYLOAD_LENGTH_MISMATCH, e.code)
+            }
+        }
+    }
+
+    private fun assertU64Fields(name: String, payload: ByteArray, u64Fields: JSONObject) {
+        val keys = u64Fields.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val expectedU64Str = u64Fields.getString(key)
+            val actualU64: BigInteger = when (key) {
+                "pts_us" -> BigInteger(1, payload.copyOfRange(0, 8))
+                "client_send_us" -> BigInteger(1, payload.copyOfRange(0, 8))
+                "host_recv_us" -> BigInteger(1, payload.copyOfRange(8, 16))
+                "host_send_us" -> BigInteger(1, payload.copyOfRange(16, 24))
+                "capture_host_us" -> BigInteger(1, payload.copyOfRange(4, 12))
+                "send_host_us" -> BigInteger(1, payload.copyOfRange(12, 20))
+                else -> error("$name: unhandled u64_field $key")
+            }
+            assertEquals("$name: u64_field $key", expectedU64Str, actualU64.toString())
+        }
     }
 
     @Test
@@ -201,18 +208,26 @@ class Opv1ProtocolVectorsTest {
         // Session keys flag set but fewer than 41 bytes is malformed
         val ackMalformed = ByteArray(25)
         ackMalformed[24] = 0x02
-        assertNull("helloAck with session keys flag but no nonce must be rejected", Opv1Protocol.HelloAckPayload.parse(ackMalformed))
+        assertNull(
+            "helloAck with session keys flag but no nonce must be rejected",
+            Opv1Protocol.HelloAckPayload.parse(ackMalformed),
+        )
     }
 
     @Test
     fun disagreementD08UnknownMouseActionIgnored() {
-        val validActionBytes = Opv1Protocol.MousePayload.encode(100, 200, 1, Opv1Protocol.MousePayload.ACTION_DOWN)
+        val validActionBytes = Opv1Protocol.MousePayload.encode(
+            x = 100, y = 200, buttons = 1, action = Opv1Protocol.MousePayload.ACTION_DOWN,
+        )
         assertNotNull(Opv1Protocol.MousePayload.parse(validActionBytes))
 
         // Action 7 is unknown: must be ignored (parse returns null, never inject, connection stays open)
         val unknownActionBytes = validActionBytes.clone()
         unknownActionBytes[5] = 7.toByte()
-        assertNull("unknown mouse action must return null to ignore injection", Opv1Protocol.MousePayload.parse(unknownActionBytes))
+        assertNull(
+            "unknown mouse action must return null to ignore injection",
+            Opv1Protocol.MousePayload.parse(unknownActionBytes),
+        )
     }
 
     @Test
@@ -255,15 +270,15 @@ class Opv1ProtocolVectorsTest {
     @Test
     fun disagreementD12PingEmptyAndFull() {
         // Full 8-byte ping
-        val fullPing = Opv1Protocol.encodePing(987_654_321L)
-        assertEquals(987_654_321L, Opv1Protocol.parsePing(fullPing))
+        val fullPing = Opv1Protocol.PingPayload.encode(987_654_321L)
+        assertEquals(987_654_321L, Opv1Protocol.PingPayload.parse(fullPing))
 
         // Empty ping: missing timestamp treated as 0
-        assertEquals(0L, Opv1Protocol.parsePing(ByteArray(0)))
+        assertEquals(0L, Opv1Protocol.PingPayload.parse(ByteArray(0)))
 
         // Short 4-byte ping: missing bytes zero-padded
         val shortPing = byteArrayOf(0, 0, 0, 1)
-        val parsedShort = Opv1Protocol.parsePing(shortPing)
+        val parsedShort = Opv1Protocol.PingPayload.parse(shortPing)
         assertEquals(0x0000000100000000L, parsedShort)
     }
 
@@ -308,18 +323,18 @@ class Opv1ProtocolVectorsTest {
         val asciiNotice = "Hello, world!"
         assertArrayEquals(
             asciiNotice.toByteArray(Charsets.UTF_8),
-            Opv1Protocol.encodeNotice(asciiNotice),
+            Opv1Protocol.NoticePayload.encode(asciiNotice),
         )
 
         // Notice over 2048 bytes truncated at scalar boundary
         val longText = "A".repeat(3000)
-        val encodedLong = Opv1Protocol.encodeNotice(longText)
+        val encodedLong = Opv1Protocol.NoticePayload.encode(longText)
         assertEquals(2048, encodedLong.size)
 
         // Multi-byte Unicode scalar boundary check: '🦀' is 4 UTF-8 bytes
         // 511 * 4 = 2044 bytes, 512 * 4 = 2048 bytes
         val crabText = "🦀".repeat(600)
-        val encodedCrab = Opv1Protocol.encodeNotice(crabText)
+        val encodedCrab = Opv1Protocol.NoticePayload.encode(crabText)
         assertEquals(2048, encodedCrab.size)
         // Verify valid UTF-8 string decoding without replacement characters
         val decodedCrab = String(encodedCrab, Charsets.UTF_8)
@@ -327,13 +342,13 @@ class Opv1ProtocolVectorsTest {
 
         // If a scalar would overflow 2048 bytes:
         val textWithEndingCrab = "A".repeat(2047) + "🦀"
-        val encodedEnding = Opv1Protocol.encodeNotice(textWithEndingCrab)
+        val encodedEnding = Opv1Protocol.NoticePayload.encode(textWithEndingCrab)
         // 'A' * 2047 is 2047 bytes; adding '🦀' (4 bytes) would make 2051 > 2048, so it must stop at 2047 bytes
         assertEquals(2047, encodedEnding.size)
         assertEquals("A".repeat(2047), String(encodedEnding, Charsets.UTF_8))
 
         // Receiver cap: notice > 2048 is ignored
-        assertNull(Opv1Protocol.parseNotice(ByteArray(2049)))
+        assertNull(Opv1Protocol.NoticePayload.parse(ByteArray(2049)))
     }
 
     @Test
@@ -354,8 +369,14 @@ class Opv1ProtocolVectorsTest {
     @Test
     fun disagreementD17StreamConsumedVsExact() {
         // Buffer containing two packets concatenated
-        val ping = Opv1Protocol.encode(Opv1Protocol.PacketType.Ping, payload = Opv1Protocol.encodePing(1L))
-        val pong = Opv1Protocol.encode(Opv1Protocol.PacketType.Pong, payload = Opv1Protocol.PongPayload.encode(1L, 2L, 3L))
+        val ping = Opv1Protocol.encode(
+            Opv1Protocol.PacketType.Ping,
+            payload = Opv1Protocol.PingPayload.encode(1L),
+        )
+        val pong = Opv1Protocol.encode(
+            Opv1Protocol.PacketType.Pong,
+            payload = Opv1Protocol.PongPayload.encode(1L, 2L, 3L),
+        )
         val combined = ping + pong
 
         // decodePacket consumes only the first packet and returns consumed = ping.size

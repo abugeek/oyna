@@ -116,17 +116,8 @@ object Opv1Protocol {
 
     @Throws(Opv1Exception::class)
     fun decodeHeader(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size - offset): Header {
-        if (length < HEADER_SIZE) {
-            throw Opv1Exception(
-                ERROR_TRUNCATED,
-                "truncated OPV1 header: needed $HEADER_SIZE bytes, got $length",
-            )
-        }
-        if (bytes[offset] != MAGIC[0] ||
-            bytes[offset + 1] != MAGIC[1] ||
-            bytes[offset + 2] != MAGIC[2] ||
-            bytes[offset + 3] != MAGIC[3]
-        ) {
+        checkHeaderLength(length)
+        if (!isOpv1Magic(bytes, offset)) {
             throw Opv1Exception(ERROR_BAD_MAGIC, "invalid OPV1 magic")
         }
         val typeId = bytes[offset + 4].toInt() and 0xFF
@@ -149,22 +140,6 @@ object Opv1Protocol {
             )
         }
         return Header(kind, flags, reserved, sequence, rawLen.toInt())
-    }
-
-    @Throws(Opv1Exception::class)
-    fun decodeHeader(buffer: ByteBuffer): Header {
-        val remaining = buffer.remaining()
-        if (remaining < HEADER_SIZE) {
-            throw Opv1Exception(
-                ERROR_TRUNCATED,
-                "truncated OPV1 header: needed $HEADER_SIZE bytes, got $remaining",
-            )
-        }
-        val temp = ByteArray(HEADER_SIZE)
-        val pos = buffer.position()
-        buffer.get(temp)
-        buffer.position(pos)
-        return decodeHeader(temp, 0, HEADER_SIZE)
     }
 
     @Throws(Opv1Exception::class)
@@ -228,33 +203,8 @@ object Opv1Protocol {
     }
 
     @Throws(Opv1Exception::class)
-    fun decodePacketExact(buffer: ByteBuffer): Packet {
-        val remaining = buffer.remaining()
-        val packet = decodePacket(buffer)
-        if (packet.consumed != remaining) {
-            throw Opv1Exception(
-                ERROR_PAYLOAD_LENGTH_MISMATCH,
-                "OPV1 payload length mismatch: expected ${packet.consumed}, got $remaining",
-            )
-        }
-        return packet
-    }
-
-    @Throws(Opv1Exception::class)
     fun encode(packet: Packet): ByteArray {
-        val declared = packet.header.payloadLen
-        if (declared != packet.payload.size) {
-            throw Opv1Exception(
-                ERROR_PAYLOAD_LENGTH_MISMATCH,
-                "OPV1 payload length mismatch: expected $declared, got ${packet.payload.size}",
-            )
-        }
-        if (packet.payload.size > MAX_OPV1_PAYLOAD) {
-            throw Opv1Exception(
-                ERROR_LENGTH_EXCEEDS_MAX,
-                "OPV1 payload length ${packet.payload.size} exceeds the $MAX_OPV1_PAYLOAD-byte maximum",
-            )
-        }
+        validatePayloadMatch(packet.header.payloadLen, packet.payload.size)
         val out = ByteArray(HEADER_SIZE + packet.payload.size)
         encodeInto(out, 0, packet.header, packet.payload)
         return out
@@ -280,25 +230,8 @@ object Opv1Protocol {
         payload: ByteArray,
     ): Int {
         val total = HEADER_SIZE + payload.size
-        val available = destination.size - destOffset
-        if (available < total) {
-            throw Opv1Exception(
-                ERROR_BUFFER_TOO_SMALL,
-                "OPV1 encode buffer too small: needed $total bytes, got $available",
-            )
-        }
-        if (header.payloadLen != payload.size) {
-            throw Opv1Exception(
-                ERROR_PAYLOAD_LENGTH_MISMATCH,
-                "OPV1 payload length mismatch: expected ${header.payloadLen}, got ${payload.size}",
-            )
-        }
-        if (payload.size > MAX_OPV1_PAYLOAD) {
-            throw Opv1Exception(
-                ERROR_LENGTH_EXCEEDS_MAX,
-                "OPV1 payload length ${payload.size} exceeds the $MAX_OPV1_PAYLOAD-byte maximum",
-            )
-        }
+        validateEncodeBounds(destination.size - destOffset, total)
+        validatePayloadMatch(header.payloadLen, payload.size)
 
         MAGIC.copyInto(destination, destOffset)
         destination[destOffset + 4] = header.kind.wireId.toByte()
@@ -315,17 +248,6 @@ object Opv1Protocol {
         destination[destOffset + 15] = payload.size.toByte()
         payload.copyInto(destination, destOffset + HEADER_SIZE)
         return total
-    }
-
-    private fun readBytesFully(input: InputStream, count: Int): ByteArray {
-        val bytes = ByteArray(count)
-        var offset = 0
-        while (offset < count) {
-            val read = input.read(bytes, offset, count - offset)
-            if (read < 0) throw EOFException("connection closed before reading $count bytes")
-            offset += read
-        }
-        return bytes
     }
 
     // --- Application payload models & codecs ---
@@ -610,6 +532,19 @@ object Opv1Protocol {
         }
     }
 
+    object PingPayload {
+        // D-12: Ping 0..8 bytes, missing bytes are 0
+        fun parse(payload: ByteArray): Long {
+            if (payload.isEmpty()) return 0L
+            val b = ByteArray(8)
+            payload.copyInto(b, 0, 0, minOf(8, payload.size))
+            return ByteBuffer.wrap(b).order(ByteOrder.BIG_ENDIAN).long
+        }
+
+        fun encode(timestampUs: Long): ByteArray =
+            ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(timestampUs).array()
+    }
+
     data class PongPayload(
         val clientSendUs: Long,
         val hostRecvUs: Long,
@@ -757,6 +692,58 @@ object Opv1Protocol {
         }
     }
 
+    object NoticePayload {
+        // D-15: Notice max 2048 bytes, truncated on UTF-8 scalar boundary
+        fun parse(payload: ByteArray): String? {
+            if (payload.size > 2048) return null
+            return try {
+                String(payload, Charsets.UTF_8)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun encode(text: String): ByteArray {
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            if (bytes.size <= 2048) return bytes
+            val sb = StringBuilder()
+            var byteCount = 0
+            var i = 0
+            while (i < text.length) {
+                val cp = text.codePointAt(i)
+                val count = Character.charCount(cp)
+                val cpBytes = String(Character.toChars(cp)).toByteArray(Charsets.UTF_8).size
+                if (byteCount + cpBytes > 2048) break
+                sb.appendCodePoint(cp)
+                byteCount += cpBytes
+                i += count
+            }
+            return sb.toString().toByteArray(Charsets.UTF_8)
+        }
+    }
+
+    object CapabilitiesPayload {
+        fun parse(payload: ByteArray): String? {
+            if (payload.size > 32 * 1024) return null
+            return try {
+                String(payload, Charsets.UTF_8)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    object ClipboardPayload {
+        fun parse(payload: ByteArray): String? {
+            if (payload.size > 65536) return null
+            return try {
+                String(payload, Charsets.UTF_8)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     data class GamepadPayload(
         val controllerId: Int,
         val buttonBitmask: Int,
@@ -784,65 +771,53 @@ object Opv1Protocol {
             }
         }
     }
+}
 
-    // D-12: Ping 0..8 bytes, missing bytes are 0
-    fun parsePing(payload: ByteArray): Long {
-        if (payload.isEmpty()) return 0L
-        val b = ByteArray(8)
-        payload.copyInto(b, 0, 0, minOf(8, payload.size))
-        return ByteBuffer.wrap(b).order(ByteOrder.BIG_ENDIAN).long
+private fun isOpv1Magic(bytes: ByteArray, offset: Int): Boolean =
+    bytes.copyOfRange(offset, offset + 4).contentEquals(Opv1Protocol.MAGIC)
+
+private fun checkHeaderLength(length: Int) {
+    if (length < Opv1Protocol.HEADER_SIZE) {
+        throw Opv1Exception(
+            Opv1Protocol.ERROR_TRUNCATED,
+            "truncated OPV1 header: needed ${Opv1Protocol.HEADER_SIZE} bytes, got $length",
+        )
     }
+}
 
-    fun encodePing(timestampUs: Long): ByteArray =
-        ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(timestampUs).array()
-
-    // D-15: Notice max 2048 bytes, truncated on UTF-8 scalar boundary
-    fun parseNotice(payload: ByteArray): String? {
-        if (payload.size > 2048) return null
-        return try {
-            String(payload, Charsets.UTF_8)
-        } catch (_: Exception) {
-            null
-        }
+private fun validateEncodeBounds(available: Int, needed: Int) {
+    if (available < needed) {
+        throw Opv1Exception(
+            Opv1Protocol.ERROR_BUFFER_TOO_SMALL,
+            "OPV1 encode buffer too small: needed $needed bytes, got $available",
+        )
     }
+}
 
-    fun encodeNotice(text: String): ByteArray {
-        val bytes = text.toByteArray(Charsets.UTF_8)
-        if (bytes.size <= 2048) return bytes
-        val sb = StringBuilder()
-        var byteCount = 0
-        var i = 0
-        while (i < text.length) {
-            val cp = text.codePointAt(i)
-            val count = Character.charCount(cp)
-            val cpBytes = String(Character.toChars(cp)).toByteArray(Charsets.UTF_8).size
-            if (byteCount + cpBytes > 2048) break
-            sb.appendCodePoint(cp)
-            byteCount += cpBytes
-            i += count
-        }
-        return sb.toString().toByteArray(Charsets.UTF_8)
+private fun validatePayloadMatch(declared: Int, actual: Int) {
+    if (declared != actual) {
+        throw Opv1Exception(
+            Opv1Protocol.ERROR_PAYLOAD_LENGTH_MISMATCH,
+            "OPV1 payload length mismatch: expected $declared, got $actual",
+        )
     }
+    if (actual > Opv1Protocol.MAX_OPV1_PAYLOAD) {
+        throw Opv1Exception(
+            Opv1Protocol.ERROR_LENGTH_EXCEEDS_MAX,
+            "OPV1 payload length $actual exceeds the ${Opv1Protocol.MAX_OPV1_PAYLOAD}-byte maximum",
+        )
+    }
+}
 
-    // Capabilities JSON <= 32 KiB
-    fun parseCapabilities(payload: ByteArray): String? {
-        if (payload.size > 32 * 1024) return null
-        return try {
-            String(payload, Charsets.UTF_8)
-        } catch (_: Exception) {
-            null
-        }
+private fun readBytesFully(input: InputStream, count: Int): ByteArray {
+    val bytes = ByteArray(count)
+    var offset = 0
+    while (offset < count) {
+        val read = input.read(bytes, offset, count - offset)
+        if (read < 0) throw EOFException("connection closed before reading $count bytes")
+        offset += read
     }
-
-    // Clipboard <= 64 KiB
-    fun parseClipboard(payload: ByteArray): String? {
-        if (payload.size > 65536) return null
-        return try {
-            String(payload, Charsets.UTF_8)
-        } catch (_: Exception) {
-            null
-        }
-    }
+    return bytes
 }
 
 class Opv1Exception(
