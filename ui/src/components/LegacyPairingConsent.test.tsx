@@ -94,17 +94,15 @@ describe("LegacyPairingModal component", () => {
 
     act(() => {
       root.render(
-        <LegacyPairingModal
-          host="192.168.1.42"
-          onConfirm={onConfirm}
-          onCancel={onCancel}
-        />,
+        <LegacyPairingModal host="192.168.1.42" onConfirm={onConfirm} onCancel={onCancel} />,
       );
     });
 
     expect(container.textContent).toContain("Legacy Pairing Required");
     expect(container.textContent).toContain("192.168.1.42");
-    expect(container.textContent).toContain("A PIN sent this way can be intercepted by someone on the same network");
+    expect(container.textContent).toContain(
+      "A PIN sent this way can be intercepted by someone on the same network",
+    );
 
     const buttons = Array.from(container.querySelectorAll("button"));
     const cancelBtn = buttons.find((b) => b.textContent.trim() === "Cancel");
@@ -120,11 +118,7 @@ describe("LegacyPairingModal component", () => {
 
     act(() => {
       root.render(
-        <LegacyPairingModal
-          host="192.168.1.42"
-          onConfirm={onConfirm}
-          onCancel={onCancel}
-        />,
+        <LegacyPairingModal host="192.168.1.42" onConfirm={onConfirm} onCancel={onCancel} />,
       );
     });
 
@@ -152,11 +146,7 @@ describe("LegacyPairingModal component", () => {
 
     act(() => {
       root.render(
-        <LegacyPairingModal
-          host="192.168.1.42"
-          onConfirm={onConfirm}
-          onCancel={onCancel}
-        />,
+        <LegacyPairingModal host="192.168.1.42" onConfirm={onConfirm} onCancel={onCancel} />,
       );
     });
 
@@ -250,7 +240,9 @@ describe("StreamTile legacy pairing consent", () => {
       await Promise.resolve();
     });
 
-    const connectCallsBefore = mockIpc.mock.calls.filter((c) => c[0] === "connect_orchard_stream").length;
+    const connectCallsBefore = mockIpc.mock.calls.filter(
+      (c) => c[0] === "connect_orchard_stream",
+    ).length;
     expect(connectCallsBefore).toBe(1);
 
     const cancelBtn = Array.from(container.querySelectorAll("button")).find(
@@ -266,7 +258,9 @@ describe("StreamTile legacy pairing consent", () => {
 
     // Dialog should be dismissed
     expect(container.textContent).not.toContain("Legacy Pairing Required");
-    const connectCallsAfter = mockIpc.mock.calls.filter((c) => c[0] === "connect_orchard_stream").length;
+    const connectCallsAfter = mockIpc.mock.calls.filter(
+      (c) => c[0] === "connect_orchard_stream",
+    ).length;
     expect(connectCallsAfter).toBe(1);
   });
 
@@ -361,7 +355,9 @@ describe("StreamTile legacy pairing consent", () => {
   it("does not show legacy dialog for the old phrase without prefix", async () => {
     mockIpc.mockImplementation((cmd: string) => {
       if (cmd === "connect_orchard_stream") {
-        return Promise.reject(new Error("192.168.1.55:5901 may only support legacy pairing; ask user"));
+        return Promise.reject(
+          new Error("192.168.1.55:5901 may only support legacy pairing; ask user"),
+        );
       }
       return Promise.resolve();
     });
@@ -422,12 +418,7 @@ describe("StreamView legacy pairing consent", () => {
     });
 
     act(() => {
-      root.render(
-        <StreamView
-          onClose={vi.fn()}
-          target={{ host: "192.168.1.66", port: 5901 }}
-        />,
-      );
+      root.render(<StreamView onClose={vi.fn()} target={{ host: "192.168.1.66", port: 5901 }} />);
     });
 
     await act(async () => {
@@ -460,12 +451,7 @@ describe("StreamView legacy pairing consent", () => {
     });
 
     act(() => {
-      root.render(
-        <StreamView
-          onClose={vi.fn()}
-          target={{ host: "192.168.1.66", port: 5901 }}
-        />,
-      );
+      root.render(<StreamView onClose={vi.fn()} target={{ host: "192.168.1.66", port: 5901 }} />);
     });
 
     await act(async () => {
@@ -483,7 +469,9 @@ describe("StreamView legacy pairing consent", () => {
       await Promise.resolve();
     });
 
-    const connectCallsBefore = mockIpc.mock.calls.filter((c) => c[0] === "connect_orchard_stream").length;
+    const connectCallsBefore = mockIpc.mock.calls.filter(
+      (c) => c[0] === "connect_orchard_stream",
+    ).length;
     expect(connectCallsBefore).toBe(1);
 
     const cancelBtn = Array.from(container.querySelectorAll("button")).find(
@@ -498,7 +486,9 @@ describe("StreamView legacy pairing consent", () => {
     });
 
     expect(container.textContent).not.toContain("Legacy Pairing Required");
-    const connectCallsAfter = mockIpc.mock.calls.filter((c) => c[0] === "connect_orchard_stream").length;
+    const connectCallsAfter = mockIpc.mock.calls.filter(
+      (c) => c[0] === "connect_orchard_stream",
+    ).length;
     expect(connectCallsAfter).toBe(1);
   });
 
@@ -529,12 +519,7 @@ describe("StreamView legacy pairing consent", () => {
     });
 
     act(() => {
-      root.render(
-        <StreamView
-          onClose={vi.fn()}
-          target={{ host: "192.168.1.66", port: 5901 }}
-        />,
-      );
+      root.render(<StreamView onClose={vi.fn()} target={{ host: "192.168.1.66", port: 5901 }} />);
     });
 
     await act(async () => {
@@ -578,12 +563,7 @@ describe("StreamView legacy pairing consent", () => {
     });
 
     act(() => {
-      root.render(
-        <StreamView
-          onClose={vi.fn()}
-          target={{ host: "192.168.1.66", port: 5901 }}
-        />,
-      );
+      root.render(<StreamView onClose={vi.fn()} target={{ host: "192.168.1.66", port: 5901 }} />);
     });
 
     await act(async () => {

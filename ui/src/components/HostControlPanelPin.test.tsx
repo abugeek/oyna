@@ -30,7 +30,16 @@ describe("HostControlPanel live PIN panel and host-pin-updated event", () => {
   let clipboardText = "";
 
   const sampleDisplays: DisplayInfo[] = [
-    { id: 1, name: "Primary Display", x: 0, y: 0, width: 1920, height: 1080, is_primary: true, scale_factor: 1 },
+    {
+      id: 1,
+      name: "Primary Display",
+      x: 0,
+      y: 0,
+      width: 1920,
+      height: 1080,
+      is_primary: true,
+      scale_factor: 1,
+    },
   ];
 
   const sampleAddresses: HostAddressInfo[] = [
@@ -110,8 +119,8 @@ describe("HostControlPanel live PIN panel and host-pin-updated event", () => {
     expect(container.textContent).toContain("789 123");
 
     // Copy PIN button copies the live PIN
-    const copyPinBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent.trim().includes("Copy PIN"),
+    const copyPinBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent.trim().includes("Copy PIN"),
     );
     expect(copyPinBtn).toBeDefined();
     if (!copyPinBtn) throw new Error("Copy PIN button not found");
@@ -123,8 +132,8 @@ describe("HostControlPanel live PIN panel and host-pin-updated event", () => {
     expect(clipboardText).toBe("789123");
 
     // Copy Invite Link button copies link containing the live PIN
-    const copyLinkBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent.trim().includes("Copy Invite Link"),
+    const copyLinkBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent.trim().includes("Copy Invite Link"),
     );
     expect(copyLinkBtn).toBeDefined();
     if (!copyLinkBtn) throw new Error("Copy Invite Link button not found");
@@ -169,8 +178,8 @@ describe("HostControlPanel live PIN panel and host-pin-updated event", () => {
     });
 
     expect(container.textContent).not.toContain("888 999");
-    const copyLinkBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent.trim().includes("Copy Invite Link"),
+    const copyLinkBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent.trim().includes("Copy Invite Link"),
     );
     expect(copyLinkBtn).toBeUndefined();
     expect(container.textContent).toContain("Pairing PIN is not active");
@@ -333,8 +342,8 @@ describe("HostControlPanel live PIN panel and host-pin-updated event", () => {
     });
 
     // Start hosting
-    const startBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent.trim().includes("Start Sharing Screen"),
+    const startBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent.trim().includes("Start Sharing Screen"),
     );
     if (!startBtn) throw new Error("Start Sharing Screen button not found");
 
@@ -357,8 +366,8 @@ describe("HostControlPanel live PIN panel and host-pin-updated event", () => {
     }
 
     // Copy actions
-    const copyPinBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent.trim().includes("Copy PIN"),
+    const copyPinBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent.trim().includes("Copy PIN"),
     );
     if (copyPinBtn) {
       await act(async () => {

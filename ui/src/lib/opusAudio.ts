@@ -41,7 +41,12 @@ export function parseTcpOpus(message: Uint8Array): OpusFrame[] | null {
   const sampleRate = view.getUint32(12, false);
   const channels = message[16] ?? 0;
   const samples = view.getUint16(18, false);
-  if (sampleRate !== 48_000 || (channels !== 1 && channels !== 2) || samples < 120 || samples > sampleRate / 5) {
+  if (
+    sampleRate !== 48_000 ||
+    (channels !== 1 && channels !== 2) ||
+    samples < 120 ||
+    samples > sampleRate / 5
+  ) {
     return null;
   }
   const durationUs = (samples * 1_000_000) / sampleRate;
@@ -68,7 +73,10 @@ export function parseTcpOpus(message: Uint8Array): OpusFrame[] | null {
 
 /** Parses a kind-6 message. Returns null when malformed. */
 export function parseUdpOpus(message: Uint8Array): OpusFrame | null {
-  if (message.length <= OPUS_FRAME_HEADER || message.length > OPUS_FRAME_HEADER + OPUS_MAX_PACKET_BYTES) {
+  if (
+    message.length <= OPUS_FRAME_HEADER ||
+    message.length > OPUS_FRAME_HEADER + OPUS_MAX_PACKET_BYTES
+  ) {
     return null;
   }
   const channels = message[1] ?? 0;

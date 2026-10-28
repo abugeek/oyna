@@ -72,16 +72,36 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
   const isReconnecting = Boolean(initial?.name);
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.72)", display: "grid", placeItems: "center", zIndex: 100 }}>
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: "rgba(0,0,0,0.72)",
+        display: "grid",
+        placeItems: "center",
+        zIndex: 100,
+      }}
+    >
       <form
         onSubmit={handleSubmit}
-        style={{ width: 440, background: "#121723", border: "1px solid #283147", borderRadius: 12, padding: 22, display: "flex", flexDirection: "column", gap: 14 }}
+        style={{
+          width: 440,
+          background: "#121723",
+          border: "1px solid #283147",
+          borderRadius: 12,
+          padding: 22,
+          display: "flex",
+          flexDirection: "column",
+          gap: 14,
+        }}
       >
         <div style={{ fontSize: 16, fontWeight: 700 }}>
           {isReconnecting ? `Connect to ${initial?.name}` : "Connect to Remote Device"}
         </div>
         <div style={{ fontSize: 12, color: "#9ca3af", lineHeight: 1.45 }}>
-          Connect to any Windows PC, macOS Mac, Linux workstation, or VNC server. Enter account credentials for native Apple Remote Desktop (ARD Type 30 DH) or standard VNC authentication.
+          Connect to any Windows PC, macOS Mac, Linux workstation, or VNC server. Enter account
+          credentials for native Apple Remote Desktop (ARD Type 30 DH) or standard VNC
+          authentication.
         </div>
 
         {!isReconnecting && (
@@ -104,7 +124,9 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
         )}
 
         <div>
-          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>Device Label</label>
+          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
+            Device Label
+          </label>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -114,7 +136,9 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
 
         <div style={{ display: "flex", gap: 10 }}>
           <div style={{ flex: 1 }}>
-            <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>Hostname or IP</label>
+            <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
+              Hostname or IP
+            </label>
             <input
               value={host}
               onChange={(e) => setHost(e.target.value)}
@@ -123,7 +147,9 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
             />
           </div>
           <div style={{ width: 90 }}>
-            <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>Port</label>
+            <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
+              Port
+            </label>
             <input
               type="number"
               value={port}
@@ -134,45 +160,49 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
         </div>
 
         {protocol === "rfb" && (
-        <div>
-          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>Target OS Profile</label>
-          <select
-            value={osKind}
-            onChange={(e) => setOsKind(e.target.value as PeerOsKind)}
-            style={{
-              width: "100%",
-              background: "#090c14",
-              border: "1px solid #283044",
-              color: "#fff",
-              padding: "7px 9px",
-              borderRadius: 6,
-              fontSize: 12,
-            }}
-          >
-            <option value="unknown">Auto-Detect (Recommended)</option>
-            <option value="macos">macOS (Apple Screen Sharing / ARD)</option>
-            <option value="windows">Windows PC (VNC / RDP / Host)</option>
-            <option value="linux">Linux (WayVNC / x11vnc / TigerVNC)</option>
-          </select>
-        </div>
+          <div>
+            <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
+              Target OS Profile
+            </label>
+            <select
+              value={osKind}
+              onChange={(e) => setOsKind(e.target.value as PeerOsKind)}
+              style={{
+                width: "100%",
+                background: "#090c14",
+                border: "1px solid #283044",
+                color: "#fff",
+                padding: "7px 9px",
+                borderRadius: 6,
+                fontSize: 12,
+              }}
+            >
+              <option value="unknown">Auto-Detect (Recommended)</option>
+              <option value="macos">macOS (Apple Screen Sharing / ARD)</option>
+              <option value="windows">Windows PC (VNC / RDP / Host)</option>
+              <option value="linux">Linux (WayVNC / x11vnc / TigerVNC)</option>
+            </select>
+          </div>
         )}
 
         {protocol === "rfb" && (
-        <div>
-          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
-            Username (Required for macOS ARD / OS Login, optional for standard VNC)
-          </label>
-          <input
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="e.g. alex (leave blank for VNC-only)"
-          />
-        </div>
+          <div>
+            <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
+              Username (Required for macOS ARD / OS Login, optional for standard VNC)
+            </label>
+            <input
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="e.g. alex (leave blank for VNC-only)"
+            />
+          </div>
         )}
 
         <div>
           <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
-            {protocol === "rfb" ? "Password / Access PIN (Optional for Open Hosts)" : "Pairing code (only for hosts started with a pairing key; kept in memory)"}
+            {protocol === "rfb"
+              ? "Password / Access PIN (Optional for Open Hosts)"
+              : "Pairing code (only for hosts started with a pairing key; kept in memory)"}
           </label>
           <input
             type="password"
@@ -183,28 +213,42 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
         </div>
 
         {protocol === "rfb" && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: -4 }}>
-          <input
-            id="remember-keychain"
-            type="checkbox"
-            checked={rememberPassword}
-            onChange={(e) => setRememberPassword(e.target.checked)}
-            style={{ width: "auto", cursor: "pointer" }}
-          />
-          <label htmlFor="remember-keychain" style={{ fontSize: 12, color: "#d1d5db", cursor: "pointer" }}>
-            Remember credentials in native OS Keychain
-          </label>
-        </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: -4 }}>
+            <input
+              id="remember-keychain"
+              type="checkbox"
+              checked={rememberPassword}
+              onChange={(e) => setRememberPassword(e.target.checked)}
+              style={{ width: "auto", cursor: "pointer" }}
+            />
+            <label
+              htmlFor="remember-keychain"
+              style={{ fontSize: 12, color: "#d1d5db", cursor: "pointer" }}
+            >
+              Remember credentials in native OS Keychain
+            </label>
+          </div>
         )}
 
         {error && (
-          <div style={{ padding: 10, borderRadius: 8, background: "rgba(239,68,68,0.16)", border: "1px solid #ef4444", color: "#fca5a5", fontSize: 12 }}>
+          <div
+            style={{
+              padding: 10,
+              borderRadius: 8,
+              background: "rgba(239,68,68,0.16)",
+              border: "1px solid #ef4444",
+              color: "#fca5a5",
+              fontSize: 12,
+            }}
+          >
             {error}
           </div>
         )}
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
-          <button type="button" onClick={onClose}>Cancel</button>
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
           <button type="submit" className="primary" disabled={loading}>
             {loading ? "Connecting & Handshaking..." : "Connect"}
           </button>

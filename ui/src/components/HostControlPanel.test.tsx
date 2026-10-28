@@ -39,8 +39,26 @@ describe("HostControlPanel unsupported errors and optimistic UI prevention", () 
   };
 
   const sampleDisplays: DisplayInfo[] = [
-    { id: 1, name: "Primary Display", x: 0, y: 0, width: 1920, height: 1080, is_primary: true, scale_factor: 1 },
-    { id: 2, name: "Secondary Display", x: 1920, y: 0, width: 2560, height: 1440, is_primary: false, scale_factor: 1 },
+    {
+      id: 1,
+      name: "Primary Display",
+      x: 0,
+      y: 0,
+      width: 1920,
+      height: 1080,
+      is_primary: true,
+      scale_factor: 1,
+    },
+    {
+      id: 2,
+      name: "Secondary Display",
+      x: 1920,
+      y: 0,
+      width: 2560,
+      height: 1440,
+      is_primary: false,
+      scale_factor: 1,
+    },
   ];
 
   const sampleAddresses: HostAddressInfo[] = [
@@ -74,7 +92,9 @@ describe("HostControlPanel unsupported errors and optimistic UI prevention", () 
       if (command === "list_local_displays") return Promise.resolve(sampleDisplays);
       if (command === "get_host_addresses") return Promise.resolve(sampleAddresses);
       if (command === "kick_guest") {
-        return Promise.reject(new Error("not supported by the in-process host runtime: guest kick"));
+        return Promise.reject(
+          new Error("not supported by the in-process host runtime: guest kick"),
+        );
       }
       return Promise.resolve();
     });
@@ -99,7 +119,9 @@ describe("HostControlPanel unsupported errors and optimistic UI prevention", () 
     });
 
     // Error must be displayed to the user in the error UI
-    expect(container.textContent).toContain("not supported by the in-process host runtime: guest kick");
+    expect(container.textContent).toContain(
+      "not supported by the in-process host runtime: guest kick",
+    );
     // Guest must NOT be optimistically removed
     expect(container.textContent).toContain("guest-alpha");
   });
@@ -110,7 +132,9 @@ describe("HostControlPanel unsupported errors and optimistic UI prevention", () 
       if (command === "list_local_displays") return Promise.resolve(sampleDisplays);
       if (command === "get_host_addresses") return Promise.resolve(sampleAddresses);
       if (command === "set_guest_permission") {
-        return Promise.reject(new Error("not supported by the in-process host runtime: per-guest view-only permission"));
+        return Promise.reject(
+          new Error("not supported by the in-process host runtime: per-guest view-only permission"),
+        );
       }
       return Promise.resolve();
     });
@@ -148,7 +172,9 @@ describe("HostControlPanel unsupported errors and optimistic UI prevention", () 
       if (command === "list_local_displays") return Promise.resolve(sampleDisplays);
       if (command === "get_host_addresses") return Promise.resolve(sampleAddresses);
       if (command === "switch_host_display") {
-        return Promise.reject(new Error("not supported by the in-process host runtime: runtime display switching"));
+        return Promise.reject(
+          new Error("not supported by the in-process host runtime: runtime display switching"),
+        );
       }
       return Promise.resolve();
     });
@@ -191,7 +217,9 @@ describe("HostControlPanel unsupported errors and optimistic UI prevention", () 
       if (command === "list_local_displays") return Promise.resolve(sampleDisplays);
       if (command === "get_host_addresses") return Promise.resolve(sampleAddresses);
       if (command === "send_host_clipboard") {
-        return Promise.reject(new Error("not supported by the in-process host runtime: host clipboard injection"));
+        return Promise.reject(
+          new Error("not supported by the in-process host runtime: host clipboard injection"),
+        );
       }
       return Promise.resolve();
     });
@@ -204,7 +232,8 @@ describe("HostControlPanel unsupported errors and optimistic UI prevention", () 
     });
 
     const clipBtn = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent.includes("Send Clipboard") || btn.textContent.includes("Sync Clipboard"),
+      (btn) =>
+        btn.textContent.includes("Send Clipboard") || btn.textContent.includes("Sync Clipboard"),
     );
     expect(clipBtn).toBeDefined();
     if (!clipBtn) throw new Error("Clipboard sync button not found");

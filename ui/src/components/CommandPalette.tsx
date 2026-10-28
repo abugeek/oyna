@@ -172,9 +172,10 @@ export const CommandPalette: FC<Props> = ({
       : []),
   ];
 
-  const filtered = commands.filter((cmd) =>
-    cmd.title.toLowerCase().includes(query.toLowerCase()) ||
-    cmd.category.toLowerCase().includes(query.toLowerCase())
+  const filtered = commands.filter(
+    (cmd) =>
+      cmd.title.toLowerCase().includes(query.toLowerCase()) ||
+      cmd.category.toLowerCase().includes(query.toLowerCase()),
   );
 
   const handleClose = () => {
@@ -233,7 +234,14 @@ export const CommandPalette: FC<Props> = ({
           overflow: "hidden",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", padding: "12px 16px", borderBottom: "1px solid #1e2638" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            padding: "12px 16px",
+            borderBottom: "1px solid #1e2638",
+          }}
+        >
           <span style={{ fontSize: 16, marginRight: 10, color: "#60a5fa" }}>🔍</span>
           <input
             autoFocus
@@ -251,7 +259,15 @@ export const CommandPalette: FC<Props> = ({
               fontSize: 14,
             }}
           />
-          <span style={{ fontSize: 11, color: "#64748b", background: "#1a2233", padding: "2px 6px", borderRadius: 4 }}>
+          <span
+            style={{
+              fontSize: 11,
+              color: "#64748b",
+              background: "#1a2233",
+              padding: "2px 6px",
+              borderRadius: 4,
+            }}
+          >
             ESC to close
           </span>
         </div>
@@ -302,7 +318,13 @@ export const CommandPalette: FC<Props> = ({
                     <span style={{ fontSize: 13, fontWeight: 500 }}>{cmd.title}</span>
                   </div>
                   {cmd.shortcut && (
-                    <span style={{ fontSize: 11, color: isSelected ? "#93c5fd" : "#64748b", fontFamily: "monospace" }}>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        color: isSelected ? "#93c5fd" : "#64748b",
+                        fontFamily: "monospace",
+                      }}
+                    >
                       {cmd.shortcut}
                     </span>
                   )}

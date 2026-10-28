@@ -53,13 +53,29 @@ export const FileDropOverlay: FC<Props> = ({
       }}
     >
       {transferProgress !== null ? (
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, width: 320 }}>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 12,
+            width: 320,
+          }}
+        >
           <div style={{ fontSize: 36 }}>🚀</div>
           <div style={{ fontSize: 16, fontWeight: 600 }}>Transferring to Remote Desktop</div>
           <div style={{ fontSize: 13, color: "#94a3b8", textAlign: "center" }}>
             {transferFileName ?? "File payload"}
           </div>
-          <div style={{ width: "100%", height: 8, background: "#1e293b", borderRadius: 4, overflow: "hidden" }}>
+          <div
+            style={{
+              width: "100%",
+              height: 8,
+              background: "#1e293b",
+              borderRadius: 4,
+              overflow: "hidden",
+            }}
+          >
             <div
               style={{
                 width: `${transferProgress}%`,
@@ -70,10 +86,20 @@ export const FileDropOverlay: FC<Props> = ({
               }}
             />
           </div>
-          <div style={{ fontSize: 12, color: "#60a5fa", fontWeight: 600 }}>{transferProgress}% Complete</div>
+          <div style={{ fontSize: 12, color: "#60a5fa", fontWeight: 600 }}>
+            {transferProgress}% Complete
+          </div>
         </div>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10, pointerEvents: "none" }}>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 10,
+            pointerEvents: "none",
+          }}
+        >
           <div style={{ fontSize: 44 }}>📂</div>
           <div style={{ fontSize: 18, fontWeight: 700, color: "#60a5fa" }}>
             Drop files to transfer to Remote Desktop

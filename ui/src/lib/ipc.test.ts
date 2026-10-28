@@ -112,16 +112,12 @@ describe("ipc library helpers", () => {
       const result = await uploadFileToPeer(macId, fileName, rawBytes);
 
       expect(mockInvoke).toHaveBeenCalledTimes(1);
-      expect(mockInvoke).toHaveBeenCalledWith(
-        "transfer_file_to_peer_bytes",
-        rawBytes,
-        {
-          headers: {
-            "x-orchard-mac-id": "mac%3Astudio%2F1",
-            "x-orchard-file-name": "test%20doc%20%5B1%5D.pdf",
-          },
+      expect(mockInvoke).toHaveBeenCalledWith("transfer_file_to_peer_bytes", rawBytes, {
+        headers: {
+          "x-orchard-mac-id": "mac%3Astudio%2F1",
+          "x-orchard-file-name": "test%20doc%20%5B1%5D.pdf",
         },
-      );
+      });
       // Verify raw body is top level, not wrapped in an object
       const callArgs = mockInvoke.mock.calls[0];
       expect(callArgs).toBeDefined();
@@ -145,7 +141,9 @@ describe("ipc library helpers", () => {
 
     it("rejects messages with only the old fallback phrase without prefix", () => {
       expect(
-        isLegacyPairingRequired("192.168.1.10:5901 may only support legacy pairing; ask the user before allowing legacy pairing"),
+        isLegacyPairingRequired(
+          "192.168.1.10:5901 may only support legacy pairing; ask the user before allowing legacy pairing",
+        ),
       ).toBe(false);
       expect(
         isLegacyPairingRequired(new Error("host may only support legacy pairing; ask user")),
@@ -153,8 +151,12 @@ describe("ipc library helpers", () => {
     });
 
     it("matches Error instances with prefix in message", () => {
-      expect(new Error("legacy_pairing_required: host requires legacy pairing")).toBeInstanceOf(Error);
-      expect(isLegacyPairingRequired(new Error("legacy_pairing_required: host requires legacy pairing"))).toBe(true);
+      expect(new Error("legacy_pairing_required: host requires legacy pairing")).toBeInstanceOf(
+        Error,
+      );
+      expect(
+        isLegacyPairingRequired(new Error("legacy_pairing_required: host requires legacy pairing")),
+      ).toBe(true);
     });
 
     it("rejects unrelated errors and non-error values", () => {

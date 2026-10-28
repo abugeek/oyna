@@ -40,7 +40,8 @@ export const TelemetryOverlay: FC<Props> = ({
   const negotiatedEncoding = metrics?.active_encoding.trim() ?? "";
   const transport = metrics?.transport.trim() || "RFB";
   const streamFps = metrics ? metrics.stream_fps : 0;
-  const streamFrameTimeMs = metrics && metrics.frame_time_ms > 0 ? metrics.frame_time_ms.toFixed(1) : "0.0";
+  const streamFrameTimeMs =
+    metrics && metrics.frame_time_ms > 0 ? metrics.frame_time_ms.toFixed(1) : "0.0";
   const streamFpsColor = streamFps >= 55 ? "#4ade80" : streamFps >= 30 ? "#facc15" : "#f87171";
 
   return (
@@ -63,8 +64,25 @@ export const TelemetryOverlay: FC<Props> = ({
         pointerEvents: "auto",
       }}
     >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, borderBottom: "1px solid #1e293b", paddingBottom: 6 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, color: "#60a5fa" }}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginBottom: 12,
+          borderBottom: "1px solid #1e293b",
+          paddingBottom: 6,
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            fontWeight: 700,
+            color: "#60a5fa",
+          }}
+        >
           <span>📊</span>
           <span>Studio Telemetry & Pacing</span>
         </div>
@@ -86,67 +104,93 @@ export const TelemetryOverlay: FC<Props> = ({
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px 12px" }}>
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Transport</span>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>
+            Transport
+          </span>
           <div style={{ fontWeight: 600, color: "#93c5fd" }}>{transport}</div>
         </div>
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Video Codec</span>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>
+            Video Codec
+          </span>
           <div style={{ fontWeight: 600, color: "#a78bfa" }}>
             {negotiatedEncoding || `${codec} (Hybrid 4:4:4)`}
           </div>
         </div>
 
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Resolution</span>
-          <div style={{ fontWeight: 600 }}>{width} × {height}</div>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>
+            Resolution
+          </span>
+          <div style={{ fontWeight: 600 }}>
+            {width} × {height}
+          </div>
         </div>
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Renderer & Shader</span>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>
+            Renderer & Shader
+          </span>
           <div style={{ fontWeight: 600, color: isWebGpu ? "#34d399" : "#fbbf24" }}>
             {isWebGpu ? `WebGPU • ${filterModeLabel}` : "Canvas2D Fallback"}
           </div>
         </div>
 
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Stream Rate</span>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>
+            Stream Rate
+          </span>
           <div style={{ fontWeight: 600, color: streamFpsColor }}>
             {streamFps} FPS ({streamFrameTimeMs} ms/frame)
           </div>
         </div>
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Present Rate</span>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>
+            Present Rate
+          </span>
           <div style={{ fontWeight: 600, color: "#94a3b8" }}>
             {fps} FPS ({frameTimeMs} ms)
           </div>
         </div>
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Network RTT</span>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>
+            Network RTT
+          </span>
           <div style={{ fontWeight: 600, color: Number(rttMs) < 10 ? "#4ade80" : "#facc15" }}>
             {rttMs} ms
           </div>
         </div>
 
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Client Decode</span>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>
+            Client Decode
+          </span>
           <div style={{ fontWeight: 600 }}>{decodeMs} ms</div>
         </div>
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Network (Wire)</span>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>
+            Network (Wire)
+          </span>
           <div style={{ fontWeight: 600, color: "#38bdf8" }}>{networkMbps} Mbps</div>
         </div>
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Pixel Throughput</span>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>
+            Pixel Throughput
+          </span>
           <div style={{ fontWeight: 600, color: "#a78bfa" }}>{bandwidthMbps} Mbps</div>
         </div>
 
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Packet Loss</span>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>
+            Packet Loss
+          </span>
           <div style={{ fontWeight: 600, color: Number(lossPct) === 0 ? "#4ade80" : "#f87171" }}>
             {lossPct}%
           </div>
         </div>
         <div>
-          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>Quality Preset</span>
+          <span style={{ color: "#64748b", fontSize: 10, textTransform: "uppercase" }}>
+            Quality Preset
+          </span>
           <div style={{ fontWeight: 600, color: "#e2e8f0" }}>{mode}</div>
         </div>
       </div>
@@ -161,9 +205,22 @@ export const TelemetryOverlay: FC<Props> = ({
       )}
 
       {metrics && (
-        <div style={{ marginTop: 10, paddingTop: 8, borderTop: "1px solid #1e293b", fontSize: 11, color: "#94a3b8" }}>
-          <div>Video Frames: <strong style={{ color: "#f1f5f9" }}>{metrics.total_video_frames}</strong></div>
-          <div>4:4:4 Refinement Tiles: <strong style={{ color: "#38bdf8" }}>{metrics.total_lossless_tiles}</strong></div>
+        <div
+          style={{
+            marginTop: 10,
+            paddingTop: 8,
+            borderTop: "1px solid #1e293b",
+            fontSize: 11,
+            color: "#94a3b8",
+          }}
+        >
+          <div>
+            Video Frames: <strong style={{ color: "#f1f5f9" }}>{metrics.total_video_frames}</strong>
+          </div>
+          <div>
+            4:4:4 Refinement Tiles:{" "}
+            <strong style={{ color: "#38bdf8" }}>{metrics.total_lossless_tiles}</strong>
+          </div>
           {metrics.multicast_enabled && (
             <div style={{ color: "#f59e0b", marginTop: 4 }}>📡 Multicast LAN Broadcast Active</div>
           )}

@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type FC, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FC,
+  type MouseEvent as ReactMouseEvent,
+  type WheelEvent as ReactWheelEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { toLengthPrefixed } from "../lib/hevc";
 import { TileOpusPlayer } from "../lib/tileAudio";
@@ -61,7 +70,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
 
   // Stream Player State
   const [mode, setMode] = useState<StreamMode>("desk");
-  const [status, setStatus] = useState<"connecting" | "live" | "reconnecting" | "error">("connecting");
+  const [status, setStatus] = useState<"connecting" | "live" | "reconnecting" | "error">(
+    "connecting",
+  );
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [streamInfo, setStreamInfo] = useState<OrchardStreamInfo | null>(null);
   const [showHud, setShowHud] = useState(false);
@@ -89,7 +100,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   // OrchardStream Decoding Refs
   const decoderRef = useRef<VideoDecoder | null>(null);
   const decoderReadyRef = useRef(false);
-  const pendingEncodedRef = useRef<Array<{ timestamp: number; keyframe: boolean; data: Uint8Array }>>([]);
+  const pendingEncodedRef = useRef<
+    Array<{ timestamp: number; keyframe: boolean; data: Uint8Array }>
+  >([]);
   const heldKeysRef = useRef(new Map<string, string | null>());
   const buttonsRef = useRef(0);
   const streamInfoRef = useRef<OrchardStreamInfo | null>(null);
@@ -132,7 +145,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       const next = prev === "desk" ? "game" : "desk";
       if (isOrchardStream) {
         const targetBitrate = next === "game" ? 80_000 : 50_000;
-        void ipc("set_orchard_bitrate", { bitrateKbps: targetBitrate, streamId }).catch(warnOnReject("set_bitrate"));
+        void ipc("set_orchard_bitrate", { bitrateKbps: targetBitrate, streamId }).catch(
+          warnOnReject("set_bitrate"),
+        );
       }
       return next;
     });
@@ -158,14 +173,18 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       setAudioEnabled(false);
       audioPlayerRef.current?.close();
       audioPlayerRef.current = null;
-      void ipc("set_orchard_audio", { enabled: false, opus: true, streamId }).catch(warnOnReject("audio_off"));
+      void ipc("set_orchard_audio", { enabled: false, opus: true, streamId }).catch(
+        warnOnReject("audio_off"),
+      );
     } else {
       const player = new TileOpusPlayer();
       player.start();
       audioPlayerRef.current = player;
       audioEnabledRef.current = true;
       setAudioEnabled(true);
-      void ipc("set_orchard_audio", { enabled: true, opus: true, streamId }).catch(warnOnReject("audio_on"));
+      void ipc("set_orchard_audio", { enabled: true, opus: true, streamId }).catch(
+        warnOnReject("audio_on"),
+      );
     }
   }, [streamId]);
 
@@ -314,17 +333,21 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         decodeStartTimeRef.current = performance.now();
         if (streamInfoRef.current?.codec === "hevc") {
           const prefixed = toLengthPrefixed(payload, false);
-          decoder.decode(new EncodedVideoChunk({
-            type: keyframe ? "key" : "delta",
-            timestamp: ptsUs,
-            data: prefixed,
-          }));
+          decoder.decode(
+            new EncodedVideoChunk({
+              type: keyframe ? "key" : "delta",
+              timestamp: ptsUs,
+              data: prefixed,
+            }),
+          );
         } else {
-          decoder.decode(new EncodedVideoChunk({
-            type: keyframe ? "key" : "delta",
-            timestamp: ptsUs,
-            data: payload,
-          }));
+          decoder.decode(
+            new EncodedVideoChunk({
+              type: keyframe ? "key" : "delta",
+              timestamp: ptsUs,
+              data: payload,
+            }),
+          );
         }
       } catch (err) {
         console.warn("Decode error:", err);
@@ -404,21 +427,27 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                   decodeStartTimeRef.current = performance.now();
                   if (info.codec === "hevc") {
                     const prefixed = toLengthPrefixed(entry.data, false);
-                    decoder.decode(new EncodedVideoChunk({
-                      type: entry.keyframe ? "key" : "delta",
-                      timestamp: entry.timestamp,
-                      data: prefixed,
-                    }));
+                    decoder.decode(
+                      new EncodedVideoChunk({
+                        type: entry.keyframe ? "key" : "delta",
+                        timestamp: entry.timestamp,
+                        data: prefixed,
+                      }),
+                    );
                   } else {
-                    decoder.decode(new EncodedVideoChunk({
-                      type: entry.keyframe ? "key" : "delta",
-                      timestamp: entry.timestamp,
-                      data: entry.data,
-                    }));
+                    decoder.decode(
+                      new EncodedVideoChunk({
+                        type: entry.keyframe ? "key" : "delta",
+                        timestamp: entry.timestamp,
+                        data: entry.data,
+                      }),
+                    );
                   }
                 } catch (replayErr) {
                   console.warn("Decode replay error:", replayErr);
-                  void ipc("request_orchard_keyframe", { streamId }).catch(warnOnReject("keyframe"));
+                  void ipc("request_orchard_keyframe", { streamId }).catch(
+                    warnOnReject("keyframe"),
+                  );
                   break;
                 }
               }
@@ -484,7 +513,11 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       const ctx = canvas.getContext("2d");
       if (ctx && pixels.length >= rw * rh * 4) {
         try {
-          const imgData = new ImageData(new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, rw * rh * 4), rw, rh);
+          const imgData = new ImageData(
+            new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, rw * rh * 4),
+            rw,
+            rh,
+          );
           ctx.putImageData(imgData, rx, ry);
         } catch (err: unknown) {
           console.debug("rfb render error", err);
@@ -504,7 +537,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
 
     return () => {
       cancelled = true;
-      void ipc("detach_frame_stream", { macId: streamId, channelId }).catch(warnOnReject("detach_frame_stream"));
+      void ipc("detach_frame_stream", { macId: streamId, channelId }).catch(
+        warnOnReject("detach_frame_stream"),
+      );
     };
   }, [isOrchardStream, streamId, peer.width, peer.height]);
 
@@ -610,7 +645,12 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       return;
     }
     if (mode === "game" && isPointerLocked) {
-      if (e.code === "Tab" || e.code === "AltLeft" || e.code === "AltRight" || e.code === "ContextMenu") {
+      if (
+        e.code === "Tab" ||
+        e.code === "AltLeft" ||
+        e.code === "AltRight" ||
+        e.code === "ContextMenu"
+      ) {
         e.preventDefault();
       }
     }
@@ -721,7 +761,11 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               alignItems: "center",
               gap: 5,
             }}
-            title={mode === "desk" ? "Switch to Game Mode (relative mouse, 120fps ultra-low latency)" : "Switch to Desk Mode (crisp text, absolute mouse)"}
+            title={
+              mode === "desk"
+                ? "Switch to Game Mode (relative mouse, 120fps ultra-low latency)"
+                : "Switch to Desk Mode (crisp text, absolute mouse)"
+            }
           >
             <span>{mode === "game" ? "🎮 Game Mode" : "💼 Desk Mode"}</span>
           </button>
@@ -738,7 +782,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               fontFamily: "monospace",
             }}
           >
-            {streamInfo ? `${streamInfo.width}×${streamInfo.height} · ${streamInfo.codec.toUpperCase()}` : `${peer.width}×${peer.height}`}
+            {streamInfo
+              ? `${streamInfo.width}×${streamInfo.height} · ${streamInfo.codec.toUpperCase()}`
+              : `${peer.width}×${peer.height}`}
             {rttMsVal > 0 ? ` · ${rttMsVal}ms` : ""}
             {fpsVal > 0 ? ` · ${fpsVal}fps` : ""}
           </span>
@@ -873,7 +919,16 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         />
 
         {status !== "live" && (
-          <div style={{ color: "#94a3b8", fontSize: 13, display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+          <div
+            style={{
+              color: "#94a3b8",
+              fontSize: 13,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 10,
+            }}
+          >
             {status === "connecting" && (
               <>
                 <div style={{ fontSize: 24 }}>⏳</div>
@@ -883,7 +938,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
             {status === "error" && (
               <>
                 <div style={{ fontSize: 24 }}>⚠️</div>
-                <div style={{ color: "#f87171" }}>Failed to stream: {statusMessage || "Connection refused"}</div>
+                <div style={{ color: "#f87171" }}>
+                  Failed to stream: {statusMessage || "Connection refused"}
+                </div>
                 <button
                   onClick={() => onClose?.()}
                   style={{
@@ -947,8 +1004,25 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
             }}
           >
             {/* Header */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid #1e293b", paddingBottom: 8 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 12, color: "#38bdf8" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                borderBottom: "1px solid #1e293b",
+                paddingBottom: 8,
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontWeight: 700,
+                  fontSize: 12,
+                  color: "#38bdf8",
+                }}
+              >
                 <span>⚡</span>
                 <span>PERFORMANCE PROFILER</span>
               </div>
@@ -957,23 +1031,64 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
 
             {/* Estimated Glass-to-Glass Metric Card */}
             {(() => {
-              const hostMs = streamMetrics?.encodeMs ? Math.round(streamMetrics.encodeMs * 10) / 10 : 3.2;
-              const netMs = streamMetrics?.rttMs ? Math.round((streamMetrics.rttMs / 2) * 10) / 10 : Math.round((rttMsVal / 2) * 10) / 10;
+              const hostMs = streamMetrics?.encodeMs
+                ? Math.round(streamMetrics.encodeMs * 10) / 10
+                : 3.2;
+              const netMs = streamMetrics?.rttMs
+                ? Math.round((streamMetrics.rttMs / 2) * 10) / 10
+                : Math.round((rttMsVal / 2) * 10) / 10;
               const decodeMs = decodeLatencyMs;
               const renderMs = 1.1;
               const totalMs = Math.round((hostMs + netMs + decodeMs + renderMs) * 10) / 10;
               const gradeColor = totalMs < 16 ? "#10b981" : totalMs < 30 ? "#3b82f6" : "#f59e0b";
               return (
-                <div style={{ background: "#040711", padding: 10, borderRadius: 8, border: `1px solid ${gradeColor}40` }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6 }}>
-                    <span style={{ color: "#94a3b8", fontSize: 10, textTransform: "uppercase" }}>Glass-to-Glass Latency</span>
-                    <span style={{ color: gradeColor, fontWeight: 800, fontSize: 16 }}>{totalMs} ms</span>
+                <div
+                  style={{
+                    background: "#040711",
+                    padding: 10,
+                    borderRadius: 8,
+                    border: `1px solid ${gradeColor}40`,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "baseline",
+                      marginBottom: 6,
+                    }}
+                  >
+                    <span style={{ color: "#94a3b8", fontSize: 10, textTransform: "uppercase" }}>
+                      Glass-to-Glass Latency
+                    </span>
+                    <span style={{ color: gradeColor, fontWeight: 800, fontSize: 16 }}>
+                      {totalMs} ms
+                    </span>
                   </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 8px", fontSize: 10, color: "#94a3b8" }}>
-                    <div>🖥️ Host Encode: <strong style={{ color: "#f8fafc" }}>{hostMs}ms</strong></div>
-                    <div>🌐 Network RTT: <strong style={{ color: "#f8fafc" }}>{streamMetrics?.rttMs ? Math.round(streamMetrics.rttMs) : rttMsVal}ms</strong></div>
-                    <div>⚡ Client Decode: <strong style={{ color: "#f8fafc" }}>{decodeMs}ms</strong></div>
-                    <div>🎯 Playout Lag: <strong style={{ color: "#f8fafc" }}>{renderMs}ms</strong></div>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr",
+                      gap: "4px 8px",
+                      fontSize: 10,
+                      color: "#94a3b8",
+                    }}
+                  >
+                    <div>
+                      🖥️ Host Encode: <strong style={{ color: "#f8fafc" }}>{hostMs}ms</strong>
+                    </div>
+                    <div>
+                      🌐 Network RTT:{" "}
+                      <strong style={{ color: "#f8fafc" }}>
+                        {streamMetrics?.rttMs ? Math.round(streamMetrics.rttMs) : rttMsVal}ms
+                      </strong>
+                    </div>
+                    <div>
+                      ⚡ Client Decode: <strong style={{ color: "#f8fafc" }}>{decodeMs}ms</strong>
+                    </div>
+                    <div>
+                      🎯 Playout Lag: <strong style={{ color: "#f8fafc" }}>{renderMs}ms</strong>
+                    </div>
                   </div>
                 </div>
               );
@@ -981,32 +1096,58 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
 
             {/* Per-stage p50/p95/p99 from the OPV1 timing stream */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <div style={{ color: "#38bdf8", fontSize: 10, fontWeight: 700 }}>STAGE LATENCY (1s)</div>
+              <div style={{ color: "#38bdf8", fontSize: 10, fontWeight: 700 }}>
+                STAGE LATENCY (1s)
+              </div>
               <LatencyStageTable rows={stageRows} />
             </div>
 
             {/* Technical Parameters */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 10, color: "#94a3b8" }}>
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 4,
+                fontSize: 10,
+                color: "#94a3b8",
+              }}
+            >
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Refresh & Resolution:</span>
-                <strong style={{ color: "#f8fafc" }}>{fpsVal} fps · {streamInfo ? `${streamInfo.width}×${streamInfo.height}` : `${peer.width}×${peer.height}`}</strong>
+                <strong style={{ color: "#f8fafc" }}>
+                  {fpsVal} fps ·{" "}
+                  {streamInfo
+                    ? `${streamInfo.width}×${streamInfo.height}`
+                    : `${peer.width}×${peer.height}`}
+                </strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Codec & Protocol:</span>
-                <strong style={{ color: "#f8fafc" }}>{streamInfo?.codec.toUpperCase() || "H264"} · {streamInfo?.transport.toUpperCase() || (isOrchardStream ? "UDP" : "TCP")}</strong>
+                <strong style={{ color: "#f8fafc" }}>
+                  {streamInfo?.codec.toUpperCase() || "H264"} ·{" "}
+                  {streamInfo?.transport.toUpperCase() || (isOrchardStream ? "UDP" : "TCP")}
+                </strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Active Mode:</span>
-                <strong style={{ color: mode === "game" ? "#ec4899" : "#3b82f6" }}>{mode.toUpperCase()} PRESET</strong>
+                <strong style={{ color: mode === "game" ? "#ec4899" : "#3b82f6" }}>
+                  {mode.toUpperCase()} PRESET
+                </strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Gamepad Forwarding:</span>
-                <strong style={{ color: activeGamepadName ? "#c084fc" : "#64748b" }}>{activeGamepadName ? "Active" : "None"}</strong>
+                <strong style={{ color: activeGamepadName ? "#c084fc" : "#64748b" }}>
+                  {activeGamepadName ? "Active" : "None"}
+                </strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Packet Loss:</span>
-                <strong style={{ color: (streamMetrics?.packetLossPct ?? 0) > 1 ? "#ef4444" : "#10b981" }}>
-                  {streamMetrics?.packetLossPct != null ? `${streamMetrics.packetLossPct.toFixed(1)}%` : "0.0%"}
+                <strong
+                  style={{ color: (streamMetrics?.packetLossPct ?? 0) > 1 ? "#ef4444" : "#10b981" }}
+                >
+                  {streamMetrics?.packetLossPct != null
+                    ? `${streamMetrics.packetLossPct.toFixed(1)}%`
+                    : "0.0%"}
                 </strong>
               </div>
             </div>

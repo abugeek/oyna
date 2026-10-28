@@ -6,11 +6,7 @@ export interface LegacyPairingModalProps {
   onCancel: () => void;
 }
 
-export const LegacyPairingModal: FC<LegacyPairingModalProps> = ({
-  host,
-  onConfirm,
-  onCancel,
-}) => {
+export const LegacyPairingModal: FC<LegacyPairingModalProps> = ({ host, onConfirm, onCancel }) => {
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -55,10 +51,7 @@ export const LegacyPairingModal: FC<LegacyPairingModalProps> = ({
           boxShadow: "0 20px 40px rgba(0,0,0,0.5)",
         }}
       >
-        <div
-          id="legacy-pairing-title"
-          style={{ fontSize: 16, fontWeight: 700, color: "#f8fafc" }}
-        >
+        <div id="legacy-pairing-title" style={{ fontSize: 16, fontWeight: 700, color: "#f8fafc" }}>
           Legacy Pairing Required
         </div>
         <div style={{ fontSize: 13, color: "#9ca3af", lineHeight: 1.5 }}>
@@ -75,7 +68,8 @@ export const LegacyPairingModal: FC<LegacyPairingModalProps> = ({
             lineHeight: 1.5,
           }}
         >
-          <strong>Security Warning:</strong> A PIN sent this way can be intercepted by someone on the same network.
+          <strong>Security Warning:</strong> A PIN sent this way can be intercepted by someone on
+          the same network.
         </div>
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
           <button

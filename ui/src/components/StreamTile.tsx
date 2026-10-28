@@ -165,154 +165,169 @@ export const StreamTile: FC<StreamTileProps> = ({
     }
   }, []);
 
-  const scheduleReconnect = useCallback((reason: string) => {
-    if (!aliveRef.current) {
-      return;
-    }
-    if (reconnectsRef.current >= MAX_RECONNECTS) {
-      setStatus("error");
-      setMessage(`${reason}. Gave up after ${MAX_RECONNECTS} attempts.`);
-      return;
-    }
-    reconnectsRef.current += 1;
-    const delayMs = Math.min(10_000, 500 * 2 ** (reconnectsRef.current - 1));
-    setAttempt(reconnectsRef.current);
-    setStatus("reconnecting");
-    setMessage(`${reason}. Reconnecting (${reconnectsRef.current}/${MAX_RECONNECTS})…`);
-    window.clearTimeout(reconnectTimerRef.current);
-    reconnectTimerRef.current = window.setTimeout(() => {
-      runSerial(() => connectRef.current());
-    }, delayMs);
-  }, [runSerial]);
+  const scheduleReconnect = useCallback(
+    (reason: string) => {
+      if (!aliveRef.current) {
+        return;
+      }
+      if (reconnectsRef.current >= MAX_RECONNECTS) {
+        setStatus("error");
+        setMessage(`${reason}. Gave up after ${MAX_RECONNECTS} attempts.`);
+        return;
+      }
+      reconnectsRef.current += 1;
+      const delayMs = Math.min(10_000, 500 * 2 ** (reconnectsRef.current - 1));
+      setAttempt(reconnectsRef.current);
+      setStatus("reconnecting");
+      setMessage(`${reason}. Reconnecting (${reconnectsRef.current}/${MAX_RECONNECTS})…`);
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = window.setTimeout(() => {
+        runSerial(() => connectRef.current());
+      }, delayMs);
+    },
+    [runSerial],
+  );
 
-  const connect = useCallback(async (allowLegacyOnce = false) => {
-    if (!aliveRef.current) {
-      return;
-    }
-    closeDecoder();
-    if (typeof VideoDecoder === "undefined") {
-      setStatus("error");
-      setMessage("This WebView cannot decode video (WebCodecs missing).");
-      return;
-    }
-    const decoder = new VideoDecoder({
-      output: (frame) => {
-        const queue = queueRef.current;
-        queue.push(frame);
-        while (queue.length > MAX_QUEUED_FRAMES) {
-          queue.shift()?.close();
-        }
-        if (!drawRequestedRef.current) {
-          drawRequestedRef.current = true;
-          requestAnimationFrame(drawLatest);
-        }
-      },
-      error: (error) => {
-        console.warn(`stream ${streamId} decoder error`, error);
-        void ipc("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
-      },
-    });
-    decoderRef.current = decoder;
-    let needKeyframe = true;
-
-    const channel = new Channel<ArrayBuffer>();
-    channel.onmessage = (buffer: ArrayBuffer) => {
-      const bytes = new Uint8Array(buffer);
-      if (playerRef.current?.handle(bytes)) {
+  const connect = useCallback(
+    async (allowLegacyOnce = false) => {
+      if (!aliveRef.current) {
         return;
       }
-      if (bytes[0] !== VIDEO_MESSAGE_KIND || bytes.length < 13) {
-        return;
-      }
-      const active = decoderRef.current;
-      if (!active || active !== decoder || active.state !== "configured") {
-        return;
-      }
-      const keyframe = ((bytes[1] ?? 0) & 1) !== 0;
-      if (needKeyframe && !keyframe) {
-        return;
-      }
-      needKeyframe = false;
-      const view = new DataView(buffer);
-      try {
-        active.decode(
-          new EncodedVideoChunk({
-            type: keyframe ? "key" : "delta",
-            timestamp: Number(view.getBigUint64(4, false)),
-            data: bytes.subarray(12),
-          }),
-        );
-      } catch (error: unknown) {
-        console.warn(`stream ${streamId} decode failed`, error);
-        needKeyframe = true;
-        void ipc("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
-      }
-    };
-
-    try {
-      const result = await ipc("connect_orchard_stream", {
-        host,
-        port,
-        width: 1280,
-        height: 720,
-        fps: 60,
-        bitrateKbps: 8_000,
-        codec: CODEC_H264,
-        codecMask: CODEC_MASK_H264,
-        quality: 72,
-        matchRefresh: false,
-        transport: "udp",
-        pairingKey: pairingCode?.trim() ? pairingCode.trim() : null,
-        allowLegacyPairing: allowLegacyOnce ? true : null,
-        streamId,
-        onFrame: channel,
-      });
-      if (!isAlive()) {
-        // Unmounted while connecting; the queued cleanup disconnects the stream.
-        return;
-      }
-      decoder.configure({
-        codec: avcCodec(result.width, result.height, result.fps),
-        optimizeForLatency: true,
-        hardwareAcceleration: "prefer-hardware",
-      });
-      // Windows hosts take pointer positions in desktop points, macOS hosts in
-      // video pixels; the handshake says which.
-      sizeRef.current = result.pointerInPoints
-        ? { width: result.pointWidth, height: result.pointHeight }
-        : { width: result.width, height: result.height };
-      reconnectsRef.current = 0;
-      setAttempt(0);
-      setInfo(result);
-      setStatus("live");
-      setMessage("");
-      void ipc("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
-      if (audioOnRef.current) {
-        requestAudio(true);
-      }
-    } catch (error: unknown) {
       closeDecoder();
-      if (!isAlive()) {
+      if (typeof VideoDecoder === "undefined") {
+        setStatus("error");
+        setMessage("This WebView cannot decode video (WebCodecs missing).");
         return;
       }
-      const reason = String(error);
-      if (!allowLegacyOnce && isLegacyPairingRequired(error)) {
-        setShowLegacyConsent(true);
+      const decoder = new VideoDecoder({
+        output: (frame) => {
+          const queue = queueRef.current;
+          queue.push(frame);
+          while (queue.length > MAX_QUEUED_FRAMES) {
+            queue.shift()?.close();
+          }
+          if (!drawRequestedRef.current) {
+            drawRequestedRef.current = true;
+            requestAnimationFrame(drawLatest);
+          }
+        },
+        error: (error) => {
+          console.warn(`stream ${streamId} decoder error`, error);
+          void ipc("request_orchard_keyframe", { streamId }).catch(
+            warnOnReject("request_orchard_keyframe"),
+          );
+        },
+      });
+      decoderRef.current = decoder;
+      let needKeyframe = true;
+
+      const channel = new Channel<ArrayBuffer>();
+      channel.onmessage = (buffer: ArrayBuffer) => {
+        const bytes = new Uint8Array(buffer);
+        if (playerRef.current?.handle(bytes)) {
+          return;
+        }
+        if (bytes[0] !== VIDEO_MESSAGE_KIND || bytes.length < 13) {
+          return;
+        }
+        const active = decoderRef.current;
+        if (!active || active !== decoder || active.state !== "configured") {
+          return;
+        }
+        const keyframe = ((bytes[1] ?? 0) & 1) !== 0;
+        if (needKeyframe && !keyframe) {
+          return;
+        }
+        needKeyframe = false;
+        const view = new DataView(buffer);
+        try {
+          active.decode(
+            new EncodedVideoChunk({
+              type: keyframe ? "key" : "delta",
+              timestamp: Number(view.getBigUint64(4, false)),
+              data: bytes.subarray(12),
+            }),
+          );
+        } catch (error: unknown) {
+          console.warn(`stream ${streamId} decode failed`, error);
+          needKeyframe = true;
+          void ipc("request_orchard_keyframe", { streamId }).catch(
+            warnOnReject("request_orchard_keyframe"),
+          );
+        }
+      };
+
+      try {
+        const result = await ipc("connect_orchard_stream", {
+          host,
+          port,
+          width: 1280,
+          height: 720,
+          fps: 60,
+          bitrateKbps: 8_000,
+          codec: CODEC_H264,
+          codecMask: CODEC_MASK_H264,
+          quality: 72,
+          matchRefresh: false,
+          transport: "udp",
+          pairingKey: pairingCode?.trim() ? pairingCode.trim() : null,
+          allowLegacyPairing: allowLegacyOnce ? true : null,
+          streamId,
+          onFrame: channel,
+        });
+        if (!isAlive()) {
+          // Unmounted while connecting; the queued cleanup disconnects the stream.
+          return;
+        }
+        decoder.configure({
+          codec: avcCodec(result.width, result.height, result.fps),
+          optimizeForLatency: true,
+          hardwareAcceleration: "prefer-hardware",
+        });
+        // Windows hosts take pointer positions in desktop points, macOS hosts in
+        // video pixels; the handshake says which.
+        sizeRef.current = result.pointerInPoints
+          ? { width: result.pointWidth, height: result.pointHeight }
+          : { width: result.width, height: result.height };
+        reconnectsRef.current = 0;
+        setAttempt(0);
+        setInfo(result);
+        setStatus("live");
+        setMessage("");
+        void ipc("request_orchard_keyframe", { streamId }).catch(
+          warnOnReject("request_orchard_keyframe"),
+        );
+        if (audioOnRef.current) {
+          requestAudio(true);
+        }
+      } catch (error: unknown) {
+        closeDecoder();
+        if (!isAlive()) {
+          return;
+        }
+        const reason = String(error);
+        if (!allowLegacyOnce && isLegacyPairingRequired(error)) {
+          setShowLegacyConsent(true);
+          setStatus("error");
+          setMessage(reason);
+          return;
+        }
+        // A busy host (which is also how a refused viewer is reported) or a bad
+        // pairing code will not change in a few seconds. Network errors such as
+        // "connection refused" while a host restarts are retried.
+        if (
+          reconnectsRef.current > 0 &&
+          !/already streaming|rejected the request|pairing/i.test(reason)
+        ) {
+          scheduleReconnect(reason);
+          return;
+        }
         setStatus("error");
         setMessage(reason);
-        return;
       }
-      // A busy host (which is also how a refused viewer is reported) or a bad
-      // pairing code will not change in a few seconds. Network errors such as
-      // "connection refused" while a host restarts are retried.
-      if (reconnectsRef.current > 0 && !/already streaming|rejected the request|pairing/i.test(reason)) {
-        scheduleReconnect(reason);
-        return;
-      }
-      setStatus("error");
-      setMessage(reason);
-    }
-  }, [closeDecoder, drawLatest, host, pairingCode, port, requestAudio, scheduleReconnect, streamId]);
+    },
+    [closeDecoder, drawLatest, host, pairingCode, port, requestAudio, scheduleReconnect, streamId],
+  );
 
   useEffect(() => {
     connectRef.current = connect;
@@ -342,7 +357,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       reconnectsRef.current = Math.max(reconnectsRef.current, 0);
       scheduleReconnect("The host closed the stream");
     },
-    [closeDecoder, scheduleReconnect, streamId]
+    [closeDecoder, scheduleReconnect, streamId],
   );
 
   // Pointer and keyboard input go to the tile that has focus.
@@ -365,11 +380,16 @@ export const StreamTile: FC<StreamTileProps> = ({
     const toFramebuffer = (event: { clientX: number; clientY: number }) => {
       const rect = canvas.getBoundingClientRect();
       return {
-        x: clampU16(((event.clientX - rect.left) / Math.max(1, rect.width)) * sizeRef.current.width),
-        y: clampU16(((event.clientY - rect.top) / Math.max(1, rect.height)) * sizeRef.current.height),
+        x: clampU16(
+          ((event.clientX - rect.left) / Math.max(1, rect.width)) * sizeRef.current.width,
+        ),
+        y: clampU16(
+          ((event.clientY - rect.top) / Math.max(1, rect.height)) * sizeRef.current.height,
+        ),
       };
     };
-    const buttonBit = (button: number) => (button === 0 ? 1 : button === 2 ? 2 : button === 1 ? 4 : 0);
+    const buttonBit = (button: number) =>
+      button === 0 ? 1 : button === 2 ? 2 : button === 1 ? 4 : 0;
 
     const onMove = (event: PointerEvent) => {
       const { x, y } = toFramebuffer(event);
@@ -403,7 +423,9 @@ export const StreamTile: FC<StreamTileProps> = ({
     const onContextMenu = (event: MouseEvent) => event.preventDefault();
     const held = heldKeysRef.current;
     const sendKey = (domCode: string, keyChar: string | null, down: boolean) => {
-      void ipc("send_orchard_key", { domCode, keyChar, down, streamId }).catch(warnOnReject("send_orchard_key"));
+      void ipc("send_orchard_key", { domCode, keyChar, down, streamId }).catch(
+        warnOnReject("send_orchard_key"),
+      );
     };
     const releaseAllKeys = () => {
       for (const [domCode, keyChar] of held) {
@@ -531,24 +553,24 @@ export const StreamTile: FC<StreamTileProps> = ({
               {audioOn ? "🔊" : "🔇"}
             </button>
           )}
-        <button
-          onClick={(event) => {
-            event.stopPropagation();
-            onClose();
-          }}
-          style={{
-            pointerEvents: "auto",
-            background: "rgba(0,0,0,0.45)",
-            color: "#e5e7eb",
-            border: "none",
-            borderRadius: 4,
-            cursor: "pointer",
-            padding: "1px 7px",
-          }}
-          title="Close stream"
-        >
-          ×
-        </button>
+          <button
+            onClick={(event) => {
+              event.stopPropagation();
+              onClose();
+            }}
+            style={{
+              pointerEvents: "auto",
+              background: "rgba(0,0,0,0.45)",
+              color: "#e5e7eb",
+              border: "none",
+              borderRadius: 4,
+              cursor: "pointer",
+              padding: "1px 7px",
+            }}
+            title="Close stream"
+          >
+            ×
+          </button>
         </span>
       </div>
       {status !== "live" && (
@@ -573,7 +595,9 @@ export const StreamTile: FC<StreamTileProps> = ({
             {status === "reconnecting" && `Reconnecting… (attempt ${attempt})`}
             {status === "error" && "Could not connect"}
           </div>
-          {message && <div style={{ fontSize: 11, color: "#9ca3af", maxWidth: 360 }}>{message}</div>}
+          {message && (
+            <div style={{ fontSize: 11, color: "#9ca3af", maxWidth: 360 }}>{message}</div>
+          )}
           {status === "error" && (
             <button
               onClick={retry}

@@ -65,7 +65,12 @@ export interface PeerDisconnectedPayload {
 
 export type PeerOsKind = "macos" | "windows" | "linux" | "unknown";
 export type PeerProtocol = "rfb" | "orchard-stream";
-export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
+export type ConnectionStatus =
+  | "disconnected"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "error";
 
 export interface SavedPeerProfile {
   id: string;
@@ -183,10 +188,7 @@ export interface DisplayInfo {
   scale_factor: number;
 }
 
-export type HostAuthMode =
-  | "None"
-  | { Pin: string }
-  | { Password: string };
+export type HostAuthMode = "None" | { Pin: string } | { Password: string };
 
 export interface StartHostRequest {
   display_id: number;
@@ -344,13 +346,32 @@ export type MacSystemGesture =
 
 export type ControlMessage =
   | { Hello: { client_name: string; quality_mode: StreamingQualityMode } }
-  | { Welcome: { server_name: string; width: number; height: number; fps: number; chosen_codec: number } }
+  | {
+      Welcome: {
+        server_name: string;
+        width: number;
+        height: number;
+        fps: number;
+        chosen_codec: number;
+      };
+    }
   | { PointerInput: { button_mask: number; x: number; y: number } }
   | { KeyInput: { down: boolean; keysym: number } }
-  | { QoSFeedback: { rtt_ms: number; decode_time_ms: number; packet_loss_pct: number; fps: number } }
+  | {
+      QoSFeedback: { rtt_ms: number; decode_time_ms: number; packet_loss_pct: number; fps: number };
+    }
   | { Ping: { timestamp_us: number } }
   | { Pong: { timestamp_us: number } }
-  | { FileChunk: { transfer_id: number; file_name: string; offset: number; total_bytes: number; data: number[]; is_last: boolean } };
+  | {
+      FileChunk: {
+        transfer_id: number;
+        file_name: string;
+        offset: number;
+        total_bytes: number;
+        data: number[];
+        is_last: boolean;
+      };
+    };
 
 /**
  * Every Tauri command the UI calls: its arguments (camelCase, without the Rust-side
@@ -367,16 +388,31 @@ export interface IpcCommands {
   };
   disconnect_mac: { args: { macId: string }; result: void };
   discover_macs: { args: null; result: DiscoveredPeer[] };
-  stream_frames: { args: { macId: string; channelId: string; onFrame: Channel<ArrayBuffer> }; result: void };
+  stream_frames: {
+    args: { macId: string; channelId: string; onFrame: Channel<ArrayBuffer> };
+    result: void;
+  };
   detach_frame_stream: { args: { macId: string; channelId: string }; result: void };
-  send_pointer_event: { args: { macId: string; buttonMask: number; x: number; y: number }; result: void };
-  send_wheel_event: { args: { macId: string; x: number; y: number; deltaX: number; deltaY: number }; result: void };
-  send_windows_key: { args: { macId: string; domCode: string; keyChar: string | null; down: boolean }; result: void };
+  send_pointer_event: {
+    args: { macId: string; buttonMask: number; x: number; y: number };
+    result: void;
+  };
+  send_wheel_event: {
+    args: { macId: string; x: number; y: number; deltaX: number; deltaY: number };
+    result: void;
+  };
+  send_windows_key: {
+    args: { macId: string; domCode: string; keyChar: string | null; down: boolean };
+    result: void;
+  };
   release_all_keys: { args: { macId: string }; result: void };
   trigger_mac_gesture: { args: { macId: string; gesture: MacSystemGesture }; result: void };
   send_clipboard_to_mac: { args: { macId: string; text: string }; result: void };
   switch_remote_display: { args: { macId: string; displayId: number }; result: void };
-  transfer_file_to_peer: { args: { macId: string; fileName: string; data: number[] }; result: string };
+  transfer_file_to_peer: {
+    args: { macId: string; fileName: string; data: number[] };
+    result: string;
+  };
   /**
    * Raw-body upload: the bytes travel as the IPC request body
    * (`Uint8Array`/`ArrayBuffer`) and the metadata rides in the percent-encoded
@@ -385,14 +421,20 @@ export interface IpcCommands {
    * `lib/ipc.ts`, not through the JSON-argument helper.
    */
   transfer_file_to_peer_bytes: { args: null; result: string };
-  set_streaming_quality_mode: { args: { macId: string | null; mode: StreamingQualityMode }; result: void };
+  set_streaming_quality_mode: {
+    args: { macId: string | null; mode: StreamingQualityMode };
+    result: void;
+  };
   get_streaming_metrics: { args: { macId: string | null }; result: StreamingMetrics };
   report_qos_feedback: { args: { macId?: string | null; feedback: ControlMessage }; result: void };
   set_terminal_passthrough: { args: { enabled: boolean }; result: void };
   set_viewport_capture_active: { args: { active: boolean }; result: void };
   // Saved peers
   list_saved_peers: { args: null; result: SavedPeerProfile[] };
-  upsert_saved_peer: { args: { profile: SavedPeerProfile; password: string | null }; result: SavedPeerProfile };
+  upsert_saved_peer: {
+    args: { profile: SavedPeerProfile; password: string | null };
+    result: SavedPeerProfile;
+  };
   remove_saved_peer: { args: { peerId: string }; result: void };
   get_saved_password: { args: { peerId: string }; result: string | null };
   // OrchardStream client
@@ -420,7 +462,10 @@ export interface IpcCommands {
   disconnect_orchard_stream: { args: { streamId?: string | null }; result: void };
   request_orchard_keyframe: { args: { streamId?: string | null }; result: void };
   request_orchard_clipboard: { args: { streamId?: string | null }; result: void };
-  send_orchard_clipboard: { args: { text?: string | null; streamId?: string | null }; result: number };
+  send_orchard_clipboard: {
+    args: { text?: string | null; streamId?: string | null };
+    result: number;
+  };
   send_orchard_pointer: {
     args: {
       x: number;
@@ -437,7 +482,10 @@ export interface IpcCommands {
     args: { domCode: string; keyChar: string | null; down: boolean; streamId?: string | null };
     result: void;
   };
-  send_orchard_keysym: { args: { down: boolean; keysym: number; streamId?: string | null }; result: void };
+  send_orchard_keysym: {
+    args: { down: boolean; keysym: number; streamId?: string | null };
+    result: void;
+  };
   send_orchard_gamepad: {
     args: {
       id: number;
@@ -452,7 +500,10 @@ export interface IpcCommands {
     };
     result: void;
   };
-  set_orchard_audio: { args: { enabled: boolean; opus: boolean; streamId?: string | null }; result: void };
+  set_orchard_audio: {
+    args: { enabled: boolean; opus: boolean; streamId?: string | null };
+    result: void;
+  };
   set_orchard_bitrate: { args: { bitrateKbps: number; streamId?: string | null }; result: void };
   get_orchard_stream_metrics: { args: { streamId?: string | null }; result: StreamMetrics };
   // Hosting from this PC
@@ -495,7 +546,10 @@ export interface IpcCommands {
     result: NativeVideoStats;
   };
   disable_native_video: { args: null; result: void };
-  set_native_video_frame: { args: { x: number; y: number; width: number; height: number }; result: void };
+  set_native_video_frame: {
+    args: { x: number; y: number; width: number; height: number };
+    result: void;
+  };
   set_native_relative: { args: { enabled: boolean }; result: void };
   native_video_stats: { args: null; result: NativeVideoStats };
   native_video_supports_codec: { args: { codec: number }; result: boolean };

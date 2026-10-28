@@ -48,9 +48,7 @@ export const HostControlPanel: FC = () => {
   }, [expiresAtMs]);
 
   const remainingSeconds =
-    expiresAtMs !== null
-      ? Math.max(0, Math.ceil((expiresAtMs - currentTime) / 1000))
-      : null;
+    expiresAtMs !== null ? Math.max(0, Math.ceil((expiresAtMs - currentTime) / 1000)) : null;
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -104,26 +102,46 @@ export const HostControlPanel: FC = () => {
     };
   }, [refreshStatus]);
 
-  useIpcEvent("host-started", () => {
-    void refreshStatus().catch(warnOnReject("refreshStatus"));
-  }, [refreshStatus]);
+  useIpcEvent(
+    "host-started",
+    () => {
+      void refreshStatus().catch(warnOnReject("refreshStatus"));
+    },
+    [refreshStatus],
+  );
 
-  useIpcEvent("host-stopped", () => {
-    clearPanelState();
-    void refreshStatus().catch(warnOnReject("refreshStatus"));
-  }, [clearPanelState, refreshStatus]);
+  useIpcEvent(
+    "host-stopped",
+    () => {
+      clearPanelState();
+      void refreshStatus().catch(warnOnReject("refreshStatus"));
+    },
+    [clearPanelState, refreshStatus],
+  );
 
-  useIpcEvent("host-guest-connected", () => {
-    void refreshStatus().catch(warnOnReject("refreshStatus"));
-  }, [refreshStatus]);
+  useIpcEvent(
+    "host-guest-connected",
+    () => {
+      void refreshStatus().catch(warnOnReject("refreshStatus"));
+    },
+    [refreshStatus],
+  );
 
-  useIpcEvent("host-guest-disconnected", () => {
-    void refreshStatus().catch(warnOnReject("refreshStatus"));
-  }, [refreshStatus]);
+  useIpcEvent(
+    "host-guest-disconnected",
+    () => {
+      void refreshStatus().catch(warnOnReject("refreshStatus"));
+    },
+    [refreshStatus],
+  );
 
-  useIpcEvent("host-display-switched", () => {
-    void refreshStatus().catch(warnOnReject("refreshStatus"));
-  }, [refreshStatus]);
+  useIpcEvent(
+    "host-display-switched",
+    () => {
+      void refreshStatus().catch(warnOnReject("refreshStatus"));
+    },
+    [refreshStatus],
+  );
 
   useIpcEvent("host-pin-updated", (payload) => {
     if (payload.active && payload.pin) {
@@ -247,7 +265,8 @@ export const HostControlPanel: FC = () => {
 
   const copyInviteLink = async () => {
     if (!livePin) return;
-    const bestIp = hostAddresses.find((a) => a.is_vpn_or_tailscale)?.ip || hostAddresses[0]?.ip || "127.0.0.1";
+    const bestIp =
+      hostAddresses.find((a) => a.is_vpn_or_tailscale)?.ip || hostAddresses[0]?.ip || "127.0.0.1";
     const port = hostStatus?.bound_port || 5901;
     const invite = `orchardpane://${bestIp}:${port}?pin=${livePin}`;
     try {
@@ -277,7 +296,8 @@ export const HostControlPanel: FC = () => {
           Share This Screen
         </h2>
         <p style={{ margin: 0, color: "#94a3b8", fontSize: "0.9375rem", lineHeight: 1.5 }}>
-          Broadcast your display with ultra-low latency hardware encoding. Macs, Windows PCs, and mobile devices on your Wi-Fi can view and optionally control this machine.
+          Broadcast your display with ultra-low latency hardware encoding. Macs, Windows PCs, and
+          mobile devices on your Wi-Fi can view and optionally control this machine.
         </p>
       </div>
 
@@ -309,7 +329,14 @@ export const HostControlPanel: FC = () => {
           transition: "border-color 0.3s, box-shadow 0.3s",
         }}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: "20px",
+          }}
+        >
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             <span
               style={{
@@ -356,16 +383,42 @@ export const HostControlPanel: FC = () => {
           {pinActive && livePin ? (
             <>
               <div>
-                <div style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                <div
+                  style={{
+                    fontSize: "0.75rem",
+                    color: "#64748b",
+                    fontWeight: 600,
+                    textTransform: "uppercase",
+                    letterSpacing: "0.5px",
+                  }}
+                >
                   Pairing PIN (Give to viewer)
                 </div>
-                <div style={{ fontSize: "1.75rem", fontWeight: 800, color: "#38bdf8", letterSpacing: "4px", fontFamily: "monospace", marginTop: "4px" }}>
+                <div
+                  style={{
+                    fontSize: "1.75rem",
+                    fontWeight: 800,
+                    color: "#38bdf8",
+                    letterSpacing: "4px",
+                    fontFamily: "monospace",
+                    marginTop: "4px",
+                  }}
+                >
                   {livePin.slice(0, 3)} {livePin.slice(3)}
                 </div>
-                <div style={{ fontSize: "0.75rem", color: "#94a3b8", marginTop: "4px", display: "flex", gap: "10px" }}>
+                <div
+                  style={{
+                    fontSize: "0.75rem",
+                    color: "#94a3b8",
+                    marginTop: "4px",
+                    display: "flex",
+                    gap: "10px",
+                  }}
+                >
                   {remainingSeconds !== null && (
                     <span>
-                      expires in {String(Math.floor(remainingSeconds / 60)).padStart(2, "0")}:{String(remainingSeconds % 60).padStart(2, "0")}
+                      expires in {String(Math.floor(remainingSeconds / 60)).padStart(2, "0")}:
+                      {String(remainingSeconds % 60).padStart(2, "0")}
                     </span>
                   )}
                   {attemptsRemaining !== null && (
@@ -412,7 +465,15 @@ export const HostControlPanel: FC = () => {
             </>
           ) : (
             <div>
-              <div style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px" }}>
+              <div
+                style={{
+                  fontSize: "0.75rem",
+                  color: "#64748b",
+                  fontWeight: 600,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.5px",
+                }}
+              >
                 Pairing PIN
               </div>
               <div style={{ fontSize: "0.875rem", color: "#94a3b8", marginTop: "6px" }}>
@@ -425,8 +486,23 @@ export const HostControlPanel: FC = () => {
         {/* Network Addresses & Invite Link */}
         {hostAddresses.length > 0 && (
           <div style={{ marginBottom: "20px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-              <span style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "8px",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "0.75rem",
+                  color: "#64748b",
+                  fontWeight: 600,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.5px",
+                }}
+              >
                 Network IP Addresses
               </span>
               <div style={{ display: "flex", gap: "8px" }}>
@@ -435,7 +511,9 @@ export const HostControlPanel: FC = () => {
                     onClick={() => void copyInviteLink()}
                     style={{
                       background: copiedLink ? "#10b981" : "rgba(59, 130, 246, 0.15)",
-                      border: copiedLink ? "1px solid #10b981" : "1px solid rgba(59, 130, 246, 0.3)",
+                      border: copiedLink
+                        ? "1px solid #10b981"
+                        : "1px solid rgba(59, 130, 246, 0.3)",
                       color: copiedLink ? "#fff" : "#60a5fa",
                       borderRadius: "6px",
                       padding: "4px 10px",
@@ -472,7 +550,9 @@ export const HostControlPanel: FC = () => {
                   key={addr.ip}
                   style={{
                     background: addr.is_vpn_or_tailscale ? "rgba(168, 85, 247, 0.15)" : "#080c14",
-                    border: addr.is_vpn_or_tailscale ? "1px solid rgba(168, 85, 247, 0.3)" : "1px solid #1e293b",
+                    border: addr.is_vpn_or_tailscale
+                      ? "1px solid rgba(168, 85, 247, 0.3)"
+                      : "1px solid #1e293b",
                     color: addr.is_vpn_or_tailscale ? "#c084fc" : "#94a3b8",
                     padding: "4px 8px",
                     borderRadius: "6px",
@@ -497,7 +577,16 @@ export const HostControlPanel: FC = () => {
         {/* Connected Viewers */}
         {running && hostStatus && hostStatus.guests.length > 0 && (
           <div style={{ marginBottom: "20px" }}>
-            <div style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: "8px" }}>
+            <div
+              style={{
+                fontSize: "0.75rem",
+                color: "#64748b",
+                fontWeight: 600,
+                textTransform: "uppercase",
+                letterSpacing: "0.5px",
+                marginBottom: "8px",
+              }}
+            >
               Connected Viewers ({hostStatus.guests.length})
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
@@ -515,7 +604,9 @@ export const HostControlPanel: FC = () => {
                   }}
                 >
                   <div>
-                    <div style={{ fontWeight: 600, color: "#f8fafc", fontSize: "0.875rem" }}>{guest.id}</div>
+                    <div style={{ fontWeight: 600, color: "#f8fafc", fontSize: "0.875rem" }}>
+                      {guest.id}
+                    </div>
                     <div style={{ fontSize: "0.75rem", color: "#64748b" }}>IP: {guest.addr}</div>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -570,7 +661,9 @@ export const HostControlPanel: FC = () => {
             fontWeight: 700,
             fontSize: "1.0625rem",
             cursor: busy ? "not-allowed" : "pointer",
-            boxShadow: running ? "0 4px 16px rgba(220, 38, 38, 0.3)" : "0 4px 16px rgba(37, 99, 235, 0.3)",
+            boxShadow: running
+              ? "0 4px 16px rgba(220, 38, 38, 0.3)"
+              : "0 4px 16px rgba(37, 99, 235, 0.3)",
             transition: "all 0.2s",
           }}
         >
@@ -599,7 +692,15 @@ export const HostControlPanel: FC = () => {
         {/* Monitor Selector */}
         {displays.length > 1 && (
           <div>
-            <label style={{ display: "block", fontSize: "0.8125rem", color: "#94a3b8", marginBottom: "8px", fontWeight: 600 }}>
+            <label
+              style={{
+                display: "block",
+                fontSize: "0.8125rem",
+                color: "#94a3b8",
+                marginBottom: "8px",
+                fontWeight: 600,
+              }}
+            >
               Select Monitor
             </label>
             <select
@@ -628,7 +729,15 @@ export const HostControlPanel: FC = () => {
 
         {/* Mode Preset Selector */}
         <div>
-          <label style={{ display: "block", fontSize: "0.8125rem", color: "#94a3b8", marginBottom: "8px", fontWeight: 600 }}>
+          <label
+            style={{
+              display: "block",
+              fontSize: "0.8125rem",
+              color: "#94a3b8",
+              marginBottom: "8px",
+              fontWeight: 600,
+            }}
+          >
             Optimization Preset
           </label>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
@@ -673,7 +782,16 @@ export const HostControlPanel: FC = () => {
 
         {/* Security / Permission Checkboxes */}
         <div style={{ display: "flex", flexDirection: "column", gap: "12px", paddingTop: "8px" }}>
-          <label style={{ display: "flex", alignItems: "center", gap: "12px", fontSize: "0.875rem", color: "#cbd5e1", cursor: "pointer" }}>
+          <label
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "12px",
+              fontSize: "0.875rem",
+              color: "#cbd5e1",
+              cursor: "pointer",
+            }}
+          >
             <input
               type="checkbox"
               checked={askFirst}
@@ -682,7 +800,16 @@ export const HostControlPanel: FC = () => {
             />
             Ask for approval before each viewer connects
           </label>
-          <label style={{ display: "flex", alignItems: "center", gap: "12px", fontSize: "0.875rem", color: "#cbd5e1", cursor: "pointer" }}>
+          <label
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "12px",
+              fontSize: "0.875rem",
+              color: "#cbd5e1",
+              cursor: "pointer",
+            }}
+          >
             <input
               type="checkbox"
               checked={viewOnly}
