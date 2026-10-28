@@ -611,12 +611,11 @@ final class ClientSession {
         } else {
             framePacer = nil
         }
-        capturer.onFrame = { [weak self, weak encoder] pixelBuffer, time in
-            let captureStartUs = hostMonotonicMicros()
+        capturer.onFrame = { [weak self, weak encoder] pixelBuffer, time, acquisitionStartUs in
             guard let self else { return }
             if let pacer = self.framePacer {
                 pacer.submit(
-                    pixelBuffer, captureUs: Self.elapsedMicroseconds(since: captureStartUs))
+                    pixelBuffer, captureUs: Self.elapsedMicroseconds(since: acquisitionStartUs))
                 return
             }
             guard let encoder else { return }
@@ -627,7 +626,7 @@ final class ClientSession {
             encoder.encode(pixelBuffer: pixelBuffer,
                            ptsMicros: micros,
                            captureHostUs: hostMonotonicMicros(),
-                           captureUs: Self.elapsedMicroseconds(since: captureStartUs))
+                           captureUs: Self.elapsedMicroseconds(since: acquisitionStartUs))
         }
         capturer.onAudio = { [weak self, weak encoder] samples in
             guard let self, let encoder else { return }

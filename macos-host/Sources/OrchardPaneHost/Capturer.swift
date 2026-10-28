@@ -11,7 +11,7 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     private var configuration: SCStreamConfiguration?
     private let sampleQueue = DispatchQueue(label: "orchardpane.capture", qos: .userInteractive)
 
-    var onFrame: ((CVPixelBuffer, CMTime) -> Void)?
+    var onFrame: ((CVPixelBuffer, CMTime, UInt64) -> Void)?
     var onError: ((String) -> Void)?
     var onAudio: ((AudioSamples) -> Void)?
 
@@ -110,6 +110,10 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             if let audio = AudioCapture.samples(sampleBuffer) { onAudio?(audio) }
             return
         }
+        // Start the capture stage at the ScreenCaptureKit callback entry. The
+        // GPU copy happens inside ScreenCaptureKit before this point and is not
+        // observable from here; the reported value is the acquirable part.
+        let acquisitionStartUs = hostMonotonicMicros()
         guard type == .screen, sampleBuffer.isValid else { return }
 
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
@@ -127,7 +131,7 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             let format = CVPixelBufferGetPixelFormatType(pixelBuffer)
             log("capture buffer: \(CVPixelBufferGetWidth(pixelBuffer))x\(CVPixelBufferGetHeight(pixelBuffer)) format=0x\(String(format: "%08x", format))")
         }
-        onFrame?(pixelBuffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+        onFrame?(pixelBuffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer), acquisitionStartUs)
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {

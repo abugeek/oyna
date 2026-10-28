@@ -397,12 +397,15 @@ func runSelfTest(_ options: HostOptions) throws {
         handle.write(frame.data)
         stats.record(bytes: frame.count, keyframe: frame.keyframe)
     }
-    capturer.onFrame = { buffer, time in
+    capturer.onFrame = { buffer, time, acquisitionStartUs in
         let seconds = CMTimeGetSeconds(time)
         let micros: UInt64 = seconds.isFinite && seconds >= 0 ? UInt64(seconds * 1_000_000) : 0
+        let nowUs = hostMonotonicMicros()
+        let captureUs: UInt64 = nowUs >= acquisitionStartUs ? nowUs - acquisitionStartUs : 0
         encoder.encode(pixelBuffer: buffer,
                        ptsMicros: micros,
-                       captureHostUs: hostMonotonicMicros())
+                       captureHostUs: hostMonotonicMicros(),
+                       captureUs: UInt32(clamping: captureUs))
         stats.recordCapture()
     }
 
