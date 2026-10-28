@@ -373,6 +373,63 @@ class PlaybackClockTest {
     }
 
     @Test
+    fun decodeStallDoesNotLookLikeNetworkJitter() {
+        val steady = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 150_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        val stalling = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 150_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        steady.setFrameRate(60)
+        stalling.setFrameRate(60)
+        var ptsUs = 10_000_000L
+        var seed = 0x5A5AL
+        for (i in 0 until 30 * 10) {
+            ptsUs += 33_333L
+            seed = (seed * 1_103_515_245L + 12_345L) and 0x7FFF_FFFFL
+            val excess = (seed % 8) * 1_000_000L
+            val arrival = ptsUs * 1_000L + 2_000_000_000L + excess
+            steady.videoTargetNanos(ptsUs, arrival + 12_000_000L, arrival)
+            // Decoder output jitters between 10 and 50 ms while the network
+            // arrival trace is identical.
+            val decode = 10_000_000L + (seed % 40) * 1_000_000L
+            stalling.videoTargetNanos(ptsUs, arrival + decode, arrival)
+        }
+        assertEquals(
+            "decoder stalls must not raise the network hold",
+            steady.currentDelayMs,
+            stalling.currentDelayMs,
+        )
+    }
+
+    @Test
+    fun arrivalOutageGrowsHoldImmediately() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 250_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        clock.setFrameRate(60)
+        var ptsUs = 10_000_000L
+        for (i in 0 until 30) {
+            ptsUs += 16_667L
+            val arrival = ptsUs * 1_000L + 2_000_000_000L + 4_000_000L
+            clock.videoTargetNanos(ptsUs, arrival + 13_000_000L, arrival)
+        }
+        ptsUs += 16_667L
+        val burstArrival = ptsUs * 1_000L + 2_000_000_000L + 204_000_000L
+        clock.videoTargetNanos(ptsUs, burstArrival + 13_000_000L, burstArrival)
+        assertTrue(
+            "a 200 ms network outage must grow the hold at once, was ${clock.currentDelayMs} ms",
+            clock.currentDelayMs >= 150L,
+        )
+    }
+
+    @Test
     fun diagnosticReportingProvidesTargetReasonWithoutAllocations() {
         val clock = PlaybackClock(
             minDelayNs = 8_000_000L,

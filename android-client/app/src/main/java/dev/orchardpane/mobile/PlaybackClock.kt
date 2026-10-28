@@ -53,7 +53,7 @@ class PlaybackClock(
     val requiredDelayMs: Long
         get() = synchronized(lock) { lastRequiredDelayNs / 1_000_000L }
 
-    /** 90th percentile excess transit variation across recent history, for telemetry. */
+    /** High-percentile (85th) excess transit variation across recent history, for telemetry. */
     val p90ExcessMs: Long
         get() = synchronized(lock) { lastP90ExcessNs / 1_000_000L }
 
@@ -72,7 +72,7 @@ class PlaybackClock(
     /** Formats a compact diagnostic line for telemetry: 'jitter_target=X because Y'. */
     fun diagnosticSummary(): String = synchronized(lock) {
         "jb=${appliedDelayNs / 1_000_000L} req=${lastRequiredDelayNs / 1_000_000L} " +
-            "p90=${lastP90ExcessNs / 1_000_000L} why=$lastReasonCode " +
+            "p85=${lastP90ExcessNs / 1_000_000L} why=$lastReasonCode " +
             "grows=${controller.growCount} shrinks=${controller.shrinkCount}"
     }
 

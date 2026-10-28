@@ -607,7 +607,7 @@ class MainActivity : ComponentActivity() {
         }
         stats.setExtra {
             "jb=${clock.currentDelayMs} req=${clock.requiredDelayMs} " +
-                "p90=${clock.p90ExcessMs} why=${clock.lastReason} " +
+                "p85=${clock.p90ExcessMs} why=${clock.lastReason} " +
                 "grows=${clock.growEvents} shrinks=${clock.shrinkEvents} " +
                 "aq=${audioPlayer?.queueMs ?: -1} at=${audioPlayer?.targetLeadMs ?: -1} " +
                 "dq=${videoDecoder.queueDepth} " +
@@ -715,6 +715,7 @@ class MainActivity : ComponentActivity() {
                     val report = stats.flush()
                     updatePolicy(report)
                     logAudioSync()
+                    playbackClock?.let { Log.i("OrchardJitter", it.diagnosticSummary()) }
                     if (report.sourceFps > 0) {
                         playbackClock?.setSourceFrameRate(report.sourceFps)
                     }
