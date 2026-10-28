@@ -284,16 +284,32 @@ Six `u32` values followed by two `u16` values:
 The payload is 28 bytes; a receiver accepts a longer payload and ignores the
 tail so a future extension can append fields. A shorter payload is ignored.
 
-### 3.10 `timing` (type 11, 24 bytes)
+### 3.10 `timing` (type 11, 24, 40, or 80 bytes)
 
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 4 | frame PTS (same relative timeline as `video`) |
 | 4 | 8 | host monotonic capture time in microseconds |
 | 12 | 8 | host monotonic send time in microseconds |
-| 20 | 4 | host capture-to-send estimate in microseconds |
+| 20 | 4 | host capture-to-send estimate in microseconds (legacy) |
+| 24 | 4 | host capture stage in microseconds |
+| 28 | 4 | host encode stage in microseconds |
+| 32 | 4 | host send (packetise + queue) stage in microseconds |
+| 36 | 4 | reserved, must be zero |
+| 40 | 12 | host capture window: p50, p95, p99 microseconds |
+| 52 | 12 | host encode window: p50, p95, p99 microseconds |
+| 64 | 12 | host send window: p50, p95, p99 microseconds |
+| 76 | 4 | frames in the host window |
 
 Sent about every 500 ms while streaming. A timing packet never gates video.
+
+Version note (WS-13a): the first 24 bytes are unchanged. A sender may stop at
+24, at 40 (per-frame stage tail), or at 80 (stage tail plus the last completed
+one-second host window). Receivers MUST accept any length of at least 24 and
+ignore bytes they do not know. The stage names and window semantics are defined
+in [`latency-budget.md`](latency-budget.md); the Swift and Kotlin clients
+(WS-13b) must parse the same offsets. This is a compatible extension, not a new
+protocol version: `hello` still advertises version `1`.
 
 ### 3.11 `capabilities` (type 12)
 
@@ -378,7 +394,7 @@ unknown type. It must not close the connection.
 | `pong` | 24 |
 | `nack` | 7 + `1..=255` |
 | `feedback` | 28 |
-| `timing` | 24 |
+| `timing` | 24, 40, or 80 |
 | `capabilities` | 32 KiB |
 | `clipboard` | 65,536 bytes |
 | `notice` | 2,048 bytes |

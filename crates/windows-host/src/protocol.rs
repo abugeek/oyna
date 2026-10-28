@@ -361,6 +361,50 @@ pub fn timing_packet(
     packet(TYPE_TIMING, 0, &payload)
 }
 
+/// Per-frame host stage durations plus the last completed one-second window.
+///
+/// The payload layout is specified in `docs/design/opv1-wire.md` §3.10. The
+/// first 24 bytes stay identical to [`timing_packet`], so older receivers keep
+/// working; the stage tail and the window block are ignored by length-checking
+/// readers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TimingReport {
+    pub capture_us: u32,
+    pub encode_us: u32,
+    pub send_us: u32,
+    /// `[capture, encode, send]` × `[p50, p95, p99]`, in microseconds.
+    pub window_percentiles: [[u32; 3]; 3],
+    pub window_samples: u32,
+}
+
+/// Payload length of a timing packet that carries the stage tail and window.
+pub const TIMING_PACKET_WITH_STAGES_LEN: usize = 80;
+
+pub fn timing_packet_with_stages(
+    pts_us: u32,
+    capture_host_us: u64,
+    send_host_us: u64,
+    capture_to_send_us: u32,
+    report: &TimingReport,
+) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(TIMING_PACKET_WITH_STAGES_LEN);
+    payload.extend_from_slice(&pts_us.to_be_bytes());
+    payload.extend_from_slice(&capture_host_us.to_be_bytes());
+    payload.extend_from_slice(&send_host_us.to_be_bytes());
+    payload.extend_from_slice(&capture_to_send_us.to_be_bytes());
+    payload.extend_from_slice(&report.capture_us.to_be_bytes());
+    payload.extend_from_slice(&report.encode_us.to_be_bytes());
+    payload.extend_from_slice(&report.send_us.to_be_bytes());
+    payload.extend_from_slice(&0u32.to_be_bytes());
+    for stage in report.window_percentiles {
+        for percentile in stage {
+            payload.extend_from_slice(&percentile.to_be_bytes());
+        }
+    }
+    payload.extend_from_slice(&report.window_samples.to_be_bytes());
+    packet(TYPE_TIMING, 0, &payload)
+}
+
 pub fn pong_packet(client_send_us: u64, host_recv_us: u64, host_send_us: u64) -> Vec<u8> {
     let mut payload = Vec::with_capacity(24);
     payload.extend_from_slice(&client_send_us.to_be_bytes());
@@ -797,5 +841,37 @@ mod tests {
         assert_eq!(packet[4], TYPE_GAMEPAD);
         let parsed = GamepadEvent::parse(&packet[HEADER_SIZE..]).unwrap();
         assert_eq!(parsed, event);
+    }
+
+    #[test]
+    fn timing_packet_with_stages_keeps_the_legacy_prefix() {
+        let report = TimingReport {
+            capture_us: 900,
+            encode_us: 3_500,
+            send_us: 120,
+            window_percentiles: [
+                [1_000, 1_100, 1_200],
+                [4_000, 4_300, 4_400],
+                [200, 220, 240],
+            ],
+            window_samples: 58,
+        };
+        let packet = timing_packet_with_stages(42, 1_000, 9_000, 8_000, &report);
+        assert_eq!(packet[4], TYPE_TIMING);
+        let Some(payload) = packet.get(HEADER_SIZE..) else {
+            panic!("timing packet has no payload");
+        };
+        assert_eq!(payload.len(), TIMING_PACKET_WITH_STAGES_LEN);
+        // The first 24 bytes are the legacy payload, unchanged.
+        assert_eq!(&payload[0..4], &42u32.to_be_bytes());
+        assert_eq!(&payload[4..12], &1_000u64.to_be_bytes());
+        assert_eq!(&payload[12..20], &9_000u64.to_be_bytes());
+        assert_eq!(&payload[20..24], &8_000u32.to_be_bytes());
+        assert_eq!(&payload[24..28], &900u32.to_be_bytes());
+        assert_eq!(&payload[28..32], &3_500u32.to_be_bytes());
+        assert_eq!(&payload[32..36], &120u32.to_be_bytes());
+        assert_eq!(&payload[36..40], &0u32.to_be_bytes());
+        assert_eq!(&payload[40..44], &1_000u32.to_be_bytes());
+        assert_eq!(&payload[76..80], &58u32.to_be_bytes());
     }
 }

@@ -67,6 +67,16 @@ use windows_capture::settings::{
     MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings,
 };
 
+/// Host stage durations measured by the capture thread for one frame.
+///
+/// `send_us` is measured inside the sink (packetisation and queue hand-off), so
+/// it is not part of this record.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FrameStages {
+    pub capture_us: u32,
+    pub encode_us: u32,
+}
+
 /// Receives encoded H.264 access units from the capture thread.
 pub trait FrameSink: Send + Sync {
     fn deliver(
@@ -77,6 +87,22 @@ pub trait FrameSink: Send + Sync {
         capture_host_us: u64,
         send_host_us: u64,
     );
+
+    /// Delivers a frame together with its measured host stages.
+    ///
+    /// The default keeps every existing sink (and test double) working; sinks
+    /// that aggregate latency override it.
+    fn deliver_timed(
+        &self,
+        data: &[u8],
+        keyframe: bool,
+        pts_us: u64,
+        capture_host_us: u64,
+        send_host_us: u64,
+        _stages: FrameStages,
+    ) {
+        self.deliver(data, keyframe, pts_us, capture_host_us, send_host_us);
+    }
 }
 
 /// WGC runs in a short-lived child process. WinRT's capture teardown can fault
@@ -88,8 +114,8 @@ const WGC_FRAME_MAGIC: [u8; 4] = *b"OWF1";
 const WGC_RECORD_FRAME: u8 = 1;
 const MAX_WGC_FRAME_BYTES: usize = 64 * 1024 * 1024;
 /// magic + record kind + keyframe byte + two reserved bytes + three u64
-/// timestamps + u32 payload length.
-const WGC_RECORD_HEADER: usize = 4 + 1 + 1 + 2 + 8 + 8 + 8 + 4;
+/// timestamps + two u32 stage durations + u32 payload length.
+const WGC_RECORD_HEADER: usize = 4 + 1 + 1 + 2 + 8 + 8 + 8 + 4 + 4 + 4;
 
 #[derive(Debug)]
 struct WgcFrameRecord<'a> {
@@ -97,6 +123,7 @@ struct WgcFrameRecord<'a> {
     pts_us: u64,
     capture_host_us: u64,
     send_host_us: u64,
+    stages: FrameStages,
     data: &'a [u8],
 }
 
@@ -107,6 +134,7 @@ fn write_frame_record(
     pts_us: u64,
     capture_host_us: u64,
     send_host_us: u64,
+    stages: FrameStages,
 ) -> io::Result<()> {
     let data_len = u32::try_from(data.len()).unwrap_or(u32::MAX);
     let mut header = [0u8; WGC_RECORD_HEADER];
@@ -116,7 +144,9 @@ fn write_frame_record(
     header[8..16].copy_from_slice(&pts_us.to_be_bytes());
     header[16..24].copy_from_slice(&capture_host_us.to_be_bytes());
     header[24..32].copy_from_slice(&send_host_us.to_be_bytes());
-    header[32..36].copy_from_slice(&data_len.to_be_bytes());
+    header[32..36].copy_from_slice(&stages.capture_us.to_be_bytes());
+    header[36..40].copy_from_slice(&stages.encode_us.to_be_bytes());
+    header[40..44].copy_from_slice(&data_len.to_be_bytes());
     writer.write_all(&header)?;
     writer.write_all(data)?;
     writer.flush()
@@ -164,7 +194,7 @@ fn read_frame_record<'a>(
         ));
     }
     let length = u32::from_be_bytes(
-        header[32..36]
+        header[40..44]
             .try_into()
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "record length"))?,
     ) as usize;
@@ -186,11 +216,20 @@ fn read_frame_record<'a>(
         bytes.copy_from_slice(&header[range]);
         u64::from_be_bytes(bytes)
     };
+    let word = |range: std::ops::Range<usize>| -> u32 {
+        let mut bytes = [0u8; 4];
+        bytes.copy_from_slice(&header[range]);
+        u32::from_be_bytes(bytes)
+    };
     Ok(Some(WgcFrameRecord {
         keyframe: header[5] != 0,
         pts_us: value(8..16),
         capture_host_us: value(16..24),
         send_host_us: value(24..32),
+        stages: FrameStages {
+            capture_us: word(32..36),
+            encode_us: word(36..40),
+        },
         data: buffer,
     }))
 }
@@ -224,6 +263,11 @@ impl std::fmt::Debug for CaptureFlags {
             .field("encode_quality", &self.encode_quality)
             .finish_non_exhaustive()
     }
+}
+
+/// Converts a measured duration to whole microseconds, saturating.
+fn micros_u32(duration: Duration) -> u32 {
+    u32::try_from(duration.as_micros()).unwrap_or(u32::MAX)
 }
 
 fn session_epoch(flags: &CaptureFlags, capture_host_us: u64) -> u64 {
@@ -571,12 +615,13 @@ fn start_wgc_worker(
             let mut buffer = Vec::new();
             loop {
                 match read_frame_record(&mut worker_stream, &mut buffer) {
-                    Ok(Some(record)) => sink.deliver(
+                    Ok(Some(record)) => sink.deliver_timed(
                         record.data,
                         record.keyframe,
                         record.pts_us,
                         record.capture_host_us,
                         record.send_host_us,
+                        record.stages,
                     ),
                     Ok(None) => break,
                     Err(error) => {
@@ -774,6 +819,25 @@ impl FrameSink for WgcWorkerSink {
         capture_host_us: u64,
         send_host_us: u64,
     ) {
+        self.deliver_timed(
+            data,
+            keyframe,
+            pts_us,
+            capture_host_us,
+            send_host_us,
+            FrameStages::default(),
+        );
+    }
+
+    fn deliver_timed(
+        &self,
+        data: &[u8],
+        keyframe: bool,
+        pts_us: u64,
+        capture_host_us: u64,
+        send_host_us: u64,
+        stages: FrameStages,
+    ) {
         let Ok(mut stream) = self.stream.lock() else {
             return;
         };
@@ -784,6 +848,7 @@ impl FrameSink for WgcWorkerSink {
             pts_us,
             capture_host_us,
             send_host_us,
+            stages,
         ) {
             tracing::error!(%error, "write WGC worker frame");
         }
@@ -905,6 +970,7 @@ impl GraphicsCaptureApiHandler for WgcCapture {
             let Some(state) = state_opt.as_mut() else {
                 return Ok(());
             };
+            let capture_start = Instant::now();
             // SAFETY: the frame's device context and source texture are live for
             // the callback, and `state.texture` was created from the same device
             // with the frame's description.
@@ -913,6 +979,7 @@ impl GraphicsCaptureApiHandler for WgcCapture {
                     .device_context()
                     .CopyResource(&state.texture, frame.as_raw_texture());
             }
+            let capture_us = micros_u32(capture_start.elapsed());
             let forced = self.flags.force_keyframe.swap(false, Ordering::Relaxed);
             let keyframe = forced || state.frame_count.is_multiple_of(state.gop);
             let pts_us =
@@ -922,6 +989,7 @@ impl GraphicsCaptureApiHandler for WgcCapture {
             } else {
                 NVencPicType::P
             };
+            let encode_start = Instant::now();
             let has_packet = handle_nvenc_picture_result(state.encoder.encode_picture(
                 &state.registered,
                 &state.bitstream,
@@ -932,14 +1000,23 @@ impl GraphicsCaptureApiHandler for WgcCapture {
                 pic_type,
                 None,
             ))?;
+            let encode_us = micros_u32(encode_start.elapsed());
             if has_packet {
                 let lock = state.bitstream.try_lock(true).map_err(wgc_nvenc_error)?;
                 let data = lock.as_slice().to_vec();
                 drop(lock);
                 let send_host_us = host_monotonic_us();
-                self.flags
-                    .sink
-                    .deliver(&data, keyframe, pts_us, capture_host_us, send_host_us);
+                self.flags.sink.deliver_timed(
+                    &data,
+                    keyframe,
+                    pts_us,
+                    capture_host_us,
+                    send_host_us,
+                    FrameStages {
+                        capture_us,
+                        encode_us,
+                    },
+                );
             } else if forced {
                 self.flags.force_keyframe.store(true, Ordering::Relaxed);
             }
@@ -1421,7 +1498,7 @@ impl SessionPipeline {
                     .is_none_or(|last| capture_host_us.saturating_sub(last) >= frame_interval_us);
                 if due {
                     state.last_encoded_capture_us = Some(capture_host_us);
-                    encode_and_send(state, flags, capture_host_us)?;
+                    encode_and_send(state, flags, capture_host_us, 0)?;
                 }
             }
             return Ok(());
@@ -1463,9 +1540,12 @@ impl SessionPipeline {
         let copy_due = state
             .last_copied_capture_us
             .is_none_or(|last| capture_host_us.saturating_sub(last) >= frame_interval_us * 3 / 4);
+        let mut capture_us = 0u32;
         if copy_due || encode_due {
             state.last_copied_capture_us = Some(capture_host_us);
+            let capture_start = Instant::now();
             copy_texture_to_encoder(state, frame.device_context(), frame.texture());
+            capture_us = micros_u32(capture_start.elapsed());
         }
         if !encode_due {
             return Ok(());
@@ -1475,7 +1555,7 @@ impl SessionPipeline {
         // The caller keeps the duplication frame alive until every viewer has
         // consumed its copy; releasing it first can let the GPU copy race with
         // DXGI recycling the source and produce a black frame.
-        encode_and_send(state, flags, capture_host_us)?;
+        encode_and_send(state, flags, capture_host_us, capture_us)?;
         // Duplication can wake only when the desktop changes (for example at
         // 60 Hz on a static test desktop). If the acquisition gap is longer than
         // 1.5 frame intervals, encode a duplicate with the next frame's PTS so
@@ -1485,6 +1565,7 @@ impl SessionPipeline {
                 state,
                 flags,
                 capture_host_us.saturating_add(frame_interval_us),
+                0,
             )?;
             state.last_encoded_capture_us = Some(capture_host_us);
         }
@@ -1745,11 +1826,13 @@ fn encode_and_send(
     state: &mut EncoderState,
     flags: &CaptureFlags,
     capture_host_us: u64,
+    capture_us: u32,
 ) -> Result<(), CaptureError> {
     let forced = flags.force_keyframe.swap(false, Ordering::Relaxed);
     let keyframe = forced || state.frame_count.is_multiple_of(state.gop);
     let pts_us = capture_host_us.saturating_sub(session_epoch(flags, capture_host_us));
     let encode_start = Instant::now();
+    let measured_encode_us;
 
     let frame_bytes = match &mut state.active {
         ActiveEncoder::Nvenc {
@@ -1772,6 +1855,7 @@ fn encode_and_send(
                 pic_type,
                 None,
             ))?;
+            measured_encode_us = micros_u32(encode_start.elapsed());
             if has_packet {
                 let lock = bitstream.try_lock(true).map_err(nvenc_error)?;
                 // Deliver straight from the locked bitstream: the old `.to_vec()`
@@ -1779,9 +1863,17 @@ fn encode_and_send(
                 // (PERF-6).
                 let slice = lock.as_slice();
                 let send_host_us = host_monotonic_us();
-                flags
-                    .sink
-                    .deliver(slice, keyframe, pts_us, capture_host_us, send_host_us);
+                flags.sink.deliver_timed(
+                    slice,
+                    keyframe,
+                    pts_us,
+                    capture_host_us,
+                    send_host_us,
+                    FrameStages {
+                        capture_us,
+                        encode_us: measured_encode_us,
+                    },
+                );
                 slice.len()
             } else {
                 if forced {
@@ -1826,17 +1918,26 @@ fn encode_and_send(
                     }
                     encoder.encode(&contiguous, pts_us, keyframe)?
                 };
+                measured_encode_us = micros_u32(encode_start.elapsed());
                 drop(mapping);
                 let send_host_us = host_monotonic_us();
-                flags
-                    .sink
-                    .deliver(&bytes, is_key, pts_us, capture_host_us, send_host_us);
+                flags.sink.deliver_timed(
+                    &bytes,
+                    is_key,
+                    pts_us,
+                    capture_host_us,
+                    send_host_us,
+                    FrameStages {
+                        capture_us,
+                        encode_us: measured_encode_us,
+                    },
+                );
                 bytes.len()
             }
         }
     };
 
-    let encode_us = u64::try_from(encode_start.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let encode_us = u64::from(measured_encode_us);
     state.encode_us_since_log = state.encode_us_since_log.saturating_add(encode_us);
     state.encoded_since_log = state.encoded_since_log.saturating_add(1);
     if state.last_log.elapsed() >= Duration::from_secs(1) {
@@ -2387,7 +2488,19 @@ mod tests {
     #[test]
     fn wgc_worker_frame_record_roundtrips() {
         let mut bytes = Vec::new();
-        write_frame_record(&mut bytes, &[1, 2, 3, 4], true, 42, 100, 250).unwrap();
+        write_frame_record(
+            &mut bytes,
+            &[1, 2, 3, 4],
+            true,
+            42,
+            100,
+            250,
+            FrameStages {
+                capture_us: 700,
+                encode_us: 3_100,
+            },
+        )
+        .unwrap();
         assert_eq!(bytes.len(), WGC_RECORD_HEADER + 4);
         let mut cursor = Cursor::new(bytes);
         let mut buffer = Vec::new();
@@ -2398,6 +2511,8 @@ mod tests {
         assert_eq!(record.pts_us, 42);
         assert_eq!(record.capture_host_us, 100);
         assert_eq!(record.send_host_us, 250);
+        assert_eq!(record.stages.capture_us, 700);
+        assert_eq!(record.stages.encode_us, 3_100);
         assert_eq!(record.data, [1, 2, 3, 4]);
         assert!(
             read_frame_record(&mut cursor, &mut buffer)
@@ -2409,13 +2524,13 @@ mod tests {
     #[test]
     fn wgc_worker_rejects_bad_magic_and_truncated_records() {
         let mut bytes = Vec::new();
-        write_frame_record(&mut bytes, &[9], false, 1, 2, 3).unwrap();
+        write_frame_record(&mut bytes, &[9], false, 1, 2, 3, FrameStages::default()).unwrap();
         bytes[0] = b'X';
         let error = read_frame_record(&mut Cursor::new(bytes), &mut Vec::new()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
 
         let mut bytes = Vec::new();
-        write_frame_record(&mut bytes, &[9], false, 1, 2, 3).unwrap();
+        write_frame_record(&mut bytes, &[9], false, 1, 2, 3, FrameStages::default()).unwrap();
         bytes.truncate(WGC_RECORD_HEADER);
         let error = read_frame_record(&mut Cursor::new(bytes), &mut Vec::new()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
