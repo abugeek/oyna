@@ -80,6 +80,7 @@ class AudioPlayer(
 
     private val frameMarks = ArrayDeque<FrameMark>()
     private var writtenFrames = 0L
+    private var silence = ByteArray(0)
 
     data class SyncSample(
         /** Host PTS of the sample the audio device reported as playing. */
@@ -294,11 +295,36 @@ class AudioPlayer(
         lastTargetLeadMs = (target - now) / NANOS_PER_MILLI
         if (target < now - LATE_DROP_NS) {
             // The packet's playout slot has already passed; replaying it
-            // would walk the playhead further behind the video. Skip it so
-            // the queue returns to the live edge.
+            // would walk the playhead further behind the video. Skip the
+            // content, but top the device buffer up with silence *without
+            // blocking*: a blocking write here once stalled the decoder and
+            // turned every following packet late. The silence keeps the mixer
+            // fed through the gap instead of counting an underrun.
             packetsDropped += 1
+            if (silence.size < packet.pcm.size) silence = ByteArray(packet.pcm.size)
+            val silenceStart = synchronized(frameMarks) { writtenFrames }
+            val silenceWritten = runCatching {
+                current.write(silence, 0, packet.pcm.size, AudioTrack.WRITE_NON_BLOCKING)
+            }.getOrDefault(0)
+            if (silenceWritten > 0) {
+                val framesWritten = silenceWritten / (packet.channels * 2)
+                synchronized(frameMarks) {
+                    frameMarks.addLast(
+                        FrameMark(
+                            startFrame = silenceStart,
+                            endFrame = silenceStart + framesWritten,
+                            ptsUs = packet.ptsUs,
+                            receivedNs = packet.receivedNs,
+                            submitDelayMs = (System.nanoTime() - packet.receivedNs) / NANOS_PER_MILLI,
+                        ),
+                    )
+                    writtenFrames = silenceStart + framesWritten
+                    while (frameMarks.size > 512) frameMarks.removeFirst()
+                }
+                writeEndNs = max(writeEndNs, System.nanoTime()) + durationNs
+            }
             if (packetsDropped == 1L || packetsDropped % 100L == 0L) {
-                Log.i(TAG, "dropped late audio packets=$packetsDropped")
+                Log.i(TAG, "dropped late audio packets=$packetsDropped (non-blocking silence)")
             }
             return
         }
