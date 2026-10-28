@@ -844,9 +844,16 @@ fn start_wgc(
     Ok(WgcCaptureControl { flags, join })
 }
 
+// WgcState holds the NVENC encoder, registered D3D11 resource, and textures.
+// Because Win32/NVENC raw pointers and D3D resources have thread affinity or
+// lack Send in nvenc, WgcState is strictly !Send. It is constructed, used, and
+// dropped exclusively on the dedicated capture callback thread via WGC_STATE.
+thread_local! {
+    static WGC_STATE: std::cell::RefCell<Option<WgcState>> = const { std::cell::RefCell::new(None) };
+}
+
 struct WgcCapture {
     flags: Arc<CaptureFlags>,
-    state: Option<WgcState>,
     last_emit: Option<Instant>,
 }
 
@@ -859,23 +866,20 @@ struct WgcState {
     gop: u64,
 }
 
-// SAFETY: WGC owns COM/D3D objects that are only used from the capture
-// callback thread, but the handler may be moved there at start. Nothing else
-// accesses these fields concurrently.
-unsafe impl Send for WgcCapture {}
-// SAFETY: `WgcState` owns the NVENC encoder (which is thread-safe), its
-// registered texture, and the D3D texture. Moving it between threads is safe
-// because no aliasing reference exists: `&mut WgcState` is required to use it.
-unsafe impl Send for WgcState {}
+impl Drop for WgcCapture {
+    fn drop(&mut self) {
+        WGC_STATE.with_borrow_mut(|state| *state = None);
+    }
+}
 
 impl GraphicsCaptureApiHandler for WgcCapture {
     type Flags = Arc<CaptureFlags>;
     type Error = CaptureError;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
+        WGC_STATE.with_borrow_mut(|state| *state = None);
         Ok(Self {
             flags: ctx.flags,
-            state: None,
             last_emit: None,
         })
     }
@@ -894,55 +898,60 @@ impl GraphicsCaptureApiHandler for WgcCapture {
             return Ok(());
         }
         let capture_host_us = host_monotonic_us();
-        if self.state.is_none() {
-            self.state = Some(initialize_wgc(frame, &self.flags)?);
-        }
-        let Some(state) = self.state.as_mut() else {
-            return Ok(());
-        };
-        // SAFETY: the frame's device context and source texture are live for
-        // the callback, and `state.texture` was created from the same device
-        // with the frame's description.
-        unsafe {
-            frame
-                .device_context()
-                .CopyResource(&state.texture, frame.as_raw_texture());
-        }
-        let forced = self.flags.force_keyframe.swap(false, Ordering::Relaxed);
-        let keyframe = forced || state.frame_count.is_multiple_of(state.gop);
-        let pts_us = capture_host_us.saturating_sub(session_epoch(&self.flags, capture_host_us));
-        let pic_type = if keyframe {
-            NVencPicType::IDR
-        } else {
-            NVencPicType::P
-        };
-        state
-            .encoder
-            .encode_picture(
-                &state.registered,
-                &state.bitstream,
-                usize::try_from(state.frame_count).unwrap_or(usize::MAX),
-                pts_us,
-                NVencBufferFormat::ABGR,
-                NVencPicStruct::Frame,
-                pic_type,
-                None,
-            )
-            .map_err(wgc_nvenc_error)?;
-        let lock = state.bitstream.try_lock(true).map_err(wgc_nvenc_error)?;
-        let data = lock.as_slice().to_vec();
-        drop(lock);
-        let send_host_us = host_monotonic_us();
-        self.flags
-            .sink
-            .deliver(&data, keyframe, pts_us, capture_host_us, send_host_us);
-        state.frame_count = state.frame_count.saturating_add(1);
+        WGC_STATE.with_borrow_mut(|state_opt| -> Result<(), CaptureError> {
+            if state_opt.is_none() {
+                *state_opt = Some(initialize_wgc(frame, &self.flags)?);
+            }
+            let Some(state) = state_opt.as_mut() else {
+                return Ok(());
+            };
+            // SAFETY: the frame's device context and source texture are live for
+            // the callback, and `state.texture` was created from the same device
+            // with the frame's description.
+            unsafe {
+                frame
+                    .device_context()
+                    .CopyResource(&state.texture, frame.as_raw_texture());
+            }
+            let forced = self.flags.force_keyframe.swap(false, Ordering::Relaxed);
+            let keyframe = forced || state.frame_count.is_multiple_of(state.gop);
+            let pts_us =
+                capture_host_us.saturating_sub(session_epoch(&self.flags, capture_host_us));
+            let pic_type = if keyframe {
+                NVencPicType::IDR
+            } else {
+                NVencPicType::P
+            };
+            state
+                .encoder
+                .encode_picture(
+                    &state.registered,
+                    &state.bitstream,
+                    usize::try_from(state.frame_count).unwrap_or(usize::MAX),
+                    pts_us,
+                    NVencBufferFormat::ABGR,
+                    NVencPicStruct::Frame,
+                    pic_type,
+                    None,
+                )
+                .map_err(wgc_nvenc_error)?;
+            let lock = state.bitstream.try_lock(true).map_err(wgc_nvenc_error)?;
+            let data = lock.as_slice().to_vec();
+            drop(lock);
+            let send_host_us = host_monotonic_us();
+            self.flags
+                .sink
+                .deliver(&data, keyframe, pts_us, capture_host_us, send_host_us);
+            state.frame_count = state.frame_count.saturating_add(1);
+            Ok(())
+        })?;
         self.last_emit = Some(Instant::now());
         Ok(())
     }
 
     fn on_closed(&mut self) -> Result<(), Self::Error> {
         self.flags.wgc_closed.store(true, Ordering::Relaxed);
+        WGC_STATE.with_borrow_mut(|state| *state = None);
         Ok(())
     }
 }
@@ -2492,5 +2501,30 @@ mod tests {
         retrying.retry_after = Some(Instant::now() + Duration::from_millis(500));
         let due = retrying.next_deadline_us(now_us);
         assert!(due > now_us);
+    }
+
+    #[test]
+    fn wgc_capture_implements_send_without_unsafe_impl() {
+        const fn assert_send<T: Send>() {}
+        assert_send::<WgcCapture>();
+    }
+
+    /// EXTRA-13 / RUST-12: Exercises WGC capture start and stop from an owning supervisor thread.
+    #[test]
+    #[ignore = "needs an active display / GPU for WGC"]
+    fn wgc_capture_lifecycle_from_owning_thread() {
+        let Ok(monitor) = Monitor::primary() else {
+            return;
+        };
+        let flags = test_flags(30);
+        let control = match start_wgc(monitor, Arc::clone(&flags)) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(%e, "start_wgc not supported in this test environment");
+                return;
+            }
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        control.stop();
     }
 }
