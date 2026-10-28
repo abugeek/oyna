@@ -80,7 +80,6 @@ class AudioPlayer(
 
     private val frameMarks = ArrayDeque<FrameMark>()
     private var writtenFrames = 0L
-    private var silence = ByteArray(0)
 
     data class SyncSample(
         /** Host PTS of the sample the audio device reported as playing. */
@@ -295,35 +294,11 @@ class AudioPlayer(
         lastTargetLeadMs = (target - now) / NANOS_PER_MILLI
         if (target < now - LATE_DROP_NS) {
             // The packet's playout slot has already passed; replaying it
-            // would walk the playhead further behind the video. Skip its
-            // content, but write the same duration of silence so the device
-            // buffer does not drain and count an underrun (a late drop used to
-            // leave a hole that the mixer reported as crackle).
+            // would walk the playhead further behind the video. Skip it so
+            // the queue returns to the live edge.
             packetsDropped += 1
-            if (silence.size < packet.pcm.size) silence = ByteArray(packet.pcm.size)
-            val silenceStart = synchronized(frameMarks) { writtenFrames }
-            val silenceWritten = runCatching {
-                current.write(silence, 0, packet.pcm.size)
-            }.getOrDefault(-1)
-            if (silenceWritten > 0) {
-                val framesWritten = silenceWritten / (packet.channels * 2)
-                synchronized(frameMarks) {
-                    frameMarks.addLast(
-                        FrameMark(
-                            startFrame = silenceStart,
-                            endFrame = silenceStart + framesWritten,
-                            ptsUs = packet.ptsUs,
-                            receivedNs = packet.receivedNs,
-                            submitDelayMs = (System.nanoTime() - packet.receivedNs) / NANOS_PER_MILLI,
-                        ),
-                    )
-                    writtenFrames = silenceStart + framesWritten
-                    while (frameMarks.size > 512) frameMarks.removeFirst()
-                }
-                writeEndNs = max(writeEndNs, System.nanoTime()) + durationNs
-            }
             if (packetsDropped == 1L || packetsDropped % 100L == 0L) {
-                Log.i(TAG, "dropped late audio packets=$packetsDropped (silence filled)")
+                Log.i(TAG, "dropped late audio packets=$packetsDropped")
             }
             return
         }
@@ -455,9 +430,12 @@ class AudioPlayer(
                 .build()
             val bytesPerFrame = channelCount * 2
             val capacityFrames = bufferSize / bytesPerFrame
-            // Target low-latency audio buffer: ~24 ms (e.g. 1152 frames at 48kHz,
-            // or 2-3 fast mixer bursts). This avoids holding ~80ms in the device buffer.
-            val targetFrames = (rate * 24 / 1000).coerceAtLeast(192)
+            // Target low-latency audio buffer: ~40 ms (1920 frames at 48 kHz).
+            // A 24 ms buffer underran about once a second on this phone because
+            // the timestamp position updates in steps and the writer cannot see
+            // the last few milliseconds; 40 ms covers writer wake-up and
+            // decoder-output jitter without a perceptible delay.
+            val targetFrames = (rate * 40 / 1000).coerceAtLeast(192)
             val actualFrames = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
                 val configured = created.setBufferSizeInFrames(targetFrames)
                 if (configured > 0) configured else capacityFrames
@@ -533,7 +511,7 @@ class AudioPlayer(
          * device buffer is then permanently full and `write()` blocks, so the
          * queue has to be flushed rather than written down.
          */
-        private const val MAX_BUFFERED_NS = 60 * NANOS_PER_MILLI
+        private const val MAX_BUFFERED_NS = 80 * NANOS_PER_MILLI
 
         /**
          * A packet whose slot is this far in the past cannot be played on
