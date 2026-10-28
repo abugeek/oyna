@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (Planned for Wave 2 workstream `WS-11` in `docs/tasks/26-quality-overhaul/ws11-rust-lint-ratchet-and-edition.md`; Wave 1 prerequisites WS-02, WS-04, WS-05, and WS-06 are merged on `quality/base`, awaiting WS-07 before execution).
+Accepted and implemented in WS-11 (edition 2024, `rust-version = "1.90"`, the lint ratchet below, `unbounded_channel` disallowed). The Context section describes the state before WS-11.
 
 ## Context
 
@@ -27,7 +27,7 @@ In `WS-11`, we will migrate the workspace to **Rust Edition 2024** and ratchet l
 
 ### Open Items (To Be Resolved During `WS-11`)
 
-- Exact `rust-version` string to record from the CI stable toolchain at `WS-11` execution time.
+- Resolved: `rust-version = "1.90"`, the highest `rust_version` declared by a resolved dependency (`tauri 2.12`, `tray-icon 0.25`); CI still builds with `stable` and has no MSRV job yet.
 - Whether `std::thread::sleep` can be scoped via `clippy.toml` `disallowed-methods` without firing on legitimate dedicated OS threads (e.g., `crates/screen-capture`), or skipped per `ws11-rust-lint-ratchet-and-edition.md` §4.
 - Which individual `clippy::nursery` lints (if any) pass a low-noise trial run (`TIPS.md` §1).
 - Documenting the remaining `unsafe` blocks in `src-tauri/src/native_video*.rs` (`WS-07`/`WS-11`) and switching the `cargo-machete` and `fuzz-smoke` CI jobs in `.github/workflows/ci.yml` from advisory to blocking.
