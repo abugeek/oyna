@@ -229,6 +229,20 @@ public struct OPV1Frame: Equatable, Sendable {
     }
 }
 
+/// One framed packet plus the receive interval measured from caller-supplied
+/// socket-arrival timestamps.
+public struct OPV1PacketArrival: Equatable, Sendable {
+    public let packet: OPV1Packet
+    /// Time from the frame's 16-byte header becoming available to its last
+    /// payload byte. nil when the caller appended bytes without a timestamp.
+    public let receiveMicroseconds: UInt32?
+
+    public init(packet: OPV1Packet, receiveMicroseconds: UInt32?) {
+        self.packet = packet
+        self.receiveMicroseconds = receiveMicroseconds
+    }
+}
+
 /// Incremental stream decoder: append reads, get every complete frame.
 ///
 /// Bytes after a complete frame stay buffered for the next ``append(_:)``. A
@@ -239,32 +253,87 @@ public struct OPV1Framer: Sendable {
     public static let maximumPayload = OPV1Header.maximumPayload
 
     private var buffer = Data()
+    /// Byte ranges of the buffered data with the time they arrived, used only
+    /// by the timed overload. Consumed as frames are emitted.
+    private var arrivals: [(end: Int, timeMicroseconds: UInt64)] = []
 
     public init() {}
 
     /// Append bytes and return every frame that is now complete.
     public mutating func append(_ data: Data) throws -> [OPV1Packet] {
-        buffer.append(data)
-        var packets: [OPV1Packet] = []
-        while buffer.count >= OPV1Header.size {
-            let header = try OPV1Header.decode(buffer)
-            let total = OPV1Header.size + Int(header.payloadLength)
-            guard buffer.count >= total else { break }
-            let start = buffer.startIndex + OPV1Header.size
-            packets.append(
-                OPV1Packet(
-                    type: header.type,
-                    flags: header.flags,
-                    reserved: header.reserved,
-                    sequence: header.sequence,
-                    payload: Data(buffer[start..<(start + Int(header.payloadLength))])))
-            buffer.removeFirst(total)
-        }
-        return packets
+        try decode(data, receivedAtMicroseconds: nil).map(\.packet)
+    }
+
+    /// Append bytes that arrived at `receivedAtMicroseconds` and report each
+    /// frame's payload read interval (header wait excluded).
+    public mutating func append(
+        _ data: Data,
+        receivedAtMicroseconds: UInt64
+    ) throws -> [OPV1PacketArrival] {
+        try decode(data, receivedAtMicroseconds: receivedAtMicroseconds)
     }
 
     /// Drop buffered bytes, for example after the session closes.
     public mutating func reset() {
         buffer.removeAll(keepingCapacity: true)
+        arrivals.removeAll(keepingCapacity: true)
+    }
+
+    private mutating func decode(
+        _ data: Data,
+        receivedAtMicroseconds: UInt64?
+    ) throws -> [OPV1PacketArrival] {
+        if let receivedAtMicroseconds {
+            arrivals.append((end: buffer.count + data.count, timeMicroseconds: receivedAtMicroseconds))
+        } else if !arrivals.isEmpty {
+            // Mixing timed and untimed appends would make the timestamps lie.
+            arrivals.removeAll(keepingCapacity: true)
+        }
+        buffer.append(data)
+        var packets: [OPV1PacketArrival] = []
+        while buffer.count >= OPV1Header.size {
+            let header = try OPV1Header.decode(buffer)
+            let total = OPV1Header.size + Int(header.payloadLength)
+            guard buffer.count >= total else { break }
+            let receiveMicroseconds: UInt32?
+            if arrivals.isEmpty {
+                receiveMicroseconds = nil
+            } else {
+                let headerTime = arrivalTime(atLeast: OPV1Header.size)
+                let payloadTime = arrivalTime(atLeast: total) ?? headerTime
+                if let headerTime, let payloadTime, payloadTime >= headerTime {
+                    receiveMicroseconds = UInt32(clamping: payloadTime - headerTime)
+                } else {
+                    receiveMicroseconds = nil
+                }
+            }
+            let start = buffer.startIndex + OPV1Header.size
+            let packet = OPV1Packet(
+                type: header.type,
+                flags: header.flags,
+                reserved: header.reserved,
+                sequence: header.sequence,
+                payload: Data(buffer[start..<(start + Int(header.payloadLength))]))
+            packets.append(
+                OPV1PacketArrival(packet: packet, receiveMicroseconds: receiveMicroseconds))
+            buffer.removeFirst(total)
+            if !arrivals.isEmpty {
+                arrivals = arrivals.compactMap { entry in
+                    let end = entry.end - total
+                    return end > 0
+                        ? (end: end, timeMicroseconds: entry.timeMicroseconds)
+                        : nil
+                }
+            }
+        }
+        return packets
+    }
+
+    /// The first arrival time at which at least `count` buffered bytes existed.
+    private func arrivalTime(atLeast count: Int) -> UInt64? {
+        for entry in arrivals where entry.end >= count {
+            return entry.timeMicroseconds
+        }
+        return arrivals.last?.timeMicroseconds
     }
 }

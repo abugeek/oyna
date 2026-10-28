@@ -92,7 +92,14 @@ final class VideoEncoder {
     private var basePtsMicros: UInt64?
     private let baseLock = NSLock()
     private let captureHostLock = NSLock()
-    private var captureHostByPts: [UInt64: UInt64] = [:]
+    /// PTS -> the capture stage and encode submission time for that frame.
+    private var pendingByPts: [UInt64: PendingFrame] = [:]
+
+    private struct PendingFrame {
+        let captureHostUs: UInt64
+        let captureUs: UInt32?
+        let encodeStartUs: UInt64
+    }
 
     private init(codec: VideoCodec,
                  width: Int,
@@ -327,13 +334,20 @@ final class VideoEncoder {
         keyframeLock.unlock()
     }
 
-    func encode(pixelBuffer: CVPixelBuffer, ptsMicros: UInt64, captureHostUs: UInt64) {
+    func encode(
+        pixelBuffer: CVPixelBuffer,
+        ptsMicros: UInt64,
+        captureHostUs: UInt64,
+        captureUs: UInt32? = nil
+    ) {
         guard let session else { return }
 
+        let encodeStartUs = hostMonotonicMicros()
         captureHostLock.lock()
-        captureHostByPts[ptsMicros] = captureHostUs
-        if captureHostByPts.count > 32 {
-            captureHostByPts.removeAll(keepingCapacity: true)
+        pendingByPts[ptsMicros] = PendingFrame(
+            captureHostUs: captureHostUs, captureUs: captureUs, encodeStartUs: encodeStartUs)
+        if pendingByPts.count > 32 {
+            pendingByPts.removeAll(keepingCapacity: true)
         }
         captureHostLock.unlock()
 
@@ -363,13 +377,16 @@ final class VideoEncoder {
         }
     }
 
-    private func takeCaptureHost(ptsMicros: UInt64) -> UInt64? {
+    private func takePending(ptsMicros: UInt64) -> PendingFrame? {
         captureHostLock.lock()
         defer { captureHostLock.unlock() }
-        return captureHostByPts.removeValue(forKey: ptsMicros)
+        return pendingByPts.removeValue(forKey: ptsMicros)
     }
 
     func handleEncodedFrame(_ sampleBuffer: CMSampleBuffer) {
+        // The finished access unit is available at callback entry; the staging
+        // work below belongs to send/packetisation, not encode_us.
+        let finishedUs = hostMonotonicMicros()
         guard let format = CMSampleBufferGetFormatDescription(sampleBuffer),
               let block = CMSampleBufferGetDataBuffer(sampleBuffer)
         else {
@@ -431,7 +448,16 @@ final class VideoEncoder {
         let rawPtsMicros: UInt64 = seconds.isFinite && seconds >= 0
             ? UInt64(seconds * 1_000_000)
             : 0
-        let captureHostUs = takeCaptureHost(ptsMicros: rawPtsMicros) ?? hostMonotonicMicros()
+        let pending = takePending(ptsMicros: rawPtsMicros)
+        let captureHostUs = pending?.captureHostUs ?? finishedUs
+        let encodeUs: UInt32?
+        if let pending {
+            encodeUs = UInt32(clamping: finishedUs >= pending.encodeStartUs
+                ? finishedUs - pending.encodeStartUs
+                : 0)
+        } else {
+            encodeUs = nil
+        }
         var ptsMicros = rawPtsMicros
         baseLock.lock()
         if basePtsMicros == nil {
@@ -445,6 +471,8 @@ final class VideoEncoder {
 
         onFrame?(VideoFrame(ptsMicros: ptsMicros,
                             captureHostUs: captureHostUs,
+                            captureUs: pending?.captureUs,
+                            encodeUs: encodeUs,
                             keyframe: isKeyframe,
                             buffer: .block(buffer)))
     }

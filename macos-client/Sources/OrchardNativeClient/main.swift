@@ -23,6 +23,106 @@ func log(_ text: String) {
     }
 }
 
+private func monotonicMicroseconds() -> UInt64 {
+    DispatchTime.now().uptimeNanoseconds / 1_000
+}
+
+/// Viewer-side latency state: local histograms, the host window from timing
+/// packets, and the lowest-RTT ping/pong offset. Text is the native client's
+/// stats output, so this renders the table as a log line once per second.
+private final class ClientLatency: @unchecked Sendable {
+    private let lock = NSLock()
+    private let window = LatencyWindow()
+    private let clockOffset = LatencyClockOffsetEstimator()
+    private var hostWindow: TimingWindow?
+    private var lastTransitUs: UInt32?
+    private var lastCaptureAgeUs: UInt32?
+
+    func recordReceive(_ microseconds: UInt32?) {
+        guard let microseconds else { return }
+        window.record(.recv, microseconds: microseconds)
+    }
+
+    func recordDecode(_ microseconds: UInt32) {
+        window.record(.decode, microseconds: microseconds)
+    }
+
+    func recordPresent(_ microseconds: UInt32) {
+        window.record(.present, microseconds: microseconds)
+    }
+
+    func recordPong(_ pong: PongEvent, receivedAtUs: UInt64) {
+        clockOffset.record(
+            clientSendMicroseconds: pong.clientSendMicroseconds,
+            hostReceiveMicroseconds: pong.hostReceiveMicroseconds,
+            hostSendMicroseconds: pong.hostSendMicroseconds,
+            clientReceiveMicroseconds: receivedAtUs)
+    }
+
+    func recordTiming(_ timing: TimingPayload, receivedAtUs: UInt64) {
+        lock.lock()
+        if let window = timing.window {
+            hostWindow = window
+        }
+        let offset = clockOffset.snapshot
+        if offset.hasSample {
+            lastTransitUs = offset.transitMicroseconds(
+                sendHost: timing.sendHostMicroseconds, clientReceipt: receivedAtUs)
+            lastCaptureAgeUs = offset.captureAgeMicroseconds(
+                captureHost: timing.captureHostMicroseconds, clientReceipt: receivedAtUs)
+        }
+        lock.unlock()
+    }
+
+    /// Rotates the viewer window and formats the current per-stage table.
+    func summary() -> String {
+        let viewer = window.takeSnapshot(windowMilliseconds: 1_000)
+        lock.lock()
+        let host = hostWindow
+        let offset = clockOffset.snapshot
+        let transit = lastTransitUs
+        let captureAge = lastCaptureAgeUs
+        lock.unlock()
+
+        var parts = [
+            "latency viewer recv_us=\(triple(viewer.percentiles(for: .recv)))",
+            "decode_us=\(triple(viewer.percentiles(for: .decode)))",
+            "present_us=\(triple(viewer.percentiles(for: .present)))",
+            "reassemble_us=n/a(TCP)",
+        ]
+        if let host {
+            parts.append(
+                "host est. capture_us=\(hostTriple(host.capture)) "
+                    + "encode_us=\(hostTriple(host.encode)) "
+                    + "send_us=\(hostTriple(host.send)) samples=\(host.samples)")
+        } else {
+            parts.append("host est. capture_us=n/a encode_us=n/a send_us=n/a")
+        }
+        if offset.hasSample {
+            parts.append("offset_us=\(offset.offsetMicroseconds) rtt_us=\(offset.rttMicroseconds)")
+        } else {
+            parts.append("offset_us=n/a")
+        }
+        if let transit {
+            parts.append("transit_us=\(transit)")
+        }
+        if let captureAge {
+            parts.append("capture_age_us=\(captureAge)")
+        }
+        return parts.joined(separator: " | ")
+    }
+
+    private func triple(_ values: LatencyPercentiles) -> String {
+        guard values.measured else { return "n/a" }
+        return "\(values.p50Microseconds)/\(values.p95Microseconds)/\(values.p99Microseconds)"
+            + "(n=\(values.samples))"
+    }
+
+    private func hostTriple(_ values: TimingPercentiles) -> String {
+        "\(values.p50Microseconds)/\(values.p95Microseconds)/\(values.p99Microseconds)"
+    }
+}
+
 private struct NalUnit {
     let type: UInt8
     let data: Data
@@ -45,14 +145,26 @@ private final class HostConnection {
     private let fps: UInt16
     private let bitrate: UInt32
     private let renderer: NativeRenderer
+    private let latency: ClientLatency
+    private var pingTimer: DispatchSourceTimer?
     var onVideoSize: ((Int, Int) -> Void)?
 
-    init(host: String, port: UInt16, width: UInt16, height: UInt16, fps: UInt16, bitrate: UInt32, renderer: NativeRenderer) {
+    init(
+        host: String,
+        port: UInt16,
+        width: UInt16,
+        height: UInt16,
+        fps: UInt16,
+        bitrate: UInt32,
+        renderer: NativeRenderer,
+        latency: ClientLatency
+    ) {
         self.width = width
         self.height = height
         self.fps = fps
         self.bitrate = bitrate
         self.renderer = renderer
+        self.latency = latency
         // Port 0 means "let the system choose"; NWEndpoint.Port(rawValue:) has
         // no value for it, and `.any` is exactly that request.
         self.connection = NWConnection(
@@ -69,6 +181,7 @@ private final class HostConnection {
             case .ready:
                 log("TCP connected")
                 self.sendHello()
+                self.startPings()
                 self.receive()
             case .failed(let error):
                 log("TCP failed: \(error)")
@@ -99,6 +212,23 @@ private final class HostConnection {
         log("hello sent \(width)x\(height)@\(fps) \(bitrate) kbps")
     }
 
+    /// One ping per second feeds the lowest-RTT host/viewer clock offset.
+    private func startPings() {
+        guard pingTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(
+            deadline: .now() + .seconds(1),
+            repeating: .seconds(1),
+            leeway: .milliseconds(50))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let payload = PingPayload(clientSendMicroseconds: monotonicMicroseconds()).encoded
+            self.send(OPV1Packet(type: .ping, payload: payload).encoded)
+        }
+        pingTimer = timer
+        timer.resume()
+    }
+
     func sendKey(down: Bool, keysym: UInt32) {
         send(OPV1Packet.key(down: down, keysym: keysym).encoded)
     }
@@ -119,9 +249,12 @@ private final class HostConnection {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, complete, error in
             guard let self else { return }
             if let data, !data.isEmpty {
+                let arrivalUs = monotonicMicroseconds()
                 do {
-                    for packet in try self.framer.append(data) {
-                        self.handlePacket(packet)
+                    for arrival in try self.framer.append(
+                        data, receivedAtMicroseconds: arrivalUs) {
+                        self.latency.recordReceive(arrival.receiveMicroseconds)
+                        self.handlePacket(arrival.packet)
                     }
                 } catch {
                     log("OPV1 framing failed: \(error)")
@@ -162,11 +295,14 @@ private final class HostConnection {
                 log("video packet dropped: \(error)")
             }
         case .pong:
-            // A short pong is ignored rather than fatal (D-13). This client
-            // does not measure RTT yet; parsing keeps the rule in one place.
+            // A short pong is ignored rather than fatal (D-13). The echoed
+            // client timestamp makes this a complete NTP sample.
             if let pong = PongEvent(payload: packet.payload) {
-                let echoed = pong.clientSendMicroseconds
-                if echoed != 0 { log("pong for ping \(echoed)") }
+                latency.recordPong(pong, receivedAtUs: monotonicMicroseconds())
+            }
+        case .timing:
+            if let timing = TimingPayload(payload: packet.payload) {
+                latency.recordTiming(timing, receivedAtUs: monotonicMicroseconds())
             }
         default:
             // Unknown types and unimplemented extensions are ignored.
@@ -179,15 +315,24 @@ private final class NativeRenderer {
     private let displayLayer = AVSampleBufferDisplayLayer()
     private let queue = DispatchQueue(label: "orchard.native.video")
     private var formatDescription: CMVideoFormatDescription?
+    private var decompressionSession: VTDecompressionSession?
+    private let latency: ClientLatency
     private var fps: Int = 120
     private var frames: UInt64 = 0
     private var keyframes: UInt64 = 0
     private var lastLog = Date()
 
-    init() {
+    init(latency: ClientLatency) {
+        self.latency = latency
         displayLayer.videoGravity = .resizeAspect
         displayLayer.backgroundColor = NSColor.black.cgColor
         displayLayer.isOpaque = true
+    }
+
+    deinit {
+        if let session = decompressionSession {
+            VTDecompressionSessionInvalidate(session)
+        }
     }
 
     func attach(to view: NSView) {
@@ -262,22 +407,111 @@ private final class NativeRenderer {
                 value: kCFBooleanTrue,
                 attachmentMode: 1
             )
-            if self.frames < 3 {
-                log("enqueue frame \(self.frames) encoded=\(encodedSize) pts=\(ptsUs)")
-            }
-            self.displayLayer.enqueue(sampleBuffer)
             self.frames += 1
-
-            if self.displayLayer.status == .failed {
-                log("AVSampleBufferDisplayLayer failed: \(String(describing: self.displayLayer.error))")
-                self.displayLayer.flushAndRemoveImage()
+            if self.frames <= 3 {
+                log("frame \(self.frames - 1) encoded=\(encodedSize) pts=\(ptsUs)")
             }
-            let now = Date()
-            if now.timeIntervalSince(self.lastLog) >= 1.0 {
-                log("frames=\(self.frames) keyframes=\(self.keyframes) layerStatus=\(self.displayLayer.status.rawValue)")
-                self.lastLog = now
+            if let session = self.decompressionSession {
+                self.decode(session: session, sampleBuffer: sampleBuffer, ptsUs: ptsUs)
+            } else {
+                self.enqueueCompressed(sampleBuffer)
             }
+            self.logStats()
         }
+    }
+
+    /// Decodes with VideoToolbox so `decode_us` is a real measurement. The
+    /// display layer receives decoded BGRA frames; if the decoder cannot be
+    /// created, the compressed frame still goes to the layer and decode_us is
+    /// reported as not measured.
+    private func decode(
+        session: VTDecompressionSession,
+        sampleBuffer: CMSampleBuffer,
+        ptsUs: UInt64
+    ) {
+        let submitUs = monotonicMicroseconds()
+        var infoFlags: VTDecodeInfoFlags = []
+        let status = VTDecompressionSessionDecodeFrame(
+            session,
+            sampleBuffer: sampleBuffer,
+            flags: [],
+            infoFlagsOut: &infoFlags
+        ) { [weak self] status, _, imageBuffer, presentationTime, _ in
+            guard let self else { return }
+            let finishedUs = monotonicMicroseconds()
+            let decodeUs = finishedUs >= submitUs ? finishedUs - submitUs : 0
+            guard status == noErr, let imageBuffer else {
+                log("VideoToolbox decode failed: \(status) pts=\(ptsUs)")
+                self.enqueueCompressed(sampleBuffer)
+                return
+            }
+            self.latency.recordDecode(UInt32(clamping: decodeUs))
+            self.present(imageBuffer, presentationTime: presentationTime)
+        }
+        if status != noErr {
+            log("VTDecompressionSessionDecodeFrame failed: \(status)")
+            enqueueCompressed(sampleBuffer)
+        }
+    }
+
+    private func present(_ imageBuffer: CVImageBuffer, presentationTime: CMTime) {
+        var imageFormat: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(
+            allocator: kCFAllocatorDefault,
+            imageBuffer: imageBuffer,
+            formatDescriptionOut: &imageFormat) == noErr,
+              let imageFormat
+        else { return }
+        var timing = CMSampleTimingInfo(
+            duration: .invalid,
+            presentationTimeStamp: presentationTime,
+            decodeTimeStamp: .invalid)
+        var sampleBuffer: CMSampleBuffer?
+        guard CMSampleBufferCreateReadyWithImageBuffer(
+            allocator: kCFAllocatorDefault,
+            imageBuffer: imageBuffer,
+            formatDescription: imageFormat,
+            sampleTiming: &timing,
+            sampleBufferOut: &sampleBuffer) == noErr,
+              let sampleBuffer
+        else { return }
+        CMSetAttachment(
+            sampleBuffer,
+            key: kCMSampleAttachmentKey_DisplayImmediately as CFString,
+            value: kCFBooleanTrue,
+            attachmentMode: 1)
+        queue.async { [weak self] in
+            guard let self else { return }
+            let startUs = monotonicMicroseconds()
+            self.displayLayer.enqueue(sampleBuffer)
+            let endUs = monotonicMicroseconds()
+            self.latency.recordPresent(
+                UInt32(clamping: endUs >= startUs ? endUs - startUs : 0))
+            self.checkLayer()
+        }
+    }
+
+    private func enqueueCompressed(_ sampleBuffer: CMSampleBuffer) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.displayLayer.enqueue(sampleBuffer)
+            self.checkLayer()
+        }
+    }
+
+    private func checkLayer() {
+        if displayLayer.status == .failed {
+            log("AVSampleBufferDisplayLayer failed: \(String(describing: displayLayer.error))")
+            displayLayer.flushAndRemoveImage()
+        }
+    }
+
+    private func logStats() {
+        let now = Date()
+        guard now.timeIntervalSince(lastLog) >= 1.0 else { return }
+        log("frames=\(frames) keyframes=\(keyframes) layerStatus=\(displayLayer.status.rawValue)")
+        log(latency.summary())
+        lastLog = now
     }
 
     private func buildFormatDescription(from nals: [NalUnit]) {
@@ -319,14 +553,42 @@ private final class NativeRenderer {
         if status == noErr, let format {
             self.formatDescription = format
             log("HEVC format description created")
+            self.createDecompressionSession(format: format)
         } else {
             log("CMVideoFormatDescriptionCreateFromHEVCParameterSets failed: \(status)")
         }
     }
+
+    private func createDecompressionSession(format: CMVideoFormatDescription) {
+        if let previous = decompressionSession {
+            VTDecompressionSessionInvalidate(previous)
+            decompressionSession = nil
+        }
+        var session: VTDecompressionSession?
+        let attributes: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA
+        ]
+        let status = VTDecompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            formatDescription: format,
+            decoderSpecification: nil,
+            imageBufferAttributes: attributes as CFDictionary,
+            outputCallback: nil,
+            decompressionSessionOut: &session)
+        guard status == noErr, let session else {
+            log("VTDecompressionSessionCreate failed: \(status); display layer decodes")
+            return
+        }
+        _ = VTSessionSetProperty(
+            session, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+        decompressionSession = session
+        log("VideoToolbox decode session ready")
+    }
 }
 
 private final class VideoView: NSView {
-    let renderer = NativeRenderer()
+    let latency: ClientLatency
+    let renderer: NativeRenderer
     var streamWidth = 2560
     var streamHeight = 1440
     var mouseHandler: ((UInt16, UInt16, UInt8, UInt8, Int16, Int16) -> Void)?
@@ -335,6 +597,9 @@ private final class VideoView: NSView {
     private var trackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
+        let latency = ClientLatency()
+        self.latency = latency
+        self.renderer = NativeRenderer(latency: latency)
         super.init(frame: frameRect)
         renderer.attach(to: self)
     }
@@ -582,7 +847,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             height: height,
             fps: fps,
             bitrate: bitrate,
-            renderer: view.renderer
+            renderer: view.renderer,
+            latency: view.latency
         )
         view.mouseHandler = { [weak self] x, y, buttons, action, scrollX, scrollY in
             self?.connection.sendMouse(

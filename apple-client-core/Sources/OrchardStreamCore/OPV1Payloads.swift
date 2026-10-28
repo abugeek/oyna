@@ -284,31 +284,203 @@ public struct PongPayload: Sendable {
     }
 }
 
+/// `ping` payload encoder: always 8 bytes.
+public struct PingPayload: Sendable {
+    public let clientSendMicroseconds: UInt64
+
+    public init(clientSendMicroseconds: UInt64) {
+        self.clientSendMicroseconds = clientSendMicroseconds
+    }
+
+    public var encoded: Data {
+        var data = Data()
+        data.appendBE(clientSendMicroseconds)
+        return data
+    }
+}
+
+/// `timing` (type 11) per-frame host stage durations.
+public struct TimingStages: Equatable, Sendable {
+    public let captureMicroseconds: UInt32
+    public let encodeMicroseconds: UInt32
+    public let sendMicroseconds: UInt32
+
+    public init(captureMicroseconds: UInt32, encodeMicroseconds: UInt32, sendMicroseconds: UInt32) {
+        self.captureMicroseconds = captureMicroseconds
+        self.encodeMicroseconds = encodeMicroseconds
+        self.sendMicroseconds = sendMicroseconds
+    }
+}
+
+/// p50/p95/p99 for one host stage in the 80-byte timing window.
+public struct TimingPercentiles: Equatable, Sendable {
+    public let p50Microseconds: UInt32
+    public let p95Microseconds: UInt32
+    public let p99Microseconds: UInt32
+
+    public init(p50Microseconds: UInt32, p95Microseconds: UInt32, p99Microseconds: UInt32) {
+        self.p50Microseconds = p50Microseconds
+        self.p95Microseconds = p95Microseconds
+        self.p99Microseconds = p99Microseconds
+    }
+
+    /// Short-label convenience for tests and compact call sites.
+    public init(p50: UInt32, p95: UInt32, p99: UInt32) {
+        self.init(p50Microseconds: p50, p95Microseconds: p95, p99Microseconds: p99)
+    }
+
+    /// Convenience for tests and call sites that read a histogram snapshot.
+    public init(_ percentiles: LatencyPercentiles) {
+        self.init(
+            p50Microseconds: percentiles.p50Microseconds,
+            p95Microseconds: percentiles.p95Microseconds,
+            p99Microseconds: percentiles.p99Microseconds)
+    }
+}
+
+/// The last completed one-second host window carried by the 80-byte timing form.
+public struct TimingWindow: Equatable, Sendable {
+    public let capture: TimingPercentiles
+    public let encode: TimingPercentiles
+    public let send: TimingPercentiles
+    /// Frames in the host window (the wire has one count for all three stages).
+    public let samples: UInt32
+
+    public init(
+        capture: TimingPercentiles,
+        encode: TimingPercentiles,
+        send: TimingPercentiles,
+        samples: UInt32
+    ) {
+        self.capture = capture
+        self.encode = encode
+        self.send = send
+        self.samples = samples
+    }
+
+    /// Packs a host-side `LatencySnapshot` into the wire window.
+    public init(snapshot: LatencySnapshot) {
+        self.init(
+            capture: TimingPercentiles(snapshot.percentiles(for: .capture)),
+            encode: TimingPercentiles(snapshot.percentiles(for: .encode)),
+            send: TimingPercentiles(snapshot.percentiles(for: .send)),
+            samples: UInt32(clamping: snapshot.percentiles(for: .capture).samples))
+    }
+}
+
 /// `timing` (type 11) payload.
-public struct TimingPayload: Sendable {
+///
+/// The first 24 bytes are the legacy form. The 40-byte form appends the
+/// per-frame host stages and a zero reserved word; the 80-byte form also
+/// carries the last completed one-second host window. Receivers accept any
+/// length of at least 24 and ignore bytes they do not know
+/// (`docs/design/opv1-wire.md` section 3.10).
+public struct TimingPayload: Equatable, Sendable {
+    public static let legacyLength = 24
+    public static let stagesLength = 40
+    public static let windowLength = 80
+
     public let framePTSMicroseconds: UInt32
     public let captureHostMicroseconds: UInt64
     public let sendHostMicroseconds: UInt64
     public let captureToSendMicroseconds: UInt32
+    /// Per-frame host stages, present from the 40-byte form.
+    public let stages: TimingStages?
+    /// Last completed one-second host window, present from the 80-byte form.
+    public let window: TimingWindow?
 
     public init(
         framePTSMicroseconds: UInt32,
         captureHostMicroseconds: UInt64,
         sendHostMicroseconds: UInt64,
-        captureToSendMicroseconds: UInt32
+        captureToSendMicroseconds: UInt32,
+        stages: TimingStages? = nil,
+        window: TimingWindow? = nil
     ) {
         self.framePTSMicroseconds = framePTSMicroseconds
         self.captureHostMicroseconds = captureHostMicroseconds
         self.sendHostMicroseconds = sendHostMicroseconds
         self.captureToSendMicroseconds = captureToSendMicroseconds
+        self.stages = stages
+        self.window = window
     }
 
+    /// Parses a received timing payload. Returns nil below 24 bytes.
+    ///
+    /// Lengths between the defined forms are accepted with the fields that fit;
+    /// the reserved word at 36 is ignored, and a longer tail is ignored.
+    public init?(payload: Data) {
+        guard payload.count >= Self.legacyLength,
+            let pts: UInt32 = payload.unsignedBE(0),
+            let capture: UInt64 = payload.unsignedBE(4),
+            let send: UInt64 = payload.unsignedBE(12),
+            let captureToSend: UInt32 = payload.unsignedBE(20)
+        else { return nil }
+        self.framePTSMicroseconds = pts
+        self.captureHostMicroseconds = capture
+        self.sendHostMicroseconds = send
+        self.captureToSendMicroseconds = captureToSend
+
+        if payload.count >= Self.stagesLength,
+            let stageCapture: UInt32 = payload.unsignedBE(24),
+            let stageEncode: UInt32 = payload.unsignedBE(28),
+            let stageSend: UInt32 = payload.unsignedBE(32)
+        {
+            stages = TimingStages(
+                captureMicroseconds: stageCapture,
+                encodeMicroseconds: stageEncode,
+                sendMicroseconds: stageSend)
+        } else {
+            stages = nil
+        }
+
+        if payload.count >= Self.windowLength,
+            let captureP50: UInt32 = payload.unsignedBE(40),
+            let captureP95: UInt32 = payload.unsignedBE(44),
+            let captureP99: UInt32 = payload.unsignedBE(48),
+            let encodeP50: UInt32 = payload.unsignedBE(52),
+            let encodeP95: UInt32 = payload.unsignedBE(56),
+            let encodeP99: UInt32 = payload.unsignedBE(60),
+            let sendP50: UInt32 = payload.unsignedBE(64),
+            let sendP95: UInt32 = payload.unsignedBE(68),
+            let sendP99: UInt32 = payload.unsignedBE(72),
+            let samples: UInt32 = payload.unsignedBE(76)
+        {
+            window = TimingWindow(
+                capture: TimingPercentiles(
+                    p50Microseconds: captureP50, p95Microseconds: captureP95,
+                    p99Microseconds: captureP99),
+                encode: TimingPercentiles(
+                    p50Microseconds: encodeP50, p95Microseconds: encodeP95,
+                    p99Microseconds: encodeP99),
+                send: TimingPercentiles(
+                    p50Microseconds: sendP50, p95Microseconds: sendP95,
+                    p99Microseconds: sendP99),
+                samples: samples)
+        } else {
+            window = nil
+        }
+    }
+
+    /// 24, 40 or 80 bytes: the smallest form that carries the available data.
     public var encoded: Data {
         var data = Data()
         data.appendBE(framePTSMicroseconds)
         data.appendBE(captureHostMicroseconds)
         data.appendBE(sendHostMicroseconds)
         data.appendBE(captureToSendMicroseconds)
+        guard stages != nil || window != nil else { return data }
+        data.appendBE(stages?.captureMicroseconds ?? 0)
+        data.appendBE(stages?.encodeMicroseconds ?? 0)
+        data.appendBE(stages?.sendMicroseconds ?? 0)
+        data.appendBE(UInt32(0))  // reserved, always zero
+        guard let window else { return data }
+        for values in [window.capture, window.encode, window.send] {
+            data.appendBE(values.p50Microseconds)
+            data.appendBE(values.p95Microseconds)
+            data.appendBE(values.p99Microseconds)
+        }
+        data.appendBE(window.samples)
         return data
     }
 }
