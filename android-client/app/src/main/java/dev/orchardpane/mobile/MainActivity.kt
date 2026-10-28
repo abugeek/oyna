@@ -578,8 +578,16 @@ class MainActivity : ComponentActivity() {
             quality.maxJitterMs <= 180 -> 20L
             else -> 35L
         }.coerceAtMost(quality.maxJitterMs.toLong())
+        val lowLatency = intent.getBooleanExtra("lowLatency", false)
+        val minDelayNs = if (lowLatency) 4_000_000L else 8_000_000L
+        val maxDelayNs = if (lowLatency) {
+            minOf(quality.maxJitterMs * 1_000_000L, 60_000_000L)
+        } else {
+            quality.maxJitterMs * 1_000_000L
+        }
         val clock = PlaybackClock(
-            maxDelayNs = quality.maxJitterMs * 1_000_000L,
+            minDelayNs = minDelayNs,
+            maxDelayNs = maxDelayNs,
             initialDelayNs = initialJitterMs * 1_000_000L,
         )
         playbackClock = clock
@@ -598,8 +606,10 @@ class MainActivity : ComponentActivity() {
             LatencyFormatter.formatLatencyStages(snapshot, stream.lastHostWindow)
         }
         stats.setExtra {
-            "jb=${clock.currentDelayMs} aq=${audioPlayer?.queueMs ?: -1} " +
-                "at=${audioPlayer?.targetLeadMs ?: -1} dq=${videoDecoder.queueDepth} " +
+            "jb=${clock.currentDelayMs} req=${clock.requiredDelayMs} " +
+                "p90=${clock.p90ExcessMs} why=${clock.lastReason} " +
+                "aq=${audioPlayer?.queueMs ?: -1} at=${audioPlayer?.targetLeadMs ?: -1} " +
+                "dq=${videoDecoder.queueDepth} " +
                 stream.takeUdpCounters().trimEnd()
         }
         stream.setDecoderQueueProvider { videoDecoder.queueDepth }

@@ -82,10 +82,31 @@ class PlaybackClock(
     private var frameIntervalNs = 16_666_667L
     private var sourceFrameIntervalNs = 0L
     private var appliedDelayNs = initialDelayNs
+    private var lastRequiredDelayNs = initialDelayNs
+    private var lastP90ExcessNs = 0L
+    private var lastReasonCode = "init"
 
     /** Buffering currently applied above the fastest recent path, for telemetry. */
     val currentDelayMs: Long
         get() = synchronized(lock) { appliedDelayNs / 1_000_000L }
+
+    /** Baseline buffering target required by recent network jitter, for telemetry. */
+    val requiredDelayMs: Long
+        get() = synchronized(lock) { lastRequiredDelayNs / 1_000_000L }
+
+    /** 90th percentile excess transit variation across recent history, for telemetry. */
+    val p90ExcessMs: Long
+        get() = synchronized(lock) { lastP90ExcessNs / 1_000_000L }
+
+    /** Reason code for the last target shift ("spike", "calm_step", "calm_smooth", "hold"). */
+    val lastReason: String
+        get() = synchronized(lock) { lastReasonCode }
+
+    /** Formats a compact diagnostic line for telemetry: 'jitter_target=X because Y'. */
+    fun diagnosticSummary(): String = synchronized(lock) {
+        "jb=${appliedDelayNs / 1_000_000L} req=${lastRequiredDelayNs / 1_000_000L} " +
+            "p90=${lastP90ExcessNs / 1_000_000L} why=$lastReasonCode"
+    }
 
     /** Sets the quantum for playout shifts (the stream's frame interval). */
     fun setFrameRate(fps: Int) = synchronized(lock) {
@@ -142,33 +163,41 @@ class PlaybackClock(
         } else {
             frameIntervalNs
         }
-        // A frame must be decoded half a frame before its display slot. The
-        // shrink target uses the same lead, otherwise every shrink overshoots
-        // and the next late frame grows it straight back (one stutter burst
-        // per cycle).
-        val lead = minOf(quantum / 2, 10_000_000L)
-        val required = baseline + maxOf(minDelayNs, percentile(SHRINK_PERCENTILE) + lead + MARGIN_NS)
+        // A frame must be decoded with sufficient margin before its display slot.
+        // We use minOf(quantum / 2, 8 ms) so lead doesn't artificially inflate hold at 30 fps.
+        val lead = minOf(quantum / 2, 8_000_000L)
+        val p90 = percentile(SHRINK_PERCENTILE)
+        lastP90ExcessNs = p90
+        val required = baseline + maxOf(minDelayNs, p90 + lead + MARGIN_NS)
+        lastRequiredDelayNs = required - baseline
         var applied = appliedOffsetNs ?: (baseline + delayNs)
         val lateness = readyNs + lead - (ptsUs * 1_000L + applied)
         val shrinkStep = minOf(quantum, 16_666_667L)
         if (lateness > 0) {
-            applied += (lateness + quantum - 1) / quantum * quantum
+            // Grow immediately by the deficit rounded up to vsync step to absorb the burst.
+            applied += (lateness + shrinkStep - 1) / shrinkStep * shrinkStep
             lastShiftNs = readyNs
+            lastReasonCode = "spike"
         } else if (applied - shrinkStep >= required &&
             readyNs - lastShiftNs >= shrinkCalm(applied - required)
         ) {
             applied -= shrinkStep
             lastShiftNs = readyNs
+            lastReasonCode = "calm_step"
         } else if (applied > required &&
-            applied - required >= MARGIN_NS &&
             readyNs - lastShiftNs >= shrinkCalm(applied - required)
         ) {
-            applied = maxOf(required, applied - (applied - required) / 2)
+            val step = maxOf(1_000_000L, (applied - required) / 2)
+            applied = maxOf(required, applied - step)
             lastShiftNs = readyNs
+            lastReasonCode = "calm_smooth"
+        } else {
+            lastReasonCode = "hold"
         }
         val ceiling = baseline + maxDelayNs
         if (applied > ceiling) {
             applied -= (applied - ceiling + quantum - 1) / quantum * quantum
+            lastReasonCode = "clamp_max"
         }
         appliedOffsetNs = applied
         appliedDelayNs = applied - baseline
@@ -193,11 +222,10 @@ class PlaybackClock(
 
     /**
      * Grossly over-buffered (typically decoder warm-up at session start
-     * inflated the first frames' transit): give frames back quickly, accepting
-     * a few skips once rather than seconds of extra latency.
+     * or recovery from a Wi-Fi / Bluetooth outage burst): give frames back quickly.
      */
     private fun shrinkCalm(surplusNs: Long): Long =
-        if (surplusNs >= 3 * frameIntervalNs) FAST_SHRINK_CALM_NS else SHRINK_CALM_NS
+        if (surplusNs >= 2 * frameIntervalNs) FAST_SHRINK_CALM_NS else SHRINK_CALM_NS
 
     private fun adapt(lateByNs: Long, nowNs: Long) {
         if (lateByNs + MARGIN_NS > delayNs) {
@@ -234,19 +262,19 @@ class PlaybackClock(
         const val BASELINE_BUCKETS = 10
         const val BACKWARD_LIMIT_US = 1_000_000L
         const val TIMELINE_MATCH_NS = 1_000_000_000L
-        /** About five seconds of 60 fps history. */
-        const val EXCESS_WINDOW = 300
+        /** About two seconds of 60 fps history / four seconds at 30 fps. */
+        const val EXCESS_WINDOW = 120
         const val EXCESS_BUCKET_NS = 1_000_000L
         /** Covers the 400 ms maximum configured jitter delay. */
         const val EXCESS_HISTOGRAM_BUCKETS = 512
-        const val EXCESS_PERCENTILE = 0.97
-        const val SHRINK_PERCENTILE = 0.99
-        const val MARGIN_NS = 4_000_000L
+        const val EXCESS_PERCENTILE = 0.90
+        const val SHRINK_PERCENTILE = 0.90
+        const val MARGIN_NS = 3_000_000L
         const val DECAY_STEP_NS = 250_000_000L
         /** A one-off spike is forgotten within seconds; a recurring one keeps the floor up. */
         const val DECAY_PER_SECOND_NS = 10_000_000L
         /** Calm time required before giving back one frame of buffering. */
-        const val SHRINK_CALM_NS = 3_000_000_000L
-        const val FAST_SHRINK_CALM_NS = 500_000_000L
+        const val SHRINK_CALM_NS = 1_500_000_000L
+        const val FAST_SHRINK_CALM_NS = 400_000_000L
     }
 }

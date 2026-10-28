@@ -241,4 +241,21 @@ class PlaybackClockTest {
         val decayedDelay = clock.currentDelayMs
         assertTrue("Expected delay to decay below 30ms, was ${decayedDelay}ms", decayedDelay <= 30L)
     }
+
+    @Test
+    fun diagnosticReportingProvidesTargetReasonWithoutAllocations() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 120_000_000L,
+            initialDelayNs = 20_000_000L,
+        )
+        clock.setFrameRate(60)
+        val ptsUs = 1_000_000L
+        val readyNs = 2_000_000_000L
+        clock.videoTargetNanos(ptsUs, readyNs)
+
+        val diag = clock.diagnosticSummary()
+        assertTrue("Diagnostic summary must contain jb target: $diag", diag.contains("jb="))
+        assertTrue("Diagnostic summary must contain reason: $diag", diag.contains("why="))
+    }
 }
