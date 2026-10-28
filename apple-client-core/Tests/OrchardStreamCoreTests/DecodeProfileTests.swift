@@ -233,7 +233,7 @@ final class DecodeProfileTests: XCTestCase {
             session,
             key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder as CFString,
             allocator: kCFAllocatorDefault,
-            propertyValueOut: &value)
+            valueOut: &value)
         guard status == noErr, let value else { return "unknown(\(status))" }
         if let number = value as? NSNumber {
             return number.boolValue ? "hardware" : "software"
