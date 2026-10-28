@@ -558,9 +558,11 @@ private final class NativeRenderer {
                     + "\(frame.burstRequests)x, recovered after \(recovered / 1_000) ms")
             }
             if frame.decision == .dropWaitingForKeyframe {
+                self.logStats()
                 return
             }
             if self.shouldInjectFault(now: now, keyframe: keyframe) {
+                self.logStats()
                 return
             }
             let nals = (keyframe || self.frames == 0) ? splitAnnexB(accessUnit) : []
