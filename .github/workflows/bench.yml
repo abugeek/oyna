@@ -1,0 +1,53 @@
+name: Latency Benchmarks
+
+# Scheduled only: shared CI runners are too noisy to gate pull requests on
+# nanosecond-level criterion numbers. This job records a weekly baseline and
+# uploads it; it is deliberately non-blocking.
+on:
+  schedule:
+    - cron: "0 4 * * 1" # Mondays 04:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  latency-bench:
+    name: Criterion latency benches (non-blocking)
+    runs-on: ubuntu-latest
+    # Shared runners are noisy and the numbers move with CPU stealing, so a
+    # regression must never fail the build. Humans compare the uploaded data.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Check out benchmark baseline notes
+        run: |
+          rustc --version
+          cargo --version
+          uname -a
+      # `--quick` keeps the weekly job short; it is not comparable to a full
+      # local run, which is why the artifact keeps the raw criterion data.
+      - name: Run latency benches
+        run: |
+          cargo bench -p orchardpane-transport --bench latency -- --quick 2>&1 | tee bench-output.txt
+      - name: Run fragmentation benches for context
+        run: |
+          cargo bench -p orchardpane-transport --bench fragment -- --quick 2>&1 | tee bench-fragment-output.txt
+      - name: Upload criterion data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: latency-bench-${{ github.run_id }}
+          path: |
+            bench-output.txt
+            bench-fragment-output.txt
+            target/criterion
+          if-no-files-found: warn
+          retention-days: 30

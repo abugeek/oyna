@@ -140,6 +140,11 @@ pub(crate) fn vectors() -> Vec<Vector> {
         simple(PacketType::Timing, 0, &timing_payload()),
     ));
     out.push(valid(
+        "timing_with_stages",
+        "80-byte timing sample with per-frame host stages and the one-second window",
+        simple(PacketType::Timing, 0, &timing_stages_payload()),
+    ));
+    out.push(valid(
         "capabilities",
         "capabilities JSON",
         simple(
@@ -498,7 +503,9 @@ fn hello_legacy() -> Vec<u8> {
 fn hello_full() -> Vec<u8> {
     let mut payload = hello_legacy();
     // Flag bit 1 (request OPV2 UDP) must be set, or the UDP fields and mask are not parsed.
-    payload[3] |= 0b10;
+    if let Some(flags) = payload.get_mut(3) {
+        *flags |= 0b10;
+    }
     payload.push(75);
     payload.extend_from_slice(&42_000u16.to_be_bytes());
     payload.extend_from_slice(&0x1234_5678u32.to_be_bytes());
@@ -587,6 +594,25 @@ fn timing_payload() -> Vec<u8> {
     payload.extend_from_slice(&2_000_000u64.to_be_bytes());
     payload.extend_from_slice(&3_000_000u64.to_be_bytes());
     payload.extend_from_slice(&250u32.to_be_bytes());
+    payload
+}
+
+fn timing_stages_payload() -> Vec<u8> {
+    let mut payload = timing_payload();
+    payload.extend_from_slice(&900u32.to_be_bytes());
+    payload.extend_from_slice(&3_500u32.to_be_bytes());
+    payload.extend_from_slice(&120u32.to_be_bytes());
+    payload.extend_from_slice(&0u32.to_be_bytes());
+    for stage in [
+        [1_000u32, 1_100, 1_200],
+        [4_000, 4_300, 4_400],
+        [200, 220, 240],
+    ] {
+        for percentile in stage {
+            payload.extend_from_slice(&percentile.to_be_bytes());
+        }
+    }
+    payload.extend_from_slice(&58u32.to_be_bytes());
     payload
 }
 

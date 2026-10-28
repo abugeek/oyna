@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_input_injector::{GuestPermission, InputInjector};
@@ -20,6 +20,9 @@ use orchardpane_pairing::{
     accept_pairing,
 };
 use orchardpane_transport::codec::{self, ClientRequest, CodecSet};
+use orchardpane_transport::latency::{
+    AtomicLatencyWindow, LatencySnapshot, Sampler, Stage, StagePercentiles,
+};
 use orchardpane_transport::{
     MAX_DATAGRAM_SIZE, NackRequest, ReceiverReport, SenderConfig, ThreadedSender, UPLINK_NACK,
 };
@@ -31,7 +34,7 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc, watch};
 use crate::audio::{AudioCapture, AudioOutput};
 use crate::av1;
 use crate::capture::{
-    CaptureFlags, FrameSink, WindowsCapture, WindowsCaptureControl, host_monotonic_us,
+    CaptureFlags, FrameSink, FrameStages, WindowsCapture, WindowsCaptureControl, host_monotonic_us,
     probe_hardware_encoders,
 };
 use crate::consent;
@@ -82,6 +85,9 @@ pub struct HostArgs {
     pub require_consent: bool,
     /// Every viewer is watch-only, whatever the consent prompt says.
     pub view_only: bool,
+    /// Trace one frame in this many, and emit one host latency window per
+    /// second. 0 is treated as 1; the default is one in 60.
+    pub latency_sample: u32,
 }
 
 impl Default for HostArgs {
@@ -105,6 +111,7 @@ impl Default for HostArgs {
             max_viewers: 4,
             require_consent: false,
             view_only: false,
+            latency_sample: 60,
         }
     }
 }
@@ -682,6 +689,13 @@ struct MediaSink {
     /// Per session: concurrent viewers can run at different sizes, so their
     /// SPS/PPS/VPS and sequence headers must never be shared.
     parameter_sets: Mutex<ParameterSetCache>,
+    /// Every frame updates these lock-free histograms; they rotate once per
+    /// second so the per-frame cost stays one atomic increment per stage.
+    latency_window: AtomicLatencyWindow,
+    latency_last_rotate_us: AtomicU64,
+    latency_snapshot: Mutex<LatencySnapshot>,
+    /// Decides which frames get the (allocating) tracing event.
+    latency_sampler: Sampler,
 }
 
 impl MediaSink {
@@ -695,6 +709,44 @@ impl MediaSink {
             self.force_keyframe.store(true, Ordering::Relaxed);
         }
     }
+
+    /// Rotates the one-second host window and logs its percentiles.
+    fn maybe_rotate_latency_window(&self, send_host_us: u64) {
+        let last = self.latency_last_rotate_us.load(Ordering::Relaxed);
+        if last != 0 && send_host_us.saturating_sub(last) < 1_000_000 {
+            return;
+        }
+        if self
+            .latency_last_rotate_us
+            .compare_exchange(last, send_host_us, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        let snapshot = self.latency_window.take_snapshot(1_000);
+        let capture = snapshot.stage(Stage::Capture);
+        let encode = snapshot.stage(Stage::Encode);
+        let send = snapshot.stage(Stage::Send);
+        // One line per second, not per frame: the overlay reads the same
+        // percentiles from the timing packet's window block.
+        tracing::info!(
+            target: "orchardpane::latency",
+            capture_p50_us = capture.p50_us,
+            capture_p95_us = capture.p95_us,
+            capture_p99_us = capture.p99_us,
+            encode_p50_us = encode.p50_us,
+            encode_p95_us = encode.p95_us,
+            encode_p99_us = encode.p99_us,
+            send_p50_us = send.p50_us,
+            send_p95_us = send.p95_us,
+            send_p99_us = send.p99_us,
+            samples = capture.samples,
+            "host latency window"
+        );
+        if let Ok(mut slot) = self.latency_snapshot.lock() {
+            *slot = snapshot;
+        }
+    }
 }
 
 impl FrameSink for MediaSink {
@@ -706,6 +758,26 @@ impl FrameSink for MediaSink {
         capture_host_us: u64,
         send_host_us: u64,
     ) {
+        self.deliver_timed(
+            data,
+            keyframe,
+            pts_us,
+            capture_host_us,
+            send_host_us,
+            FrameStages::default(),
+        );
+    }
+
+    fn deliver_timed(
+        &self,
+        data: &[u8],
+        keyframe: bool,
+        pts_us: u64,
+        capture_host_us: u64,
+        send_host_us: u64,
+        stages: FrameStages,
+    ) {
+        let queued_at = Instant::now();
         let augmented = ensure_parameter_sets(&self.parameter_sets, data, keyframe, self.codec);
         let data = augmented.as_deref().unwrap_or(data);
         let pts_u32 = u32::try_from(pts_us).unwrap_or(0);
@@ -721,6 +793,23 @@ impl FrameSink for MediaSink {
         {
             tracing::debug!(?error, "TCP video queue rejected a frame");
         }
+        let send_us = u32::try_from(queued_at.elapsed().as_micros()).unwrap_or(u32::MAX);
+
+        self.latency_window
+            .record(Stage::Capture, stages.capture_us);
+        self.latency_window.record(Stage::Encode, stages.encode_us);
+        self.latency_window.record(Stage::Send, send_us);
+        if self.latency_sampler.should_sample() {
+            tracing::debug!(
+                target: "orchardpane::latency",
+                pts_us,
+                capture_us = stages.capture_us,
+                encode_us = stages.encode_us,
+                send_us,
+                "host frame stages"
+            );
+        }
+        self.maybe_rotate_latency_window(send_host_us);
 
         if !self.ready.load(Ordering::Acquire) {
             return;
@@ -732,18 +821,48 @@ impl FrameSink for MediaSink {
                 .compare_exchange(last, send_host_us, Ordering::Relaxed, Ordering::Relaxed)
                 .is_ok()
         {
-            let encode_us =
+            let capture_to_send_us =
                 u32::try_from(send_host_us.saturating_sub(capture_host_us)).unwrap_or(u32::MAX);
-            if let Err(error) = self.write_tx.try_send(protocol::timing_packet(
+            let window = self
+                .latency_snapshot
+                .lock()
+                .map(|snapshot| *snapshot)
+                .unwrap_or_default();
+            let report = protocol::TimingReport {
+                capture_us: stages.capture_us,
+                encode_us: stages.encode_us,
+                send_us,
+                window_percentiles: window_percentiles(&window),
+                window_samples: window_samples(&window),
+            };
+            if let Err(error) = self.write_tx.try_send(protocol::timing_packet_with_stages(
                 pts_u32,
                 capture_host_us,
                 send_host_us,
-                encode_us,
+                capture_to_send_us,
+                &report,
             )) {
                 tracing::debug!(?error, "write_tx.try_send failed");
             }
         }
     }
+}
+
+/// `[capture, encode, send]` × `[p50, p95, p99]` for the timing packet.
+fn window_percentiles(window: &LatencySnapshot) -> [[u32; 3]; 3] {
+    let stage = |stage: Stage| -> [u32; 3] {
+        let values: StagePercentiles = window.stage(stage);
+        [values.p50_us, values.p95_us, values.p99_us]
+    };
+    [
+        stage(Stage::Capture),
+        stage(Stage::Encode),
+        stage(Stage::Send),
+    ]
+}
+
+fn window_samples(window: &LatencySnapshot) -> u32 {
+    u32::try_from(window.stage(Stage::Capture).samples).unwrap_or(u32::MAX)
 }
 
 async fn serve_client<S>(
@@ -951,6 +1070,10 @@ where
         force_keyframe: Arc::clone(&force_keyframe),
         last_dropped_frames: AtomicU64::new(0),
         parameter_sets: Mutex::new(HashMap::new()),
+        latency_window: AtomicLatencyWindow::new(),
+        latency_last_rotate_us: AtomicU64::new(0),
+        latency_snapshot: Mutex::new(LatencySnapshot::default()),
+        latency_sampler: Sampler::new(args.latency_sample),
     });
     send_ack_with_nonce(
         &packet_tx,
@@ -1738,6 +1861,33 @@ mod tests {
         assert_eq!(rfb_buttons(0), 0);
     }
 
+    #[test]
+    fn latency_window_helpers_pack_three_host_stages() {
+        let mut snapshot = LatencySnapshot::default();
+        let mut stage = |stage: Stage, p50_us, p95_us, samples| {
+            if let Some(slot) = snapshot.stages.get_mut(stage.index()) {
+                *slot = StagePercentiles {
+                    p50_us,
+                    p95_us,
+                    p99_us: p95_us + 100,
+                    samples,
+                };
+            }
+        };
+        stage(Stage::Capture, 900, 1_100, 60);
+        stage(Stage::Encode, 3_500, 4_000, 60);
+        stage(Stage::Send, 120, 200, 60);
+        assert_eq!(
+            window_percentiles(&snapshot),
+            [[900, 1_100, 1_200], [3_500, 4_000, 4_100], [120, 200, 300]]
+        );
+        assert_eq!(window_samples(&snapshot), 60);
+
+        let empty = window_percentiles(&LatencySnapshot::default());
+        assert_eq!(empty, [[0; 3]; 3], "missing stages are zero, not stale");
+        assert_eq!(window_samples(&LatencySnapshot::default()), 0);
+    }
+
     use super::*;
     use orchardpane_pairing::{PairingKey, open_paired, open_paired_v2};
 
@@ -1795,6 +1945,7 @@ mod tests {
             max_viewers: 4,
             require_consent: false,
             view_only: true,
+            latency_sample: 60,
         };
         let (shutdown, rx) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(async move { run_with_shutdown(args, rx).await });
@@ -1952,6 +2103,7 @@ mod tests {
             max_viewers: 4,
             require_consent: false,
             view_only: true,
+            latency_sample: 60,
         };
         let (shutdown, rx) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(async move { run_with_shutdown(args, rx).await });
@@ -2096,6 +2248,10 @@ mod tests {
             force_keyframe: Arc::new(AtomicBool::new(false)),
             last_dropped_frames: AtomicU64::new(0),
             parameter_sets: Mutex::new(HashMap::new()),
+            latency_window: AtomicLatencyWindow::new(),
+            latency_last_rotate_us: AtomicU64::new(0),
+            latency_snapshot: Mutex::new(LatencySnapshot::default()),
+            latency_sampler: Sampler::new(60),
         };
         send_ack(&tx, 0, 1, 1280, 720, 60, 0, 1280.0, 720.0, 0, 0, 0).await;
         sink.deliver(b"frame", true, 10, 100, 200);
@@ -2131,6 +2287,10 @@ mod tests {
                 force_keyframe: Arc::new(AtomicBool::new(false)),
                 last_dropped_frames: AtomicU64::new(0),
                 parameter_sets: Mutex::new(HashMap::new()),
+                latency_window: AtomicLatencyWindow::new(),
+                latency_last_rotate_us: AtomicU64::new(0),
+                latency_snapshot: Mutex::new(LatencySnapshot::default()),
+                latency_sampler: Sampler::new(60),
             }),
             fps: 30,
             bitrate_bps: 8_000_000,

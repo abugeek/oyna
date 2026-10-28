@@ -1,5 +1,7 @@
 import { type FC } from "react";
 import type { StreamingMetrics } from "../types/ipc";
+import type { StageRow } from "../lib/latency";
+import { LatencyStageTable } from "./LatencyStageTable";
 
 interface Props {
   visible: boolean;
@@ -10,6 +12,8 @@ interface Props {
   isWebGpu: boolean;
   filterModeLabel: string;
   metrics: StreamingMetrics | null;
+  /** Per-stage p50/p95/p99 when the source exposes OPV1 timing. */
+  stageRows?: StageRow[];
 }
 
 export const TelemetryOverlay: FC<Props> = ({
@@ -21,6 +25,7 @@ export const TelemetryOverlay: FC<Props> = ({
   isWebGpu,
   filterModeLabel,
   metrics,
+  stageRows,
 }) => {
   if (!visible) return null;
 
@@ -145,6 +150,15 @@ export const TelemetryOverlay: FC<Props> = ({
           <div style={{ fontWeight: 600, color: "#e2e8f0" }}>{mode}</div>
         </div>
       </div>
+
+      {stageRows && stageRows.length > 0 && (
+        <div style={{ marginTop: 10, paddingTop: 8, borderTop: "1px solid #1e293b" }}>
+          <div style={{ color: "#38bdf8", fontSize: 10, fontWeight: 700, marginBottom: 6 }}>
+            STAGE LATENCY (1s)
+          </div>
+          <LatencyStageTable rows={stageRows} />
+        </div>
+      )}
 
       {metrics && (
         <div style={{ marginTop: 10, paddingTop: 8, borderTop: "1px solid #1e293b", fontSize: 11, color: "#94a3b8" }}>

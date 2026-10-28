@@ -13,6 +13,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use orchardpane_mac_input_bridge::MacInputBridge;
 use orchardpane_pairing::{PairingError, PairingKey, open_paired, open_paired_v2};
 use orchardpane_transport::codec::{self, Codec};
+use orchardpane_transport::latency::{
+    LatencySnapshot, LatencyWindow, Sampler, Stage, StagePercentiles,
+};
 use orchardpane_transport::opv1::{self, PacketType};
 use orchardpane_transport::{
     AUDIO_ENCODING_OPUS, AudioDatagram, AudioJitter, CompletedFrame, FrameReorderer,
@@ -237,17 +240,50 @@ pub(crate) struct StreamMetricsSnapshot {
     /// p95 of the per-report loss percentages, in percent. This exposes short
     /// bursts that an aggregate average would hide.
     pub packet_loss_p95_pct: f64,
+    /// Per-stage percentiles for the last aggregation window. `source` is
+    /// `"host"` for stages measured on the other machine (shown as estimates)
+    /// and `"viewer"` for stages measured here.
+    pub stages: Vec<StageSnapshot>,
+    /// Length of the window these stage percentiles cover, in milliseconds.
+    pub window_ms: u64,
+}
+
+/// One stage in the telemetry overlay. Names match
+/// `docs/design/latency-budget.md` and the Swift/Kotlin implementations.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StageSnapshot {
+    pub stage: &'static str,
+    pub p50_us: u32,
+    pub p95_us: u32,
+    pub p99_us: u32,
+    pub samples: u64,
+    /// True when the clock domain differs from this viewer's.
+    pub estimated: bool,
+    pub source: &'static str,
+}
+
+impl StageSnapshot {
+    fn new(stage: Stage, values: StagePercentiles, source: &'static str, estimated: bool) -> Self {
+        Self {
+            stage: stage.name(),
+            p50_us: values.p50_us,
+            p95_us: values.p95_us,
+            p99_us: values.p99_us,
+            samples: values.samples,
+            estimated,
+            source,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
-#[expect(
-    clippy::struct_field_names,
-    reason = "the field names mirror the IPC payload"
-)]
 struct TimingSample {
     pts_us: u32,
     capture_host_us: u64,
     send_host_us: u64,
+    /// Host per-frame stage durations when the payload carried them.
+    host_stages: Option<[u32; 3]>,
 }
 
 const METRIC_WINDOW: usize = 256;
@@ -270,6 +306,13 @@ struct StreamMetricsState {
     received_packets: u64,
     lost_packets: u64,
     loss_samples_centipercent: VecDeque<u32>,
+    /// Viewer-side stages (recv, reassemble, decode, present), rotated when
+    /// the UI polls the snapshot.
+    stages: LatencyWindow,
+    /// Last one-second window published by the host in a timing packet.
+    host_window: LatencySnapshot,
+    /// Decides which frames get the (allocating) tracing event.
+    sampler: Sampler,
 }
 
 fn push_metric(window: &mut VecDeque<u32>, value: u32) {
@@ -354,6 +397,28 @@ impl StreamMetricsState {
         }
     }
 
+    /// Records one viewer-measured stage duration for the current window.
+    fn record_viewer_stage(&mut self, stage: Stage, micros: u32) {
+        self.stages.record(stage, micros);
+    }
+
+    /// Replaces the host window with the one-second percentiles the host sent.
+    fn record_host_window(&mut self, stages: [StagePercentiles; 3], samples: u64) {
+        let mut snapshot = LatencySnapshot {
+            window_ms: 1_000,
+            ..LatencySnapshot::default()
+        };
+        for (stage, values) in [Stage::Capture, Stage::Encode, Stage::Send]
+            .into_iter()
+            .zip(stages)
+        {
+            if let Some(slot) = snapshot.stages.get_mut(stage.index()) {
+                *slot = StagePercentiles { samples, ..values };
+            }
+        }
+        self.host_window = snapshot;
+    }
+
     fn compute(&mut self, sample: TimingSample, receipt_us: u64) {
         if self.best_rtt_us == 0 {
             return;
@@ -367,18 +432,34 @@ impl StreamMetricsState {
         self.transit_us = u32::try_from(receipt - send_client_us).unwrap_or(u32::MAX);
         self.capture_age_us =
             u32::try_from((receipt - capture_client_us).max(0)).unwrap_or(u32::MAX);
-        self.encode_us = u32::try_from(sample.send_host_us.saturating_sub(sample.capture_host_us))
-            .unwrap_or(u32::MAX);
+        self.encode_us = sample.host_stages.map_or_else(
+            || {
+                u32::try_from(sample.send_host_us.saturating_sub(sample.capture_host_us))
+                    .unwrap_or(u32::MAX)
+            },
+            |stages| stages[1],
+        );
         push_metric(&mut self.transit_samples, self.transit_us);
         push_metric(&mut self.capture_age_samples, self.capture_age_us);
         push_metric(&mut self.encode_samples, self.encode_us);
+        if self.sampler.should_sample() {
+            tracing::debug!(
+                target: "orchardpane::latency",
+                pts_us = sample.pts_us,
+                capture_us = sample.host_stages.map_or(0, |stages| stages[0]),
+                encode_us = self.encode_us,
+                send_us = sample.host_stages.map_or(0, |stages| stages[2]),
+                transit_us = self.transit_us,
+                "viewer frame stages"
+            );
+        }
     }
 
     #[expect(
         clippy::cast_precision_loss,
         reason = "metrics intentionally convert integers to floating point"
     )]
-    fn snapshot(&self) -> StreamMetricsSnapshot {
+    fn snapshot(&mut self) -> StreamMetricsSnapshot {
         let total_packets = self.received_packets.saturating_add(self.lost_packets);
         let packet_loss_pct = if total_packets == 0 {
             0.0
@@ -386,6 +467,19 @@ impl StreamMetricsState {
             self.lost_packets as f64 * 100.0 / total_packets as f64
         };
         let packet_loss_p95_pct = f64::from(p95_of(&self.loss_samples_centipercent)) / 100.0;
+        let local = self.stages.take_snapshot(1_000);
+        let host =
+            |stage: Stage| StageSnapshot::new(stage, self.host_window.stage(stage), "host", true);
+        let viewer = |stage: Stage| StageSnapshot::new(stage, local.stage(stage), "viewer", false);
+        let stages = vec![
+            host(Stage::Capture),
+            host(Stage::Encode),
+            host(Stage::Send),
+            viewer(Stage::Recv),
+            viewer(Stage::Reassemble),
+            viewer(Stage::Decode),
+            viewer(Stage::Present),
+        ];
         StreamMetricsSnapshot {
             rtt_ms: self.rtt_us as f64 / 1_000.0,
             encode_ms: f64::from(self.encode_us) / 1_000.0,
@@ -397,6 +491,8 @@ impl StreamMetricsState {
             capture_age_p95_ms: f64::from(p95_of(&self.capture_age_samples)) / 1_000.0,
             packet_loss_pct,
             packet_loss_p95_pct,
+            stages,
+            window_ms: 1_000,
         }
     }
 }
@@ -566,6 +662,11 @@ fn client_monotonic_us() -> u64 {
     u64::try_from(origin.elapsed().as_micros()).unwrap_or(u64::MAX)
 }
 
+/// Converts a measured duration to whole microseconds, saturating.
+fn micros_u32(duration: Duration) -> u32 {
+    u32::try_from(duration.as_micros()).unwrap_or(u32::MAX)
+}
+
 fn ping_packet(client_send_us: u64) -> Vec<u8> {
     packet(TYPE_PING, 0, &client_send_us.to_be_bytes())
 }
@@ -607,14 +708,50 @@ fn handle_metrics_packet(metrics: &MetricsHandle, kind: u8, payload: &[u8]) -> b
             ) else {
                 return true;
             };
-            metrics
+            let host_stages = if payload.len() >= 40 {
+                match (
+                    read_u32(payload, 24),
+                    read_u32(payload, 28),
+                    read_u32(payload, 32),
+                ) {
+                    (Some(capture_us), Some(encode_us), Some(send_us)) => {
+                        Some([capture_us, encode_us, send_us])
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let mut state = metrics
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .record_timing(TimingSample {
-                    pts_us,
-                    capture_host_us,
-                    send_host_us,
-                });
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if payload.len() >= 80 {
+                let mut window = [StagePercentiles::default(); 3];
+                for (index, slot) in window.iter_mut().enumerate() {
+                    let base = 40 + index * 12;
+                    let (Some(p50), Some(p95), Some(p99)) = (
+                        read_u32(payload, base),
+                        read_u32(payload, base + 4),
+                        read_u32(payload, base + 8),
+                    ) else {
+                        continue;
+                    };
+                    *slot = StagePercentiles {
+                        p50_us: p50,
+                        p95_us: p95,
+                        p99_us: p99,
+                        samples: 0,
+                    };
+                }
+                let samples = u64::from(read_u32(payload, 76).unwrap_or(0));
+                state.record_host_window(window, samples);
+            }
+            state.record_timing(TimingSample {
+                pts_us,
+                capture_host_us,
+                send_host_us,
+                host_stages,
+            });
             true
         }
         _ => false,
@@ -714,7 +851,7 @@ async fn send_udp_punch(socket: &UdpSocket, host: SocketAddr) -> Result<(), Stri
     Ok(())
 }
 
-async fn read_packet<R: AsyncRead + Unpin>(reader: &mut R) -> Result<(u8, Vec<u8>), String> {
+async fn read_packet<R: AsyncRead + Unpin>(reader: &mut R) -> Result<(u8, Vec<u8>, u32), String> {
     let mut header_bytes = [0u8; opv1::HEADER_SIZE];
     reader
         .read_exact(&mut header_bytes)
@@ -725,18 +862,20 @@ async fn read_packet<R: AsyncRead + Unpin>(reader: &mut R) -> Result<(u8, Vec<u8
     let length = header
         .payload_len_usize()
         .map_err(|error| format!("host sent an invalid OPV1 frame: {error}"))?;
+    let payload_start = Instant::now();
     let mut payload = vec![0u8; length];
     reader
         .read_exact(&mut payload)
         .await
         .map_err(|e| format!("read payload: {e}"))?;
-    Ok((header.kind.wire_id(), payload))
+    let recv_us = u32::try_from(payload_start.elapsed().as_micros()).unwrap_or(u32::MAX);
+    Ok((header.kind.wire_id(), payload, recv_us))
 }
 
 /// Outcome of one bounded peer read.
 #[derive(Debug)]
 enum PeerRead {
-    Packet(u8, Vec<u8>),
+    Packet(u8, Vec<u8>, u32),
     /// No byte arrived within the idle deadline.
     Idle,
     Cancelled,
@@ -756,7 +895,7 @@ async fn read_packet_bounded<R: AsyncRead + Unpin>(
         biased;
         () = cancel.cancelled() => Ok(PeerRead::Cancelled),
         result = read => match result {
-            Ok(Ok((kind, payload))) => Ok(PeerRead::Packet(kind, payload)),
+            Ok(Ok((kind, payload, recv_us))) => Ok(PeerRead::Packet(kind, payload, recv_us)),
             Ok(Err(error)) => Err(error),
             Err(_elapsed) => Ok(PeerRead::Idle),
         },
@@ -1094,7 +1233,7 @@ async fn open_session(
 
     // The host may still be starting ScreenCaptureKit (or waiting for the user
     // to answer the Screen Recording prompt), so give the handshake room.
-    let (kind, payload) =
+    let (kind, payload, _recv_us) =
         tokio::time::timeout(Duration::from_secs(30), read_packet(&mut read_half))
             .await
             .map_err(|_| OpenFailure::Message(format!("{address} did not answer the handshake")))?
@@ -1317,9 +1456,9 @@ fn spawn_tcp_reader(
         let mut first_packet = true;
         let mut logged_audio = false;
         loop {
-            let (kind, payload) =
+            let (kind, payload, recv_us) =
                 match read_packet_bounded(&mut read_half, &cancel, PEER_IDLE_TIMEOUT).await {
-                    Ok(PeerRead::Packet(kind, payload)) => (kind, payload),
+                    Ok(PeerRead::Packet(kind, payload, recv_us)) => (kind, payload, recv_us),
                     Ok(PeerRead::Idle) => {
                         crate::app_log::append(&format!(
                             "tcp reader saw no packets for {}s; closing session",
@@ -1355,6 +1494,13 @@ fn spawn_tcp_reader(
                     payload[6], payload[7],
                 ]);
                 let flags = payload[8];
+                {
+                    let mut state = metrics
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    state.record_viewer_stage(Stage::Recv, recv_us);
+                    state.record_receipt(u32::try_from(pts).unwrap_or(0), client_monotonic_us());
+                }
 
                 // In native mode the compressed access unit goes straight to
                 // the native presenter; the webview channel stays idle.
@@ -1498,15 +1644,32 @@ fn spawn_udp_reader(
                 // which has the ping/pong idle deadline. Cancellation still has to
                 // be observed even when no datagram ever arrives.
                 () = cancel.cancelled() => break,
-                result = udp.socket.recv_from(&mut buffer) => {
-                    let Ok((length, _source)) = result else {
+                result = udp.socket.readable() => {
+                    if result.is_err() {
                         break;
+                    }
+                    let recv_start = Instant::now();
+                    let datagram = match udp.socket.try_recv_from(&mut buffer) {
+                        Ok(datagram) => datagram,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => continue,
+                        Err(_) => break,
                     };
+                    let recv_us = micros_u32(recv_start.elapsed());
+                    let (length, _source) = datagram;
                     if loss.should_drop() {
                         continue;
                     }
                     let now = Instant::now();
+                    let reassemble_start = Instant::now();
                     let result = receiver.ingest_datagram(&buffer[..length], now);
+                    let ingest_us = micros_u32(reassemble_start.elapsed());
+                    {
+                        let mut state = metrics
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        state.record_viewer_stage(Stage::Reassemble, ingest_us);
+                        state.record_viewer_stage(Stage::Recv, recv_us);
+                    }
                     while let Some(datagram) = receiver.take_audio() {
                         audio.push(&datagram, now);
                     }
@@ -1519,7 +1682,13 @@ fn spawn_udp_reader(
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .record_receipt(frame.pts_us, client_monotonic_us());
+                            let push_start = Instant::now();
                             let output = reorderer.push(frame, now);
+                            let push_us = micros_u32(push_start.elapsed());
+                            metrics
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .record_viewer_stage(Stage::Reassemble, push_us);
                             emit_frames(&on_frame, &mut unwrapper, output.frames, native);
                             if output.needs_keyframe {
                                 request_keyframe(&tx);
@@ -2012,6 +2181,7 @@ pub(crate) async fn start_orchard_windows_host(
             max_viewers: max_viewers.unwrap_or(4) as usize,
             require_consent: require_consent.unwrap_or(false),
             view_only: view_only.unwrap_or(false),
+            latency_sample: 60,
         };
 
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
@@ -2633,6 +2803,7 @@ mod tests {
                     pts_us: u32::try_from(index).expect("pts"),
                     capture_host_us: 0,
                     send_host_us: index * 1_000,
+                    host_stages: None,
                 },
                 index * 1_000 + 2_000,
             );
@@ -2662,9 +2833,79 @@ mod tests {
             "captureAgeP95Ms",
             "packetLossPct",
             "packetLossP95Pct",
+            "stages",
+            "windowMs",
         ] {
             assert!(json.get(key).is_some(), "missing {key} in {json}");
         }
+    }
+
+    #[test]
+    fn timing_packet_lengths_parse_compatibly() {
+        fn payload(length: usize) -> Vec<u8> {
+            let mut payload = vec![0u8; 80];
+            payload[0..4].copy_from_slice(&7u32.to_be_bytes());
+            payload[4..12].copy_from_slice(&1_000u64.to_be_bytes());
+            payload[12..20].copy_from_slice(&9_000u64.to_be_bytes());
+            payload[20..24].copy_from_slice(&8_000u32.to_be_bytes());
+            payload[24..28].copy_from_slice(&900u32.to_be_bytes());
+            payload[28..32].copy_from_slice(&3_500u32.to_be_bytes());
+            payload[32..36].copy_from_slice(&120u32.to_be_bytes());
+            let windows = [
+                [1_000u32, 1_100, 1_200],
+                [4_000, 4_300, 4_400],
+                [200, 220, 240],
+            ];
+            for (stage, values) in windows.iter().enumerate() {
+                let base = 40 + stage * 12;
+                for (index, value) in values.iter().enumerate() {
+                    let start = base + index * 4;
+                    payload[start..start + 4].copy_from_slice(&value.to_be_bytes());
+                }
+            }
+            payload[76..80].copy_from_slice(&58u32.to_be_bytes());
+            payload.truncate(length);
+            payload
+        }
+
+        let metrics: MetricsHandle = Arc::new(StdMutex::new(StreamMetricsState::default()));
+        assert!(!handle_metrics_packet(&metrics, TYPE_TIMING, &payload(23)));
+        assert!(
+            metrics.lock().expect("metrics").pending.is_empty(),
+            "a short payload must be ignored, not half-parsed"
+        );
+
+        assert!(handle_metrics_packet(&metrics, TYPE_TIMING, &payload(24)));
+        {
+            let state = metrics.lock().expect("metrics");
+            let sample = state.pending.get(&7).expect("legacy sample");
+            assert_eq!(sample.host_stages, None);
+            assert_eq!(state.host_window.stage(Stage::Capture).samples, 0);
+        }
+
+        assert!(handle_metrics_packet(&metrics, TYPE_TIMING, &payload(40)));
+        {
+            let state = metrics.lock().expect("metrics");
+            let sample = state.pending.get(&7).expect("stage sample");
+            assert_eq!(sample.host_stages, Some([900, 3_500, 120]));
+            assert_eq!(
+                state.host_window.stage(Stage::Capture).samples,
+                0,
+                "a 40-byte payload carries no window"
+            );
+        }
+
+        assert!(handle_metrics_packet(&metrics, TYPE_TIMING, &payload(80)));
+        let state = metrics.lock().expect("metrics");
+        let capture = state.host_window.stage(Stage::Capture);
+        assert_eq!(
+            (capture.p50_us, capture.p95_us, capture.p99_us),
+            (1_000, 1_100, 1_200)
+        );
+        assert_eq!(capture.samples, 58);
+        let encode = state.host_window.stage(Stage::Encode);
+        assert_eq!((encode.p50_us, encode.p95_us), (4_000, 4_300));
+        assert_eq!(state.host_window.stage(Stage::Send).p99_us, 240);
     }
 
     #[test]
@@ -2743,7 +2984,7 @@ mod tests {
         .await
         .expect("read packet");
         assert!(
-            matches!(&result, PeerRead::Packet(TYPE_PONG, payload) if payload == &[1, 2, 3]),
+            matches!(&result, PeerRead::Packet(TYPE_PONG, payload, _) if payload == &[1, 2, 3]),
             "expected a complete PONG packet, got {result:?}"
         );
     }
