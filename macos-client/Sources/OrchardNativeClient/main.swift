@@ -23,33 +23,6 @@ func log(_ text: String) {
     }
 }
 
-private extension Data {
-    func u16(_ offset: Int) -> UInt16? {
-        guard offset + 2 <= count else { return nil }
-        let base = startIndex + offset
-        return (UInt16(self[base]) << 8) | UInt16(self[base + 1])
-    }
-
-    func u32(_ offset: Int) -> UInt32? {
-        guard offset + 4 <= count else { return nil }
-        let base = startIndex + offset
-        return (UInt32(self[base]) << 24)
-            | (UInt32(self[base + 1]) << 16)
-            | (UInt32(self[base + 2]) << 8)
-            | UInt32(self[base + 3])
-    }
-
-    func u64(_ offset: Int) -> UInt64? {
-        guard offset + 8 <= count else { return nil }
-        var value: UInt64 = 0
-        let base = startIndex + offset
-        for index in 0..<8 {
-            value = (value << 8) | UInt64(self[base + index])
-        }
-        return value
-    }
-}
-
 private struct NalUnit {
     let type: UInt8
     let data: Data
@@ -148,7 +121,7 @@ private final class HostConnection {
             if let data, !data.isEmpty {
                 do {
                     for packet in try self.framer.append(data) {
-                        self.handlePacket(kind: packet.kind, payload: packet.payload)
+                        self.handlePacket(packet)
                     }
                 } catch {
                     log("OPV1 framing failed: \(error)")
@@ -168,31 +141,35 @@ private final class HostConnection {
         }
     }
 
-    private func handlePacket(kind: UInt8, payload: Data) {
-        switch kind {
-        case 2: // hello ack
-            guard payload.count >= 21, payload[0] == 0 else {
-                let status = payload.first ?? 255
-                log("hello ack rejected: status \(status)")
-                return
+    private func handlePacket(_ packet: OPV1Packet) {
+        switch packet.type {
+        case .helloAck:
+            // The shared parser enforces the 21-byte minimum and accepts the
+            // legacy 24-byte and 41-byte (nonce) forms (D-07).
+            do {
+                let stream = try StreamDescription(ack: packet.payload)
+                log("hello ack codec=\(stream.codec.rawValue) \(stream.width)x\(stream.height)@\(stream.fps) transport=\(stream.transport)")
+                renderer.configure(width: Int(stream.width), height: Int(stream.height), fps: Int(stream.fps))
+                onVideoSize?(Int(stream.width), Int(stream.height))
+            } catch {
+                log("hello ack rejected: \(error)")
             }
-            let codec = payload[1]
-            let width = payload.u16(2) ?? 0
-            let height = payload.u16(4) ?? 0
-            let fps = payload.u16(6) ?? 0
-            let transport = payload[20]
-            log("hello ack codec=\(codec) \(width)x\(height)@\(fps) transport=\(transport)")
-            renderer.configure(width: Int(width), height: Int(height), fps: Int(fps))
-            onVideoSize?(Int(width), Int(height))
-        case 3: // video
-            guard payload.count >= 12 else { return }
-            guard let pts = payload.u64(0) else { return }
-            let keyframe = (payload[8] & 1) != 0
-            let accessUnit = payload.subdata(in: (payload.startIndex + 12)..<(payload.startIndex + payload.count))
-            renderer.push(accessUnit: accessUnit, ptsUs: pts, keyframe: keyframe)
-        case 11: // timing
-            break
+        case .video:
+            do {
+                let frame = try VideoAccessUnit(payload: packet.payload, flags: packet.flags)
+                renderer.push(accessUnit: frame.data, ptsUs: frame.ptsMicroseconds, keyframe: frame.isKeyframe)
+            } catch {
+                log("video packet dropped: \(error)")
+            }
+        case .pong:
+            // A short pong is ignored rather than fatal (D-13). This client
+            // does not measure RTT yet; parsing keeps the rule in one place.
+            if let pong = PongEvent(payload: packet.payload) {
+                let echoed = pong.clientSendMicroseconds
+                if echoed != 0 { log("pong for ping \(echoed)") }
+            }
         default:
+            // Unknown types and unimplemented extensions are ignored.
             break
         }
     }

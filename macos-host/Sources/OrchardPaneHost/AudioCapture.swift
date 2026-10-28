@@ -1,6 +1,7 @@
 import AudioToolbox
 import CoreMedia
 import Foundation
+import OrchardStreamCore
 
 /// 48 kHz stereo float samples from one ScreenCaptureKit audio buffer.
 struct AudioSamples {
@@ -45,14 +46,9 @@ enum AudioCapture {
                             interleaved: interleaved)
     }
 
-    /// OPV1 type 13 PCM payload (encoding 1).
-    static func pcmPayload(_ samples: AudioSamples, ptsMicros: UInt64) -> Data {
-        var writer = ByteWriter()
-        writer.u64(ptsMicros)
-        writer.u32(48_000)
-        writer.u8(2)
-        writer.u8(1)
-        writer.u16(0)
+    /// OPV1 type 13 PCM payload (encoding 1). Returns nil for a body the
+    /// shared encoder would reject, so an empty buffer is never sent (D-14).
+    static func pcmPayload(_ samples: AudioSamples, ptsMicros: UInt64) -> Data? {
         var pcm = Data(capacity: samples.interleaved.count * 2)
         for value in samples.interleaved {
             let clamped = min(1.0, max(-1.0, value))
@@ -60,7 +56,7 @@ enum AudioCapture {
             var sample = Int16(clamped < 0 ? max(-32768.0, scaled) : min(32767.0, scaled)).littleEndian
             withUnsafeBytes(of: &sample) { pcm.append(contentsOf: $0) }
         }
-        writer.append(pcm)
-        return writer.data
+        return OPV1Audio.pcmPayload(
+            ptsMicroseconds: ptsMicros, sampleRate: 48_000, channels: 2, pcm: pcm)
     }
 }

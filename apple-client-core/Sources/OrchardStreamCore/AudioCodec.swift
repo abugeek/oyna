@@ -155,4 +155,11 @@ public enum ReceivedAudio: Sendable, Equatable {
         case nil: return []
         }
     }
+
+    /// Receiver-side decode that drops an unusable packet and keeps the
+    /// connection (D-14). An empty PCM body, a malformed header, or an unknown
+    /// encoding yields an empty array; framing errors never reach this point.
+    public static func decode(payload: Data) -> [ReceivedAudio] {
+        (try? parse(payload: payload)) ?? []
+    }
 }
