@@ -34,8 +34,6 @@ class PlaybackClock(
         initialNs = initialDelayNs,
         minNs = minDelayNs,
         maxNs = maxDelayNs,
-        leadNs = MIN_LEAD_NS,
-        marginNs = MARGIN_NS,
     )
     private var defaultDelayNs = initialDelayNs
     private var lastVideoPtsUs = Long.MIN_VALUE
@@ -93,33 +91,46 @@ class PlaybackClock(
     }
 
     /**
-     * Display time for a decoded video frame that became ready at [readyNs].
-     * A result earlier than [readyNs] means the frame is late and should be
-     * shown immediately.
+     * Display time for a decoded video frame that became ready at [readyNs]
+     * after arriving locally at [arrivedNs].
+     *
+     * Jitter is measured from arrival, not from decoder completion: a slow
+     * MediaCodec output must not look like network jitter, because buffering
+     * more cannot make an already-decoded frame ready sooner. The hold adds a
+     * fixed decode allowance so a frame that decodes at the measured p95 still
+     * reaches its slot. A result earlier than [readyNs] means the frame is late
+     * and should be shown immediately.
      */
-    fun videoTargetNanos(ptsUs: Long, readyNs: Long): Long = synchronized(lock) {
+    fun videoTargetNanos(
+        ptsUs: Long,
+        readyNs: Long,
+        arrivedNs: Long = Long.MIN_VALUE,
+    ): Long = synchronized(lock) {
         if (lastVideoPtsUs != Long.MIN_VALUE && ptsUs < lastVideoPtsUs - BACKWARD_LIMIT_US) {
             // Encoder restart: the timeline jumped back.
             reset()
         }
         lastVideoPtsUs = ptsUs
-        val transit = readyNs - ptsUs * 1_000L
-        video.observe(transit, readyNs)
+        val hasArrival = arrivedNs != Long.MIN_VALUE && arrivedNs in 1 until readyNs
+        val arrival = if (hasArrival) arrivedNs else readyNs
+        val decodeAllowance = if (hasArrival) DECODE_ALLOWANCE_NS else 0L
+        val transit = arrival - ptsUs * 1_000L
+        video.observe(transit, arrival)
         val baseline = video.value ?: transit
         val lateBy = (transit - baseline).coerceAtLeast(0L)
         excess.add(lateBy)
         val p90 = excess.percentile(EXCESS_PERCENTILE)
         val lead = leadNanos()
-        val required = maxOf(minDelayNs, p90 + lead + MARGIN_NS)
+        val required = maxOf(minDelayNs, p90 + lead + MARGIN_NS + decodeAllowance)
         lastP90ExcessNs = p90
         lastRequiredDelayNs = required
-        val applied = controller.onFrame(lateBy, required, readyNs)
+        val needed = lateBy + lead + MARGIN_NS + decodeAllowance
+        val applied = controller.onFrame(needed, required, arrival)
         lastReasonCode = when (controller.reason) {
             "grow" -> "spike"
             else -> controller.reason
         }
-        val ceiling = maxDelayNs
-        if (applied >= ceiling && lateBy + lead + MARGIN_NS > ceiling) {
+        if (applied >= maxDelayNs && needed > maxDelayNs) {
             lastReasonCode = "clamp_max"
         }
         appliedDelayNs = applied
@@ -181,5 +192,11 @@ class PlaybackClock(
         const val EXCESS_PERCENTILE = 0.90
         const val MARGIN_NS = 3_000_000L
         const val MIN_LEAD_NS = 8_000_000L
+        /**
+         * Measured MediaCodec decode p50/p95 on the Honor TFY-LX1 is 13/20 ms.
+         * The hold is anchored at arrival, so this covers decoding before the
+         * display slot without folding decoder variation into network jitter.
+         */
+        const val DECODE_ALLOWANCE_NS = 18_000_000L
     }
 }

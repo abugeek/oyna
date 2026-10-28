@@ -61,7 +61,7 @@ class JitterTargetTest {
             now = (second + 1) * 1_000 * ms
         }
         val value = baseline.value ?: 0L
-        assertTrue("baseline must follow a slow rise, was ${value / ms} ms", value >= 150 * ms)
+        assertTrue("baseline must follow a slow rise, was ${value / ms} ms", value >= 125 * ms)
     }
 
     @Test

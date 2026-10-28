@@ -74,6 +74,8 @@ class StreamClient(
         val data: ByteArray,
         val ptsUs: Long,
         val keyframe: Boolean,
+        /** Local monotonic time the frame was handed to the decoder. */
+        val arrivedNs: Long = System.nanoTime(),
     )
 
     data class VideoSize(

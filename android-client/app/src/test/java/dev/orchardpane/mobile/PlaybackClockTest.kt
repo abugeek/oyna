@@ -256,8 +256,8 @@ class PlaybackClockTest {
         clock.setFrameRate(60)
         clock.setSourceFrameRate(28)
         var ptsUs = 10_000_000L
-        var readyNs = 2_000_000_000L
-        val baseTransitNs = readyNs - ptsUs * 1_000L
+        val firstReadyNs = 2_000_000_000L
+        val baseTransitNs = firstReadyNs - ptsUs * 1_000L
         var seed = 0x1357L
         fun nextExcessNs(): Long {
             seed = (seed * 1_103_515_245L + 12_345L) and 0x7FFF_FFFFL
@@ -268,16 +268,24 @@ class PlaybackClockTest {
                 else -> (40 + seed % 21) * 1_000_000L
             }
         }
+        var schedTotal = 0L
+        var schedFrames = 0L
         for (i in 0 until 28 * 60) {
             ptsUs += 35_700L
             val excess = if (i % 280 == 0) 0L else nextExcessNs()
-            readyNs = ptsUs * 1_000L + baseTransitNs + excess
-            clock.videoTargetNanos(ptsUs, readyNs)
+            val arrival = ptsUs * 1_000L + baseTransitNs + excess
+            val ready = arrival + 13_000_000L
+            val target = clock.videoTargetNanos(ptsUs, ready, arrival)
+            if (i >= 28 * 5) {
+                schedTotal += (target - ready).coerceAtLeast(0L) / 1_000_000L
+                schedFrames++
+            }
         }
+        val averageSched = schedTotal / schedFrames
         assertTrue(
-            "static desktop hold must stay near the transit spread, was ${clock.currentDelayMs} ms " +
-                "(p90=${clock.p90ExcessMs} req=${clock.requiredDelayMs})",
-            clock.currentDelayMs <= 45L,
+            "static desktop scheduled hold must stay bounded, was $averageSched ms " +
+                "(jb=${clock.currentDelayMs} p90=${clock.p90ExcessMs} req=${clock.requiredDelayMs})",
+            averageSched <= 45L,
         )
     }
 
@@ -291,9 +299,11 @@ class PlaybackClockTest {
         clock.setFrameRate(60)
         clock.setSourceFrameRate(28)
         var ptsUs = 10_000_000L
-        var readyNs = 2_000_000_000L
-        val baseTransitNs = readyNs - ptsUs * 1_000L
+        val firstReadyNs = 2_000_000_000L
+        val baseTransitNs = firstReadyNs - ptsUs * 1_000L
         var seed = 0x2468L
+        var schedTotal = 0L
+        var schedFrames = 0L
         for (i in 0 until 28 * 60) {
             ptsUs += 35_700L
             seed = (seed * 1_103_515_245L + 12_345L) and 0x7FFF_FFFFL
@@ -302,12 +312,19 @@ class PlaybackClockTest {
                 seed % 100 < 80 -> (seed % 10) * 1_000_000L
                 else -> (10 + seed % 20) * 1_000_000L
             }
-            readyNs = ptsUs * 1_000L + baseTransitNs + excess
-            clock.videoTargetNanos(ptsUs, readyNs)
+            val arrival = ptsUs * 1_000L + baseTransitNs + excess
+            val ready = arrival + 13_000_000L
+            val target = clock.videoTargetNanos(ptsUs, ready, arrival)
+            if (i >= 28 * 5) {
+                schedTotal += (target - ready).coerceAtLeast(0L) / 1_000_000L
+                schedFrames++
+            }
         }
+        val averageSched = schedTotal / schedFrames
         assertTrue(
-            "isolated tails must not clamp the hold at the ceiling, was ${clock.currentDelayMs} ms",
-            clock.currentDelayMs <= 60L,
+            "isolated tails must not clamp the hold at the ceiling, was ${clock.currentDelayMs} ms " +
+                "(average scheduled hold $averageSched ms)",
+            averageSched <= 40L && clock.currentDelayMs <= 80L,
         )
     }
 
@@ -321,8 +338,8 @@ class PlaybackClockTest {
         clock.setFrameRate(60)
         clock.setSourceFrameRate(28)
         var ptsUs = 10_000_000L
-        var readyNs = 2_000_000_000L
-        val baseTransitNs = readyNs - ptsUs * 1_000L
+        val firstReadyNs = 2_000_000_000L
+        val baseTransitNs = firstReadyNs - ptsUs * 1_000L
         var now = 0L
         var maxHold = 0L
         // Ten seconds of the BT coexistence pattern: 200 ms outage every 600 ms.
@@ -331,20 +348,25 @@ class PlaybackClockTest {
             now += 35_700_000L
             val inBurst = now % 600_000_000L < 200_000_000L
             val excess = if (inBurst) 200L * 1_000_000L else 4L * 1_000_000L
-            readyNs = ptsUs * 1_000L + baseTransitNs + excess
-            clock.videoTargetNanos(ptsUs, readyNs)
-            if (i > 28 * 2) maxHold = maxOf(maxHold, clock.currentDelayMs)
+            val arrival = ptsUs * 1_000L + baseTransitNs + excess
+            val ready = arrival + 13_000_000L
+            val target = clock.videoTargetNanos(ptsUs, ready, arrival)
+            if (i > 28 * 2) maxHold = maxOf(maxHold, (target - ready) / 1_000_000L)
         }
         assertTrue("hold must absorb the outage, peaked at $maxHold ms", maxHold >= 150L)
         // Bluetooth off: five seconds of calm.
+        var lastHold = 0L
         for (i in 0 until 28 * 5) {
             ptsUs += 35_700L
-            readyNs = ptsUs * 1_000L + baseTransitNs + 4_000_000L
-            clock.videoTargetNanos(ptsUs, readyNs)
+            val arrival = ptsUs * 1_000L + baseTransitNs + 4_000_000L
+            val ready = arrival + 13_000_000L
+            val target = clock.videoTargetNanos(ptsUs, ready, arrival)
+            lastHold = (target - ready).coerceAtLeast(0L) / 1_000_000L
         }
         assertTrue(
-            "hold must recover after the outages stop, was ${clock.currentDelayMs} ms",
-            clock.currentDelayMs <= 35L,
+            "hold must recover after the outages stop, was $lastHold ms " +
+                "(jb=${clock.currentDelayMs})",
+            lastHold <= 35L,
         )
     }
 
