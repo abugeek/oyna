@@ -37,29 +37,19 @@ class StreamClientPairingRetryTest {
 
     private object Fixture {
         val CERT_DER: ByteArray = Base64.getDecoder().decode(
-            "MIICGjCCAcACCQDyhtFkje7bmzAKBggqhkjOPQQDAjAbMRkwFwYDVQQDDBBvcmNo" +
-                "YXJkcGFuZS1ob3N0MB4XDTI2MTAyODExMjIyMloXDTM2MTAyNTExMjIyMlowGzEZ" +
-                "MBcGA1UEAwwQb3JjaGFyZHBhbmUtaG9zdDCCAUswggEDBgcqhkjOPQIBMIH3AgEB" +
-                "MCwGByqGSM49AQECIQD/////AAAAAQAAAAAAAAAAAAAAAP///////////////zBb" +
-                "BCD/////AAAAAQAAAAAAAAAAAAAAAP///////////////AQgWsY12Ko6k+ez671V" +
-                "dpiGvGUdBrDMU7D2O848PifSYEsDFQDEnTYIhucEk2pmeOETnSa3gZ9+kARBBGsX" +
-                "0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT+NC4v4af5uO5+tKfA+eFivO" +
-                "M1drMV7Oy7ZAaDe/UfUCIQD/////AAAAAP//////////vOb6racXnoTzucrC/GMl" +
-                "UQIBAQNCAATjmyyEcNh5NNUk4pj0UlQnRDNANSZ0PFP34qphnvnL2dbySrBRyMDv" +
-                "+PW3SLMCDtMtUoc9mQhMH+bK1biPfkCwMAoGCCqGSM49BAMCA0gAMEUCICWmVwpk" +
-                "lRXC0KAPZRZ4LBjT1XC/SnHB+wtXIxopNaobAiEAtBkgO/0jFmlAg0GcbcFBby7F" +
-                "PNkFKEf7YOO1drFFVBo=",
+            "MIIBJTCBzAIJAKimXH5NP4rLMAoGCCqGSM49BAMCMBsxGTAXBgNVBAMMEG9yY2hh" +
+                "cmRwYW5lLWhvc3QwHhcNMjYxMDI4MTEyNzE4WhcNMzYxMDI1MTEyNzE4WjAbMRkw" +
+                "FwYDVQQDDBBvcmNoYXJkcGFuZS1ob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcD" +
+                "QgAE0ivOR+J1u6c+NjEJY84erFrdxlEw9YHEPA2gwHyI+Njxkr+v4sqq+jXTpjts" +
+                "i8/0+OzfjACGZ+4+ULIHW0Nu1TAKBggqhkjOPQQDAgNIADBFAiBaQMucOFWMD/96" +
+                "qjtijQncUXTEr0TMjI18RRUE6V43SQIhAIufiCG6ZtnREPfILMBJ8jnUR1b6TVYo" +
+                "qLYWOJeE0zKk",
         )
 
         val KEY_DER: ByteArray = Base64.getDecoder().decode(
-            "MIIBeQIBADCCAQMGByqGSM49AgEwgfcCAQEwLAYHKoZIzj0BAQIhAP////8AAAAB" +
-                "AAAAAAAAAAAAAAAA////////////////MFsEIP////8AAAABAAAAAAAAAAAAAAAA" +
-                "///////////////8BCBaxjXYqjqT57PrvVV2mIa8ZR0GsMxTsPY7zjw+J9JgSwMV" +
-                "AMSdNgiG5wSTamZ44ROdJreBn36QBEEEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg" +
-                "9KE5RdiYwpZP40Li/hp/m47n60p8D54WK84zV2sxXs7LtkBoN79R9QIhAP////8A" +
-                "AAAA//////////+85vqtpxeehPO5ysL8YyVRAgEBBG0wawIBAQQgEHN5IOFQSPZU" +
-                "KSzKwfSdcDrzHcFEpCy1V5Pv2X2lfIWhRANCAATjmyyEcNh5NNUk4pj0UlQnRDNA" +
-                "NSZ0PFP34qphnvnL2dbySrBRyMDv+PW3SLMCDtMtUoc9mQhMH+bK1biPfkCw",
+            "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgiIH0Jl8Xb1Es4LDN" +
+                "4AgyhbLfIHQaoNg02Rbwpg6bNDuhRANCAATSK85H4nW7pz42MQljzh6sWt3GUTD1" +
+                "gcQ8DaDAfIj42PGSv6/iyqr6NdOmO2yLz/T47N+MAIZn7j5QsgdbQ27V",
         )
 
         val CERT_FINGERPRINT: ByteArray = MessageDigest.getInstance("SHA-256").digest(CERT_DER)
