@@ -64,7 +64,17 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")
 }
 
+val copyConformanceVectors = tasks.register<Copy>("copyConformanceVectors") {
+    from(file("$rootDir/../tests/conformance/opv1-vectors.json"))
+    into(file("src/test/resources"))
+}
 
+tasks.matching {
+    it.name.contains("UnitTest", ignoreCase = true)
+}.configureEach {
+    dependsOn(copyConformanceVectors)
+}
 
