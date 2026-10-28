@@ -24,7 +24,7 @@ class AvSyncAnchorTest {
             "expected |offset| <= 30 ms, was $offset (correction ${anchor.correctionMs})",
             kotlin.math.abs(offset) <= 30.0,
         )
-        assertTrue("correction must stay bounded, was ${anchor.correctionMs}", anchor.correctionMs <= 25.0)
+        assertTrue("correction must stay bounded, was ${anchor.correctionMs}", anchor.correctionMs <= 30.0)
     }
 
     @Test

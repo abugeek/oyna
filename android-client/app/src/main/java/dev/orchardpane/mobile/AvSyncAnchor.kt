@@ -12,7 +12,7 @@ package dev.orchardpane.mobile
  * audio is no longer late.
  */
 class AvSyncAnchor(
-    private val maxCorrectionMs: Double = 25.0,
+    private val maxCorrectionMs: Double = 30.0,
     private val maxStepMs: Double = 5.0,
     private val decayStepMs: Double = 3.0,
     /** Audio later than this is clearly audible; target a tighter offset. */
