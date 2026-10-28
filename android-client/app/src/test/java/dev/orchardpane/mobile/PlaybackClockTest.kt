@@ -454,6 +454,26 @@ class PlaybackClockTest {
     }
 
     @Test
+    fun avCorrectionIsReleasedWhenAudioStops() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 150_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        clock.setFrameRate(60)
+        var ptsUs = 10_000_000L
+        var arrival = 2_000_000_000L
+        repeat(10) { clock.onAvOffsetSample(-55.0, arrival) }
+        assertTrue("correction should build, was ${clock.avCorrectionMs}", clock.avCorrectionMs > 0L)
+        repeat(12) {
+            ptsUs += 33_333L
+            arrival += 2_000_000_000L
+            clock.videoTargetNanos(ptsUs, arrival + 13_000_000L, arrival)
+        }
+        assertEquals(0L, clock.avCorrectionMs)
+    }
+
+    @Test
     fun diagnosticReportingProvidesTargetReasonWithoutAllocations() {
         val clock = PlaybackClock(
             minDelayNs = 8_000_000L,

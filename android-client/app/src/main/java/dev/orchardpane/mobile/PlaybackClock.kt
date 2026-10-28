@@ -45,6 +45,7 @@ class PlaybackClock(
     private var lastRequiredDelayNs = initialDelayNs
     private var lastP90ExcessNs = 0L
     private var lastReasonCode = "init"
+    private var lastAvSampleNs = 0L
 
     /** Buffering currently applied above the fastest recent path, for telemetry. */
     val currentDelayMs: Long
@@ -85,7 +86,8 @@ class PlaybackClock(
      * One on-screen A/V offset sample (audio PTS minus displayed frame PTS,
      * negative when audio is late). Called once per second from the logger.
      */
-    fun onAvOffsetSample(offsetMs: Double) = synchronized(lock) {
+    fun onAvOffsetSample(offsetMs: Double, nowNs: Long = System.nanoTime()) = synchronized(lock) {
+        lastAvSampleNs = nowNs
         avAnchor.onSample(offsetMs)
     }
 
@@ -166,6 +168,12 @@ class PlaybackClock(
             lastReasonCode = "clamp_max"
         }
         appliedDelayNs = applied
+        // If audio has stopped, do not keep the video delayed for the rest of
+        // the session: release the anchor slowly, one sample per timeout.
+        if (lastAvSampleNs != 0L && arrival - lastAvSampleNs > AV_SAMPLE_TIMEOUT_NS) {
+            avAnchor.onSample(0.0)
+            lastAvSampleNs = arrival
+        }
         // The anchor only delays video: audio keeps the shared offset so the
         // correction shifts video towards the already-late audio, not both.
         val offset = baseline + applied
@@ -211,6 +219,7 @@ class PlaybackClock(
         excess.clear()
         controller.reset(defaultDelayNs)
         avAnchor.reset()
+        lastAvSampleNs = 0L
         appliedOffsetNs = null
         appliedDelayNs = defaultDelayNs
         lastRequiredDelayNs = defaultDelayNs
@@ -235,5 +244,7 @@ class PlaybackClock(
          * display slot without folding decoder variation into network jitter.
          */
         const val DECODE_ALLOWANCE_NS = 16_000_000L
+        /** Release the A/V anchor when no audio sample arrived for this long. */
+        const val AV_SAMPLE_TIMEOUT_NS = 1_200_000_000L
     }
 }
