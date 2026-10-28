@@ -184,13 +184,16 @@ class StreamClientPairingRetryTest {
                         val input = DataInputStream(sslConn.inputStream)
                         val authHeader = ByteArray(36)
                         input.readFully(authHeader)
+                        val magicOpa1 = byteArrayOf(
+                            'O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte(),
+                        )
                         assertTrue(
                             "OPA1 header must start with MAGIC_OPA1",
-                            authHeader.copyOfRange(0, 4).contentEquals(byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte())),
+                            authHeader.copyOfRange(0, 4).contentEquals(magicOpa1),
                         )
                         assertArrayEquals(fakeToken, authHeader.copyOfRange(4, 36))
                         // Respond auth OK (OPA1 + 1)
-                        sslConn.outputStream.write(byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte(), 1))
+                        sslConn.outputStream.write(magicOpa1 + byteArrayOf(1))
                         sslConn.outputStream.flush()
                         authReceivedLatch.countDown()
                         val hello = StreamClient.decodePacket(input)
@@ -223,6 +226,7 @@ class StreamClientPairingRetryTest {
     }
 
     @Test
+    @Suppress("SwallowedException")
     fun confirmationMismatchFailureProducesExactlyOneAttemptAndTerminalStatus() {
         assertTrue("PairingV2Native JNI library must be loaded", PairingV2Native.available)
         val server = Fixture.createSslServerSocket()
@@ -297,6 +301,7 @@ class StreamClientPairingRetryTest {
     }
 
     @Test
+    @Suppress("SwallowedException")
     fun fingerprintMismatchIsTerminal() {
         val server = Fixture.createSslServerSocket()
         val serverPort = server.localPort

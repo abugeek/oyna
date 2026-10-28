@@ -650,89 +650,61 @@ class StreamClient(
         writerJob = scope.launch { writerLoop(stream) }
     }
 
+    private fun handleConnectionFailure(error: Exception): Boolean = when {
+        error is SocketTimeoutException -> {
+            Log.e(TAG, "timeout: ${error.message}")
+            _status.value = "stream timeout; reconnecting"
+            true
+        }
+        error is EOFException || error is SocketException -> {
+            Log.e(TAG, "socket error: ${error.message}")
+            _status.value = "disconnected; reconnecting"
+            true
+        }
+        error is HostBusyException -> {
+            Log.w(TAG, "host busy: ${error.message}")
+            _status.value = "host already streaming to another client; retrying"
+            true
+        }
+        error is LegacyPairingRequiredException -> {
+            Log.w(TAG, "host does not support OPA2; explicit user consent required for OPA1")
+            _legacyPairingRequired.value = error
+            _status.value = "legacy host requires confirmation to pair"
+            false
+        }
+        isPinPairingFailure(error) -> {
+            Log.w(TAG, "pairing PIN failed terminally: ${error.message}")
+            _status.value = "wrong or expired PIN"
+            false
+        }
+        isHostIdentityChanged(error) -> {
+            Log.w(TAG, "host identity changed; stopping reconnection", error)
+            _status.value = "host identity changed"
+            false
+        }
+        else -> {
+            Log.e(TAG, "connection failed", error)
+            _status.value = "error: ${error.message ?: "I/O"}; reconnecting"
+            true
+        }
+    }
+
     private suspend fun connectionLoop() {
         var currentBackoffMs = INITIAL_BACKOFF_MS
         while (currentCoroutineContext().isActive) {
             var completedHandshake = false
+            var shouldRetry = true
             try {
                 connectOnce()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (timeout: SocketTimeoutException) {
-                Log.e(TAG, "timeout: ${timeout.message}")
-                if (currentCoroutineContext().isActive) {
-                    _status.value = "stream timeout; reconnecting"
-                }
-            } catch (closed: EOFException) {
-                Log.e(TAG, "EOF: ${closed.message}")
-                if (currentCoroutineContext().isActive) {
-                    _status.value = "disconnected; reconnecting"
-                }
-            } catch (closed: SocketException) {
-                Log.e(TAG, "socket error: ${closed.message}")
-                if (currentCoroutineContext().isActive) {
-                    _status.value = "disconnected; reconnecting"
-                }
-            } catch (busy: HostBusyException) {
-                Log.w(TAG, "host busy: ${busy.message}")
-                if (currentCoroutineContext().isActive) {
-                    _status.value = "host already streaming to another client; retrying"
-                }
-            } catch (legacy: LegacyPairingRequiredException) {
-                Log.w(TAG, "host does not support OPA2; explicit user consent required for OPA1")
-                if (currentCoroutineContext().isActive) {
-                    _legacyPairingRequired.value = legacy
-                    _status.value = "legacy host requires confirmation to pair"
-                }
-                break
-            } catch (pinError: PairingV2Exception) {
-                if (isPinPairingFailure(pinError)) {
-                    Log.w(TAG, "pairing PIN failed terminally: ${pinError.message}")
-                    if (currentCoroutineContext().isActive) {
-                        _status.value = "wrong or expired PIN"
-                    }
-                    break
-                }
-                Log.e(TAG, "pairing error", pinError)
-                if (currentCoroutineContext().isActive) {
-                    _status.value = "error: ${pinError.message ?: "pairing"}; reconnecting"
-                }
-            } catch (sslError: SSLException) {
-                if (isHostIdentityChanged(sslError)) {
-                    Log.w(TAG, "host identity changed; stopping reconnection", sslError)
-                    if (currentCoroutineContext().isActive) {
-                        _status.value = "host identity changed"
-                    }
-                    break
-                }
-                Log.e(TAG, "TLS handshake error", sslError)
-                if (currentCoroutineContext().isActive) {
-                    _status.value = "error: ${sslError.message ?: "TLS"}; reconnecting"
-                }
-            } catch (error: IOException) {
-                if (isHostIdentityChanged(error)) {
-                    Log.w(TAG, "host identity changed; stopping reconnection", error)
-                    if (currentCoroutineContext().isActive) {
-                        _status.value = "host identity changed"
-                    }
-                    break
-                }
-                if (isPinPairingFailure(error)) {
-                    Log.w(TAG, "pairing PIN failed terminally: ${error.message}")
-                    if (currentCoroutineContext().isActive) {
-                        _status.value = "wrong or expired PIN"
-                    }
-                    break
-                }
-                Log.e(TAG, "connection failed", error)
-                if (currentCoroutineContext().isActive) {
-                    _status.value = "error: ${error.message ?: "I/O"}; reconnecting"
-                }
+            } catch (error: Exception) {
+                shouldRetry = handleConnectionFailure(error)
             } finally {
                 completedHandshake = handshakeComplete
                 closeSocket()
             }
-            if (!currentCoroutineContext().isActive) {
+            if (!shouldRetry || !currentCoroutineContext().isActive) {
                 break
             }
             if (completedHandshake) {
@@ -1694,12 +1666,10 @@ class StreamClient(
             var curr: Throwable? = error
             while (curr != null) {
                 if (curr is HostIdentityChangedException) return true
-                val msg = curr.message.orEmpty()
-                if (msg.contains("host identity changed", ignoreCase = true) ||
-                    msg.contains("certificate pin mismatch", ignoreCase = true) ||
-                    msg.contains("CertificateUnknown", ignoreCase = true) ||
-                    msg.contains("certificate_unknown", ignoreCase = true)
-                ) {
+                val msg = curr.message?.lowercase().orEmpty()
+                val isMismatch = msg.contains("host identity changed") || msg.contains("certificate pin mismatch")
+                val isUnknown = msg.contains("certificateunknown") || msg.contains("certificate_unknown")
+                if (isMismatch || isUnknown) {
                     return true
                 }
                 curr = curr.cause
