@@ -45,7 +45,7 @@ class Opv1ProtocolVectorsTest {
             }
         }
 
-        assertEquals("expected 38 valid decodable frames", 38, decodedCount)
+        assertEquals("expected 39 valid decodable frames", 39, decodedCount)
         assertEquals("expected 6 error cases", 6, errorCount)
     }
 
