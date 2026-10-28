@@ -44,9 +44,14 @@ class PairingStore @JvmOverloads constructor(
     private val preferences: SharedPreferences = preferences
         ?: runCatching { context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }.getOrNull()
         ?: InMemorySharedPreferences()
-    private val keyStore: KeyStore? = runCatching {
+    // The in-memory fallback exists for JVM unit tests (no Context). On a real
+    // device a missing AndroidKeyStore must fail loudly instead of silently
+    // encrypting credentials under a throwaway key.
+    private val keyStore: KeyStore? = if (context == null) {
+        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }.getOrNull()
+    } else {
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    }.getOrNull()
+    }
     private val fallbackVaultKey: SecretKey by lazy {
         KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
     }
