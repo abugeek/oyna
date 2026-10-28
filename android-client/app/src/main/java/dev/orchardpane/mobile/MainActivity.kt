@@ -609,7 +609,7 @@ class MainActivity : ComponentActivity() {
             "jb=${clock.currentDelayMs} req=${clock.requiredDelayMs} " +
                 "p85=${clock.p90ExcessMs} why=${clock.lastReason} " +
                 "grows=${clock.growEvents} shrinks=${clock.shrinkEvents} " +
-                "tl=${clock.timelineDeltaMs} " +
+                "tl=${clock.timelineDeltaMs} av=${clock.avCorrectionMs} " +
                 "aq=${audioPlayer?.queueMs ?: -1} at=${audioPlayer?.targetLeadMs ?: -1} " +
                 "dq=${videoDecoder.queueDepth} " +
                 stream.takeUdpCounters().trimEnd()
@@ -981,6 +981,9 @@ class MainActivity : ComponentActivity() {
         } else {
             Double.NaN
         }
+        if (!slotOffsetMs.isNaN()) {
+            playbackClock?.onAvOffsetSample(slotOffsetMs)
+        }
         avHud = if (glassOffsetMs.isNaN()) {
             ""
         } else {
@@ -1001,6 +1004,7 @@ class MainActivity : ComponentActivity() {
             "offset_ms=$offsetText offset_glass_ms=$glassText " +
                 "offset_head_glass_ms=$headGlassText " +
                 "offset_slot_ms=$slotText offset_head_slot_ms=$headSlotText " +
+                "avcorr_ms=${playbackClock?.avCorrectionMs ?: 0} " +
                 "audio_pts=${sync.hostPtsUs} " +
                 "head_pts=${sync.headPtsUs} head_vs_ts_ms=${sync.headVsTimestampMs} " +
                 "video_pts=${if (videoPts == Long.MIN_VALUE) -1 else videoPts} " +

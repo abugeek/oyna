@@ -1,0 +1,43 @@
+package dev.orchardpane.mobile
+
+/**
+ * Bounded closed-loop correction for A/V sync when the audio path is later
+ * than video.
+ *
+ * The only safe client-side direction is to delay video: audio cannot be made
+ * to arrive earlier. One sample per second is the measured on-screen offset
+ * (audio PTS minus the displayed frame PTS). A negative value means audio is
+ * late. The anchor moves the video target by at most [maxStepMs] per sample,
+ * never more than [maxCorrectionMs], and gives the extra delay back when the
+ * audio is no longer late.
+ */
+class AvSyncAnchor(
+    private val maxCorrectionMs: Double = 40.0,
+    private val maxStepMs: Double = 5.0,
+    private val decayStepMs: Double = 3.0,
+    /** Start correcting when audio is later than this many ms. */
+    private val growBelowMs: Double = -20.0,
+    /** Give the delay back when audio is no longer later than this. */
+    private val releaseAboveMs: Double = -10.0,
+) {
+    var correctionMs: Double = 0.0
+        private set
+
+    /** Returns the video delay to apply for this one-second sample. */
+    fun onSample(offsetMs: Double): Double {
+        if (!offsetMs.isFinite()) return correctionMs
+        if (offsetMs < growBelowMs) {
+            val wanted = (-offsetMs - 10.0).coerceAtLeast(0.0)
+            correctionMs = (correctionMs + minOf(maxStepMs, wanted))
+                .coerceAtMost(maxCorrectionMs)
+        } else if (offsetMs > releaseAboveMs) {
+            correctionMs = (correctionMs - minOf(decayStepMs, offsetMs + 10.0))
+                .coerceAtLeast(0.0)
+        }
+        return correctionMs
+    }
+
+    fun reset() {
+        correctionMs = 0.0
+    }
+}

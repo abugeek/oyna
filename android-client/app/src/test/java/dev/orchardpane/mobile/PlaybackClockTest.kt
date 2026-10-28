@@ -430,6 +430,30 @@ class PlaybackClockTest {
     }
 
     @Test
+    fun avAnchorDelaysVideoOnly() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 150_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        clock.setFrameRate(60)
+        val ptsUs = 10_000_000L
+        val arrivedNs = 2_000_000_000L
+        repeat(10) { clock.onAvOffsetSample(-55.0) }
+        val video = clock.videoTargetNanos(ptsUs, arrivedNs + 13_000_000L, arrivedNs)
+        val audio = clock.audioTargetNanos(ptsUs, arrivedNs)
+        val separationMs = (video - audio) / 1_000_000L
+        assertTrue(
+            "video must wait for late audio by the correction, was $separationMs ms",
+            separationMs >= 20L,
+        )
+        assertTrue(
+            "correction must be bounded, was ${clock.avCorrectionMs} ms",
+            clock.avCorrectionMs <= 40L,
+        )
+    }
+
+    @Test
     fun diagnosticReportingProvidesTargetReasonWithoutAllocations() {
         val clock = PlaybackClock(
             minDelayNs = 8_000_000L,

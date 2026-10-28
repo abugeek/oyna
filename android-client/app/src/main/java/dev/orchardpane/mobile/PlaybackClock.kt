@@ -30,6 +30,7 @@ class PlaybackClock(
     private val video = TransitBaseline(BASELINE_SECONDS)
     private val audio = TransitBaseline(BASELINE_SECONDS)
     private val excess = TransitJitterEstimator(EXCESS_WINDOW, EXCESS_BUCKET_NS)
+    private val avAnchor = AvSyncAnchor()
     private val controller = JitterTargetController(
         initialNs = initialDelayNs,
         minNs = minDelayNs,
@@ -75,6 +76,18 @@ class PlaybackClock(
             val audioValue = audio.value ?: return@synchronized -999L
             (audioValue - videoValue) / 1_000_000L
         }
+
+    /** Video delay currently added by the A/V anchor, for telemetry. */
+    val avCorrectionMs: Long
+        get() = synchronized(lock) { avAnchor.correctionMs.toLong() }
+
+    /**
+     * One on-screen A/V offset sample (audio PTS minus displayed frame PTS,
+     * negative when audio is late). Called once per second from the logger.
+     */
+    fun onAvOffsetSample(offsetMs: Double) = synchronized(lock) {
+        avAnchor.onSample(offsetMs)
+    }
 
     /** Reason code for the last target shift ("spike", "floor", "calm", "hold"). */
     val lastReason: String
@@ -153,9 +166,12 @@ class PlaybackClock(
             lastReasonCode = "clamp_max"
         }
         appliedDelayNs = applied
+        // The anchor only delays video: audio keeps the shared offset so the
+        // correction shifts video towards the already-late audio, not both.
         val offset = baseline + applied
         appliedOffsetNs = offset
-        ptsUs * 1_000L + offset
+        val avCorrectionNs = (avAnchor.correctionMs * 1_000_000.0).toLong()
+        ptsUs * 1_000L + offset + avCorrectionNs
     }
 
     /** Playout time for an audio packet received at [receivedNs]. */
@@ -194,6 +210,7 @@ class PlaybackClock(
         audio.reset()
         excess.clear()
         controller.reset(defaultDelayNs)
+        avAnchor.reset()
         appliedOffsetNs = null
         appliedDelayNs = defaultDelayNs
         lastRequiredDelayNs = defaultDelayNs
