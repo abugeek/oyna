@@ -17,6 +17,7 @@ jni = { version = "0.21.1", optional = true }
 
 [dev-dependencies]
 criterion.workspace = true
+serde_json.workspace = true
 
 [[bench]]
 name = "fragment"
