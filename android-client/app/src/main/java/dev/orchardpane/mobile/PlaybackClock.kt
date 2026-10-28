@@ -25,6 +25,12 @@ class PlaybackClock(
     private val minDelayNs: Long = 8_000_000L,
     private val maxDelayNs: Long = 150_000_000L,
     initialDelayNs: Long = 35_000_000L,
+    /**
+     * Opt-in: delay video towards late audio. Off by default because it costs
+     * 20-30 ms of video latency to move audio that is already within the
+     * perceptual tolerance (audio up to ~100 ms behind video is rarely noticed).
+     */
+    private val avAnchorEnabled: Boolean = false,
 ) {
     private val lock = Any()
     private val video = TransitBaseline(BASELINE_SECONDS)
@@ -87,6 +93,7 @@ class PlaybackClock(
      * negative when audio is late). Called once per second from the logger.
      */
     fun onAvOffsetSample(offsetMs: Double, nowNs: Long = System.nanoTime()) = synchronized(lock) {
+        if (!avAnchorEnabled) return@synchronized
         lastAvSampleNs = nowNs
         avAnchor.onSample(offsetMs)
     }

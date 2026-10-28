@@ -589,6 +589,7 @@ class MainActivity : ComponentActivity() {
             minDelayNs = minDelayNs,
             maxDelayNs = maxDelayNs,
             initialDelayNs = initialJitterMs * 1_000_000L,
+            avAnchorEnabled = intent.getBooleanExtra("avAnchor", false),
         )
         playbackClock = clock
         currentHostFps = quality.fps

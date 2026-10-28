@@ -435,6 +435,7 @@ class PlaybackClockTest {
             minDelayNs = 8_000_000L,
             maxDelayNs = 150_000_000L,
             initialDelayNs = 25_000_000L,
+            avAnchorEnabled = true,
         )
         clock.setFrameRate(60)
         val ptsUs = 10_000_000L
@@ -454,11 +455,28 @@ class PlaybackClockTest {
     }
 
     @Test
+    fun avAnchorIsOffByDefault() {
+        val clock = PlaybackClock(
+            minDelayNs = 8_000_000L,
+            maxDelayNs = 150_000_000L,
+            initialDelayNs = 25_000_000L,
+        )
+        clock.setFrameRate(60)
+        repeat(10) { clock.onAvOffsetSample(-90.0) }
+        val arrivedNs = 2_000_000_000L
+        val video = clock.videoTargetNanos(10_000_000L, arrivedNs + 13_000_000L, arrivedNs)
+        val audio = clock.audioTargetNanos(10_000_000L, arrivedNs)
+        assertEquals(0L, clock.avCorrectionMs)
+        assertEquals(video, audio)
+    }
+
+    @Test
     fun avCorrectionIsReleasedWhenAudioStops() {
         val clock = PlaybackClock(
             minDelayNs = 8_000_000L,
             maxDelayNs = 150_000_000L,
             initialDelayNs = 25_000_000L,
+            avAnchorEnabled = true,
         )
         clock.setFrameRate(60)
         var ptsUs = 10_000_000L
