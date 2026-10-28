@@ -89,7 +89,7 @@ class Opv1ProtocolVectorsTest {
                         "host_send_us" -> BigInteger(1, packet.payload.copyOfRange(16, 24))
                         "capture_host_us" -> BigInteger(1, packet.payload.copyOfRange(4, 12))
                         "send_host_us" -> BigInteger(1, packet.payload.copyOfRange(12, 20))
-                        else -> fail("$name: unhandled u64_field $key") as Nothing
+                        else -> error("$name: unhandled u64_field $key")
                     }
                     assertEquals("$name: u64_field $key", expectedU64Str, actualU64.toString())
                 }
