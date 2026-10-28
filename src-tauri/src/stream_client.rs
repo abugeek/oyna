@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use orchardpane_mac_input_bridge::MacInputBridge;
 use orchardpane_pairing::{PairingError, PairingKey, open_paired, open_paired_v2};
 use orchardpane_transport::codec::{self, Codec};
+use orchardpane_transport::opv1::{self, PacketType};
 use orchardpane_transport::{
     AUDIO_ENCODING_OPUS, AudioDatagram, AudioJitter, CompletedFrame, FrameReorderer,
     HELLO_ACK_UPLINK_OFFSET, HELLO_SESSION_KEYS, NackPolicy, Receiver, ReleasedAudio, SESSION_KEYS,
@@ -28,25 +29,22 @@ use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 
-const MAGIC: &[u8; 4] = b"OPV1";
-const HEADER_SIZE: usize = 16;
-
-const TYPE_HELLO: u8 = 1;
-const TYPE_ACK: u8 = 2;
-const TYPE_VIDEO: u8 = 3;
-const TYPE_MOUSE: u8 = 4;
-const TYPE_KEY: u8 = 5;
-const TYPE_CONTROL: u8 = 6;
-const TYPE_PING: u8 = 7;
-const TYPE_PONG: u8 = 8;
-const TYPE_NACK: u8 = 9;
-const TYPE_FEEDBACK: u8 = 10;
-const TYPE_TIMING: u8 = 11;
-const TYPE_CAPABILITIES: u8 = 12;
-const TYPE_AUDIO: u8 = 13;
-const TYPE_CLIPBOARD: u8 = 14;
-const TYPE_NOTICE: u8 = 15;
-const TYPE_GAMEPAD: u8 = 16;
+const TYPE_HELLO: u8 = PacketType::Hello.wire_id();
+const TYPE_ACK: u8 = PacketType::HelloAck.wire_id();
+const TYPE_VIDEO: u8 = PacketType::Video.wire_id();
+const TYPE_MOUSE: u8 = PacketType::Mouse.wire_id();
+const TYPE_KEY: u8 = PacketType::Key.wire_id();
+const TYPE_CONTROL: u8 = PacketType::Control.wire_id();
+const TYPE_PING: u8 = PacketType::Ping.wire_id();
+const TYPE_PONG: u8 = PacketType::Pong.wire_id();
+const TYPE_NACK: u8 = PacketType::Nack.wire_id();
+const TYPE_FEEDBACK: u8 = PacketType::Feedback.wire_id();
+const TYPE_TIMING: u8 = PacketType::Timing.wire_id();
+const TYPE_CAPABILITIES: u8 = PacketType::Capabilities.wire_id();
+const TYPE_AUDIO: u8 = PacketType::Audio.wire_id();
+const TYPE_CLIPBOARD: u8 = PacketType::Clipboard.wire_id();
+const TYPE_NOTICE: u8 = PacketType::Notice.wire_id();
+const TYPE_GAMEPAD: u8 = PacketType::Gamepad.wire_id();
 
 const CONTROL_CAPABILITIES: u8 = 20;
 const CONTROL_AUDIO: u8 = 21;
@@ -494,15 +492,21 @@ impl Drop for StreamManager {
 }
 
 fn packet(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HEADER_SIZE + payload.len());
-    out.extend_from_slice(MAGIC);
-    out.push(kind);
-    out.push(flags);
-    out.extend_from_slice(&0u16.to_be_bytes());
-    out.extend_from_slice(&0u32.to_be_bytes()); // seq, unused by the host
-    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-    out.extend_from_slice(payload);
-    out
+    match opv1::encode_packet(PacketType::from_wire(kind), flags, payload) {
+        Ok(frame) => frame,
+        Err(error) => {
+            // Internal payloads are bounded; an oversized one is dropped rather
+            // than sent with a partial header (the writer treats empty as a
+            // no-op).
+            tracing::error!(
+                kind,
+                length = payload.len(),
+                %error,
+                "dropping an OPV1 packet that does not fit the wire limit"
+            );
+            Vec::new()
+        }
+    }
 }
 
 #[expect(
@@ -711,24 +715,22 @@ async fn send_udp_punch(socket: &UdpSocket, host: SocketAddr) -> Result<(), Stri
 }
 
 async fn read_packet<R: AsyncRead + Unpin>(reader: &mut R) -> Result<(u8, Vec<u8>), String> {
-    let mut header = [0u8; HEADER_SIZE];
+    let mut header_bytes = [0u8; opv1::HEADER_SIZE];
     reader
-        .read_exact(&mut header)
+        .read_exact(&mut header_bytes)
         .await
         .map_err(|e| format!("read header: {e}"))?;
-    if &header[0..4] != MAGIC {
-        return Err("host sent an invalid magic value".to_string());
-    }
-    let length = u32::from_be_bytes([header[12], header[13], header[14], header[15]]) as usize;
-    if length > 16 * 1024 * 1024 {
-        return Err(format!("host packet too large ({length} bytes)"));
-    }
+    let header = opv1::decode_header(&header_bytes)
+        .map_err(|error| format!("host sent an invalid OPV1 frame: {error}"))?;
+    let length = header
+        .payload_len_usize()
+        .map_err(|error| format!("host sent an invalid OPV1 frame: {error}"))?;
     let mut payload = vec![0u8; length];
     reader
         .read_exact(&mut payload)
         .await
         .map_err(|e| format!("read payload: {e}"))?;
-    Ok((header[4], payload))
+    Ok((header.kind.wire_id(), payload))
 }
 
 /// Outcome of one bounded peer read.
@@ -2358,7 +2360,7 @@ mod tests {
     #[test]
     fn hello_matches_the_wire_format() {
         let packet = hello_packet(1920, 1080, 60, 20_000, 2, 72, 1, None, 0, None);
-        assert_eq!(&packet[0..4], MAGIC);
+        assert_eq!(packet.get(0..4), Some(&opv1::MAGIC[..]));
         assert_eq!(packet[4], TYPE_HELLO);
         assert_eq!(
             u32::from_be_bytes([packet[12], packet[13], packet[14], packet[15]]),
