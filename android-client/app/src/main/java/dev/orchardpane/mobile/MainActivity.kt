@@ -2014,7 +2014,7 @@ class MainActivity : ComponentActivity() {
         }
         val active = client
         if (active != null) {
-            val keysym = keysymFor(event)
+            val keysym = KeySymbols.forEvent(event)
             if (keysym != 0) {
                 active.sendKey(true, keysym)
                 return true
@@ -2029,46 +2029,13 @@ class MainActivity : ComponentActivity() {
         }
         val active = client
         if (active != null) {
-            val keysym = keysymFor(event)
+            val keysym = KeySymbols.forEvent(event)
             if (keysym != 0) {
                 active.sendKey(false, keysym)
                 return true
             }
         }
         return super.onKeyUp(keyCode, event)
-    }
-
-    private fun keysymFor(event: KeyEvent): Int {
-        val unicode = event.getUnicodeChar(event.metaState)
-        if (unicode > 0) {
-            return unicode
-        }
-        return when (event.keyCode) {
-            KeyEvent.KEYCODE_ENTER -> 0xFF0D
-            KeyEvent.KEYCODE_DEL -> 0xFF08
-            KeyEvent.KEYCODE_FORWARD_DEL -> 0xFFFF
-            KeyEvent.KEYCODE_ESCAPE -> 0xFF1B
-            KeyEvent.KEYCODE_TAB -> 0xFF09
-            KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> 0xFFE1
-            KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> 0xFFE3
-            KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> 0xFFE9
-            KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT -> 0xFFE7
-            KeyEvent.KEYCODE_DPAD_LEFT -> 0xFF51
-            KeyEvent.KEYCODE_DPAD_UP -> 0xFF52
-            KeyEvent.KEYCODE_DPAD_RIGHT -> 0xFF53
-            KeyEvent.KEYCODE_DPAD_DOWN -> 0xFF54
-            KeyEvent.KEYCODE_MOVE_HOME -> 0xFF50
-            KeyEvent.KEYCODE_MOVE_END -> 0xFF57
-            KeyEvent.KEYCODE_PAGE_UP -> 0xFF55
-            KeyEvent.KEYCODE_PAGE_DOWN -> 0xFF56
-            else -> {
-                if (event.keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12) {
-                    0xFFBE + (event.keyCode - KeyEvent.KEYCODE_F1)
-                } else {
-                    0
-                }
-            }
-        }
     }
 
     override fun onResume() {
@@ -2153,7 +2120,7 @@ class MainActivity : ComponentActivity() {
                     if (target != null &&
                         (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)
                     ) {
-                        val keysym = keysymFor(event)
+                        val keysym = KeySymbols.forEvent(event)
                         if (keysym != 0) {
                             target.sendKey(event.action == KeyEvent.ACTION_DOWN, keysym)
                             return true
@@ -2181,54 +2148,6 @@ class MainActivity : ComponentActivity() {
                 target.sendKey(false, keysym)
                 index += Character.charCount(codePoint)
             }
-        }
-    }
-
-    /** 16:9 SurfaceView that letterboxes inside the activity. */
-    private class AspectSurfaceView(context: Context) : SurfaceView(context) {
-        init {
-            isFocusable = true
-            isFocusableInTouchMode = true
-        }
-
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            var width = MeasureSpec.getSize(widthMeasureSpec)
-            var height = MeasureSpec.getSize(heightMeasureSpec)
-            if (width * 9 > height * 16) {
-                width = height * 16 / 9
-            } else {
-                height = width * 9 / 16
-            }
-            setMeasuredDimension(max(1, width), max(1, height))
-        }
-
-        override fun performClick(): Boolean {
-            super.performClick()
-            return true
-        }
-    }
-
-    /** 16:9 TextureView that letterboxes inside the activity. */
-    private class AspectTextureView(context: Context) : TextureView(context) {
-        init {
-            isFocusable = true
-            isFocusableInTouchMode = true
-        }
-
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            var width = MeasureSpec.getSize(widthMeasureSpec)
-            var height = MeasureSpec.getSize(heightMeasureSpec)
-            if (width * 9 > height * 16) {
-                width = height * 16 / 9
-            } else {
-                height = width * 9 / 16
-            }
-            setMeasuredDimension(max(1, width), max(1, height))
-        }
-
-        override fun performClick(): Boolean {
-            super.performClick()
-            return true
         }
     }
 
