@@ -64,12 +64,13 @@ public struct OPV1Packet: Sendable, Equatable {
     /// bounded (hello/mouse/key/clipboard builders). Senders that can carry a
     /// large payload use ``encodedFrame()`` so the limit is enforced.
     public var encoded: Data {
-        var data = Data(OPV1Header.magic)
-        data.append(kind)
-        data.append(flags)
-        data.appendBE(reserved)
-        data.appendBE(sequence)
-        data.appendBE(UInt32(truncatingIfNeeded: payload.count))
+        var data = OPV1Header(
+            type: type,
+            flags: flags,
+            reserved: reserved,
+            sequence: sequence,
+            payloadLength: UInt32(truncatingIfNeeded: payload.count)
+        ).encoded
         data.append(payload)
         return data
     }
