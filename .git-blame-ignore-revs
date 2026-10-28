@@ -7,3 +7,6 @@
 
 # WS-14: Prettier over ui/src
 2519dc63c7f455438416848409960e3db94d9dae
+
+# WS-14: swift-format over all Swift sources
+16152df8ef18c5effdd6c2164d0321a9a848dacc
