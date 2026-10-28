@@ -12,7 +12,7 @@ package dev.orchardpane.mobile
  * audio is no longer late.
  */
 class AvSyncAnchor(
-    private val maxCorrectionMs: Double = 40.0,
+    private val maxCorrectionMs: Double = 25.0,
     private val maxStepMs: Double = 5.0,
     private val decayStepMs: Double = 3.0,
     /** Audio later than this is clearly audible; target a tighter offset. */
@@ -20,7 +20,7 @@ class AvSyncAnchor(
     private val severeTargetMs: Double = 20.0,
     private val normalTargetMs: Double = 30.0,
     /** Give the delay back when audio is no longer later than this. */
-    private val releaseAboveMs: Double = -10.0,
+    private val releaseAboveMs: Double = -25.0,
 ) {
     var correctionMs: Double = 0.0
         private set
@@ -46,7 +46,7 @@ class AvSyncAnchor(
             correctionMs = (correctionMs + minOf(maxStepMs, wanted))
                 .coerceAtMost(maxCorrectionMs)
         } else if (offset > releaseAboveMs) {
-            correctionMs = (correctionMs - minOf(decayStepMs, offset + 10.0))
+            correctionMs = (correctionMs - minOf(decayStepMs, offset - releaseAboveMs))
                 .coerceAtLeast(0.0)
         }
         return correctionMs

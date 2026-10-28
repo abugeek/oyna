@@ -13,17 +13,18 @@ import org.junit.Test
 class AvSyncAnchorTest {
 
     @Test
-    fun convergesFromMinus55ToWithin20ms() {
+    fun convergesFromMinus55ToWithin30ms() {
         val anchor = AvSyncAnchor()
         var offset = -55.0
-        repeat(12) {
+        repeat(16) {
             val correction = anchor.onSample(offset)
             offset = -55.0 + correction
         }
         assertTrue(
-            "expected |offset| <= 20 ms, was $offset (correction ${anchor.correctionMs})",
-            kotlin.math.abs(offset) <= 20.0,
+            "expected |offset| <= 30 ms, was $offset (correction ${anchor.correctionMs})",
+            kotlin.math.abs(offset) <= 30.0,
         )
+        assertTrue("correction must stay bounded, was ${anchor.correctionMs}", anchor.correctionMs <= 25.0)
     }
 
     @Test
