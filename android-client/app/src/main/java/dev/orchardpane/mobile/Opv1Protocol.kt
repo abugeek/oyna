@@ -642,21 +642,100 @@ object Opv1Protocol {
         }
     }
 
+    data class StageWindow(
+        val p50Us: Long,
+        val p95Us: Long,
+        val p99Us: Long,
+    )
+
+    data class HostTimingWindow(
+        val capture: StageWindow,
+        val encode: StageWindow,
+        val send: StageWindow,
+        val samples: Long,
+    )
+
     data class TimingPayload(
         val framePts: Long,
         val captureHostUs: Long,
         val sendHostUs: Long,
         val estimateUs: Long,
+        val captureUs: Long? = null,
+        val encodeUs: Long? = null,
+        val sendUs: Long? = null,
+        val hostWindow: HostTimingWindow? = null,
     ) {
+        fun encode(): ByteArray {
+            val totalSize = when {
+                hostWindow != null -> 80
+                captureUs != null || encodeUs != null || sendUs != null -> 40
+                else -> 24
+            }
+            val out = ByteArray(totalSize)
+            val b = ByteBuffer.wrap(out).order(ByteOrder.BIG_ENDIAN)
+            b.putInt((framePts and 0xFFFFFFFFL).toInt())
+            b.putLong(captureHostUs)
+            b.putLong(sendHostUs)
+            b.putInt((estimateUs and 0xFFFFFFFFL).toInt())
+            if (totalSize >= 40) {
+                b.putInt(((captureUs ?: 0L) and 0xFFFFFFFFL).toInt())
+                b.putInt(((encodeUs ?: 0L) and 0xFFFFFFFFL).toInt())
+                b.putInt(((sendUs ?: 0L) and 0xFFFFFFFFL).toInt())
+                b.putInt(0) // reserved, must be 0
+            }
+            val window = hostWindow
+            if (window != null && totalSize >= 80) {
+                writeStageWindow(b, window.capture)
+                writeStageWindow(b, window.encode)
+                writeStageWindow(b, window.send)
+                b.putInt((window.samples and 0xFFFFFFFFL).toInt())
+            }
+            return out
+        }
+
         companion object {
+            private fun writeStageWindow(b: ByteBuffer, stage: StageWindow) {
+                b.putInt((stage.p50Us and 0xFFFFFFFFL).toInt())
+                b.putInt((stage.p95Us and 0xFFFFFFFFL).toInt())
+                b.putInt((stage.p99Us and 0xFFFFFFFFL).toInt())
+            }
+
+            private fun readStageWindow(b: ByteBuffer, offset: Int): StageWindow =
+                StageWindow(
+                    p50Us = b.getInt(offset).toLong() and 0xFFFFFFFFL,
+                    p95Us = b.getInt(offset + 4).toLong() and 0xFFFFFFFFL,
+                    p99Us = b.getInt(offset + 8).toLong() and 0xFFFFFFFFL,
+                )
+
             fun parse(payload: ByteArray): TimingPayload? {
                 if (payload.size < 24) return null
                 val b = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+                val framePts = b.getInt(0).toLong() and 0xFFFFFFFFL
+                val captureHostUs = b.getLong(4)
+                val sendHostUs = b.getLong(12)
+                val estimateUs = b.getInt(20).toLong() and 0xFFFFFFFFL
+                if (payload.size < 40) {
+                    return TimingPayload(framePts, captureHostUs, sendHostUs, estimateUs)
+                }
+                val captureUs = b.getInt(24).toLong() and 0xFFFFFFFFL
+                val encodeUs = b.getInt(28).toLong() and 0xFFFFFFFFL
+                val sendUs = b.getInt(32).toLong() and 0xFFFFFFFFL
+                // bytes 36..40 are reserved, ignored on read
+                if (payload.size < 80) {
+                    return TimingPayload(
+                        framePts, captureHostUs, sendHostUs, estimateUs,
+                        captureUs, encodeUs, sendUs,
+                    )
+                }
+                val hostWindow = HostTimingWindow(
+                    capture = readStageWindow(b, 40),
+                    encode = readStageWindow(b, 52),
+                    send = readStageWindow(b, 64),
+                    samples = b.getInt(76).toLong() and 0xFFFFFFFFL,
+                )
                 return TimingPayload(
-                    framePts = b.getInt(0).toLong() and 0xFFFFFFFFL,
-                    captureHostUs = b.getLong(4),
-                    sendHostUs = b.getLong(12),
-                    estimateUs = b.getInt(20).toLong() and 0xFFFFFFFFL,
+                    framePts, captureHostUs, sendHostUs, estimateUs,
+                    captureUs, encodeUs, sendUs, hostWindow,
                 )
             }
         }

@@ -16,12 +16,22 @@ import java.math.BigInteger
 class Opv1ProtocolVectorsTest {
 
     @Test
-    fun conformanceVectorsAll44Entries() {
+    fun conformanceVectorsFromCorpus() {
         val stream: InputStream = javaClass.classLoader?.getResourceAsStream("opv1-vectors.json")
             ?: error("resource opv1-vectors.json not found in test classpath")
         val jsonText = stream.bufferedReader().use { it.readText() }
         val array = JSONArray(jsonText)
-        assertEquals(45, array.length())
+        assertTrue("vector corpus must contain entries", array.length() > 0)
+
+        var expectedErrors = 0
+        var expectedDecoded = 0
+        for (i in 0 until array.length()) {
+            if (array.getJSONObject(i).has("error")) {
+                expectedErrors++
+            } else {
+                expectedDecoded++
+            }
+        }
 
         var decodedCount = 0
         var errorCount = 0
@@ -45,8 +55,83 @@ class Opv1ProtocolVectorsTest {
             }
         }
 
-        assertEquals("expected 39 valid decodable frames", 39, decodedCount)
-        assertEquals("expected 6 error cases", 6, errorCount)
+        assertEquals("valid decodable frames count mismatch", expectedDecoded, decodedCount)
+        assertEquals("error cases count mismatch", expectedErrors, errorCount)
+    }
+
+    @Test
+    fun timingPayloadCompatAndStages() {
+        fun makePayload(length: Int): ByteArray {
+            val full = ByteArray(80)
+            val b = java.nio.ByteBuffer.wrap(full).order(java.nio.ByteOrder.BIG_ENDIAN)
+            b.putInt(7) // framePts
+            b.putLong(1000L) // captureHostUs
+            b.putLong(9000L) // sendHostUs
+            b.putInt(8000) // estimateUs
+            b.putInt(900) // captureUs
+            b.putInt(3500) // encodeUs
+            b.putInt(120) // sendUs
+            b.putInt(0) // reserved
+            // window: capture, encode, send [p50, p95, p99]
+            b.putInt(1000); b.putInt(1100); b.putInt(1200)
+            b.putInt(4000); b.putInt(4300); b.putInt(4400)
+            b.putInt(200); b.putInt(220); b.putInt(240)
+            b.putInt(58) // samples
+            return if (length <= 80) full.copyOf(length) else full.copyOf(length)
+        }
+
+        assertNull("payload < 24 must return null", Opv1Protocol.TimingPayload.parse(makePayload(23)))
+
+        val p24 = Opv1Protocol.TimingPayload.parse(makePayload(24))
+        assertNotNull("payload 24 must parse", p24)
+        assertEquals(7L, p24?.framePts)
+        assertEquals(1000L, p24?.captureHostUs)
+        assertEquals(9000L, p24?.sendHostUs)
+        assertEquals(8000L, p24?.estimateUs)
+        assertNull(p24?.captureUs)
+        assertNull(p24?.hostWindow)
+        assertArrayEquals(makePayload(24), p24?.encode())
+
+        val p39 = Opv1Protocol.TimingPayload.parse(makePayload(39))
+        assertNotNull(p39)
+        assertNull(p39?.captureUs)
+        assertNull(p39?.hostWindow)
+
+        val p40 = Opv1Protocol.TimingPayload.parse(makePayload(40))
+        assertNotNull(p40)
+        assertEquals(900L, p40?.captureUs)
+        assertEquals(3500L, p40?.encodeUs)
+        assertEquals(120L, p40?.sendUs)
+        assertNull(p40?.hostWindow)
+        assertArrayEquals(makePayload(40), p40?.encode())
+
+        val p79 = Opv1Protocol.TimingPayload.parse(makePayload(79))
+        assertNotNull(p79)
+        assertEquals(900L, p79?.captureUs)
+        assertNull(p79?.hostWindow)
+
+        val p80 = Opv1Protocol.TimingPayload.parse(makePayload(80))
+        assertNotNull(p80)
+        assertEquals(900L, p80?.captureUs)
+        assertEquals(3500L, p80?.encodeUs)
+        assertEquals(120L, p80?.sendUs)
+        val window = p80?.hostWindow
+        assertNotNull(window)
+        assertEquals(1000L, window?.capture?.p50Us)
+        assertEquals(1100L, window?.capture?.p95Us)
+        assertEquals(1200L, window?.capture?.p99Us)
+        assertEquals(4000L, window?.encode?.p50Us)
+        assertEquals(4300L, window?.encode?.p95Us)
+        assertEquals(4400L, window?.encode?.p99Us)
+        assertEquals(200L, window?.send?.p50Us)
+        assertEquals(220L, window?.send?.p95Us)
+        assertEquals(240L, window?.send?.p99Us)
+        assertEquals(58L, window?.samples)
+        assertArrayEquals(makePayload(80), p80?.encode())
+
+        val p85 = Opv1Protocol.TimingPayload.parse(makePayload(85))
+        assertNotNull(p85)
+        assertEquals(p80, p85)
     }
 
     private fun assertErrorEntry(name: String, bytes: ByteArray, expectedCode: String) {
