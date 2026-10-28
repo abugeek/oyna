@@ -13,6 +13,8 @@ package dev.orchardpane.mobile
  */
 class AvSyncAnchor(
     private val maxCorrectionMs: Double = 30.0,
+    /** Severe (audible) offsets may use more video delay than the normal cap. */
+    private val severeMaxCorrectionMs: Double = 40.0,
     private val maxStepMs: Double = 5.0,
     private val decayStepMs: Double = 3.0,
     /** Audio later than this is clearly audible; target a tighter offset. */
@@ -41,10 +43,11 @@ class AvSyncAnchor(
         // normal sample only needs to reach -30 ms. A severe offset (>45 ms)
         // targets -20 ms instead.
         val target = if (severe) severeTargetMs else normalTargetMs
+        val cap = if (severe) severeMaxCorrectionMs else maxCorrectionMs
         if (offset < -target) {
             val wanted = (-offset - target).coerceAtLeast(0.0)
             correctionMs = (correctionMs + minOf(maxStepMs, wanted))
-                .coerceAtMost(maxCorrectionMs)
+                .coerceAtMost(cap)
         } else if (offset > releaseAboveMs) {
             correctionMs = (correctionMs - minOf(decayStepMs, offset - releaseAboveMs))
                 .coerceAtLeast(0.0)
