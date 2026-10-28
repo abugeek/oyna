@@ -608,6 +608,7 @@ class MainActivity : ComponentActivity() {
         stats.setExtra {
             "jb=${clock.currentDelayMs} req=${clock.requiredDelayMs} " +
                 "p90=${clock.p90ExcessMs} why=${clock.lastReason} " +
+                "grows=${clock.growEvents} shrinks=${clock.shrinkEvents} " +
                 "aq=${audioPlayer?.queueMs ?: -1} at=${audioPlayer?.targetLeadMs ?: -1} " +
                 "dq=${videoDecoder.queueDepth} " +
                 stream.takeUdpCounters().trimEnd()
