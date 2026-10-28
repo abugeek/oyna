@@ -943,50 +943,24 @@ class StreamClient(
 
     private fun applyAck(payload: ByteArray): Boolean {
         lastAckStatus = payload.firstOrNull()?.toInt() ?: -1
-        if (payload.size < 9 || lastAckStatus != 0) {
+        val ack = Opv1Protocol.HelloAckPayload.parse(payload) ?: return false
+        if (ack.status != 0) {
             return false
         }
-        val width = u16(payload, 2)
-        val height = u16(payload, 4)
-        val fps = u16(payload, 6)
-        val pointWidth = if (payload.size >= 20) {
-            ByteBuffer.wrap(payload, 12, 4).order(ByteOrder.BIG_ENDIAN).float.toInt()
-        } else {
-            width
-        }.takeIf { it > 0 } ?: width
-        val pointHeight = if (payload.size >= 20) {
-            ByteBuffer.wrap(payload, 16, 4).order(ByteOrder.BIG_ENDIAN).float.toInt()
-        } else {
-            height
-        }.takeIf { it > 0 } ?: height
-        val pointInput = payload.size > 21 && payload[21].toInt() == 1
-        val inputWidth = if (pointInput) pointWidth else width
-        val inputHeight = if (pointInput) pointHeight else height
-        val codec = VideoCodec.fromWire(payload[1].toInt()) ?: VideoCodec.H264
+        val width = ack.width
+        val height = ack.height
+        val fps = ack.fps
+        val pointWidth = if (ack.displayWidthPts > 0) ack.displayWidthPts.toInt() else width
+        val pointHeight = if (ack.displayHeightPts > 0) ack.displayHeightPts.toInt() else height
+        val inputWidth = if (ack.isDesktopPoints) pointWidth else width
+        val inputHeight = if (ack.isDesktopPoints) pointHeight else height
+        val codec = VideoCodec.fromWire(ack.codec) ?: VideoCodec.H264
         helloCodec = codec
-        val udpTransport = payload.size > 20 && payload[20].toInt() != 0
+        val udpTransport = ack.isUdp
         lastUdpTransport = udpTransport
-        udpSourcePort = if (udpTransport && payload.size >= 24) u16(payload, 22) else 0
-        // Byte 24 bit 0: the host reads sealed NACK datagrams. Only paired
-        // sessions can seal them; older hosts send a 24-byte ACK.
-        udpUplinkNack = udpTransport && pairing != null && udpSourcePort != 0 &&
-            payload.size > UPLINK_FLAGS_OFFSET &&
-            (payload[UPLINK_FLAGS_OFFSET].toInt() and UPLINK_NACK) != 0
-        // Byte 24 bit 1: media is sealed with a per-session key and the 16-byte nonce follows.
-        // The flag without the nonce is malformed; guessing would leave the two sides on
-        // different keys.
-        lastSessionNonce = null
-        if (udpTransport && pairing != null && udpSourcePort != 0 &&
-            payload.size > UPLINK_FLAGS_OFFSET &&
-            (payload[UPLINK_FLAGS_OFFSET].toInt() and SESSION_KEYS) != 0
-        ) {
-            val start = UPLINK_FLAGS_OFFSET + 1
-            if (payload.size < start + SESSION_NONCE_LEN) {
-                Log.w(TAG, "ack announces session keys but carries no nonce")
-                return false
-            }
-            lastSessionNonce = payload.copyOfRange(start, start + SESSION_NONCE_LEN)
-        }
+        udpSourcePort = if (udpTransport) ack.udpSourcePort else 0
+        udpUplinkNack = udpTransport && pairing != null && udpSourcePort != 0 && ack.uplinkNack
+        lastSessionNonce = if (udpTransport && pairing != null && udpSourcePort != 0) ack.sessionNonce else null
         currentFps = fps
         val transport = when {
             pairing != null && udpTransport -> "TLS + AES-GCM UDP"
@@ -1547,16 +1521,13 @@ class StreamClient(
         }
     }
 
-    private fun u16(bytes: ByteArray, offset: Int): Int =
-        ((bytes[offset].toInt() and 0xFF) shl 8) or (bytes[offset + 1].toInt() and 0xFF)
-
     companion object {
         private const val TAG = "OrchardMobile"
-        internal val MAGIC = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
+        internal val MAGIC = Opv1Protocol.MAGIC
         private val MAGIC_OPA1 =
             byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte())
-        internal const val HEADER_SIZE = 16
-        internal const val MAX_PACKET_PAYLOAD_BYTES = 16 * 1024 * 1024
+        internal const val HEADER_SIZE = Opv1Protocol.HEADER_SIZE
+        internal const val MAX_PACKET_PAYLOAD_BYTES = Opv1Protocol.MAX_OPV1_PAYLOAD
         internal const val OUTBOUND_CHANNEL_CAPACITY = 32
         internal const val TCP_KEEPALIVE_INTERVAL_MS = 1_000L
         internal const val TYPE_HELLO = 1
@@ -1612,52 +1583,22 @@ class StreamClient(
          */
         private const val UDP_RECEIVE_BUFFER = 1 shl 20
 
-        internal fun encodePacket(kind: Int, payload: ByteArray): ByteArray {
-            val bytes = ByteArray(HEADER_SIZE + payload.size)
-            MAGIC.copyInto(bytes, 0)
-            bytes[4] = kind.toByte()
-            bytes[12] = (payload.size ushr 24).toByte()
-            bytes[13] = (payload.size ushr 16).toByte()
-            bytes[14] = (payload.size ushr 8).toByte()
-            bytes[15] = payload.size.toByte()
-            payload.copyInto(bytes, HEADER_SIZE)
-            return bytes
-        }
+        internal fun encodePacket(kind: Int, payload: ByteArray): ByteArray =
+            Opv1Protocol.encode(Opv1Protocol.PacketType.fromWire(kind), payload = payload)
 
         internal fun decodePacket(input: DataInputStream): Packet {
-            val header = ByteArray(HEADER_SIZE)
-            input.readFully(header)
-            if (!header.copyOfRange(0, 4).contentEquals(MAGIC)) {
-                throw IOException("bad OPV1 magic")
-            }
-            val length = ByteBuffer.wrap(header, 12, 4).order(ByteOrder.BIG_ENDIAN).int
-            if (length < 0 || length > MAX_PACKET_PAYLOAD_BYTES) {
-                throw IOException("bad OPV1 length $length")
-            }
-            val payload = ByteArray(length)
-            input.readFully(payload)
-            return Packet(header[4].toInt() and 0xFF, payload)
+            val opv1Packet = Opv1Protocol.decodePacket(input)
+            return Packet(opv1Packet.kind.wireId, opv1Packet.payload)
         }
 
         internal fun pingPayload(timestampUs: Long = System.nanoTime() / 1_000L): ByteArray =
-            ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(timestampUs).array()
+            Opv1Protocol.PingPayload.encode(timestampUs)
 
         internal fun keyPayload(down: Boolean, keysym: Int): ByteArray =
-            ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN).apply {
-                put(if (down) 1 else 0)
-                put(0)
-                putInt(keysym)
-            }.array()
+            Opv1Protocol.KeyPayload.encode(down, keysym.toLong() and 0xFFFFFFFFL)
 
         internal fun controlPayload(command: Int, value: Int? = null): ByteArray =
-            if (value == null) {
-                byteArrayOf(command.toByte())
-            } else {
-                ByteBuffer.allocate(5).order(ByteOrder.BIG_ENDIAN).apply {
-                    put(command.toByte())
-                    putInt(value)
-                }.array()
-            }
+            Opv1Protocol.ControlPayload.encode(command, value?.toLong())
 
         internal const val INITIAL_BACKOFF_MS = 1_000L
         internal const val MAX_BACKOFF_MS = 10_000L
