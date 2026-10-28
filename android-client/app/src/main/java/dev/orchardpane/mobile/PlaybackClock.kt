@@ -146,17 +146,24 @@ class PlaybackClock(
         // shrink target uses the same lead, otherwise every shrink overshoots
         // and the next late frame grows it straight back (one stutter burst
         // per cycle).
-        val lead = quantum / 2
+        val lead = minOf(quantum / 2, 10_000_000L)
         val required = baseline + maxOf(minDelayNs, percentile(SHRINK_PERCENTILE) + lead + MARGIN_NS)
         var applied = appliedOffsetNs ?: (baseline + delayNs)
         val lateness = readyNs + lead - (ptsUs * 1_000L + applied)
+        val shrinkStep = minOf(quantum, 16_666_667L)
         if (lateness > 0) {
             applied += (lateness + quantum - 1) / quantum * quantum
             lastShiftNs = readyNs
-        } else if (applied - quantum >= required &&
+        } else if (applied - shrinkStep >= required &&
             readyNs - lastShiftNs >= shrinkCalm(applied - required)
         ) {
-            applied -= quantum
+            applied -= shrinkStep
+            lastShiftNs = readyNs
+        } else if (applied > required &&
+            applied - required >= MARGIN_NS &&
+            readyNs - lastShiftNs >= shrinkCalm(applied - required)
+        ) {
+            applied = maxOf(required, applied - (applied - required) / 2)
             lastShiftNs = readyNs
         }
         val ceiling = baseline + maxDelayNs
