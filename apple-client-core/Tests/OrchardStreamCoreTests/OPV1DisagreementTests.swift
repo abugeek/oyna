@@ -55,8 +55,9 @@ final class OPV1DisagreementTests: XCTestCase {
         let tcp = try OPV1VectorCorpus.frame(named: "hello_codec_mask_tcp")
         let tcpHello = try XCTUnwrap(HelloRequest.parse(tcp.payload))
         XCTAssertEqual(tcpHello.codecMask, 0x06)
-        XCTAssertEqual(tcpHello.preferredCodec(hostMask: 0x06), VideoCodec.hevc.rawValue)
-        XCTAssertNil(tcpHello.preferredCodec(hostMask: 0x04))
+        XCTAssertEqual(tcpHello.preferredCodec(hostMask: 0x06), VideoCodec.av1.rawValue)
+        XCTAssertEqual(tcpHello.preferredCodec(hostMask: 0x02), VideoCodec.hevc.rawValue)
+        XCTAssertNil(tcpHello.preferredCodec(hostMask: 0x01))
 
         // The corpus entry carries the mask at offset 21 but left payload flag
         // bit 1 clear, so the spec-correct UDP form is derived from it here.
@@ -65,8 +66,8 @@ final class OPV1DisagreementTests: XCTestCase {
         udpPayload[udpPayload.startIndex + 3] |= 0x02
         let udpHello = try XCTUnwrap(HelloRequest.parse(udpPayload))
         XCTAssertEqual(udpHello.codecMask, 0x05)
-        XCTAssertEqual(udpHello.udpPort, 0x4ba4)
-        XCTAssertEqual(udpHello.udpSession, 0x1012_3456)
+        XCTAssertEqual(udpHello.udpPort, 42_000)
+        XCTAssertEqual(udpHello.udpSession, 0x1234_5678)
         XCTAssertEqual(udpHello.preferredCodec(hostMask: 0x07), VideoCodec.av1.rawValue)
         XCTAssertNil(udpHello.preferredCodec(hostMask: 0x02))
 
