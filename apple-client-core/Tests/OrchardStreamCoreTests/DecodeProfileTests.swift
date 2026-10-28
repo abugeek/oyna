@@ -122,18 +122,24 @@ final class DecodeProfileTests: XCTestCase {
         print("DECODE_PROFILE clip=\(path) codec=\(codec.name) frames=\(records.count)")
 
         let configurations = [
-            Configuration(name: "bgra_current", pixelFormat: kCVPixelFormatType_32BGRA,
-                          requireHardware: false, asynchronous: false, realTime: true),
-            Configuration(name: "bgra_hw", pixelFormat: kCVPixelFormatType_32BGRA,
-                          requireHardware: true, asynchronous: false, realTime: true),
-            Configuration(name: "nv12_420v", pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-                          requireHardware: false, asynchronous: false, realTime: true),
-            Configuration(name: "nv12_420v_hw", pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-                          requireHardware: true, asynchronous: false, realTime: true),
-            Configuration(name: "nv12_420v_hw_async", pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-                          requireHardware: true, asynchronous: true, realTime: true),
-            Configuration(name: "nv12_420f_hw", pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-                          requireHardware: true, asynchronous: false, realTime: true),
+            Configuration(
+                name: "bgra_current", pixelFormat: kCVPixelFormatType_32BGRA,
+                requireHardware: false, asynchronous: false, realTime: true),
+            Configuration(
+                name: "bgra_hw", pixelFormat: kCVPixelFormatType_32BGRA,
+                requireHardware: true, asynchronous: false, realTime: true),
+            Configuration(
+                name: "nv12_420v", pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                requireHardware: false, asynchronous: false, realTime: true),
+            Configuration(
+                name: "nv12_420v_hw", pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                requireHardware: true, asynchronous: false, realTime: true),
+            Configuration(
+                name: "nv12_420v_hw_async", pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                requireHardware: true, asynchronous: true, realTime: true),
+            Configuration(
+                name: "nv12_420f_hw", pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+                requireHardware: true, asynchronous: false, realTime: true),
         ]
         for configuration in configurations {
             Self.measure(
@@ -148,9 +154,10 @@ final class DecodeProfileTests: XCTestCase {
     ) {
         var specification: CFDictionary?
         if configuration.requireHardware {
-            specification = [
-                kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: kCFBooleanTrue
-            ] as CFDictionary
+            specification =
+                [
+                    kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: kCFBooleanTrue
+                ] as CFDictionary
         }
         let attributes: [CFString: Any] = [
             kCVPixelBufferPixelFormatTypeKey: configuration.pixelFormat,
@@ -249,11 +256,12 @@ final class DecodeProfileTests: XCTestCase {
     /// CMSampleBuffer (the same two calls as NativeRenderer.present).
     private static func canWrap(_ imageBuffer: CVImageBuffer, presentationTime: CMTime) -> Bool {
         var format: CMVideoFormatDescription?
-        guard CMVideoFormatDescriptionCreateForImageBuffer(
-            allocator: kCFAllocatorDefault,
-            imageBuffer: imageBuffer,
-            formatDescriptionOut: &format) == noErr,
-              let format
+        guard
+            CMVideoFormatDescriptionCreateForImageBuffer(
+                allocator: kCFAllocatorDefault,
+                imageBuffer: imageBuffer,
+                formatDescriptionOut: &format) == noErr,
+            let format
         else { return false }
         var timing = CMSampleTimingInfo(
             duration: .invalid,
@@ -301,11 +309,13 @@ final class DecodeProfileTests: XCTestCase {
         var records: [Record] = []
         var offset = 0
         while offset + 5 <= data.count {
-            let length = Int(data[offset]) << 24 | Int(data[offset + 1]) << 16
+            let length =
+                Int(data[offset]) << 24 | Int(data[offset + 1]) << 16
                 | Int(data[offset + 2]) << 8 | Int(data[offset + 3])
             guard length > 1, offset + 4 + length <= data.count else {
-                throw NSError(domain: "DecodeProfile", code: 1,
-                              userInfo: [NSLocalizedDescriptionKey: "truncated clip"])
+                throw NSError(
+                    domain: "DecodeProfile", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "truncated clip"])
             }
             let keyframe = data[offset + 4] != 0
             let annexB = data.subdata(in: (offset + 5)..<(offset + 4 + length))
@@ -321,8 +331,9 @@ final class DecodeProfileTests: XCTestCase {
             if VideoCodec.h264.nalType(first) == 7 { return .h264 }
             if VideoCodec.hevc.nalType(first) == 32 { return .hevc }
         }
-        throw NSError(domain: "DecodeProfile", code: 2,
-                      userInfo: [NSLocalizedDescriptionKey: "no SPS/VPS in keyframe"])
+        throw NSError(
+            domain: "DecodeProfile", code: 2,
+            userInfo: [NSLocalizedDescriptionKey: "no SPS/VPS in keyframe"])
     }
 
     private static func formatDescription(
@@ -336,8 +347,9 @@ final class DecodeProfileTests: XCTestCase {
             return types.contains(codec.nalType(first))
         }
         guard selected.count >= types.count else {
-            throw NSError(domain: "DecodeProfile", code: 3,
-                          userInfo: [NSLocalizedDescriptionKey: "missing parameter sets"])
+            throw NSError(
+                domain: "DecodeProfile", code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "missing parameter sets"])
         }
         var allocations: [UnsafeMutablePointer<UInt8>] = []
         defer { for pointer in allocations { pointer.deallocate() } }
@@ -354,7 +366,8 @@ final class DecodeProfileTests: XCTestCase {
         let status = pointers.withUnsafeBufferPointer { pointerBuffer in
             sizes.withUnsafeBufferPointer { sizeBuffer in
                 guard let basePointer = pointerBuffer.baseAddress,
-                      let baseSize = sizeBuffer.baseAddress else { return OSStatus(-1) }
+                    let baseSize = sizeBuffer.baseAddress
+                else { return OSStatus(-1) }
                 switch codec {
                 case .h264:
                     return CMVideoFormatDescriptionCreateFromH264ParameterSets(
@@ -379,8 +392,9 @@ final class DecodeProfileTests: XCTestCase {
             }
         }
         guard status == noErr, let format else {
-            throw NSError(domain: "DecodeProfile", code: 4,
-                          userInfo: [NSLocalizedDescriptionKey: "format description \(status)"])
+            throw NSError(
+                domain: "DecodeProfile", code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "format description \(status)"])
         }
         return format
     }
@@ -410,8 +424,9 @@ final class DecodeProfileTests: XCTestCase {
                 sampleSizeArray: &sampleSize,
                 sampleBufferOut: &sampleBuffer)
             guard status == noErr, let sampleBuffer else {
-                throw NSError(domain: "DecodeProfile", code: 5,
-                              userInfo: [NSLocalizedDescriptionKey: "sample buffer \(status)"])
+                throw NSError(
+                    domain: "DecodeProfile", code: 5,
+                    userInfo: [NSLocalizedDescriptionKey: "sample buffer \(status)"])
             }
             buffers.append(sampleBuffer)
         }

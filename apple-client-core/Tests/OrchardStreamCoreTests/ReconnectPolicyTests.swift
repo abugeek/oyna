@@ -1,9 +1,9 @@
 import XCTest
 
-@testable import OrchardStreamCore
-
 // WS-13d TASK 1: the reconnect/backoff and ping-lifecycle rules are pure state,
 // so they live in OrchardStreamCore and are tested without a socket or a clock.
+@testable import OrchardStreamCore
+
 final class ReconnectPolicyTests: XCTestCase {
     func testInitialStateDoesNotPingOrRetry() {
         let policy = ReconnectPolicy()
@@ -29,8 +29,11 @@ final class ReconnectPolicyTests: XCTestCase {
             XCTAssertEqual(decision.retryAt, now + millis * 1_000)
             XCTAssertFalse(decision.showLocalNetworkHint)
             XCTAssertEqual(policy.attempt, index + 1)
-            XCTAssertEqual(policy.phase, .waiting(attempt: index + 1,
-                                                 retryAt: now + millis * 1_000))
+            XCTAssertEqual(
+                policy.phase,
+                .waiting(
+                    attempt: index + 1,
+                    retryAt: now + millis * 1_000))
             XCTAssertFalse(policy.pingsAllowed)
         }
         XCTAssertEqual(ReconnectPolicy.retryDelay(forFailedAttempt: 0), 1_000_000)
@@ -100,8 +103,9 @@ final class ReconnectPolicyTests: XCTestCase {
         XCTAssertTrue(policy.connectionStable(at: 5_000_100))
         XCTAssertFalse(policy.localNetworkHintShown)
         _ = policy.beginAttempt()
-        XCTAssertTrue(policy.connectionFailed(at: 6_000_000, reason: .networkDown)
-            .showLocalNetworkHint)
+        XCTAssertTrue(
+            policy.connectionFailed(at: 6_000_000, reason: .networkDown)
+                .showLocalNetworkHint)
     }
 
     func testShutdownStopsRetriesAndPings() {
