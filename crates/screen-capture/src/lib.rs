@@ -3,12 +3,13 @@
 //! Provides cross-platform monitor enumeration, hardware/GDI frame capture,
 //! 64x64 SIMD dirty-tile damage tracking, and anti-mirror window exclusion.
 
+// Windows-only lints: the raw-pointer GDI/DXGI paths and Win32 integer fields
+// are compiled out on other targets, so `expect` would be unfulfilled there.
 #![allow(
     unsafe_code,
     clippy::borrow_as_ptr,
     clippy::cast_sign_loss,
     clippy::chunks_exact_to_as_chunks,
-    clippy::assigning_clones,
     clippy::map_unwrap_or
 )]
 
@@ -16,7 +17,7 @@ pub mod differ;
 #[cfg(target_os = "windows")]
 pub mod windows_capture;
 
-pub use differ::{compute_dirty_rects_64x64, Rect};
+pub use differ::{Rect, compute_dirty_rects_64x64};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use thiserror::Error;
@@ -119,10 +120,10 @@ impl FramePool {
         let previous = std::mem::replace(&mut self.previous, Arc::clone(&current));
         // The initial `previous` is empty; recycling it would only make the
         // next allocation look reused.
-        if !previous.is_empty() {
-            if let Ok(buffer) = Arc::try_unwrap(previous) {
-                self.spare.push(buffer);
-            }
+        if !previous.is_empty()
+            && let Ok(buffer) = Arc::try_unwrap(previous)
+        {
+            self.spare.push(buffer);
         }
         current
     }
@@ -253,7 +254,6 @@ pub fn create_capturer(display: &DisplayInfo) -> Result<Box<dyn ScreenCapturer>,
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 

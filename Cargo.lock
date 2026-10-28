@@ -3038,19 +3038,14 @@ dependencies = [
 name = "orchardpane-e2e-tests"
 version = "1.0.0"
 dependencies = [
- "bytes",
  "orchardpane-bonjour-discovery",
  "orchardpane-input-injector",
  "orchardpane-mac-input-bridge",
  "orchardpane-orchard-stream",
  "orchardpane-rfb-protocol",
  "orchardpane-screen-capture",
- "rand",
- "serde",
  "serde_json",
- "thiserror 1.0.69",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -3058,7 +3053,6 @@ name = "orchardpane-input-injector"
 version = "1.0.0"
 dependencies = [
  "serde",
- "tracing",
  "windows-sys 0.59.0",
 ]
 
@@ -3076,7 +3070,6 @@ dependencies = [
  "bytes",
  "criterion",
  "lz4_flex",
- "rand",
  "serde",
  "serde_json",
  "stats_alloc",
@@ -3143,9 +3136,7 @@ name = "orchardpane-screen-capture"
 version = "1.0.0"
 dependencies = [
  "serde",
- "serde_json",
  "thiserror 1.0.69",
- "tracing",
  "windows-sys 0.59.0",
 ]
 
@@ -3159,7 +3150,6 @@ dependencies = [
  "dirs 5.0.1",
  "keyring",
  "orchardpane-bonjour-discovery",
- "orchardpane-input-injector",
  "orchardpane-mac-input-bridge",
  "orchardpane-orchard-stream",
  "orchardpane-pairing",

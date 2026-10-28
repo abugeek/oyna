@@ -14,7 +14,10 @@
 //! state is shared across threads except the atomics used for statistics and the
 //! ABR controller.
 
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -29,13 +32,13 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 use crate::abr::{AbrConfig, AbrController, AbrDecision, AbrError, ReceiverReport};
-use crate::audio::{AudioFormat, AudioSendState, AUDIO_NACK_GROUP};
-use crate::crypto::{CryptoError, MediaCipher, AUTH_OVERHEAD};
+use crate::audio::{AUDIO_NACK_GROUP, AudioFormat, AudioSendState};
+use crate::crypto::{AUTH_OVERHEAD, CryptoError, MediaCipher};
 use crate::fec::{FecConfig, FecError};
 use crate::fragment::{FragmentError, Fragmenter, FrameRef};
 use crate::nack::NackRequest;
 use crate::pacer::{Pacer, PacerConfig, PacerError};
-use crate::packet::{frame_checksum, PacketHeader, PacketType};
+use crate::packet::{PacketHeader, PacketType, frame_checksum};
 use crate::retransmit::{RetransmitCache, RetransmitError};
 use crate::uplink::UplinkOpener;
 
@@ -656,10 +659,10 @@ impl Drop for ThreadedSender {
         if let Some(queue) = self.queue.take() {
             queue.close();
         }
-        if let Some(join) = self.join.take() {
-            if join.join().is_err() {
-                self.stats.send_errors.fetch_add(1, Ordering::Relaxed);
-            }
+        if let Some(join) = self.join.take()
+            && join.join().is_err()
+        {
+            self.stats.send_errors.fetch_add(1, Ordering::Relaxed);
         }
         if let Some(uplink) = self.uplink.take() {
             uplink.stop(&self.stats);
@@ -711,17 +714,19 @@ fn uplink_loop(
     let mut buffer = [0u8; crate::packet::MAX_DATAGRAM_SIZE];
     while !stop.load(Ordering::Acquire) {
         match socket.recv(&mut buffer) {
-            Ok(length) => match opener.open(&buffer[..length], Instant::now()) {
-                Ok(request) => {
-                    stats.uplink_nacks.fetch_add(1, Ordering::Relaxed);
-                    if queue.push_control(Command::Nack(request), stats).is_err() {
-                        break;
+            Ok(length) => {
+                match opener.open(buffer.get(..length).unwrap_or_default(), Instant::now()) {
+                    Ok(request) => {
+                        stats.uplink_nacks.fetch_add(1, Ordering::Relaxed);
+                        if queue.push_control(Command::Nack(request), stats).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        stats.uplink_rejected.fetch_add(1, Ordering::Relaxed);
                     }
                 }
-                Err(_) => {
-                    stats.uplink_rejected.fetch_add(1, Ordering::Relaxed);
-                }
-            },
+            }
             Err(error)
                 if matches!(
                     error.kind(),
@@ -806,7 +811,10 @@ enum Command {
     SetAudioRedundancy(u8),
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 fn sender_loop(
     queue: &CommandQueue,
     socket: &UdpSocket,
@@ -939,10 +947,9 @@ fn sender_loop(
                 Command::SetBitrate(bitrate) => {
                     if let Ok(config) =
                         PacerConfig::new(bitrate, PACING_MULTIPLIER, DEFAULT_BURST_BYTES)
+                        && let Ok(next) = Pacer::new(config)
                     {
-                        if let Ok(next) = Pacer::new(config) {
-                            *pacer = next;
-                        }
+                        *pacer = next;
                     }
                 }
                 Command::SetParity(shards) => {
@@ -1039,7 +1046,10 @@ fn seal_packet<'a>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 fn send_paced(
     socket: &UdpSocket,
     pacer: &mut Pacer,
@@ -1118,13 +1128,20 @@ pub enum SenderError {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
 mod tests {
     use super::*;
-    use crate::packet::{PacketHeader, HEADER_SIZE};
+    use crate::packet::{HEADER_SIZE, PacketHeader};
     use std::net::UdpSocket;
-    use std::sync::atomic::AtomicUsize;
     use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
 
     #[test]
     fn sends_a_frame_as_udp_datagrams() {
@@ -1409,7 +1426,7 @@ mod tests {
 
     #[test]
     fn sends_sealed_audio_ahead_of_video_and_repairs_audio_nacks() {
-        use crate::audio::{AudioDatagram, AUDIO_NACK_GROUP};
+        use crate::audio::{AUDIO_NACK_GROUP, AudioDatagram};
         let token = [9u8; 32];
         let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
         sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
@@ -1558,16 +1575,18 @@ mod tests {
     #[test]
     fn rejects_bad_config() {
         let peer = "127.0.0.1:9".parse().unwrap();
-        assert!(ThreadedSender::new(SenderConfig {
-            session_id: 1,
-            peer,
-            target_bitrate_bps: 0,
-            data_shards: 4,
-            parity_shards: 1,
-            queue_frames: 4,
-            max_datagram_size: HEADER_SIZE + 8,
-            heartbeat_interval: SenderConfig::default_heartbeat_interval(),
-        })
-        .is_err());
+        assert!(
+            ThreadedSender::new(SenderConfig {
+                session_id: 1,
+                peer,
+                target_bitrate_bps: 0,
+                data_shards: 4,
+                parity_shards: 1,
+                queue_frames: 4,
+                max_datagram_size: HEADER_SIZE + 8,
+                heartbeat_interval: SenderConfig::default_heartbeat_interval(),
+            })
+            .is_err()
+        );
     }
 }

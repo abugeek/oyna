@@ -4,7 +4,7 @@
 //! format to 48 kHz stereo signed 16-bit PCM, and emits 20 ms frames: PCM as
 //! OPV1 type 13 on the writer channel, or (when the client negotiated it)
 //! Opus as OPV2 audio datagrams when UDP is active, else type 13 encoding 2.
-#![allow(
+#![expect(
     unsafe_code,
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -12,12 +12,13 @@
     clippy::manual_let_else,
     clippy::needless_pass_by_value,
     clippy::too_many_arguments,
-    clippy::uninlined_format_args
+    clippy::uninlined_format_args,
+    reason = "this module implements the platform FFI boundary"
 )]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -29,14 +30,14 @@ use crate::opus::{self, OpusFrameEncoder};
 use crate::protocol::AudioMode;
 use orchardpane_transport::{AudioFormat, ThreadedSender};
 
-use windows::core::IUnknown;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, IAudioCaptureClient, IAudioClient,
+    IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender,
 };
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
 };
+use windows::core::IUnknown;
 
 use crate::protocol;
 
@@ -145,12 +146,11 @@ impl AudioCapture {
         bitrate_bps: i32,
         redundancy: u8,
     ) -> Result<Self, HostError> {
-        if let Some(sender) = &output.sender {
-            if redundancy > 0 {
-                if let Err(error) = sender.set_audio_redundancy(redundancy) {
-                    tracing::warn!(%error, "failed to set audio redundancy");
-                }
-            }
+        if let Some(sender) = &output.sender
+            && redundancy > 0
+            && let Err(error) = sender.set_audio_redundancy(redundancy)
+        {
+            tracing::warn!(%error, "failed to set audio redundancy");
         }
         let (ready_tx, ready_rx) = mpsc::channel();
         let thread_stop = Arc::clone(&stop);
@@ -189,10 +189,10 @@ impl AudioCapture {
 
     pub fn stop(mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(join) = self.join.take() {
-            if let Err(error) = join.join() {
-                tracing::debug!(?error, "join.join failed");
-            }
+        if let Some(join) = self.join.take()
+            && let Err(error) = join.join()
+        {
+            tracing::debug!(?error, "join.join failed");
         }
     }
 }
@@ -200,10 +200,10 @@ impl AudioCapture {
 impl Drop for AudioCapture {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(join) = self.join.take() {
-            if let Err(error) = join.join() {
-                tracing::debug!(?error, "join.join failed");
-            }
+        if let Some(join) = self.join.take()
+            && let Err(error) = join.join()
+        {
+            tracing::debug!(?error, "join.join failed");
         }
     }
 }

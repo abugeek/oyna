@@ -9,43 +9,46 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_input_injector::{GuestPermission, InputInjector};
 use orchardpane_pairing::{
-    accept_pairing, HostIdentity, PairingPolicy, PinPolicy, PinTracker, PinUpdate, ServerAuth,
-    AUTH_TIMEOUT,
+    AUTH_TIMEOUT, HostIdentity, PairingPolicy, PinPolicy, PinTracker, PinUpdate, ServerAuth,
+    accept_pairing,
 };
 use orchardpane_transport::codec::{self, ClientRequest, CodecSet};
 use orchardpane_transport::{
-    NackRequest, ReceiverReport, SenderConfig, ThreadedSender, MAX_DATAGRAM_SIZE, UPLINK_NACK,
+    MAX_DATAGRAM_SIZE, NackRequest, ReceiverReport, SenderConfig, ThreadedSender, UPLINK_NACK,
 };
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
+use tokio::sync::{Mutex as AsyncMutex, mpsc, watch};
 
 use crate::audio::{AudioCapture, AudioOutput};
 use crate::av1;
 use crate::capture::{
-    host_monotonic_us, probe_hardware_encoders, CaptureFlags, FrameSink, WindowsCapture,
-    WindowsCaptureControl,
+    CaptureFlags, FrameSink, WindowsCapture, WindowsCaptureControl, host_monotonic_us,
+    probe_hardware_encoders,
 };
 use crate::consent;
 use crate::error::HostError;
 use crate::protocol::AudioMode;
 use crate::protocol::{
-    self, ControlEvent, FeedbackEvent, GamepadEvent, Hello, KeyEvent, MouseEvent, NackEvent,
-    ACK_STATUS_BUSY, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES,
-    CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE, CONTROL_SET_FPS, TYPE_CLIPBOARD, TYPE_CONTROL,
+    self, ACK_STATUS_BUSY, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES,
+    CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE, CONTROL_SET_FPS, ControlEvent, FeedbackEvent,
+    GamepadEvent, Hello, KeyEvent, MouseEvent, NackEvent, TYPE_CLIPBOARD, TYPE_CONTROL,
     TYPE_FEEDBACK, TYPE_GAMEPAD, TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING,
 };
 
 #[derive(Debug, Clone)]
-#[allow(clippy::struct_excessive_bools)] // independent command-line switches
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent configuration switches are clearer as booleans"
+)] // independent command-line switches
 pub struct HostArgs {
     pub bind: String,
     pub port: u16,
@@ -287,13 +290,12 @@ pub async fn run_with_shutdown(
             .as_deref()
             .map_or_else(default_identity_path, PathBuf::from);
         let identity = load_identity(key_file.clone()).await?;
-        let tracker = if let Some(tracker) = args.pin_tracker.clone() {
-            tracker
-        } else {
-            Arc::new(AsyncMutex::new(
+        let tracker = match args.pin_tracker.clone() {
+            Some(tracker) => tracker,
+            _ => Arc::new(AsyncMutex::new(
                 PinTracker::from_pin(pin, PinPolicy::default())
                     .map_err(|error| format!("PIN: {error}"))?,
-            ))
+            )),
         };
         let store_path = token_store_path(&key_file);
         let store = load_token_store(store_path.clone()).await;
@@ -433,12 +435,25 @@ struct ViewerSlot(Arc<AtomicUsize>);
 impl ViewerSlot {
     /// Takes a slot unless `max` viewers are already being served.
     fn acquire(active: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
-        active
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                (count < max).then_some(count + 1)
-            })
-            .ok()
-            .map(|_| Self(Arc::clone(active)))
+        // `fetch_update` is deprecated on toolchains that have `try_update`,
+        // and `try_update` is too new for the workspace MSRV. A CAS loop is
+        // stable everywhere and keeps the same "increment only below max"
+        // semantics.
+        let mut current = active.load(Ordering::Acquire);
+        loop {
+            if current >= max {
+                return None;
+            }
+            match active.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Self(Arc::clone(active))),
+                Err(observed) => current = observed,
+            }
+        }
     }
 }
 
@@ -506,10 +521,10 @@ async fn handle_connection(
         };
         let stored = config.tokens.lock().await.tokens();
         let mut token_snapshot = stored.clone();
-        if pin_guard.is_none() {
-            if let Some(primary) = config.primary_token {
-                token_snapshot.push(primary);
-            }
+        if pin_guard.is_none()
+            && let Some(primary) = config.primary_token
+        {
+            token_snapshot.push(primary);
         }
         let policy = PairingPolicy {
             allow_legacy_pairing: config.allow_legacy_pairing,
@@ -1172,19 +1187,19 @@ where
                 }
             }
             TYPE_GAMEPAD if !access.view_only => {
-                if let Some(event) = GamepadEvent::parse(&payload) {
-                    if log_input {
-                        tracing::debug!(
-                            %peer,
-                            id = event.id,
-                            buttons = event.buttons,
-                            lt = event.left_trigger,
-                            rt = event.right_trigger,
-                            lx = event.left_stick_x,
-                            ly = event.left_stick_y,
-                            "input: gamepad"
-                        );
-                    }
+                if let Some(event) = GamepadEvent::parse(&payload)
+                    && log_input
+                {
+                    tracing::debug!(
+                        %peer,
+                        id = event.id,
+                        buttons = event.buttons,
+                        lt = event.left_trigger,
+                        rt = event.right_trigger,
+                        lx = event.left_stick_x,
+                        ly = event.left_stick_y,
+                        "input: gamepad"
+                    );
                 }
             }
             TYPE_CONTROL => {
@@ -1280,15 +1295,15 @@ where
                 }
             }
             TYPE_NACK => {
-                if let (Some(sender), Some(event)) = (&sender, NackEvent::parse(&payload)) {
-                    if let Err(error) = sender.nack(NackRequest {
+                if let (Some(sender), Some(event)) = (&sender, NackEvent::parse(&payload))
+                    && let Err(error) = sender.nack(NackRequest {
                         frame_id: event.frame_id,
                         pts_us: 0,
                         fec_group_id: event.group_id,
                         indices: event.indices,
-                    }) {
-                        tracing::debug!(?error, "sender.nack failed");
-                    }
+                    })
+                {
+                    tracing::debug!(?error, "sender.nack failed");
                 }
             }
             TYPE_FEEDBACK => {
@@ -1451,10 +1466,10 @@ fn handle_control(
             let bps = kbps.saturating_mul(1_000);
             flags.desired_bitrate_bps.store(bps, Ordering::Relaxed);
             flags.force_keyframe.store(true, Ordering::Relaxed);
-            if let Some(sender) = sender {
-                if let Err(error) = sender.set_bitrate(bps) {
-                    tracing::warn!(?error, "client bitrate request rejected by sender");
-                }
+            if let Some(sender) = sender
+                && let Err(error) = sender.set_bitrate(bps)
+            {
+                tracing::warn!(?error, "client bitrate request rejected by sender");
             }
             tracing::info!(
                 requested_kbps = kbps,
@@ -1511,7 +1526,10 @@ fn handle_audio_control(
     true
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 async fn send_ack(
     tx: &mpsc::Sender<Vec<u8>>,
     status: u8,
@@ -1544,7 +1562,10 @@ async fn send_ack(
     .await;
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 async fn send_ack_with_nonce(
     tx: &mpsc::Sender<Vec<u8>>,
     status: u8,
@@ -1619,10 +1640,10 @@ fn ensure_parameter_sets(
     // missing cached sets instead of sending an unusable keyframe.
     let mut augmented = Vec::new();
     for (index, type_id) in required.iter().enumerate() {
-        if !present[index] {
-            if let Some(set) = cache.get(&(codec, *type_id)) {
-                augmented.extend_from_slice(set);
-            }
+        if !present[index]
+            && let Some(set) = cache.get(&(codec, *type_id))
+        {
+            augmented.extend_from_slice(set);
         }
     }
     if augmented.is_empty() {
@@ -1705,7 +1726,6 @@ fn nal_ranges(data: &[u8]) -> Vec<(usize, usize, usize)> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     #[test]
     fn stream_buttons_map_to_the_injector_convention() {
@@ -1719,7 +1739,7 @@ mod tests {
     }
 
     use super::*;
-    use orchardpane_pairing::{open_paired, open_paired_v2, PairingKey};
+    use orchardpane_pairing::{PairingKey, open_paired, open_paired_v2};
 
     const E2E_PIN: &str = "482190";
 

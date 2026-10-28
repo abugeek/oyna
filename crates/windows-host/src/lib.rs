@@ -1,5 +1,6 @@
 //! OrchardPane Windows NVENC game host library.
-#![allow(unreachable_pub)]
+// Windows capture/metrics code converts integer counters to f64; it is compiled
+// out on other targets, so an `expect` would be unfulfilled there.
 #![allow(clippy::cast_precision_loss)]
 
 #[cfg(target_os = "windows")]
@@ -24,7 +25,7 @@ pub mod wmf;
 #[cfg(target_os = "windows")]
 pub use error::{CaptureError, EncodeError, HostError};
 #[cfg(target_os = "windows")]
-pub use host::{run, run_with_shutdown, HostArgs};
+pub use host::{HostArgs, run, run_with_shutdown};
 
 #[derive(Debug, Clone)]
 pub struct WgcWorkerArgs {

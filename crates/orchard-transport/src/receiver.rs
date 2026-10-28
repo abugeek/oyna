@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::abr::ReceiverReport;
 use crate::audio::AudioDatagram;
-use crate::crypto::{CryptoError, MediaCipher, ReplayWindow, AUTHENTICATED_FLAG};
+use crate::crypto::{AUTHENTICATED_FLAG, CryptoError, MediaCipher, ReplayWindow};
 use crate::nack::{NackPolicy, NackRequest};
 use crate::packet::{PacketHeader, PacketType};
 use crate::reassembler::{CompletedFrame, FrameAssembler, Ingest, ReassemblyError};
@@ -358,7 +358,7 @@ impl Receiver {
         let mut sorted: Vec<u32> = self.gaps_us.iter().copied().collect();
         sorted.sort_unstable();
         let index = (sorted.len() * 95 / 100).min(sorted.len() - 1);
-        let micros = sorted[index];
+        let micros = sorted.get(index).copied().unwrap_or(0);
         micros.saturating_add(500) / 1_000
     }
 }
@@ -511,13 +511,20 @@ impl FrameReorderer {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
 mod tests {
     use super::*;
     use crate::crypto::MediaCipher;
     use crate::fec::FecConfig;
     use crate::fragment::{Fragmenter, FrameRef};
-    use crate::packet::{PacketHeader, HEADER_SIZE};
+    use crate::packet::{HEADER_SIZE, PacketHeader};
     use std::time::Duration;
 
     fn packets(session: u32, frame_id: u32, data: &[u8]) -> Vec<Vec<u8>> {
@@ -584,10 +591,12 @@ mod tests {
         );
         let cipher = MediaCipher::from_token(&token).expect("cipher");
         let sealed = cipher.seal(11, 0, &plaintext).expect("seal");
-        assert!(receiver
-            .ingest_datagram(&sealed, now)
-            .expect("ingest")
-            .is_none());
+        assert!(
+            receiver
+                .ingest_datagram(&sealed, now)
+                .expect("ingest")
+                .is_none()
+        );
         let audio = receiver.take_audio().expect("audio datagram");
         assert_eq!(audio.frames[0].sequence, 4);
         assert!(receiver.take_audio().is_none());

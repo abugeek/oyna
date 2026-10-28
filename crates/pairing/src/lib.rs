@@ -15,13 +15,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use base64::Engine as _;
-use rand::rngs::OsRng;
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use rand::RngCore as _;
+use rand::rngs::OsRng;
 use rcgen::generate_simple_self_signed;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
+use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, ServerConfig, SignatureScheme};
 use sha2::{Digest, Sha256};
@@ -39,10 +39,10 @@ pub mod jni;
 pub mod v2;
 
 pub use v2::{
-    accept_pairing, generate_client_id, open_paired_v2, pair_v2_client, pair_v2_server,
-    validate_client_id, PairV2Client, PairV2ClientState, PairV2Server, PairV2ServerState,
-    PairingPolicy, PairingProtocol, PinPolicy, PinTracker, PinUpdate, ServerAuth, ServerPairing,
-    MAX_CLIENT_ID_LEN, OPA2_VERSION,
+    MAX_CLIENT_ID_LEN, OPA2_VERSION, PairV2Client, PairV2ClientState, PairV2Server,
+    PairV2ServerState, PairingPolicy, PairingProtocol, PinPolicy, PinTracker, PinUpdate,
+    ServerAuth, ServerPairing, accept_pairing, generate_client_id, open_paired_v2, pair_v2_client,
+    pair_v2_server, validate_client_id,
 };
 
 /// The TLS server name used only to satisfy the client connector. The custom
@@ -126,8 +126,11 @@ impl PairingKey {
         }
         let mut fingerprint = [0u8; 32];
         let mut token = [0u8; 32];
-        fingerprint.copy_from_slice(&decoded[..32]);
-        token.copy_from_slice(&decoded[32..]);
+        let (fingerprint_bytes, token_bytes) = decoded
+            .split_at_checked(32)
+            .ok_or(PairingError::InvalidCode)?;
+        fingerprint.copy_from_slice(fingerprint_bytes);
+        token.copy_from_slice(token_bytes);
         Ok(Self {
             fingerprint,
             token,
@@ -563,7 +566,6 @@ impl ServerCertVerifier for PinnedVerifier {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use tokio::net::TcpListener;

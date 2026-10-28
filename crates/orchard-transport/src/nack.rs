@@ -127,7 +127,6 @@ pub enum NackPolicyError {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -159,12 +158,14 @@ mod tests {
 
     #[test]
     fn rejects_zero_retry_budget() {
-        assert!(NackPolicy::new(
-            Duration::from_millis(1),
-            Duration::from_millis(1),
-            Duration::from_millis(2),
-            0
-        )
-        .is_err());
+        assert!(
+            NackPolicy::new(
+                Duration::from_millis(1),
+                Duration::from_millis(1),
+                Duration::from_millis(2),
+                0
+            )
+            .is_err()
+        );
     }
 }

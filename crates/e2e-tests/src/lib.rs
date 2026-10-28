@@ -9,15 +9,12 @@
 //! 6. Input Injector keysym translation and guest permissions gating.
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::panic,
+#[expect(
     clippy::cast_sign_loss,
     clippy::unnecessary_wraps,
     clippy::assert_is_empty,
-    clippy::bool_assert_comparison,
-    clippy::ignored_unit_patterns,
-    clippy::collapsible_match
+    clippy::collapsible_match,
+    reason = "test code may use unwrap"
 )]
 mod tests {
     use std::net::IpAddr;
@@ -26,8 +23,8 @@ mod tests {
     use orchardpane_bonjour_discovery::{
         clean_service_fullname, is_local_address, pick_primary_ip,
     };
-    use orchardpane_input_injector::keysym::keysym_to_win_vk;
     use orchardpane_input_injector::GuestPermission;
+    use orchardpane_input_injector::keysym::keysym_to_win_vk;
     use orchardpane_mac_input_bridge::{MacInputBridge, MacInputConfig};
     use orchardpane_orchard_stream::multicast::{FecDecoder, FecEncoder};
     use orchardpane_orchard_stream::protocol::ControlMessage;
@@ -35,10 +32,10 @@ mod tests {
     use orchardpane_rfb_protocol::auth::compute_vnc_response;
     use orchardpane_rfb_protocol::decoder::{DecodedUpdate, FrameDecoder};
     use orchardpane_rfb_protocol::{
-        connect_split, start_rfb_server, Credentials, GuestEvent, HostAuthMode, HostConfig,
-        OrchardWireControl, RfbError, ServerFrame, ServerRect, WireDisplayInfo,
+        Credentials, GuestEvent, HostAuthMode, HostConfig, OrchardWireControl, RfbError,
+        ServerFrame, ServerRect, WireDisplayInfo, connect_split, start_rfb_server,
     };
-    use orchardpane_screen_capture::differ::{compute_dirty_rects_64x64, Rect};
+    use orchardpane_screen_capture::differ::{Rect, compute_dirty_rects_64x64};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use tokio::sync::{broadcast, mpsc};
@@ -47,8 +44,8 @@ mod tests {
     /// Asserts that connecting from a local address to a local RFB server is
     /// intercepted and rejected with an explicit self-connection error.
     #[tokio::test]
-    async fn test_e2e_rfb_loopback_guard_prevents_mirror_recursion(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn test_e2e_rfb_loopback_guard_prevents_mirror_recursion()
+    -> Result<(), Box<dyn std::error::Error>> {
         let (frame_tx, _) = broadcast::channel(16);
         let (guest_event_tx, _guest_event_rx) = mpsc::channel(16);
 
@@ -462,8 +459,8 @@ mod tests {
 
     /// E2E TEST 8: OrchardStream SIMD XOR-Zstd Wire Negotiation, Live Ping/Pong Latency, and Quality Mode Switching.
     #[tokio::test]
-    async fn test_e2e_orchard_stream_wire_negotiation_and_ping_pong(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn test_e2e_orchard_stream_wire_negotiation_and_ping_pong()
+    -> Result<(), Box<dyn std::error::Error>> {
         let (frame_tx, _) = broadcast::channel(16);
         let (guest_event_tx, mut guest_event_rx) = mpsc::channel(16);
 
@@ -629,8 +626,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_e2e_display_switching_and_host_clipboard_broadcast(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn test_e2e_display_switching_and_host_clipboard_broadcast()
+    -> Result<(), Box<dyn std::error::Error>> {
         let (frame_tx, _) = broadcast::channel(32);
         let (guest_event_tx, mut guest_event_rx) = mpsc::channel(32);
 
@@ -824,8 +821,8 @@ mod tests {
     /// 2. View-only guest sending SwitchDisplay is blocked and does NOT emit GuestEvent::SwitchDisplay.
     /// 3. Non-view-only guest sending SwitchDisplay is permitted and forwarded.
     #[tokio::test]
-    async fn test_e2e_display_list_cached_on_handshake_and_view_only_guard(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn test_e2e_display_list_cached_on_handshake_and_view_only_guard()
+    -> Result<(), Box<dyn std::error::Error>> {
         let (frame_tx, _) = broadcast::channel(16);
         let (guest_event_tx, mut guest_event_rx) = mpsc::channel(16);
 

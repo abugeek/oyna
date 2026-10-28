@@ -8,19 +8,20 @@
 //! Rust routes complete HEVC access units here instead of the webview channel
 //! when native presentation is active. WebCodecs remains the fallback.
 
+// macOS-only FFI: the unsafe calls below are compiled out on other targets, so
+// an `expect` would be unfulfilled there.
 #![allow(unsafe_code)]
 
 use serde::Serialize;
 #[cfg(target_os = "macos")]
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
-#[cfg(target_os = "macos")]
 use std::sync::Once;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 #[cfg(target_os = "windows")]
 #[path = "native_video_windows.rs"]
 mod win;
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VideoRect {
     pub x: f64,
@@ -29,7 +30,10 @@ pub(crate) struct VideoRect {
     pub height: f64,
 }
 
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent configuration switches are clearer as booleans"
+)]
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NativeVideoStats {
@@ -70,10 +74,9 @@ pub(crate) fn append_file_log(line: &str) {
         .create(true)
         .append(true)
         .open("/tmp/orchard-native.log")
+        && let Err(error) = writeln!(file, "{line}")
     {
-        if let Err(error) = writeln!(file, "{line}") {
-            tracing::warn!(?error, "writeln! failed");
-        }
+        tracing::warn!(?error, "writeln! failed");
     }
 }
 
@@ -84,10 +87,8 @@ pub(crate) fn set_stream_codec(codec: &str) {
             3
         } else if codec.eq_ignore_ascii_case("hevc") {
             2
-        } else if codec.eq_ignore_ascii_case("h264") {
-            1
         } else {
-            0
+            u8::from(codec.eq_ignore_ascii_case("h264"))
         };
         STREAM_CODEC.store(id, Ordering::Relaxed);
     }
@@ -100,10 +101,10 @@ pub(crate) fn set_stream_codec(codec: &str) {
 #[cfg(target_os = "macos")]
 mod imp {
     use super::{
-        NativeVideoStats, Ordering, VideoRect, ACTIVE, FIRST_PUSH, HANDLE, LAST_RECT, LOG_INIT,
-        STREAM_CODEC,
+        ACTIVE, FIRST_PUSH, HANDLE, LAST_RECT, LOG_INIT, NativeVideoStats, Ordering, STREAM_CODEC,
+        VideoRect,
     };
-    use std::ffi::{c_char, c_void, CStr};
+    use std::ffi::{CStr, c_char, c_void};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -408,11 +409,11 @@ mod imp {
         unsafe {
             orchard_native_video_stats(
                 handle as *mut c_void,
-                &mut frames,
-                &mut keyframes,
-                &mut failures,
-                &mut status,
-                &mut ready,
+                &raw mut frames,
+                &raw mut keyframes,
+                &raw mut failures,
+                &raw mut status,
+                &raw mut ready,
             );
         }
         NativeVideoStats {
@@ -482,8 +483,11 @@ pub(crate) use stub::{
     disable, enable, push_frame, reset_stream, set_frame, stats, supports_codec,
 };
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn enable_native_video(
     window: tauri::WebviewWindow,
     x: f64,

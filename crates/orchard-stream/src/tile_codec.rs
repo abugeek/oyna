@@ -56,6 +56,10 @@ impl ZstdDeltaTileEncoder {
     }
 
     /// Encodes a 64x64 tile into an optimized compressed delta payload.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "off is a multiple of 8 below len/8*8 and all three buffers have the same length checked above"
+    )]
     pub fn encode_tile(
         &self,
         curr_rgba: &[u8],
@@ -161,15 +165,26 @@ impl ZstdDeltaTileDecoder {
             });
         }
 
-        let flags = payload[0];
+        let flags = *payload.first().ok_or(TileCodecError::PayloadTooShort {
+            len: payload.len(),
+            min: 5,
+        })?;
         // Every length below is validated against the caller's cap before any
         // allocation or decompression.
-        let uncompressed_len = u32::from_le_bytes(payload[1..5].try_into().map_err(|_| {
-            TileCodecError::PayloadTooShort {
-                len: payload.len(),
-                min: 5,
-            }
-        })?) as usize;
+        let uncompressed_len = u32::from_le_bytes(
+            payload
+                .get(1..5)
+                .ok_or(TileCodecError::PayloadTooShort {
+                    len: payload.len(),
+                    min: 5,
+                })?
+                .try_into()
+                .map_err(|_| TileCodecError::PayloadTooShort {
+                    len: payload.len(),
+                    min: 5,
+                })?,
+        );
+        let uncompressed_len = usize::try_from(uncompressed_len).unwrap_or(usize::MAX);
         if uncompressed_len > max_tile_bytes {
             return Err(TileCodecError::TooLarge {
                 len: uncompressed_len,
@@ -177,7 +192,7 @@ impl ZstdDeltaTileDecoder {
             });
         }
 
-        let compressed = &payload[5..];
+        let compressed = payload.get(5..).unwrap_or_default();
         let is_xor = (flags & FLAG_IS_XOR_DELTA) != 0;
         let is_lz4 = (flags & FLAG_IS_LZ4) != 0;
 
@@ -275,7 +290,12 @@ impl ZstdDeltaTileDecoder {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::similar_names)]
+#[expect(clippy::similar_names, reason = "test code may use unwrap")]
+#[expect(
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    reason = "tests index fixed-size 64x64 fixtures and use small literal casts"
+)]
 mod tests {
     use super::*;
 

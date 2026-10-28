@@ -192,11 +192,12 @@ impl StreamEngine {
 
     /// Process a captured BGRA frame against the previous frame, applying content-adaptive
     /// classification (video motion vs stationary 120ms lossless text refinement).
-    #[allow(
+    #[expect(
         clippy::manual_is_multiple_of,
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
+        clippy::cast_sign_loss,
+        reason = "metrics intentionally convert integers to floating point"
     )]
     pub fn process_frame(
         &mut self,
@@ -431,11 +432,6 @@ impl StreamEngine {
 
     /// Ingests incoming network frame telemetry from client reader loop,
     /// updating real-time bandwidth kbps, FPS, decode duration, and tile counts.
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-    )]
     /// Records one decoded frame.
     ///
     /// `lossless_tiles` must be the number of bit-exact refinement tiles the
@@ -477,10 +473,11 @@ impl StreamEngine {
     /// arrivals and raw socket reads drive this, so throughput is attributed
     /// even when the server sends non-frame traffic, and the idle tick lets
     /// FPS/bandwidth decay to zero once the remote screen goes quiet.
-    #[allow(
+    #[expect(
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
+        clippy::cast_sign_loss,
+        reason = "metrics intentionally convert integers to floating point"
     )]
     fn flush_metrics_if_due(&mut self, now: Instant) {
         if now.duration_since(self.last_stats_update) < Duration::from_millis(500) {
@@ -563,6 +560,10 @@ impl StreamEngine {
 /// `process_frame` validates both frames against the full stride and height
 /// once, so every `off..off + row_bytes` slice here is in range. `None` means
 /// the previous frame is the all-zero first frame.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "process_frame validates both frames against the full stride and height before calling this helper"
+)]
 fn tile_changed(
     curr: &[u8],
     prev: Option<&[u8]>,
@@ -584,6 +585,10 @@ fn tile_changed(
 
 /// Copies one tile into a reusable buffer. Only called for dirty tiles that
 /// actually need a contiguous slice for the tile encoder.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "the tile coordinates come from the same validated frame dimensions as tile_changed"
+)]
 fn fill_tile(dst: &mut Vec<u8>, src: &[u8], stride: usize, x: usize, y: usize, w: usize, h: usize) {
     let row_bytes = w * 4;
     dst.clear();
@@ -595,10 +600,9 @@ fn fill_tile(dst: &mut Vec<u8>, src: &[u8], stride: usize, x: usize, y: usize, w
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::unchecked_time_subtraction
+#[expect(
+    clippy::indexing_slicing,
+    reason = "tests index fixed-size frame fixtures"
 )]
 mod tests {
     use super::*;

@@ -12,8 +12,8 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::OnceLock;
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 
 /// Lines that may be waiting for the writer thread.
 ///
@@ -163,8 +163,11 @@ pub(crate) fn stream_default_host() -> Option<String> {
 /// Trace an event reported by the React UI. This is intentionally tiny and
 /// unconditional on macOS; it is the only observability channel a packaged
 /// webview exposes.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the API deliberately takes ownership"
+)]
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
 pub(crate) fn ui_trace(event: String, detail: Option<String>) {
     append(&format!(
         "[ui] {event}{}",

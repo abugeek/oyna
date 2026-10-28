@@ -4,14 +4,14 @@
 //! multi-client frame broadcasting with continuous updates and ZRLE/Raw rectangle encoding.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, mpsc, Mutex, Notify};
+use tokio::sync::{Mutex, Notify, broadcast, mpsc};
 
 use crate::auth::compute_vnc_response;
 use crate::encodings::PixelFormat;
@@ -373,7 +373,10 @@ pub fn encode_raw_rect(
 }
 
 /// Encodes a rectangular region with optional Red/Blue swap when client requests BGRA.
-#[allow(clippy::chunks_exact_to_as_chunks)]
+#[expect(
+    clippy::chunks_exact_to_as_chunks,
+    reason = "the 4-byte chunk maps directly to the pixel loop"
+)]
 pub fn encode_raw_rect_with_format(
     frame_rgba: &[u8],
     frame_width: u16,
@@ -390,14 +393,16 @@ pub fn encode_raw_rect_with_format(
         let y = (ry as usize) + row;
         let start = (y * fw + (rx as usize)) * 4;
         let len = (rw as usize) * 4;
-        if start + len <= frame_rgba.len() {
+        if let Some(slice) = frame_rgba.get(start..start + len) {
             if swap_rb {
-                let slice = &frame_rgba[start..start + len];
                 for px in slice.chunks_exact(4) {
-                    out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                    let Some(&[blue, green, red, alpha]) = px.first_chunk::<4>() else {
+                        continue;
+                    };
+                    out.extend_from_slice(&[red, green, blue, alpha]);
                 }
             } else {
-                out.extend_from_slice(&frame_rgba[start..start + len]);
+                out.extend_from_slice(slice);
             }
         }
     }
@@ -423,6 +428,10 @@ pub fn encode_zrle_rect(
 ///
 /// Converts RGBA pixels into 3-byte CPIXELs in `[B, G, R]` order matching the standard
 /// RFB ZRLE tile decoder specification.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "every pixel read is guarded by off + 3 <= frame_rgba.len(); palette slots are bounded by the 16-entry array"
+)]
 pub fn encode_zrle_rect_stream(
     compressor: &mut flate2::Compress,
     frame_rgba: &[u8],
@@ -580,12 +589,13 @@ pub fn encode_zrle_rect_stream(
         let before_in = compressor.total_in();
         compressor
             .compress_vec(
-                &uncompressed[in_offset..],
+                uncompressed.get(in_offset..).unwrap_or_default(),
                 &mut compressed,
                 flate2::FlushCompress::None,
             )
             .map_err(|e| RfbError::Decode(format!("ZRLE zlib compress failed: {e}")))?;
-        let consumed = (compressor.total_in() - before_in) as usize;
+        let consumed = usize::try_from(compressor.total_in() - before_in)
+            .map_err(|_| RfbError::Decode("ZRLE input offset exceeds usize".to_string()))?;
         in_offset += consumed;
     }
     compressed.reserve(16384);
@@ -594,7 +604,13 @@ pub fn encode_zrle_rect_stream(
         .map_err(|e| RfbError::Decode(format!("ZRLE zlib sync flush failed: {e}")))?;
 
     let mut output = Vec::with_capacity(4 + compressed.len());
-    output.extend_from_slice(&(compressed.len() as u32).to_be_bytes());
+    let compressed_len = u32::try_from(compressed.len()).map_err(|_| {
+        RfbError::Protocol(format!(
+            "ZRLE compressed rectangle length {} exceeds u32",
+            compressed.len()
+        ))
+    })?;
+    output.extend_from_slice(&compressed_len.to_be_bytes());
     output.extend_from_slice(&compressed);
 
     Ok(output)
@@ -603,7 +619,15 @@ pub fn encode_zrle_rect_stream(
 /// Encodes a dirty rectangle using OrchardStream SIMD 64-bit XOR delta + LZ4 or Zstd level 1 compression.
 /// When `is_keyframe` is true, sends raw frame pixels without XOR delta (flags & 0x01 == 0),
 /// allowing late joiners or resolution resizes to heal their canvas immediately.
-#[allow(clippy::too_many_arguments, clippy::chunks_exact_to_as_chunks)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::chunks_exact_to_as_chunks,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "the rectangle was validated against the frame and previous-frame buffers with checked arithmetic above"
+)]
 pub fn encode_orchard_xor_rect(
     curr_frame: &[u8],
     prev_frame: &mut [u8],
@@ -683,7 +707,11 @@ pub fn encode_orchard_xor_rect(
 
     let xor_flag = u8::from(!is_keyframe);
     let flags: u8 = xor_flag | if use_lz4 { 0x02 } else { 0x00 };
-    let uncompressed_len = total_bytes as u32;
+    let uncompressed_len = u32::try_from(total_bytes).map_err(|_| {
+        RfbError::Protocol(format!(
+            "OrchardStream uncompressed rectangle length {total_bytes} exceeds u32"
+        ))
+    })?;
 
     let compressed_bytes = if use_lz4 {
         lz4_flex::compress(&delta)
@@ -702,10 +730,11 @@ pub fn encode_orchard_xor_rect(
 /// Builds a standard RFB 3.8 `ServerCutText` (msg_type 3) packet:
 /// `[3u8, 0, 0, 0, len: u32 BE, text_bytes...]`
 pub fn build_server_cut_text(text: &str) -> Vec<u8> {
-    let bytes = text.as_bytes();
+    let max = usize::try_from(u32::MAX).unwrap_or(usize::MAX);
+    let bytes = text.as_bytes().get(..max).unwrap_or(text.as_bytes());
     let mut out = Vec::with_capacity(8 + bytes.len());
     out.extend_from_slice(&[3u8, 0, 0, 0]);
-    out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    out.extend_from_slice(&u32::try_from(bytes.len()).unwrap_or(u32::MAX).to_be_bytes());
     out.extend_from_slice(bytes);
     out
 }
@@ -744,10 +773,10 @@ impl HostServerHandle {
     }
 
     pub fn broadcast_control(&self, msg: OrchardWireControl) {
-        if matches!(msg, OrchardWireControl::DisplayList { .. }) {
-            if let Ok(mut guard) = self.latest_display_list.write() {
-                *guard = Some(msg.clone());
-            }
+        if matches!(msg, OrchardWireControl::DisplayList { .. })
+            && let Ok(mut guard) = self.latest_display_list.write()
+        {
+            *guard = Some(msg.clone());
         }
         if let Err(error) = self.control_tx.send(msg) {
             tracing::debug!(?error, "control_tx.send failed");
@@ -1036,7 +1065,11 @@ where
                 stream.write_all(&[0, 0, 0, 1]).await?; // Auth Failed
                 let reason = b"Invalid PIN or password";
                 stream
-                    .write_all(&(reason.len() as u32).to_be_bytes())
+                    .write_all(
+                        &u32::try_from(reason.len())
+                            .unwrap_or(u32::MAX)
+                            .to_be_bytes(),
+                    )
                     .await?;
                 stream.write_all(reason).await?;
                 stream.flush().await?;
@@ -1055,6 +1088,8 @@ where
 
     // ServerInit
     let name_bytes = config.name.as_bytes();
+    let name_len = u32::try_from(name_bytes.len())
+        .map_err(|_| RfbError::Protocol("desktop name exceeds u32".to_string()))?;
     let pf = PixelFormat::rgba32_little_endian();
 
     let mut init_buf = Vec::with_capacity(24 + name_bytes.len());
@@ -1071,7 +1106,7 @@ where
     init_buf.push(pf.green_shift);
     init_buf.push(pf.blue_shift);
     init_buf.extend_from_slice(&[0, 0, 0]); // padding
-    init_buf.extend_from_slice(&(name_bytes.len() as u32).to_be_bytes());
+    init_buf.extend_from_slice(&name_len.to_be_bytes());
     init_buf.extend_from_slice(name_bytes);
 
     stream.write_all(&init_buf).await?;
@@ -1079,7 +1114,10 @@ where
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments, clippy::chunks_exact_to_as_chunks)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 async fn handle_client_session<S, F>(
     mut stream: S,
     guest_id: &str,
@@ -1328,26 +1366,32 @@ where
             tokio::select! {
                 () = orchard_caps_notify_writer.notified() => {
                     let cached = latest_display_list_writer.read().ok().and_then(|g| g.clone());
-                    if let Some(ctrl) = cached {
-                        if last_sent_display_list.as_ref() != Some(&ctrl) {
-                            last_sent_display_list = Some(ctrl.clone());
-                            if let Ok(json_bytes) = serde_json::to_vec(&ctrl) {
-                                let mut ctrl_msg = Vec::with_capacity(5 + json_bytes.len());
-                                ctrl_msg.push(252u8);
-                                ctrl_msg.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
-                                ctrl_msg.extend_from_slice(&json_bytes);
-                                if writer.write_all(&ctrl_msg).await.is_err() || writer.flush().await.is_err() {
-                                    break;
-                                }
+                    if let Some(ctrl) = cached
+                        && last_sent_display_list.as_ref() != Some(&ctrl)
+                    {
+                        last_sent_display_list = Some(ctrl.clone());
+                        if let Ok(json_bytes) = serde_json::to_vec(&ctrl) {
+                            let Ok(len) = u32::try_from(json_bytes.len()) else {
+                                break;
+                            };
+                            let mut ctrl_msg = Vec::with_capacity(5 + json_bytes.len());
+                            ctrl_msg.push(252u8);
+                            ctrl_msg.extend_from_slice(&len.to_be_bytes());
+                            ctrl_msg.extend_from_slice(&json_bytes);
+                            if writer.write_all(&ctrl_msg).await.is_err() || writer.flush().await.is_err() {
+                                break;
                             }
                         }
                     }
                 }
                 Some(timestamp_us) = pong_rx.recv() => {
                     if let Ok(pong_bytes) = serde_json::to_vec(&OrchardWireControl::Pong { timestamp_us }) {
+                        let Ok(len) = u32::try_from(pong_bytes.len()) else {
+                            break;
+                        };
                         let mut pong_msg = Vec::with_capacity(5 + pong_bytes.len());
                         pong_msg.push(252u8);
-                        pong_msg.extend_from_slice(&(pong_bytes.len() as u32).to_be_bytes());
+                        pong_msg.extend_from_slice(&len.to_be_bytes());
                         pong_msg.extend_from_slice(&pong_bytes);
                         if writer.write_all(&pong_msg).await.is_err() || writer.flush().await.is_err() {
                             break;
@@ -1363,38 +1407,43 @@ where
                     }
                 }
                 ctrl_res = control_rx.recv() => {
-                    if let Ok(ctrl) = ctrl_res {
-                        if orchard_stream_writer.load(Ordering::Relaxed) {
-                            if matches!(ctrl, OrchardWireControl::DisplayList { .. }) {
-                                if last_sent_display_list.as_ref() == Some(&ctrl) {
-                                    continue;
-                                }
-                                last_sent_display_list = Some(ctrl.clone());
+                    if let Ok(ctrl) = ctrl_res
+                        && orchard_stream_writer.load(Ordering::Relaxed)
+                    {
+                        if matches!(ctrl, OrchardWireControl::DisplayList { .. }) {
+                            if last_sent_display_list.as_ref() == Some(&ctrl) {
+                                continue;
                             }
-                            if let Ok(json_bytes) = serde_json::to_vec(&ctrl) {
-                                let mut ctrl_msg = Vec::with_capacity(5 + json_bytes.len());
-                                ctrl_msg.push(252u8);
-                                ctrl_msg.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
-                                ctrl_msg.extend_from_slice(&json_bytes);
-                                if writer.write_all(&ctrl_msg).await.is_err() || writer.flush().await.is_err() {
-                                    break;
-                                }
+                            last_sent_display_list = Some(ctrl.clone());
+                        }
+                        if let Ok(json_bytes) = serde_json::to_vec(&ctrl) {
+                            let Ok(len) = u32::try_from(json_bytes.len()) else {
+                                break;
+                            };
+                            let mut ctrl_msg = Vec::with_capacity(5 + json_bytes.len());
+                            ctrl_msg.push(252u8);
+                            ctrl_msg.extend_from_slice(&len.to_be_bytes());
+                            ctrl_msg.extend_from_slice(&json_bytes);
+                            if writer.write_all(&ctrl_msg).await.is_err() || writer.flush().await.is_err() {
+                                break;
                             }
                         }
                     }
                 }
                 audio_res = audio_rx.recv() => {
-                    if let Ok(pkt) = audio_res {
-                        if orchard_stream_writer.load(Ordering::Relaxed) {
-                            if let Ok(json_bytes) = serde_json::to_vec(&pkt) {
-                                let mut audio_msg = Vec::with_capacity(5 + json_bytes.len());
-                                audio_msg.push(253u8);
-                                audio_msg.extend_from_slice(&(json_bytes.len() as u32).to_be_bytes());
-                                audio_msg.extend_from_slice(&json_bytes);
-                                if writer.write_all(&audio_msg).await.is_err() || writer.flush().await.is_err() {
-                                    break;
-                                }
-                            }
+                    if let Ok(pkt) = audio_res
+                        && orchard_stream_writer.load(Ordering::Relaxed)
+                        && let Ok(json_bytes) = serde_json::to_vec(&pkt)
+                    {
+                        let Ok(len) = u32::try_from(json_bytes.len()) else {
+                            break;
+                        };
+                        let mut audio_msg = Vec::with_capacity(5 + json_bytes.len());
+                        audio_msg.push(253u8);
+                        audio_msg.extend_from_slice(&len.to_be_bytes());
+                        audio_msg.extend_from_slice(&json_bytes);
+                        if writer.write_all(&audio_msg).await.is_err() || writer.flush().await.is_err() {
+                            break;
                         }
                     }
                 }
@@ -1460,28 +1509,35 @@ where
 
                     // FramebufferUpdate message (type 0, pad 0, rect_count: u16)
                     let total_rect_count = rects_to_send.len() + usize::from(send_cursor);
+                    let Ok(rect_count) = u16::try_from(total_rect_count) else {
+                        tracing::warn!(
+                            count = total_rect_count,
+                            "too many RFB rectangles in one update; dropping this frame"
+                        );
+                        continue;
+                    };
                     let mut header = Vec::with_capacity(4);
                     header.push(0); // message-type = FramebufferUpdate
                     header.push(0); // padding
-                    header.extend_from_slice(&(total_rect_count as u16).to_be_bytes());
+                    header.extend_from_slice(&rect_count.to_be_bytes());
 
                     if writer.write_all(&header).await.is_err() {
                         break;
                     }
 
-                    if send_cursor {
-                        if let Some((cx, cy)) = frame_cursor {
-                            let mut cursor_hdr = [0u8; 12];
-                            cursor_hdr[0..2].copy_from_slice(&cx.to_be_bytes());
-                            cursor_hdr[2..4].copy_from_slice(&cy.to_be_bytes());
-                            cursor_hdr[4..6].copy_from_slice(&0u16.to_be_bytes()); // width = 0
-                            cursor_hdr[6..8].copy_from_slice(&0u16.to_be_bytes()); // height = 0
-                            cursor_hdr[8..12].copy_from_slice(&(-232i32).to_be_bytes()); // CursorPos pseudo-encoding
-                            if writer.write_all(&cursor_hdr).await.is_err() {
-                                break;
-                            }
-                            last_cursor_pos = Some((cx, cy));
+                    if send_cursor
+                        && let Some((cx, cy)) = frame_cursor
+                    {
+                        let mut cursor_hdr = [0u8; 12];
+                        cursor_hdr[0..2].copy_from_slice(&cx.to_be_bytes());
+                        cursor_hdr[2..4].copy_from_slice(&cy.to_be_bytes());
+                        cursor_hdr[4..6].copy_from_slice(&0u16.to_be_bytes()); // width = 0
+                        cursor_hdr[6..8].copy_from_slice(&0u16.to_be_bytes()); // height = 0
+                        cursor_hdr[8..12].copy_from_slice(&(-232i32).to_be_bytes()); // CursorPos pseudo-encoding
+                        if writer.write_all(&cursor_hdr).await.is_err() {
+                            break;
                         }
+                        last_cursor_pos = Some((cx, cy));
                     }
 
                     let use_orchard = orchard_stream_writer.load(Ordering::Relaxed);
@@ -1515,8 +1571,15 @@ where
                                         write_err = true;
                                         break;
                                     }
-                                    let plen = (encoded_payload.len() as u32).to_be_bytes();
-                                    if writer.write_all(&plen).await.is_err() {
+                                    let Ok(plen) = u32::try_from(encoded_payload.len()) else {
+                                        tracing::warn!(
+                                            len = encoded_payload.len(),
+                                            "encoded RFB rectangle exceeds u32; dropping frame"
+                                        );
+                                        write_err = true;
+                                        break;
+                                    };
+                                    if writer.write_all(&plen.to_be_bytes()).await.is_err() {
                                         write_err = true;
                                         break;
                                     }
@@ -1677,12 +1740,7 @@ where
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::manual_assert
-)]
+#[expect(clippy::manual_assert, reason = "test code may use unwrap")]
 mod tests {
     use super::*;
     use tokio::net::TcpStream;
@@ -1799,7 +1857,9 @@ mod tests {
                         3 => "A",
                         _ => "?",
                     };
-                    panic!("Pixel mismatch at pixel {pixel_idx} channel {channel} (byte {idx}): got {got}, expected {exp}");
+                    panic!(
+                        "Pixel mismatch at pixel {pixel_idx} channel {channel} (byte {idx}): got {got}, expected {exp}"
+                    );
                 }
             }
         }
@@ -2139,31 +2199,39 @@ mod tests {
 
     #[test]
     fn view_only_gate_covers_every_state_changing_message() {
-        assert!(ClientMessage::Key {
-            down: true,
-            keysym: 0x41
-        }
-        .requires_control());
-        assert!(ClientMessage::Pointer {
-            button_mask: 1,
-            x: 0,
-            y: 0
-        }
-        .requires_control());
+        assert!(
+            ClientMessage::Key {
+                down: true,
+                keysym: 0x41
+            }
+            .requires_control()
+        );
+        assert!(
+            ClientMessage::Pointer {
+                button_mask: 1,
+                x: 0,
+                y: 0
+            }
+            .requires_control()
+        );
         assert!(ClientMessage::CutText(Vec::new()).requires_control());
-        assert!(ClientMessage::FileChunk(WireChunk {
-            transfer_id: 1,
-            file_name: "x".to_string(),
-            offset: 0,
-            total_bytes: 1,
-            data: vec![1],
-            is_last: true,
-        })
-        .requires_control());
-        assert!(ClientMessage::Control(OrchardWireControl::SetQualityMode {
-            mode: "HighFramerate".to_string()
-        })
-        .requires_control());
+        assert!(
+            ClientMessage::FileChunk(WireChunk {
+                transfer_id: 1,
+                file_name: "x".to_string(),
+                offset: 0,
+                total_bytes: 1,
+                data: vec![1],
+                is_last: true,
+            })
+            .requires_control()
+        );
+        assert!(
+            ClientMessage::Control(OrchardWireControl::SetQualityMode {
+                mode: "HighFramerate".to_string()
+            })
+            .requires_control()
+        );
         assert!(
             ClientMessage::Control(OrchardWireControl::SwitchDisplay { display_id: 1 })
                 .requires_control()

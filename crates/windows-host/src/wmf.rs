@@ -3,26 +3,35 @@
 //! Provides H.264 Annex-B encoding for non-Nvidia GPUs (AMD Radeon, Intel Arc / Iris / UHD,
 //! Qualcomm Snapdragon, and Microsoft software CPU fallback).
 
-#![allow(unsafe_code)]
-#![allow(clippy::cast_sign_loss)]
-#![allow(clippy::cast_possible_wrap)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
+#![expect(
+    clippy::cast_sign_loss,
+    reason = "the Win32 field is a bit pattern, not a signed quantity"
+)]
+#![expect(
+    clippy::cast_possible_wrap,
+    reason = "the Win32 field is a bit pattern, not a signed quantity"
+)]
 
 use std::mem::ManuallyDrop;
 
 use crate::error::EncodeError;
-use windows::core::GUID;
 use windows::Win32::Media::MediaFoundation::{
-    CLSID_MSH264EncoderMFT, IMFMediaBuffer, IMFSample, IMFTransform, MFCreateMediaType,
-    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFShutdown, MFStartup,
-    MFVideoFormat_H264, MFVideoFormat_NV12, MFSTARTUP_NOSOCKET, MFT_MESSAGE_COMMAND_FLUSH,
+    CLSID_MSH264EncoderMFT, IMFMediaBuffer, IMFSample, IMFTransform, MF_MT_AVG_BITRATE,
+    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
+    MF_VERSION, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
+    MFSTARTUP_NOSOCKET, MFShutdown, MFStartup, MFT_MESSAGE_COMMAND_FLUSH,
     MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_INFO,
-    MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
-    MF_MT_SUBTYPE, MF_VERSION,
+    MFVideoFormat_H264, MFVideoFormat_NV12,
 };
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
+use windows::core::GUID;
 
 /// GUID: MFSampleExtension_CleanPoint {9CDF01D8-A0F0-4341-895B-B41C7D32D67F}
 const MF_SAMPLE_EXTENSION_CLEAN_POINT: GUID =
@@ -342,7 +351,6 @@ pub fn is_h264_keyframe(data: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 

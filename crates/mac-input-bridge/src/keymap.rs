@@ -122,37 +122,37 @@ pub fn map_special_dom_code(dom_code: &str) -> Option<u32> {
 /// Fallback translation for alphanumeric and punctuation DOM codes
 /// ensuring key combinations work even when local IME or Option modifier alters key_char.
 pub fn map_physical_dom_code(dom_code: &str, shift: bool) -> Option<u32> {
-    if let Some(stripped) = dom_code.strip_prefix("Key") {
-        if stripped.len() == 1 {
-            let ch = stripped.chars().next()?;
-            return if shift {
-                Some(u32::from(ch.to_ascii_uppercase() as u8))
-            } else {
-                Some(u32::from(ch.to_ascii_lowercase() as u8))
-            };
-        }
+    if let Some(stripped) = dom_code.strip_prefix("Key")
+        && stripped.len() == 1
+    {
+        let ch = stripped.chars().next()?;
+        return if shift {
+            Some(u32::from(ch.to_ascii_uppercase() as u8))
+        } else {
+            Some(u32::from(ch.to_ascii_lowercase() as u8))
+        };
     }
 
-    if let Some(stripped) = dom_code.strip_prefix("Digit") {
-        if stripped.len() == 1 {
-            let ch = stripped.chars().next()?;
-            if !shift {
-                return Some(u32::from(ch as u8));
-            }
-            return match ch {
-                '1' => Some(u32::from(b'!')),
-                '2' => Some(u32::from(b'@')),
-                '3' => Some(u32::from(b'#')),
-                '4' => Some(u32::from(b'$')),
-                '5' => Some(u32::from(b'%')),
-                '6' => Some(u32::from(b'^')),
-                '7' => Some(u32::from(b'&')),
-                '8' => Some(u32::from(b'*')),
-                '9' => Some(u32::from(b'(')),
-                '0' => Some(u32::from(b')')),
-                _ => None,
-            };
+    if let Some(stripped) = dom_code.strip_prefix("Digit")
+        && stripped.len() == 1
+    {
+        let ch = stripped.chars().next()?;
+        if !shift {
+            return Some(u32::from(ch as u8));
         }
+        return match ch {
+            '1' => Some(u32::from(b'!')),
+            '2' => Some(u32::from(b'@')),
+            '3' => Some(u32::from(b'#')),
+            '4' => Some(u32::from(b'$')),
+            '5' => Some(u32::from(b'%')),
+            '6' => Some(u32::from(b'^')),
+            '7' => Some(u32::from(b'&')),
+            '8' => Some(u32::from(b'*')),
+            '9' => Some(u32::from(b'(')),
+            '0' => Some(u32::from(b')')),
+            _ => None,
+        };
     }
 
     match dom_code {

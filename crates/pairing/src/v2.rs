@@ -18,20 +18,20 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use pake_cpace::CPace;
-use rand::rngs::OsRng;
 use rand::Rng as _;
 use rand::RngCore as _;
+use rand::rngs::OsRng;
 use rustls::pki_types::ServerName;
 use sha2::Sha256;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::time::{timeout, Instant};
-use tokio_rustls::client::TlsStream;
+use tokio::time::{Instant, timeout};
 use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    constant_time_eq, pin_mode_client_config, PairingError, PairingKey, AUTH_TIMEOUT, SERVER_NAME,
+    AUTH_TIMEOUT, PairingError, PairingKey, SERVER_NAME, constant_time_eq, pin_mode_client_config,
 };
 
 /// OPA2 protocol version written on the wire.
@@ -1023,16 +1023,24 @@ pub fn validate_client_id(client_id: &str) -> Result<(), PairingError> {
 /// Generates a printable client installation id (`client-` plus 16 random bytes).
 #[must_use]
 pub fn generate_client_id() -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut bytes = [0u8; 16];
     OsRng.fill_bytes(&mut bytes);
     let mut out = String::with_capacity(7 + bytes.len() * 2);
     out.push_str("client-");
     for byte in bytes {
-        out.push(char::from(HEX[usize::from(byte >> 4)]));
-        out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        push_hex_byte(&mut out, byte);
     }
     out
+}
+
+fn push_hex_byte(out: &mut String, byte: u8) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    if let Some(high) = HEX.get(usize::from(byte >> 4)) {
+        out.push(char::from(*high));
+    }
+    if let Some(low) = HEX.get(usize::from(byte & 0x0f)) {
+        out.push(char::from(*low));
+    }
 }
 
 fn generate_pin() -> String {
@@ -1042,11 +1050,9 @@ fn generate_pin() -> String {
 }
 
 fn hex_id(bytes: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
     for byte in bytes {
-        out.push(char::from(HEX[usize::from(byte >> 4)]));
-        out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        push_hex_byte(&mut out, *byte);
     }
     out
 }
@@ -1117,8 +1123,9 @@ fn derive_key_schedule(
     transcript: &[u8],
 ) -> Result<KeySchedule, PairingError> {
     let mut ikm = Zeroizing::new([0u8; 64]);
-    ikm[..32].copy_from_slice(k1);
-    ikm[32..].copy_from_slice(k2);
+    let (ikm_first, ikm_second) = ikm.split_at_mut(32);
+    ikm_first.copy_from_slice(k1);
+    ikm_second.copy_from_slice(k2);
     let hkdf = Hkdf::<Sha256>::new(Some(transcript), ikm.as_ref());
     let mut k_client = Zeroizing::new([0u8; 32]);
     let mut k_server = Zeroizing::new([0u8; 32]);
@@ -1160,14 +1167,20 @@ fn parse_client_hello(hello: &[u8]) -> Result<(&str, [u8; PAKE_STEP1_LEN]), Pair
     if hello.len() < 6 {
         return Err(PairingError::MalformedMessage("client hello too short"));
     }
-    if &hello[..4] != CLIENT_HELLO_MAGIC {
+    if hello.get(..4) != Some(CLIENT_HELLO_MAGIC.as_slice()) {
         return Err(PairingError::MalformedMessage("wrong client hello magic"));
     }
-    let version = hello[4];
+    let version = *hello
+        .get(4)
+        .ok_or(PairingError::MalformedMessage("client hello too short"))?;
     if version != OPA2_VERSION {
         return Err(PairingError::UnsupportedVersion(version));
     }
-    let id_len = usize::from(hello[5]);
+    let id_len = usize::from(
+        *hello
+            .get(5)
+            .ok_or(PairingError::MalformedMessage("client hello too short"))?,
+    );
     if id_len == 0 || id_len > MAX_CLIENT_ID_LEN {
         return Err(PairingError::MalformedMessage("invalid client id length"));
     }
@@ -1177,14 +1190,20 @@ fn parse_client_hello(hello: &[u8]) -> Result<(&str, [u8; PAKE_STEP1_LEN]), Pair
             "client hello length mismatch",
         ));
     }
-    let id_bytes = &hello[6..6 + id_len];
+    let id_bytes = hello
+        .get(6..6 + id_len)
+        .ok_or(PairingError::MalformedMessage("client id"))?;
     let client_id =
         std::str::from_utf8(id_bytes).map_err(|_| PairingError::MalformedMessage("client id"))?;
     if !id_bytes.iter().all(u8::is_ascii_graphic) {
         return Err(PairingError::MalformedMessage("client id"));
     }
     let mut pake_c = [0u8; PAKE_STEP1_LEN];
-    pake_c.copy_from_slice(&hello[6 + id_len..]);
+    pake_c.copy_from_slice(
+        hello
+            .get(6 + id_len..)
+            .ok_or(PairingError::MalformedMessage("client hello PAKE"))?,
+    );
     Ok((client_id, pake_c))
 }
 
@@ -1192,14 +1211,21 @@ fn parse_server_reply(reply: &[u8]) -> Result<[u8; PAKE_STEP2_LEN], PairingError
     if reply.len() != SERVER_REPLY_LEN {
         return Err(PairingError::MalformedMessage("server reply length"));
     }
-    if &reply[..4] != SERVER_REPLY_MAGIC {
+    if reply.get(..4) != Some(SERVER_REPLY_MAGIC.as_slice()) {
         return Err(PairingError::MalformedMessage("server reply magic"));
     }
-    if reply[4] != OPA2_VERSION {
-        return Err(PairingError::UnsupportedVersion(reply[4]));
+    let version = *reply
+        .get(4)
+        .ok_or(PairingError::MalformedMessage("server reply length"))?;
+    if version != OPA2_VERSION {
+        return Err(PairingError::UnsupportedVersion(version));
     }
     let mut pake_s = [0u8; PAKE_STEP2_LEN];
-    pake_s.copy_from_slice(&reply[5..]);
+    pake_s.copy_from_slice(
+        reply
+            .get(5..)
+            .ok_or(PairingError::MalformedMessage("server reply PAKE"))?,
+    );
     Ok(pake_s)
 }
 
@@ -1207,11 +1233,15 @@ fn parse_confirmation(frame: &[u8], magic: [u8; 4]) -> Result<[u8; 32], PairingE
     if frame.len() != CONFIRM_FRAME_LEN {
         return Err(PairingError::MalformedMessage("confirmation length"));
     }
-    if frame[..4] != magic {
+    if frame.get(..4) != Some(magic.as_slice()) {
         return Err(PairingError::MalformedMessage("confirmation magic"));
     }
     let mut confirm = [0u8; 32];
-    confirm.copy_from_slice(&frame[4..]);
+    confirm.copy_from_slice(
+        frame
+            .get(4..)
+            .ok_or(PairingError::MalformedMessage("confirmation"))?,
+    );
     Ok(confirm)
 }
 
@@ -1361,7 +1391,10 @@ fn abort_error(reason: u8, detail: u8) -> PairingError {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "tests slice fixed-size pairing frames"
+)]
 mod tests {
     use super::*;
     use tokio::io::duplex;
@@ -1671,9 +1704,11 @@ mod tests {
         // A v1 PIN token is a deterministic function of the PIN. The v2 token
         // must not be, and must not appear in the transcript.
         let v1_token = *PairingKey::from_pin(PIN).token();
-        assert!(!transcript
-            .windows(v1_token.len())
-            .any(|window| window == v1_token));
+        assert!(
+            !transcript
+                .windows(v1_token.len())
+                .any(|window| window == v1_token)
+        );
         assert_ne!(&v1_token[..], &token[..]);
 
         // An attacker can feed the captured hello to a fresh CPace step 2 with

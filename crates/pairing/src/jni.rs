@@ -15,23 +15,26 @@
 //! * Context handles are owned by a Kotlin `AutoCloseable` wrapper and freed
 //!   deterministically via [`Java_dev_orchardpane_mobile_PairingV2Native_nativeCtxFree`].
 
-#![allow(unsafe_code, clippy::missing_safety_doc, unreachable_pub)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
+use jni::JNIEnv;
 use jni::objects::{JByteArray, JIntArray, JObject};
 use jni::sys::{jbyte, jbyteArray, jint, jlong};
-use jni::JNIEnv;
 use sha2::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::v2::{
-    PairV2ClientState, PairV2ServerState, MAX_CLIENT_ID_LEN, OPA2_VERSION, PAKE_STEP1_LEN,
-    PAKE_STEP2_LEN,
-};
 use crate::PairingError;
+use crate::v2::{
+    MAX_CLIENT_ID_LEN, OPA2_VERSION, PAKE_STEP1_LEN, PAKE_STEP2_LEN, PairV2ClientState,
+    PairV2ServerState,
+};
 
 /// Operation succeeded.
 pub const STATUS_OK: i32 = 0;
@@ -149,7 +152,7 @@ fn slice_to_jbyte_array(env: &JNIEnv<'_>, status_out: &JIntArray<'_>, bytes: &[u
 
 /// Creates a client `OPA2` state machine and returns an opaque native handle
 /// (`0` on failure, writing the status code into `status_out[0]`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeClientNew(
     env: JNIEnv<'_>,
     _class: JObject<'_>,
@@ -199,7 +202,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeClientN
 }
 
 /// Returns a freshly allocated `ByteArray` containing the `OPA2` client hello frame.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeClientHello(
     env: JNIEnv<'_>,
     _class: JObject<'_>,
@@ -228,7 +231,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeClientH
 
 /// Processes the 37-byte `OPA2` server reply frame, copies the 32-byte derived
 /// token into `token_out`, and returns the 36-byte `OPC2` client confirmation frame.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeClientFinish(
     env: JNIEnv<'_>,
     _class: JObject<'_>,
@@ -279,7 +282,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeClientF
 
 /// Verifies the 36-byte `OPS2` server confirmation frame. Returns `STATUS_OK` (0)
 /// on success or a negative status code on failure.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeClientVerify(
     env: JNIEnv<'_>,
     _class: JObject<'_>,
@@ -308,7 +311,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeClientV
 }
 
 /// Creates a server `OPA2` state machine for one PIN and one 32-byte certificate binding.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeServerNew(
     env: JNIEnv<'_>,
     _class: JObject<'_>,
@@ -349,7 +352,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeServerN
 }
 
 /// Parses the client `OPA2` hello frame and returns the 37-byte `OPA2` server reply frame.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeServerReply(
     env: JNIEnv<'_>,
     _class: JObject<'_>,
@@ -391,8 +394,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeServerR
 /// derived token into `token_out` and the validated `client_id` into
 /// `client_id_out` (with its length in `client_id_len_out[0]`), and returns the
 /// 36-byte `OPS2` server confirmation frame.
-#[no_mangle]
-#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeServerVerify(
     env: JNIEnv<'_>,
     _class: JObject<'_>,
@@ -460,7 +462,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeServerV
 
 /// Releases a client or server context allocated by `nativeClientNew` or
 /// `nativeServerNew`. Passing `0` is a no-op.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeCtxFree(
     _env: JNIEnv<'_>,
     _class: JObject<'_>,
@@ -483,7 +485,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeCtxFree
 ///
 /// Output layout:
 /// `[ctx_len:u16 BE][ctx][transcript_len:u16 BE][transcript][k_client:32][k_server:32][token:32][confirm_c:32][confirm_s:32]`
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_PairingV2Native_nativeKeyScheduleVector(
     env: JNIEnv<'_>,
     _class: JObject<'_>,
@@ -553,8 +555,12 @@ fn derive_vector_bytes(
 
     let mut host_id = Vec::with_capacity(64);
     for byte in binding {
-        host_id.push(HEX_DIGITS[usize::from(byte >> 4)]);
-        host_id.push(HEX_DIGITS[usize::from(byte & 0x0f)]);
+        if let Some(high) = HEX_DIGITS.get(usize::from(byte >> 4)) {
+            host_id.push(*high);
+        }
+        if let Some(low) = HEX_DIGITS.get(usize::from(byte & 0x0f)) {
+            host_id.push(*low);
+        }
     }
     let client_len = u8::try_from(client_id.len()).ok()?;
     let host_len = u8::try_from(host_id.len()).ok()?;
@@ -588,8 +594,9 @@ fn derive_vector_bytes(
     transcript.extend_from_slice(server_pake);
 
     let mut ikm = Zeroizing::new([0u8; 64]);
-    ikm[..32].copy_from_slice(k1);
-    ikm[32..].copy_from_slice(k2);
+    let (ikm_first, ikm_second) = ikm.split_at_mut(32);
+    ikm_first.copy_from_slice(k1);
+    ikm_second.copy_from_slice(k2);
     let hkdf = Hkdf::<Sha256>::new(Some(&transcript), ikm.as_ref());
     let mut k_client = Zeroizing::new([0u8; 32]);
     let mut k_server = Zeroizing::new([0u8; 32]);
@@ -628,7 +635,10 @@ fn derive_vector_bytes(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "the JNI golden-vector test slices a fixed packed result"
+)]
 mod tests {
     use super::*;
 

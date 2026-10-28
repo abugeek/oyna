@@ -4,7 +4,12 @@
 //! tests exercise the same framing path as a remote client. Each test asserts
 //! both the absence of an injected event and that the host closed the session.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code may use unwrap"
+)]
 
 use std::time::Duration;
 
@@ -12,12 +17,12 @@ use orchardpane_rfb_protocol::limits::{
     MAX_CUT_TEXT_LEN, MAX_FILE_CHUNK_LEN, MAX_WIRE_CONTROL_LEN,
 };
 use orchardpane_rfb_protocol::{
-    start_rfb_server_shared, start_rfb_server_with_timeouts, GuestEvent, HostAuthMode, HostConfig,
-    HostServerHandle, OrchardWireControl, SharedServerFrame,
+    GuestEvent, HostAuthMode, HostConfig, HostServerHandle, OrchardWireControl, SharedServerFrame,
+    start_rfb_server_shared, start_rfb_server_with_timeouts,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{broadcast, mpsc};
 
 const EVENT_WINDOW: Duration = Duration::from_secs(2);
@@ -144,7 +149,11 @@ async fn expect_eof(reader: &mut OwnedReadHalf) -> bool {
 fn length_prefixed(msg_type: u8, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(5 + payload.len());
     out.push(msg_type);
-    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    out.extend_from_slice(
+        &u32::try_from(payload.len())
+            .unwrap_or(u32::MAX)
+            .to_be_bytes(),
+    );
     out.extend_from_slice(payload);
     out
 }

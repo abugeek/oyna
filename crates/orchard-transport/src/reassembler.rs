@@ -13,7 +13,7 @@ use thiserror::Error;
 use crate::fec::{FecConfig, FecDecoder, FecError};
 use crate::nack::{NackPolicy, NackRequest};
 use crate::packet::{
-    frame_checksum, PacketError, PacketHeader, PacketType, HEADER_SIZE, MAX_FRAME_SIZE,
+    HEADER_SIZE, MAX_FRAME_SIZE, PacketError, PacketHeader, PacketType, frame_checksum,
 };
 
 /// A fully assembled access unit.
@@ -201,12 +201,11 @@ impl FrameAssembler {
         }
         let now = Instant::now();
         let was_missing = self.missing.remove(&header.frame_id);
-        if let Some(missing) = was_missing {
-            if header.is_retransmit() {
-                if let Some(asked) = missing.last_nack_at {
-                    self.sample_rtt(now.saturating_duration_since(asked));
-                }
-            }
+        if let Some(missing) = was_missing
+            && header.is_retransmit()
+            && let Some(asked) = missing.last_nack_at
+        {
+            self.sample_rtt(now.saturating_duration_since(asked));
         }
         self.note_frame_id(header.frame_id, now);
 
@@ -266,10 +265,10 @@ impl FrameAssembler {
         }
         frame.updated_at = now;
         let mut rtt_sample = None;
-        if header.is_retransmit() {
-            if let Some(asked) = frame.last_nack_at {
-                rtt_sample = Some(now.saturating_duration_since(asked));
-            }
+        if header.is_retransmit()
+            && let Some(asked) = frame.last_nack_at
+        {
+            rtt_sample = Some(now.saturating_duration_since(asked));
         }
 
         let group = frame
@@ -295,10 +294,10 @@ impl FrameAssembler {
                 "group metadata changed within a frame",
             ));
         }
-        if header.is_retransmit() {
-            if let Some(asked) = group.last_nack_at {
-                rtt_sample = Some(now.saturating_duration_since(asked));
-            }
+        if header.is_retransmit()
+            && let Some(asked) = group.last_nack_at
+        {
+            rtt_sample = Some(now.saturating_duration_since(asked));
         }
         if group.complete {
             if let Some(sample) = rtt_sample {
@@ -455,10 +454,10 @@ impl FrameAssembler {
                 if now.saturating_duration_since(group.last_packet_at) < grace {
                     continue;
                 }
-                if let Some(last) = group.last_nack_at {
-                    if now.saturating_duration_since(last) < policy.min_interval {
-                        continue;
-                    }
+                if let Some(last) = group.last_nack_at
+                    && now.saturating_duration_since(last) < policy.min_interval
+                {
+                    continue;
                 }
                 if group.nack_requests >= policy.max_requests {
                     continue;
@@ -611,13 +610,16 @@ pub enum ReassemblyError {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
 mod tests {
     use super::*;
     use crate::fec::FecConfig;
     use crate::fragment::{Fragmenter, FrameRef};
     use crate::nack::NackPolicy;
-    use crate::packet::{PacketFlags, PacketHeader, HEADER_SIZE};
+    use crate::packet::{HEADER_SIZE, PacketFlags, PacketHeader};
     use std::time::Duration;
 
     const SESSION: u32 = 42;

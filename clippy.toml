@@ -2,5 +2,9 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-dbg-in-tests = true
-# Grows in WS-11 once violations are fixed:
-disallowed-methods = []
+# Oldest toolchain supported by the workspace: the highest rust-version
+# declared by a resolved dependency is 1.90 (tauri 2.12 / tray-icon 0.25).
+msrv = "1.90"
+disallowed-methods = [
+    { path = "tokio::sync::mpsc::unbounded_channel", reason = "use bounded channels on media/control paths, see AGENT_BRIEF section 3" },
+]

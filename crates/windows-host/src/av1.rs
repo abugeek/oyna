@@ -88,7 +88,6 @@ pub fn insert_sequence_header(data: &[u8], header: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
 

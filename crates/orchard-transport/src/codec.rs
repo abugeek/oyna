@@ -177,7 +177,6 @@ pub fn mask_from_hello(payload: &[u8], udp: bool) -> Option<u8> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

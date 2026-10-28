@@ -6,13 +6,15 @@
 //! captured by the overlay and emitted as a Tauri event; the React canvas
 //! dispatches a matching pointer event so the normal input path is preserved.
 
+// Windows-only FFI: the presenter is compiled out on other targets, so an
+// `expect` would be unfulfilled there.
 #![allow(unsafe_code)]
 
 use std::collections::HashMap;
-use std::ffi::{c_char, c_void, CStr};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::ffi::{CStr, c_char, c_void};
 use std::sync::Once;
-use std::sync::{mpsc, LazyLock, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use super::{NativeVideoStats, VideoRect};
@@ -98,10 +100,9 @@ fn append_log(line: &str) {
         .create(true)
         .append(true)
         .open(log_path())
+        && let Err(error) = writeln!(file, "{line}")
     {
-        if let Err(error) = writeln!(file, "{line}") {
-            tracing::warn!(?error, "writeln! failed");
-        }
+        tracing::warn!(?error, "writeln! failed");
     }
 }
 
@@ -132,7 +133,6 @@ fn ensure_log_hook() {
     });
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 extern "C" fn native_input(action: i32, x: i32, y: i32, buttons: i32, wheel: i32) {
     let window = WINDOW.lock().ok().and_then(|guard| guard.as_ref().cloned());
     if let Some(window) = window {
@@ -182,12 +182,12 @@ extern "C" fn native_relative_released() {
 
 extern "C" fn native_present(pts_us: u64) {
     let now = Instant::now();
-    if let Ok(mut receipts) = PTS_RECEIPTS.lock() {
-        if let Some(received) = receipts.remove(&pts_us) {
-            let micros = u64::try_from(now.saturating_duration_since(received).as_micros())
-                .unwrap_or(u64::MAX);
-            PRESENT_LATENCY_US.store(micros, Ordering::Relaxed);
-        }
+    if let Ok(mut receipts) = PTS_RECEIPTS.lock()
+        && let Some(received) = receipts.remove(&pts_us)
+    {
+        let micros =
+            u64::try_from(now.saturating_duration_since(received).as_micros()).unwrap_or(u64::MAX);
+        PRESENT_LATENCY_US.store(micros, Ordering::Relaxed);
     }
 }
 
@@ -211,18 +211,17 @@ fn store_scale(factor: f64) {
 
 fn scale_factor() -> f64 {
     let bits = LAST_SCALE.load(Ordering::Relaxed);
-    if bits == 0 {
-        1.0
-    } else {
-        f64::from_bits(bits)
-    }
+    if bits == 0 { 1.0 } else { f64::from_bits(bits) }
 }
 
 fn physical(value: f64, scale: f64) -> i32 {
     (value * scale).round() as i32
 }
 
-#[allow(clippy::bool_to_int_with_if)]
+#[expect(
+    clippy::bool_to_int_with_if,
+    reason = "the C API expects an integer boolean"
+)]
 pub(crate) fn set_stream_codec(codec: &str) {
     let id = if codec.eq_ignore_ascii_case("av1") {
         3
@@ -459,7 +458,10 @@ pub(crate) fn stats() -> NativeVideoStats {
         layer_status: status,
         ready: status == 1,
         needs_keyframe: needs_keyframe != 0,
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "metrics intentionally convert integers to floating point"
+        )]
         present_latency_ms: (PRESENT_LATENCY_US.load(Ordering::Relaxed) as f64) / 1_000.0,
     }
 }

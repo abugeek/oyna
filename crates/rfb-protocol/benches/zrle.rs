@@ -1,10 +1,15 @@
 //! ZRLE encoder throughput for the two tile shapes that dominate real screens:
 //! a photo-like tile with many colours and a text-like tile with very few.
 
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "the 64x64 fixture keeps every channel value below 256"
+)]
+
 use std::hint::black_box;
 use std::time::Duration;
 
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, criterion_group, criterion_main};
 use orchardpane_rfb_protocol::encode_zrle_rect;
 
 const SIZE: u16 = 64;

@@ -79,6 +79,7 @@ fn restrict_file(path: &Path) {
 }
 
 /// Path of the host identity used when this app hosts a stream.
+#[cfg(target_os = "windows")]
 pub(crate) fn host_identity_path() -> PathBuf {
     config_directory().join("host-identity.key")
 }
@@ -217,7 +218,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[allow(clippy::unwrap_used, clippy::expect_used)]
     fn pairing_keyring_account_namespaces_and_round_trips_the_address() {
         let address = "192.168.1.50:5901";
         let account = pairing_keyring_account(address);
@@ -230,7 +230,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::unwrap_used, clippy::expect_used)]
     fn test_saved_peer_profile_serialization() {
         let profile = SavedPeerProfile {
             id: "peer-test-1".into(),

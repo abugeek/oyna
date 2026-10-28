@@ -18,7 +18,10 @@
 //! ```
 
 #![cfg(target_os = "windows")]
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -31,11 +34,11 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW,
-    PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowsHookExW,
-    TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, HC_ACTION, KBDLLHOOKSTRUCT,
-    LLKHF_EXTENDED, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL, WM_CHAR, WM_KEYDOWN, WM_SYSKEYDOWN,
-    WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    CS_HREDRAW, CS_VREDRAW, CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW,
+    GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, MSG, PostQuitMessage,
+    RegisterClassW, SetForegroundWindow, SetTimer, SetWindowsHookExW, TranslateMessage,
+    UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_CHAR, WM_KEYDOWN, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW,
+    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 const MAGIC: &[u8; 4] = b"OPV1";
@@ -73,21 +76,25 @@ fn observations() -> &'static Arc<Mutex<Observations>> {
 // SAFETY: Windows invokes this hook with a valid `KBDLLHOOKSTRUCT` in
 // `lparam` while the hook is installed; every other result is forwarded.
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code == i32::try_from(HC_ACTION).unwrap_or(0) {
-        let info = &*(lparam as *const KBDLLHOOKSTRUCT);
-        let down = u32::try_from(wparam).unwrap_or(0) == 0x0100;
-        if let Ok(mut observations) = observations().lock() {
-            observations.hook.push(HookEvent {
-                vk: info.vkCode,
-                scan: info.scanCode,
-                flags: info.flags,
-                injected: info.flags & LLKHF_INJECTED != 0,
-                down,
-            });
+    // SAFETY: Windows invokes this hook with a valid `KBDLLHOOKSTRUCT` in
+    // `lparam` while the hook is installed; the pointer is only read here.
+    unsafe {
+        if code == i32::try_from(HC_ACTION).unwrap_or(0) {
+            let info = &*(lparam as *const KBDLLHOOKSTRUCT);
+            let down = u32::try_from(wparam).unwrap_or(0) == 0x0100;
+            if let Ok(mut observations) = observations().lock() {
+                observations.hook.push(HookEvent {
+                    vk: info.vkCode,
+                    scan: info.scanCode,
+                    flags: info.flags,
+                    injected: info.flags & LLKHF_INJECTED != 0,
+                    down,
+                });
+            }
         }
+        // SAFETY: forwards the same hook arguments Windows passed in.
+        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
     }
-    // SAFETY: forwards the same hook arguments Windows passed in.
-    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
 
 // SAFETY: Windows invokes this window procedure with a live `hwnd` and the

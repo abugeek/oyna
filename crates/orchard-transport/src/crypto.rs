@@ -6,12 +6,12 @@
 //! are authenticated as associated data. The receiver tracks a 128-packet
 //! replay window after successful authentication.
 
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
-use ring::hkdf::{KeyType, Salt, HKDF_SHA256};
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::hkdf::{HKDF_SHA256, KeyType, Salt};
 use ring::rand::{SecureRandom, SystemRandom};
 use thiserror::Error;
 
-use crate::packet::{PacketError, PacketHeader, HEADER_SIZE};
+use crate::packet::{HEADER_SIZE, PacketError, PacketHeader};
 
 /// Flag set on OPV2 datagrams that carry an encrypted payload.
 pub const AUTHENTICATED_FLAG: u8 = 0x10;
@@ -66,7 +66,9 @@ pub fn random_counter_base() -> u64 {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |elapsed| elapsed.as_nanos());
-        bytes = (nanos as u64).rotate_left(20).to_be_bytes();
+        bytes = (u64::try_from(nanos).unwrap_or(u64::MAX))
+            .rotate_left(20)
+            .to_be_bytes();
     }
     u64::from_be_bytes(bytes) >> 1
 }
@@ -212,20 +214,30 @@ impl MediaCipher {
         if datagram.len() < HEADER_SIZE {
             return Err(PacketError::TooShort(datagram.len()).into());
         }
-        let header_len = usize::from(u16::from_be_bytes([datagram[6], datagram[7]]));
+        let header_len_bytes: [u8; 2] = datagram
+            .get(6..8)
+            .ok_or(PacketError::TooShort(datagram.len()))?
+            .try_into()
+            .map_err(|_| PacketError::TooShort(datagram.len()))?;
+        let header_len = usize::from(u16::from_be_bytes(header_len_bytes));
         if header_len < HEADER_SIZE || datagram.len() < header_len {
             return Err(PacketError::InvalidHeaderLength(
                 u16::try_from(header_len).unwrap_or(u16::MAX),
             )
             .into());
         }
-        let mut header = datagram[..header_len].to_vec();
-        header[5] |= AUTHENTICATED_FLAG;
+        let mut header = datagram
+            .get(..header_len)
+            .ok_or(PacketError::TooShort(datagram.len()))?
+            .to_vec();
+        if let Some(flag) = header.get_mut(5) {
+            *flag |= AUTHENTICATED_FLAG;
+        }
         let counter_bytes = counter.to_be_bytes();
         let mut aad = Vec::with_capacity(header_len + 8);
         aad.extend_from_slice(&header);
         aad.extend_from_slice(&counter_bytes);
-        let mut ciphertext = datagram[header_len..].to_vec();
+        let mut ciphertext = datagram.get(header_len..).unwrap_or_default().to_vec();
         self.key
             .seal_in_place_append_tag(
                 nonce(session_id, counter),
@@ -254,7 +266,12 @@ impl MediaCipher {
         if header.flags & AUTHENTICATED_FLAG == 0 {
             return Err(CryptoError::NotAuthenticated);
         }
-        let header_len = usize::from(u16::from_be_bytes([datagram[6], datagram[7]]));
+        let header_len_bytes: [u8; 2] = datagram
+            .get(6..8)
+            .ok_or(PacketError::TooShort(datagram.len()))?
+            .try_into()
+            .map_err(|_| PacketError::TooShort(datagram.len()))?;
+        let header_len = usize::from(u16::from_be_bytes(header_len_bytes));
         let payload_len = usize::from(header.payload_len);
         let counter_offset = header_len;
         let ciphertext_offset = counter_offset + 8;
@@ -269,15 +286,27 @@ impl MediaCipher {
             }
             .into());
         }
-        let counter = u64::from_be_bytes(
-            datagram[counter_offset..ciphertext_offset]
-                .try_into()
-                .map_err(|_| CryptoError::Authentication)?,
-        );
+        let counter_bytes: [u8; 8] = datagram
+            .get(counter_offset..ciphertext_offset)
+            .ok_or(CryptoError::Authentication)?
+            .try_into()
+            .map_err(|_| CryptoError::Authentication)?;
+        let counter = u64::from_be_bytes(counter_bytes);
         let mut aad = Vec::with_capacity(header_len + 8);
-        aad.extend_from_slice(&datagram[..header_len]);
-        aad.extend_from_slice(&datagram[counter_offset..ciphertext_offset]);
-        let mut ciphertext = datagram[ciphertext_offset..required].to_vec();
+        aad.extend_from_slice(
+            datagram
+                .get(..header_len)
+                .ok_or(CryptoError::Authentication)?,
+        );
+        aad.extend_from_slice(
+            datagram
+                .get(counter_offset..ciphertext_offset)
+                .ok_or(CryptoError::Authentication)?,
+        );
+        let mut ciphertext = datagram
+            .get(ciphertext_offset..required)
+            .ok_or(CryptoError::Authentication)?
+            .to_vec();
         let plaintext_len = self
             .key
             .open_in_place(
@@ -290,8 +319,14 @@ impl MediaCipher {
         ciphertext.truncate(plaintext_len);
 
         let mut output = Vec::with_capacity(header_len + plaintext_len);
-        output.extend_from_slice(&datagram[..header_len]);
-        output[5] &= !AUTHENTICATED_FLAG;
+        output.extend_from_slice(
+            datagram
+                .get(..header_len)
+                .ok_or(CryptoError::Authentication)?,
+        );
+        if let Some(flag) = output.get_mut(5) {
+            *flag &= !AUTHENTICATED_FLAG;
+        }
         output.extend_from_slice(&ciphertext);
         Ok((counter, output))
     }
@@ -349,7 +384,10 @@ fn nonce(session_id: u32, counter: u64) -> Nonce {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::panic)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "tests index fixed-size packet fixtures and use small literal casts"
+)]
 mod tests {
     use super::*;
     use crate::packet::{PacketFlags, PacketType};
