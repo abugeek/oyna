@@ -37,7 +37,8 @@ class AvSyncAnchorTest {
     fun smallNoiseDoesNotMoveTheCorrection() {
         val anchor = AvSyncAnchor()
         repeat(30) {
-            anchor.onSample(if (it % 2 == 0) -22.0 else -16.0)
+            val raw = if (it % 2 == 0) -22.0 else -16.0
+            anchor.onSample(raw + anchor.correctionMs)
         }
         assertTrue(
             "noise must not ratchet the correction, was ${anchor.correctionMs} ms",
