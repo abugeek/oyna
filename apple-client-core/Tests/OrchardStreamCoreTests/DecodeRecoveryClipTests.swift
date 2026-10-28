@@ -1,10 +1,12 @@
 import CoreMedia
-import CoreVideo
-import Foundation
-import VideoToolbox
-import XCTest
 
-@testable import OrchardStreamCore
+import CoreVideo
+
+import Foundation
+
+import VideoToolbox
+
+import XCTest
 
 /// Offline proof that a missing reference (a deleted P-frame) makes
 /// VideoToolbox fail, that `DecodeRecoveryPolicy` asks for one keyframe, drops
@@ -22,6 +24,8 @@ import XCTest
 /// ORCHARPANE_DECODE_SAMPLE=/tmp/ws13f/sample-hevc.bin \
 ///   swift test -c release --filter DecodeRecoveryClipTests
 /// ```
+@testable import OrchardStreamCore
+
 final class DecodeRecoveryClipTests: XCTestCase {
     private struct Record {
         let keyframe: Bool
@@ -148,11 +152,13 @@ final class DecodeRecoveryClipTests: XCTestCase {
         var records: [Record] = []
         var offset = 0
         while offset + 5 <= data.count {
-            let length = Int(data[offset]) << 24 | Int(data[offset + 1]) << 16
+            let length =
+                Int(data[offset]) << 24 | Int(data[offset + 1]) << 16
                 | Int(data[offset + 2]) << 8 | Int(data[offset + 3])
             guard length > 1, offset + 4 + length <= data.count else {
-                throw NSError(domain: "DecodeRecovery", code: 1,
-                              userInfo: [NSLocalizedDescriptionKey: "truncated clip"])
+                throw NSError(
+                    domain: "DecodeRecovery", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "truncated clip"])
             }
             records.append(
                 Record(
@@ -174,8 +180,9 @@ final class DecodeRecoveryClipTests: XCTestCase {
             return types.contains(codec.nalType(first))
         }
         guard selected.count >= types.count else {
-            throw NSError(domain: "DecodeRecovery", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "missing parameter sets"])
+            throw NSError(
+                domain: "DecodeRecovery", code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "missing parameter sets"])
         }
         var allocations: [UnsafeMutablePointer<UInt8>] = []
         defer { for pointer in allocations { pointer.deallocate() } }
@@ -192,7 +199,8 @@ final class DecodeRecoveryClipTests: XCTestCase {
         let status = pointers.withUnsafeBufferPointer { pointerBuffer in
             sizes.withUnsafeBufferPointer { sizeBuffer in
                 guard let basePointer = pointerBuffer.baseAddress,
-                      let baseSize = sizeBuffer.baseAddress else { return OSStatus(-1) }
+                    let baseSize = sizeBuffer.baseAddress
+                else { return OSStatus(-1) }
                 switch codec {
                 case .h264:
                     return CMVideoFormatDescriptionCreateFromH264ParameterSets(
@@ -217,8 +225,9 @@ final class DecodeRecoveryClipTests: XCTestCase {
             }
         }
         guard status == noErr, let format else {
-            throw NSError(domain: "DecodeRecovery", code: 3,
-                          userInfo: [NSLocalizedDescriptionKey: "format description \(status)"])
+            throw NSError(
+                domain: "DecodeRecovery", code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "format description \(status)"])
         }
         return format
     }
@@ -229,8 +238,9 @@ final class DecodeRecoveryClipTests: XCTestCase {
             if VideoCodec.h264.nalType(first) == 7 { return .h264 }
             if VideoCodec.hevc.nalType(first) == 32 { return .hevc }
         }
-        throw NSError(domain: "DecodeRecovery", code: 4,
-                      userInfo: [NSLocalizedDescriptionKey: "no SPS/VPS"])
+        throw NSError(
+            domain: "DecodeRecovery", code: 4,
+            userInfo: [NSLocalizedDescriptionKey: "no SPS/VPS"])
     }
 
     private static func sampleBuffers(
@@ -258,8 +268,9 @@ final class DecodeRecoveryClipTests: XCTestCase {
                 sampleSizeArray: &sampleSize,
                 sampleBufferOut: &sampleBuffer)
             guard status == noErr, let sampleBuffer else {
-                throw NSError(domain: "DecodeRecovery", code: 5,
-                              userInfo: [NSLocalizedDescriptionKey: "sample buffer \(status)"])
+                throw NSError(
+                    domain: "DecodeRecovery", code: 5,
+                    userInfo: [NSLocalizedDescriptionKey: "sample buffer \(status)"])
             }
             buffers.append(sampleBuffer)
         }

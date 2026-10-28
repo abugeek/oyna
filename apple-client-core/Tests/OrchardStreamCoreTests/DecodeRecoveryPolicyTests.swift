@@ -110,11 +110,13 @@ final class DecodeRecoveryPolicyTests: XCTestCase {
         policy.setConnected(false)
         XCTAssertFalse(policy.decodeFailed(at: 600_000, status: -12_909).requestKeyframe)
         XCTAssertEqual(policy.phase, .waitingForKeyframe)
-        XCTAssertEqual(policy.videoFrame(isKeyframe: false, at: 700_000).decision,
-                       .dropWaitingForKeyframe)
+        XCTAssertEqual(
+            policy.videoFrame(isKeyframe: false, at: 700_000).decision,
+            .dropWaitingForKeyframe)
         policy.setConnected(true)
-        XCTAssertEqual(policy.videoFrame(isKeyframe: true, at: 800_000).recoveredAfterMicroseconds,
-                       800_000)
+        XCTAssertEqual(
+            policy.videoFrame(isKeyframe: true, at: 800_000).recoveredAfterMicroseconds,
+            800_000)
     }
 
     func testResetForNewSessionClearsTheBurstAndKeepsCounters() {

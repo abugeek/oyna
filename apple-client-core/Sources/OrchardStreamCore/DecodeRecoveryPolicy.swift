@@ -140,7 +140,8 @@ public struct DecodeRecoveryPolicy: Sendable {
         if connected {
             if let lastRequestAt {
                 if now >= lastRequestAt,
-                   now &- lastRequestAt >= Self.minimumRequestIntervalMicroseconds {
+                    now &- lastRequestAt >= Self.minimumRequestIntervalMicroseconds
+                {
                     request = true
                 }
             } else {
