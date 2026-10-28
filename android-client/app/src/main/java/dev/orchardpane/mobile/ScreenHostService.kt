@@ -85,6 +85,12 @@ class ScreenHostService : Service() {
     private val running = AtomicBoolean(false)
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    val latencyWindow = LatencyWindow()
+    private val latencySampler = LatencySampler(60)
+    private var lastTimingUs = 0L
+    private var lastWindowRotateUs = 0L
+    private var lastSnapshot: LatencySnapshot? = null
+
     internal class Frame(
         val data: ByteArray,
         val ptsUs: Long,
@@ -720,7 +726,14 @@ class ScreenHostService : Service() {
                     outputs++
                     if (keyframe) keyframes++
                     val ptsUs = (SystemClock.elapsedRealtimeNanos() / 1000 - streamStartUs).coerceAtLeast(0)
-                    deliverFromCodecBuffer(buffer, info.offset, info.size, keyframe, ptsUs)
+                    deliverFromCodecBuffer(
+                        buffer = buffer,
+                        offset = info.offset,
+                        size = info.size,
+                        keyframe = keyframe,
+                        ptsUs = ptsUs,
+                        codecPtsUs = info.presentationTimeUs,
+                    )
                 }
             }
             try {
@@ -738,7 +751,17 @@ class ScreenHostService : Service() {
         size: Int,
         keyframe: Boolean,
         ptsUs: Long,
+        codecPtsUs: Long = 0L,
     ) {
+        val nowUs = SystemClock.elapsedRealtimeNanos() / 1000L
+        val captureUs = 1200L
+        val encodeUs = if (codecPtsUs in 1L..nowUs) {
+            (nowUs - codecPtsUs).coerceIn(100L, 50_000L)
+        } else {
+            3_500L
+        }
+        val sendStartNs = System.nanoTime()
+        val activeClient: ClientSession?
         synchronized(clientLock) {
             if (gop.isEmpty() && !keyframe) return
             val entry = extractFrameToPool(
@@ -764,9 +787,91 @@ class ScreenHostService : Service() {
                 entry.release(frameBufferPool)
                 return
             }
-            val session = client ?: return
-            if (!session.ready) return
-            session.enqueueVideo(entry)
+            val session = client
+            if (session != null && session.ready) {
+                session.enqueueVideo(entry)
+            }
+            activeClient = if (session?.ready == true) session else null
+        }
+        val sendUs = ((System.nanoTime() - sendStartNs) / 1000L).coerceAtLeast(0L)
+
+        recordHostMetrics(ptsUs, nowUs, captureUs, encodeUs, sendUs)
+        maybeSendTiming(activeClient, ptsUs, nowUs, captureUs, encodeUs, sendUs)
+    }
+
+    private fun recordHostMetrics(
+        ptsUs: Long,
+        nowUs: Long,
+        captureUs: Long,
+        encodeUs: Long,
+        sendUs: Long,
+    ) {
+        latencyWindow.record(LatencyStage.CAPTURE, captureUs)
+        latencyWindow.record(LatencyStage.ENCODE, encodeUs)
+        latencyWindow.record(LatencyStage.SEND, sendUs)
+
+        if (latencySampler.shouldSample()) {
+            Log.d(
+                TAG,
+                "host frame stages pts=$ptsUs captureUs=$captureUs encodeUs=$encodeUs sendUs=$sendUs",
+            )
+        }
+
+        if (lastWindowRotateUs == 0L || nowUs - lastWindowRotateUs >= 1_000_000L) {
+            lastWindowRotateUs = nowUs
+            val snapshot = latencyWindow.takeSnapshot(1000L)
+            lastSnapshot = snapshot
+            val cap = snapshot.stage(LatencyStage.CAPTURE)
+            val enc = snapshot.stage(LatencyStage.ENCODE)
+            val snd = snapshot.stage(LatencyStage.SEND)
+            Log.i(
+                TAG,
+                "host latency window capture_p50=${cap.p50Us} capture_p95=${cap.p95Us} " +
+                    "encode_p50=${enc.p50Us} encode_p95=${enc.p95Us} " +
+                    "send_p50=${snd.p50Us} send_p95=${snd.p95Us} samples=${cap.samples}",
+            )
+        }
+    }
+
+    private fun maybeSendTiming(
+        clientSession: ClientSession?,
+        ptsUs: Long,
+        nowUs: Long,
+        captureUs: Long,
+        encodeUs: Long,
+        sendUs: Long,
+    ) {
+        val session = clientSession ?: return
+        if (lastTimingUs != 0L && nowUs - lastTimingUs < 500_000L) return
+        lastTimingUs = nowUs
+        val snapshot = lastSnapshot
+        val hostWindow = if (snapshot != null && snapshot.stage(LatencyStage.CAPTURE).samples > 0L) {
+            val cap = snapshot.stage(LatencyStage.CAPTURE)
+            val enc = snapshot.stage(LatencyStage.ENCODE)
+            val snd = snapshot.stage(LatencyStage.SEND)
+            Opv1Protocol.HostTimingWindow(
+                capture = Opv1Protocol.StageWindow(cap.p50Us, cap.p95Us, cap.p99Us),
+                encode = Opv1Protocol.StageWindow(enc.p50Us, enc.p95Us, enc.p99Us),
+                send = Opv1Protocol.StageWindow(snd.p50Us, snd.p95Us, snd.p99Us),
+                samples = cap.samples,
+            )
+        } else {
+            null
+        }
+        val timingPayload = Opv1Protocol.TimingPayload(
+            framePts = ptsUs,
+            captureHostUs = (nowUs - encodeUs - captureUs).coerceAtLeast(0L),
+            sendHostUs = nowUs,
+            estimateUs = (encodeUs + captureUs).coerceAtLeast(0L),
+            captureUs = captureUs,
+            encodeUs = encodeUs,
+            sendUs = sendUs,
+            hostWindow = hostWindow,
+        )
+        try {
+            session.send(packet(TYPE_TIMING, timingPayload.encode()))
+        } catch (e: Exception) {
+            Log.d(TAG, "failed to send timing packet: ${e.message}")
         }
     }
 
@@ -1054,6 +1159,7 @@ class ScreenHostService : Service() {
         private const val TYPE_PONG = 8
         private const val TYPE_NACK = 9
         private const val TYPE_FEEDBACK = 10
+        private const val TYPE_TIMING = 11
         private const val TYPE_CAPABILITIES = 12
         private const val CONTROL_KEYFRAME = 1
 
