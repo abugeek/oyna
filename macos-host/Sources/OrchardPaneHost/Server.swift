@@ -410,14 +410,14 @@ final class ClientSession {
         mediaToken = preamble.token
         defer { cleanup() }
 
-        guard let headerData = readExact(fd, packetHeaderSize),
-              let header = PacketHeader.parse(headerData),
+        guard let headerData = readExact(fd, OPV1Header.size),
+              let header = try? OPV1Header.decode(headerData),
               header.type == .hello else {
             log("client: expected a hello packet")
             return
         }
-        guard header.length <= 4096,
-              let helloData = readExact(fd, Int(header.length)),
+        guard Int(header.payloadLength) <= maximumHelloPayload,
+              let helloData = readExact(fd, Int(header.payloadLength)),
               let hello = HelloRequest.parse(helloData) else {
             log("client: malformed hello")
             return
@@ -690,15 +690,19 @@ final class ClientSession {
 
     private func readLoop() {
         while true {
-            guard let headerData = readExact(fd, packetHeaderSize),
-                  let header = PacketHeader.parse(headerData) else {
+            guard let headerData = readExact(fd, OPV1Header.size) else {
                 return
             }
-            if header.length > 8 * 1024 * 1024 {
-                log("client: packet too large (\(header.length) bytes)")
+            let header: OPV1Header
+            do {
+                // The shared decoder accepts unknown types and enforces the
+                // 16 MiB limit before this host reads the body (D-03, D-04).
+                header = try OPV1Header.decode(headerData)
+            } catch {
+                log("client: invalid OPV1 header: \(error)")
                 return
             }
-            guard let payload = readExact(fd, Int(header.length)) else {
+            guard let payload = readExact(fd, Int(header.payloadLength)) else {
                 return
             }
 
@@ -706,7 +710,9 @@ final class ClientSession {
             case .mouse:
                 if !viewOnly, let event = MouseEvent.parse(payload) {
                     injector?.postMouse(event)
-                    if options.mockStream != nil { log("MOCK MOUSE x=\(event.x) y=\(event.y) buttons=\(event.buttons) action=\(event.action.rawValue) scroll=\(event.scrollX),\(event.scrollY)") }
+                    if options.mockStream != nil {
+                        log("MOCK MOUSE x=\(event.x) y=\(event.y) buttons=\(event.buttons) action=\(event.actionRaw) scroll=\(event.scrollX),\(event.scrollY)")
+                    }
                 }
             case .key:
                 if !viewOnly, let event = KeyEvent.parse(payload) {
@@ -718,13 +724,14 @@ final class ClientSession {
                     handleControl(event)
                 }
             case .ping:
-                var reader = ByteReader(payload)
-                let clientSend = reader.u64() ?? 0
-                var writer = ByteWriter()
-                writer.u64(clientSend)
-                writer.u64(hostMonotonicMicros())
-                writer.u64(hostMonotonicMicros())
-                sendPacket(type: .pong, flags: 0, payload: writer.data)
+                // An empty or short ping is valid; the missing timestamp is 0.
+                let clientSend = PingEvent.parse(payload).clientSendMicroseconds
+                let received = hostMonotonicMicros()
+                sendPacket(type: .pong, flags: 0, payload: PongPayload(
+                    clientSendMicroseconds: clientSend,
+                    hostReceiveMicroseconds: received,
+                    hostSendMicroseconds: hostMonotonicMicros()
+                ).encoded)
             case .nack:
                 if let event = NackEvent.parse(payload), let sender = udpSender {
                     event.indices.withUnsafeBufferPointer { buffer in
@@ -771,23 +778,30 @@ final class ClientSession {
                                 try reconfigureResolution(percent: targetResolution)
                             } catch {
                                 sendPacket(type: .notice, flags: 0,
-                                           payload: Data("Resolution change failed: \(error)".utf8))
+                                           payload: OPV1Notice.payload("Resolution change failed: \(error)"))
                             }
                         }
                     }
                 }
             case .clipboard:
-                guard !viewOnly, payload.count <= 65_536, let text = String(data: payload, encoding: .utf8) else { continue }
+                guard !viewOnly, let text = OPV1Clipboard.text(from: payload) else { continue }
                 if options.mockStream == nil { HostClipboard.write(text) }
                 else { log("MOCK clipboard received bytes=\(payload.count)") }
+            case .gamepad:
+                // Type 16 is a valid extension. This host has no gamepad
+                // support, so it ignores the packet like any unknown type (D-11).
+                break
             default:
+                // Unknown types are framed and ignored; never close for them.
                 break
             }
         }
     }
 
     private func handleControl(_ event: ControlEvent) {
-        switch event.command {
+        // Unknown commands are ignored; the connection stays open (D-09).
+        guard let command = event.command else { return }
+        switch command {
         case .requestKeyframe:
             encoder?.requestKeyframe()
         case .setBitrate:
@@ -806,7 +820,7 @@ final class ClientSession {
             let requested = min(max(1, Int(event.value)), options.fps)
             if let capturer {
                 do { try updateCaptureFpsSync(capturer, fps: requested) }
-                catch { sendPacket(type: .notice, flags: 0, payload: Data("Frame rate update failed: \(error)".utf8)) }
+                catch { sendPacket(type: .notice, flags: 0, payload: OPV1Notice.payload("Frame rate update failed: \(error)")) }
             }
             if requested > 60 {
                 framePacer?.stop()
@@ -832,7 +846,7 @@ final class ClientSession {
         case .clipboardRead:
             guard !viewOnly else { return }
             let text = options.mockStream == nil ? HostClipboard.read() : "OrchardPane mock clipboard"
-            sendPacket(type: .clipboard, flags: 0, payload: OPV1Packet.clipboard(text).payload)
+            sendPacket(type: .clipboard, flags: 0, payload: OPV1Clipboard.payload(text))
         case .selectDisplay:
             guard let hello = lastHello else { return }
             do {
@@ -846,7 +860,7 @@ final class ClientSession {
                                  resolutionPercent: activeResolutionPercent,
                                  bitrateOverride: activeBitrateKbps)
             } catch {
-                sendPacket(type: .notice, flags: 0, payload: Data("Display switch failed: \(error)".utf8))
+                sendPacket(type: .notice, flags: 0, payload: OPV1Notice.payload("Display switch failed: \(error)"))
             }
         }
     }
@@ -975,8 +989,10 @@ final class ClientSession {
         }
         switch encoding {
         case .pcm:
-            if let pts = rebase(samples.ptsMicros) {
-                sendPacket(type: .audio, flags: 0, payload: AudioCapture.pcmPayload(samples, ptsMicros: pts))
+            // A sender must never put an empty PCM body on the wire (D-14).
+            if let pts = rebase(samples.ptsMicros),
+               let payload = AudioCapture.pcmPayload(samples, ptsMicros: pts) {
+                sendPacket(type: .audio, flags: 0, payload: payload)
             }
         case .opus:
             if opusEncoder == nil || opusEncoderGeneration != generation {
@@ -1167,12 +1183,12 @@ final class ClientSession {
         let encodeUs = sendHostUs >= frame.captureHostUs
             ? sendHostUs - frame.captureHostUs
             : 0
-        var writer = ByteWriter()
-        writer.u32(UInt32(truncatingIfNeeded: frame.ptsMicros))
-        writer.u64(frame.captureHostUs)
-        writer.u64(sendHostUs)
-        writer.u32(UInt32(clamping: encodeUs))
-        let payload = writer.data
+        let payload = TimingPayload(
+            framePTSMicroseconds: UInt32(truncatingIfNeeded: frame.ptsMicros),
+            captureHostMicroseconds: frame.captureHostUs,
+            sendHostMicroseconds: sendHostUs,
+            captureToSendMicroseconds: UInt32(clamping: encodeUs)
+        ).encoded
         timingQueue.async { [weak self] in
             self?.sendPacket(type: .timing, flags: 0, payload: payload)
         }
@@ -1184,7 +1200,13 @@ final class ClientSession {
         defer { writeLock.unlock() }
         guard ready, !closed else { return false }
         seq &+= 1
-        let packet = frame.encode(type: .video, seq: seq)
+        let packet: Data
+        do {
+            packet = try frame.encode(type: .video, seq: seq)
+        } catch {
+            log("client: cannot encode video frame: \(error)")
+            return false
+        }
         if !writeAll(fd, packet) {
             closed = true
             return false

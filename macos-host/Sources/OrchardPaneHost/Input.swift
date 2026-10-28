@@ -43,11 +43,14 @@ final class InputInjector {
     }
 
     func postMouse(_ event: MouseEvent) {
+        // An action this host does not know is ignored: no injection and no
+        // connection change (D-08).
+        guard let action = event.action else { return }
         let point = VideoGeometry.hostPoint(x: event.x, y: event.y, frameSize: frameSize,
             displayBounds: CGRect(origin: origin, size: pointSize))
         lastPoint = point
 
-        switch event.action {
+        switch action {
         case .move:
             let type: CGEventType
             if pressedButtons & MouseButton.left.rawValue != 0 {
