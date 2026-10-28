@@ -849,13 +849,20 @@ private final class NativeRenderer {
         let alreadyLogged = loggedHardwareStatus
         stateLock.unlock()
         guard !alreadyLogged else { return }
-        var value: CFTypeRef?
+        // Form the out-pointer explicitly: passing `&optionalAnyObject`
+        // directly triggers Swift's raw-pointer diagnostic.
+        let valuePointer = UnsafeMutablePointer<CFTypeRef?>.allocate(capacity: 1)
+        valuePointer.initialize(to: nil)
+        defer {
+            valuePointer.deinitialize(count: 1)
+            valuePointer.deallocate()
+        }
         let status = VTSessionCopyProperty(
             session,
             key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder as CFString,
             allocator: kCFAllocatorDefault,
-            valueOut: &value)
-        guard status == noErr, let value else { return }
+            valueOut: valuePointer)
+        guard status == noErr, let value = valuePointer.pointee else { return }
         let hardware: Bool?
         if let number = value as? NSNumber {
             hardware = number.boolValue
