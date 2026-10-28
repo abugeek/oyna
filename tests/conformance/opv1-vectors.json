@@ -3,7 +3,7 @@
     "decoded": {
       "consumed": 38,
       "flags": 0,
-      "payload_hex": "000103000a0005a00078000138804ba4101234567805",
+      "payload_hex": "000103020a0005a00078000138804ba4101234567805",
       "payload_len": 22,
       "reserved": 0,
       "sequence": 0,
@@ -12,7 +12,7 @@
       "u64_fields": {}
     },
     "description": "hello with quality, OPV2 fields, and codec mask",
-    "hex": "4f505631010000000000000000000016000103000a0005a00078000138804ba4101234567805",
+    "hex": "4f505631010000000000000000000016000103020a0005a00078000138804ba4101234567805",
     "name": "hello_full",
     "version": 1
   },
@@ -447,7 +447,7 @@
     "decoded": {
       "consumed": 38,
       "flags": 0,
-      "payload_hex": "000103000a0005a00078000138804ba4101234567805",
+      "payload_hex": "000103020a0005a00078000138804ba4101234567805",
       "payload_len": 22,
       "reserved": 0,
       "sequence": 0,
@@ -456,7 +456,7 @@
       "u64_fields": {}
     },
     "description": "D-06: codec mask at offset 21 with OPV2 fields",
-    "hex": "4f505631010000000000000000000016000103000a0005a00078000138804ba4101234567805",
+    "hex": "4f505631010000000000000000000016000103020a0005a00078000138804ba4101234567805",
     "name": "hello_codec_mask_udp",
     "version": 1
   },

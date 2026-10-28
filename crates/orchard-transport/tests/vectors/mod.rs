@@ -497,6 +497,8 @@ fn hello_legacy() -> Vec<u8> {
 
 fn hello_full() -> Vec<u8> {
     let mut payload = hello_legacy();
+    // Flag bit 1 (request OPV2 UDP) must be set, or the UDP fields and mask are not parsed.
+    payload[3] |= 0b10;
     payload.push(75);
     payload.extend_from_slice(&42_000u16.to_be_bytes());
     payload.extend_from_slice(&0x1234_5678u32.to_be_bytes());
