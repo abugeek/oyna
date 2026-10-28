@@ -149,7 +149,16 @@ private final class HostConnection {
     private var pingTimer: DispatchSourceTimer?
     var onVideoSize: ((Int, Int) -> Void)?
 
-    init(host: String, port: UInt16, width: UInt16, height: UInt16, fps: UInt16, bitrate: UInt32, renderer: NativeRenderer, latency: ClientLatency) {
+    init(
+        host: String,
+        port: UInt16,
+        width: UInt16,
+        height: UInt16,
+        fps: UInt16,
+        bitrate: UInt32,
+        renderer: NativeRenderer,
+        latency: ClientLatency
+    ) {
         self.width = width
         self.height = height
         self.fps = fps

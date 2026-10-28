@@ -30,28 +30,44 @@ final class LatencyMetricsTests: XCTestCase {
         }
     }
 
+    private struct PercentileScenario {
+        let name: String
+        let values: [UInt32]
+        let p50: UInt32
+        let p95: UInt32
+        let p99: UInt32
+    }
+
     func testPercentileScenariosMatchRust() {
-        let scenarios: [(String, [UInt32], (UInt32, UInt32, UInt32))] = [
-            ("thousand_to_eleven_hundred", Array(1_000...1_100), (1_151, 1_151, 1_151)),
-            ("one_to_hundred", Array(1...100), (51, 95, 103)),
-            (
-                "mixed",
-                [0, 1, 2, 3, 4, 5, 1_000, 2_000, 5_000, 10_000, 100_000, 1_000_000, UInt32.max],
-                (1_023, 67_108_863, 67_108_863)
-            ),
-            ("uniform_900_1100", Array(900...1_100), (1_023, 1_151, 1_151)),
-            ("single_5000", [5_000], (5_119, 5_119, 5_119)),
-            ("two_values", [900, 5_000], (959, 5_119, 5_119)),
-            ("rank_3", [1_000, 2_000, 3_000], (2_047, 3_071, 3_071)),
+        let scenarios = [
+            PercentileScenario(
+                name: "thousand_to_eleven_hundred", values: Array(1_000...1_100),
+                p50: 1_151, p95: 1_151, p99: 1_151),
+            PercentileScenario(
+                name: "one_to_hundred", values: Array(1...100), p50: 51, p95: 95, p99: 103),
+            PercentileScenario(
+                name: "mixed",
+                values: [0, 1, 2, 3, 4, 5, 1_000, 2_000, 5_000, 10_000, 100_000, 1_000_000, UInt32.max],
+                p50: 1_023, p95: 67_108_863, p99: 67_108_863),
+            PercentileScenario(
+                name: "uniform_900_1100", values: Array(900...1_100),
+                p50: 1_023, p95: 1_151, p99: 1_151),
+            PercentileScenario(
+                name: "single_5000", values: [5_000], p50: 5_119, p95: 5_119, p99: 5_119),
+            PercentileScenario(
+                name: "two_values", values: [900, 5_000], p50: 959, p95: 5_119, p99: 5_119),
+            PercentileScenario(
+                name: "rank_3", values: [1_000, 2_000, 3_000],
+                p50: 2_047, p95: 3_071, p99: 3_071),
         ]
-        for (name, values, expected) in scenarios {
+        for scenario in scenarios {
             let histogram = LatencyHistogram()
-            for value in values { histogram.record(microseconds: value) }
+            for value in scenario.values { histogram.record(microseconds: value) }
             let result = histogram.takePercentiles()
-            XCTAssertEqual(result.samples, UInt64(values.count), name)
-            XCTAssertEqual(result.p50Microseconds, expected.0, "\(name) p50")
-            XCTAssertEqual(result.p95Microseconds, expected.1, "\(name) p95")
-            XCTAssertEqual(result.p99Microseconds, expected.2, "\(name) p99")
+            XCTAssertEqual(result.samples, UInt64(scenario.values.count), scenario.name)
+            XCTAssertEqual(result.p50Microseconds, scenario.p50, "\(scenario.name) p50")
+            XCTAssertEqual(result.p95Microseconds, scenario.p95, "\(scenario.name) p95")
+            XCTAssertEqual(result.p99Microseconds, scenario.p99, "\(scenario.name) p99")
         }
         let rank = LatencyHistogram()
         for value in [1_000 as UInt32, 2_000, 3_000] { rank.record(microseconds: value) }

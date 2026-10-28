@@ -279,7 +279,7 @@ public final class LatencySampler: @unchecked Sendable {
         lock.withLock {
             let current = counter
             counter = counter &+ 1
-            return current % interval == 0
+            return current.isMultiple(of: interval)
         }
     }
 }
