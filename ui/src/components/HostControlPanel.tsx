@@ -1,15 +1,14 @@
 import { useState, useEffect, useCallback, type FC } from "react";
 import type { DisplayInfo, HostAddressInfo, HostStatus } from "../types/ipc";
 import { ipc, useIpcEvent, warnOnReject } from "../lib/ipc";
+import { generatePin } from "../lib/pin";
 
 export const HostControlPanel: FC = () => {
   const [running, setRunning] = useState<boolean>(false);
   const [displays, setDisplays] = useState<DisplayInfo[]>([]);
   const [hostAddresses, setHostAddresses] = useState<HostAddressInfo[]>([]);
   const [selectedDisplayId, setSelectedDisplayId] = useState<number>(1);
-  const [initialPin, setInitialPin] = useState<string>(() =>
-    Math.floor(100000 + Math.random() * 900000).toString(),
-  );
+  const [initialPin, setInitialPin] = useState<string>(() => generatePin());
   const [livePin, setLivePin] = useState<string | null>(null);
   const [pinActive, setPinActive] = useState<boolean>(false);
   const [attemptsRemaining, setAttemptsRemaining] = useState<number | null>(null);
@@ -33,7 +32,7 @@ export const HostControlPanel: FC = () => {
     setAttemptsRemaining(null);
     setCopiedPin(false);
     setCopiedLink(false);
-    setInitialPin(Math.floor(100000 + Math.random() * 900000).toString());
+    setInitialPin(generatePin());
   }, []);
 
   useEffect(() => {

@@ -40,6 +40,22 @@ jobs:
       - name: Run Rust Doc Tests
         run: cargo test --doc --workspace --exclude orchardpane-tauri
 
+  msrv-check:
+    name: Minimum Supported Rust Version (1.90.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.90.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Check Workspace against MSRV (excluding Tauri)
+        run: cargo check --workspace --exclude orchardpane-tauri --all-targets
+      - name: Check FFI and JNI feature flags against MSRV
+        run: |
+          cargo check -p orchardpane-pairing --features ffi,jni
+          cargo check -p orchardpane-transport --features android-jni
+
   frontend-checks:
     name: Frontend TypeScript, ESLint, Vitest & Build
     runs-on: ubuntu-latest
@@ -66,7 +82,9 @@ jobs:
       # The UI's command table must match the #[tauri::command] signatures.
       - name: Check IPC table against Rust commands
         working-directory: .
-        run: node scripts/check-ipc.mjs
+        run: |
+          node --test scripts/check-ipc.test.mjs
+          node scripts/check-ipc.mjs
 
   cargo-deny:
     name: Cargo Deny (Advisories, Bans, Licenses, Sources)
@@ -122,6 +140,59 @@ jobs:
       - name: Smoke Test Fuzz Target (60s)
         run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=60
 
+  native-video-macos:
+    name: Native Video macOS (${{ matrix.sanitizer }})
+    runs-on: macos-latest
+    continue-on-error: true # Non-blocking until verified on GitHub macOS runner
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, thread, undefined]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
+      - name: Run macOS Native Video Harness
+        run: bash src-tauri/native-video/tests/run-tests.sh ${{ matrix.sanitizer }}
+
+  native-video-windows:
+    name: Native Video Windows (MSVC / ASan)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run Windows Native Video Harness
+        shell: pwsh
+        run: pwsh -File src-tauri/native-video-windows/tests/run-tests.ps1
+
+  pairing-interop:
+    name: Pairing Interop Matrix (macOS)
+    runs-on: macos-latest
+    continue-on-error: true # Non-blocking until verified on GitHub macOS runner
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build Rust Pairing Crate and Interop Examples
+        run: |
+          cargo build -p orchardpane-pairing --features "ffi jni" --release
+          cargo build -p orchardpane-pairing --examples --release
+      - name: Build Swift Pairing Interop Harness
+        run: swift build -c release --package-path apple-client-core --product pairing-interop
+      # Note: Runs 9 cases across Rust <-> Rust and Rust <-> Swift (happy, wrong-pin, mitm).
+      # Kotlin cases (6 cases: rust-host/kotlin-client, kotlin-host/rust-client) are skipped
+      # when Android SDK / compileDebugUnitTestKotlin classes are not present on the runner.
+      - name: Run Pairing Interop Test Matrix
+        run: python3.13 scripts/pairing-interop.py
+
   swift-test:
     name: Swift Tests (apple-client-core)
     runs-on: macos-latest
@@ -138,9 +209,11 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Build Rust Transport Crate
+      - name: Build Rust Native Libraries (Pairing FFI & Transport)
         working-directory: .
-        run: cargo build -p orchardpane-transport --release
+        run: |
+          cargo build -p orchardpane-pairing --features "ffi jni" --release
+          cargo build -p orchardpane-transport --release
       - name: Run Swift Package Tests
         run: swift test
 
@@ -157,6 +230,15 @@ jobs:
         with:
           distribution: "temurin"
           java-version: "17"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build Rust Native Libraries (Pairing JNI & Transport)
+        working-directory: .
+        run: |
+          cargo build -p orchardpane-pairing --features "ffi jni" --release
+          cargo build -p orchardpane-transport --release
       - name: Run Android Unit Tests and Lint
         run: ./gradlew test lint
 

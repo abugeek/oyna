@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import json
 import os
 import queue
@@ -77,12 +78,26 @@ def resolve_kotlin_prefix(explicit_binary: Path | None) -> list[str] | None:
     if explicit_binary is not None:
         return [str(explicit_binary)] if explicit_binary.is_file() else None
     debug_dir = ROOT / "android-client" / "app" / "build" / "tmp" / "kotlin-classes" / "debug"
-    test_dir = ROOT / "android-client" / "app" / "build" / "tmp" / "kotlin-classes" / "debugUnitTest"
+    test_dir = (
+        ROOT / "android-client" / "app" / "build" / "tmp" / "kotlin-classes" / "debugUnitTest"
+    )
     if not (debug_dir.is_dir() and test_dir.is_dir()):
         return None
-    gradle_cache = Path.home() / ".gradle" / "caches" / "modules-2" / "files-2.1" / "org.jetbrains.kotlin" / "kotlin-stdlib"
+    gradle_cache = (
+        Path.home()
+        / ".gradle"
+        / "caches"
+        / "modules-2"
+        / "files-2.1"
+        / "org.jetbrains.kotlin"
+        / "kotlin-stdlib"
+    )
     stdlib_jars = sorted(gradle_cache.rglob("kotlin-stdlib-*.jar")) if gradle_cache.is_dir() else []
-    stdlib_jars = [j for j in stdlib_jars if not j.name.endswith("-sources.jar") and not j.name.endswith("-javadoc.jar")]
+    stdlib_jars = [
+        j
+        for j in stdlib_jars
+        if not j.name.endswith("-sources.jar") and not j.name.endswith("-javadoc.jar")
+    ]
     if not stdlib_jars:
         return None
     java_candidates = [
@@ -103,7 +118,7 @@ class Participant:
     def __init__(self, name: str, argv: list[str]):
         self.name = name
         self.argv = argv
-        self.lines: "queue.Queue[dict | None]" = queue.Queue()
+        self.lines: queue.Queue[dict | None] = queue.Queue()
         self.tail: list[str] = []
         self.proc = subprocess.Popen(
             argv,
@@ -157,10 +172,8 @@ class Participant:
     def stop(self) -> None:
         if self.proc.poll() is None:
             self.proc.kill()
-        try:
+        with contextlib.suppress(subprocess.TimeoutExpired):
             self.proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            pass
 
     def output(self) -> str:
         return "\n".join(self.tail)
@@ -207,17 +220,17 @@ class CertificateSwapProxy:
             return
         client_socket.settimeout(30)
         try:
-            with self.client_context.wrap_socket(
-                socket.create_connection(("127.0.0.1", self.upstream_port), timeout=30),
-                server_hostname="orchardpane-paired-host",
-            ) as upstream:
-                with self.context.wrap_socket(client_socket, server_side=True) as inbound:
-                    pump = threading.Thread(
-                        target=self._pump, args=(upstream, inbound), daemon=True
-                    )
-                    pump.start()
-                    self._pump(inbound, upstream)
-                    pump.join(timeout=10)
+            with (
+                self.client_context.wrap_socket(
+                    socket.create_connection(("127.0.0.1", self.upstream_port), timeout=30),
+                    server_hostname="orchardpane-paired-host",
+                ) as upstream,
+                self.context.wrap_socket(client_socket, server_side=True) as inbound,
+            ):
+                pump = threading.Thread(target=self._pump, args=(upstream, inbound), daemon=True)
+                pump.start()
+                self._pump(inbound, upstream)
+                pump.join(timeout=10)
         except (OSError, ssl.SSLError) as error:
             self.failures.append(f"{type(error).__name__}: {error}")
 
@@ -233,41 +246,53 @@ class CertificateSwapProxy:
             pass
 
     def close(self) -> None:
-        try:
+        with contextlib.suppress(OSError):
             self.listener.close()
-        except OSError:
-            pass
         shutil.rmtree(self.directory, ignore_errors=True)
 
 
-def host_argv(role: str, commands: dict[str, Path | list[str] | None], key_file: Path,
-              clients_file: Path, pin: str, print_token: bool) -> list[str]:
-    shared = ["--port", "0", "--pin", pin, "--key-file", str(key_file),
-              "--clients-file", str(clients_file)]
+def host_argv(
+    role: str,
+    commands: dict[str, Path | list[str] | None],
+    key_file: Path,
+    clients_file: Path,
+    pin: str,
+    print_token: bool,
+) -> list[str]:
+    shared = [
+        "--port",
+        "0",
+        "--pin",
+        pin,
+        "--key-file",
+        str(key_file),
+        "--clients-file",
+        str(clients_file),
+    ]
     if print_token:
         shared.append("--print-token")
     if role == "swift":
-        return [str(commands["swift"]), "host"] + shared
+        return [str(commands["swift"]), "host", *shared]
     if role == "kotlin":
         prefix = commands["kotlin"]
         assert isinstance(prefix, list)
-        return prefix + ["host"] + shared
-    return [str(commands["rust-host"])] + shared
+        return [*prefix, "host", *shared]
+    return [str(commands["rust-host"]), *shared]
 
 
-def client_argv(role: str, commands: dict[str, Path | list[str] | None], port: int, pin: str,
-                print_token: bool) -> list[str]:
-    shared = ["--host", "127.0.0.1", "--port", str(port), "--pin", pin,
-              "--client-id", CLIENT_ID]
+def client_argv(
+    role: str, commands: dict[str, Path | list[str] | None], port: int, pin: str, print_token: bool
+) -> list[str]:
+    shared = ["--host", "127.0.0.1", "--port", str(port), "--pin", pin, "--client-id", CLIENT_ID]
     if print_token:
         shared.append("--print-token")
     if role == "swift":
-        return [str(commands["swift"]), "client"] + shared
+        return [str(commands["swift"]), "client", *shared]
     if role == "kotlin":
         prefix = commands["kotlin"]
         assert isinstance(prefix, list)
-        return prefix + ["client"] + shared
-    return [str(commands["rust-client"])] + shared
+        return [*prefix, "client", *shared]
+    return [str(commands["rust-client"]), *shared]
 
 
 def role_available(role: str, side: str, commands: dict[str, Path | list[str] | None]) -> bool:
@@ -283,7 +308,9 @@ def role_available(role: str, side: str, commands: dict[str, Path | list[str] | 
     return False
 
 
-def run_case(commands: dict[str, Path | list[str] | None], direction: str, case: str) -> tuple[bool, str]:
+def run_case(
+    commands: dict[str, Path | list[str] | None], direction: str, case: str
+) -> tuple[bool, str]:
     host_role, client_role = DIRECTIONS[direction]
     if not role_available(host_role, "host", commands):
         return False, f"missing host interop runner for {host_role}"
@@ -310,7 +337,10 @@ def run_case(commands: dict[str, Path | list[str] | None], direction: str, case:
             # generating a certificate of their own; create them first.
             created = subprocess.run(
                 [str(commands["rust-host"]), "--identity-only", "--key-file", str(key_file)],
-                capture_output=True, text=True, timeout=60, check=False,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
             )
             if created.returncode != 0:
                 return False, f"identity creation failed: {created.stderr[-400:]}"
@@ -324,9 +354,16 @@ def run_case(commands: dict[str, Path | list[str] | None], direction: str, case:
 
         if case == "mitm":
             created = subprocess.run(
-                [str(commands["rust-host"]), "--identity-only", "--key-file",
-                 str(workdir / "mitm.key")],
-                capture_output=True, text=True, timeout=60, check=False,
+                [
+                    str(commands["rust-host"]),
+                    "--identity-only",
+                    "--key-file",
+                    str(workdir / "mitm.key"),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
             )
             if created.returncode != 0:
                 return False, f"mitm identity failed: {created.stderr[-400:]}"
@@ -360,18 +397,17 @@ def run_case(commands: dict[str, Path | list[str] | None], direction: str, case:
                 and host_result.get("client_id") == CLIENT_ID
             )
             if ok and compare_tokens:
-                ok = (
-                    client_result.get("token_hex") is not None
-                    and client_result.get("token_hex") == host_result.get("token_hex")
-                )
+                ok = client_result.get("token_hex") is not None and client_result.get(
+                    "token_hex"
+                ) == host_result.get("token_hex")
             return ok, detail
 
         if case == "wrong-pin":
             ok = (
                 client_result.get("ok") is False
                 and host_result.get("ok") is False
-                and client_result.get("error") in
-                {"confirm_mismatch", "authentication_rejected", "tls"}
+                and client_result.get("error")
+                in {"confirm_mismatch", "authentication_rejected", "tls"}
             )
             return ok, detail
 
@@ -399,16 +435,22 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--direction", action="append", default=[],
-                        help="one of: " + ", ".join(DIRECTIONS))
-    parser.add_argument("--cases", default="happy,wrong-pin,mitm",
-                        help="comma separated: happy,wrong-pin,mitm")
+    parser.add_argument(
+        "--direction", action="append", default=[], help="one of: " + ", ".join(DIRECTIONS)
+    )
+    parser.add_argument(
+        "--cases", default="happy,wrong-pin,mitm", help="comma separated: happy,wrong-pin,mitm"
+    )
     parser.add_argument("--all", action="store_true", help="every direction")
     parser.add_argument("--rust-host", type=Path, default=default_rust_example("interop_host"))
     parser.add_argument("--rust-client", type=Path, default=default_rust_example("interop_client"))
     parser.add_argument("--swift-interop", type=Path, default=default_swift_interop())
-    parser.add_argument("--kotlin-interop", type=Path, default=None,
-                        help="optional launcher for the Kotlin participant")
+    parser.add_argument(
+        "--kotlin-interop",
+        type=Path,
+        default=None,
+        help="optional launcher for the Kotlin participant",
+    )
     options = parser.parse_args()
 
     kotlin_prefix = resolve_kotlin_prefix(options.kotlin_interop)
@@ -436,7 +478,8 @@ def main() -> int:
         directions = list(DIRECTIONS)
     else:
         directions = [
-            name for name in DIRECTIONS
+            name
+            for name in DIRECTIONS
             if role_available(DIRECTIONS[name][0], "host", commands)
             and role_available(DIRECTIONS[name][1], "client", commands)
         ]
@@ -460,11 +503,16 @@ def main() -> int:
     print()
     print(f"{ran - failures}/{ran} cases passed")
     if not options.swift_interop.is_file():
-        print(f"NOTE: Swift interop binary missing ({options.swift_interop}); "
-              "Swift directions were skipped or failed.")
+        print(
+            f"NOTE: Swift interop binary missing ({options.swift_interop}); "
+            "Swift directions were skipped or failed."
+        )
     if kotlin_prefix is None:
-        print("NOTE: Kotlin classes missing (run ./gradlew compileDebugUnitTestKotlin in android-client); "
-              "Kotlin directions were skipped or failed.")
+        print(
+            "NOTE: Kotlin classes missing "
+            "(run ./gradlew compileDebugUnitTestKotlin in android-client); "
+            "Kotlin directions were skipped or failed."
+        )
     return 0 if failures == 0 else 1
 
 
