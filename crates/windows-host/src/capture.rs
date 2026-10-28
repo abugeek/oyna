@@ -922,26 +922,27 @@ impl GraphicsCaptureApiHandler for WgcCapture {
             } else {
                 NVencPicType::P
             };
-            state
-                .encoder
-                .encode_picture(
-                    &state.registered,
-                    &state.bitstream,
-                    usize::try_from(state.frame_count).unwrap_or(usize::MAX),
-                    pts_us,
-                    NVencBufferFormat::ABGR,
-                    NVencPicStruct::Frame,
-                    pic_type,
-                    None,
-                )
-                .map_err(wgc_nvenc_error)?;
-            let lock = state.bitstream.try_lock(true).map_err(wgc_nvenc_error)?;
-            let data = lock.as_slice().to_vec();
-            drop(lock);
-            let send_host_us = host_monotonic_us();
-            self.flags
-                .sink
-                .deliver(&data, keyframe, pts_us, capture_host_us, send_host_us);
+            let has_packet = handle_nvenc_picture_result(state.encoder.encode_picture(
+                &state.registered,
+                &state.bitstream,
+                usize::try_from(state.frame_count).unwrap_or(usize::MAX),
+                pts_us,
+                NVencBufferFormat::ABGR,
+                NVencPicStruct::Frame,
+                pic_type,
+                None,
+            ))?;
+            if has_packet {
+                let lock = state.bitstream.try_lock(true).map_err(wgc_nvenc_error)?;
+                let data = lock.as_slice().to_vec();
+                drop(lock);
+                let send_host_us = host_monotonic_us();
+                self.flags
+                    .sink
+                    .deliver(&data, keyframe, pts_us, capture_host_us, send_host_us);
+            } else if forced {
+                self.flags.force_keyframe.store(true, Ordering::Relaxed);
+            }
             state.frame_count = state.frame_count.saturating_add(1);
             Ok(())
         })?;
@@ -1035,15 +1036,22 @@ fn vbv_buffer_bits(bitrate_bps: u32, fps: u32) -> u32 {
 // nvenc 0.1.0 keeps `vbv_buffer_size` and `vbv_initial_delay` private. They
 // are written by position in the `#[repr(C)]` NV_ENC_RC_PARAMS layout:
 // version, rateControlMode (C enum), constQP (3 x u32), averageBitRate,
-// maxBitRate, vbvBufferSize, vbvInitialDelay. These checks pin that layout at
-// compile time against the public fields on either side.
+// maxBitRate, vbvBufferSize, vbvInitialDelay, bit_fields. These checks pin that
+// layout at compile time against the public fields on either side.
 const RC_AVERAGE_BIT_RATE_INDEX: usize = 5;
 const RC_MAX_BIT_RATE_INDEX: usize = 6;
 const RC_VBV_BUFFER_SIZE_INDEX: usize = 7;
 const RC_VBV_INITIAL_DELAY_INDEX: usize = 8;
+const RC_BIT_FIELDS_INDEX: usize = 9;
+const RC_ENABLE_LOOKAHEAD_BIT: u32 = 1 << 5;
+const RC_ZERO_REORDER_DELAY_BIT: u32 = 1 << 9;
+
 const _: () =
     assert!(std::mem::offset_of!(NVencRcParams, average_bit_rate) == RC_AVERAGE_BIT_RATE_INDEX * 4);
 const _: () = assert!(std::mem::offset_of!(NVencRcParams, look_ahead_depth) == 90);
+const _: () = assert!(RC_BIT_FIELDS_INDEX * 4 == 36);
+const _: () =
+    assert!(RC_BIT_FIELDS_INDEX * 4 < std::mem::offset_of!(NVencRcParams, look_ahead_depth));
 
 /// Preset and tuning for the two encoder profiles.
 fn encoder_profile(quality: bool) -> (Guid, NVencTuningInfo) {
@@ -1058,27 +1066,36 @@ fn encoder_profile(quality: bool) -> (Guid, NVencTuningInfo) {
 /// average stays at the negotiated bitrate, but a complex frame may spend
 /// 1.5x it and the VBV holds six frame budgets, so text and I-frames are not
 /// quantised flat by a two-frame hard cap.
+///
+/// Both profiles clear look-ahead (`look_ahead_depth = 0`, bit 5 cleared) and
+/// set `zeroReorderDelay` (bit 9). Remote desktop streaming requires
+/// single-frame encode latency; NVENC's HighQuality/P6 preset enables look-ahead
+/// by default, which causes NVENC to buffer frames and return
+/// `NV_ENC_ERR_NEED_MORE_INPUT`.
 fn configure_rate_control(rc: &mut NVencRcParams, bitrate_bps: u32, fps: u32, quality: bool) {
     rc.average_bit_rate = bitrate_bps;
+    rc.look_ahead_depth = 0;
     let fields = std::ptr::from_mut(rc).cast::<u32>();
-    if quality {
-        rc.rate_control_mode = NVencParamsRcMode::VBR;
-        let vbv = vbv_buffer_bits(bitrate_bps, fps).saturating_mul(3);
-        // SAFETY: `rc` is a live, exclusive NV_ENC_RC_PARAMS. The const asserts
-        // above pin the u32 slots, and every index lies inside the struct.
-        unsafe {
+    // SAFETY: `rc` is a live, exclusive NV_ENC_RC_PARAMS. The const asserts
+    // above pin the u32 slots, and every index lies inside the struct.
+    unsafe {
+        let bitfields = fields.add(RC_BIT_FIELDS_INDEX);
+        let flags = (bitfields.read() & !RC_ENABLE_LOOKAHEAD_BIT) | RC_ZERO_REORDER_DELAY_BIT;
+        bitfields.write(flags);
+
+        if quality {
+            rc.rate_control_mode = NVencParamsRcMode::VBR;
+            let vbv = vbv_buffer_bits(bitrate_bps, fps).saturating_mul(3);
             fields
                 .add(RC_MAX_BIT_RATE_INDEX)
                 .write((bitrate_bps / 2).saturating_mul(3).max(bitrate_bps));
             fields.add(RC_VBV_BUFFER_SIZE_INDEX).write(vbv);
             fields.add(RC_VBV_INITIAL_DELAY_INDEX).write(vbv);
+            return;
         }
-        return;
-    }
-    rc.rate_control_mode = NVencParamsRcMode::CBR;
-    let vbv = vbv_buffer_bits(bitrate_bps, fps);
-    // SAFETY: as above.
-    unsafe {
+
+        rc.rate_control_mode = NVencParamsRcMode::CBR;
+        let vbv = vbv_buffer_bits(bitrate_bps, fps);
         fields.add(RC_VBV_BUFFER_SIZE_INDEX).write(vbv);
         fields.add(RC_VBV_INITIAL_DELAY_INDEX).write(vbv);
     }
@@ -1149,6 +1166,22 @@ fn query_nvenc_codecs() -> Result<Vec<Guid>, CaptureError> {
 
 fn wgc_nvenc_error(error: nvenc::sys::result::NVencError) -> CaptureError {
     format!("NVENC: {error:?}").into()
+}
+
+/// Translates the result of `encode_picture` into whether a packet is ready.
+///
+/// `NVencError::NeedMoreInput` indicates the encoder has buffered the input
+/// frame but has not yet emitted a packet (e.g. look-ahead or reordering).
+/// This is a non-fatal condition: no packet is available from the bitstream
+/// buffer yet, but the session remains healthy and must not be torn down.
+fn handle_nvenc_picture_result(
+    result: Result<(), nvenc::sys::result::NVencError>,
+) -> Result<bool, CaptureError> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(nvenc::sys::result::NVencError::NeedMoreInput) => Ok(false),
+        Err(error) => Err(format!("NVENC: {error:?}").into()),
+    }
 }
 
 struct Converter {
@@ -1729,28 +1762,33 @@ fn encode_and_send(
             } else {
                 NVencPicType::P
             };
-            encoder
-                .encode_picture(
-                    registered,
-                    bitstream,
-                    usize::try_from(state.frame_count).unwrap_or(usize::MAX),
-                    pts_us,
-                    NVencBufferFormat::ABGR,
-                    NVencPicStruct::Frame,
-                    pic_type,
-                    None,
-                )
-                .map_err(nvenc_error)?;
-            let lock = bitstream.try_lock(true).map_err(nvenc_error)?;
-            // Deliver straight from the locked bitstream: the old `.to_vec()`
-            // copied every encoded frame before the sender copied it again
-            // (PERF-6).
-            let slice = lock.as_slice();
-            let send_host_us = host_monotonic_us();
-            flags
-                .sink
-                .deliver(slice, keyframe, pts_us, capture_host_us, send_host_us);
-            slice.len()
+            let has_packet = handle_nvenc_picture_result(encoder.encode_picture(
+                registered,
+                bitstream,
+                usize::try_from(state.frame_count).unwrap_or(usize::MAX),
+                pts_us,
+                NVencBufferFormat::ABGR,
+                NVencPicStruct::Frame,
+                pic_type,
+                None,
+            ))?;
+            if has_packet {
+                let lock = bitstream.try_lock(true).map_err(nvenc_error)?;
+                // Deliver straight from the locked bitstream: the old `.to_vec()`
+                // copied every encoded frame before the sender copied it again
+                // (PERF-6).
+                let slice = lock.as_slice();
+                let send_host_us = host_monotonic_us();
+                flags
+                    .sink
+                    .deliver(slice, keyframe, pts_us, capture_host_us, send_host_us);
+                slice.len()
+            } else {
+                if forced {
+                    flags.force_keyframe.store(true, Ordering::Relaxed);
+                }
+                0
+            }
         }
         ActiveEncoder::Wmf {
             encoder,
@@ -2267,8 +2305,8 @@ mod tests {
         let mut rc: NVencRcParams = unsafe { std::mem::MaybeUninit::zeroed().assume_init() };
         configure_rate_control(&mut rc, 6_800_000, 30, false);
         let fields = std::ptr::from_ref(&rc).cast::<u32>();
-        // SAFETY: the struct is at least nine u32 slots long (see the const asserts).
-        let slots: Vec<u32> = (0..9)
+        // SAFETY: the struct is at least ten u32 slots long (see the const asserts).
+        let slots: Vec<u32> = (0..=RC_BIT_FIELDS_INDEX)
             .map(|index| unsafe { fields.add(index).read() })
             .collect();
         assert_eq!(slots[1], NVencParamsRcMode::CBR as u32);
@@ -2276,6 +2314,9 @@ mod tests {
         assert_eq!(slots[6], 0, "maxBitRate stays unset for CBR");
         assert_eq!(slots[RC_VBV_BUFFER_SIZE_INDEX], 453_332);
         assert_eq!(slots[RC_VBV_INITIAL_DELAY_INDEX], 453_332);
+        assert_eq!(rc.look_ahead_depth, 0);
+        assert_eq!(slots[RC_BIT_FIELDS_INDEX] & RC_ENABLE_LOOKAHEAD_BIT, 0);
+        assert_ne!(slots[RC_BIT_FIELDS_INDEX] & RC_ZERO_REORDER_DELAY_BIT, 0);
     }
 
     #[test]
@@ -2285,8 +2326,8 @@ mod tests {
         let mut rc: NVencRcParams = unsafe { std::mem::MaybeUninit::zeroed().assume_init() };
         configure_rate_control(&mut rc, 8_000_000, 60, true);
         let fields = std::ptr::from_ref(&rc).cast::<u32>();
-        // SAFETY: the struct spans at least nine u32 slots (see the const asserts).
-        let slots: Vec<u32> = (0..9)
+        // SAFETY: the struct spans at least ten u32 slots (see the const asserts).
+        let slots: Vec<u32> = (0..=RC_BIT_FIELDS_INDEX)
             .map(|index| unsafe { fields.add(index).read() })
             .collect();
         assert_eq!(slots[1], NVencParamsRcMode::VBR as u32);
@@ -2296,6 +2337,51 @@ mod tests {
             slots[RC_VBV_BUFFER_SIZE_INDEX],
             vbv_buffer_bits(8_000_000, 60) * 3
         );
+        assert_eq!(rc.look_ahead_depth, 0);
+        assert_eq!(slots[RC_BIT_FIELDS_INDEX] & RC_ENABLE_LOOKAHEAD_BIT, 0);
+        assert_ne!(slots[RC_BIT_FIELDS_INDEX] & RC_ZERO_REORDER_DELAY_BIT, 0);
+    }
+
+    #[test]
+    fn quality_rate_control_clears_lookahead_and_sets_zero_reorder_delay() {
+        // SAFETY: every NV_ENC_RC_PARAMS field is an integer or C enum with a zero variant.
+        let mut rc: NVencRcParams = unsafe { std::mem::MaybeUninit::zeroed().assume_init() };
+        // Simulate NVIDIA preset P6 / HighQuality defaults
+        rc.look_ahead_depth = 16;
+        let fields = std::ptr::from_mut(&mut rc).cast::<u32>();
+        // SAFETY: `rc` is a valid, uniquely borrowed NV_ENC_RC_PARAMS; RC_BIT_FIELDS_INDEX (slot 9)
+        // is within the struct bounds.
+        unsafe {
+            fields
+                .add(RC_BIT_FIELDS_INDEX)
+                .write(RC_ENABLE_LOOKAHEAD_BIT);
+        }
+
+        configure_rate_control(&mut rc, 50_000_000, 60, true);
+
+        assert_eq!(rc.look_ahead_depth, 0);
+        // SAFETY: slot 9 is within `rc` bounds.
+        let bitfields = unsafe { fields.add(RC_BIT_FIELDS_INDEX).read() };
+        assert_eq!(
+            bitfields & RC_ENABLE_LOOKAHEAD_BIT,
+            0,
+            "lookahead must be disabled"
+        );
+        assert_ne!(
+            bitfields & RC_ZERO_REORDER_DELAY_BIT,
+            0,
+            "zeroReorderDelay must be set"
+        );
+    }
+
+    #[test]
+    fn need_more_input_is_handled_as_non_fatal_no_packet() {
+        assert!(handle_nvenc_picture_result(Ok(())).unwrap());
+        assert!(
+            !handle_nvenc_picture_result(Err(nvenc::sys::result::NVencError::NeedMoreInput))
+                .unwrap()
+        );
+        assert!(handle_nvenc_picture_result(Err(nvenc::sys::result::NVencError::Generic)).is_err());
     }
 
     #[test]
@@ -2526,5 +2612,138 @@ mod tests {
         };
         std::thread::sleep(Duration::from_millis(200));
         control.stop();
+    }
+
+    #[test]
+    fn quality_mode_nvenc_session_produces_packets_immediately() {
+        let mut device = None;
+        // SAFETY: `device` is a valid out-pointer for D3D11CreateDevice.
+        unsafe {
+            if D3D11CreateDevice(
+                None::<&IDXGIAdapter>,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&raw mut device),
+                None,
+                None,
+            )
+            .is_err()
+            {
+                return;
+            }
+        }
+        let Some(device) = device else {
+            return;
+        };
+
+        for &quality in &[false, true] {
+            let session: Session<nvenc::session::NeedsConfig> = match Session::open_dx(&device) {
+                Ok(s) => s,
+                Err(_) => return,
+            };
+            let (preset_guid, tuning) = encoder_profile(quality);
+            let codec_guid = nvenc_codec_guid(0);
+            let Ok((session, mut config)) =
+                session.get_encode_preset_config_ex(codec_guid.clone(), preset_guid, tuning)
+            else {
+                return;
+            };
+
+            config.preset_cfg.frame_interval_p = 1;
+            config.preset_cfg.gop_len = 120;
+            configure_rate_control(&mut config.preset_cfg.rc_params, 50_000_000, 60, quality);
+
+            assert_eq!(config.preset_cfg.rc_params.look_ahead_depth, 0);
+            assert_eq!(config.preset_cfg.frame_interval_p, 1);
+
+            let (preset_guid, tuning) = encoder_profile(quality);
+            let init = InitParams {
+                encode_guid: codec_guid,
+                preset_guid,
+                resolution: [1920, 1080],
+                aspect_ratio: [1920, 1080],
+                frame_rate: [60, 1],
+                tuning_info: tuning,
+                buffer_format: NVencBufferFormat::ABGR,
+                encode_config: &mut config.preset_cfg,
+                enable_ptd: true,
+                max_encoder_resolution: [1920, 1080],
+            };
+            let encoder = session.init_encoder(init).expect("init_encoder");
+
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: 1920,
+                Height: 1080,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)
+                    .0
+                    .cast_unsigned(),
+                CPUAccessFlags: 0,
+                MiscFlags: 0,
+            };
+            let mut texture = None;
+            // SAFETY: `desc` describes a valid 2D texture and `texture` is a valid out-pointer.
+            unsafe {
+                device
+                    .CreateTexture2D(&desc, None, Some(&mut texture))
+                    .expect("CreateTexture2D");
+            }
+            let texture = texture.expect("texture");
+            let registered = encoder
+                .register_resource_dx11(&texture, NVencBufferFormat::ABGR, 0)
+                .expect("register_resource_dx11");
+            let bitstream = encoder
+                .create_bitstream_buffer()
+                .expect("create_bitstream_buffer");
+
+            let mut total_encode_duration = Duration::ZERO;
+            let frame_count = 60;
+
+            for frame_idx in 0..frame_count {
+                let start = Instant::now();
+                let res = encoder.encode_picture(
+                    &registered,
+                    &bitstream,
+                    frame_idx,
+                    frame_idx as u64 * 16666,
+                    NVencBufferFormat::ABGR,
+                    NVencPicStruct::Frame,
+                    if frame_idx == 0 {
+                        NVencPicType::IDR
+                    } else {
+                        NVencPicType::P
+                    },
+                    None,
+                );
+                let has_packet =
+                    handle_nvenc_picture_result(res).expect("handle_nvenc_picture_result");
+                assert!(
+                    has_packet,
+                    "mode quality={quality} must emit packet immediately on frame {frame_idx}"
+                );
+                let lock = bitstream.try_lock(true).expect("try_lock");
+                assert!(
+                    !lock.as_slice().is_empty(),
+                    "encoded bitstream slice must not be empty"
+                );
+                total_encode_duration += start.elapsed();
+            }
+
+            let avg_encode_ms =
+                total_encode_duration.as_secs_f64() * 1000.0 / f64::from(frame_count as u32);
+            println!(
+                "1080p60 mode quality={quality}: avg encode_ms={avg_encode_ms:.3} over {frame_count} frames"
+            );
+        }
     }
 }
