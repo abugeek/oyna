@@ -217,8 +217,11 @@ export function toLengthPrefixed(
   data: Uint8Array,
   stripParameterSets: boolean,
 ): Uint8Array {
+  // When a description carries VPS/SPS/PPS, keep only VCL NAL units
+  // (types 0-31). Non-VCL NALs such as SEI (39) before the IDR make some
+  // WebCodecs builds reject an otherwise valid keyframe.
   const units = splitAnnexB(data).filter(
-    (unit) => !stripParameterSets || (unit.type !== 32 && unit.type !== 33 && unit.type !== 34),
+    (unit) => !stripParameterSets || unit.type < 32,
   );
   let size = 0;
   for (const unit of units) {
