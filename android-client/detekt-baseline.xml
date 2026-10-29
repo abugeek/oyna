@@ -6,6 +6,7 @@
     <ID>ComplexCondition:MainActivity.kt:MainActivity$action != MotionEvent.ACTION_DOWN &amp;&amp; action != MotionEvent.ACTION_MOVE &amp;&amp; action != MotionEvent.ACTION_UP &amp;&amp; action != MotionEvent.ACTION_CANCEL</ID>
     <ID>ComplexCondition:StreamClient.kt:StreamClient$udpLossFallback &amp;&amp; hasMedia &amp;&amp; qualityNacks &gt;= nackFloor &amp;&amp; completed &lt; UDP_MIN_FRAME_COMPLETION</ID>
     <ID>ComplexCondition:StreamClient.kt:StreamClient$udpTransport &amp;&amp; pairing != null &amp;&amp; udpSourcePort != 0 &amp;&amp; payload.size &gt; UPLINK_FLAGS_OFFSET &amp;&amp; (payload[UPLINK_FLAGS_OFFSET].toInt() and SESSION_KEYS) != 0</ID>
+    <ID>CyclomaticComplexMethod:ConnectActivity.kt:ConnectActivity$override fun onCreate</ID>
     <ID>CyclomaticComplexMethod:MainActivity.kt:MainActivity$override fun onCreate</ID>
     <ID>CyclomaticComplexMethod:MainActivity.kt:MainActivity$private fun handleTouch: Boolean</ID>
     <ID>CyclomaticComplexMethod:MainActivity.kt:MainActivity$private fun showQuality</ID>
