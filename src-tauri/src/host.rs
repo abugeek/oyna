@@ -184,7 +184,7 @@ impl HostManager {
             if window_hwnd != 0 {
                 // `exclude_window_from_capture` walks the Win32 window list.
                 if let Err(error) = tokio::task::spawn_blocking(move || {
-                    exclude_window_from_capture(window_hwnd, true)
+                    exclude_window_from_capture(window_hwnd, false)
                 })
                 .await
                 {

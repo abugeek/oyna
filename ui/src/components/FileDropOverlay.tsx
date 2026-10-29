@@ -1,4 +1,5 @@
 import { type FC } from "react";
+import { useI18n } from "../design/i18n";
 
 interface Props {
   isDragging: boolean;
@@ -15,6 +16,8 @@ export const FileDropOverlay: FC<Props> = ({
   transferProgress,
   transferFileName,
 }) => {
+  const { t } = useI18n();
+
   if (!isDragging && transferProgress === null) return null;
 
   return (
@@ -63,9 +66,9 @@ export const FileDropOverlay: FC<Props> = ({
           }}
         >
           <div style={{ fontSize: 36 }}>🚀</div>
-          <div style={{ fontSize: 16, fontWeight: 600 }}>Transferring to Remote Desktop</div>
+          <div style={{ fontSize: 16, fontWeight: 600 }}>{t.fileDrop.transferring}</div>
           <div style={{ fontSize: 13, color: "#94a3b8", textAlign: "center" }}>
-            {transferFileName ?? "File payload"}
+            {transferFileName ?? t.fileDrop.filePayload}
           </div>
           <div
             style={{
@@ -87,7 +90,7 @@ export const FileDropOverlay: FC<Props> = ({
             />
           </div>
           <div style={{ fontSize: 12, color: "#60a5fa", fontWeight: 600 }}>
-            {transferProgress}% Complete
+            {transferProgress}% {t.fileDrop.complete}
           </div>
         </div>
       ) : (
@@ -102,11 +105,9 @@ export const FileDropOverlay: FC<Props> = ({
         >
           <div style={{ fontSize: 44 }}>📂</div>
           <div style={{ fontSize: 18, fontWeight: 700, color: "#60a5fa" }}>
-            Drop files to transfer to Remote Desktop
+            {t.fileDrop.dropToTransfer}
           </div>
-          <div style={{ fontSize: 13, color: "#94a3b8" }}>
-            Direct high-speed transfer into remote Downloads folder via OrchardStream
-          </div>
+          <div style={{ fontSize: 13, color: "#94a3b8" }}>{t.fileDrop.highSpeedHint}</div>
         </div>
       )}
     </div>

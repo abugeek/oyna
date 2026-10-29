@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" fill="none">
+  <defs>
+    <linearGradient id="logo-stream-grad" x1="15%" y1="85%" x2="85%" y2="15%">
+      <stop offset="0%" stop-color="#06b6d4" />
+      <stop offset="45%" stop-color="#10b981" />
+      <stop offset="85%" stop-color="#34d399" />
+      <stop offset="100%" stop-color="#a7f3d0" />
+    </linearGradient>
+    <linearGradient id="logo-glass-rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.5" />
+      <stop offset="40%" stop-color="#38bdf8" stop-opacity="0.3" />
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0.1" />
+    </linearGradient>
+    <filter id="logo-bloom" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="12" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+  </defs>
+
+  <!-- Left Emblem (Scaled to 256x256, positioned at x=32, y=32) -->
+  <g transform="translate(32, 32) scale(0.5)" filter="url(#logo-bloom)">
+    <!-- Back Translucent Display Pane -->
+    <rect x="186" y="86" width="220" height="220" rx="42" transform="rotate(45 296 196)"
+          fill="#0f172a" fill-opacity="0.45"
+          stroke="rgba(255, 255, 255, 0.2)" stroke-width="3" />
+
+    <!-- Front Translucent Display Pane -->
+    <rect x="106" y="166" width="220" height="220" rx="42" transform="rotate(45 216 276)"
+          fill="#111827" fill-opacity="0.8"
+          stroke="url(#logo-glass-rim)" stroke-width="4.5" />
+
+    <!-- Ambient Glow -->
+    <path d="M 120 380 C 130 260, 240 130, 390 120 C 380 240, 270 370, 120 380 Z"
+          fill="url(#logo-stream-grad)" opacity="0.3" />
+
+    <!-- The Orchard Leaf Core -->
+    <path d="M 124 388 
+             C 134 264, 248 132, 388 124 
+             C 378 248, 264 380, 124 388 Z"
+          fill="none" 
+          stroke="url(#logo-stream-grad)" 
+          stroke-width="12" 
+          stroke-linejoin="round" />
+
+    <!-- Central Spine Beam -->
+    <line x1="124" y1="388" x2="388" y2="124" 
+          stroke="#ffffff" stroke-width="7" stroke-linecap="round" />
+
+    <!-- Veins -->
+    <path d="M 212 300 Q 230 240 270 216" stroke="url(#logo-stream-grad)" stroke-width="6" stroke-linecap="round" fill="none" />
+    <path d="M 212 300 Q 180 340 168 360" stroke="url(#logo-stream-grad)" stroke-width="5" stroke-linecap="round" fill="none" />
+    <path d="M 276 236 Q 310 200 350 190" stroke="url(#logo-stream-grad)" stroke-width="6" stroke-linecap="round" fill="none" />
+    <path d="M 276 236 Q 240 290 220 320" stroke="url(#logo-stream-grad)" stroke-width="5" stroke-linecap="round" fill="none" />
+    <path d="M 336 176 Q 360 156 376 150" stroke="url(#logo-stream-grad)" stroke-width="5" stroke-linecap="round" fill="none" />
+
+    <!-- Sparks -->
+    <circle cx="124" cy="388" r="9" fill="#06b6d4" />
+    <circle cx="124" cy="388" r="5" fill="#ffffff" />
+    <circle cx="388" cy="124" r="14" fill="#34d399" opacity="0.6" />
+    <circle cx="388" cy="124" r="8" fill="#ffffff" />
+  </g>
+
+  <!-- Brand Typography -->
+  <g transform="translate(340, 175)">
+    <!-- Main Wordmark -->
+    <text font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif" 
+          font-size="108" 
+          letter-spacing="-1.5">
+      <tspan fill="#ffffff" font-weight="700">Orchard</tspan><tspan fill="#10b981" font-weight="600">Pane</tspan>
+    </text>
+
+    <!-- Subtitle Category Tagline -->
+    <text y="58" 
+          font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif" 
+          font-size="24" 
+          font-weight="600" 
+          letter-spacing="5" 
+          fill="#64748b">
+      ULTRA-STREAM DISPLAY ENGINE
+    </text>
+  </g>
+</svg>

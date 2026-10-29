@@ -5,6 +5,7 @@ import { TileOpusPlayer } from "../lib/tileAudio";
 import type { OrchardStreamInfo, SetOrchardAudioArgs } from "../types/ipc";
 import { ipc, isLegacyPairingRequired, useIpcEvent, warnOnReject } from "../lib/ipc";
 import { LegacyPairingModal } from "./LegacyPairingModal";
+import { useI18n } from "../design/i18n";
 
 const VIDEO_MESSAGE_KIND = 1;
 const CODEC_H264 = 1;
@@ -52,6 +53,7 @@ export const StreamTile: FC<StreamTileProps> = ({
   onFocus,
   onClose,
 }) => {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sizeRef = useRef({ width: 1920, height: 1080 });
   const buttonsRef = useRef(0);
@@ -548,7 +550,7 @@ export const StreamTile: FC<StreamTileProps> = ({
                 cursor: "pointer",
                 padding: "1px 7px",
               }}
-              title={audioOn ? "Mute this host" : "Play this host's sound (Opus)"}
+              title={audioOn ? t.session.muteHost : t.session.playHostAudio}
             >
               {audioOn ? "🔊" : "🔇"}
             </button>
@@ -567,7 +569,7 @@ export const StreamTile: FC<StreamTileProps> = ({
               cursor: "pointer",
               padding: "1px 7px",
             }}
-            title="Close stream"
+            title={t.session.closeStream}
           >
             ×
           </button>
@@ -591,9 +593,9 @@ export const StreamTile: FC<StreamTileProps> = ({
           }}
         >
           <div>
-            {status === "connecting" && "Connecting…"}
-            {status === "reconnecting" && `Reconnecting… (attempt ${attempt})`}
-            {status === "error" && "Could not connect"}
+            {status === "connecting" && t.devices.connecting}
+            {status === "reconnecting" && `${t.session.reconnectingAttempt} ${attempt})`}
+            {status === "error" && t.session.failedToStream}
           </div>
           {message && (
             <div style={{ fontSize: 11, color: "#9ca3af", maxWidth: 360 }}>{message}</div>
@@ -610,7 +612,7 @@ export const StreamTile: FC<StreamTileProps> = ({
                 cursor: "pointer",
               }}
             >
-              Retry
+              {t.session.retry}
             </button>
           )}
         </div>

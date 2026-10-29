@@ -21,6 +21,7 @@ import {
   type StagePercentiles,
 } from "../lib/latency";
 import { LatencyStageTable } from "./LatencyStageTable";
+import { useI18n } from "../design/i18n";
 
 export type StreamMode = "desk" | "game";
 
@@ -62,6 +63,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   onToggleFullscreen,
   isFullscreen = false,
 }) => {
+  const { t } = useI18n();
   const streamId = propStreamId || peer.id;
   const isOrchardStream = peer.protocol === "orchard-stream";
 
@@ -761,13 +763,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               alignItems: "center",
               gap: 5,
             }}
-            title={
-              mode === "desk"
-                ? "Switch to Game Mode (relative mouse, 120fps ultra-low latency)"
-                : "Switch to Desk Mode (crisp text, absolute mouse)"
-            }
+            title={mode === "desk" ? t.hud.gameMode : t.hud.deskMode}
           >
-            <span>{mode === "game" ? "🎮 Game Mode" : "💼 Desk Mode"}</span>
+            <span>{mode === "game" ? t.hud.gameMode : t.hud.deskMode}</span>
           </button>
 
           {/* Live Resolution & Latency Badge */}
@@ -807,9 +805,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                 alignItems: "center",
                 gap: 4,
               }}
-              title={`Active controller: ${activeGamepadName}`}
+              title={`${t.hud.activeController}: ${activeGamepadName}`}
             >
-              🎮 Controller
+              🎮 {t.hud.activeController}
             </span>
           )}
 
@@ -827,7 +825,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                 cursor: "pointer",
                 backdropFilter: "blur(6px)",
               }}
-              title={audioEnabled ? "Mute audio" : "Unmute low-latency audio"}
+              title={audioEnabled ? t.hud.muted : t.hud.audio}
             >
               {audioEnabled ? "🔊" : "🔇"}
             </button>
@@ -846,9 +844,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               cursor: "pointer",
               backdropFilter: "blur(6px)",
             }}
-            title="Toggle Live Telemetry HUD"
+            title={t.hud.stats}
           >
-            📊 HUD
+            📊 {t.hud.stats}
           </button>
 
           {/* Fullscreen Button */}
@@ -865,7 +863,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                 cursor: "pointer",
                 backdropFilter: "blur(6px)",
               }}
-              title={isFullscreen ? "Exit Fullscreen (F11)" : "Fullscreen (F11)"}
+              title={isFullscreen ? t.hud.exitFullscreen : t.hud.toggleFullscreen}
             >
               ⛶
             </button>
@@ -885,7 +883,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                 cursor: "pointer",
                 backdropFilter: "blur(6px)",
               }}
-              title="Disconnect Stream"
+              title={t.session.closeStream}
             >
               ×
             </button>
@@ -932,14 +930,14 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
             {status === "connecting" && (
               <>
                 <div style={{ fontSize: 24 }}>⏳</div>
-                <div>Connecting to {peer.name}…</div>
+                <div>{t.devices.connecting}</div>
               </>
             )}
             {status === "error" && (
               <>
                 <div style={{ fontSize: 24 }}>⚠️</div>
                 <div style={{ color: "#f87171" }}>
-                  Failed to stream: {statusMessage || "Connection refused"}
+                  {t.session.failedToStream} {statusMessage || "Connection refused"}
                 </div>
                 <button
                   onClick={() => onClose?.()}
@@ -952,7 +950,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                     cursor: "pointer",
                   }}
                 >
-                  Close
+                  {t.common.close}
                 </button>
               </>
             )}

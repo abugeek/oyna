@@ -15,6 +15,7 @@ import retinaShaderCode from "../shaders/retina_lanczos.wgsl?raw";
 import { TelemetryOverlay } from "./TelemetryOverlay";
 import { FileDropOverlay } from "./FileDropOverlay";
 import { ipc, uploadFileToPeer, useIpcEvent, warnOnReject } from "../lib/ipc";
+import { useI18n } from "../design/i18n";
 
 interface Props {
   macId: string;
@@ -103,6 +104,7 @@ export const MacViewport: FC<Props> = ({
   connected,
   onEdgePortalTrigger,
 }) => {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [fps, setFps] = useState<number>(0);
   const [cursorStyle, setCursorStyle] = useState<string>("default");
@@ -1219,7 +1221,7 @@ export const MacViewport: FC<Props> = ({
                 boxShadow: "0 2px 4px rgba(0,0,0,0.4)",
               }}
             >
-              Remote Presenter
+              {t.hud.remotePresenter}
             </span>
           </div>
         )}
@@ -1289,9 +1291,9 @@ export const MacViewport: FC<Props> = ({
             color: showTelemetry ? "#93c5fd" : "#94a3b8",
             cursor: "pointer",
           }}
-          title="Toggle Telemetry Overlay (Ctrl+Shift+I)"
+          title={t.telemetry.closeTitle}
         >
-          📊 Stats
+          📊 {t.hud.stats}
         </button>
 
         {/* Multi-Monitor Selector */}
@@ -1310,7 +1312,7 @@ export const MacViewport: FC<Props> = ({
               cursor: "pointer",
               outline: "none",
             }}
-            title="Switch Remote Monitor"
+            title={t.hud.switchMonitor}
           >
             {remoteDisplays.map((d) => (
               <option key={d.id} value={d.id}>
@@ -1332,9 +1334,9 @@ export const MacViewport: FC<Props> = ({
             color: "#93c5fd",
             cursor: "pointer",
           }}
-          title="Capture Lossless PNG Snapshot"
+          title={t.hud.snapshot}
         >
-          📷 Snapshot
+          📷 {t.hud.snapshot}
         </button>
 
         <button
@@ -1352,7 +1354,7 @@ export const MacViewport: FC<Props> = ({
             alignItems: "center",
             gap: 5,
           }}
-          title={isRecording ? "Stop Recording Session" : "Start 60 FPS WebM Session Recording"}
+          title={isRecording ? t.hud.recording : t.hud.record}
         >
           <span
             style={{
@@ -1363,7 +1365,7 @@ export const MacViewport: FC<Props> = ({
               display: "inline-block",
             }}
           />
-          {isRecording ? `REC ${formatRecordTime(recordDurationSec)}` : "Record"}
+          {isRecording ? `${t.hud.recording} ${formatRecordTime(recordDurationSec)}` : t.hud.record}
         </button>
 
         <button
@@ -1378,9 +1380,9 @@ export const MacViewport: FC<Props> = ({
             color: audioMuted ? "#fca5a5" : "#86efac",
             cursor: "pointer",
           }}
-          title={audioMuted ? "Unmute Peer Audio" : "Mute Peer Audio"}
+          title={audioMuted ? t.hud.audio : t.hud.muted}
         >
-          {audioMuted ? "🔇 Muted" : "🔊 Audio"}
+          {audioMuted ? `🔇 ${t.hud.muted}` : `🔊 ${t.hud.audio}`}
         </button>
 
         <select
@@ -1419,9 +1421,9 @@ export const MacViewport: FC<Props> = ({
               color: "#60a5fa",
               cursor: "pointer",
             }}
-            title="Toggle Resampling Filter Mode"
+            title={t.hud.scaling}
           >
-            Scaling: {getFilterModeLabel(filterMode)}
+            {t.hud.scaling}: {getFilterModeLabel(filterMode)}
           </button>
         )}
         <div
@@ -1435,8 +1437,8 @@ export const MacViewport: FC<Props> = ({
           }}
         >
           {connected
-            ? `${isWebGpu ? "⚡ WebGPU" : "🎨 Canvas2D"} • ${width}×${height} • ${metrics ? metrics.stream_fps : 0} fps stream${metrics ? ` • ${metrics.rtt_ms.toFixed(1)}ms RTT • ${(metrics.network_kbps / 1000).toFixed(1)} Mbps net` : ""}`
-            : "Disconnected — Click Connect to start remote session"}
+            ? `${isWebGpu ? `⚡ ${t.telemetry.webGpuLabel}` : `🎨 ${t.telemetry.canvas2dLabel}`} • ${width}×${height} • ${metrics ? metrics.stream_fps : 0} fps stream${metrics ? ` • ${metrics.rtt_ms.toFixed(1)}ms RTT • ${(metrics.network_kbps / 1000).toFixed(1)} Mbps net` : ""}`
+            : t.session.disconnectedNotice}
         </div>
       </div>
     </div>

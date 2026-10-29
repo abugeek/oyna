@@ -5,6 +5,14 @@ import { ConnectModal, ConnectFormValues } from "./components/ConnectModal";
 import { HostControlPanel } from "./components/HostControlPanel";
 import { CommandPalette } from "./components/CommandPalette";
 import { FloatingHud } from "./components/FloatingHud";
+import { NavigationRail } from "./components/NavigationRail";
+import { DeviceToolbar, DeviceFilter, ViewMode } from "./components/DeviceToolbar";
+import { DeviceCard } from "./components/DeviceCard";
+import { DeviceTableRow } from "./components/DeviceTableRow";
+import { SettingsView } from "./components/SettingsView";
+import { tokens } from "./design/tokens";
+import { useI18n } from "./design/i18n";
+import { DevicesIcon } from "./design/icons";
 import type {
   MacSystemGesture,
   OrchardHostInfo,
@@ -52,11 +60,15 @@ const AUTO_RECONNECT_BASE_DELAY_MS = 1000;
 const AUTO_RECONNECT_MAX_DELAY_MS = 10_000;
 
 export function App() {
+  const { t } = useI18n();
   const [peers, setPeers] = useState<PeerDevice[]>([]);
   const [activePeerId, setActivePeerId] = useState<string | null>(null);
   const [manualPassthroughMap, setManualPassthroughMap] = useState<Record<string, boolean>>({});
   const [edgePortal, setEdgePortal] = useState<boolean>(false);
-  const [mainTab, setMainTab] = useState<"viewer" | "host">("viewer");
+  const [mainTab, setMainTab] = useState<"viewer" | "host" | "settings">("viewer");
+  const [deviceSearchQuery, setDeviceSearchQuery] = useState<string>("");
+  const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>("all");
+  const [deviceViewMode, setDeviceViewMode] = useState<ViewMode>("grid");
   const [connectTarget, setConnectTarget] = useState<PeerDevice | null>(null);
   /** Pairing codes for OrchardStream hosts, kept in memory only. */
   const [streamPairing, setStreamPairing] = useState<Record<string, string>>({});
@@ -67,7 +79,6 @@ export function App() {
     void ipc("ui_trace", { event: "app-mounted" }).catch(warnOnReject("ui_trace"));
   }, []);
   const [scanning, setScanning] = useState<boolean>(false);
-  const [quickConnectInput, setQuickConnectInput] = useState<string>("");
   const [layoutMode, setLayoutMode] = useState<"1x1" | "1x2" | "2x2" | "pip">("1x1");
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
@@ -85,6 +96,20 @@ export function App() {
   useEffect(() => {
     activePeerIdRef.current = activePeerId;
   }, [activePeerId]);
+
+  const filteredPeers = peers.filter((p) => {
+    const q = deviceSearchQuery.trim().toLowerCase();
+    if (q) {
+      const matchName = p.name.toLowerCase().includes(q);
+      const matchHost = p.host.toLowerCase().includes(q);
+      const matchProtocol = (p.protocol || "").toLowerCase().includes(q);
+      if (!matchName && !matchHost && !matchProtocol) return false;
+    }
+    if (deviceFilter === "macos" && p.osKind !== "macos") return false;
+    if (deviceFilter === "windows" && p.osKind !== "windows") return false;
+    if (deviceFilter === "saved" && !p.hasSavedPassword && !p.savedUsername) return false;
+    return true;
+  });
 
   const toggleFullscreen = useCallback(() => {
     setIsFullscreen((prev) => {
@@ -738,7 +763,6 @@ export function App() {
     });
 
     setActivePeerId(id);
-    setQuickConnectInput("");
   };
 
   const renderViewport = (peer: PeerDevice, onEdgePortalTrigger?: () => void) => {
@@ -806,268 +830,27 @@ export function App() {
         overflow: "hidden",
       }}
     >
-      <aside
-        style={{
-          width: 285,
-          borderRight: "1px solid #1e2536",
-          background: "#0d111a",
-          padding: 14,
-          display: isFullscreen || sidebarCollapsed ? "none" : "flex",
-          flexDirection: "column",
-          gap: 10,
-          userSelect: "none",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-          <div style={{ fontWeight: 700, fontSize: 16 }}>OrchardPane</div>
-          <button onClick={handleScanLan} disabled={scanning}>
-            {scanning ? "Scanning..." : "Scan LAN"}
-          </button>
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            gap: 4,
-            backgroundColor: "#111824",
-            padding: 3,
-            borderRadius: 8,
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setMainTab("viewer")}
-            style={{
-              flex: 1,
-              padding: "6px 8px",
-              fontSize: 12,
-              borderRadius: 6,
-              border: "none",
-              backgroundColor: mainTab === "viewer" ? "#2563eb" : "transparent",
-              color: mainTab === "viewer" ? "#fff" : "#9ca3af",
-              cursor: "pointer",
-              fontWeight: 600,
-            }}
-          >
-            Remote Viewer
-          </button>
-          <button
-            type="button"
-            onClick={() => setMainTab("host")}
-            style={{
-              flex: 1,
-              padding: "6px 8px",
-              fontSize: 12,
-              borderRadius: 6,
-              border: "none",
-              backgroundColor: mainTab === "host" ? "#2563eb" : "transparent",
-              color: mainTab === "host" ? "#fff" : "#9ca3af",
-              cursor: "pointer",
-              fontWeight: 600,
-            }}
-          >
-            Share Screen
-          </button>
-        </div>
-
-        <div style={{ fontSize: 11, color: "#9ca3af" }}>
-          Press <code>Ctrl + `</code> to cycle active device
-        </div>
-
-        <div
-          style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1, overflowY: "auto" }}
-        >
-          {peers.length === 0 ? (
-            <div
-              style={{ padding: "24px 12px", textAlign: "center", color: "#6b7280", fontSize: 12 }}
-            >
-              No devices added yet.
-              <br />
-              Scan your network or click below to connect.
-            </div>
-          ) : (
-            peers.map((peer) => {
-              const isActive = activePeer ? peer.id === activePeer.id : false;
-              return (
-                <div
-                  key={peer.id}
-                  onClick={() => setActivePeerId(peer.id)}
-                  style={{
-                    padding: 12,
-                    borderRadius: 10,
-                    border: isActive ? "1px solid #3b82f6" : "1px solid #22293a",
-                    background: isActive ? "rgba(37, 99, 235, 0.16)" : "#131824",
-                    cursor: "pointer",
-                    position: "relative",
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <span style={{ fontSize: 12 }}>{getOsBadge(peer.osKind)}</span>
-                      <span style={{ fontWeight: 600, fontSize: 13 }}>{peer.name}</span>
-                      <span
-                        title={
-                          peer.protocol === "orchard-stream"
-                            ? "Low-latency OrchardStream (H.264/HEVC/AV1)"
-                            : "RFB / VNC / Apple Screen Sharing"
-                        }
-                        style={{
-                          fontSize: 9,
-                          padding: "1px 5px",
-                          borderRadius: 4,
-                          background: "rgba(59,130,246,0.18)",
-                          color: "#93c5fd",
-                        }}
-                      >
-                        {peer.protocol === "orchard-stream"
-                          ? peer.paired
-                            ? "STREAM · PAIRED"
-                            : "STREAM"
-                          : "RFB"}
-                      </span>
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <span
-                        style={{
-                          fontSize: 10,
-                          padding: "2px 6px",
-                          borderRadius: 4,
-                          background: peer.connected
-                            ? "rgba(16,185,129,0.2)"
-                            : "rgba(107,114,128,0.2)",
-                          color: peer.connected ? "#34d399" : "#9ca3af",
-                        }}
-                      >
-                        {peer.connected ? "LIVE" : "IDLE"}
-                      </span>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleRemovePeer(peer.id);
-                        }}
-                        style={{
-                          background: "transparent",
-                          border: "none",
-                          color: "#6b7280",
-                          cursor: "pointer",
-                          padding: "0 2px",
-                          fontSize: 14,
-                        }}
-                        title="Remove device"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  </div>
-                  <div style={{ fontSize: 11, color: "#9ca3af", marginTop: 4 }}>
-                    {peer.host}:{peer.port} {peer.rttMs !== null ? `• ${peer.rttMs} ms` : ""}
-                  </div>
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      marginTop: 8,
-                    }}
-                  >
-                    <span style={{ fontSize: 11, color: "#60a5fa" }}>
-                      {peer.width}×{peer.height}
-                    </span>
-                    <div style={{ display: "flex", gap: 5 }}>
-                      {peer.connected ? (
-                        <>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleDisconnectPeer(peer.id);
-                            }}
-                            style={{
-                              padding: "3px 7px",
-                              fontSize: 11,
-                              background: "rgba(239, 68, 68, 0.2)",
-                              color: "#fca5a5",
-                              border: "1px solid rgba(239, 68, 68, 0.4)",
-                              borderRadius: 4,
-                              cursor: "pointer",
-                            }}
-                            title="Disconnect Session"
-                          >
-                            Disconnect
-                          </button>
-                          <button
-                            hidden={peer.protocol === "orchard-stream"}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setConnectTarget(peer);
-                            }}
-                            style={{
-                              padding: "3px 7px",
-                              fontSize: 11,
-                              background: "#374151",
-                              color: "#e5e7eb",
-                              border: "1px solid #4b5563",
-                              borderRadius: 4,
-                              cursor: "pointer",
-                            }}
-                          >
-                            Reconnect
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openPeer(peer);
-                            }}
-                            style={{
-                              padding: "4px 12px",
-                              fontSize: 12,
-                              fontWeight: 600,
-                              background: "#2563eb",
-                              color: "#ffffff",
-                              border: "none",
-                              borderRadius: 6,
-                              cursor: "pointer",
-                            }}
-                          >
-                            Connect
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        <button
-          className="primary"
-          onClick={() =>
-            setConnectTarget({
-              id: `peer-${Date.now()}`,
-              name: "",
-              host: "",
-              port: 5900,
-              width: 1920,
-              height: 1080,
-              rttMs: null,
-              connected: false,
-              osKind: "unknown",
-            })
-          }
-        >
-          + Add Remote Device
-        </button>
-      </aside>
+      <NavigationRail
+        currentTab={mainTab === "viewer" ? "devices" : mainTab}
+        onSelectTab={(tab) => setMainTab(tab === "devices" ? "viewer" : tab)}
+        onlineCount={peers.filter((p) => p.connected || p.rttMs !== null).length}
+        scanning={scanning}
+        onScan={handleScanLan}
+        onAddDevice={() =>
+          setConnectTarget({
+            id: `peer-${Date.now()}`,
+            name: "",
+            host: "",
+            port: 5900,
+            width: 1920,
+            height: 1080,
+            rttMs: null,
+            connected: false,
+            osKind: "unknown",
+          })
+        }
+        collapsed={sidebarCollapsed || isFullscreen}
+      />
 
       <main
         style={{
@@ -1106,7 +889,7 @@ export function App() {
                 fontSize: 16,
                 padding: "0 4px",
               }}
-              title="Dismiss error"
+              title={t.session.dismissError}
             >
               ×
             </button>
@@ -1114,6 +897,8 @@ export function App() {
         )}
         {mainTab === "host" ? (
           <HostControlPanel />
+        ) : mainTab === "settings" ? (
+          <SettingsView />
         ) : activePeer && activePeer.connected ? (
           <>
             <header
@@ -1140,7 +925,7 @@ export function App() {
                     borderRadius: 6,
                     cursor: "pointer",
                   }}
-                  title="Toggle Sidebar (Ctrl+B)"
+                  title={t.session.sidebarToggle}
                 >
                   ☰
                 </button>
@@ -1159,10 +944,10 @@ export function App() {
                     alignItems: "center",
                     gap: 6,
                   }}
-                  title="Open Quick Command Palette (Ctrl+K)"
+                  title={t.commands.title}
                 >
                   <span>🔍</span>
-                  <span>Commands</span>
+                  <span>{t.session.commandsButton}</span>
                   <kbd
                     style={{
                       fontSize: 10,
@@ -1217,25 +1002,21 @@ export function App() {
                         fontWeight: 600,
                         cursor: "pointer",
                       }}
-                      title={
-                        l === "pip"
-                          ? "Picture-in-Picture (Alt+P or Alt+4)"
-                          : `Switch Layout: ${l} (Alt+${l === "1x1" ? "1" : l === "1x2" ? "2" : "3"})`
-                      }
+                      title={l === "pip" ? t.hud.pip : `${t.commands.layoutCategory}: ${l}`}
                     >
-                      {l === "pip" ? "PiP" : l}
+                      {l === "pip" ? t.hud.pip : l}
                     </button>
                   ))}
                 </div>
 
                 <button onMouseDown={(e) => e.preventDefault()} onClick={toggleTerminalMode}>
-                  {terminalPassthrough ? "Ctrl Passthrough" : "Ctrl ⌘ Swap"}
+                  {terminalPassthrough ? t.session.ctrlPassthrough : t.session.ctrlCmdSwap}
                 </button>
                 <button
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setEdgePortal(!edgePortal)}
                 >
-                  {edgePortal ? "Edge Portal: ON" : "Edge Portal: OFF"}
+                  {edgePortal ? t.session.edgePortalOn : t.session.edgePortalOff}
                 </button>
 
                 {activePeer.osKind === "macos" ? (
@@ -1269,28 +1050,28 @@ export function App() {
                       onClick={() => triggerGesture("WinTaskView")}
                       title="Task View (Win+Tab)"
                     >
-                      Task View
+                      {t.hud.taskView}
                     </button>
                     <button
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => triggerGesture("WinShowDesktop")}
                       title="Show Desktop (Win+D)"
                     >
-                      Desktop
+                      {t.hud.desktop}
                     </button>
                     <button
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => triggerGesture("WinLock")}
                       title="Lock Screen (Win+L)"
                     >
-                      Lock
+                      {t.hud.lock}
                     </button>
                     <button
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => triggerGesture("CtrlAltDel")}
                       title="Security Screen (Ctrl+Alt+Del)"
                     >
-                      Ctrl+Alt+Del
+                      {t.hud.securityScreen}
                     </button>
                   </>
                 )}
@@ -1307,7 +1088,7 @@ export function App() {
                     cursor: "pointer",
                     fontSize: 12,
                   }}
-                  title="Toggle Immersive Fullscreen Mode (F11)"
+                  title={isFullscreen ? t.hud.exitFullscreen : t.hud.toggleFullscreen}
                 >
                   ⛶
                 </button>
@@ -1412,9 +1193,9 @@ export function App() {
                                 padding: "2px 6px",
                                 cursor: "pointer",
                               }}
-                              title="Swap to Primary (Ctrl+2)"
+                              title={t.session.swapToPrimary}
                             >
-                              ⇄ Swap
+                              ⇄ {t.hud.swap}
                             </button>
                             <button
                               onClick={() => {
@@ -1430,7 +1211,7 @@ export function App() {
                                 padding: "2px 6px",
                                 cursor: "pointer",
                               }}
-                              title="Full Screen (Alt+1)"
+                              title={t.hud.toggleFullscreen}
                             >
                               ⛶
                             </button>
@@ -1516,425 +1297,109 @@ export function App() {
               flex: 1,
               display: "flex",
               flexDirection: "column",
-              padding: "28px 32px",
+              padding: `${tokens.spacing.lg} ${tokens.spacing.xl}`,
               overflowY: "auto",
-              background: "#080c14",
+              background: tokens.colors.bgCanvas,
             }}
           >
-            {/* Top Banner / Header */}
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                marginBottom: 28,
-                flexWrap: "wrap",
-                gap: 16,
-              }}
-            >
-              <div>
-                <h2
-                  style={{
-                    fontSize: "1.6rem",
-                    fontWeight: 700,
-                    margin: "0 0 6px 0",
-                    color: "#f8fafc",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 10,
-                  }}
-                >
-                  <span>Devices on Network</span>
-                  {scanning && (
-                    <span
-                      style={{
-                        fontSize: 12,
-                        padding: "2px 8px",
-                        borderRadius: 12,
-                        background: "rgba(59,130,246,0.2)",
-                        color: "#60a5fa",
-                        fontWeight: 500,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 6,
-                      }}
-                    >
-                      <span
-                        style={{
-                          display: "inline-block",
-                          width: 6,
-                          height: 6,
-                          borderRadius: "50%",
-                          background: "#3b82f6",
-                        }}
-                      />
-                      Scanning LAN…
-                    </span>
-                  )}
-                </h2>
-                <p style={{ margin: 0, color: "#94a3b8", fontSize: "0.9375rem" }}>
-                  Discovered screen-sharing hosts and low-latency OrchardStream servers on your
-                  Wi-Fi.
-                </p>
-              </div>
+            <DeviceToolbar
+              searchQuery={deviceSearchQuery}
+              onSearchChange={setDeviceSearchQuery}
+              filter={deviceFilter}
+              onFilterChange={setDeviceFilter}
+              viewMode={deviceViewMode}
+              onViewModeChange={setDeviceViewMode}
+              scanning={scanning}
+              onScan={handleScanLan}
+              onAddDevice={() =>
+                setConnectTarget({
+                  id: `peer-${Date.now()}`,
+                  name: "",
+                  host: "",
+                  port: 5900,
+                  width: 1920,
+                  height: 1080,
+                  rttMs: null,
+                  connected: false,
+                  osKind: "unknown",
+                })
+              }
+              onDirectConnectSubmit={handleQuickConnect}
+            />
 
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <button
-                  onClick={handleScanLan}
-                  disabled={scanning}
-                  style={{
-                    padding: "8px 16px",
-                    background: "#1e293b",
-                    border: "1px solid #334155",
-                    borderRadius: 8,
-                    color: "#e2e8f0",
-                    fontSize: 13,
-                    fontWeight: 600,
-                    cursor: scanning ? "not-allowed" : "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                  }}
-                >
-                  <span>🔄</span>
-                  <span>{scanning ? "Scanning…" : "Scan LAN"}</span>
-                </button>
-
-                <button
-                  onClick={() =>
-                    setConnectTarget({
-                      id: `peer-${Date.now()}`,
-                      name: "",
-                      host: "",
-                      port: 5900,
-                      width: 1920,
-                      height: 1080,
-                      rttMs: null,
-                      connected: false,
-                      osKind: "unknown",
-                    })
-                  }
-                  className="primary"
-                  style={{
-                    padding: "8px 16px",
-                    borderRadius: 8,
-                    fontSize: 13,
-                    fontWeight: 600,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                  }}
-                >
-                  <span>+</span>
-                  <span>Add Remote Device</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Quick Connect & Invite Link Bar */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleQuickConnect(quickConnectInput);
-              }}
-              style={{
-                display: "flex",
-                gap: 10,
-                marginBottom: 24,
-                background: "#0d131f",
-                padding: 8,
-                borderRadius: 12,
-                border: "1px solid #1e293b",
-                alignItems: "center",
-              }}
-            >
-              <span style={{ fontSize: 16, paddingLeft: 8 }}>🔗</span>
-              <input
-                type="text"
-                value={quickConnectInput}
-                onChange={(e) => setQuickConnectInput(e.target.value)}
-                placeholder="Direct Connect: Paste an IP:port, Tailscale address, or orchardpane:// invite link…"
-                style={{
-                  flex: 1,
-                  background: "transparent",
-                  border: "none",
-                  outline: "none",
-                  color: "#f8fafc",
-                  fontSize: 13,
-                  padding: "6px 8px",
-                }}
-              />
-              <button
-                type="submit"
-                style={{
-                  padding: "8px 18px",
-                  borderRadius: 8,
-                  border: "none",
-                  background: "#2563eb",
-                  color: "#ffffff",
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-              >
-                <span>⚡ Connect</span>
-              </button>
-            </form>
-
-            {/* Device Cards Grid */}
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))",
-                gap: 20,
-                marginBottom: 32,
-              }}
-            >
-              {peers.map((peer) => {
-                const isOrchard = peer.protocol === "orchard-stream";
-                return (
-                  <div
-                    key={peer.id}
-                    style={{
-                      background: "#0d131f",
-                      border: "1px solid #1e293b",
-                      borderRadius: 14,
-                      padding: 20,
-                      display: "flex",
-                      flexDirection: "column",
-                      justifyContent: "space-between",
-                      gap: 16,
-                      position: "relative",
-                    }}
-                  >
-                    {/* Card Top: Icon, Title, Close */}
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "flex-start",
-                        justifyContent: "space-between",
-                        gap: 12,
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                        <div
-                          style={{
-                            width: 44,
-                            height: 44,
-                            borderRadius: 10,
-                            background: isOrchard
-                              ? "rgba(59, 130, 246, 0.15)"
-                              : "rgba(148, 163, 184, 0.1)",
-                            border: isOrchard
-                              ? "1px solid rgba(59, 130, 246, 0.3)"
-                              : "1px solid rgba(148, 163, 184, 0.2)",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            fontSize: 22,
-                          }}
-                        >
-                          {peer.osKind === "macos"
-                            ? "🍎"
-                            : peer.osKind === "windows"
-                              ? "🪟"
-                              : peer.osKind === "linux"
-                                ? "🐧"
-                                : "🖥️"}
-                        </div>
-                        <div>
-                          <div
-                            style={{
-                              fontWeight: 700,
-                              fontSize: 15,
-                              color: "#f8fafc",
-                              wordBreak: "break-word",
-                            }}
-                          >
-                            {peer.name}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 12,
-                              color: "#94a3b8",
-                              marginTop: 2,
-                              fontFamily: "monospace",
-                            }}
-                          >
-                            {peer.host}:{peer.port}
-                          </div>
-                        </div>
-                      </div>
-
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleRemovePeer(peer.id);
-                        }}
-                        style={{
-                          background: "transparent",
-                          border: "none",
-                          color: "#64748b",
-                          cursor: "pointer",
-                          fontSize: 18,
-                          padding: "2px 6px",
-                          borderRadius: 4,
-                        }}
-                        title="Remove peer"
-                      >
-                        ×
-                      </button>
-                    </div>
-
-                    {/* Card Middle: Badges */}
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, fontSize: 11 }}>
-                      <span
-                        style={{
-                          padding: "2px 8px",
-                          borderRadius: 6,
-                          background: isOrchard
-                            ? "rgba(59, 130, 246, 0.15)"
-                            : "rgba(100, 116, 139, 0.15)",
-                          color: isOrchard ? "#93c5fa" : "#94a3b8",
-                          fontWeight: 600,
-                          border: isOrchard
-                            ? "1px solid rgba(59, 130, 246, 0.25)"
-                            : "1px solid rgba(100, 116, 139, 0.25)",
-                        }}
-                      >
-                        {isOrchard ? "⚡ OrchardStream NVENC" : "🖥️ Screen Sharing RFB"}
-                      </span>
-
-                      {peer.rttMs !== null && (
-                        <span
-                          style={{
-                            padding: "2px 8px",
-                            borderRadius: 6,
-                            background:
-                              peer.rttMs < 30
-                                ? "rgba(16, 185, 129, 0.15)"
-                                : "rgba(234, 179, 8, 0.15)",
-                            color: peer.rttMs < 30 ? "#34d399" : "#facc15",
-                            fontWeight: 600,
-                            border:
-                              peer.rttMs < 30
-                                ? "1px solid rgba(16, 185, 129, 0.3)"
-                                : "1px solid rgba(234, 179, 8, 0.3)",
-                          }}
-                        >
-                          {peer.rttMs} ms
-                        </span>
-                      )}
-
-                      <span
-                        style={{
-                          padding: "2px 8px",
-                          borderRadius: 6,
-                          background: "rgba(30, 41, 59, 0.8)",
-                          color: "#94a3b8",
-                          border: "1px solid #334155",
-                        }}
-                      >
-                        {peer.width}×{peer.height}
-                      </span>
-
-                      {isOrchard && peer.paired && (
-                        <span
-                          style={{
-                            padding: "2px 8px",
-                            borderRadius: 6,
-                            background: "rgba(168, 85, 247, 0.15)",
-                            color: "#c084fc",
-                            border: "1px solid rgba(168, 85, 247, 0.3)",
-                            fontWeight: 600,
-                          }}
-                        >
-                          🔐 PIN Required
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Card Bottom: Connect Button */}
-                    <button
-                      onClick={() => openPeer(peer)}
-                      style={{
-                        width: "100%",
-                        padding: "10px",
-                        borderRadius: 8,
-                        border: "none",
-                        background: "#2563eb",
-                        color: "#ffffff",
-                        fontSize: 13,
-                        fontWeight: 600,
-                        cursor: "pointer",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        gap: 8,
-                        boxShadow: "0 2px 8px rgba(37, 99, 235, 0.3)",
-                      }}
-                    >
-                      <span>⚡ Connect</span>
-                    </button>
-                  </div>
-                );
-              })}
-
-              {/* Quick Add Card */}
+            {filteredPeers.length === 0 ? (
               <div
-                onClick={() =>
-                  setConnectTarget({
-                    id: `peer-${Date.now()}`,
-                    name: "",
-                    host: "",
-                    port: 5900,
-                    width: 1920,
-                    height: 1080,
-                    rttMs: null,
-                    connected: false,
-                    osKind: "unknown",
-                  })
-                }
                 style={{
-                  border: "2px dashed #1e293b",
-                  borderRadius: 14,
-                  padding: 24,
+                  padding: "64px 24px",
+                  textAlign: "center",
+                  color: tokens.colors.textMuted,
                   display: "flex",
                   flexDirection: "column",
                   alignItems: "center",
                   justifyContent: "center",
-                  gap: 10,
-                  color: "#64748b",
-                  cursor: "pointer",
-                  minHeight: 180,
-                  background: "rgba(13, 19, 31, 0.4)",
                 }}
               >
-                <div style={{ fontSize: 28, color: "#3b82f6" }}>+</div>
-                <div style={{ fontWeight: 600, fontSize: 14, color: "#94a3b8" }}>
-                  Add Device Manually
+                <div style={{ marginBottom: 14 }}>
+                  <DevicesIcon size={40} color={tokens.colors.borderFocus} />
                 </div>
-                <div style={{ fontSize: 12, textAlign: "center", maxWidth: 220, color: "#64748b" }}>
-                  Connect directly to any IP address or hostname
-                </div>
+                <h3
+                  style={{
+                    fontSize: 16,
+                    fontWeight: 600,
+                    color: tokens.colors.textPrimary,
+                    margin: "0 0 6px 0",
+                  }}
+                >
+                  {t.devices.noDevicesFound}
+                </h3>
+                <p style={{ fontSize: 13, margin: "0 0 20px 0", maxWidth: 440, lineHeight: 1.5 }}>
+                  {t.devices.noDevicesHint}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleScanLan}
+                  disabled={scanning}
+                  style={{
+                    padding: "8px 18px",
+                    borderRadius: tokens.radius.sm,
+                    backgroundColor: tokens.colors.accent,
+                    color: "#ffffff",
+                    border: "none",
+                    fontWeight: 600,
+                    cursor: scanning ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {scanning ? t.nav.scanning : t.devices.rescan}
+                </button>
               </div>
-            </div>
-
-            {peers.length === 0 && (
-              <div style={{ textAlign: "center", padding: "40px 20px", color: "#64748b" }}>
-                <div style={{ fontSize: 40, marginBottom: 12 }}>📡</div>
-                <div style={{ fontSize: 16, fontWeight: 600, color: "#94a3b8", marginBottom: 6 }}>
-                  {scanning
-                    ? "Scanning your local network…"
-                    : "No Screen Sharing hosts discovered yet"}
-                </div>
-                <div style={{ fontSize: 13, maxWidth: 420, margin: "0 auto", lineHeight: 1.5 }}>
-                  Make sure OrchardPane or Screen Sharing is enabled on your Mac, Windows PC, or
-                  mobile device on the same Wi-Fi.
-                </div>
+            ) : deviceViewMode === "grid" ? (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fill, minmax(310px, 1fr))",
+                  gap: 16,
+                  paddingBottom: 24,
+                }}
+              >
+                {filteredPeers.map((peer) => (
+                  <DeviceCard
+                    key={peer.id}
+                    device={peer}
+                    onConnect={openPeer}
+                    onRemove={(id) => void handleRemovePeer(id)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingBottom: 24 }}>
+                {filteredPeers.map((peer) => (
+                  <DeviceTableRow
+                    key={peer.id}
+                    device={peer}
+                    onConnect={openPeer}
+                    onRemove={(id) => void handleRemovePeer(id)}
+                  />
+                ))}
               </div>
             )}
           </div>
@@ -2021,18 +1486,16 @@ export function App() {
             }}
           >
             <strong style={{ fontSize: 15, color: "#f8fafc" }}>
-              Connect to {pairingPeer.name}
+              {t.session.pairingModalTitle} {pairingPeer.name}
             </strong>
-            <span style={{ fontSize: 12, color: "#94a3b8" }}>
-              Enter the 6-digit PIN displayed on the remote device's screen.
-            </span>
+            <span style={{ fontSize: 12, color: "#94a3b8" }}>{t.session.pairingModalDesc}</span>
             <input
               autoFocus
               type="text"
               maxLength={6}
               value={pairingInput}
               onChange={(e) => setPairingInput(e.target.value.replace(/[^0-9]/g, ""))}
-              placeholder="e.g. 482190"
+              placeholder={t.session.pairingModalPlaceholder}
               style={{
                 padding: "10px 14px",
                 background: "#080c14",
@@ -2047,10 +1510,10 @@ export function App() {
             />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button type="button" onClick={() => setPairingPeer(null)}>
-                Cancel
+                {t.common.cancel}
               </button>
               <button type="submit" className="primary">
-                Connect
+                {t.devices.connect}
               </button>
             </div>
           </form>
