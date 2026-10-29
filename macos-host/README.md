@@ -346,7 +346,7 @@ viewer's **Scan** browses that service and fills in the address and port.
 as soon as a Mac is known; the checkbox disables it, and the manual
 **Scan → Connect** flow still works. A typed IP works if multicast DNS is
 blocked. This service is separate from macOS Screen Sharing's `_rfb._tcp`;
-the RFB path keeps using port 5900 and the existing session code.
+This is the only streaming path; RFB support was removed.
 
 ## Protocol
 

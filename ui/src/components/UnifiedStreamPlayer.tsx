@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FC, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { toLengthPrefixed } from "../lib/hevc";
-import { parseRfbFrame } from "../lib/rfbFrame";
 import { TileOpusPlayer } from "../lib/tileAudio";
 import { probeOpusDecoder } from "../lib/opusAudio";
 import type { PeerDevice, OrchardStreamInfo, StreamMetrics } from "../types/ipc";
@@ -50,7 +49,6 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
 }) => {
   const { t } = useI18n();
   const streamId = propStreamId || peer.id;
-  const isOrchardStream = peer.protocol === "orchard-stream";
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -120,13 +118,11 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const toggleMode = useCallback(() => {
     setMode((prev) => {
       const next = prev === "desk" ? "game" : "desk";
-      if (isOrchardStream) {
-        const targetBitrate = next === "game" ? 80_000 : 50_000;
-        void ipc("set_orchard_bitrate", { bitrateKbps: targetBitrate, streamId }).catch(warnOnReject("set_bitrate"));
-      }
+      const targetBitrate = next === "game" ? 80_000 : 50_000;
+      void ipc("set_orchard_bitrate", { bitrateKbps: targetBitrate, streamId }).catch(warnOnReject("set_bitrate"));
       return next;
     });
-  }, [isOrchardStream, streamId]);
+  }, [streamId]);
 
   // Probe audio support
   useEffect(() => {
@@ -174,9 +170,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
     };
   }, [mode]);
 
-  // Gamepad API Polling (Active when focused & OrchardStream)
+  // Gamepad API Polling (active when focused)
   useEffect(() => {
-    if (!isOrchardStream || !focused) {
+    if (!focused) {
       return;
     }
 
@@ -239,7 +235,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
 
     animId = requestAnimationFrame(pollGamepad);
     return () => cancelAnimationFrame(animId);
-  }, [isOrchardStream, focused, streamId, activeGamepadName]);
+  }, [focused, streamId, activeGamepadName]);
 
   // FPS Telemetry Timer
   useEffect(() => {
@@ -252,24 +248,20 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         frameCountRef.current = 0;
         lastFpsTimeRef.current = now;
       }
-      if (isOrchardStream) {
-        ipc("get_orchard_stream_metrics", { streamId })
-          .then((m) => {
-            if (m) {
-              setStreamMetrics(m);
-              if (m.rttMs) setRttMsVal(Math.round(m.rttMs));
-            }
-          })
-          .catch(warnOnReject("get_orchard_stream_metrics"));
-      }
+      ipc("get_orchard_stream_metrics", { streamId })
+        .then((m) => {
+          if (m) {
+            setStreamMetrics(m);
+            if (m.rttMs) setRttMsVal(Math.round(m.rttMs));
+          }
+        })
+        .catch(warnOnReject("get_orchard_stream_metrics"));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [isOrchardStream, streamId]);
+  }, [streamId]);
 
   // Handle OrchardStream Setup
   useEffect(() => {
-    if (!isOrchardStream) return;
-
     let cancelled = false;
 
     const frameChannel = new Channel<ArrayBuffer>();
@@ -411,52 +403,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         .then(() => ipc("disconnect_orchard_stream", { streamId }))
         .catch(warnOnReject("disconnect"));
     };
-  }, [isOrchardStream, peer.host, peer.port, streamId, pairingCode, renderPendingFrame]);
-
-  // Handle RFB Setup
-  useEffect(() => {
-    if (isOrchardStream) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    let cancelled = false;
-    const channelId = `rfb-${streamId}-${Date.now()}`;
-    const frameChannel = new Channel<ArrayBuffer>();
-
-    frameChannel.onmessage = (buf) => {
-      if (cancelled) return;
-      const frame = parseRfbFrame(buf);
-      if (!frame) return;
-      frameCountRef.current += 1;
-      if (canvas.width !== frame.width) canvas.width = frame.width;
-      if (canvas.height !== frame.height) canvas.height = frame.height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      for (const rect of frame.rects) {
-        try {
-          const imgData = new ImageData(rect.rgba, rect.width, rect.height);
-          ctx.putImageData(imgData, rect.x, rect.y);
-        } catch (err: unknown) {
-          console.debug("rfb render error", err);
-        }
-      }
-    };
-
-    void ipc("stream_frames", {
-      macId: streamId,
-      channelId,
-      onFrame: frameChannel,
-    })
-      .then(() => {
-        if (!cancelled) setStatus("live");
-      })
-      .catch(warnOnReject("stream_frames"));
-
-    return () => {
-      cancelled = true;
-      void ipc("detach_frame_stream", { macId: streamId, channelId }).catch(warnOnReject("detach_frame_stream"));
-    };
-  }, [isOrchardStream, streamId, peer.width, peer.height]);
+  }, [peer.host, peer.port, streamId, pairingCode, renderPendingFrame]);
 
   // Input Handling: Pointer
   const handlePointerDown = (e: ReactMouseEvent<HTMLCanvasElement>) => {
@@ -478,17 +425,15 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const handlePointerMove = (e: ReactMouseEvent<HTMLCanvasElement>) => {
     if (mode === "game" && isPointerLocked) {
       // Relative movement for gaming (action 4 in OrchardStream protocol)
-      if (isOrchardStream) {
-        void ipc("send_orchard_pointer", {
-          x: e.movementX & 0xffff,
-          y: e.movementY & 0xffff,
-          buttons: buttonsRef.current,
-          action: 4, // Relative Move
-          scrollX: 0,
-          scrollY: 0,
-          streamId,
-        }).catch(warnOnReject("orchard_pointer_rel"));
-      }
+      void ipc("send_orchard_pointer", {
+        x: e.movementX & 0xffff,
+        y: e.movementY & 0xffff,
+        buttons: buttonsRef.current,
+        action: 4, // Relative Move
+        scrollX: 0,
+        scrollY: 0,
+        streamId,
+      }).catch(warnOnReject("orchard_pointer_rel"));
       return;
     }
 
@@ -515,48 +460,29 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const sendPointer = (e: ReactMouseEvent<HTMLCanvasElement>, action: number) => {
     const { x, y } = pointerPosition(e.clientX, e.clientY);
 
-    if (isOrchardStream) {
-      void ipc("send_orchard_pointer", {
-        x,
-        y,
-        buttons: buttonsRef.current,
-        action,
-        scrollX: 0,
-        scrollY: 0,
-        streamId,
-      }).catch(warnOnReject("orchard_pointer"));
-    } else {
-      void ipc("send_pointer_event", {
-        macId: streamId,
-        buttonMask: buttonsRef.current,
-        x,
-        y,
-      }).catch(warnOnReject("rfb_pointer"));
-    }
+    void ipc("send_orchard_pointer", {
+      x,
+      y,
+      buttons: buttonsRef.current,
+      action,
+      scrollX: 0,
+      scrollY: 0,
+      streamId,
+    }).catch(warnOnReject("orchard_pointer"));
   };
 
   const handleWheel = (e: ReactWheelEvent<HTMLCanvasElement>) => {
     const { x, y } = pointerPosition(e.clientX, e.clientY);
 
-    if (isOrchardStream) {
-      void ipc("send_orchard_pointer", {
-        x,
-        y,
-        buttons: buttonsRef.current,
-        action: 0,
-        scrollX: e.deltaX,
-        scrollY: -e.deltaY,
-        streamId,
-      }).catch(warnOnReject("orchard_wheel"));
-    } else {
-      void ipc("send_wheel_event", {
-        macId: streamId,
-        x,
-        y,
-        deltaX: e.deltaX,
-        deltaY: e.deltaY,
-      }).catch(warnOnReject("rfb_wheel"));
-    }
+    void ipc("send_orchard_pointer", {
+      x,
+      y,
+      buttons: buttonsRef.current,
+      action: 0,
+      scrollX: e.deltaX,
+      scrollY: -e.deltaY,
+      streamId,
+    }).catch(warnOnReject("orchard_wheel"));
   };
 
   // Keyboard Handling
@@ -571,42 +497,24 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         e.preventDefault();
       }
     }
-    if (isOrchardStream) {
-      heldKeysRef.current.set(e.code, e.key.length === 1 ? e.key : null);
-      void ipc("send_orchard_key", {
-        domCode: e.code,
-        keyChar: e.key.length === 1 ? e.key : null,
-        down: true,
-        streamId,
-      }).catch(warnOnReject("orchard_key_down"));
-    } else {
-      void ipc("send_windows_key", {
-        macId: streamId,
-        domCode: e.code,
-        keyChar: e.key.length === 1 ? e.key : null,
-        down: true,
-      }).catch(warnOnReject("rfb_key_down"));
-    }
+    heldKeysRef.current.set(e.code, e.key.length === 1 ? e.key : null);
+    void ipc("send_orchard_key", {
+      domCode: e.code,
+      keyChar: e.key.length === 1 ? e.key : null,
+      down: true,
+      streamId,
+    }).catch(warnOnReject("orchard_key_down"));
   };
 
   const handleKeyUp = (e: ReactKeyboardEvent) => {
-    if (isOrchardStream) {
-      const prevChar = heldKeysRef.current.get(e.code) ?? (e.key.length === 1 ? e.key : null);
-      heldKeysRef.current.delete(e.code);
-      void ipc("send_orchard_key", {
-        domCode: e.code,
-        keyChar: prevChar,
-        down: false,
-        streamId,
-      }).catch(warnOnReject("orchard_key_up"));
-    } else {
-      void ipc("send_windows_key", {
-        macId: streamId,
-        domCode: e.code,
-        keyChar: e.key.length === 1 ? e.key : null,
-        down: false,
-      }).catch(warnOnReject("rfb_key_up"));
-    }
+    const prevChar = heldKeysRef.current.get(e.code) ?? (e.key.length === 1 ? e.key : null);
+    heldKeysRef.current.delete(e.code);
+    void ipc("send_orchard_key", {
+      domCode: e.code,
+      keyChar: prevChar,
+      down: false,
+      streamId,
+    }).catch(warnOnReject("orchard_key_up"));
   };
 
   return (
@@ -695,7 +603,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
           >
             {streamInfo ? `${streamInfo.width}×${streamInfo.height} · ${streamInfo.codec.toUpperCase()}` : `${peer.width}×${peer.height}`}
             {rttMsVal > 0 ? ` · ${rttMsVal}ms` : ""}
-            {fpsVal > 0 ? ` · ${fpsVal} ${isOrchardStream ? "received frames/s" : "update batches/s"}` : ""}
+            {fpsVal > 0 ? ` · ${fpsVal} received frames/s` : ""}
           </span>
         </div>
 
@@ -926,7 +834,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 8px", fontSize: 10, color: "#94a3b8" }}>
                     <div>🖥️ Host Encode: <strong style={{ color: "#f8fafc" }}>{hostMs === null ? "—" : `${hostMs}ms`}</strong></div>
-                    <div>🌐 Network RTT: <strong style={{ color: "#f8fafc" }}>{isOrchardStream && rttMsVal > 0 ? `${rttMsVal}ms` : "Unmeasured"}</strong></div>
+                    <div>🌐 Network RTT: <strong style={{ color: "#f8fafc" }}>{rttMsVal > 0 ? `${rttMsVal}ms` : "Unmeasured"}</strong></div>
                     <div>⚡ Client Decode: <strong style={{ color: "#f8fafc" }}>{decodeMs === null ? "—" : `${decodeMs}ms`}</strong></div>
                     <div>🎯 Display latency: <strong style={{ color: "#f8fafc" }}>Unmeasured</strong></div>
                   </div>
@@ -937,12 +845,12 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
             {/* Technical Parameters */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 10, color: "#94a3b8" }}>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
-                <span>{isOrchardStream ? "Received frames / sec:" : "Update batches / sec:"}</span>
+                <span>Received frames / sec:</span>
                 <strong style={{ color: "#f8fafc" }}>{fpsVal} · {streamInfo ? `${streamInfo.width}×${streamInfo.height}` : `${peer.width}×${peer.height}`}</strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Codec & Protocol:</span>
-                <strong style={{ color: "#f8fafc" }}>{isOrchardStream ? `${streamInfo?.codec?.toUpperCase() || "Unknown"} · ${streamInfo?.transport?.toUpperCase() || "Unknown"}` : "RFB · TCP"}</strong>
+                <strong style={{ color: "#f8fafc" }}>{`${streamInfo?.codec?.toUpperCase() || "Unknown"} · ${streamInfo?.transport?.toUpperCase() || "Unknown"}`}</strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Active Mode:</span>

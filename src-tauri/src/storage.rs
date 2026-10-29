@@ -95,7 +95,7 @@ mod tests {
             host: "192.168.1.50".into(),
             port: 5900,
             os_kind: "windows".into(),
-            protocol: "rfb".into(),
+            protocol: "orchard-stream".into(),
             width: 2560,
             height: 1440,
             rtt_ms: Some(1.2),

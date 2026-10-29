@@ -46,7 +46,6 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
   };
 
   const isOnline = device.connected || device.rttMs !== null;
-  const isStream = device.protocol === 'orchard-stream';
 
   return (
     <div
@@ -204,15 +203,15 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
           <span
             style={{
               fontSize: 11,
-              color: isStream ? tokens.colors.accentText : tokens.colors.textSecondary,
-              backgroundColor: isStream ? tokens.colors.accentSubtle : tokens.colors.bgSurfaceSubtle,
-              border: `1px solid ${isStream ? 'rgba(59, 130, 246, 0.25)' : tokens.colors.borderSubtle}`,
+              color: tokens.colors.accentText,
+              backgroundColor: tokens.colors.accentSubtle,
+              border: '1px solid rgba(59, 130, 246, 0.25)',
               padding: '2px 7px',
               borderRadius: tokens.radius.pill,
               fontWeight: 500,
             }}
           >
-            {isStream ? 'OrchardStream' : 'RFB'}
+            OrchardStream
           </span>
 
           {/* Resolution Badge */}

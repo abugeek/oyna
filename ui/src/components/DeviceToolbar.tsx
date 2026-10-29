@@ -3,7 +3,7 @@ import { SearchIcon, ScanIcon, PlusIcon, GridIcon, ListIcon } from '../design/ic
 import { tokens } from '../design/tokens';
 import { useI18n } from '../design/i18n';
 
-export type DeviceFilter = 'all' | 'macos' | 'windows' | 'saved';
+export type DeviceFilter = 'all' | 'macos' | 'windows';
 export type ViewMode = 'grid' | 'list';
 
 interface DeviceToolbarProps {
@@ -43,7 +43,6 @@ export const DeviceToolbar: React.FC<DeviceToolbarProps> = ({
     { id: 'all', label: t.devices.filterAll },
     { id: 'macos', label: t.devices.filterMac },
     { id: 'windows', label: t.devices.filterWindows },
-    { id: 'saved', label: t.devices.filterSaved },
   ];
 
   return (

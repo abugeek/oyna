@@ -17,8 +17,8 @@
    - Use `Result` and `Option` combinators, `?`, or explicit fallback handling.
 
 ## 3. Mandatory Testing Standards
-1. **RFB Protocol & Decoders**:
-   - Every decoding function (ZRLE, Zlib, Cursor, DesktopSize) must have unit test coverage verifying boundary conditions and stream resumption.
+1. **OrchardStream Protocol & Codecs**:
+   - Packet framing, FEC recovery, and codec negotiation must have unit test coverage verifying boundary conditions and loss recovery.
 2. **Input Bridge**:
    - Modifier swaps, keycode translation, and gesture sequences must be verified via unit tests in `mac-input-bridge`.
 3. **Discovery & Deduplication**:

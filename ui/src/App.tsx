@@ -13,27 +13,12 @@ import { SettingsView } from "./components/SettingsView";
 import { tokens } from "./design/tokens";
 import { useI18n } from "./design/i18n";
 import { DevicesIcon } from "./design/icons";
-import type {
-  MacSystemGesture,
-  OrchardHostInfo,
-  PeerDevice,
-  SavedPeerProfile,
-  PeerOsKind,
-} from "./types/ipc";
+import type { MacSystemGesture, PeerDevice, PeerOsKind } from "./types/ipc";
 import { ipc, onIpcEvent, warnOnReject } from "./lib/ipc";
 
-function detectOsKind(isApple: boolean, desktopName: string, selectedKind: PeerOsKind): PeerOsKind {
-  if (selectedKind && selectedKind !== "unknown") return selectedKind;
-  if (isApple) return "macos";
-  const lower = desktopName.toLowerCase();
-  if (lower.includes("windows") || lower.includes("tightvnc") || lower.includes("ultravnc")) {
-    return "windows";
-  }
-  if (lower.includes("linux") || lower.includes("x11vnc") || lower.includes("tigervnc") || lower.includes("wayvnc") || lower.includes("gnome")) {
-    return "linux";
-  }
-  return "unknown";
-}
+const peerIdFor = (host: string, port: number) => `orchard-${host}:${port}`;
+/** Stream id the viewer tile registers with the Rust stream manager. */
+const streamIdFor = (peerId: string) => `tile-${peerId}`;
 
 function getOsBadge(osKind?: PeerOsKind) {
   switch (osKind) {
@@ -47,11 +32,6 @@ function getOsBadge(osKind?: PeerOsKind) {
       return "🖥️ Host";
   }
 }
-
-// Auto-reconnect policy: exponential backoff, capped at 10s between attempts.
-const MAX_AUTO_RECONNECT_ATTEMPTS = 6;
-const AUTO_RECONNECT_BASE_DELAY_MS = 1000;
-const AUTO_RECONNECT_MAX_DELAY_MS = 10_000;
 
 export function App() {
   const { t } = useI18n();
@@ -96,12 +76,10 @@ export function App() {
     if (q) {
       const matchName = p.name.toLowerCase().includes(q);
       const matchHost = p.host.toLowerCase().includes(q);
-      const matchProtocol = (p.protocol || "").toLowerCase().includes(q);
-      if (!matchName && !matchHost && !matchProtocol) return false;
+      if (!matchName && !matchHost) return false;
     }
     if (deviceFilter === "macos" && p.osKind !== "macos") return false;
     if (deviceFilter === "windows" && p.osKind !== "windows") return false;
-    if (deviceFilter === "saved" && !p.hasSavedPassword && !p.savedUsername) return false;
     return true;
   });
 
@@ -120,140 +98,20 @@ export function App() {
   const triggerGesture = useCallback((gesture: MacSystemGesture) => {
     const currentActive = activePeerIdRef.current;
     if (!currentActive) return;
-    ipc("trigger_mac_gesture", { macId: currentActive, gesture }).catch((err: unknown) => {
-      console.warn("Failed to trigger gesture:", err);
-    });
+    ipc("send_orchard_gesture", { gesture, streamId: streamIdFor(currentActive) }).catch(
+      warnOnReject("send_orchard_gesture"),
+    );
   }, []);
-
-  // Auto-reconnect: Rust suppresses `peer-disconnected` for locally-initiated
-  // disconnects, so any event that reaches the UI is an unexpected drop.
-  // Retry with exponential backoff using the stored credential (RustDesk-style).
-  const autoReconnectRef = useRef<Map<string, { attempts: number; timer: number | null }>>(new Map());
-
-  const cancelAutoReconnect = useCallback((peerId: string) => {
-    const state = autoReconnectRef.current.get(peerId);
-    if (state?.timer != null) {
-      window.clearTimeout(state.timer);
-    }
-    autoReconnectRef.current.delete(peerId);
-  }, []);
-
-  const performAutoReconnect = useCallback(async function attempt(peerId: string): Promise<void> {
-    const peer = peersRef.current.find((p) => p.id === peerId);
-    const state = autoReconnectRef.current.get(peerId);
-    if (!peer) {
-      autoReconnectRef.current.delete(peerId);
-      return;
-    }
-    if (!state) return;
-
-    let password: string | null = null;
-    try {
-      password = await ipc("get_saved_password", { peerId });
-    } catch (err: unknown) {
-      console.warn("Auto-reconnect: failed to read saved password:", err);
-    }
-    if (!password) {
-      autoReconnectRef.current.delete(peerId);
-      setConnectionError(`Connection to ${peer.name} lost. No saved password for auto-reconnect.`);
-      return;
-    }
-
-    try {
-      const info = await ipc("connect_mac", {
-        macId: peerId,
-        host: peer.host,
-        port: peer.port,
-        username: peer.savedUsername?.trim() ? peer.savedUsername.trim() : null,
-        password,
-      });
-      const detectedOs = detectOsKind(info.is_apple_server, info.desktop_name, peer.osKind ?? "unknown");
-      setPeers((prev) =>
-        prev.map((p) =>
-          p.id === peerId
-            ? {
-                ...p,
-                connected: true,
-                width: info.width || p.width,
-                height: info.height || p.height,
-                isAppleServer: info.is_apple_server,
-                osKind: detectedOs,
-              }
-            : p
-        )
-      );
-      setConnectionError(null);
-      autoReconnectRef.current.delete(peerId);
-      console.info(`Auto-reconnected to ${peer.name}`);
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      const next = autoReconnectRef.current.get(peerId);
-      if (!next) return;
-      if (next.attempts >= MAX_AUTO_RECONNECT_ATTEMPTS) {
-        autoReconnectRef.current.delete(peerId);
-        setConnectionError(
-          `Auto-reconnect to ${peer.name} failed after ${next.attempts} attempts: ${errMsg}`
-        );
-        return;
-      }
-      const delay = Math.min(
-        AUTO_RECONNECT_BASE_DELAY_MS * 2 ** (next.attempts - 1),
-        AUTO_RECONNECT_MAX_DELAY_MS
-      );
-      next.timer = window.setTimeout(() => {
-        void attempt(peerId);
-      }, delay);
-      setConnectionError(
-        `Reconnecting to ${peer.name} (attempt ${next.attempts + 1}/${MAX_AUTO_RECONNECT_ATTEMPTS})…`
-      );
-    }
-  }, []);
-
-  const scheduleAutoReconnect = useCallback(
-    (peerId: string) => {
-      const peer = peersRef.current.find((p) => p.id === peerId);
-      if (!peer) return;
-      if (!peer.hasSavedPassword) {
-        // Without a stored credential a silent retry can never authenticate.
-        return;
-      }
-      const state = autoReconnectRef.current.get(peerId) ?? { attempts: 0, timer: null };
-      const delay = Math.min(
-        AUTO_RECONNECT_BASE_DELAY_MS * 2 ** state.attempts,
-        AUTO_RECONNECT_MAX_DELAY_MS
-      );
-      state.attempts += 1;
-      if (state.timer != null) {
-        window.clearTimeout(state.timer);
-      }
-      state.timer = window.setTimeout(() => {
-        void performAutoReconnect(peerId);
-      }, delay);
-      autoReconnectRef.current.set(peerId, state);
-      setConnectionError(
-        `Connection to ${peer.name} lost — reconnecting (attempt ${state.attempts}/${MAX_AUTO_RECONNECT_ATTEMPTS})…`
-      );
-    },
-    [performAutoReconnect]
-  );
 
   const handleScanLan = useCallback(async () => {
     setScanning(true);
     try {
-      // Run the two mDNS browses one after the other: started together, the
-      // second one can miss hosts (a freshly registered Android phone, for one).
-      const discovered = await ipc("discover_macs");
-      const orchardHosts = await ipc("discover_orchard_hosts", { timeoutMs: 3500 }).catch(
-        (err: unknown) => {
-          console.warn("OrchardStream discovery failed:", err);
-          return [] as OrchardHostInfo[];
-        },
-      );
+      const orchardHosts = await ipc("discover_orchard_hosts", { timeoutMs: 3500 });
       if (orchardHosts.length > 0) {
         setPeers((prev) => {
           const nextList = [...prev];
           for (const h of orchardHosts) {
-            const id = `orchard-${h.ip}:${h.port}`;
+            const id = peerIdFor(h.ip, h.port);
             const idx = nextList.findIndex((p) => p.id === id);
             const existing = idx >= 0 ? nextList[idx] : undefined;
             if (existing) {
@@ -269,7 +127,6 @@ export function App() {
                 rttMs: null,
                 connected: false,
                 osKind: "unknown",
-                protocol: "orchard-stream",
                 paired: h.paired ?? false,
                 pairingUnknown: h.security === "unknown",
               });
@@ -278,140 +135,21 @@ export function App() {
           return nextList;
         });
       }
-      if (discovered.length > 0) {
-        setPeers((prev) => {
-          const nextList = [...prev];
-          for (const d of discovered) {
-            const osKind: PeerOsKind = d.is_apple_screen_sharing ? "macos" : "unknown";
-            const canonicalId = `peer-${(d.hostname || d.ip).replace(/[^a-zA-Z0-9]/g, "-")}:${d.port || 5900}`;
-            const existingIdx = nextList.findIndex(
-              (p) =>
-                p.id === canonicalId ||
-                p.host === d.ip ||
-                (d.hostname && p.host.toLowerCase() === d.hostname.toLowerCase()) ||
-                (d.alternate_ips && d.alternate_ips.includes(p.host))
-            );
-
-            if (existingIdx >= 0) {
-              const existing = nextList[existingIdx];
-              if (existing) {
-                nextList[existingIdx] = {
-                  ...existing,
-                  rttMs: d.rtt_ms ?? existing.rttMs,
-                  isAppleServer: d.is_apple_screen_sharing,
-                  osKind: existing.osKind !== "unknown" ? existing.osKind : osKind,
-                };
-              }
-            } else {
-              const newPeer: PeerDevice = {
-                id: canonicalId,
-                name: d.instance_name || (d.is_apple_screen_sharing ? `macOS Host (${d.ip})` : `Remote Host (${d.ip})`),
-                host: d.ip,
-                port: d.port || 5900,
-                width: 1920,
-                height: 1080,
-                rttMs: d.rtt_ms ?? null,
-                connected: false,
-                isAppleServer: d.is_apple_screen_sharing,
-                osKind,
-              };
-              nextList.push(newPeer);
-            }
-          }
-          return nextList;
-        });
-        if (!activePeerIdRef.current && discovered.length > 0) {
-          const firstDiscovered = discovered[0];
-          if (firstDiscovered) {
-            setActivePeerId(`peer-${(firstDiscovered.hostname || firstDiscovered.ip).replace(/[^a-zA-Z0-9]/g, "-")}:${firstDiscovered.port || 5900}`);
-          }
-        }
-      }
     } catch (err: unknown) {
-      console.error("Failed to discover LAN peers:", err);
+      console.error("Failed to discover OrchardStream hosts:", err);
     } finally {
       setScanning(false);
     }
   }, []);
 
-  // Load saved peers from local disk on startup and auto-scan LAN
+  // Scan the LAN for hosts on startup.
   useEffect(() => {
-    let cancelled = false;
-    ipc("list_saved_peers")
-      .then((saved) => {
-        if (cancelled) return;
-        if (saved && saved.length > 0) {
-          const mapped: PeerDevice[] = saved.map((p) => ({
-            id: p.id,
-            name: p.name,
-            host: p.host,
-            port: p.port,
-            connected: false,
-            width: p.width || 1920,
-            height: p.height || 1080,
-            rttMs: p.rttMs ?? null,
-            hasSavedPassword: p.hasSavedPassword,
-            savedUsername: p.savedUsername,
-            osKind: (p.osKind as PeerOsKind) || "macos",
-          }));
-          setPeers(mapped);
-          const first = mapped[0];
-          if (first) {
-            setActivePeerId(first.id);
-          }
-        }
-        void handleScanLan();
-      })
-      .catch((err: unknown) => {
-        console.warn("Failed to load saved peers on startup:", err);
-        if (!cancelled) void handleScanLan();
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    const timer = window.setTimeout(() => void handleScanLan(), 0);
+    return () => window.clearTimeout(timer);
   }, [handleScanLan]);
 
-  // Listen to remote resize, disconnect, and clipboard updates
+  // Keys and system gestures caught by the Windows keyboard hook go to the focused stream.
   useEffect(() => {
-    const unlistenResized = onIpcEvent("peer-resized", (event) => {
-      const { mac_id, width, height } = event.payload;
-      setPeers((prev) =>
-        prev.map((p) => (p.id === mac_id ? { ...p, width, height } : p))
-      );
-    });
-
-    const unlistenDisconnected = onIpcEvent("peer-disconnected", (event) => {
-      const { mac_id, reason } = event.payload;
-      setPeers((prev) =>
-        prev.map((p) => (p.id === mac_id ? { ...p, connected: false } : p))
-      );
-      if (reason && !reason.includes("cleanly")) {
-        setConnectionError(`Peer ${mac_id} disconnected: ${reason}`);
-      }
-      scheduleAutoReconnect(mac_id);
-    });
-
-    const unlistenClipboard = onIpcEvent("mac-clipboard-update", (event) => {
-      if (event.payload.text) {
-        lastCopiedTextRef.current = event.payload.text;
-        navigator.clipboard.writeText(event.payload.text).catch((err: unknown) => {
-          console.warn("Failed to write to local clipboard:", err);
-        });
-      }
-    });
-
-
-    const unlistenHostClipboard = onIpcEvent("host-clipboard-update", (event) => {
-      if (event.payload.text) {
-        lastCopiedTextRef.current = event.payload.text;
-        navigator.clipboard.writeText(event.payload.text).catch((err: unknown) => {
-          console.warn("Failed to write to local clipboard from host update:", err);
-        });
-      }
-    });
-
-
     const unlistenHook = onIpcEvent("hook-key-event", (event) => {
       const payload = event.payload;
       const currentActive = activePeerIdRef.current;
@@ -425,33 +163,21 @@ export function App() {
         }
         triggerGesture(mappedGesture);
       } else if (payload.type === "key" && payload.dom_code !== undefined && payload.down !== undefined) {
-        ipc("send_windows_key", {
-          macId: currentActive,
+        ipc("send_orchard_key", {
           domCode: payload.dom_code,
           keyChar: null,
           down: payload.down,
-        }).catch(warnOnReject("send_windows_key"));
+          streamId: streamIdFor(currentActive),
+        }).catch(warnOnReject("send_orchard_key"));
       }
     });
 
     return () => {
-      unlistenResized.then((fn) => fn()).catch((err: unknown) => {
-        console.warn("Failed to unlisten from peer-resized:", err);
-      });
-      unlistenDisconnected.then((fn) => fn()).catch((err: unknown) => {
-        console.warn("Failed to unlisten from peer-disconnected:", err);
-      });
-      unlistenClipboard.then((fn) => fn()).catch((err: unknown) => {
-        console.warn("Failed to unlisten from mac-clipboard-update:", err);
-      });
-      unlistenHostClipboard.then((fn) => fn()).catch((err: unknown) => {
-        console.warn("Failed to unlisten from host-clipboard-update:", err);
-      });
       unlistenHook.then((fn) => fn()).catch((err: unknown) => {
         console.warn("Failed to unlisten from hook-key-event:", err);
       });
     };
-  }, [triggerGesture, scheduleAutoReconnect]);
+  }, [triggerGesture]);
 
   const activePeer = peers.find((p) => p.id === activePeerId) ?? peers[0] ?? null;
   const isWindowsOrLinux = activePeer?.osKind === "windows" || activePeer?.osKind === "linux";
@@ -470,9 +196,9 @@ export function App() {
         const text = await navigator.clipboard.readText();
         if (text && text !== lastCopiedTextRef.current) {
           lastCopiedTextRef.current = text;
-          ipc("send_clipboard_to_mac", { macId: activePeer.id, text }).catch((err: unknown) => {
-            console.warn("Failed to send clipboard to peer:", err);
-          });
+          ipc("send_orchard_clipboard", { text, streamId: streamIdFor(activePeer.id) }).catch(
+            warnOnReject("send_orchard_clipboard"),
+          );
         }
       } catch {
         // Clipboard read may be blocked if document focus is restricted
@@ -489,9 +215,6 @@ export function App() {
       if (e.ctrlKey && e.code === "Backquote") {
         e.preventDefault();
         const currentActive = activePeerIdRef.current;
-        if (currentActive) {
-          ipc("release_all_keys", { macId: currentActive }).catch(warnOnReject("release_all_keys"));
-        }
         const currentPeers = peersRef.current;
         if (currentPeers.length > 0) {
           const idx = currentPeers.findIndex((p) => p.id === currentActive);
@@ -539,134 +262,51 @@ export function App() {
   }, [toggleFullscreen]);
 
   const handleConnectSubmit = async (values: ConnectFormValues) => {
-    if (values.protocol === "orchard-stream") {
-      const id = `orchard-${values.host}:${values.port}`;
-      const code = values.password.trim();
-      setPeers((prev) =>
-        prev.some((p) => p.id === id)
-          ? prev.map((p) => (p.id === id ? { ...p, connected: true, paired: code.length > 0 } : p))
-          : [
-              ...prev,
-              {
-                id,
-                name: values.name || values.host,
-                host: values.host,
-                port: values.port,
-                width: 1920,
-                height: 1080,
-                rttMs: null,
-                connected: true,
-                osKind: values.osKind,
-                protocol: "orchard-stream",
-                paired: code.length > 0,
-              },
-            ],
-      );
-      if (code) {
-        setStreamPairing((prev) => ({ ...prev, [id]: code }));
-      }
-      setActivePeerId(id);
-      return;
+    const id = peerIdFor(values.host, values.port);
+    const code = values.password.trim();
+    setPeers((prev) =>
+      prev.some((p) => p.id === id)
+        ? prev.map((p) => (p.id === id ? { ...p, connected: true, paired: code.length > 0 } : p))
+        : [
+            ...prev,
+            {
+              id,
+              name: values.name || values.host,
+              host: values.host,
+              port: values.port,
+              width: 1920,
+              height: 1080,
+              rttMs: null,
+              connected: true,
+              osKind: "unknown",
+              paired: code.length > 0,
+            },
+          ],
+    );
+    if (code) {
+      setStreamPairing((prev) => ({ ...prev, [id]: code }));
     }
-    const targetId = connectTarget?.id ?? `peer-${Date.now()}`;
-    cancelAutoReconnect(targetId);
-    try {
-      const info = await ipc("connect_mac", {
-        macId: targetId,
-        host: values.host,
-        port: values.port,
-        username: values.username.trim() ? values.username.trim() : null,
-        password: values.password,
-      });
-
-      const detectedOs = detectOsKind(info.is_apple_server, info.desktop_name, values.osKind);
-      const passwordPersisted = values.rememberPassword && values.password.length > 0;
-      const updatedPeer: PeerDevice = {
-        id: targetId,
-        name: values.name || info.desktop_name || values.host,
-        host: values.host,
-        port: values.port,
-        width: info.width || 1920,
-        height: info.height || 1080,
-        rttMs: connectTarget?.rttMs ?? 0.5,
-        connected: true,
-        isAppleServer: info.is_apple_server,
-        osKind: detectedOs,
-        hasSavedPassword: passwordPersisted,
-        savedUsername: values.username,
-      };
-
-      setPeers((prev) => {
-        const exists = prev.some((p) => p.id === targetId);
-        return exists ? prev.map((p) => (p.id === targetId ? updatedPeer : p)) : [...prev, updatedPeer];
-      });
-      setActivePeerId(targetId);
-
-      // Save to persistent storage and keychain
-      const profile: SavedPeerProfile = {
-        id: updatedPeer.id,
-        name: updatedPeer.name,
-        host: updatedPeer.host,
-        port: updatedPeer.port,
-        osKind: detectedOs,
-        protocol: "rfb",
-        width: updatedPeer.width,
-        height: updatedPeer.height,
-        rttMs: updatedPeer.rttMs,
-        savedUsername: values.username || null,
-        hasSavedPassword: passwordPersisted,
-        isFavorite: false,
-        lastConnectedAt: Date.now(),
-      };
-
-      ipc("upsert_saved_peer", {
-        profile,
-        password: passwordPersisted ? values.password : null,
-      }).catch((err: unknown) => {
-        console.warn("Failed to persist peer profile:", err);
-      });
-    } catch (err: unknown) {
-      console.error("Failed to connect to peer:", err);
-      const errMsg = err instanceof Error ? err.message : String(err);
-      setConnectionError(`Connection to ${values.host} failed: ${errMsg}`);
-      throw err;
-    }
+    setActivePeerId(id);
   };
 
   const handleDisconnectPeer = async (peerId: string) => {
-    cancelAutoReconnect(peerId);
-    if (peersRef.current.find((p) => p.id === peerId)?.protocol === "orchard-stream") {
-      // The tile disconnects its own stream when it unmounts.
-      setPeers((prev) => prev.map((p) => (p.id === peerId ? { ...p, connected: false } : p)));
-      return;
-    }
-    try {
-      await ipc("disconnect_mac", { macId: peerId });
-      setPeers((prev) =>
-        prev.map((p) => (p.id === peerId ? { ...p, connected: false } : p))
-      );
-    } catch (err: unknown) {
-      console.warn("Failed to disconnect peer:", err);
-    }
+    // The tile disconnects its own stream when it unmounts.
+    setPeers((prev) => prev.map((p) => (p.id === peerId ? { ...p, connected: false } : p)));
   };
 
   const triggerSnapshot = () => {
     window.dispatchEvent(new CustomEvent("orchard-snapshot"));
   };
 
-  /** One entry point for every device: OrchardStream hosts become tiles in the grid, RFB hosts open the connect dialog. */
+  /** One entry point for every device: hosts become tiles in the grid, asking for a pairing code first when needed. */
   const openPeer = (peer: PeerDevice) => {
-    if (peer.protocol === "orchard-stream") {
-      if ((peer.paired || peer.pairingUnknown) && !streamPairing[peer.id]) {
-        setPairingInput("");
-        setPairingPeer(peer);
-        return;
-      }
-      setPeers((prev) => prev.map((p) => (p.id === peer.id ? { ...p, connected: true } : p)));
-      setActivePeerId(peer.id);
+    if ((peer.paired || peer.pairingUnknown) && !streamPairing[peer.id]) {
+      setPairingInput("");
+      setPairingPeer(peer);
       return;
     }
-    setConnectTarget(peer);
+    setPeers((prev) => prev.map((p) => (p.id === peer.id ? { ...p, connected: true } : p)));
+    setActivePeerId(peer.id);
   };
 
   const handleQuickConnect = (inputStr: string) => {
@@ -704,7 +344,7 @@ export function App() {
 
     if (!host) return;
 
-    const id = `orchard-${host}:${port}`;
+    const id = peerIdFor(host, port);
     if (pin) {
       setStreamPairing((prev) => ({ ...prev, [id]: pin }));
     }
@@ -718,7 +358,6 @@ export function App() {
       height: 1080,
       rttMs: null,
       connected: true,
-      protocol: "orchard-stream",
       paired: pin !== null,
       osKind: "unknown",
     };
@@ -739,7 +378,7 @@ export function App() {
       <UnifiedStreamPlayer
         key={peer.id}
         peer={peer}
-        streamId={peer.protocol === "orchard-stream" ? `tile-${peer.id}` : peer.id}
+        streamId={streamIdFor(peer.id)}
         pairingCode={streamPairing[peer.id]}
         focused={peer.id === activePeerId}
         onFocus={() => setActivePeerId(peer.id)}
@@ -751,34 +390,15 @@ export function App() {
     );
   };
 
-  const handleRemovePeer = async (peerId: string) => {
-    cancelAutoReconnect(peerId);
-    const removed = peersRef.current.find((p) => p.id === peerId);
-    if (removed?.protocol === "orchard-stream") {
-      // Discovered, never saved or connected through the RFB session layer.
-      setPeers((prev) => prev.filter((p) => p.id !== peerId));
-      if (activePeerId === peerId) {
-        setActivePeerId(null);
-      }
-      return;
-    }
-    try {
-      await ipc("disconnect_mac", { macId: peerId }).catch(warnOnReject("disconnect_mac"));
-      await ipc("remove_saved_peer", { peerId });
-      setPeers((prev) => prev.filter((p) => p.id !== peerId));
-      if (activePeerId === peerId) {
-        setActivePeerId(null);
-      }
-    } catch (err: unknown) {
-      console.warn("Failed to remove peer:", err);
+  const handleRemovePeer = (peerId: string) => {
+    setPeers((prev) => prev.filter((p) => p.id !== peerId));
+    if (activePeerId === peerId) {
+      setActivePeerId(null);
     }
   };
 
   const toggleTerminalMode = async () => {
     if (activePeer) {
-      ipc("release_all_keys", { macId: activePeer.id }).catch((err: unknown) => {
-        console.warn("Failed to release keys on terminal mode toggle:", err);
-      });
       const next = !terminalPassthrough;
       setManualPassthroughMap((prev) => ({ ...prev, [activePeer.id]: next }));
       try {
@@ -802,7 +422,7 @@ export function App() {
             id: `peer-${Date.now()}`,
             name: "",
             host: "",
-            port: 5900,
+            port: 5901,
             width: 1920,
             height: 1080,
             rttMs: null,
@@ -987,7 +607,7 @@ export function App() {
               const visibleIds = new Set(visible.map((p) => p.id));
               const secondaryPeer = isPip ? otherConnected[0] ?? null : null;
               const mounted = peers.filter(
-                (p) => visibleIds.has(p.id) || (p.protocol === "orchard-stream" && p.connected),
+                (p) => visibleIds.has(p.id) || p.connected,
               );
               const edgePortalTrigger = edgePortal
                 ? () => {
@@ -1160,7 +780,7 @@ export function App() {
                   id: `peer-${Date.now()}`,
                   name: "",
                   host: "",
-                  port: 5900,
+                  port: 5901,
                   width: 1920,
                   height: 1080,
                   rttMs: null,
@@ -1223,7 +843,7 @@ export function App() {
                     key={peer.id}
                     device={peer}
                     onConnect={openPeer}
-                    onRemove={(id) => void handleRemovePeer(id)}
+                    onRemove={handleRemovePeer}
                   />
                 ))}
               </div>
@@ -1234,7 +854,7 @@ export function App() {
                     key={peer.id}
                     device={peer}
                     onConnect={openPeer}
-                    onRemove={(id) => void handleRemovePeer(id)}
+                    onRemove={handleRemovePeer}
                   />
                 ))}
               </div>
@@ -1274,7 +894,7 @@ export function App() {
             id: `peer-${Date.now()}`,
             name: "",
             host: "",
-            port: 5900,
+            port: 5901,
             width: 1920,
             height: 1080,
             rttMs: null,
@@ -1347,13 +967,9 @@ export function App() {
       {connectTarget && (
         <ConnectModal
           initial={{
-            peerId: connectTarget.id,
             name: connectTarget.name,
             host: connectTarget.host,
             port: connectTarget.port,
-            osKind: connectTarget.osKind,
-            username: connectTarget.savedUsername ?? "",
-            hasSavedPassword: connectTarget.hasSavedPassword,
           }}
           onClose={() => setConnectTarget(null)}
           onSubmit={handleConnectSubmit}

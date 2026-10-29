@@ -112,7 +112,6 @@ orchardpane/
 │   ├── orchard-stream/      # OrchardStream tile codecs & settlement engine
 │   ├── orchard-transport/   # Low-latency UDP/FEC packet transport & JNI bindings
 │   ├── pairing/             # Universal 6-digit PIN pairing & TLS 1.3 identity
-│   ├── rfb-protocol/        # Screen Sharing RFB protocol framing
 │   ├── screen-capture/      # Windows DXGI desktop duplication
 │   ├── stream-policy/       # Dynamic resolution ladder & ABR controller
 │   └── windows-host/        # In-process Windows capture host (NVENC + WMF MFT fallback)

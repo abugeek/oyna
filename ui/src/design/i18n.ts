@@ -19,7 +19,6 @@ export interface Translations {
     filterAll: string;
     filterMac: string;
     filterWindows: string;
-    filterSaved: string;
     connect: string;
     connecting: string;
     connected: string;
@@ -33,8 +32,6 @@ export interface Translations {
     noDevicesHint: string;
     rescan: string;
     latency: string;
-    protocolStream: string;
-    protocolRfb: string;
     removeDevice: string;
     confirmRemove: string;
   };
@@ -96,24 +93,13 @@ export interface Translations {
     connectTitle: string;
     connectToPeer: string;
     connectDesc: string;
-    protocolRfb: string;
-    protocolStream: string;
     deviceLabel: string;
     deviceLabelPlaceholder: string;
     hostnameOrIp: string;
     hostnamePlaceholder: string;
     port: string;
-    targetOs: string;
-    osAuto: string;
-    osMac: string;
-    osWindows: string;
-    osLinux: string;
-    username: string;
-    usernamePlaceholder: string;
-    passwordPin: string;
     pairingCode: string;
     passwordPlaceholder: string;
-    rememberKeychain: string;
     connectingProgress: string;
     connectButton: string;
   };
@@ -250,7 +236,6 @@ const en: Translations = {
     filterAll: 'All',
     filterMac: 'macOS',
     filterWindows: 'Windows',
-    filterSaved: 'Saved',
     connect: 'Connect',
     connecting: 'Connecting…',
     connected: 'Live',
@@ -264,8 +249,6 @@ const en: Translations = {
     noDevicesHint: 'Ensure screen sharing is enabled on your Mac or Windows host, or add a device manually.',
     rescan: 'Scan Network',
     latency: 'Latency',
-    protocolStream: 'OrchardStream',
-    protocolRfb: 'Screen Sharing (RFB)',
     removeDevice: 'Remove',
     confirmRemove: 'Are you sure you want to remove this device?',
   },
@@ -326,25 +309,14 @@ const en: Translations = {
   modal: {
     connectTitle: 'Connect to Remote Device',
     connectToPeer: 'Connect to',
-    connectDesc: 'Connect to any Windows PC, macOS Mac, Linux workstation, or VNC server. Enter account credentials for native Apple Remote Desktop or standard VNC authentication.',
-    protocolRfb: 'Screen Sharing / VNC',
-    protocolStream: 'OrchardStream (low latency)',
+    connectDesc: 'Connect to a computer running OrchardPane. Enter its address and, if the host shows one, the pairing code.',
     deviceLabel: 'Device Label',
     deviceLabelPlaceholder: 'e.g. Studio Workstation, Living Room PC, Mac Mini',
     hostnameOrIp: 'Hostname or IP',
     hostnamePlaceholder: '192.168.1.50 or workstation.local',
     port: 'Port',
-    targetOs: 'Target OS Profile',
-    osAuto: 'Auto-Detect (Recommended)',
-    osMac: 'macOS (Apple Screen Sharing / ARD)',
-    osWindows: 'Windows PC (VNC / RDP / Host)',
-    osLinux: 'Linux (WayVNC / x11vnc / TigerVNC)',
-    username: 'Username (Required for macOS ARD / OS Login)',
-    usernamePlaceholder: 'e.g. alex (leave blank for VNC-only)',
-    passwordPin: 'Password / Access PIN (Optional for Open Hosts)',
     pairingCode: 'Pairing code (kept in memory only)',
     passwordPlaceholder: 'Enter password/PIN, or leave blank for No Auth',
-    rememberKeychain: 'Remember credentials in native OS Keychain',
     connectingProgress: 'Connecting & Handshaking…',
     connectButton: 'Connect',
   },
@@ -481,7 +453,6 @@ const ru: Translations = {
     filterAll: 'Все',
     filterMac: 'macOS',
     filterWindows: 'Windows',
-    filterSaved: 'Сохраненные',
     connect: 'Подключиться',
     connecting: 'Подключение…',
     connected: 'В сети',
@@ -495,8 +466,6 @@ const ru: Translations = {
     noDevicesHint: 'Убедитесь, что общий доступ к экрану включен на Mac или Windows, либо добавьте устройство вручную.',
     rescan: 'Сканировать сеть',
     latency: 'Задержка',
-    protocolStream: 'OrchardStream',
-    protocolRfb: 'Общий доступ (RFB)',
     removeDevice: 'Удалить',
     confirmRemove: 'Вы уверены, что хотите удалить это устройство?',
   },
@@ -557,25 +526,14 @@ const ru: Translations = {
   modal: {
     connectTitle: 'Подключение к удаленному устройству',
     connectToPeer: 'Подключение к',
-    connectDesc: 'Подключение к любому ПК с Windows, Mac, рабочей станции Linux или VNC-серверу. Введите учетные данные для авторизации Apple Remote Desktop или стандартного VNC.',
-    protocolRfb: 'Общий доступ к экрану / VNC',
-    protocolStream: 'OrchardStream (низкая задержка)',
+    connectDesc: 'Подключитесь к компьютеру с OrchardPane. Введите его адрес и, если хост показывает код сопряжения, введите и его.',
     deviceLabel: 'Имя устройства',
     deviceLabelPlaceholder: 'например, Рабочая станция, ПК в гостиной, Mac Mini',
     hostnameOrIp: 'Имя хоста или IP',
     hostnamePlaceholder: '192.168.1.50 или workstation.local',
     port: 'Порт',
-    targetOs: 'Профиль операционной системы',
-    osAuto: 'Автоопределение (рекомендуется)',
-    osMac: 'macOS (Apple Screen Sharing / ARD)',
-    osWindows: 'Windows ПК (VNC / RDP / Хост)',
-    osLinux: 'Linux (WayVNC / x11vnc / TigerVNC)',
-    username: 'Имя пользователя (требуется для macOS ARD)',
-    usernamePlaceholder: 'например, alex (оставьте пустым для обычного VNC)',
-    passwordPin: 'Пароль / PIN-код доступа',
     pairingCode: 'Код сопряжения (хранится только в памяти)',
     passwordPlaceholder: 'Введите пароль/PIN, или оставьте пустым',
-    rememberKeychain: 'Сохранить учетные данные в связке ключей ОС',
     connectingProgress: 'Подключение и согласование…',
     connectButton: 'Подключиться',
   },
@@ -712,7 +670,6 @@ const uz: Translations = {
     filterAll: 'Barchasi',
     filterMac: 'macOS',
     filterWindows: 'Windows',
-    filterSaved: 'Saqlanganlar',
     connect: 'Ulanish',
     connecting: 'Ulanmoqda…',
     connected: 'Jonli',
@@ -726,8 +683,6 @@ const uz: Translations = {
     noDevicesHint: 'Mac yoki Windows kompyuteringizda ekran ulashish yoqilganligiga ishonch hosil qiling yoki qurilmani qo‘lda qo‘shing.',
     rescan: 'Tarmoqni yangilash',
     latency: 'Kechikish',
-    protocolStream: 'OrchardStream',
-    protocolRfb: 'Ekran ulashish (RFB)',
     removeDevice: 'O‘chirish',
     confirmRemove: 'Haqiqatan ham bu qurilmani o‘chirmoqchimisiz?',
   },
@@ -788,25 +743,14 @@ const uz: Translations = {
   modal: {
     connectTitle: 'Masofaviy qurilmaga ulanish',
     connectToPeer: 'Ulanish:',
-    connectDesc: 'Istalgan Windows kompyuteri, Mac, Linux ish stantsiyasi yoki VNC serveriga ulaning. Apple Remote Desktop yoki VNC uchun hisob ma’lumotlarini kiriting.',
-    protocolRfb: 'Ekran ulashish / VNC',
-    protocolStream: 'OrchardStream (past kechikish)',
+    connectDesc: 'OrchardPane o‘rnatilgan kompyuterga ulaning. Manzilini va, agar host ko‘rsatsa, juftlash kodini kiriting.',
     deviceLabel: 'Qurilma nomi',
     deviceLabelPlaceholder: 'masalan, Studiya kompyuteri, Uy kompyuteri, Mac Mini',
     hostnameOrIp: 'Xost nomi yoki IP-manzil',
     hostnamePlaceholder: '192.168.1.50 yoki workstation.local',
     port: 'Port',
-    targetOs: 'Mo‘ljaldagi operatsion tizim',
-    osAuto: 'Avtomatik aniqlash (Tavsiya etiladi)',
-    osMac: 'macOS (Apple Screen Sharing / ARD)',
-    osWindows: 'Windows PC (VNC / RDP / Xost)',
-    osLinux: 'Linux (WayVNC / x11vnc / TigerVNC)',
-    username: 'Foydalanuvchi nomi (macOS ARD uchun talab qilinadi)',
-    usernamePlaceholder: 'masalan, alex (oddiy VNC uchun bo‘sh qoldiring)',
-    passwordPin: 'Parol / Kirish PIN-kodi',
     pairingCode: 'Juftlash kodi (faqat xotirada saqlanadi)',
     passwordPlaceholder: 'Parol yoki PIN kiriting, yoki bo‘sh qoldiring',
-    rememberKeychain: 'Ma’lumotlarni tizim kalitlar zanjirida saqlash',
     connectingProgress: 'Ulanmoqda va tekshirilmoqda…',
     connectButton: 'Ulanish',
   },
@@ -943,7 +887,6 @@ const es: Translations = {
     filterAll: 'Todos',
     filterMac: 'macOS',
     filterWindows: 'Windows',
-    filterSaved: 'Guardados',
     connect: 'Conectar',
     connecting: 'Conectando…',
     connected: 'En Vivo',
@@ -957,8 +900,6 @@ const es: Translations = {
     noDevicesHint: 'Asegúrese de que el uso compartido de pantalla esté habilitado.',
     rescan: 'Escanear Red',
     latency: 'Latencia',
-    protocolStream: 'OrchardStream',
-    protocolRfb: 'Compartir Pantalla (RFB)',
     removeDevice: 'Eliminar',
     confirmRemove: '¿Desea eliminar este dispositivo?',
   },
@@ -1019,25 +960,14 @@ const es: Translations = {
   modal: {
     connectTitle: 'Conectar a Dispositivo Remoto',
     connectToPeer: 'Conectar a',
-    connectDesc: 'Conecte a cualquier PC con Windows, Mac, estación Linux o servidor VNC. Ingrese credenciales para autenticación nativa de Apple Remote Desktop o VNC estándar.',
-    protocolRfb: 'Compartir Pantalla / VNC',
-    protocolStream: 'OrchardStream (baja latencia)',
+    connectDesc: 'Conéctese a un equipo con OrchardPane. Ingrese su dirección y, si el anfitrión muestra uno, el código de emparejamiento.',
     deviceLabel: 'Etiqueta del Dispositivo',
     deviceLabelPlaceholder: 'p. ej. Estación de Trabajo, PC de Sala, Mac Mini',
     hostnameOrIp: 'Nombre de Host o IP',
     hostnamePlaceholder: '192.168.1.50 o workstation.local',
     port: 'Puerto',
-    targetOs: 'Perfil de Sistema Operativo',
-    osAuto: 'Detección Automática (Recomendado)',
-    osMac: 'macOS (Apple Screen Sharing / ARD)',
-    osWindows: 'PC Windows (VNC / RDP / Anfitrión)',
-    osLinux: 'Linux (WayVNC / x11vnc / TigerVNC)',
-    username: 'Nombre de Usuario (requerido para macOS ARD)',
-    usernamePlaceholder: 'p. ej. alex (dejar vacío para VNC)',
-    passwordPin: 'Contraseña o PIN de Acceso',
     pairingCode: 'Código de emparejamiento (solo en memoria)',
     passwordPlaceholder: 'Ingrese contraseña o PIN',
-    rememberKeychain: 'Recordar credenciales en el llavero del sistema',
     connectingProgress: 'Conectando y negociando…',
     connectButton: 'Conectar',
   },

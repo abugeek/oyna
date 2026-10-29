@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use orchardpane_mac_input_bridge::MacInputBridge;
+use orchardpane_mac_input_bridge::{MacInputBridge, MacSystemGesture};
 use orchardpane_pairing::{open_paired, PairingKey};
 use orchardpane_transport::codec::{self, Codec};
 use orchardpane_transport::{
@@ -1902,6 +1902,26 @@ pub(crate) async fn send_orchard_keysym(
     stream_id: Option<String>,
 ) -> Result<(), String> {
     enqueue(&state, stream_id, key_packet(down, keysym)).await;
+    Ok(())
+}
+
+/// Plays a system shortcut (Mission Control, Task View, ...) as a timed key chord.
+#[tauri::command]
+pub(crate) async fn send_orchard_gesture(
+    state: tauri::State<'_, StreamManager>,
+    gesture: MacSystemGesture,
+    stream_id: Option<String>,
+) -> Result<(), String> {
+    for step in MacInputBridge::synthesize_gesture(gesture) {
+        enqueue(
+            &state,
+            stream_id.clone(),
+            key_packet(step.down, step.keysym),
+        )
+        .await;
+        let pause = if step.down { 18 } else { 12 };
+        tokio::time::sleep(Duration::from_millis(pause)).await;
+    }
     Ok(())
 }
 

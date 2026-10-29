@@ -1,10 +1,9 @@
-//! Dual-Mode Discovery Engine (Bonjour mDNS + Fast /24 Port 5900 Banner Prober)
-//! with multi-NIC deduplication and local loopback guard.
+//! OrchardStream host discovery (Bonjour mDNS + /24 port probe) with a local loopback guard.
 
 pub mod advertiser;
 pub use advertiser::HostAdvertiser;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream as StdTcpStream, UdpSocket};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,11 +12,7 @@ use std::time::{Duration, Instant};
 
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncReadExt;
-use tokio::net::TcpStream;
-use tokio::sync::Semaphore;
 
-pub const RFB_MDNS_SERVICE: &str = "_rfb._tcp.local.";
 pub const ORCHARD_MDNS_SERVICE: &str = "_orchardpane._tcp.local.";
 
 /// Stop a daemon and wait for its shutdown acknowledgement.
@@ -35,20 +30,6 @@ fn shutdown_mdns(daemon: &ServiceDaemon) {
         Err(error) => tracing::debug!(?error, "mdns.shutdown failed"),
     }
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DiscoveredMac {
-    pub instance_name: String,
-    pub hostname: String,
-    pub ip: String,
-    pub port: u16,
-    pub rtt_ms: Option<f64>,
-    pub is_apple_screen_sharing: bool,
-    #[serde(default)]
-    pub alternate_ips: Vec<String>,
-}
-
-pub type DiscoveredPeer = DiscoveredMac;
 
 /// Returns all local IPv4 and IPv6 addresses across all network interfaces,
 /// including loopback addresses and the primary outbound route address.
@@ -148,7 +129,6 @@ pub fn get_host_addresses() -> Vec<HostAddressInfo> {
 pub fn clean_service_fullname(fullname: &str) -> String {
     let clean = fullname
         .trim_end_matches('.')
-        .trim_end_matches("._rfb._tcp.local")
         .trim_end_matches("._orchardpane._tcp.local")
         .trim_end_matches('.');
     if clean.is_empty() {
@@ -186,126 +166,6 @@ pub fn pick_primary_ip(addrs: &[IpAddr]) -> Option<IpAddr> {
     addrs.first().copied()
 }
 
-pub async fn scan_mac_minis(timeout_ms: u64) -> Vec<DiscoveredMac> {
-    let local_ips = get_local_ip_set();
-    let mut seen_ips: HashSet<IpAddr> = HashSet::new();
-    let mut by_canonical_key: HashMap<String, DiscoveredMac> = HashMap::new();
-
-    // 1. Bonjour mDNS Browse Phase
-    if let Ok(mdns) = ServiceDaemon::new() {
-        if let Ok(receiver) = mdns.browse(RFB_MDNS_SERVICE) {
-            let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-            while Instant::now() < deadline {
-                if let Ok(ServiceEvent::ServiceResolved(info)) =
-                    receiver.recv_timeout(Duration::from_millis(60))
-                {
-                    let remote_addrs: Vec<IpAddr> = info
-                        .get_addresses()
-                        .iter()
-                        .copied()
-                        .filter(|ip| !local_ips.contains(ip))
-                        .collect();
-
-                    if remote_addrs.is_empty() {
-                        continue;
-                    }
-
-                    for ip in &remote_addrs {
-                        seen_ips.insert(*ip);
-                    }
-
-                    let port = info.get_port();
-                    if let Some(primary_ip) = pick_primary_ip(&remote_addrs) {
-                        let primary_ip_str = primary_ip.to_string();
-                        let (rtt_ms, is_apple) = probe_rfb_banner(&primary_ip_str, port).await;
-
-                        let clean_instance = clean_service_fullname(info.get_fullname());
-                        let raw_host = info.get_hostname().trim_end_matches('.');
-                        let canonical_key = if raw_host.is_empty() {
-                            primary_ip_str.clone()
-                        } else {
-                            raw_host.to_lowercase()
-                        };
-
-                        let alternate_ips: Vec<String> = remote_addrs
-                            .iter()
-                            .filter(|ip| **ip != primary_ip)
-                            .map(ToString::to_string)
-                            .collect();
-
-                        let peer = DiscoveredMac {
-                            instance_name: clean_instance,
-                            hostname: raw_host.to_string(),
-                            ip: primary_ip_str,
-                            port,
-                            rtt_ms,
-                            is_apple_screen_sharing: is_apple,
-                            alternate_ips,
-                        };
-
-                        // Merge if canonical key exists
-                        if let Some(existing) = by_canonical_key.get_mut(&canonical_key) {
-                            if peer.rtt_ms.unwrap_or(9999.0) < existing.rtt_ms.unwrap_or(9999.0) {
-                                *existing = peer;
-                            }
-                        } else {
-                            by_canonical_key.insert(canonical_key, peer);
-                        }
-                    }
-                }
-            }
-        }
-        shutdown_mdns(&mdns);
-    }
-
-    // 2. Subnet /24 Prober Phase (Bounded concurrency)
-    if let Some(prefix) = detect_local_ipv4_prefix() {
-        let semaphore = Arc::new(Semaphore::new(48));
-        let mut tasks = Vec::with_capacity(254);
-
-        for host_byte in 1..=254u8 {
-            let ip_str = format!("{prefix}.{host_byte}");
-            if let Ok(parsed) = ip_str.parse::<IpAddr>() {
-                if local_ips.contains(&parsed) || seen_ips.contains(&parsed) {
-                    continue;
-                }
-            }
-
-            let sem = Arc::clone(&semaphore);
-            tasks.push(tokio::spawn(async move {
-                let Ok(_permit) = sem.acquire().await else {
-                    return None;
-                };
-                let (rtt, is_apple) = probe_rfb_banner(&ip_str, 5900).await;
-                rtt.map(|ms| DiscoveredMac {
-                    instance_name: if is_apple {
-                        format!("macOS Screen Sharing ({ip_str})")
-                    } else {
-                        format!("RFB Server ({ip_str})")
-                    },
-                    hostname: ip_str.clone(),
-                    ip: ip_str,
-                    port: 5900,
-                    rtt_ms: Some(ms),
-                    is_apple_screen_sharing: is_apple,
-                    alternate_ips: Vec::new(),
-                })
-            }));
-        }
-
-        for t in tasks {
-            if let Ok(Some(peer)) = t.await {
-                let key = peer.ip.clone();
-                by_canonical_key.entry(key).or_insert(peer);
-            }
-        }
-    }
-
-    let mut list: Vec<DiscoveredMac> = by_canonical_key.into_values().collect();
-    list.sort_by(|a, b| a.ip.cmp(&b.ip));
-    list
-}
-
 /// A Mac running the OrchardStream host, as advertised over Bonjour.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrchardHost {
@@ -325,11 +185,7 @@ pub struct OrchardHost {
     pub features: Vec<String>,
 }
 
-/// Browses `_orchardpane._tcp`, the service the Swift host advertises.
-///
-/// This is deliberately separate from [`scan_mac_minis`]: that one browses
-/// `_rfb._tcp` and also probes port 5900, which is the RFB path. OrchardStream
-/// listens on its own port and may not expose Screen Sharing at all.
+/// Browses `_orchardpane._tcp`, the service OrchardStream hosts advertise.
 pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
     let local_ips = get_local_ip_set();
     let mut hosts: Vec<OrchardHost> = Vec::new();
@@ -483,30 +339,6 @@ fn probe_orchard_ports(local_ips: &HashSet<IpAddr>, existing: &[OrchardHost]) ->
     hosts
 }
 
-pub async fn probe_rfb_banner(ip: &str, port: u16) -> (Option<f64>, bool) {
-    let Ok(addr) = format!("{ip}:{port}").parse::<SocketAddr>() else {
-        return (None, false);
-    };
-    let start = Instant::now();
-    let Ok(Ok(mut stream)) =
-        tokio::time::timeout(Duration::from_millis(180), TcpStream::connect(addr)).await
-    else {
-        return (None, false);
-    };
-    let rtt = start.elapsed().as_secs_f64() * 1000.0;
-    let mut banner = [0u8; 12];
-    let is_apple = match tokio::time::timeout(
-        Duration::from_millis(150),
-        stream.read_exact(&mut banner),
-    )
-    .await
-    {
-        Ok(Ok(_)) => String::from_utf8_lossy(&banner).contains("003.889"),
-        _ => false,
-    };
-    (Some((rtt * 10.0).round() / 10.0), is_apple)
-}
-
 fn detect_local_ipv4_prefix() -> Option<String> {
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
     sock.connect("8.8.8.8:80").ok()?;
@@ -515,48 +347,6 @@ fn detect_local_ipv4_prefix() -> Option<String> {
         return Some(format!("{}.{}.{}", octets[0], octets[1], octets[2]));
     }
     None
-}
-
-/// Merges candidate discovered peers into an existing map, deduplicating
-/// by canonical hostname, IP, and alternate IPs while picking the lowest RTT.
-pub fn merge_discovered_peers<S: ::std::hash::BuildHasher>(
-    existing: &mut HashMap<String, DiscoveredMac, S>,
-    candidates: Vec<DiscoveredMac>,
-) {
-    for candidate in candidates {
-        let key = if candidate.hostname.is_empty() {
-            candidate.ip.clone()
-        } else {
-            candidate.hostname.to_lowercase()
-        };
-
-        if let Some(prev) = existing.get_mut(&key) {
-            if candidate.rtt_ms.unwrap_or(9999.0) < prev.rtt_ms.unwrap_or(9999.0) {
-                let mut alt = prev.alternate_ips.clone();
-                if !alt.contains(&prev.ip) && prev.ip != candidate.ip {
-                    alt.push(prev.ip.clone());
-                }
-                *prev = candidate;
-                prev.alternate_ips.extend(alt);
-            } else if !prev.alternate_ips.contains(&candidate.ip) && prev.ip != candidate.ip {
-                prev.alternate_ips.push(candidate.ip);
-            }
-        } else {
-            let mut merged = false;
-            for prev in existing.values_mut() {
-                if prev.ip == candidate.ip || prev.alternate_ips.contains(&candidate.ip) {
-                    if !prev.alternate_ips.contains(&candidate.ip) && prev.ip != candidate.ip {
-                        prev.alternate_ips.push(candidate.ip.clone());
-                    }
-                    merged = true;
-                    break;
-                }
-            }
-            if !merged {
-                existing.insert(key, candidate);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -587,72 +377,8 @@ mod tests {
     #[test]
     fn test_clean_service_fullname() {
         assert_eq!(
-            clean_service_fullname("My MacBook Pro._rfb._tcp.local."),
-            "My MacBook Pro"
-        );
-        assert_eq!(
             clean_service_fullname("Studio-PC._orchardpane._tcp.local."),
             "Studio-PC"
         );
-    }
-
-    #[test]
-    #[allow(clippy::unwrap_used, clippy::expect_used)]
-    fn test_deduplicate_mdns_ipv6_and_subnet_ipv4() {
-        let mut map = HashMap::new();
-        let mdns_peer = DiscoveredMac {
-            instance_name: "Studio Workstation".into(),
-            hostname: "workstation.local".into(),
-            ip: "192.168.1.42".into(),
-            port: 5900,
-            rtt_ms: Some(0.8),
-            is_apple_screen_sharing: true,
-            alternate_ips: vec!["fe80::123".into()],
-        };
-        let subnet_peer = DiscoveredMac {
-            instance_name: "RFB Server (192.168.1.42)".into(),
-            hostname: "192.168.1.42".into(),
-            ip: "192.168.1.42".into(),
-            port: 5900,
-            rtt_ms: Some(1.2),
-            is_apple_screen_sharing: true,
-            alternate_ips: vec![],
-        };
-
-        merge_discovered_peers(&mut map, vec![mdns_peer, subnet_peer]);
-        assert_eq!(map.len(), 1);
-        let merged = map.values().next().expect("peer");
-        assert_eq!(merged.instance_name, "Studio Workstation");
-        assert_eq!(merged.ip, "192.168.1.42");
-    }
-
-    #[test]
-    #[allow(clippy::unwrap_used, clippy::expect_used)]
-    fn test_multi_homed_host_deduplication() {
-        let mut map = HashMap::new();
-        let ethernet = DiscoveredMac {
-            instance_name: "Studio Mac".into(),
-            hostname: "studio-mac.local".into(),
-            ip: "192.168.1.42".into(),
-            port: 5900,
-            rtt_ms: Some(0.4),
-            is_apple_screen_sharing: true,
-            alternate_ips: vec![],
-        };
-        let wifi = DiscoveredMac {
-            instance_name: "Studio Mac".into(),
-            hostname: "studio-mac.local".into(),
-            ip: "192.168.1.43".into(),
-            port: 5900,
-            rtt_ms: Some(2.1),
-            is_apple_screen_sharing: true,
-            alternate_ips: vec![],
-        };
-
-        merge_discovered_peers(&mut map, vec![ethernet, wifi]);
-        assert_eq!(map.len(), 1);
-        let merged = map.values().next().expect("peer");
-        assert_eq!(merged.ip, "192.168.1.42");
-        assert!(merged.alternate_ips.contains(&"192.168.1.43".to_string()));
     }
 }

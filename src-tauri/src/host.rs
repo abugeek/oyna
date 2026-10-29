@@ -7,12 +7,28 @@
 //! - mDNS Bonjour auto-advertisement (`_orchardpane._tcp`)
 //! - In-process Tokio task execution (no external .exe required)
 
-use orchardpane_rfb_protocol::{GuestInfo, HostAuthMode};
 use orchardpane_screen_capture::{enumerate_displays, exclude_window_from_capture, DisplayInfo};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
+
+/// How a viewer proves it may connect to this host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum HostAuthMode {
+    None,
+    Pin(String),
+    Password(String),
+}
+
+/// A viewer currently connected to this host.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct GuestInfo {
+    pub(crate) id: String,
+    pub(crate) addr: String,
+    pub(crate) connected_at_secs: u64,
+    pub(crate) view_only: bool,
+}
 
 /// Configuration payload requested by frontend to start hosting.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -217,30 +233,6 @@ impl HostManager {
             session.task_handle.abort();
             tracing::info!("Consolidated Windows Host stopped");
         }
-        Ok(())
-    }
-
-    pub(crate) async fn kick_guest(&self, _guest_id: &str) -> Result<(), String> {
-        let _guard = self.active_session.lock().await;
-        Ok(())
-    }
-
-    pub(crate) async fn set_guest_permission(
-        &self,
-        _guest_id: &str,
-        _view_only: bool,
-    ) -> Result<(), String> {
-        let _guard = self.active_session.lock().await;
-        Ok(())
-    }
-
-    pub(crate) async fn switch_display(&self, _display_id: u32) -> Result<(), String> {
-        let _guard = self.active_session.lock().await;
-        Ok(())
-    }
-
-    pub(crate) async fn send_host_clipboard(&self, _text: String) -> Result<(), String> {
-        let _guard = self.active_session.lock().await;
         Ok(())
     }
 }

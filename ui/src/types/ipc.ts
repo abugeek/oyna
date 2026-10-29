@@ -4,67 +4,7 @@ import type { Channel } from "@tauri-apps/api/core";
  * Typed IPC contracts matching Tauri backend Rust payloads and commands.
  */
 
-export interface DiscoveredPeer {
-  instance_name: string;
-  hostname: string;
-  ip: string;
-  port: number;
-  rtt_ms: number | null;
-  is_apple_screen_sharing: boolean;
-  alternate_ips?: string[];
-}
-
-export interface ServerInit {
-  width: number;
-  height: number;
-  desktop_name: string;
-  is_apple_server: boolean;
-}
-
-export interface DirtyRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  rgba_base64: string;
-}
-
-export interface FrameBatchPayload {
-  mac_id: string;
-  rects: DirtyRect[];
-}
-
-export interface CursorShape {
-  hotspot_x: number;
-  hotspot_y: number;
-  width: number;
-  height: number;
-  rgba_base64: string;
-}
-
-export interface CursorUpdatePayload {
-  mac_id: string;
-  cursor: CursorShape;
-}
-
-export interface ClipboardPayload {
-  mac_id: string;
-  text: string;
-}
-
-export interface PeerResizedPayload {
-  mac_id: string;
-  width: number;
-  height: number;
-}
-
-export interface PeerDisconnectedPayload {
-  mac_id: string;
-  reason: string;
-}
-
 export type PeerOsKind = "macos" | "windows" | "linux" | "unknown";
-export type PeerProtocol = "rfb" | "orchard-stream";
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
 
 export interface SavedPeerProfile {
@@ -92,12 +32,7 @@ export interface PeerDevice {
   height: number;
   rttMs: number | null;
   connected: boolean;
-  isAppleServer?: boolean;
   osKind?: PeerOsKind;
-  hasSavedPassword?: boolean;
-  savedUsername?: string | null;
-  /** Wire protocol the host speaks. Absent means RFB. */
-  protocol?: PeerProtocol;
   /** OrchardStream hosts: true when the host requires a pairing code. */
   paired?: boolean;
   /** TCP fallback discovery cannot determine whether pairing is required. */
@@ -126,52 +61,6 @@ export interface OrchardHostInfo {
   security?: string;
   paired?: boolean;
   features?: string[];
-}
-
-export interface PeerConnectionStateEvent {
-  mac_id: string;
-  connected: boolean;
-  error?: string;
-}
-
-export interface ConnectPeerArgs {
-  macId: string;
-  host: string;
-  port: number;
-  username: string | null;
-  password: string;
-}
-
-export interface SendWindowsKeyArgs {
-  macId: string;
-  domCode: string;
-  keyChar: string | null;
-  down: boolean;
-}
-
-export interface SendPointerEventArgs {
-  macId: string;
-  buttonMask: number;
-  x: number;
-  y: number;
-}
-
-export interface SendWheelEventArgs {
-  macId: string;
-  x: number;
-  y: number;
-  deltaX: number;
-  deltaY: number;
-}
-
-export interface TriggerGestureArgs {
-  macId: string;
-  gesture: string;
-}
-
-export interface SendClipboardArgs {
-  macId: string;
-  text: string;
 }
 
 export interface DisplayInfo {
@@ -221,38 +110,6 @@ export interface HostStatus {
   display_height: number;
   auth_mode: HostAuthMode;
   guests: GuestInfo[];
-}
-
-export type StreamingQualityMode =
-  | "UltraText"
-  | "BalancedAdaptive"
-  | "HighFramerate"
-  | "LanBroadcast";
-
-export type VideoCodec = "H264" | "Hevc" | "Av1" | "ZstdLossless";
-
-export interface StreamingMetrics {
-  current_mode: StreamingQualityMode;
-  active_codec: VideoCodec;
-  /** Presentation rate: UI re-presents of the cached texture. Not stream rate. */
-  fps: number;
-  /** True decoded frames per second received from the peer. */
-  stream_fps: number;
-  /** Smoothed time between decoded frames, in milliseconds (0 when idle). */
-  frame_time_ms: number;
-  bandwidth_kbps: number;
-  /** True socket bytes/sec (wire bandwidth); bandwidth_kbps is decoded pixel throughput. */
-  network_kbps: number;
-  rtt_ms: number;
-  decode_time_ms: number;
-  packet_loss_pct: number;
-  /** Wire encoding the server is actually using (empty until the first frame). */
-  active_encoding: string;
-  /** Transport actually in use, e.g. "Apple Screen Sharing (RFB 3.889)". */
-  transport: string;
-  total_video_frames: number;
-  total_lossless_tiles: number;
-  multicast_enabled: boolean;
 }
 
 /** Arguments of the `set_orchard_audio` command. */
@@ -329,25 +186,6 @@ export type MacSystemGesture =
  * src-tauri/src.
  */
 export interface IpcCommands {
-  // RFB peers
-  connect_mac: {
-    args: { macId: string; host: string; port: number; username?: string | null; password: string };
-    result: ServerInit;
-  };
-  disconnect_mac: { args: { macId: string }; result: void };
-  discover_macs: { args: null; result: DiscoveredPeer[] };
-  stream_frames: { args: { macId: string; channelId: string; onFrame: Channel<ArrayBuffer> }; result: void };
-  detach_frame_stream: { args: { macId: string; channelId: string }; result: void };
-  send_pointer_event: { args: { macId: string; buttonMask: number; x: number; y: number }; result: void };
-  send_wheel_event: { args: { macId: string; x: number; y: number; deltaX: number; deltaY: number }; result: void };
-  send_windows_key: { args: { macId: string; domCode: string; keyChar: string | null; down: boolean }; result: void };
-  release_all_keys: { args: { macId: string }; result: void };
-  trigger_mac_gesture: { args: { macId: string; gesture: MacSystemGesture }; result: void };
-  send_clipboard_to_mac: { args: { macId: string; text: string }; result: void };
-  switch_remote_display: { args: { macId: string; displayId: number }; result: void };
-  transfer_file_to_peer: { args: { macId: string; fileName: string; data: number[] | Uint8Array }; result: string };
-  set_streaming_quality_mode: { args: { macId: string | null; mode: StreamingQualityMode }; result: void };
-  get_streaming_metrics: { args: { macId: string | null }; result: StreamingMetrics };
   set_terminal_passthrough: { args: { enabled: boolean }; result: void };
   set_viewport_capture_active: { args: { active: boolean }; result: void };
   // Saved peers
@@ -397,6 +235,7 @@ export interface IpcCommands {
     result: void;
   };
   send_orchard_keysym: { args: { down: boolean; keysym: number; streamId?: string | null }; result: void };
+  send_orchard_gesture: { args: { gesture: MacSystemGesture; streamId?: string | null }; result: void };
   send_orchard_gamepad: {
     args: {
       id: number;
@@ -421,9 +260,6 @@ export interface IpcCommands {
   get_host_addresses: { args: null; result: HostAddressInfo[] };
   start_hosting: { args: { req: StartHostRequest }; result: HostStatus };
   stop_hosting: { args: null; result: void };
-  kick_guest: { args: { guestId: string }; result: void };
-  set_guest_permission: { args: { guestId: string; viewOnly: boolean }; result: void };
-  switch_host_display: { args: { displayId: number }; result: void };
   start_orchard_windows_host: {
     args: {
       port?: number | null;
@@ -463,48 +299,12 @@ export interface IpcCommands {
   ui_trace: { args: { event: string; detail?: string | null }; result: void };
 }
 
-/** `host-clipboard-update`: a guest of this PC's RFB host copied text. */
-export interface HostClipboardPayload {
-  guest_id: string;
-  text: string;
-}
-
 /** `hook-key-event`: a key or gesture caught by the Windows keyboard hook. */
 export interface HookKeyPayload {
   type: "gesture" | "key";
   gesture?: MacSystemGesture;
   dom_code?: string;
   down?: boolean;
-}
-
-/** `peer-audio-frame`: PCM S16LE samples, base64-encoded (raw byte arrays cost ~5x the IPC bytes). */
-export interface AudioPayload {
-  mac_id: string;
-  sample_rate: number;
-  channels: number;
-  pcm_i16_le_base64: string;
-}
-
-/** `peer-displays-updated`: the remote machine's display list changed. */
-export interface DisplayUpdatePayload {
-  mac_id: string;
-  active_display_id?: number;
-  displays: Array<{ id: number; name: string; width: number; height: number; is_primary: boolean }>;
-}
-
-/** `peer-cursor-moved`: the remote cursor position (camelCase on the wire). */
-export interface CursorMovedPayload {
-  peerId: string;
-  x: number;
-  y: number;
-}
-
-/** `file-transfer-progress` */
-export interface TransferProgressPayload {
-  mac_id: string;
-  file_name: string;
-  pct: number;
-  completed: boolean;
 }
 
 /** `native-pointer`: pointer input captured by the native video layer. */
@@ -528,18 +328,6 @@ export interface NativeKeyPayload {
  * `onIpcEvent()` in lib/ipc.ts. `null` means the event carries no payload.
  */
 export interface IpcEvents {
-  "peer-resized": PeerResizedPayload;
-  "peer-disconnected": PeerDisconnectedPayload;
-  "peer-displays-updated": DisplayUpdatePayload;
-  "peer-cursor-moved": CursorMovedPayload;
-  "peer-audio-frame": AudioPayload;
-  "mac-clipboard-update": ClipboardPayload;
-  "mac-cursor-update": CursorUpdatePayload;
-  "file-transfer-progress": TransferProgressPayload;
-  "host-guest-connected": { guest_id: string; addr: string };
-  "host-guest-disconnected": { guest_id: string };
-  "host-display-switched": { guest_id: string; display_id: number };
-  "host-clipboard-update": HostClipboardPayload;
   "host-started": { port: number; display: string };
   "host-stopped": null;
   "hook-key-event": HookKeyPayload;

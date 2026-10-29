@@ -1,22 +1,20 @@
-import { useState, useEffect, type FC, type FormEvent } from "react";
-import type { PeerOsKind, PeerProtocol } from "../types/ipc";
-import { ipc } from "../lib/ipc";
+import { useState, type FC, type FormEvent } from "react";
 import { useI18n } from "../design/i18n";
 import { OrchardMark } from "../design/BrandLogo";
+
+/** Port an OrchardStream host listens on unless told otherwise. */
+export const DEFAULT_STREAM_PORT = 5901;
 
 export interface ConnectFormValues {
   name: string;
   host: string;
   port: number;
-  username: string;
+  /** Pairing code shown by the host; empty for an open host. */
   password: string;
-  osKind: PeerOsKind;
-  rememberPassword: boolean;
-  protocol: PeerProtocol;
 }
 
 interface Props {
-  initial?: Partial<ConnectFormValues> & { peerId?: string; hasSavedPassword?: boolean };
+  initial?: Partial<Pick<ConnectFormValues, "name" | "host" | "port">>;
   onClose: () => void;
   onSubmit: (values: ConnectFormValues) => Promise<void>;
 }
@@ -25,45 +23,18 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
   const { t } = useI18n();
   const [name, setName] = useState(initial?.name ?? "");
   const [host, setHost] = useState(initial?.host ?? "");
-  const [port, setPort] = useState(initial?.port ?? 5900);
-  const [osKind, setOsKind] = useState<PeerOsKind>(initial?.osKind ?? "unknown");
-  const [username, setUsername] = useState(initial?.username ?? "");
-  const [password, setPassword] = useState(initial?.password ?? "");
-  const [rememberPassword, setRememberPassword] = useState(true);
-  const [protocol, setProtocol] = useState<PeerProtocol>("rfb");
+  const [port, setPort] = useState(initial?.port ?? DEFAULT_STREAM_PORT);
+  const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (initial?.peerId && initial.hasSavedPassword) {
-      ipc("get_saved_password", { peerId: initial.peerId })
-        .then((saved) => {
-          if (saved) {
-            setPassword(saved);
-          }
-        })
-        .catch((err: unknown) => {
-          console.warn("Failed to load saved password from keychain:", err);
-        });
-    }
-  }, [initial?.peerId, initial?.hasSavedPassword]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
     try {
-      const finalName = name.trim() || host || "Remote Host";
-      await onSubmit({
-        name: finalName,
-        host: host.trim(),
-        port,
-        username: username.trim(),
-        password,
-        osKind,
-        rememberPassword,
-        protocol,
-      });
+      const finalName = name.trim() || host.trim() || "Remote Host";
+      await onSubmit({ name: finalName, host: host.trim(), port, password });
       onClose();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
@@ -89,25 +60,6 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
         <div style={{ fontSize: 12, color: "#9ca3af", lineHeight: 1.45 }}>
           {t.modal.connectDesc}
         </div>
-
-        {!isReconnecting && (
-          <div style={{ display: "flex", gap: 8 }}>
-            {(["rfb", "orchard-stream"] as const).map((kind) => (
-              <button
-                key={kind}
-                type="button"
-                onClick={() => {
-                  setProtocol(kind);
-                  setPort(kind === "rfb" ? 5900 : 5901);
-                }}
-                className={protocol === kind ? "primary" : undefined}
-                style={{ flex: 1 }}
-              >
-                {kind === "rfb" ? t.modal.protocolRfb : t.modal.protocolStream}
-              </button>
-            ))}
-          </div>
-        )}
 
         <div>
           <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>{t.modal.deviceLabel}</label>
@@ -139,46 +91,9 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
           </div>
         </div>
 
-        {protocol === "rfb" && (
-        <div>
-          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>{t.modal.targetOs}</label>
-          <select
-            value={osKind}
-            onChange={(e) => setOsKind(e.target.value as PeerOsKind)}
-            style={{
-              width: "100%",
-              background: "#090c14",
-              border: "1px solid #283044",
-              color: "#fff",
-              padding: "7px 9px",
-              borderRadius: 6,
-              fontSize: 12,
-            }}
-          >
-            <option value="unknown">{t.modal.osAuto}</option>
-            <option value="macos">{t.modal.osMac}</option>
-            <option value="windows">{t.modal.osWindows}</option>
-            <option value="linux">{t.modal.osLinux}</option>
-          </select>
-        </div>
-        )}
-
-        {protocol === "rfb" && (
         <div>
           <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
-            {t.modal.username}
-          </label>
-          <input
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder={t.modal.usernamePlaceholder}
-          />
-        </div>
-        )}
-
-        <div>
-          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
-            {protocol === "rfb" ? t.modal.passwordPin : t.modal.pairingCode}
+            {t.modal.pairingCode}
           </label>
           <input
             type="password"
@@ -187,21 +102,6 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
             placeholder={t.modal.passwordPlaceholder}
           />
         </div>
-
-        {protocol === "rfb" && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: -4 }}>
-          <input
-            id="remember-keychain"
-            type="checkbox"
-            checked={rememberPassword}
-            onChange={(e) => setRememberPassword(e.target.checked)}
-            style={{ width: "auto", cursor: "pointer" }}
-          />
-          <label htmlFor="remember-keychain" style={{ fontSize: 12, color: "#d1d5db", cursor: "pointer" }}>
-            {t.modal.rememberKeychain}
-          </label>
-        </div>
-        )}
 
         {error && (
           <div style={{ padding: 10, borderRadius: 8, background: "rgba(239,68,68,0.16)", border: "1px solid #ef4444", color: "#fca5a5", fontSize: 12 }}>
