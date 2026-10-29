@@ -638,4 +638,45 @@ mod tests {
         assert!(client_result.is_err());
         assert!(server2.await.expect("server task").is_err());
     }
+
+    #[tokio::test]
+    async fn pin_is_rejected_by_a_key_file_host() {
+        let key_file = temporary_key_file("pin-vs-key");
+        let identity = HostIdentity::load_or_create(&key_file).expect("identity");
+        let host_key = identity.pairing_key().clone();
+        let acceptor = identity.acceptor().expect("acceptor");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await?;
+            accept_paired(&acceptor, stream, &host_key).await
+        });
+
+        let pin = PairingKey::parse("123456").expect("parse pin");
+        assert!(pin.is_pin());
+        let stream = TcpStream::connect(address).await.expect("connect");
+        assert!(open_paired(stream, &pin).await.is_err());
+        assert!(server.await.expect("server task").is_err());
+        cleanup(&key_file);
+    }
+
+    #[tokio::test]
+    async fn plaintext_client_is_rejected_by_a_paired_host() {
+        let key_file = temporary_key_file("plaintext");
+        let identity = HostIdentity::load_or_create(&key_file).expect("identity");
+        let host_key = identity.pairing_key().clone();
+        let acceptor = identity.acceptor().expect("acceptor");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await?;
+            accept_paired(&acceptor, stream, &host_key).await
+        });
+
+        // An unpaired viewer speaks OPV1 straight over TCP.
+        let mut stream = TcpStream::connect(address).await.expect("connect");
+        stream.write_all(b"OPV1 ").await.expect("write");
+        assert!(server.await.expect("server task").is_err());
+        cleanup(&key_file);
+    }
 }
