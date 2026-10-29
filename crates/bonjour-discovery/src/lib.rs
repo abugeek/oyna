@@ -20,6 +20,22 @@ use tokio::sync::Semaphore;
 pub const RFB_MDNS_SERVICE: &str = "_rfb._tcp.local.";
 pub const ORCHARD_MDNS_SERVICE: &str = "_orchardpane._tcp.local.";
 
+/// Stop a daemon and wait for its shutdown acknowledgement.
+///
+/// `ServiceDaemon::shutdown` sends an ack on a channel whose receiver must stay
+/// alive until the daemon thread exits. Dropping it immediately makes mdns-sd
+/// log `exit: failed to send response of shutdown` at ERROR level on every scan.
+fn shutdown_mdns(daemon: &ServiceDaemon) {
+    match daemon.shutdown() {
+        Ok(receiver) => {
+            if let Err(error) = receiver.recv_timeout(Duration::from_secs(1)) {
+                tracing::debug!(?error, "mdns shutdown acknowledgement not received");
+            }
+        }
+        Err(error) => tracing::debug!(?error, "mdns.shutdown failed"),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveredMac {
     pub instance_name: String,
@@ -239,9 +255,7 @@ pub async fn scan_mac_minis(timeout_ms: u64) -> Vec<DiscoveredMac> {
                 }
             }
         }
-        if let Err(error) = mdns.shutdown() {
-            tracing::debug!(?error, "mdns.shutdown failed");
-        }
+        shutdown_mdns(&mdns);
     }
 
     // 2. Subnet /24 Prober Phase (Bounded concurrency)
@@ -324,9 +338,7 @@ pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
         return hosts;
     };
     let Ok(receiver) = mdns.browse(ORCHARD_MDNS_SERVICE) else {
-        if let Err(error) = mdns.shutdown() {
-            tracing::debug!(?error, "mdns.shutdown failed");
-        }
+        shutdown_mdns(&mdns);
         return hosts;
     };
 
@@ -396,9 +408,7 @@ pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
         }
     }
 
-    if let Err(error) = mdns.shutdown() {
-        tracing::debug!(?error, "mdns.shutdown failed");
-    }
+    shutdown_mdns(&mdns);
 
     // Some APs deliver multicast in one direction only (or block wired-to-
     // wireless mDNS). A short TCP sweep for the default OrchardStream port

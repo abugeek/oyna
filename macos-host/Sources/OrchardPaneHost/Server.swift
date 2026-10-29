@@ -1,6 +1,7 @@
 import Foundation
 import Dispatch
 import Darwin
+import CryptoKit
 import CoreGraphics
 import CoreMedia
 import CoreVideo
