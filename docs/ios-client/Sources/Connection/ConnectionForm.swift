@@ -7,6 +7,16 @@ struct ConnectionForm: View {
     var body: some View {
         Form {
             Section {
+                HStack {
+                    Spacer()
+                    OrchardLogoView(size: 38, showSubtitle: true)
+                        .padding(.vertical, 8)
+                    Spacer()
+                }
+            }
+            .listRowBackground(Color.clear)
+
+            Section {
                 TextField("Host name", text: $session.profileName)
                 TextField("Address", text: $session.settings.host)
                     .textInputAutocapitalization(.never)

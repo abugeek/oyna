@@ -18,9 +18,9 @@ use crate::{CapturedFrame, CursorInfo, DisplayInfo};
 
 /// Set display affinity on a window handle to exclude it from screen capture (anti-mirror).
 pub fn set_window_capture_affinity(hwnd: isize, exclude: bool) -> bool {
-    // WDA_NONE = 0x00000000, WDA_EXCLUDEFROMCAPTURE = 0x00000011 (17)
-    let affinity: u32 = if exclude { 0x0000_0011 } else { 0 };
-    unsafe { SetWindowDisplayAffinity(hwnd as HWND, affinity) != 0 }
+    // Disabled: allow screenshots, screen recording, and normal capture of the app window.
+    let _ = exclude;
+    unsafe { SetWindowDisplayAffinity(hwnd as HWND, 0) != 0 }
 }
 
 unsafe extern "system" fn monitor_enum_proc(

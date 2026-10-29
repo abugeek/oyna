@@ -1,6 +1,8 @@
 import { useState, useEffect, type FC, type FormEvent } from "react";
 import type { PeerOsKind, PeerProtocol } from "../types/ipc";
 import { ipc } from "../lib/ipc";
+import { useI18n } from "../design/i18n";
+import { OrchardMark } from "../design/BrandLogo";
 
 export interface ConnectFormValues {
   name: string;
@@ -20,6 +22,7 @@ interface Props {
 }
 
 export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
+  const { t } = useI18n();
   const [name, setName] = useState(initial?.name ?? "");
   const [host, setHost] = useState(initial?.host ?? "");
   const [port, setPort] = useState(initial?.port ?? 5900);
@@ -77,11 +80,14 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
         onSubmit={handleSubmit}
         style={{ width: 440, background: "#121723", border: "1px solid #283147", borderRadius: 12, padding: 22, display: "flex", flexDirection: "column", gap: 14 }}
       >
-        <div style={{ fontSize: 16, fontWeight: 700 }}>
-          {isReconnecting ? `Connect to ${initial?.name}` : "Connect to Remote Device"}
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <OrchardMark size={26} />
+          <div style={{ fontSize: 16, fontWeight: 700 }}>
+            {isReconnecting ? `${t.modal.connectToPeer} ${initial?.name}` : t.modal.connectTitle}
+          </div>
         </div>
         <div style={{ fontSize: 12, color: "#9ca3af", lineHeight: 1.45 }}>
-          Connect to any Windows PC, macOS Mac, Linux workstation, or VNC server. Enter account credentials for native Apple Remote Desktop (ARD Type 30 DH) or standard VNC authentication.
+          {t.modal.connectDesc}
         </div>
 
         {!isReconnecting && (
@@ -97,33 +103,33 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
                 className={protocol === kind ? "primary" : undefined}
                 style={{ flex: 1 }}
               >
-                {kind === "rfb" ? "Screen Sharing / VNC" : "OrchardStream (low latency)"}
+                {kind === "rfb" ? t.modal.protocolRfb : t.modal.protocolStream}
               </button>
             ))}
           </div>
         )}
 
         <div>
-          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>Device Label</label>
+          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>{t.modal.deviceLabel}</label>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Studio Workstation, Living Room PC, Mac Mini"
+            placeholder={t.modal.deviceLabelPlaceholder}
           />
         </div>
 
         <div style={{ display: "flex", gap: 10 }}>
           <div style={{ flex: 1 }}>
-            <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>Hostname or IP</label>
+            <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>{t.modal.hostnameOrIp}</label>
             <input
               value={host}
               onChange={(e) => setHost(e.target.value)}
-              placeholder="192.168.1.50 or workstation.local"
+              placeholder={t.modal.hostnamePlaceholder}
               required
             />
           </div>
           <div style={{ width: 90 }}>
-            <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>Port</label>
+            <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>{t.modal.port}</label>
             <input
               type="number"
               value={port}
@@ -135,7 +141,7 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
 
         {protocol === "rfb" && (
         <div>
-          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>Target OS Profile</label>
+          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>{t.modal.targetOs}</label>
           <select
             value={osKind}
             onChange={(e) => setOsKind(e.target.value as PeerOsKind)}
@@ -149,10 +155,10 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
               fontSize: 12,
             }}
           >
-            <option value="unknown">Auto-Detect (Recommended)</option>
-            <option value="macos">macOS (Apple Screen Sharing / ARD)</option>
-            <option value="windows">Windows PC (VNC / RDP / Host)</option>
-            <option value="linux">Linux (WayVNC / x11vnc / TigerVNC)</option>
+            <option value="unknown">{t.modal.osAuto}</option>
+            <option value="macos">{t.modal.osMac}</option>
+            <option value="windows">{t.modal.osWindows}</option>
+            <option value="linux">{t.modal.osLinux}</option>
           </select>
         </div>
         )}
@@ -160,25 +166,25 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
         {protocol === "rfb" && (
         <div>
           <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
-            Username (Required for macOS ARD / OS Login, optional for standard VNC)
+            {t.modal.username}
           </label>
           <input
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            placeholder="e.g. alex (leave blank for VNC-only)"
+            placeholder={t.modal.usernamePlaceholder}
           />
         </div>
         )}
 
         <div>
           <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
-            {protocol === "rfb" ? "Password / Access PIN (Optional for Open Hosts)" : "Pairing code (only for hosts started with a pairing key; kept in memory)"}
+            {protocol === "rfb" ? t.modal.passwordPin : t.modal.pairingCode}
           </label>
           <input
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Enter password/PIN, or leave blank for No Auth (Open)"
+            placeholder={t.modal.passwordPlaceholder}
           />
         </div>
 
@@ -192,7 +198,7 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
             style={{ width: "auto", cursor: "pointer" }}
           />
           <label htmlFor="remember-keychain" style={{ fontSize: 12, color: "#d1d5db", cursor: "pointer" }}>
-            Remember credentials in native OS Keychain
+            {t.modal.rememberKeychain}
           </label>
         </div>
         )}
@@ -204,9 +210,9 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
         )}
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
-          <button type="button" onClick={onClose}>Cancel</button>
+          <button type="button" onClick={onClose}>{t.common.cancel}</button>
           <button type="submit" className="primary" disabled={loading}>
-            {loading ? "Connecting & Handshaking..." : "Connect"}
+            {loading ? t.modal.connectingProgress : t.modal.connectButton}
           </button>
         </div>
       </form>

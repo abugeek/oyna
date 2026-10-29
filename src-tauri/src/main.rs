@@ -817,9 +817,7 @@ fn main() {
             #[cfg(target_os = "windows")]
             if let Some(window) = app.get_webview_window("main") {
                 if let Ok(hwnd) = window.hwnd() {
-                    if !exclude_window_from_capture(hwnd.0 as isize, true) {
-                        tracing::warn!("could not exclude the app window from screen capture");
-                    }
+                    exclude_window_from_capture(hwnd.0 as isize, false);
                 }
             }
             Ok(())

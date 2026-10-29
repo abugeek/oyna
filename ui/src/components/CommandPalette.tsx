@@ -1,5 +1,6 @@
 import { useState, type FC } from "react";
 import type { MacSystemGesture, PeerDevice } from "../types/ipc";
+import { useI18n } from "../design/i18n";
 
 interface Props {
   open: boolean;
@@ -19,7 +20,7 @@ interface Props {
 interface CommandItem {
   id: string;
   title: string;
-  category: "Peers" | "Gestures" | "Layout" | "Actions";
+  category: string;
   shortcut?: string;
   run: () => void;
 }
@@ -38,6 +39,7 @@ export const CommandPalette: FC<Props> = ({
   onDisconnectPeer,
   onTakeSnapshot,
 }) => {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
 
@@ -45,116 +47,116 @@ export const CommandPalette: FC<Props> = ({
     // Peer switches
     ...peers.map((peer) => ({
       id: `peer-${peer.id}`,
-      title: `Switch to ${peer.name} (${peer.host})`,
-      category: "Peers" as const,
-      shortcut: peer.id === activePeerId ? "Active" : undefined,
+      title: `${t.commands.switchTo} ${peer.name} (${peer.host})`,
+      category: t.commands.peersCategory,
+      shortcut: peer.id === activePeerId ? t.commands.activeBadge : undefined,
       run: () => onSelectPeer(peer.id),
     })),
     // Layout switches
     {
       id: "layout-1x1",
-      title: "Layout: Single Focus Mode (1×1)",
-      category: "Layout",
+      title: t.commands.layoutSingle,
+      category: t.commands.layoutCategory,
       shortcut: "Alt+1",
       run: () => onToggleLayout("1x1"),
     },
     {
       id: "layout-1x2",
-      title: "Layout: Side-by-Side Split View (1×2)",
-      category: "Layout",
+      title: t.commands.layoutSplit,
+      category: t.commands.layoutCategory,
       shortcut: "Alt+2",
       run: () => onToggleLayout("1x2"),
     },
     {
       id: "layout-2x2",
-      title: "Layout: Quad Matrix Wall (2×2)",
-      category: "Layout",
+      title: t.commands.layoutQuad,
+      category: t.commands.layoutCategory,
       shortcut: "Alt+3",
       run: () => onToggleLayout("2x2"),
     },
     // Gestures
     {
       id: "gesture-mission-control",
-      title: "macOS: Mission Control (⌃↑)",
-      category: "Gestures",
+      title: t.commands.macMissionControl,
+      category: t.commands.gesturesCategory,
       shortcut: "⌃↑",
       run: () => onTriggerGesture("MissionControl"),
     },
     {
       id: "gesture-app-expose",
-      title: "macOS: App Exposé (⌃↓)",
-      category: "Gestures",
+      title: t.commands.macAppExpose,
+      category: t.commands.gesturesCategory,
       shortcut: "⌃↓",
       run: () => onTriggerGesture("AppExpose"),
     },
     {
       id: "gesture-spotlight",
-      title: "macOS: Spotlight Search (⌘Space)",
-      category: "Gestures",
+      title: t.commands.macSpotlight,
+      category: t.commands.gesturesCategory,
       shortcut: "⌘Space",
       run: () => onTriggerGesture("Spotlight"),
     },
     {
       id: "gesture-screenshot",
-      title: "macOS: Interactive Screenshot (⌘⇧4)",
-      category: "Gestures",
+      title: t.commands.macScreenshot,
+      category: t.commands.gesturesCategory,
       shortcut: "⌘⇧4",
       run: () => onTriggerGesture("ScreenshotArea"),
     },
     {
       id: "gesture-win-task-view",
-      title: "Windows/Linux: Task View",
-      category: "Gestures",
+      title: t.commands.winTaskView,
+      category: t.commands.gesturesCategory,
       shortcut: "Win+Tab",
       run: () => onTriggerGesture("WinTaskView"),
     },
     {
       id: "gesture-show-desktop",
-      title: "Windows/Linux: Show Desktop",
-      category: "Gestures",
+      title: t.commands.winShowDesktop,
+      category: t.commands.gesturesCategory,
       shortcut: "Win+D",
       run: () => onTriggerGesture("WinShowDesktop"),
     },
     {
       id: "gesture-lock-screen",
-      title: "Windows/Linux: Lock Workstation",
-      category: "Gestures",
+      title: t.commands.winLock,
+      category: t.commands.gesturesCategory,
       shortcut: "Win+L",
       run: () => onTriggerGesture("WinLock"),
     },
     {
       id: "gesture-ctrl-alt-del",
-      title: "Windows/Linux: Security Screen",
-      category: "Gestures",
+      title: t.commands.winCtrlAltDel,
+      category: t.commands.gesturesCategory,
       shortcut: "Ctrl+Alt+Del",
       run: () => onTriggerGesture("CtrlAltDel"),
     },
     // Global Actions
     {
       id: "action-fullscreen",
-      title: "Toggle Immersive Fullscreen Mode",
-      category: "Actions",
+      title: t.commands.toggleFullscreen,
+      category: t.commands.actionsCategory,
       shortcut: "F11",
       run: onToggleFullscreen,
     },
     {
       id: "action-host-mode",
-      title: "Toggle Share This PC (Hosting Mode)",
-      category: "Actions",
+      title: t.commands.toggleHostMode,
+      category: t.commands.actionsCategory,
       run: onToggleHostMode,
     },
     {
       id: "action-add-device",
-      title: "Add Remote Device by IP / Hostname",
-      category: "Actions",
+      title: t.commands.addRemoteDevice,
+      category: t.commands.actionsCategory,
       run: onOpenConnectModal,
     },
     ...(onTakeSnapshot
       ? [
           {
             id: "action-snapshot",
-            title: "Capture Lossless PNG Snapshot (📷)",
-            category: "Actions" as const,
+            title: t.commands.captureSnapshot,
+            category: t.commands.actionsCategory,
             shortcut: "📷",
             run: onTakeSnapshot,
           },
@@ -164,8 +166,8 @@ export const CommandPalette: FC<Props> = ({
       ? [
           {
             id: "action-disconnect-peer",
-            title: `Disconnect Active Device (${peers.find((p) => p.id === activePeerId)?.name || "Remote"})`,
-            category: "Actions" as const,
+            title: `${t.commands.disconnectActive} (${peers.find((p) => p.id === activePeerId)?.name || "Remote"})`,
+            category: t.commands.actionsCategory,
             run: () => onDisconnectPeer(activePeerId),
           },
         ]
@@ -241,7 +243,7 @@ export const CommandPalette: FC<Props> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Type a command, gesture, or machine name..."
+            placeholder={t.commands.searchPlaceholder}
             style={{
               flex: 1,
               background: "transparent",
@@ -252,14 +254,14 @@ export const CommandPalette: FC<Props> = ({
             }}
           />
           <span style={{ fontSize: 11, color: "#64748b", background: "#1a2233", padding: "2px 6px", borderRadius: 4 }}>
-            ESC to close
+            {t.commands.escToClose}
           </span>
         </div>
 
         <div style={{ flex: 1, overflowY: "auto", padding: 8 }}>
           {filtered.length === 0 ? (
             <div style={{ padding: 24, textAlign: "center", color: "#64748b", fontSize: 13 }}>
-              No matching commands found.
+              {t.commands.noCommandsFound}
             </div>
           ) : (
             filtered.map((cmd, idx) => {

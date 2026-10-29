@@ -1,8 +1,10 @@
 import { useState, useEffect, useCallback, type FC } from "react";
 import type { DisplayInfo, HostAddressInfo, HostStatus } from "../types/ipc";
 import { ipc, onIpcEvent, warnOnReject } from "../lib/ipc";
+import { useI18n } from "../design/i18n";
 
 export const HostControlPanel: FC = () => {
+  const { t } = useI18n();
   const [running, setRunning] = useState<boolean>(false);
   const [displays, setDisplays] = useState<DisplayInfo[]>([]);
   const [hostAddresses, setHostAddresses] = useState<HostAddressInfo[]>([]);
@@ -156,10 +158,10 @@ export const HostControlPanel: FC = () => {
     >
       <div style={{ marginBottom: "28px" }}>
         <h2 style={{ fontSize: "1.75rem", fontWeight: "700", margin: "0 0 8px 0", color: "#fff" }}>
-          Share This Screen
+          {t.host.title}
         </h2>
         <p style={{ margin: 0, color: "#94a3b8", fontSize: "0.9375rem", lineHeight: 1.5 }}>
-          Broadcast your display with ultra-low latency hardware encoding. Macs, Windows PCs, and mobile devices on your Wi-Fi can view and optionally control this machine.
+          {t.host.subtitle}
         </p>
       </div>
 
@@ -204,7 +206,7 @@ export const HostControlPanel: FC = () => {
               }}
             />
             <strong style={{ fontSize: "1.125rem", color: "#f8fafc" }}>
-              {running ? "Screen Sharing Active" : "Screen Sharing Idle"}
+              {running ? t.host.statusActive : t.host.statusStopped}
             </strong>
           </div>
           <span
@@ -237,7 +239,7 @@ export const HostControlPanel: FC = () => {
         >
           <div>
             <div style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px" }}>
-              Pairing PIN (Give to viewer)
+              {t.host.pairingPin}
             </div>
             <div style={{ fontSize: "1.75rem", fontWeight: 800, color: "#38bdf8", letterSpacing: "4px", fontFamily: "monospace", marginTop: "4px" }}>
               {pinValue.slice(0, 3)} {pinValue.slice(3)}
@@ -258,7 +260,7 @@ export const HostControlPanel: FC = () => {
                 transition: "background-color 0.2s",
               }}
             >
-              {copiedPin ? "✓ Copied" : "Copy PIN"}
+              {copiedPin ? t.host.pinCopied : t.host.copyPin}
             </button>
             {!running && (
               <button
@@ -272,7 +274,7 @@ export const HostControlPanel: FC = () => {
                   fontSize: "0.8125rem",
                   cursor: "pointer",
                 }}
-                title="Generate new PIN"
+                title={t.host.generateNewPin}
               >
                 🔄
               </button>
@@ -285,7 +287,7 @@ export const HostControlPanel: FC = () => {
           <div style={{ marginBottom: "20px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
               <span style={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px" }}>
-                Network IP Addresses
+                {t.host.networkIps}
               </span>
               <button
                 onClick={() => void copyInviteLink()}
@@ -300,7 +302,7 @@ export const HostControlPanel: FC = () => {
                   cursor: "pointer",
                 }}
               >
-                {copiedLink ? "✓ Invite Copied" : "📋 Copy Invite Link"}
+                {copiedLink ? t.host.inviteCopied : t.host.copyInviteLink}
               </button>
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
@@ -349,7 +351,7 @@ export const HostControlPanel: FC = () => {
             transition: "all 0.2s",
           }}
         >
-          {busy ? "Updating..." : running ? "Stop Sharing Screen" : "Start Sharing Screen"}
+          {busy ? t.host.updating : running ? t.host.stopHost : t.host.startHost}
         </button>
       </div>
 
@@ -368,14 +370,14 @@ export const HostControlPanel: FC = () => {
         }}
       >
         <h3 style={{ margin: "0 0 4px 0", fontSize: "1rem", color: "#f8fafc" }}>
-          Stream Configuration
+          {t.host.streamConfig}
         </h3>
 
         {/* Monitor Selector */}
         {displays.length > 1 && (
           <div>
             <label style={{ display: "block", fontSize: "0.8125rem", color: "#94a3b8", marginBottom: "8px", fontWeight: 600 }}>
-              Select Monitor
+              {t.host.selectMonitor}
             </label>
             <select
               value={selectedDisplayId}
@@ -392,7 +394,7 @@ export const HostControlPanel: FC = () => {
             >
               {displays.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.name} ({d.width}×{d.height}) {d.is_primary ? "· Primary" : ""}
+                  {d.name} ({d.width}×{d.height}) {d.is_primary ? `· ${t.host.primaryBadge}` : ""}
                 </option>
               ))}
             </select>
@@ -402,7 +404,7 @@ export const HostControlPanel: FC = () => {
         {/* Mode Preset Selector */}
         <div>
           <label style={{ display: "block", fontSize: "0.8125rem", color: "#94a3b8", marginBottom: "8px", fontWeight: 600 }}>
-            Optimization Preset
+            {t.host.optimizationPreset}
           </label>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
             <button
@@ -418,9 +420,9 @@ export const HostControlPanel: FC = () => {
                 cursor: "pointer",
               }}
             >
-              <div style={{ fontWeight: 700, fontSize: "0.875rem" }}>💼 Desk Mode</div>
+              <div style={{ fontWeight: 700, fontSize: "0.875rem" }}>{t.host.deskMode}</div>
               <div style={{ fontSize: "0.75rem", marginTop: "4px", color: "#64748b" }}>
-                60fps · Razor-sharp text for coding and reading
+                {t.host.deskModeDesc}
               </div>
             </button>
             <button
@@ -436,9 +438,9 @@ export const HostControlPanel: FC = () => {
                 cursor: "pointer",
               }}
             >
-              <div style={{ fontWeight: 700, fontSize: "0.875rem" }}>🎮 Game Mode</div>
+              <div style={{ fontWeight: 700, fontSize: "0.875rem" }}>{t.host.gameMode}</div>
               <div style={{ fontSize: "0.75rem", marginTop: "4px", color: "#64748b" }}>
-                120fps · Ultra-low latency for games & high refresh
+                {t.host.gameModeDesc}
               </div>
             </button>
           </div>
@@ -453,7 +455,7 @@ export const HostControlPanel: FC = () => {
               onChange={(e) => setAskFirst(e.target.checked)}
               style={{ width: "16px", height: "16px", accentColor: "#2563eb" }}
             />
-            Ask for approval before each viewer connects
+            {t.host.askApproval}
           </label>
           <label style={{ display: "flex", alignItems: "center", gap: "12px", fontSize: "0.875rem", color: "#cbd5e1", cursor: "pointer" }}>
             <input
@@ -462,7 +464,7 @@ export const HostControlPanel: FC = () => {
               onChange={(e) => setViewOnly(e.target.checked)}
               style={{ width: "16px", height: "16px", accentColor: "#2563eb" }}
             />
-            View-only (guests cannot control mouse, keyboard, or clipboard)
+            {t.host.viewOnly}
           </label>
         </div>
       </div>

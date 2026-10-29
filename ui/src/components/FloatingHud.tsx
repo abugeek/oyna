@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, type FC } from "react";
 import type { MacSystemGesture, PeerDevice } from "../types/ipc";
+import { useI18n } from "../design/i18n";
 
 interface Props {
   visible: boolean;
@@ -24,6 +25,7 @@ export const FloatingHud: FC<Props> = ({
   onExitFullscreen,
   onTakeSnapshot,
 }) => {
+  const { t } = useI18n();
   const [hovered, setHovered] = useState(false);
   const [showPill, setShowPill] = useState(true);
   const hideTimerRef = useRef<number | null>(null);
@@ -159,14 +161,14 @@ export const FloatingHud: FC<Props> = ({
               style={actionBtnStyle}
               title="Mission Control (⌃↑)"
             >
-              ⌃↑ Mission Control
+              ⌃↑ {t.hud.missionControl}
             </button>
             <button
               onClick={() => onTriggerGesture("Spotlight")}
               style={actionBtnStyle}
               title="Spotlight (⌘Space)"
             >
-              ⌘Space
+              ⌘ {t.hud.spotlight}
             </button>
           </>
         ) : (
@@ -176,28 +178,28 @@ export const FloatingHud: FC<Props> = ({
               style={actionBtnStyle}
               title="Task View (Win+Tab)"
             >
-              Task View
+              {t.hud.taskView}
             </button>
             <button
               onClick={() => onTriggerGesture("WinShowDesktop")}
               style={actionBtnStyle}
               title="Show Desktop (Win+D)"
             >
-              Desktop
+              {t.hud.desktop}
             </button>
             <button
               onClick={() => onTriggerGesture("WinLock")}
               style={actionBtnStyle}
               title="Lock Screen (Win+L)"
             >
-              Lock
+              {t.hud.lock}
             </button>
             <button
               onClick={() => onTriggerGesture("CtrlAltDel")}
               style={actionBtnStyle}
               title="Security Screen (Ctrl+Alt+Del)"
             >
-              Ctrl+Alt+Del
+              {t.hud.securityScreen}
             </button>
           </>
         )}
@@ -217,9 +219,9 @@ export const FloatingHud: FC<Props> = ({
             fontWeight: 600,
             cursor: "pointer",
           }}
-          title="Take Lossless PNG Snapshot"
+          title={t.hud.snapshot}
         >
-          📷 Snapshot
+          📷 {t.hud.snapshot}
         </button>
       )}
 
@@ -238,7 +240,7 @@ export const FloatingHud: FC<Props> = ({
         }}
         title="Exit Fullscreen (F11)"
       >
-        ✕ Exit
+        ✕ {t.hud.exitFullscreen}
       </button>
     </div>
   );

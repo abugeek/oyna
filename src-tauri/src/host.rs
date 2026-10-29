@@ -121,7 +121,7 @@ impl HostManager {
 
         #[cfg(target_os = "windows")]
         if window_hwnd != 0 {
-            exclude_window_from_capture(window_hwnd, true);
+            exclude_window_from_capture(window_hwnd, false);
         }
 
         let bound_port = if req.port == 0 || req.port == 5900 {

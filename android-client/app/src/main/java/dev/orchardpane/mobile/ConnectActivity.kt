@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -129,16 +130,28 @@ class ConnectActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(24.dp, 36.dp, 24.dp, 24.dp)
+            addView(ImageView(this@ConnectActivity).apply {
+                setImageResource(R.drawable.ic_launcher)
+                layoutParams = LinearLayout.LayoutParams(64.dp, 64.dp).apply {
+                    bottomMargin = 14.dp
+                }
+            })
             addView(TextView(this@ConnectActivity).apply {
-                text = "OrchardPane Mobile"
+                text = "OrchardPane"
                 setTextColor(Color.WHITE)
-                textSize = 22f
+                textSize = 24f
+            })
+            addView(TextView(this@ConnectActivity).apply {
+                text = "ULTRA-STREAM DISPLAY ENGINE"
+                setTextColor(0xFF10B981.toInt())
+                textSize = 10f
+                setPadding(0, 2.dp, 0, 6.dp)
             })
             addView(TextView(this@ConnectActivity).apply {
                 text = "Connect to a Windows PC or Mac screen-sharing host on your network."
                 setTextColor(0xFF9CA3AF.toInt())
                 textSize = 13f
-                setPadding(0, 6.dp, 0, 12.dp)
+                setPadding(0, 4.dp, 0, 16.dp)
             })
 
             addView(label("Discovered Hosts (LAN)"))
