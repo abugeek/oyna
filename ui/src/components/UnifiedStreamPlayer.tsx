@@ -5,6 +5,7 @@ import { TileOpusPlayer } from "../lib/tileAudio";
 import { probeOpusDecoder } from "../lib/opusAudio";
 import type { PeerDevice, OrchardStreamInfo, StreamMetrics } from "../types/ipc";
 import { ipc, warnOnReject } from "../lib/ipc";
+import { explainConnectError } from "../lib/connectError";
 import { useI18n } from "../design/i18n";
 
 export type StreamMode = "desk" | "game";
@@ -57,6 +58,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const [mode, setMode] = useState<StreamMode>("desk");
   const [status, setStatus] = useState<"connecting" | "live" | "reconnecting" | "error">("connecting");
   const [statusMessage, setStatusMessage] = useState<string>("");
+  const [attempt, setAttempt] = useState(0);
   const [streamInfo, setStreamInfo] = useState<OrchardStreamInfo | null>(null);
   const [showHud, setShowHud] = useState(false);
   const [isPointerLocked, setIsPointerLocked] = useState(false);
@@ -403,7 +405,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         .then(() => ipc("disconnect_orchard_stream", { streamId }))
         .catch(warnOnReject("disconnect"));
     };
-  }, [peer.host, peer.port, streamId, pairingCode, renderPendingFrame]);
+  }, [peer.host, peer.port, streamId, pairingCode, renderPendingFrame, attempt]);
 
   // Input Handling: Pointer
   const handlePointerDown = (e: ReactMouseEvent<HTMLCanvasElement>) => {
@@ -743,25 +745,41 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                 <div>{t.devices.connecting}</div>
               </>
             )}
-            {status === "error" && (
-              <>
-                <div style={{ fontSize: 24 }}>⚠️</div>
-                <div style={{ color: "#f87171" }}>{t.session.failedToStream} {statusMessage || "Connection refused"}</div>
-                <button
-                  onClick={() => onClose?.()}
-                  style={{
-                    padding: "6px 14px",
-                    background: "#1e293b",
-                    color: "#fff",
-                    border: "1px solid #334155",
-                    borderRadius: 6,
-                    cursor: "pointer",
-                  }}
-                >
-                  {t.common.close}
-                </button>
-              </>
-            )}
+            {status === "error" && (() => {
+              const friendly = explainConnectError(statusMessage, peer.host);
+              return (
+                <>
+                  <div style={{ fontSize: 24 }}>⚠️</div>
+                  <div style={{ color: "#f87171", fontWeight: 600 }}>{friendly.title}</div>
+                  <div style={{ maxWidth: 360, textAlign: "center", lineHeight: 1.5 }}>{friendly.hint}</div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      onClick={() => {
+                        setStatus("connecting");
+                        setStatusMessage("");
+                        setAttempt((n) => n + 1);
+                      }}
+                      className="primary"
+                    >
+                      {t.session.tryAgain}
+                    </button>
+                    <button
+                      onClick={() => onClose?.()}
+                      style={{
+                        padding: "6px 14px",
+                        background: "#1e293b",
+                        color: "#fff",
+                        border: "1px solid #334155",
+                        borderRadius: 6,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {t.common.close}
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         )}
 

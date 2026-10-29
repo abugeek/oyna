@@ -37,6 +37,10 @@ export interface PeerDevice {
   paired?: boolean;
   /** TCP fallback discovery cannot determine whether pairing is required. */
   pairingUnknown?: boolean;
+  /** Remembered on this computer, so it stays in the list while the host is offline. */
+  saved?: boolean;
+  /** A pairing code for this host is stored in the OS keychain. */
+  hasSavedCode?: boolean;
 }
 
 /** Handshake result of `connect_orchard_stream` (camelCase on the wire). */

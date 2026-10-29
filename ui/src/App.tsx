@@ -13,7 +13,7 @@ import { SettingsView } from "./components/SettingsView";
 import { tokens } from "./design/tokens";
 import { useI18n } from "./design/i18n";
 import { DevicesIcon } from "./design/icons";
-import type { MacSystemGesture, PeerDevice, PeerOsKind } from "./types/ipc";
+import type { MacSystemGesture, PeerDevice, PeerOsKind, SavedPeerProfile } from "./types/ipc";
 import { ipc, onIpcEvent, warnOnReject } from "./lib/ipc";
 
 const peerIdFor = (host: string, port: number) => `orchard-${host}:${port}`;
@@ -142,10 +142,40 @@ export function App() {
     }
   }, []);
 
-  // Scan the LAN for hosts on startup.
+  // Show remembered devices first, then scan the LAN for hosts.
   useEffect(() => {
-    const timer = window.setTimeout(() => void handleScanLan(), 0);
-    return () => window.clearTimeout(timer);
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      ipc("list_saved_peers")
+        .then((saved) => {
+          if (cancelled) return;
+          const remembered = saved
+            .filter((p) => p.protocol === "orchard-stream")
+            .map<PeerDevice>((p) => ({
+              id: peerIdFor(p.host, p.port),
+              name: p.name,
+              host: p.host,
+              port: p.port,
+              width: p.width || 1920,
+              height: p.height || 1080,
+              rttMs: null,
+              connected: false,
+              osKind: (p.osKind as PeerOsKind) || "unknown",
+              saved: true,
+              hasSavedCode: p.hasSavedPassword,
+              paired: p.hasSavedPassword,
+            }));
+          setPeers((prev) => [...remembered.filter((r) => !prev.some((p) => p.id === r.id)), ...prev]);
+        })
+        .catch(warnOnReject("list_saved_peers"))
+        .finally(() => {
+          if (!cancelled) void handleScanLan();
+        });
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [handleScanLan]);
 
   // Keys and system gestures caught by the Windows keyboard hook go to the focused stream.
@@ -261,32 +291,62 @@ export function App() {
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
   }, [toggleFullscreen]);
 
-  const handleConnectSubmit = async (values: ConnectFormValues) => {
-    const id = peerIdFor(values.host, values.port);
-    const code = values.password.trim();
-    setPeers((prev) =>
-      prev.some((p) => p.id === id)
-        ? prev.map((p) => (p.id === id ? { ...p, connected: true, paired: code.length > 0 } : p))
-        : [
-            ...prev,
-            {
-              id,
-              name: values.name || values.host,
-              host: values.host,
-              port: values.port,
-              width: 1920,
-              height: 1080,
-              rttMs: null,
-              connected: true,
-              osKind: "unknown",
-              paired: code.length > 0,
-            },
-          ],
-    );
+  /** Remember a device (and its pairing code, in the OS keychain) so it can be reconnected in one click. */
+  const rememberPeer = useCallback((peer: PeerDevice, code: string | null) => {
+    const profile: SavedPeerProfile = {
+      id: peer.id,
+      name: peer.name,
+      host: peer.host,
+      port: peer.port,
+      osKind: peer.osKind ?? "unknown",
+      protocol: "orchard-stream",
+      width: peer.width,
+      height: peer.height,
+      rttMs: peer.rttMs,
+      savedUsername: null,
+      hasSavedPassword: Boolean(code) || Boolean(peer.hasSavedCode),
+      isFavorite: false,
+      lastConnectedAt: Date.now(),
+    };
+    ipc("upsert_saved_peer", { profile, password: code })
+      .then(() => {
+        setPeers((prev) =>
+          prev.map((p) => (p.id === peer.id ? { ...p, saved: true, hasSavedCode: profile.hasSavedPassword } : p)),
+        );
+      })
+      .catch(warnOnReject("upsert_saved_peer"));
+  }, []);
+
+  /** Open a stream to the peer, optionally with a pairing code, and remember it. */
+  const startStream = (peer: PeerDevice, code: string | null) => {
     if (code) {
-      setStreamPairing((prev) => ({ ...prev, [id]: code }));
+      setStreamPairing((prev) => ({ ...prev, [peer.id]: code }));
     }
-    setActivePeerId(id);
+    setPeers((prev) =>
+      prev.some((p) => p.id === peer.id)
+        ? prev.map((p) => (p.id === peer.id ? { ...p, connected: true, paired: code ? true : p.paired } : p))
+        : [{ ...peer, connected: true, paired: code ? true : peer.paired }, ...prev],
+    );
+    setActivePeerId(peer.id);
+    rememberPeer(peer, code);
+  };
+
+  const handleConnectSubmit = async (values: ConnectFormValues) => {
+    const code = values.password.trim();
+    startStream(
+      {
+        id: peerIdFor(values.host, values.port),
+        name: values.name || values.host,
+        host: values.host,
+        port: values.port,
+        width: 1920,
+        height: 1080,
+        rttMs: null,
+        connected: false,
+        osKind: "unknown",
+      },
+      code || null,
+    );
   };
 
   const handleDisconnectPeer = async (peerId: string) => {
@@ -298,15 +358,32 @@ export function App() {
     window.dispatchEvent(new CustomEvent("orchard-snapshot"));
   };
 
-  /** One entry point for every device: hosts become tiles in the grid, asking for a pairing code first when needed. */
+  /** One entry point for every device. Remembered pairing codes are used silently; otherwise ask for one only when the host needs it. */
   const openPeer = (peer: PeerDevice) => {
-    if ((peer.paired || peer.pairingUnknown) && !streamPairing[peer.id]) {
-      setPairingInput("");
-      setPairingPeer(peer);
+    if (streamPairing[peer.id] || !(peer.paired || peer.pairingUnknown)) {
+      startStream(peer, null);
       return;
     }
-    setPeers((prev) => prev.map((p) => (p.id === peer.id ? { ...p, connected: true } : p)));
-    setActivePeerId(peer.id);
+    if (peer.hasSavedCode) {
+      ipc("get_saved_password", { peerId: peer.id })
+        .then((code) => {
+          if (code) {
+            startStream(peer, null);
+            setStreamPairing((prev) => ({ ...prev, [peer.id]: code }));
+          } else {
+            setPairingInput("");
+            setPairingPeer(peer);
+          }
+        })
+        .catch((err: unknown) => {
+          console.warn("Failed to read saved pairing code:", err);
+          setPairingInput("");
+          setPairingPeer(peer);
+        });
+      return;
+    }
+    setPairingInput("");
+    setPairingPeer(peer);
   };
 
   const handleQuickConnect = (inputStr: string) => {
@@ -344,33 +421,20 @@ export function App() {
 
     if (!host) return;
 
-    const id = peerIdFor(host, port);
-    if (pin) {
-      setStreamPairing((prev) => ({ ...prev, [id]: pin }));
-    }
-
-    const newPeer: PeerDevice = {
-      id,
-      name: host,
-      host,
-      port,
-      width: 1920,
-      height: 1080,
-      rttMs: null,
-      connected: true,
-      paired: pin !== null,
-      osKind: "unknown",
-    };
-
-    setPeers((prev) => {
-      const existing = prev.find((p) => p.id === id);
-      if (existing) {
-        return prev.map((p) => (p.id === id ? { ...p, connected: true, paired: pin !== null || p.paired } : p));
-      }
-      return [newPeer, ...prev];
-    });
-
-    setActivePeerId(id);
+    startStream(
+      {
+        id: peerIdFor(host, port),
+        name: host,
+        host,
+        port,
+        width: 1920,
+        height: 1080,
+        rttMs: null,
+        connected: false,
+        osKind: "unknown",
+      },
+      pin,
+    );
   };
 
   const renderViewport = (peer: PeerDevice, onEdgePortalTrigger?: () => void) => {
@@ -391,6 +455,7 @@ export function App() {
   };
 
   const handleRemovePeer = (peerId: string) => {
+    ipc("remove_saved_peer", { peerId }).catch(warnOnReject("remove_saved_peer"));
     setPeers((prev) => prev.filter((p) => p.id !== peerId));
     if (activePeerId === peerId) {
       setActivePeerId(null);
@@ -812,6 +877,26 @@ export function App() {
                 <p style={{ fontSize: 13, margin: "0 0 20px 0", maxWidth: 440, lineHeight: 1.5 }}>
                   {t.devices.noDevicesHint}
                 </p>
+                <div
+                  style={{
+                    textAlign: "left",
+                    maxWidth: 440,
+                    margin: "0 0 22px 0",
+                    padding: "14px 18px",
+                    borderRadius: tokens.radius.md,
+                    border: `1px solid ${tokens.colors.borderSubtle}`,
+                    backgroundColor: tokens.colors.bgSurface,
+                  }}
+                >
+                  <strong style={{ display: "block", marginBottom: 8, fontSize: 13, color: tokens.colors.textPrimary }}>
+                    {t.devices.getStartedTitle}
+                  </strong>
+                  <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, lineHeight: 1.6 }}>
+                    <li>{t.devices.getStartedHost}</li>
+                    <li>{t.devices.getStartedViewer}</li>
+                    <li>{t.devices.getStartedManual}</li>
+                  </ol>
+                </div>
                 <button
                   type="button"
                   onClick={handleScanLan}
@@ -916,10 +1001,8 @@ export function App() {
               const code = pairingInput.trim();
               if (!code) return;
               const target = pairingPeer;
-              setStreamPairing((prev) => ({ ...prev, [target.id]: code }));
               setPairingPeer(null);
-              setPeers((prev) => prev.map((p) => (p.id === target.id ? { ...p, connected: true } : p)));
-              setActivePeerId(target.id);
+              startStream(target, code);
             }}
             style={{ background: "#111827", border: "1px solid #374151", borderRadius: 12, padding: 20, width: 340, display: "flex", flexDirection: "column", gap: 12 }}
           >
@@ -954,8 +1037,7 @@ export function App() {
                 <button type="button" onClick={() => {
                   const target = pairingPeer;
                   setPairingPeer(null);
-                  setPeers((prev) => prev.map((p) => p.id === target.id ? { ...p, connected: true } : p));
-                  setActivePeerId(target.id);
+                  startStream(target, null);
                 }}>Connect without PIN</button>
               )}
               <button type="submit" className="primary">{t.devices.connect}</button>

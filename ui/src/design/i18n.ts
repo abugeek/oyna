@@ -30,6 +30,10 @@ export interface Translations {
     addManualSubtitle: string;
     noDevicesFound: string;
     noDevicesHint: string;
+    getStartedTitle: string;
+    getStartedHost: string;
+    getStartedViewer: string;
+    getStartedManual: string;
     rescan: string;
     latency: string;
     removeDevice: string;
@@ -200,6 +204,7 @@ export interface Translations {
     disconnectedNotice: string;
     closeStream: string;
     failedToStream: string;
+    tryAgain: string;
     retry: string;
     dismissError: string;
     muteHost: string;
@@ -246,7 +251,11 @@ const en: Translations = {
     addManualTitle: 'Add Device Manually',
     addManualSubtitle: 'Connect directly to any IP address or hostname',
     noDevicesFound: 'No devices found on this network',
-    noDevicesHint: 'Ensure screen sharing is enabled on your Mac or Windows host, or add a device manually.',
+    noDevicesHint: 'Install OrchardPane on the computer you want to control and start hosting. It will appear here on its own.',
+    getStartedTitle: 'Get started in three steps',
+    getStartedHost: 'On the computer you want to control: open OrchardPane, go to Host, and press Start hosting.',
+    getStartedViewer: 'On this device: wait a few seconds. The host shows up in the list. Click it to connect.',
+    getStartedManual: 'Not showing up? Use the search box above to type its IP address, or an orchardpane:// link.',
     rescan: 'Scan Network',
     latency: 'Latency',
     removeDevice: 'Remove',
@@ -417,6 +426,7 @@ const en: Translations = {
     disconnectedNotice: 'Disconnected — Click Connect to start remote session',
     closeStream: 'Close stream',
     failedToStream: 'Failed to stream:',
+    tryAgain: 'Try again',
     retry: 'Retry',
     dismissError: 'Dismiss error',
     muteHost: 'Mute this host',
@@ -463,7 +473,11 @@ const ru: Translations = {
     addManualTitle: 'Добавить вручную',
     addManualSubtitle: 'Подключение напрямую к любому IP-адресу или имени хоста',
     noDevicesFound: 'Устройства в сети не найдены',
-    noDevicesHint: 'Убедитесь, что общий доступ к экрану включен на Mac или Windows, либо добавьте устройство вручную.',
+    noDevicesHint: 'Установите OrchardPane на компьютер, которым хотите управлять, и запустите хостинг. Он появится здесь сам.',
+    getStartedTitle: 'Начните за три шага',
+    getStartedHost: 'На управляемом компьютере откройте OrchardPane, перейдите в «Хост» и нажмите «Запустить».',
+    getStartedViewer: 'На этом устройстве подождите несколько секунд. Хост появится в списке. Нажмите на него.',
+    getStartedManual: 'Не появился? Введите его IP-адрес или ссылку orchardpane:// в поле поиска выше.',
     rescan: 'Сканировать сеть',
     latency: 'Задержка',
     removeDevice: 'Удалить',
@@ -634,6 +648,7 @@ const ru: Translations = {
     disconnectedNotice: 'Отключено — нажмите Подключиться для начала сеанса',
     closeStream: 'Закрыть поток',
     failedToStream: 'Ошибка трансляции:',
+    tryAgain: 'Повторить',
     retry: 'Повторить',
     dismissError: 'Закрыть уведомление',
     muteHost: 'Заглушить звук',
@@ -679,8 +694,12 @@ const uz: Translations = {
     directConnectPrompt: 'IP, Tailscale yoki taklif havolasi orqali tezkor ulanish',
     addManualTitle: 'Qurilmani qo‘lda qo‘shish',
     addManualSubtitle: 'Istalgan IP-manzil yoki xost nomiga to‘g‘ridan-to‘g‘ri ulanish',
-    noDevicesFound: 'Tarmoqda qurilmalar topilmadi',
-    noDevicesHint: 'Mac yoki Windows kompyuteringizda ekran ulashish yoqilganligiga ishonch hosil qiling yoki qurilmani qo‘lda qo‘shing.',
+    noDevicesFound: 'Bu tarmoqda qurilma topilmadi',
+    noDevicesHint: 'Boshqarmoqchi bo‘lgan kompyuteringizga OrchardPane o‘rnating va hostingni yoqing. U bu yerda o‘zi paydo bo‘ladi.',
+    getStartedTitle: 'Uch qadamda boshlang',
+    getStartedHost: 'Boshqariladigan kompyuterda OrchardPane’ni oching, Host bo‘limiga o‘ting va Start hosting tugmasini bosing.',
+    getStartedViewer: 'Bu qurilmada bir necha soniya kuting. Host ro‘yxatda paydo bo‘ladi. Unga bosing.',
+    getStartedManual: 'Ko‘rinmayaptimi? Yuqoridagi qidiruv maydoniga IP manzil yoki orchardpane:// havolasini kiriting.',
     rescan: 'Tarmoqni yangilash',
     latency: 'Kechikish',
     removeDevice: 'O‘chirish',
@@ -851,6 +870,7 @@ const uz: Translations = {
     disconnectedNotice: 'Ulanmagan — masofaviy seansni boshlash uchun «Ulanish» tugmasini bosing',
     closeStream: 'Oqimni yopish',
     failedToStream: 'Oqimda xatolik:',
+    tryAgain: 'Qayta urinish',
     retry: 'Qayta urinish',
     dismissError: 'Xabarni yopish',
     muteHost: 'Ovozni o‘chirish',
@@ -896,8 +916,12 @@ const es: Translations = {
     directConnectPrompt: 'Conectar rápidamente a una IP o enlace',
     addManualTitle: 'Añadir Manualmente',
     addManualSubtitle: 'Conecte directamente a cualquier dirección IP o nombre de host',
-    noDevicesFound: 'No se encontraron dispositivos en la red',
-    noDevicesHint: 'Asegúrese de que el uso compartido de pantalla esté habilitado.',
+    noDevicesFound: 'No se encontraron dispositivos en esta red',
+    noDevicesHint: 'Instale OrchardPane en el equipo que quiere controlar e inicie el alojamiento. Aparecerá aquí solo.',
+    getStartedTitle: 'Empiece en tres pasos',
+    getStartedHost: 'En el equipo a controlar: abra OrchardPane, vaya a Anfitrión y pulse Iniciar.',
+    getStartedViewer: 'En este dispositivo: espere unos segundos. El anfitrión aparece en la lista. Haga clic en él.',
+    getStartedManual: '¿No aparece? Escriba su dirección IP o un enlace orchardpane:// en el buscador de arriba.',
     rescan: 'Escanear Red',
     latency: 'Latencia',
     removeDevice: 'Eliminar',
@@ -1068,6 +1092,7 @@ const es: Translations = {
     disconnectedNotice: 'Desconectado — Haga clic en Conectar para iniciar la sesión remota',
     closeStream: 'Cerrar transmisión',
     failedToStream: 'Error al transmitir:',
+    tryAgain: 'Reintentar',
     retry: 'Reintentar',
     dismissError: 'Descartar error',
     muteHost: 'Silenciar anfitrión',
