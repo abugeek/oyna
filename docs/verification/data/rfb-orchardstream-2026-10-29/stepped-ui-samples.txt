@@ -1,0 +1,9 @@
+# Desktop UI samples, UTC, 10 observations at approximately two-second intervals
+RFB 2560x1440: 2026-10-29 10:03:56–10:04:15; update batches/s 19,20,21,20,20,21,22,24,20,21.
+OrchardStream 1920x1080 request 30: 10:05:13–10:05:32; received frames/s 29,29,30,29,29,29,29,29,29,30; RTT ms 2,2,3,3,3,3,3,6,4,3.
+OrchardStream 1920x1080 request 60: 10:05:47–10:06:06; received frames/s 60,60,60,60,60,61,61,59,61,60; RTT ms 3,3,3,3,3,3,3,3,4,3.
+OrchardStream 2560x1440 request 30: 10:06:21–10:06:39; received frames/s 29,29,30,29,29,30,30,29,30,29; RTT ms 3,4,4,4,4,4,4,4,3,4.
+OrchardStream 2560x1440 request 60: 10:07:03–10:07:21; received frames/s 60,60,60,60,60,60,60,60,60,60; RTT ms 5,4,4,4,4,5,4,4,4,4.
+OrchardStream 2560x1440 request 120: 10:07:35–10:07:53; received frames/s 60,60,60,60,60,60,60,60,60,59; RTT ms 3,3,3,3,3,4,3,3,3,4.
+4K 30 request negotiated 2560x1440 at 30, confirmed both UI and host. One UI snapshot at ~15:08 showed 29 received fps, 5ms RTT, reported packet loss 0.0%, host encode 15.1ms and decode 0.2ms. This is one instant and decode estimate does not correlate per-frame timestamps. The host log reports encoded bitrate, not wire bytes. A 0% displayed report is not proof of loss-free delivery.
+Workload was a local Safari canvas with a continuously changing frame counter, colored moving bars during 30 of every 40 seconds, and text of varying sizes. Samples span differing phases; they are a short exploratory test, not controlled comparable repeats. Source animation is about 60 Hz. RFB reports batches, not frames. OrchardStream counts received encoded frames, not decoded, displayed, or unique frames. No p50/p95/p99 frame times or end-to-end latency captured.

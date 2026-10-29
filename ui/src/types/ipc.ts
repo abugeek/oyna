@@ -100,6 +100,8 @@ export interface PeerDevice {
   protocol?: PeerProtocol;
   /** OrchardStream hosts: true when the host requires a pairing code. */
   paired?: boolean;
+  /** TCP fallback discovery cannot determine whether pairing is required. */
+  pairingUnknown?: boolean;
 }
 
 /** Handshake result of `connect_orchard_stream` (camelCase on the wire). */

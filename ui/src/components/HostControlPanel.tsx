@@ -26,6 +26,9 @@ export const HostControlPanel: FC = () => {
       const status = await ipc("get_host_status");
       setHostStatus(status);
       setRunning(status.is_hosting);
+      if (status.is_hosting && typeof status.auth_mode === "object" && "Pin" in status.auth_mode) {
+        setPinValue(status.auth_mode.Pin);
+      }
     } catch (err: unknown) {
       console.warn("Failed to get host status:", err);
     }
@@ -39,6 +42,9 @@ export const HostControlPanel: FC = () => {
         if (!cancelled) {
           setHostStatus(status);
           setRunning(status.is_hosting);
+          if (status.is_hosting && typeof status.auth_mode === "object" && "Pin" in status.auth_mode) {
+            setPinValue(status.auth_mode.Pin);
+          }
         }
       })
       .catch((err: unknown) => {

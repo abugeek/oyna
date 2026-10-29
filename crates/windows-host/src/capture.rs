@@ -1000,6 +1000,9 @@ const RC_AVERAGE_BIT_RATE_INDEX: usize = 5;
 const RC_MAX_BIT_RATE_INDEX: usize = 6;
 const RC_VBV_BUFFER_SIZE_INDEX: usize = 7;
 const RC_VBV_INITIAL_DELAY_INDEX: usize = 8;
+const RC_FLAGS_INDEX: usize = 9;
+const RC_ENABLE_LOOKAHEAD: u32 = 1 << 5;
+const RC_ZERO_REORDER_DELAY: u32 = 1 << 9;
 const _: () =
     assert!(std::mem::offset_of!(NVencRcParams, average_bit_rate) == RC_AVERAGE_BIT_RATE_INDEX * 4);
 const _: () = assert!(std::mem::offset_of!(NVencRcParams, look_ahead_depth) == 90);
@@ -1019,7 +1022,17 @@ fn encoder_profile(quality: bool) -> (Guid, NVencTuningInfo) {
 /// quantised flat by a two-frame hard cap.
 fn configure_rate_control(rc: &mut NVencRcParams, bitrate_bps: u32, fps: u32, quality: bool) {
     rc.average_bit_rate = bitrate_bps;
+    // The synchronous one-surface pipeline must emit each submitted frame.
+    // Quality presets may enable lookahead, which returns NeedMoreInput and
+    // retains input surfaces; treating that as a failure restarts forever.
+    rc.look_ahead_depth = 0;
     let fields = std::ptr::from_mut(rc).cast::<u32>();
+    // SAFETY: NV_ENC_RC_PARAMS places its packed flags immediately after the
+    // nine u32 slots pinned above; look_ahead_depth pins the trailing layout.
+    unsafe {
+        let flags = fields.add(RC_FLAGS_INDEX);
+        flags.write((flags.read() & !RC_ENABLE_LOOKAHEAD) | RC_ZERO_REORDER_DELAY);
+    }
     if quality {
         rc.rate_control_mode = NVencParamsRcMode::VBR;
         let vbv = vbv_buffer_bits(bitrate_bps, fps).saturating_mul(3);
@@ -2096,6 +2109,31 @@ pub fn qpc_us(qpc: u64) -> u64 {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn quality_preset_lookahead_is_disabled_for_single_surface_encoding() {
+        // SAFETY: integer fields and C enums with zero variants permit zero initialization.
+        let mut rc: NVencRcParams = unsafe { std::mem::MaybeUninit::zeroed().assume_init() };
+        rc.look_ahead_depth = 16;
+        let fields = std::ptr::from_mut(&mut rc).cast::<u32>();
+        // SAFETY: RC_FLAGS_INDEX is the packed u32 flags slot in NV_ENC_RC_PARAMS.
+        unsafe {
+            fields
+                .add(RC_FLAGS_INDEX)
+                .write(RC_ENABLE_LOOKAHEAD | (1 << 3));
+        };
+        configure_rate_control(&mut rc, 20_000_000, 60, true);
+        assert_eq!(rc.look_ahead_depth, 0);
+        // SAFETY: reading the same valid flags slot after configuration.
+        let flags = unsafe { fields.add(RC_FLAGS_INDEX).read() };
+        assert_eq!(flags & RC_ENABLE_LOOKAHEAD, 0);
+        assert_ne!(flags & RC_ZERO_REORDER_DELAY, 0);
+        assert_ne!(
+            flags & (1 << 3),
+            0,
+            "preserve spatial adaptive quantization"
+        );
+    }
 
     #[test]
     fn vbv_holds_two_frame_budgets() {

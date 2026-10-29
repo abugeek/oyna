@@ -466,7 +466,9 @@ fn probe_orchard_ports(local_ips: &HashSet<IpAddr>, existing: &[OrchardHost]) ->
                             ip: ip.clone(),
                             port: 5901,
                             codecs: Vec::new(),
-                            security: "legacy".to_string(),
+                            // An open TCP port does not reveal whether TLS/PIN
+                            // pairing is required. Only mDNS can establish that.
+                            security: "unknown".to_string(),
                             paired: false,
                             features: Vec::new(),
                         });
