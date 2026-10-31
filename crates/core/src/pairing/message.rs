@@ -1,0 +1,186 @@
+//! Wire messages of the pairing exchange.
+//!
+//! Framing (length prefix) belongs to the transport; these are the payloads.
+//! Every message starts with a version byte and a tag byte. Decoding is strict:
+//! exact lengths, valid names, nothing left over.
+
+use super::PairingError;
+use crate::identity::{PUBLIC_KEY_LEN, SIGNATURE_LEN};
+
+/// Pairing protocol version carried in every message.
+const VERSION: u8 = 1;
+/// Longest device name, in bytes.
+pub const MAX_NAME_LEN: usize = 64;
+
+const TAG_COMMIT: u8 = 1;
+const TAG_RESPONSE: u8 = 2;
+const TAG_REVEAL: u8 = 3;
+const TAG_CONFIRM: u8 = 4;
+const TAG_REJECT: u8 = 5;
+
+/// One pairing message.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Message {
+    /// Initiator to responder: identity, ephemeral key and a hash that commits
+    /// the initiator to its random value before it sees the responder's.
+    Commit {
+        public_key: [u8; PUBLIC_KEY_LEN],
+        ephemeral: [u8; 32],
+        name: String,
+        commitment: [u8; 32],
+    },
+    /// Responder to initiator: identity, ephemeral key and random value.
+    Response {
+        public_key: [u8; PUBLIC_KEY_LEN],
+        ephemeral: [u8; 32],
+        name: String,
+        nonce: [u8; 32],
+    },
+    /// Initiator to responder: the committed random value.
+    Reveal { nonce: [u8; 32] },
+    /// "My person accepted": a signature over the transcript by the sender's
+    /// identity key.
+    Confirm { signature: [u8; SIGNATURE_LEN] },
+    /// "My person rejected, or the codes did not match."
+    Reject,
+}
+
+impl std::fmt::Debug for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = match self {
+            Self::Commit { .. } => "Commit",
+            Self::Response { .. } => "Response",
+            Self::Reveal { .. } => "Reveal",
+            Self::Confirm { .. } => "Confirm",
+            Self::Reject => "Reject",
+        };
+        f.debug_struct("Message")
+            .field("kind", &kind)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Checks a device name received from a peer or about to be sent.
+pub(super) fn validate_name(name: &str) -> Result<(), PairingError> {
+    if name.is_empty() || name.len() > MAX_NAME_LEN || name.chars().any(char::is_control) {
+        return Err(PairingError::Malformed("device name"));
+    }
+    Ok(())
+}
+
+impl Message {
+    /// Serialises the message.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = vec![VERSION];
+        match self {
+            Self::Commit {
+                public_key,
+                ephemeral,
+                name,
+                commitment,
+            } => {
+                out.push(TAG_COMMIT);
+                out.extend_from_slice(public_key);
+                out.extend_from_slice(ephemeral);
+                out.extend_from_slice(commitment);
+                push_name(&mut out, name);
+            }
+            Self::Response {
+                public_key,
+                ephemeral,
+                name,
+                nonce,
+            } => {
+                out.push(TAG_RESPONSE);
+                out.extend_from_slice(public_key);
+                out.extend_from_slice(ephemeral);
+                out.extend_from_slice(nonce);
+                push_name(&mut out, name);
+            }
+            Self::Reveal { nonce } => {
+                out.push(TAG_REVEAL);
+                out.extend_from_slice(nonce);
+            }
+            Self::Confirm { signature } => {
+                out.push(TAG_CONFIRM);
+                out.extend_from_slice(signature);
+            }
+            Self::Reject => out.push(TAG_REJECT),
+        }
+        out
+    }
+
+    /// Parses a message, rejecting anything that is not exactly well formed.
+    pub fn decode(bytes: &[u8]) -> Result<Self, PairingError> {
+        let mut reader = Reader(bytes);
+        if reader.byte()? != VERSION {
+            return Err(PairingError::Malformed("version"));
+        }
+        let message = match reader.byte()? {
+            TAG_COMMIT => Self::Commit {
+                public_key: reader.array()?,
+                ephemeral: reader.array()?,
+                commitment: reader.array()?,
+                name: reader.name()?,
+            },
+            TAG_RESPONSE => Self::Response {
+                public_key: reader.array()?,
+                ephemeral: reader.array()?,
+                nonce: reader.array()?,
+                name: reader.name()?,
+            },
+            TAG_REVEAL => Self::Reveal {
+                nonce: reader.array()?,
+            },
+            TAG_CONFIRM => Self::Confirm {
+                signature: reader.array()?,
+            },
+            TAG_REJECT => Self::Reject,
+            _ => return Err(PairingError::Malformed("message tag")),
+        };
+        if !reader.0.is_empty() {
+            return Err(PairingError::Malformed("trailing bytes"));
+        }
+        Ok(message)
+    }
+}
+
+fn push_name(out: &mut Vec<u8>, name: &str) {
+    // `validate_name` caps the length well below 256 before any send.
+    out.push(u8::try_from(name.len()).unwrap_or(u8::MAX));
+    out.extend_from_slice(name.as_bytes());
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn take(&mut self, n: usize) -> Result<&[u8], PairingError> {
+        if self.0.len() < n {
+            return Err(PairingError::Malformed("truncated"));
+        }
+        let (head, rest) = self.0.split_at(n);
+        self.0 = rest;
+        Ok(head)
+    }
+
+    fn byte(&mut self) -> Result<u8, PairingError> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], PairingError> {
+        let mut out = [0u8; N];
+        out.copy_from_slice(self.take(N)?);
+        Ok(out)
+    }
+
+    fn name(&mut self) -> Result<String, PairingError> {
+        let len = usize::from(self.byte()?);
+        let bytes = self.take(len)?;
+        let name = std::str::from_utf8(bytes)
+            .map_err(|_| PairingError::Malformed("device name"))?
+            .to_owned();
+        validate_name(&name)?;
+        Ok(name)
+    }
+}

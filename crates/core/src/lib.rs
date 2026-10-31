@@ -8,9 +8,15 @@
 mod error;
 mod identity;
 mod keystore;
+mod pairing;
 
 pub mod testing;
 
 pub use error::Error;
 pub use identity::{verify, DeviceId, Identity, DEVICE_ID_LEN, PUBLIC_KEY_LEN, SIGNATURE_LEN};
 pub use keystore::{KeyStore, KeyStoreError};
+pub use pairing::{
+    Confirmation, Emblem, GateError, Message, OfferGate, PairedPeer, PairingError, PairingSession,
+    CODE_DIGITS, EMBLEM_SEED_LEN, EXPORTER_LABEL, LOCKOUT, MAX_NAME_LEN, MAX_REJECTIONS,
+    OFFER_LIFETIME,
+};
