@@ -1,6 +1,6 @@
 # iPhone video from the Windows host (2026-10-24)
 
-Rig: iPhone 15 Pro Max on Wi-Fi, unpaired OPV2 UDP, H.264, Windows host debug
+Rig: iPhone 15 Pro Max on Wi-Fi, unpaired OYN2 UDP, H.264, Windows host debug
 build `--fps 30 --bitrate 8000`, 2560x1440 monitor scaled to 1280x720, mostly
 static desktop. The client asks for 1280x720 at 60 fps and 20 Mbps.
 
@@ -28,7 +28,7 @@ caps peaks at 1.5x.
   position, and const asserts pin the offsets.
 - ABR decisions that change only FEC parity leave NVENC alone and send no IDR
   (`store_encoder_target`).
-- OPV2 sender stats are logged every 10 s and at session end.
+- OYN2 sender stats are logged every 10 s and at session end.
 - iOS: `udpQueueDrops` in the stream metrics counts datagrams dropped by the
   app's bounded queues. Before, these drops were not counted.
 
@@ -68,7 +68,7 @@ Branch `claude/ios-udp-burst-hardening`, on top of 6a0b697.
 - Tests: `VideoRecoveryTests` (queue sizing, gate after loss, failed IDR,
   repeated loss). `swift test`: 29 pass.
 
-The Rust OPV2 reorderer already drops delta frames after a gap and restarts at
+The Rust OYN2 reorderer already drops delta frames after a gap and restarts at
 the next keyframe, so `skippedFrames` stayed 0 in every run. The gate is a
 backstop. The gain is that a lost frame no longer destroys the decoder.
 
@@ -114,7 +114,7 @@ All against the Windows host with the VBV cap, `--fps 30 --bitrate 8000`.
   decoder. The resolution change to 640x360 brings new parameter sets, so the
   decoder makes a new session for it. That is expected and is not counted in
   `decoderResets`.
-- The Swift gate still skipped 0 frames. The OPV2 reorderer releases frames
+- The Swift gate still skipped 0 frames. The OYN2 reorderer releases frames
   only from a keyframe after a gap (`receiver.rs` `push`/`flush`), so the gate
   cannot see a delta frame after a loss on this path. It can still matter
   after a decode-error reset, or if the reorderer changes.

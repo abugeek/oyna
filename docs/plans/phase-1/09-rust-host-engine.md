@@ -27,22 +27,22 @@ land after parity); QUIC; changing any wire format.
   `admit_and_serve`, a `FrameSink` trait (`MediaSink`), `serve_client<S>`
   generic over the stream, `handle_control`, parameter-set helpers
   (`ensure_parameter_sets`, `ensure_av1_sequence_header`). It accepts through
-  `orchardpane_device::HostAcceptor` (device TLS, pairing, one-off, legacy
+  `oyna_device::HostAcceptor` (device TLS, pairing, one-off, legacy
   `OPA1`/`OPA2`). `capture.rs` (2,226 lines): WGC/DXGI capture, NVENC/AMF/QSV/MF
   probing, a WGC worker process. `audio.rs`, `opus.rs` (opus-rs, 192 kbps),
   `clipboard.rs`, `consent.rs`.
-- **Mac host** (Swift, `macos-host/Sources/OrchardPaneHost`, ~5,100 lines):
+- **Mac host** (Swift, `macos-host/Sources/OynaHost`, ~5,100 lines):
   `CoreListener` terminates device TLS from the Rust core and **proxies
-  plaintext over loopback** to the Swift backend with an `OPI2` preamble;
-  `Server.swift` parses OPV1, drives `Capturer` (ScreenCaptureKit), `Encoder`
+  plaintext over loopback** to the Swift backend with an `OYI2` preamble;
+  `Server.swift` parses OYN1, drives `Capturer` (ScreenCaptureKit), `Encoder`
   (VideoToolbox, CQ 0.72, VBR fallback, low-latency encoder retry),
   `FramePacer`, `AudioCapture` + `OpusEncoder`, `Input` (CGEvent, keysym map),
   `HostClipboard`, `DisplayMode` (refresh match), `Advertiser` (Bonjour),
-  `ApprovalRelay`, `ReplayClip` (`--mock-stream`); OPV2 through the C ABI of
-  `crates/orchard-transport` (`COPV2/opv2.h`).
+  `ApprovalRelay`, `ReplayClip` (`--mock-stream`); OYN2 through the C ABI of
+  `crates/oyna-transport` (`COYN2/opv2.h`).
 - Discovery: `crates/bonjour-discovery` uses `mdns-sd` (its own responder).
 - Keystore: Swift implements `PlatformKeyStore` (Keychain) for `core-ffi`;
-  Windows uses `orchardpane_device::DpapiKeyStore` (TPM/CNG + DPAPI).
+  Windows uses `oyna_device::DpapiKeyStore` (TPM/CNG + DPAPI).
 - Workspace lints: `unsafe_code = "deny"`, `undocumented_unsafe_blocks = "deny"`.
 
 ## Design
@@ -52,19 +52,19 @@ land after parity); QUIC; changing any wire format.
 ```
 crates/host            engine, platform-neutral (tokio)
 crates/host-macos      macOS backends (objc2), cfg(target_os = "macos")
-crates/windows-host    Windows backends + the existing orchardpane-win-host binary
+crates/windows-host    Windows backends + the existing oyna-win-host binary
 crates/host-ffi        UniFFI control API for the SwiftUI menu-bar app (and later WinUI hosting)
 ```
 
-**`crates/host` (`orchardpane-host-engine`)**
+**`crates/host` (`oyna-host-engine`)**
 
 - `HostEngine::start(config, backends, prompter, observer) -> EngineHandle`;
   `EngineHandle::{stop, pause, resume, open_pairing_offer, close_pairing_offer,
   trusted_devices, revoke, stats}`.
-- Owns: accept loop through `HostAcceptor` (no loopback proxy, no `OPI2`; the
+- Owns: accept loop through `HostAcceptor` (no loopback proxy, no `OYI2`; the
   TLS stream is served directly), admission (viewer slots, busy ack, view-only,
-  one-off timer and 10 s control delay, headless approvals), OPV1 session loop
-  via `crates/protocol`, OPV2 `ThreadedSender`, ABR, NACK/feedback handling,
+  one-off timer and 10 s control delay, headless approvals), OYN1 session loop
+  via `crates/protocol`, OYN2 `ThreadedSender`, ABR, NACK/feedback handling,
   timing/pong, capabilities JSON, trust record sync, and later files (06),
   viewport (05), refinement/LTR (07).
 - **Backend traits** (one implementation per platform):
@@ -86,7 +86,7 @@ crates/host-ffi        UniFFI control API for the SwiftUI menu-bar app (and late
   timestamp, LTR token (07). Parameter-set and AV1 sequence-header helpers move
   here from `windows-host`.
 
-**`crates/host-macos` (`orchardpane-host-macos`)**
+**`crates/host-macos` (`oyna-host-macos`)**
 
 - Bindings: `objc2`, `objc2-foundation`, `objc2-screen-capture-kit`,
   `objc2-core-media`, `objc2-core-video`, `objc2-video-toolbox`,
@@ -110,7 +110,7 @@ crates/host-ffi        UniFFI control API for the SwiftUI menu-bar app (and late
   `DataRateLimits`, VBR fallback, low-latency spec retry, keyframe interval),
   including the current `AllowTemporalCompression` value, so parity is measured
   like for like; 07 changes it afterwards.
-- **Real-time threads:** encoder output and the OPV2 sender run on threads
+- **Real-time threads:** encoder output and the OYN2 sender run on threads
   with `pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE)`; the tokio
   runtime handles control I/O only.
 - **Input:** `CGEventCreateMouseEvent`/`CGEventCreateKeyboardEvent`/scroll
@@ -133,7 +133,7 @@ crates/host-ffi        UniFFI control API for the SwiftUI menu-bar app (and late
 - **Permissions:** `CGPreflightScreenCaptureAccess`, `CGRequestScreenCaptureAccess`,
   `AXIsProcessTrustedWithOptions`, reported through `HostObserver`.
 
-**`crates/host-ffi` (`orchardpane_host_ffi`, staticlib for the Mac app)**
+**`crates/host-ffi` (`oyna_host_ffi`, staticlib for the Mac app)**
 
 UniFFI over `EngineHandle`, `HostPrompter` and `HostObserver` as foreign
 traits (Swift implements them with SwiftUI windows), `HostConfig` record.
@@ -141,7 +141,7 @@ Control only; no media crosses it.
 
 **Binaries**
 
-- `orchardpane-host` (Rust, in `crates/host-macos/src/bin/`): CLI with the same
+- `oyna-host` (Rust, in `crates/host-macos/src/bin/`): CLI with the same
   flags as the Swift CLI (`--port`, `--device-dir`, `--pair-device`,
   `--pair-typed`, `--accept-pairing`, `--accept-one-off`, `--require-consent`,
   `--view-only`, `--max-viewers`, `--list-devices`, `--revoke-device`, `--fps`,
@@ -149,22 +149,22 @@ Control only; no media crosses it.
   `--steady-cadence`, `--show-cursor`, `--mock-stream`, `--selftest`,
   `--encodetest`, `--list-displays`, `--pairing-key-file`), so rig scripts and
   the rig keep working. Flags parsed with `clap`.
-- `orchardpane-win-host` keeps its binary name and arguments.
+- `oyna-win-host` keeps its binary name and arguments.
 
 ### Process and thread model (Mac)
 
 ```
 SCStream queue (serial, user-interactive) ─► VTCompressionSession ─► VT output callback
-   ─► Annex-B in pooled buffer ─► FrameSink (engine) ─► OPV2 ThreadedSender thread ─► UDP
-tokio runtime (2 workers): accept, TLS, OPV1 control read/write, ABR, trust sync
+   ─► Annex-B in pooled buffer ─► FrameSink (engine) ─► OYN2 ThreadedSender thread ─► UDP
+tokio runtime (2 workers): accept, TLS, OYN1 control read/write, ABR, trust sync
 main thread: AppKit/SwiftUI (menu bar), pasteboard polling, permission probes
 ```
 
 ### Data and compatibility
 
 Wire output must be byte-compatible with the Swift host for every existing
-packet type and with OPV2 (same `orchardpane-transport` sender); capabilities
-JSON keys identical (`HostFeatures`). The `OPI2` loopback preamble disappears
+packet type and with OYN2 (same `oyna-transport` sender); capabilities
+JSON keys identical (`HostFeatures`). The `OYI2` loopback preamble disappears
 because nothing proxies any more; it was internal to the Swift host.
 
 ### Failure and recovery
@@ -193,21 +193,21 @@ compiled by `cc` in `crates/host-macos/native/` (still no Swift on the hot path)
 |---|---|---|---|
 | S5 | Spike above | n/a | Record |
 | M1 | `crates/host` engine extracted from `windows-host/src/host.rs` with backend traits; Windows host runs on it, behaviour-neutral | Unit: admission (busy, view-only, one-off delay), control handling, capabilities JSON golden; existing windows-host tests; `crates/device` tests | Phase 0 flows on the Windows host (Tauri, Honor, iOS viewers) unchanged |
-| M2 | `crates/host-macos` capture + encode backend; Rust `orchardpane-host --encodetest`, `--selftest`, `--list-displays` | Annex-B conversion and parameter-set unit tests; the Rust `--encodetest`/`--selftest` run next to the Swift ones locally and nightly | Byte stream decodes in the Tauri viewer; CPU ≤ Swift host |
+| M2 | `crates/host-macos` capture + encode backend; Rust `oyna-host --encodetest`, `--selftest`, `--list-displays` | Annex-B conversion and parameter-set unit tests; the Rust `--encodetest`/`--selftest` run next to the Swift ones locally and nightly | Byte stream decodes in the Tauri viewer; CPU ≤ Swift host |
 | M3 | Input, clipboard, audio (Opus/PCM), display selection and refresh matching | Keysym table tests ported from Swift; Opus frame tests (existing decoder check) | Typing/clicking/scroll/clipboard/audio from Tauri and iOS |
 | M4 | Keychain keystore + file fallback, LocalAuthentication unlock, dns-sd advertiser, permission probes; full CLI flag set | Keystore round-trip opens a Swift-created identity dir fixture; flag parsing tests | Rust host opens the Mac mini's existing identity: already-paired viewers connect without re-pairing |
 | M5 | Parity pass: every row of the parity list below, side by side with the Swift host | Compat matrix in plan 08 | Rig numbers: first frame, latency, CPU, idle traffic equal or better |
 | M6 | `crates/host-ffi`; menu-bar app (01 Part B) switches to the Rust engine; a week of daily use | Swift app tests against the generated bindings | Daily use on Rust engine |
 | M8 | Windows encoder backends for AMD and Intel called directly: **AMF** (AMD) and **oneVPL** (Intel) from Rust, input = the captured D3D11 texture (no copy), H.264/HEVC/AV1 where the GPU supports them, low-latency presets, intra-refresh and reference-frame invalidation exposed through the same `CaptureHandle` API as NVENC; Media Foundation (`wmf.rs`) stays as the fallback for anything else | Unit: config builders, capability probe parsing; `#[ignore]` hardware tests per vendor | AMD and Intel machines (borrowed if needed): codec list, encode latency, 3% loss behaviour equal to NVENC |
 | M9 | Windows host zero-copy pass (audit W2–W6 in `gpu-media-path.md`): Desktop Duplication in-process as the primary capture (dirty/move rects exposed for still detection), WGC in-process where duplication is unavailable (worker process and loopback removed); NVENC reads the captured texture directly (registered resource, encode before `ReleaseFrame`, GPU ring only per the register); GPU fences/queries instead of the 1×1 staging `Map`; packetize from the locked bitstream (no `to_vec()`); transport sender borrowed path everywhere with pooled datagram buffers | Counting-allocator steady-state test for the sender; `MediaPathStats` counters asserted in `#[ignore]` hardware tests (0 CPU pixel bytes, 0 GPU copies, 0 blocking waits) | GPUView/PIX trace shows no copy or CPU wait per frame; host encode-to-send p95 lower than before |
-| M7 | Delete the Swift host (`macos-host/Sources/OrchardPaneHost`, `COPV2`), README, packaging; keep `apple-client-core` (viewers use it) | Local checks green; nightly rig run green | Fresh install from the new bundle |
+| M7 | Delete the Swift host (`macos-host/Sources/OynaHost`, `COYN2`), README, packaging; keep `apple-client-core` (viewers use it) | Local checks green; nightly rig run green | Fresh install from the new bundle |
 
 ### Parity list (M5 gate)
 
 Device TLS sessions, pairing by comparison and typed, one-off with 10 s
 control delay and 1 h cap, headless approvals, trust record sync and
 revocation, legacy `--pairing-key-file` `OPA1` + `OPA2` upgrade (12-month
-window), OPV1 TCP and OPV2 UDP with per-session keys, H.264/HEVC with CQ and
+window), OYN1 TCP and OYN2 UDP with per-session keys, H.264/HEVC with CQ and
 VBR fallback, frame-rate and bitrate control, match refresh, steady cadence,
 display list and selection, cursor show/hide, PCM and Opus audio, clipboard
 both ways, view-only, max viewers, consent prompt, `--mock-stream`,
@@ -244,7 +244,7 @@ src/prompter.rs, src/observer.rs, src/tests.rs}`;
 `crates/host-macos/{Cargo.toml, build.rs, src/lib.rs, src/sys.rs,
 src/capture.rs, src/encoder.rs, src/annexb.rs, src/input.rs, src/keymap.rs,
 src/audio.rs, src/clipboard.rs, src/displays.rs, src/advertiser.rs,
-src/keystore.rs, src/permissions.rs, src/bin/orchardpane-host.rs, native/ (only if S5 needs it)}`;
+src/keystore.rs, src/permissions.rs, src/bin/oyna-host.rs, native/ (only if S5 needs it)}`;
 `crates/host-ffi/{Cargo.toml, src/lib.rs, src/bin/uniffi-bindgen.rs, README.md}`;
 `crates/windows-host/src/encoder/{mod.rs, nvenc.rs, amf.rs, amf_sys.rs, onevpl.rs, onevpl_sys.rs}` (M8);
 `docs/verification/phase-1-spike-rust-mac-capture.md`.
@@ -254,8 +254,8 @@ main.rs}` (backends over `crates/host`); `macos-host/App/*` (01 Part B);
 `macos-host/build.sh` → builds the Rust host and `host-ffi`; `docs/packaging.md`;
 `scripts/prepare-win-host.js` (unchanged output name); `AGENTS.md`.
 
-Deleted (M7): `macos-host/Sources/OrchardPaneHost/*`, `macos-host/Sources/COPV2/*`,
-`macos-host/Package.swift` host targets, `macos-host/orchardpane-host.command`
+Deleted (M7): `macos-host/Sources/OynaHost/*`, `macos-host/Sources/COYN2/*`,
+`macos-host/Package.swift` host targets, `macos-host/oyna-host.command`
 (replaced), and `macos-host/PROTOCOL.md` moves to `docs/protocol/opv1.md`.
 
 ## Test plan
@@ -264,7 +264,7 @@ Deleted (M7): `macos-host/Sources/OrchardPaneHost/*`, `macos-host/Sources/COPV2/
   parameter sets, keysym tables, capabilities golden JSON against the Swift
   host's output captured on the rig.
 - Integration: `crates/e2e-tests` runs the engine with a fake capture backend
-  and `crates/viewer` (03) over loopback: handshake, OPV2 frames, input,
+  and `crates/viewer` (03) over loopback: handshake, OYN2 frames, input,
   clipboard, trust sync, one-off, busy.
 - Hardware: every viewer (Tauri, WinUI, iOS, Android, macOS viewer) against
   the Rust Mac host; the Windows host against Tauri/Honor/iOS after M1.
@@ -272,7 +272,7 @@ Deleted (M7): `macos-host/Sources/OrchardPaneHost/*`, `macos-host/Sources/COPV2/
   glass-to-glass ≤ 35 ms; memory; no per-frame allocations (Instruments).
 - Commands: `cargo fmt --all -- --check`,
   `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace --exclude orchardpane-tauri`, `npm run check:ipc`
+  `cargo test --workspace --exclude oyna-tauri`, `npm run check:ipc`
   (Tauri's host commands keep their signatures), `macos-host/build.sh`.
 
 ## Compatibility and rollback

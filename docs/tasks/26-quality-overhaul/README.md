@@ -1,6 +1,6 @@
 # Task 26 — Codebase Quality Overhaul (A to Z)
 
-This is the program plan for raising OrchardPane's code quality across every language
+This is the program plan for raising Oyna's code quality across every language
 in the repo. It turns a long external audit (Gemini 4 Argon, 2026-10-27) into
 **independent workstreams**. Each agent runs one workstream in its own git worktree
 and branch, so several agents can work in parallel without touching the same files.
@@ -52,7 +52,7 @@ overstated (see [TIPS.md §1](./TIPS.md)).
 8. **UI problems.** React re-renders on every decoded frame. Encoded frames queued
    before the decoder is configured are never replayed. A WebGPU device leaks on
    unmount. `StreamView.tsx` has mojibake strings and is 2,947 lines long.
-9. **Duplicated protocol code.** OPV1 framing is written separately in Rust, Swift (×2)
+9. **Duplicated protocol code.** OYN1 framing is written separately in Rust, Swift (×2)
    and Kotlin (×2), with nothing checking that the copies agree.
 10. **Tooling gaps.** No Swift, Kotlin, C++ or Python linters. CI actions are not
     pinned and have no `permissions:` block. `check-ipc.mjs` only checks one direction.
@@ -76,12 +76,12 @@ those files during Wave 1.
 | **01** | [CI, repo tooling & scripts](./ws01-ci-repo-tooling-and-scripts.md) | `.github/**`, `deny.toml`, `clippy.toml`, `.editorconfig`, `lefthook.yml`, `.gitleaks.toml`, `ruff.toml`, `scripts/**` except `check-ipc.mjs` | CI-01, SCRIPT-02, TOOL-01/03 | M |
 | **02** | [RFB protocol hardening](./ws02-rfb-protocol-hardening.md) | `crates/rfb-protocol/**`, `fuzz/fuzz_targets/rfb_*.rs` | RUST-01, 07, 08, 10 (RFB part) | M |
 | **03** | [Pairing v2 (PAKE + channel binding)](./ws03-pairing-v2-pake.md) | `crates/pairing/**`, `docs/design/pairing-v2.md` | RUST-03 | L (2 phases) |
-| **04** | [Stream/transport hardening & perf](./ws04-stream-transport-hardening-and-perf.md) | `crates/orchard-stream/**`, `crates/orchard-transport/src/**`, `crates/stream-policy/**`, `fuzz/Cargo.toml`, other new `fuzz/fuzz_targets/*` | RUST-04, 05, 09, PERF-5 | M |
+| **04** | [Stream/transport hardening & perf](./ws04-stream-transport-hardening-and-perf.md) | `crates/oyna-stream/**`, `crates/oyna-transport/src/**`, `crates/stream-policy/**`, `fuzz/Cargo.toml`, other new `fuzz/fuzz_targets/*` | RUST-04, 05, 09, PERF-5 | M |
 | **05** | [Windows host, capture & NVENC](./ws05-windows-host-capture-nvenc.md) | `crates/windows-host/**`, `crates/screen-capture/**`, `crates/input-injector/**`, `third_party/nvenc/**` | RUST-02, 06, 10 (host part), 11, 12, 13, 14 | L |
 | **06** | [Tauri shell & discovery](./ws06-tauri-shell-and-discovery.md) | `src-tauri/src/{main,session,stream_client,host,storage,app_log,win_keyboard_hook}.rs`, `crates/bonjour-discovery/**`, `crates/mac-input-bridge/**` | TAURI-01, 02, 03, RUST-11 (discovery) | M |
-| **07** | [Native video C++/ObjC++](./ws07-native-video-cpp-objc.md) | `src-tauri/native-video*/**`, `src-tauri/src/native_video*.rs`, `src-tauri/build.rs`, `crates/orchard-transport/include/**`, `macos-host/Sources/COPV2/**`, `.clang-format`, `.clang-tidy` | CPP-01..04, TOOL-04 | M |
+| **07** | [Native video C++/ObjC++](./ws07-native-video-cpp-objc.md) | `src-tauri/native-video*/**`, `src-tauri/src/native_video*.rs`, `src-tauri/build.rs`, `crates/oyna-transport/include/**`, `macos-host/Sources/COYN2/**`, `.clang-format`, `.clang-tidy` | CPP-01..04, TOOL-04 | M |
 | **08** | [UI (React/TS) & IPC contract](./ws08-ui-react-and-ipc.md) | `ui/**`, `scripts/check-ipc.mjs` | UI-01..04, SCRIPT-01, TOOL-02 | M |
-| **09** | [Apple / Swift](./ws09-apple-swift.md) | `macos-host/**` except `COPV2`, `apple-client-core/**` except pairing files, `macos-client/**`, `docs/ios-client/**`, `.swiftlint.yml`, `.swift-format` | SWIFT-01..05 | M |
+| **09** | [Apple / Swift](./ws09-apple-swift.md) | `macos-host/**` except `COYN2`, `apple-client-core/**` except pairing files, `macos-client/**`, `docs/ios-client/**`, `.swiftlint.yml`, `.swift-format` | SWIFT-01..05 | M |
 | **10** | [Android / Kotlin](./ws10-android-kotlin.md) | `android-client/**` except `PairingKey.kt`/`PairingStore.kt` | KOTLIN-01..04 | M |
 
 ### Wave 2: start once the listed Wave 1 branches have merged
@@ -160,23 +160,23 @@ git branch quality/base
 Then create one worktree per workstream, as a sibling folder of the repo:
 
 ```bash
-git worktree add ../orchardpane-ws02 -b quality/ws02-rfb-hardening quality/base
+git worktree add ../oyna-ws02 -b quality/ws02-rfb-hardening quality/base
 ```
 
 Branch names to use:
 
 | WS | Branch | Worktree folder |
 | :--- | :--- | :--- |
-| 01 | `quality/ws01-ci-tooling` | `../orchardpane-ws01` |
-| 02 | `quality/ws02-rfb-hardening` | `../orchardpane-ws02` |
-| 03 | `quality/ws03-pairing-v2` | `../orchardpane-ws03` |
-| 04 | `quality/ws04-stream-transport` | `../orchardpane-ws04` |
-| 05 | `quality/ws05-windows-host` | `../orchardpane-ws05` |
-| 06 | `quality/ws06-tauri-shell` | `../orchardpane-ws06` |
-| 07 | `quality/ws07-native-video` | `../orchardpane-ws07` |
-| 08 | `quality/ws08-ui-ipc` | `../orchardpane-ws08` |
-| 09 | `quality/ws09-swift` | `../orchardpane-ws09` |
-| 10 | `quality/ws10-kotlin` | `../orchardpane-ws10` |
+| 01 | `quality/ws01-ci-tooling` | `../oyna-ws01` |
+| 02 | `quality/ws02-rfb-hardening` | `../oyna-ws02` |
+| 03 | `quality/ws03-pairing-v2` | `../oyna-ws03` |
+| 04 | `quality/ws04-stream-transport` | `../oyna-ws04` |
+| 05 | `quality/ws05-windows-host` | `../oyna-ws05` |
+| 06 | `quality/ws06-tauri-shell` | `../oyna-ws06` |
+| 07 | `quality/ws07-native-video` | `../oyna-ws07` |
+| 08 | `quality/ws08-ui-ipc` | `../oyna-ws08` |
+| 09 | `quality/ws09-swift` | `../oyna-ws09` |
+| 10 | `quality/ws10-kotlin` | `../oyna-ws10` |
 
 If you use the Claude desktop app, a new session with a worktree does this for you.
 Point each session at `quality/base` as the base branch.
@@ -221,7 +221,7 @@ to `[workspace.lints]` are reserved for WS-11.
 Paste this into each agent, replacing `NN` and the file name:
 
 ```text
-You are running workstream WS-NN of the OrchardPane quality overhaul.
+You are running workstream WS-NN of the Oyna quality overhaul.
 Your worktree is already on branch quality/wsNN-... based on quality/base.
 
 1. Read docs/tasks/26-quality-overhaul/AGENT_BRIEF.md and follow it exactly.
@@ -251,7 +251,7 @@ Your worktree is already on branch quality/wsNN-... based on quality/base.
   covers `lib/` and the IPC wrappers.
 - Swift builds in Swift 6 language mode with SwiftLint clean. Kotlin passes detekt and
   ktlint. C++ passes clang-tidy, and its tests are clean under ASan and UBSan.
-- OPV1/OPV2 conformance vectors pass in Rust, Swift and Kotlin.
+- OYN1/OYN2 conformance vectors pass in Rust, Swift and Kotlin.
 - A latency budget for each stage (capture → present) is measured and recorded in
   `docs/verification/`, with a before/after comparison.
 - The real-device smoke tests pass on Windows → macOS, macOS → Windows,

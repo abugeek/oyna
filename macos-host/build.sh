@@ -17,25 +17,25 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 1
 fi
 
-cargo build -p orchardpane-transport --release --manifest-path ../Cargo.toml
-cargo build -p orchardpane-core-ffi --release --manifest-path ../Cargo.toml
+cargo build -p oyna-transport --release --manifest-path ../Cargo.toml
+cargo build -p oyna-core-ffi --release --manifest-path ../Cargo.toml
 
 # Generated UniFFI sources are not committed. Put them where Package.swift
 # expects them before SwiftPM loads the package.
 GEN=../target/uniffi-swift
 rm -rf "$GEN"
 mkdir -p "$GEN" \
-  ../apple-client-core/Sources/OrchardStreamCore/Generated \
+  ../apple-client-core/Sources/OynaStreamCore/Generated \
   ../apple-client-core/Sources/CCoreFfi/include
-cargo run -q --manifest-path ../Cargo.toml -p orchardpane-core-ffi --features bindgen --bin uniffi-bindgen -- \
-  generate --library ../target/release/liborchardpane_core_ffi.dylib \
+cargo run -q --manifest-path ../Cargo.toml -p oyna-core-ffi --features bindgen --bin uniffi-bindgen -- \
+  generate --library ../target/release/liboyna_core_ffi.dylib \
   --language swift --out-dir "$GEN" --no-format
-cp "$GEN/orchardpane_core_ffi.swift" ../apple-client-core/Sources/OrchardStreamCore/Generated/
-cp "$GEN/orchardpane_core_ffiFFI.h" ../apple-client-core/Sources/CCoreFfi/include/
+cp "$GEN/oyna_core_ffi.swift" ../apple-client-core/Sources/OynaStreamCore/Generated/
+cp "$GEN/oyna_core_ffiFFI.h" ../apple-client-core/Sources/CCoreFfi/include/
 
 swift build -c release
 
-BIN="$(pwd)/.build/release/orchardpane-host"
+BIN="$(pwd)/.build/release/oyna-host"
 
 # macOS keys Screen Recording permission to the binary's code signature. An
 # ad-hoc signature changes on every build, so each rebuild silently loses the
@@ -43,7 +43,7 @@ BIN="$(pwd)/.build/release/orchardpane-host"
 #   ORCHARD_CODESIGN_IDENTITY="Apple Development: you@example.com (TEAMID)"
 # keeps one grant valid across rebuilds.
 if [ -n "${ORCHARD_CODESIGN_IDENTITY:-}" ]; then
-  codesign --force --sign "$ORCHARD_CODESIGN_IDENTITY" --identifier dev.orchardpane.host "$BIN"
+  codesign --force --sign "$ORCHARD_CODESIGN_IDENTITY" --identifier dev.oyna.host "$BIN"
 fi
 echo
 echo "built: $BIN"

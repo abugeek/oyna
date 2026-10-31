@@ -2,7 +2,7 @@
 
 Decision: D6 (file drop) in the [design](../../design/phase-1-mac-mini-from-windows.md).
 Dependencies: 03-M1 (protocol), 03-M3 (viewer), 03-M7 (session window), 09 M5 (Rust Mac host) for M4.
-Approved by the owner: destination `~/Downloads/OrchardPane/`, the limits below,
+Approved by the owner: destination `~/Downloads/Oyna/`, the limits below,
 no per-transfer prompt for own devices.
 
 ## Goal
@@ -13,7 +13,7 @@ the Mac's Downloads folder safely.
 
 **User-visible outcome:** Ctrl+C / Ctrl+V / Ctrl+Tab work as Cmd shortcuts;
 copy on the Mac, paste on Windows; drop three files on the window, see progress,
-find them in Downloads → OrchardPane.
+find them in Downloads → Oyna.
 
 **Non-goals:** Mac → Windows file drag-out; folders (offered as "zip it first");
 resumable transfers; rich clipboard (images, RTF, files on the clipboard);
@@ -25,17 +25,17 @@ changes; host → viewer transfers.
 - **Key mapping:** `crates/mac-input-bridge` (`MacInputConfig { swap_ctrl_and_cmd,
   right_ctrl_is_terminal_ctrl, scroll_friction }`, `MacSystemGesture`), used by
   `src-tauri/src/stream_client.rs` (~line 2147: "Honour the same Ctrl/Cmd swap
-  setting"). Keys travel as X11 keysyms (OPV1 type 5); the Mac maps keysyms to
+  setting"). Keys travel as X11 keysyms (OYN1 type 5); the Mac maps keysyms to
   virtual key codes (`Input.swift`, `KeyMapping`, Control 0xFFE3/E4 → 59/62,
   Command 0xFFE7/E8 → 55/54).
 - **Win/Alt-Tab capture:** `src-tauri/src/win_keyboard_hook.rs` (low-level hook).
-- **Clipboard:** OPV1 type 14 UTF-8 text, `CLIPBOARD_LIMIT` 65,536
+- **Clipboard:** OYN1 type 14 UTF-8 text, `CLIPBOARD_LIMIT` 65,536
   (`crates/windows-host/src/protocol.rs:47`); viewer asks with control 23
   `clipboardRead`; Tauri commands `request_orchard_clipboard`,
   `send_orchard_clipboard`, `write_local_clipboard` (manual, not automatic).
   Mac side `HostClipboard.swift` (14 lines). Permission `clipboard` exists in Phase 0.
 - **File transfer:** none on the wire. `ui/src/components/FileDropOverlay.tsx`
-  is UI only; `FileChunk` in `crates/orchard-stream/src/protocol.rs:143` is not
+  is UI only; `FileChunk` in `crates/oyna-stream/src/protocol.rs:143` is not
   used by any shipping path. Permission `files` exists in the trust store.
 - **Framing limits:** Rust reader rejects payloads > 16 MiB
   (`protocol.rs:351`); Swift > 8 MiB (`Server.swift:788`). Swift disconnects on
@@ -67,7 +67,7 @@ changes; host → viewer transfers.
   whatever the layout. The keysym stays in the message for older hosts.
 - **Layout sync** (capability `layoutSync`): the viewer reports the active
   Windows input language when the session starts and on every change
-  (`GetKeyboardLayout`, `WM_INPUTLANGCHANGE`) in OPV1 type **30
+  (`GetKeyboardLayout`, `WM_INPUTLANGCHANGE`) in OYN1 type **30
   `KEYBOARD_LAYOUT`**: `klid u32`, BCP-47 tag, layout name. The Mac host maps
   it to a macOS input source with a table (e.g. `00000409` US →
   `com.apple.keylayout.US`, `00000419` Russian → `com.apple.keylayout.RussianWin`,
@@ -96,7 +96,7 @@ changes; host → viewer transfers.
 - Limit stays 64 KB (truncated on a character boundary, as today). A pill
   toggle turns sync off per session. No wire change.
 
-### C. File transfer protocol (OPV1 additions, version 1)
+### C. File transfer protocol (OYN1 additions, version 1)
 
 Gate: host adds to its capabilities JSON
 `"files": {"version": 1, "maxFileBytes": 4294967296, "maxTransferBytes": 17179869184, "maxFiles": 256, "chunk": 16384, "window": 1048576}`
@@ -105,7 +105,7 @@ permission**, and for **one-off visitors once they are allowed control** (after
 the 10 s delay, never in watch-only). Never for legacy `OPA1` sessions (plaintext sessions no longer exist, plan 13).
 The viewer sends file packets only after seeing it.
 
-All integers big-endian, in the standard 16-byte OPV1 header. Defined and
+All integers big-endian, in the standard 16-byte OYN1 header. Defined and
 parsed only in `crates/protocol::files`.
 
 | Type | Name | Direction | Payload |
@@ -128,12 +128,12 @@ Rules (enforced by the sans-IO `FileReceiver` / `FileSender` state machines):
   control character, leading `.`, longer than 255 UTF-8 bytes, or not valid
   UTF-8; normalise to NFC; on the Mac, also refuse names that collide
   case-insensitively within one offer. The viewer pre-checks to give a nice error.
-- **Writing (host):** destination `~/Downloads/OrchardPane/` (created 0700).
+- **Writing (host):** destination `~/Downloads/Oyna/` (created 0700).
   Partial file `.<name>.orchardpart-<id>` opened with
   `open(O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW|O_CLOEXEC, 0600)` relative to the
   destination directory fd (`openat`), so a symlinked component cannot redirect
   it. On completion `fsync`, set `com.apple.quarantine` (agent name
-  "OrchardPane"), `renameat` to a free final name (`name (2).ext`, ...). Never
+  "Oyna"), `renameat` to a free final name (`name (2).ext`, ...). Never
   opened, executed or revealed automatically; the host shows a notification
   with "Show in Finder".
 - **Limits:** per file `maxFileBytes`; per transfer `maxTransferBytes`; reject
@@ -197,16 +197,16 @@ sender.rs, fs_unix.rs, fs_windows.rs}`; `crates/viewer/src/{input.rs,
 keyboard_hook_windows.rs, clipboard.rs, transfer.rs, writer.rs}`;
 `fuzz/fuzz_targets/files.rs`; `crates/host/src/files.rs`;
 `macos-host/App/Sources/HostApp/FileReceiveBanner.swift`;
-`windows-app/OrchardPane.WinUI/Views/TransferPill.xaml(.cs)`.
+`windows-app/Oyna.WinUI/Views/TransferPill.xaml(.cs)`.
 
 Modified: `crates/host/src/{session.rs, capabilities.rs}`; `crates/host-ffi`
-(transfer events for the banner); `apple-client-core/Sources/OrchardStreamCore/HostFeatures.swift`
+(transfer events for the banner); `apple-client-core/Sources/OynaStreamCore/HostFeatures.swift`
 (optional `files` field, decoded leniently); `crates/windows-host` (sink, M6); `src-tauri/src/win_keyboard_hook.rs` (moved);
 `windows-app/.../SessionWindow.xaml(.cs)`; `fuzz/Cargo.toml`.
 
 ## Test plan
 
-- Unit and fuzz as above; `cargo test --workspace --exclude orchardpane-tauri`;
+- Unit and fuzz as above; `cargo test --workspace --exclude oyna-tauri`;
   fuzz for 10 minutes per target in the nightly rig run (plan 08).
 - Security review checklist for M4: traversal, symlink races (`openat` on a
   directory fd), resource exhaustion (credit, max files, free space), no auto-open,
@@ -218,10 +218,10 @@ Modified: `crates/host/src/{session.rs, capabilities.rs}`; `crates/host-ffi`
 
 ## Compatibility and rollback
 
-OPV1 types 1–19 unchanged; 20–25 exist only after the `files` capability.
+OYN1 types 1–19 unchanged; 20–25 exist only after the `files` capability.
 Hosts without it (all current Swift, Windows and Android hosts) never receive
 them. `HostFeatures` decoders ignore unknown keys (verify in Swift and Kotlin
-before M4; if not, add lenient decoding first). OPV2 untouched. No Tauri IPC
+before M4; if not, add lenient decoding first). OYN2 untouched. No Tauri IPC
 change (Tauri keeps manual clipboard; file drop stays unwired there). Rollback:
 host stops advertising `files`.
 
@@ -235,7 +235,7 @@ host stops advertising `files`.
 
 ## Open questions / decisions for the user
 
-Decided (2026-10-31): `~/Downloads/OrchardPane/`; 4 GiB per file, 16 GiB and
+Decided (2026-10-31): `~/Downloads/Oyna/`; 4 GiB per file, 16 GiB and
 256 files per transfer; own devices get a banner with Cancel, no prompt.
 
 Decided (2026-10-31): one-off visitors may send files after the person at the

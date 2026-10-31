@@ -1,4 +1,4 @@
-//! OPV2 packet framing.
+//! OYN2 packet framing.
 //!
 //! All integers are big-endian. A video datagram is exactly
 //! `HEADER_SIZE + payload_len` bytes; UDP must not fragment it.
@@ -23,7 +23,7 @@ pub const MAX_PAYLOAD_SIZE: usize = MAX_DATAGRAM_SIZE - HEADER_SIZE;
 /// this; the limit exists to reject corrupt or hostile length fields.
 pub const MAX_FRAME_SIZE: usize = 64 * 1024 * 1024;
 
-/// Packet type in the OPV2 header.
+/// Packet type in the OYN2 header.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PacketType {
@@ -93,7 +93,7 @@ impl PacketFlags {
     pub const FEC_PARITY: u8 = 0x08;
 }
 
-/// The fixed OPV2 header.
+/// The fixed OYN2 header.
 ///
 /// `frame_size` is the exact encoded access-unit length. It is repeated in
 /// every packet so the receiver can trim zero padding after FEC recovery.
@@ -119,7 +119,7 @@ pub struct PacketHeader {
     pub frame_checksum: u32,
 }
 
-/// Computes the OPV2 frame checksum used to reject corrupt FEC assemblies.
+/// Computes the OYN2 frame checksum used to reject corrupt FEC assemblies.
 ///
 /// This is FNV-1a, not a cryptographic hash. It is deliberately cheap enough
 /// to run over every 1440p120 access unit and catches the packet-loss/FEC
@@ -368,7 +368,7 @@ impl PacketHeader {
 pub enum PacketError {
     #[error("datagram is too short: {0} bytes")]
     TooShort(usize),
-    #[error("invalid OPV2 magic")]
+    #[error("invalid OYN2 magic")]
     InvalidMagic,
     #[error("unknown packet type {0}")]
     UnknownType(u8),

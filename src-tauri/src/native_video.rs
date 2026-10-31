@@ -157,7 +157,7 @@ mod imp {
             return;
         }
         let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
-        tracing::info!(target: "orchardpane::native_video", "{text}");
+        tracing::info!(target: "oyna::native_video", "{text}");
         super::append_file_log(&text);
     }
 
@@ -202,7 +202,7 @@ mod imp {
             }
             ACTIVE.store(true, Ordering::Relaxed);
             tracing::info!(
-                target: "orchardpane::native_video",
+                target: "oyna::native_video",
                 width = stream_width,
                 height = stream_height,
                 fps,
@@ -255,7 +255,7 @@ mod imp {
             oyna_native_video_reset(handle as *mut c_void);
         }
         tracing::info!(
-            target: "orchardpane::native_video",
+            target: "oyna::native_video",
             width = stream_width,
             height = stream_height,
             fps,

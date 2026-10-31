@@ -19,19 +19,19 @@ primary host.
 - **Mac host:** Swift CLI `macos-host/` (`main.swift` flag parser, `RunLoop.main.run()`
   at line 640). TLS, pairing and trust come from the Rust core through UniFFI
   (`CoreListener.swift` terminates TLS and proxies to a loopback backend with the
-  `OPI2` preamble). OPV1 is still parsed in Swift (`Protocol.swift`). Prompts use
+  `OYI2` preamble). OYN1 is still parsed in Swift (`Protocol.swift`). Prompts use
   `readLine` (`CoreListener.swift:308`) and `osascript` (`Server.swift:253`).
   There is **no** menu-bar app, `SMAppService`, launchd plist, login-window
   helper or virtual display anywhere in the repository.
-- **Windows viewer:** only inside Tauri. The OPV1/OPV2 session engine is
+- **Windows viewer:** only inside Tauri. The OYN1/OYN2 session engine is
   `src-tauri/src/stream_client.rs` (2,678 lines, bound to `tauri::ipc::Channel`).
   A D3D11 + Media Foundation presenter with a C ABI already exists in
   `src-tauri/native-video-windows/OrchardNativeVideoWindows.cpp` (flip-model
   swap chain on a popup HWND). Audio is decoded by WebCodecs in the webview
   (`ui/src/lib/opusAudio.ts`). There is no WinUI 3 project and no C# bindings.
-- **Protocol duplication:** OPV1 constants and codecs live in
+- **Protocol duplication:** OYN1 constants and codecs live in
   `crates/windows-host/src/protocol.rs`, `src-tauri/src/stream_client.rs`,
-  `macos-host/.../Protocol.swift`, `apple-client-core/.../OPV1Packet.swift` and
+  `macos-host/.../Protocol.swift`, `apple-client-core/.../OYN1Packet.swift` and
   `android-client/.../StreamClient.kt`.
 - **Compatibility hazard:** the Swift host drops the connection on any packet
   type it does not know (`PacketHeader.parse` returns nil for an unknown type,
@@ -39,7 +39,7 @@ primary host.
   capabilities.
 - **Ctrl/Cmd:** `crates/mac-input-bridge` already has `swap_ctrl_and_cmd`.
 - **Clipboard:** UTF-8 text only, 64 KB (`CLIPBOARD_LIMIT`), on request.
-- **File transfer:** none on the wire. `FileChunk` in `crates/orchard-stream`
+- **File transfer:** none on the wire. `FileChunk` in `crates/oyna-stream`
   is unused by any shipping path.
 - **Encoder:** the Mac sets `AllowTemporalCompression = false`
   (`Encoder.swift:225`), which by Apple's definition means **key frames only**.
@@ -69,7 +69,7 @@ the Oyna rename · store builds.
 
 **D1. Mac host structure: one Rust host engine, Swift only for the menu bar.**
 Approved: move the host to Rust *before* building on it, all the way down. A new
-`crates/host` engine owns listening, device TLS, sessions, OPV1/OPV2, consent,
+`crates/host` engine owns listening, device TLS, sessions, OYN1/OYN2, consent,
 ABR, files, viewport and LTR, and is **shared by the Mac and Windows hosts**
 (the Windows host already captures and encodes in Rust). Platform backends sit
 behind traits: `crates/host-macos` calls ScreenCaptureKit, VideoToolbox,
@@ -83,7 +83,7 @@ runtime on the hot path, and one engine to fix for both desktop hosts. Cost:
 the longest path in Phase 1 (plan 09, spike S5).
 - **Interim:** a thin SwiftUI menu-bar wrapper around today's Swift host
   (plan 01) for daily use while the engine is built; the app then swaps to the
-  Rust engine and the Swift host (`macos-host/Sources/OrchardPaneHost`) is
+  Rust engine and the Swift host (`macos-host/Sources/OynaHost`) is
   deleted after it matches on the rig.
 - The Swift host is frozen meanwhile: bug fixes only. New wire features
   (files, viewport, LTR, refinement) are built **only** in the Rust engine.
@@ -116,7 +116,7 @@ the longest path in Phase 1 (plan 09, spike S5).
 
 **D3. WinUI 3 interop.** C# (.NET 8+, Windows App SDK) for UI only. A new
 Tauri-free `crates/viewer` holds the session engine moved out of
-`stream_client.rs`. `crates/viewer-ffi` (`orchardpane_viewer.dll`) exposes it to
+`stream_client.rs`. `crates/viewer-ffi` (`oyna_viewer.dll`) exposes it to
 C# through UniFFI (`uniffi-bindgen-cs`). **Video and audio never enter C#:** the
 Rust session pushes access units to the existing C++ presenter, moved into
 `crates/win-presenter`, which gains a composition swap chain. C# gets one
@@ -124,8 +124,8 @@ Rust session pushes access units to the existing C++ presenter, moved into
 audio through WASAPI. Input goes from C# to Rust through UniFFI, with a C ABI
 fast path only if measurement needs it. No C++/WinRT. Installer and updater:
 **Velopack** (approved); MSIX later for the Store. The Windows host sidecar
-(`orchardpane-win-host.exe`) ships beside the app unchanged. WinUI has **its
-own device identity** (owner decision) in `%LOCALAPPDATA%\OrchardPane\device`,
+(`oyna-win-host.exe`) ships beside the app unchanged. WinUI has **its
+own device identity** (owner decision) in `%LOCALAPPDATA%\Oyna\device`,
 separate from Tauri's, so both apps can run at once; WinUI is paired again
 with the Mac and phones. Tauri keeps working and is retired only after the parity checklist
 in plan 08.
@@ -152,7 +152,7 @@ every recovery frame. Audio must go silent when silent (Opus at 192 kbps alone
 breaks the < 100 kbps idle target). ABR ignores idle intervals. "Sharp within
 0.5 s" is measured as text-crop SSIM ≥ 0.98 against the host frame.
 
-**D6. File drop.** A versioned addition to OPV1 on the TLS control connection:
+**D6. File drop.** A versioned addition to OYN1 on the TLS control connection:
 packet types 20–25 (offer, reply, data, credit, cancel, done), sent only when
 the host advertises `"files": {"version": 1, ...}` in its capabilities JSON.
 The sans-IO state machine and all file I/O are in Rust. Only for mutually
@@ -162,16 +162,16 @@ legacy sessions. 16 KiB chunks, a 1 MiB credit window, input always written
 first, cancellation from either side, size and free-space limits,
 basename-only names with strict validation, `O_NOFOLLOW` partial files renamed on
 completion, quarantine attribute set, never opened. Destination
-`~/Downloads/OrchardPane/`; limits 4 GiB per file, 16 GiB and 256 files per
-transfer; own devices get a banner with Cancel, no prompt (approved). OPV2 and
+`~/Downloads/Oyna/`; limits 4 GiB per file, 16 GiB and 256 files per
+transfer; own devices get a banner with Cancel, no prompt (approved). OYN2 and
 existing types are untouched.
 
 **D9. Beyond the frame path (owner decision).** Plans 10–12 add the proven
 techniques the code lacks today (input is TCP-only, the cursor is drawn into
 the video, Windows drops our Wi-Fi priority marking, frames cannot leave before
-they are fully encoded because the OPV2 header carries whole-frame size and
-checksum) and four frontier ideas with go/no-go gates. New OPV2 types 11–16 and
-OPV1 types 27–28 are capability-gated.
+they are fully encoded because the OYN2 header carries whole-frame size and
+checksum) and four frontier ideas with go/no-go gates. New OYN2 types 11–16 and
+OYN1 types 27–28 are capability-gated.
 
 **D8. Media path (owner decision).** Every capture, encode, decode and
 present path follows [gpu-media-path.md](gpu-media-path.md): pixels never leave
@@ -226,13 +226,13 @@ Answered by the owner on 2026-10-31:
 - [x] D2 login-window access blocks Phase 1 (no "stay signed in" fallback).
 - [x] D4 private `CGVirtualDisplay` behind a flag, Developer ID only.
 - [x] Windows installer/updater: Velopack.
-- [x] D6 destination `~/Downloads/OrchardPane/`, limits as above, no per-transfer prompt.
+- [x] D6 destination `~/Downloads/Oyna/`, limits as above, no per-transfer prompt.
 - [x] Mac auto-update: decide at the end of the phase.
 - [x] D2 separate helper identity on port 5902, shown under the same Mac.
 - [x] D3 WinUI gets its own device identity (not shared with Tauri).
 - [x] D5 "sharp" = SSIM ≥ 0.98 on a text crop vs the host frame.
 - [x] Plan 09: port the Mac encoder settings exactly, fix them after parity.
-- [x] Minor questions: app `OrchardPane Host` / `dev.orchardpane.hostapp`;
+- [x] Minor questions: app `Oyna Host` / `dev.oyna.hostapp`;
       start with the Mac after first pairing; guide names no VNC viewer and no
       dummy plug; newest supported LTS .NET; desk mode drops late frames;
       mirror and extend both supported (mirror default, live switch); one-off

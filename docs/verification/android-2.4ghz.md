@@ -38,7 +38,7 @@ python3 scripts/android-stream-probe.py --seconds 40 --label run1 \
   host compositing/scanout before capture and phone scanout after the latch
   (roughly one to two refreshes); the camera procedure in
   `latency-and-fuzz.md` remains the acceptance measurement.
-- Ground-truth display cadence: `adb shell "dumpsys SurfaceFlinger --latency 'SurfaceView[dev.orchardpane.mobile/dev.orchardpane.mobile.MainActivity](BLAST)#N'"`
+- Ground-truth display cadence: `adb shell "dumpsys SurfaceFlinger --latency 'SurfaceView[dev.oyna.mobile/dev.oyna.mobile.MainActivity](BLAST)#N'"`
   (count consecutive present gaps of one refresh).
 - Link checks: 10 Hz pings host→router, host→phone, phone→router in parallel.
 
@@ -106,7 +106,7 @@ Link characterization (10 Hz pings, no stream):
 
 ## What changed
 
-Transport (`crates/orchard-transport`, shared by Android, iOS and the hosts; wire-compatible):
+Transport (`crates/oyna-transport`, shared by Android, iOS and the hosts; wire-compatible):
 
 - Whole-frame NACK (`fec_group_id = 0xFFFF`, one index `0xFF`) for frame-id
   gaps and frames whose tail groups never arrived. Old senders ignore it.
@@ -147,7 +147,7 @@ rebuilds.
 
 | Situation | Transport | Profile | Why |
 | --- | --- | --- | --- |
-| Any Wi-Fi band, UDP reachable | OPV2 UDP, AES-GCM, FEC 10+2 (keyframes +4), parity spread 6 ms, NACK with whole-frame repair | 1080p60 H.264 CQ 84; 720p60 on a congested link | best quality at ~2.6 Mbps in the 2026-10-25 matrix |
+| Any Wi-Fi band, UDP reachable | OYN2 UDP, AES-GCM, FEC 10+2 (keyframes +4), parity spread 6 ms, NACK with whole-frame repair | 1080p60 H.264 CQ 84; 720p60 on a congested link | best quality at ~2.6 Mbps in the 2026-10-25 matrix |
 | UDP blocked or <80% frames completed for 3 s | TLS/TCP fallback | 1080p60 or 720p60 | correctness over latency |
 | Bluetooth needed (controller) on a shared-antenna phone | UDP, jitter cap 150 ms (raise with `maxJitterMs` to trade latency for fewer hitches) | 720p60 | 30 fps does not hide 200 ms outages and doubles each hitch |
 | Controller not needed | turn Bluetooth off | 1080p60 | probe 38/49 ms p50/p95 at 720p60, no stalls |
@@ -167,7 +167,7 @@ help with it.
 
 ## UDP uplink NACKs (2026-10-24)
 
-NACKs from paired clients now travel as sealed OPV2 datagrams to the host's
+NACKs from paired clients now travel as sealed OYN2 datagrams to the host's
 sender port when the host sets `helloAck` byte 24 bit 0 (design and security
 rules in `macos-host/PROTOCOL.md`, "UDP uplink NACKs"). Each NACK is sent twice;
 the host's replay window drops the second copy.
@@ -210,12 +210,12 @@ comparison.
 - `StreamingUITests.testNearbyHostDiscovery` fails on iOS simulator both with
   and without these changes (UI scroll assertion); all streaming tests pass.
 
-## Opus audio over OPV2 UDP
+## Opus audio over OYN2 UDP
 
 Negotiated per session (capabilities `audioCodecs`, control 21 value 2; see
 `macos-host/PROTOCOL.md`). The macOS host encodes 48 kHz stereo Opus, 20 ms
 frames, 96 kbps target, with AudioToolbox on the capture queue. With UDP active
-the frames travel as OPV2 type-10 datagrams sealed with the session's AES-GCM
+the frames travel as OYN2 type-10 datagrams sealed with the session's AES-GCM
 key, and gaps are repaired by audio NACK (`fec_group_id 0xFFFE`, 64-frame host
 cache, 320 ms receiver hold). Android decodes with MediaCodec `audio/opus` and
 keeps the existing playout clock and silence gap-fill. Old clients and the
@@ -229,12 +229,12 @@ packets as logged by `AudioPlayer`; `akbps` = codec payload (Opus bytes or PCM).
 | --- | --- | --- | --- | --- |
 | Old host + old APK | PCM, TLS/TCP | 1573 | 144 / 2144 (6.7%) | (TCP) |
 | New host + old APK | PCM, TLS/TCP (negotiated `pcm`) | 1558 | 153 / 1953 (7.8%) | (TCP) |
-| New host + new APK | Opus, OPV2 UDP, AES-GCM | 59 | **0 / 2000 (0%)**, 0 lost | 335 of 1981 frames NACK-repaired, 62 NACKs |
+| New host + new APK | Opus, OYN2 UDP, AES-GCM | 59 | **0 / 2000 (0%)**, 0 lost | 335 of 1981 frames NACK-repaired, 62 NACKs |
 | New host + new APK, `--ez udp false` | Opus, TLS/TCP | 59 | 0 / 1800 (0%) | (TCP) |
-| New host `--audio-redundancy 1` + new APK | Opus, OPV2 UDP | 59 | 0 / 2000 (0%) | 206 repaired |
+| New host `--audio-redundancy 1` + new APK | Opus, OYN2 UDP | 59 | 0 / 2000 (0%) | 206 repaired |
 
 The host log reports 57-59 kbps of Opus for this signal (VBR under the 96 kbps
-target); with OPV2 and AES-GCM headers that is about 100 kbit/s on the wire,
+target); with OYN2 and AES-GCM headers that is about 100 kbit/s on the wire,
 against ~1.6 Mbit/s for PCM. About 17% of frames fall inside a Bluetooth
 coexistence outage; all of them were repaired in time. One frame of redundancy
 removes 40% of the repairs but loss here is bursty, so NACK remains necessary

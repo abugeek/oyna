@@ -1,10 +1,10 @@
 import Foundation
 
-/// Advertises the OrchardStream listener over Bonjour so the Windows app can
+/// Advertises the OynaStream listener over Bonjour so the Windows app can
 /// list nearby Macs instead of requiring a manually typed IP address.
 ///
 /// The service type matches the Rust `bonjour-discovery` scanner
-/// (`_orchardpane._tcp`), which the existing RFB host already advertises.
+/// (`_oyna._tcp`), which the existing RFB host already advertises.
 final class HostAdvertiser: NSObject, NetServiceDelegate {
     private let port: UInt16
     private let paired: Bool
@@ -19,7 +19,7 @@ final class HostAdvertiser: NSObject, NetServiceDelegate {
     }
 
     func start() {
-        let name = explicitName ?? Host.current().localizedName ?? "OrchardPane Host"
+        let name = explicitName ?? Host.current().localizedName ?? "Oyna Host"
         let thread = Thread { [weak self] in
             guard let self else { return }
             let service = NetService(
@@ -47,7 +47,7 @@ final class HostAdvertiser: NSObject, NetServiceDelegate {
         thread.name = "oyna.bonjour"
         thread.start()
         self.thread = thread
-        log("advertising \"\(name)\" on _orchardpane._tcp port \(port)")
+        log("advertising \"\(name)\" on _oyna._tcp port \(port)")
     }
 
     func stop() {

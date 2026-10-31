@@ -1,7 +1,7 @@
 //! Replays recorded measurements through the shared policy.
 //!
 //! Usage:
-//! `cargo run -p orchardpane-policy --example replay -- crates/stream-policy/traces/balanced-1080p60.json`
+//! `cargo run -p oyna-policy --example replay -- crates/stream-policy/traces/balanced-1080p60.json`
 //!
 //! A trace is a JSON document with one or more scenarios. Each scenario has
 //! runtime capabilities, an intent, and a sequence of one-second samples. The

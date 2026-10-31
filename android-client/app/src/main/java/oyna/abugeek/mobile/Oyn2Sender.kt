@@ -1,12 +1,12 @@
 package oyna.abugeek.mobile
 
 /**
- * Thin JNI owner for the repository's Rust OPV2 UDP sender (FEC, pacing,
+ * Thin JNI owner for the repository's Rust OYN2 UDP sender (FEC, pacing,
  * retransmit cache). One instance per viewer; the sender runs its own worker
  * thread, so [sendFrame] only queues. A null [token] gives a plaintext sender;
  * a 32-byte pairing token authenticates and encrypts every datagram. With a 16-byte
  * [sessionNonce] as well, the keys also depend on that per-session value, which the host
- * sends the viewer in the hello ack (see docs/design/opv2-session-keys.md).
+ * sends the viewer in the hello ack (see docs/design/oyn2-session-keys.md).
  */
 class Oyn2Sender(
     sessionId: Int,

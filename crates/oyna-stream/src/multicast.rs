@@ -1,4 +1,4 @@
-//! OrchardStream LAN UDP Multicast Engine with XOR Forward Error Correction (FEC).
+//! OynaStream LAN UDP Multicast Engine with XOR Forward Error Correction (FEC).
 //!
 //! Enables 1-to-many screen broadcasting (e.g. classroom, presentation, studio mode)
 //! over IPv4 multicast `239.255.77.88:5991`. Uses chunking and XOR parity FEC
@@ -515,7 +515,7 @@ mod tests {
     #[test]
     fn test_fec_encode_and_direct_decode() {
         let test_data =
-            b"Hello from OrchardStream LAN Multicast Broadcast Engine! Testing 1234567890.";
+            b"Hello from OynaStream LAN Multicast Broadcast Engine! Testing 1234567890.";
         let mut encoder = FecEncoder::new(16, 3);
         let packets = encoder.encode_frame(test_data);
 

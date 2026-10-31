@@ -96,7 +96,7 @@ mod tests {
     /// as `nvenc_init` with a name that cannot resolve.
     #[test]
     fn missing_library_is_an_error_not_a_panic() {
-        let error = match load_library("orchardpane-no-such-nvenc-library.dll") {
+        let error = match load_library("oyna-no-such-nvenc-library.dll") {
             Ok(_) => panic!("a nonexistent library must not load"),
             Err(error) => error,
         };

@@ -120,16 +120,16 @@ struct HostOptions {
       --selftest          capture and encode for --seconds, write an Annex-B file
       --encodetest        encode a synthetic pattern (no capture permission)
       --seconds N         selftest duration in seconds (default 5)
-      --out PATH          output file (default orchardpane-{selftest,encodetest}.{h264,h265})
+      --out PATH          output file (default oyna-{selftest,encodetest}.{h264,h265})
       --help              show this help
 
     Permissions:
       Screen Recording is required for capture, Accessibility for remote input.
       Grant both to the terminal you launch this from (or to the binary).
 
-    The client connects with the OrchardStream Video v1 protocol and receives
+    The client connects with the OynaStream Video v1 protocol and receives
     H.264 or HEVC Annex-B access units plus a 12-byte pts/keyframe prefix.
-    The host advertises _orchardpane._tcp on Bonjour so the Windows app can
+    The host advertises _oyna._tcp on Bonjour so the Windows app can
     find it without typing an IP address.
     """
 

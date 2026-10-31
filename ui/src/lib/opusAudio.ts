@@ -1,10 +1,10 @@
 /**
- * Opus audio from the OrchardStream host (see macos-host/PROTOCOL.md,
+ * Opus audio from the OynaStream host (see macos-host/PROTOCOL.md,
  * "Opus audio negotiation"). Frames reach the webview in two shapes:
  *
- * - kind 2: `[2][0][0][0]` + an OPV1 type-13 payload. Encoding byte 1 is PCM,
+ * - kind 2: `[2][0][0][0]` + an OYN1 type-13 payload. Encoding byte 1 is PCM,
  *   2 is Opus (u16 length-prefixed packets, samples per frame in bytes 14-15).
- * - kind 6: one OPV2 frame released by the Rust jitter buffer,
+ * - kind 6: one OYN2 frame released by the Rust jitter buffer,
  *   `[6][channels][0][0][pts u64][lostBefore u32][sampleRate u32]` + packet.
  */
 

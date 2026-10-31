@@ -15,21 +15,21 @@ git branch quality/base master
 Per workstream (example WS-02; see table for the others):
 
 ```powershell
-git worktree add ../orchardpane-ws02 -b quality/ws02-rfb-hardening quality/base
+git worktree add ../oyna-ws02 -b quality/ws02-rfb-hardening quality/base
 ```
 
 | WS | Branch | Worktree | Machine | Start in |
 | :-- | :-- | :-- | :-- | :-- |
-| 01 | quality/ws01-ci-tooling | ../orchardpane-ws01 | any | batch 2 (but merges first) |
-| 02 | quality/ws02-rfb-hardening | ../orchardpane-ws02 | any | **batch 1** |
-| 03 | quality/ws03-pairing-v2 | ../orchardpane-ws03 | any | batch 2 |
-| 04 | quality/ws04-stream-transport | ../orchardpane-ws04 | any | **batch 1** |
-| 05 | quality/ws05-windows-host | ../orchardpane-ws05 | **Windows PC** | **batch 1** |
-| 06 | quality/ws06-tauri-shell | ../orchardpane-ws06 | any (Windows ok) | batch 2 |
-| 07 | quality/ws07-native-video | ../orchardpane-ws07 | Windows + Mac parts | batch 2 |
-| 08 | quality/ws08-ui-ipc | ../orchardpane-ws08 | any | **batch 1** |
-| 09 | quality/ws09-swift | ../orchardpane-ws09 | **Mac** | batch 2 |
-| 10 | quality/ws10-kotlin | ../orchardpane-ws10 | any (device tests on Mac) | batch 2 |
+| 01 | quality/ws01-ci-tooling | ../oyna-ws01 | any | batch 2 (but merges first) |
+| 02 | quality/ws02-rfb-hardening | ../oyna-ws02 | any | **batch 1** |
+| 03 | quality/ws03-pairing-v2 | ../oyna-ws03 | any | batch 2 |
+| 04 | quality/ws04-stream-transport | ../oyna-ws04 | any | **batch 1** |
+| 05 | quality/ws05-windows-host | ../oyna-ws05 | **Windows PC** | **batch 1** |
+| 06 | quality/ws06-tauri-shell | ../oyna-ws06 | any (Windows ok) | batch 2 |
+| 07 | quality/ws07-native-video | ../oyna-ws07 | Windows + Mac parts | batch 2 |
+| 08 | quality/ws08-ui-ipc | ../oyna-ws08 | any | **batch 1** |
+| 09 | quality/ws09-swift | ../oyna-ws09 | **Mac** | batch 2 |
+| 10 | quality/ws10-kotlin | ../oyna-ws10 | any (device tests on Mac) | batch 2 |
 
 Batches are staggered because each worktree builds its own Rust `target/` (several GB each).
 Optional: install `sccache`, and set `RUSTC_WRAPPER=sccache` in each agent's shell.
@@ -41,7 +41,7 @@ Replace `NN`, `<branch>`, `<file>` from the table. Start the agent with its work
 working directory.
 
 ```text
-You are running workstream WS-NN of the OrchardPane quality overhaul.
+You are running workstream WS-NN of the Oyna quality overhaul.
 Your working directory is a git worktree already on branch <branch>, based on quality/base.
 Do not switch branches, do not touch other worktrees, do not push to master.
 
@@ -58,7 +58,7 @@ Do not switch branches, do not touch other worktrees, do not push to master.
 8. Finish with every command in your plan's "Verify" section passing, plus AGENT_BRIEF section 4 gates.
    If a gate cannot run on this machine, say so and say what is unverified.
 9. Do not open a PR and do not merge. When done, write your report to
-   ../orchardpane-wsNN-report.md using the PR template in AGENT_BRIEF.md section 5
+   ../oyna-wsNN-report.md using the PR template in AGENT_BRIEF.md section 5
    (Summary, Findings table with test names + disputed reasons, Measurements, Shared-file edits,
    Cross-workstream requests, Not verified here). Add the output of
    `git diff --stat quality/base...HEAD` and the final gate results (pass/fail per command).
@@ -80,7 +80,7 @@ Workstream-specific additions:
 2. Tests first: new tests must fail on `quality/base` without the fix. I check this by stashing the fix
    or checking out the test files onto base and running them.
 3. Re-run the gates myself (fmt, clippy -D warnings, tests, UI typecheck/lint, check:ipc, plan-specific).
-4. Read the diff against the findings: wire compat (OPV1/OPV2/RFB/OPA1/IPC), `MAX_*` before alloc,
+4. Read the diff against the findings: wire compat (OYN1/OYN2/RFB/OPA1/IPC), `MAX_*` before alloc,
    no blocking in async, bounded channels with a stated full-policy, SAFETY comments, no new unwrap/lints weakened.
 5. Verdict: approve (I merge to `quality/base` with `--no-ff`, update FINDINGS.md) or a list of required fixes
    that you paste back to the agent.

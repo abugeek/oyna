@@ -65,7 +65,7 @@ pub(crate) struct TrustedDeviceInfo {
 }
 
 fn device_name() -> String {
-    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "OrchardPane".to_string())
+    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Oyna".to_string())
 }
 
 impl DeviceState {

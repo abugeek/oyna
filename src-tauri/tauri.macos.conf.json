@@ -1,5 +1,5 @@
 {
   "bundle": {
-    "externalBin": ["binaries/orchardpane-host"]
+    "externalBin": ["binaries/oyna-host"]
   }
 }

@@ -29,13 +29,13 @@ auto-update (decided at phase end, owner decision).
 ## Current state (verified)
 
 - SwiftPM package `macos-host/Package.swift`: one executable target
-  `OrchardPaneHost` plus `COPV2`; links `liborchardpane_core_ffi.a` and
-  `liborchardpane_transport` from `target/release`; depends on
-  `../apple-client-core` (`OrchardStreamCore`).
+  `OynaHost` plus `COYN2`; links `liboyna_core_ffi.a` and
+  `liboyna_transport` from `target/release`; depends on
+  `../apple-client-core` (`OynaStreamCore`).
 - `macos-host/build.sh` builds both Rust libraries, generates UniFFI Swift into
-  `apple-client-core/Sources/OrchardStreamCore/Generated` (not committed), runs
+  `apple-client-core/Sources/OynaStreamCore/Generated` (not committed), runs
   `swift build -c release`, and optionally signs with `ORCHARD_CODESIGN_IDENTITY`
-  and identifier `dev.orchardpane.host`.
+  and identifier `dev.oyna.host`.
 - `main.swift` (640 lines): hand-rolled flag parser (`--port` 5901,
   `--device-dir`, `--pair-device`, `--pair-typed`, `--accept-pairing`,
   `--accept-one-off`, `--require-consent`, `--view-only`, `--max-viewers`,
@@ -56,10 +56,10 @@ auto-update (decided at phase end, owner decision).
 
 ```
 macos-host/
-  Package.swift              Part A: OrchardHostKit (library) + orchardpane-host (CLI)
+  Package.swift              Part A: OrchardHostKit (library) + oyna-host (CLI)
   Sources/OrchardHostKit/    Part A: current Swift host files + two seams (deleted in 09-M7)
-  Sources/OrchardPaneHost/   Part A: main.swift (CLI only; deleted in 09-M7)
-  App/                       XcodeGen project for "OrchardPane Host.app" (kept)
+  Sources/OynaHost/   Part A: main.swift (CLI only; deleted in 09-M7)
+  App/                       XcodeGen project for "Oyna Host.app" (kept)
     project.yml
     Sources/HostApp/         SwiftUI MenuBarExtra, onboarding, prompts, banner
       Engine/HostEngineProtocol.swift   the only thing the UI talks to
@@ -97,8 +97,8 @@ timeouts (pairing offer 2 min, one-off 25 s).
   open so the grant is detected at once; offer "Relaunch" if macOS needs it.
 - Accessibility: `AXIsProcessTrustedWithOptions` with the prompt option; same polling.
 - Local Network: first Bonjour registration; `NSLocalNetworkUsageDescription`
-  and `NSBonjourServices` (`_orchardpane._tcp`) in Info.plist.
-- Grants follow the app's code signature (`dev.orchardpane.hostapp`); they
+  and `NSBonjourServices` (`_oyna._tcp`) in Info.plist.
+- Grants follow the app's code signature (`dev.oyna.hostapp`); they
   survive the Part A → Part B switch because the engine is linked into the same
   binary.
 - Not sandboxed (CGEvent posting), hardened runtime, Developer ID.
@@ -111,14 +111,14 @@ default after the first successful pairing (vision).
 
 ### Identity
 
-`~/Library/Application Support/OrchardPane/device` (the path the README already
+`~/Library/Application Support/Oyna/device` (the path the README already
 recommends), so a Mac paired with the CLI stays the same device in both parts.
 `device.lock` (`flock`) stops two hosts opening the store at once; the second
 exits with a clear message.
 
 ### Failure and recovery
 
-- Port 5901 busy (CLI running) → banner "Another OrchardPane host is running" with "Quit it".
+- Port 5901 busy (CLI running) → banner "Another Oyna host is running" with "Quit it".
 - Permission revoked while running → status Needs permission; session gets a `notice`.
 - Engine crash ends the app; `SMAppService.mainApp` does not restart it
   (plan 02's login-window agent covers the signed-out case).
@@ -126,7 +126,7 @@ exits with a clear message.
 
 ### Protocol / FFI changes
 
-Part A: none. Part B: the app links `liborchardpane_host_ffi.a` (plan 09 M6).
+Part A: none. Part B: the app links `liboyna_host_ffi.a` (plan 09 M6).
 
 ## Milestones
 
@@ -161,22 +161,22 @@ SwiftKitEngine.swift, RustEngine.swift}`,
 `macos-host/App/Tests/*`; `macos-host/Sources/OrchardHostKit/{HostPrompter.swift,
 HostCallbacks.swift}` (Part A only); `scripts/notarize-mac-host.sh`.
 
-Modified (Part A): `macos-host/Package.swift`; `Sources/OrchardPaneHost/main.swift`;
+Modified (Part A): `macos-host/Package.swift`; `Sources/OynaHost/main.swift`;
 `CoreListener.swift`, `Server.swift` (prompter seam only); `macos-host/build.sh`;
 `macos-host/README.md`; `AGENTS.md`;
 `docs/packaging.md`.
 
-Moved (A1, no content change): `macos-host/Sources/OrchardPaneHost/*.swift`
+Moved (A1, no content change): `macos-host/Sources/OynaHost/*.swift`
 except `main.swift` → `macos-host/Sources/OrchardHostKit/`.
 
 Deleted (B2): `SwiftKitEngine.swift`, `macos-host/Sources/OrchardHostKit/`,
-`macos-host/Sources/OrchardPaneHost/` (with plan 09 M7).
+`macos-host/Sources/OynaHost/` (with plan 09 M7).
 
 ## Test plan
 
 - Unit: `swift test` for the kit seams (Part A) and the app's view models and
   permission state machine (both parts).
-- Integration: `--mock-stream` serves OPV1 and OPV2 through the app.
+- Integration: `--mock-stream` serves OYN1 and OYN2 through the app.
 - Hardware: Windows PC (Tauri now, WinUI later) → Mac mini; Honor one-off; reboot test.
 - Measure: app launch < 300 ms, menu open < 50 ms, idle memory < 100 MB, host
   CPU at 1440p60 < 5% (Part A within ±0.5% of the CLI; Part B per plan 09).
@@ -196,6 +196,6 @@ every switch.
 
 ## Open questions / decisions for the user
 
-Decided (2026-10-31): app name `OrchardPane Host`, bundle id
-`dev.orchardpane.hostapp` until the Oyna rename; "Start with this Mac" turns on
+Decided (2026-10-31): app name `Oyna Host`, bundle id
+`dev.oyna.hostapp` until the Oyna rename; "Start with this Mac" turns on
 automatically after the first pairing.

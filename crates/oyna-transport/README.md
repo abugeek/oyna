@@ -1,14 +1,14 @@
-# orchardpane-transport
+# oyna-transport
 
-Shared OPV2 transport core for the macOS Swift host and the Windows Tauri
+Shared OYN2 transport core for the macOS Swift host and the Windows Tauri
 client. The crate owns framing, per-frame Reed-Solomon FEC, fragmentation,
 reassembly, pacing, NACK policy, retransmission, and bitrate adaptation. It does
 not own capture, encode, decode, or rendering.
 
-**Runtime status:** OPV2 is now an opt-in runtime transport. The viewer exposes
-`Transport: TCP (compatible)` and `UDP OPV2 (beta)`; TCP remains the automatic
+**Runtime status:** OYN2 is now an opt-in runtime transport. The viewer exposes
+`Transport: TCP (compatible)` and `UDP OYN2 (beta)`; TCP remains the automatic
 fallback when the host does not accept UDP. The macOS host links this crate as a
-static library through the `COPV2` SwiftPM target and calls the narrow C ABI in
+static library through the `COYN2` SwiftPM target and calls the narrow C ABI in
 `src/ffi.rs`. Receiver reports stay on the existing reliable TCP control
 connection. NACKs use it too unless the session is paired and the host sets the
 UDP uplink flag in `helloAck`; then they travel as sealed datagrams to the
@@ -23,7 +23,7 @@ the fragment budget accordingly.
 
 | Offset | Size | Field |
 | --- | --- | --- |
-| 0 | 4 | Magic `OPV2` |
+| 0 | 4 | Magic `OYN2` |
 | 4 | 1 | Packet type: video, parity, hello, helloAck, NACK, feedback, LTR ack, ping, pong, audio (10) |
 | 5 | 1 | Flags: keyframe, last fragment, retransmit, FEC parity |
 | 6 | 2 | Header length; currently 44 |
@@ -65,7 +65,7 @@ the final truncation removes only the tail padding.
 
 When a pairing token is configured, `MediaCipher` derives an AES-256-GCM key
 with HKDF-SHA256. Each datagram gets flag bit `0x10`, an 8-byte sender counter,
-and a 16-byte tag. The nonce is the session id plus the counter; the OPV2 header
+and a 16-byte tag. The nonce is the session id plus the counter; the OYN2 header
 and counter are AEAD associated data. `Receiver` authenticates before feeding
 the assembler and enforces a 128-packet replay window. `ThreadedSender` reserves
 24 bytes of the datagram budget for this overhead and re-encrypts NACK
@@ -99,7 +99,7 @@ C ABI: `opv2_sender_send_audio`, `opv2_sender_set_audio_redundancy`,
 
 | Module | Responsibility |
 | --- | --- |
-| `packet` | OPV2 header encode/parse and validation |
+| `packet` | OYN2 header encode/parse and validation |
 | `fec` | Reed-Solomon encode and reconstruct wrapper |
 | `fragment` | Per-frame fragmentation and parity generation |
 | `reassembler` | Bounded FEC-first frame assembly and completeness |
@@ -117,12 +117,12 @@ C ABI: `opv2_sender_send_audio`, `opv2_sender_set_audio_redundancy`,
 
 ## Runtime path
 
-The viewer advertises its UDP port and a random session id in an extended OPV1
+The viewer advertises its UDP port and a random session id in an extended OYN1
 `hello` (flag bit 1). The host replies in `helloAck` with a trailing transport
-byte: `1` means OPV2 UDP was accepted, `0` means the client should keep reading
+byte: `1` means OYN2 UDP was accepted, `0` means the client should keep reading
 TCP video. The client binds its UDP socket before sending `hello`, so the host
 can start sending as soon as the encoder produces a frame. If UDP setup fails,
-the same TCP connection remains usable and the viewer stays on OPV1.
+the same TCP connection remains usable and the viewer stays on OYN1.
 
 `ThreadedSender` owns a bounded frame queue, the UDP socket, the fragmenter,
 retransmit cache, and pacer. The VideoToolbox callback only copies a frame into
@@ -139,7 +139,7 @@ keyframe.
 ### Idle liveness heartbeat
 
 `ThreadedSender` wakes on a timer as well as on queued frames and emits a small
-OPV2 `ping` every second (configurable through
+OYN2 `ping` every second (configurable through
 `SenderConfig::heartbeat_interval`). The heartbeat is sealed with the same
 AES-GCM key as media when pairing is enabled. It means "the UDP path is alive",
 not "a frame was produced": a static desktop, a minimized window, or a paused
@@ -163,7 +163,7 @@ creates a sender, queues encoded access units, forwards NACKs and receiver
 reports, updates bitrate/parity, reads cumulative counters, and frees the
 worker. All pointers are borrowed for the duration of a call; the host keeps the
 handle alive until the client session ends. The static library is built with
-`cargo build -p orchardpane-transport --release` and linked by
+`cargo build -p oyna-transport --release` and linked by
 `macos-host/Package.swift`.
 
 ## Control payloads
@@ -171,12 +171,12 @@ handle alive until the client session ends. The static library is built with
 NACK: `frame_id:u32`, `fec_group_id:u16`, `count:u8`, `indices:u8[count]`.
 Receiver report: six big-endian `u32` values (`received`, `lost`, `nacks`,
 `FEC recovered`, `RTT`, `arrival-gap p95`) followed by two `u16` queue depths.
-Both are carried inside the existing OPV1 TCP packet framing with types `9` and
+Both are carried inside the existing OYN1 TCP packet framing with types `9` and
 `10`.
 
 ## Instrumentation and loss testing
 
-The viewer polls `get_orchard_stream_metrics` once per second. The host sends a
+The viewer polls `get_oyna_stream_metrics` once per second. The host sends a
 `timing` control packet roughly every 500 ms with the frame PTS, host monotonic
 capture/send times, and the encode estimate. The client correlates that sample
 with its native frame receipt and reports last and p95 values for RTT, encode,
@@ -185,7 +185,7 @@ receipt-to-draw p95 to capture age for `pipe`; this is capture-to-canvas, not
 glass-to-glass. External-camera measurement is in
 `docs/verification/latency-and-fuzz.md`.
 
-For development only, setting `ORCHARDSTREAM_UDP_LOSS_PERCENT` to `1`-`100`
+For development only, setting `OYNASTREAM_UDP_LOSS_PERCENT` to `1`-`100`
 drops that percentage of incoming video datagrams in the client before
 reassembly. This exercises FEC, NACK, retransmission, and the frame reorderer
 without changing the host or the production default (unset/zero). A 5% run held
@@ -195,8 +195,8 @@ lowered the encoder target.
 ## Test
 
 ```powershell
-cargo test -p orchardpane-transport
-cargo clippy -p orchardpane-transport --all-targets -- -D warnings
+cargo test -p oyna-transport
+cargo clippy -p oyna-transport --all-targets -- -D warnings
 ```
 
 The 52-test suite covers intact and lossy frames, FEC-recovered tail loss,

@@ -13,7 +13,7 @@ host/viewer pass is the only deferred check.
 
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
-- `cargo test --workspace --exclude orchardpane-tauri`
+- `cargo test --workspace --exclude oyna-tauri`
   - core 78, device 11, pairing 13, transport 115, windows-host 41, core-ffi 3
 - `npm run check:ipc`, `npm run typecheck`, `npm run lint`, `npm run build`
 - Android `:app:assembleDebug` and `:app:testDebugUnitTest`
@@ -22,7 +22,7 @@ host/viewer pass is the only deferred check.
 ### Windows host + device session (real host, same machine)
 
 `crates/windows-host/examples/device_session.rs` pre-trusts two in-process
-devices, opens a real Windows host session and decrypts one OPV2 datagram with
+devices, opens a real Windows host session and decrypts one OYN2 datagram with
 the exporter keys:
 
 ```text
@@ -36,7 +36,7 @@ decrypted authenticated media datagram (76 bytes, 1 received)
 - TFY-LX1 on the LAN (`192.168.1.10`), Android 13, installed debug APK.
 - Paired by comparison through the TLS dialog (`849 182` on both sides); the
   host ran `pair_host.rs` with an auto-accepted offer.
-- Reconnected as a trusted device and decoded **authenticated OPV2 UDP** at
+- Reconnected as a trusted device and decoded **authenticated OYN2 UDP** at
   1080p60, 0 drops:
 
 ```text
@@ -80,11 +80,11 @@ received 10 video packets, 131889 bytes, 5 trust records over device TLS
 - Mac mini host with a fresh `--device-dir`, `--pair-device
   --accept-pairing --mock-stream`.
 - The Honor paired (`686 840`), reconnected as a trusted device, and created
-  an AES-GCM OPV2 sender on the Mac:
+  an AES-GCM OYN2 sender on the Mac:
 
 ```text
 trusted device TFY-LX1 at 192.168.1.10 connected (control=true)
-OPV2 UDP sender ready for 192.168.1.10:39351 local:63496 (AES-GCM)
+OYN2 UDP sender ready for 192.168.1.10:39351 local:63496 (AES-GCM)
 ```
 
 - The guest Wi-Fi path delivered no UDP datagrams to the phone in this run, so
@@ -108,7 +108,7 @@ OPV2 UDP sender ready for 192.168.1.10:39351 local:63496 (AES-GCM)
   `LAContext.evaluatePolicy(.deviceOwnerAuthentication)`; headless/SSH runs log
   that no unlock UI is available and continue, while a GUI app prompts.
 - **Typed fallback**: macOS host `--pair-typed --accept-pairing` chose
-  `show_only`; `pair_remote` with `ORCHARD_TYPE_CODE=1` returned
+  `show_only`; `pair_remote` with `OYNA_TYPE_CODE=1` returned
   `enter_code`. They paired (`789873`), opened a device session and received 10
   video packets. A device test (`a_shown_code_can_be_typed_on_the_other_device`)
   covers the same flow over loopback.
@@ -207,7 +207,7 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
 
   ```text
   pairing code client upgraded to a device identity peer=192.168.1.10:42732 device=TFY-LX1
-  paired session using authenticated OPV2 UDP
+  paired session using authenticated OYN2 UDP
   streaming source_width=2560 source_height=1440 width=1920 height=1080 fps=60 transport=1
   ```
 
@@ -235,14 +235,14 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   login keychain unlocked:
 
   ```text
-  /usr/bin/codesign ... OrchardMobile.debug.dylib: errSecInternalComponent
+  /usr/bin/codesign ... OynaMobile.debug.dylib: errSecInternalComponent
   security show-keychain-info ~/Library/Keychains/login.keychain-db
   -> User interaction is not allowed.
   ```
 
 - **iOS on physical devices.** The Mac mini was signed in through its GUI
   session with the team's automatic signing. `xcodebuild` then produced a
-  device build, and `devicectl` installed `dev.orchardpane.mobile` on the
+  device build, and `devicectl` installed `dev.oyna.mobile` on the
   iPhone 15 Pro Max and iPad Air 11-inch M3. The iPhone paired with the Mac host
   (`iphone.local`), opened a trusted session and streamed. Its diagnostics
   reported:
@@ -266,7 +266,7 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   0 dropped frames and 0 dropped audio buffers. The iPad reached 1,311 frames
   at 59.9 fps with 0 dropped frames on the previous build; the latest build is
   installed on both.
-- **Windows TPM wrapper.** `cargo run -p orchardpane-device --example
+- **Windows TPM wrapper.** `cargo run -p oyna-device --example
   keystore_probe` printed `TPM/CNG + AES-GCM`, sealed a 318-byte blob and
   unsealed it. Reopening a fresh identity directory twice kept the same device
   id. Existing DPAPI blobs still unseal through the fallback path.
@@ -321,7 +321,7 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   no longer copies a long-code document into Documents. All 9 UI tests pass,
   including `testPairedAudioClipboardDisplaysAndLandscape`.
 - **Trust list and revoke (macOS host).** After pairing the Simulator app,
-  `orchardpane-host --list-devices --device-dir /tmp/verify-trust` printed
+  `oyna-host --list-devices --device-dir /tmp/verify-trust` printed
   `abdullahs-mac-mini.local  macOs  paired  Permissions(view/control/clipboard/files)`.
   `--revoke-device` emptied the list. A running host keeps its in-memory store,
   so after a reload the revoked client was refused with
@@ -333,7 +333,7 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   the blocking part in `spawn_blocking`; the second attempt stayed responsive,
   the Hello prompt completed, and the list dropped from 2 to 1.
 - **Connection errors.** Connecting the desktop to a stopped host showed
-  "Nothing is listening on 192.168.1.3. Open OrchardPane on that computer and
+  "Nothing is listening on 192.168.1.3. Open Oyna on that computer and
   start hosting, then try again." with Try again/Close. A deliberately altered
   long code was refused by the host (`handshake failure`) and the desktop showed
   "The pairing code was not accepted. Check the code shown on 192.168.1.3 (Host
@@ -360,9 +360,9 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
 
 - macOS headless runs fall back from Keychain to a mode-0600 wrapping key. GUI
   app runs use the Keychain when it is available.
-- The macOS host's `OPI2` preamble carries the exporter secret/nonce, the
+- The macOS host's `OYI2` preamble carries the exporter secret/nonce, the
   control permission and the viewer's identity key to the loopback backend, so
-  OPV2 stays per-session encrypted and record sync has a peer key.
+  OYN2 stays per-session encrypted and record sync has a peer key.
 - Android now translates core TLS alerts into `IOException`, so a revoked
   device reconnects instead of crashing the app.
 - The physical Android-host runs used a debuggable build with

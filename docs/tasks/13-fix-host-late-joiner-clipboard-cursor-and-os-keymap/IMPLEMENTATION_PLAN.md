@@ -18,7 +18,7 @@ Following the execution of Tasks 10–12 (51/51 Rust tests passing, 0 Clippy war
 
 3. **BUG-13C — Pressing `Ctrl+C` on a Windows/Linux Peer Sends `Win+C` (`crates/mac-input-bridge/src/lib.rs` & `ui/src/App.tsx`)**:
    - `MacInputConfig::default()` sets `swap_ctrl_and_cmd: true`.
-   - When connecting to a **Windows** or **Linux** host (including another OrchardPane Windows Host), `swap_ctrl_and_cmd` remains `true` unless the user manually clicks the toolbar toggle.
+   - When connecting to a **Windows** or **Linux** host (including another Oyna Windows Host), `swap_ctrl_and_cmd` remains `true` unless the user manually clicks the toolbar toggle.
    - With `swap_ctrl_and_cmd: true`, pressing `ControlLeft` (`Ctrl+C`, `Ctrl+V`, `Ctrl+Z`) translates to `MAC_COMMAND_L` (`0xFFE7`), which `InputInjector` on Windows maps to `VK_LWIN` (Windows Key). Thus, pressing `Ctrl+C` on a remote Windows PC triggers `Win+C` instead of Copy!
    - Similarly, in `App.tsx` (`L154–168`), the `hook-key-event` listener triggers macOS `Spotlight` (`⌘+Space`) and `AppSwitcherNext` (`⌘+Tab`) even when `activePeer.osKind` is `"windows"` or `"linux"`.
 
@@ -96,7 +96,7 @@ Following the execution of Tasks 10–12 (51/51 Rust tests passing, 0 Clippy war
 
 ### Step 2: Fix Scroll Inertia Task Stampede in `src-tauri/src/main.rs`
 
-In [`src-tauri/src/main.rs`](file:///D:/projects/rust/orchardpane/src-tauri/src/main.rs):
+In [`src-tauri/src/main.rs`](file:///D:/projects/rust/oyna/src-tauri/src/main.rs):
 1. Add `inertia_running: Arc< std::sync::atomic::AtomicBool >` to `AppState` (initialized to `Arc::new(std::sync::atomic::AtomicBool::new(false))`).
 2. In `send_wheel_event` (`L198–259`):
    - Push the wheel impulse:

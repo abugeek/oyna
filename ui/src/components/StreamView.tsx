@@ -460,7 +460,7 @@ export function StreamView({
       detail: `savedHost=${SAVED.host ?? ""} autoConnect=${SAVED.autoConnect ?? true} native=${SAVED.nativeVideo ?? IS_MACOS}`,
     }).catch(warnOnReject("ui_trace"));
     // Test-only overrides: host, transport, codec, fps, and bitrate can be
-    // seeded from /tmp files or ORCHARD_STREAM_* variables without GUI clicks.
+    // seeded from /tmp files or OYNA_STREAM_* variables without GUI clicks.
     void ipc("stream_test_config")
       .then((config) => {
         if (config.host) setHost(config.host);
@@ -2339,7 +2339,7 @@ export function StreamView({
       <div style={panelStyle}>
         <div style={toolbarStyle}>
           <div style={toolbarRowStyle}>
-            <strong style={{ marginRight: 4 }}>OrchardStream</strong>
+            <strong style={{ marginRight: 4 }}>OynaStream</strong>
             <input
               style={inputStyle}
               value={host}
@@ -2358,7 +2358,7 @@ export function StreamView({
               style={buttonStyle}
               onClick={() => void scan()}
               disabled={scanning}
-              title="Find Macs advertising OrchardStream on the LAN"
+              title="Find Macs advertising OynaStream on the LAN"
             >
               {scanning ? "Scanningâ€¦" : "Scan"}
             </button>
@@ -2366,7 +2366,7 @@ export function StreamView({
               style={buttonStyle}
               onClick={() => void startWindowsHost()}
               disabled={live || status === "connecting"}
-              title="Start the Windows DXGI + NVENC host on this PC, then connect to 127.0.0.1:5901 with UDP OPV2"
+              title="Start the Windows DXGI + NVENC host on this PC, then connect to 127.0.0.1:5901 with UDP OYN2"
             >
               Host this PC
             </button>
@@ -2684,10 +2684,10 @@ export function StreamView({
               value={transportMode}
               onChange={(event) => setTransportMode(event.target.value as TransportMode)}
               disabled={live || status === "connecting"}
-              title="OPV2 UDP adds FEC, NACK, pacing, and a bounded queue; the client falls back to TCP if the host does not accept it"
+              title="OYN2 UDP adds FEC, NACK, pacing, and a bounded queue; the client falls back to TCP if the host does not accept it"
             >
               <option value="tcp">TCP (compatible)</option>
-              <option value="udp">UDP OPV2 (beta)</option>
+              <option value="udp">UDP OYN2 (beta)</option>
             </select>
 
             <span style={labelStyle}>Latency</span>
@@ -2913,7 +2913,7 @@ export function StreamView({
           )}
           {!live && (
             <div style={{ color: "#8b93a7", fontSize: 13, textAlign: "center", padding: 24 }}>
-              {status === "error" ? message : "Connect to a Mac running orchardpane-host."}
+              {status === "error" ? message : "Connect to a Mac running oyna-host."}
             </div>
           )}
         </div>

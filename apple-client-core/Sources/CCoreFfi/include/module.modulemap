@@ -1,4 +1,4 @@
-module orchardpane_core_ffiFFI {
-    header "orchardpane_core_ffiFFI.h"
+module oyna_core_ffiFFI {
+    header "oyna_core_ffiFFI.h"
     export *
 }

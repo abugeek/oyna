@@ -18,19 +18,19 @@ Push-Location $repo
 try {
     $jni = Join-Path $PSScriptRoot "app\src\main\jniLibs"
     cargo ndk -t x86_64 -t arm64-v8a -o $jni `
-        build -p orchardpane-transport --features android-jni --release
+        build -p oyna-transport --features android-jni --release
     if ($LASTEXITCODE -ne 0) { throw "cargo ndk (transport) failed with $LASTEXITCODE" }
 
     cargo ndk -t x86_64 -t arm64-v8a -o $jni `
-        build -p orchardpane-core-ffi --release
+        build -p oyna-core-ffi --release
     if ($LASTEXITCODE -ne 0) { throw "cargo ndk (core-ffi) failed with $LASTEXITCODE" }
 
     # UniFFI generates the Kotlin bridge for the host build machine, then the
     # Android build compiles it against the .so files above.
-    cargo build -p orchardpane-core-ffi
+    cargo build -p oyna-core-ffi
     if ($LASTEXITCODE -ne 0) { throw "cargo build (core-ffi) failed with $LASTEXITCODE" }
-    cargo run -p orchardpane-core-ffi --features bindgen --bin uniffi-bindgen -- `
-        generate --library (Join-Path $repo "target\debug\orchardpane_core_ffi.dll") `
+    cargo run -p oyna-core-ffi --features bindgen --bin uniffi-bindgen -- `
+        generate --library (Join-Path $repo "target\debug\oyna_core_ffi.dll") `
         --language kotlin --out-dir (Join-Path $PSScriptRoot "app\src\main\java")
     if ($LASTEXITCODE -ne 0) { throw "uniffi-bindgen failed with $LASTEXITCODE" }
 }

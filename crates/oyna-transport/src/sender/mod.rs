@@ -1,4 +1,4 @@
-//! Threaded OPV2 UDP sender.
+//! Threaded OYN2 UDP sender.
 //!
 //! The encoder callback must never block on fragmentation, Reed-Solomon parity,
 //! pacing, or a UDP write. A bounded command queue decouples it from the sender
@@ -98,9 +98,9 @@ pub struct SenderConfig {
     pub parity_shards: u8,
     /// Maximum queued encoded frames before new frames are dropped.
     pub queue_frames: usize,
-    /// Maximum UDP datagram size, including the 44-byte OPV2 header.
+    /// Maximum UDP datagram size, including the 44-byte OYN2 header.
     pub max_datagram_size: usize,
-    /// Idle heartbeat cadence. The sender emits an OPV2 ping even when the
+    /// Idle heartbeat cadence. The sender emits an OYN2 ping even when the
     /// encoder is producing no frames, so a client can distinguish a static
     /// screen from a dead UDP path.
     pub heartbeat_interval: Duration,
@@ -135,7 +135,7 @@ pub struct SenderStatsSnapshot {
     pub dropped_packets: u64,
     /// Retransmitted datagrams sent in response to a NACK.
     pub retransmits: u64,
-    /// Idle OPV2 ping datagrams sent.
+    /// Idle OYN2 ping datagrams sent.
     pub heartbeats_sent: u64,
     /// Audio datagrams sent, excluding repairs.
     pub audio_sent: u64,
@@ -216,7 +216,7 @@ impl ThreadedSender {
         Self::new_inner(config, None)
     }
 
-    /// Creates a sender whose OPV2 media datagrams are authenticated and
+    /// Creates a sender whose OYN2 media datagrams are authenticated and
     /// encrypted with a key derived from the pairing token.
     ///
     /// The sender also accepts sealed NACK datagrams from the client on its

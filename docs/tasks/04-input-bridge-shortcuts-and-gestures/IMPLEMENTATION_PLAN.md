@@ -35,12 +35,12 @@ All 4 `KeyEvent` packets (`Modifier Down` → `Key Down` → `Key Up` → `Modif
 - **Why macOS ignores this**: Apple's `screensharingd` translates RFB `KeyEvent` messages into `CGEvent`s. When `Command_L (0xFFE7)` down, `Space (0x0020)` down, `Space` up, and `Command_L` up arrive in the same 0ms batch, `screensharingd` either fails to latch the `kCGEventFlagMaskCommand` / `kCGEventFlagMaskControl` modifier state onto the main key event or macOS WindowServer rejects 0ms system gestures (`Mission Control ⌃↑`, `App Exposé ⌃↓`, `Spaces ⌃←/⌃→`, `Spotlight ⌘Space`).
 
 ### Defect 3: Windows OS Intercepts System Shortcuts (`Win+Space`, `Alt+Tab`, `Alt+Space`, `Win`) Before WebView2
-- Phase 4 of `docs/orchardpane_ai_agent_playbook.md` specified a native Windows Low-Level Keyboard Hook (`WH_KEYBOARD_LL` via `SetWindowsHookExW`), **but it was never implemented**!
+- Phase 4 of `docs/oyna_ai_agent_playbook.md` specified a native Windows Low-Level Keyboard Hook (`WH_KEYBOARD_LL` via `SetWindowsHookExW`), **but it was never implemented**!
 - Without `WH_KEYBOARD_LL`:
   - Pressing `Alt + Tab` switches Windows apps locally instead of switching remote apps (`⌘ + Tab`).
   - Pressing `Win + Space` switches the Windows IME language bar locally.
   - Pressing `Alt + Space` opens the native Windows window title-bar context menu and steals focus from `<canvas>`.
-  - Pressing `MetaLeft` (`Win` key, which `MacInputBridge` maps to `CONTROL_L` when `swap_ctrl_and_cmd` is true!) opens the Windows Start Menu and steals focus from OrchardPane!
+  - Pressing `MetaLeft` (`Win` key, which `MacInputBridge` maps to `CONTROL_L` when `swap_ctrl_and_cmd` is true!) opens the Windows Start Menu and steals focus from Oyna!
 
 ### Defect 4: Stuck Modifier Keys on Device Swap (`Ctrl + \``), Window Blur, and Shifted Key Release
 1. **`Ctrl + \`` Stuck Command Key**:
@@ -114,7 +114,7 @@ All 4 `KeyEvent` packets (`Modifier Down` → `Key Down` → `Key Up` → `Modif
 1. Add `[target.'cfg(target_os = "windows")'.dependencies] windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Foundation"] }` to `src-tauri/Cargo.toml`.
 2. Create `src-tauri/src/win_keyboard_hook.rs`:
    - Install `SetWindowsHookExW(WH_KEYBOARD_LL, ...)` on a dedicated lightweight thread with a Win32 message pump.
-   - Maintain an `AtomicBool` (`VIEWPORT_CAPTURE_ACTIVE`) updated via a Tauri command `set_viewport_capture_active(active: bool)` whenever the OrchardPane window AND remote viewport canvas are focused.
+   - Maintain an `AtomicBool` (`VIEWPORT_CAPTURE_ACTIVE`) updated via a Tauri command `set_viewport_capture_active(active: bool)` whenever the Oyna window AND remote viewport canvas are focused.
    - When `VIEWPORT_CAPTURE_ACTIVE == true`, intercept and swallow (`return 1` from hook proc) OS-hijacked chords before Windows handles them, forwarding them to the active session:
      - `Alt + Tab` → `AppSwitcherNext` (`⌘ + Tab` on macOS, `Alt + Tab` on Windows/Linux remote)
      - `Win + Space` or `Alt + Space` → `Spotlight` (`⌘ + Space` on macOS, `Win + S` on Windows remote)

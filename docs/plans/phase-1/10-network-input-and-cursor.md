@@ -14,18 +14,18 @@ typing never "sticks" for a fraction of a second, and the periodic small
 freezes from background Wi-Fi scans disappear.
 
 **Non-goals:** relative mouse / pointer lock for games (Phase 3); controllers;
-QUIC (its datagrams would replace this channel later); changing the OPV2 video
+QUIC (its datagrams would replace this channel later); changing the OYN2 video
 fragment format (plan 11 does that).
 
 ## Current state (verified)
 
-- Input (OPV1 type 4 mouse, type 5 key) travels only on the TLS/TCP control
+- Input (OYN1 type 4 mouse, type 5 key) travels only on the TLS/TCP control
   connection (`crates/windows-host/src/protocol.rs`, `src-tauri/src/stream_client.rs`
   `mouse_packet`/`key_packet`). One lost segment delays every later event by a
   TCP retransmission timeout (often ≥ 200 ms on Wi-Fi).
-- OPV2 packet types: Video 1, Parity 2, Hello 3, HelloAck 4, Nack 5, Feedback 6,
+- OYN2 packet types: Video 1, Parity 2, Hello 3, HelloAck 4, Nack 5, Feedback 6,
   **LtrAck 7 (defined, unused anywhere)**, Ping 8, Pong 9, Audio 10
-  (`crates/orchard-transport/src/packet.rs`); unknown types fail
+  (`crates/oyna-transport/src/packet.rs`); unknown types fail
   `TryFrom<u8>` with `UnknownType`, so new types must be negotiated first.
 - The Mac host draws the cursor into the video (`Capturer.swift`:
   `configuration.showsCursor`); there is no cursor packet anywhere.
@@ -39,8 +39,8 @@ fragment format (plan 11 does that).
 
 ### A. Input over UDP with redundancy
 
-- New OPV2 packet type **12 `Input`** (viewer → host) and **13 `InputAck`**
-  (host → viewer), sealed with the session keys like every OPV2 datagram.
+- New OYN2 packet type **12 `Input`** (viewer → host) and **13 `InputAck`**
+  (host → viewer), sealed with the session keys like every OYN2 datagram.
   Negotiated: the host lists `"udpInput": {"version": 1}` in its capabilities;
   until then input stays on TCP.
 - Every input event gets a sequence number `u32` from one counter shared by both
@@ -60,7 +60,7 @@ fragment format (plan 11 does that).
 - **Ordering:** the host applies events strictly in sequence order and
   deduplicates by `seq`. If a gap persists for 60 ms, the viewer has already
   sent the missing events on TCP as well (it mirrors any event unacknowledged
-  after 40 ms onto the OPV1 TCP path with the same `seq` in a new OPV1 type 28
+  after 40 ms onto the OYN1 TCP path with the same `seq` in a new OYN1 type 28
   `INPUT_SEQ` wrapper); whichever arrives first is applied.
 - Pointer moves are coalesced to at most one per 1 ms; a datagram goes out as
   soon as an event arrives (no batching delay).
@@ -71,7 +71,7 @@ fragment format (plan 11 does that).
 
 - Host stops drawing the cursor into the video when the viewer negotiated
   `"cursor": {"version": 1}`.
-- **Shape:** new OPV1 type **27 `CURSOR_SHAPE`** (TCP, reliable):
+- **Shape:** new OYN1 type **27 `CURSOR_SHAPE`** (TCP, reliable):
   `shape_id u32, hotspot_x u16, hotspot_y u16, width u16, height u16,
   scale_percent u16, flags u8, x u16, y u16, BGRA premultiplied pixels`
   (≤ 256×256). Flag bit 0 = position-only update (no pixels; used only when UDP
@@ -81,7 +81,7 @@ fragment format (plan 11 does that).
     compared by object identity before any pixel work; image read once per new
     cursor. Windows host: Desktop Duplication pointer shape
     (`GetFramePointerShape`) which the OS already provides with each frame.
-- **Position/visibility:** new OPV2 type **14 `Cursor`** (host → viewer,
+- **Position/visibility:** new OYN2 type **14 `Cursor`** (host → viewer,
   unreliable, latest wins): `stream_id u8, shape_id u32, x u16, y u16, visible u8`, sent only
   when the host-side cursor changes in a way the viewer did not cause (an app
   warps the pointer, the cursor hides while typing, shape changes).
@@ -111,7 +111,7 @@ fragment format (plan 11 does that).
 ### Failure and recovery
 
 - UDP blocked → `udpInput` unused, TCP input as today; cursor shapes still
-  work (TCP), positions fall back to OPV1 type 27 position-only updates (flag bit 0) at ≤ 30 Hz.
+  work (TCP), positions fall back to OYN1 type 27 position-only updates (flag bit 0) at ≤ 30 Hz.
 - qWAVE or WLAN API unavailable (no Wi-Fi, Server SKU) → logged once, skipped.
 - ECN bleached → no CE marks ever; ABR unchanged.
 
@@ -121,7 +121,7 @@ fragment format (plan 11 does that).
 |---|---|---|---|
 | N1 | Spike: which DSCP/WMM marking reaches the air on Windows (plain `IP_TOS` vs qWAVE) and macOS; effect of media streaming mode on latency spikes | n/a | Monitor-mode capture or AP stats; ping spikes over 10 min with/without |
 | N2 | Spike: ECT(1) survives the home router and the Mac/Windows stacks; CE marks readable | n/a | Record |
-| M1 | `crates/protocol` + `crates/orchard-transport`: OPV2 types 12/13/14, OPV1 types 27/28, capabilities `udpInput`, `cursor`; codecs + golden vectors | Unit: encode/decode, redundancy window, ordering/dedup across UDP+TCP, gap timeout | n/a |
+| M1 | `crates/protocol` + `crates/oyna-transport`: OYN2 types 12/13/14, OYN1 types 27/28, capabilities `udpInput`, `cursor`; codecs + golden vectors | Unit: encode/decode, redundancy window, ordering/dedup across UDP+TCP, gap timeout | n/a |
 | M2 | Host (`crates/host`) applies UDP input with ordering/dedup and acks; viewer (`crates/viewer`) sends with redundancy and TCP mirroring | Unit with simulated 3%/10% loss and reordering: no lost or duplicated key, order kept | Typing test under `clumsy` 3% loss: no stuck keys, input latency p95 vs TCP |
 | M3 | Local cursor: Mac (`NSCursor.currentSystem`) and Windows (duplication pointer shape) hosts; WinUI hardware cursor; host cursor warps | Unit: shape cache, hotspot/scale math | Pointer latency measured with a high-speed camera ≈ local; text I-beam/resize cursors correct |
 | M4 | Windows: media streaming mode + qWAVE; Mac: DSCP EF/AF41; AWDL detection + opt-in toggle via the plan 02 daemon | Unit: lifecycle (enabled only during sessions, restored after) | 10 min session on 2.4 GHz: spike count and p95 latency before/after |
@@ -130,19 +130,19 @@ fragment format (plan 11 does that).
 
 ## File map
 
-New: `crates/protocol/src/{input.rs, cursor.rs}`; `crates/orchard-transport/src/{input.rs, ecn.rs, batch_windows.rs}`;
+New: `crates/protocol/src/{input.rs, cursor.rs}`; `crates/oyna-transport/src/{input.rs, ecn.rs, batch_windows.rs}`;
 `crates/host/src/{input_udp.rs, cursor.rs}`; `crates/host-macos/src/{cursor.rs, wifi.rs}`;
 `crates/windows-host/src/{cursor.rs}`; `crates/viewer/src/{input_udp.rs, cursor.rs, wifi_windows.rs, qos_windows.rs}`;
 `macos-host/App/Sources/Privileged/AwdlControl.swift`; `docs/verification/phase-1-spike-wifi-marking.md`, `phase-1-spike-ecn.md`.
 
-Modified: `crates/orchard-transport/src/{packet.rs, sender.rs, receiver.rs, abr.rs}`;
+Modified: `crates/oyna-transport/src/{packet.rs, sender.rs, receiver.rs, abr.rs}`;
 `crates/host/src/{session.rs, capabilities.rs}`; `crates/viewer/src/*`;
 `windows-app/.../SessionWindow.xaml.cs` (cursor); `android-client/.../ScreenHostService.kt`,
 `StreamClient.kt` (M6).
 
 ## Test plan
 
-- Unit and loss simulation as listed; `cargo test --workspace --exclude orchardpane-tauri`.
+- Unit and loss simulation as listed; `cargo test --workspace --exclude oyna-tauri`.
 - Hardware: Windows PC ↔ Mac mini on Ethernet, 5 GHz, real 2.4 GHz and
   `clumsy` 3%/10% loss.
 - Measure: input-to-photon for clicks (photodiode) under loss; pointer
@@ -151,7 +151,7 @@ Modified: `crates/orchard-transport/src/{packet.rs, sender.rs, receiver.rs, abr.
 ## Compatibility and rollback
 
 All new types are gated by capabilities; older peers keep TCP input and the
-in-video cursor. OPV2 types 12–14 and OPV1 types 27–28 are new numbers, nothing
+in-video cursor. OYN2 types 12–14 and OYN1 types 27–28 are new numbers, nothing
 existing changes. Rollback: host stops advertising `udpInput`/`cursor`; Wi-Fi
 tuning has per-feature toggles in settings.
 

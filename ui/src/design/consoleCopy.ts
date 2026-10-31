@@ -14,7 +14,7 @@ const en = {
   filter: "Filter devices",
   empty: "Your devices will appear here",
   emptyHint:
-    "Open OrchardPane on the other device and start sharing. You can also connect using its address above.",
+    "Open Oyna on the other device and start sharing. You can also connect using its address above.",
   noMatch: "No matching devices",
   clear: "Clear filter",
   nearby: "Found nearby",
@@ -82,8 +82,7 @@ const translations: Record<string, Partial<Copy>> = {
     refreshing: "Поиск устройств…",
     filter: "Поиск устройств",
     empty: "Здесь появятся ваши устройства",
-    emptyHint:
-      "Откройте OrchardPane на другом устройстве и включите трансляцию. Или введите адрес выше.",
+    emptyHint: "Откройте Oyna на другом устройстве и включите трансляцию. Или введите адрес выше.",
     noMatch: "Устройства не найдены",
     clear: "Сбросить поиск",
     nearby: "Найдено рядом",
@@ -136,7 +135,7 @@ const translations: Record<string, Partial<Copy>> = {
     filter: "Qurilmalarni qidirish",
     empty: "Qurilmalaringiz shu yerda ko‘rinadi",
     emptyHint:
-      "Boshqa qurilmada OrchardPane ilovasini oching va ekran ulashishni boshlang. Yoki yuqoriga uning manzilini kiriting.",
+      "Boshqa qurilmada Oyna ilovasini oching va ekran ulashishni boshlang. Yoki yuqoriga uning manzilini kiriting.",
     noMatch: "Mos qurilmalar topilmadi",
     clear: "Qidiruvni tozalash",
     nearby: "Yaqinda topildi",
@@ -189,7 +188,7 @@ const translations: Record<string, Partial<Copy>> = {
     filter: "Filtrar dispositivos",
     empty: "Tus dispositivos aparecerán aquí",
     emptyHint:
-      "Abre OrchardPane en el otro dispositivo y empieza a compartir. También puedes introducir su dirección arriba.",
+      "Abre Oyna en el otro dispositivo y empieza a compartir. También puedes introducir su dirección arriba.",
     noMatch: "No hay coincidencias",
     clear: "Borrar filtro",
     nearby: "Encontrado cerca",

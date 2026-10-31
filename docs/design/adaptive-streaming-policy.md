@@ -2,7 +2,7 @@
 
 - Status: Accepted for initial implementation
 - Date: 2026-10-25
-- Owners: OrchardPane streaming clients and hosts
+- Owners: Oyna streaming clients and hosts
 
 ## Context
 
@@ -199,7 +199,7 @@ sustained 1440p60 with zero failures. On that evidence `Quality` starts at
 1440p30 and climbs to 1440p60 after clean samples, instead of starting at
 1080p60 and waiting for a climb.
 
-At 1440p60 over OPV2/UDP, a requested 80 Mbps session sent about 31 Mbps of
+At 1440p60 over OYN2/UDP, a requested 80 Mbps session sent about 31 Mbps of
 video and 47 Mbps total including FEC, headers, and retransmits. On the same
 desktop content over TCP, the iPhone held 1440p60 at a 20 Mbps ceiling with
 19.5 Mbps of video, RTT 26.5 ms, and zero drops or reconnects. The `Quality`
@@ -240,7 +240,7 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
 
 ## Migration
 
-1. Add the shared `orchardpane-policy` crate with pure types, the ladder, the
+1. Add the shared `oyna-policy` crate with pure types, the ladder, the
    controller, and simulated tests. No production behavior change.
 2. Add capability adapters: VideoToolbox on Apple, MediaCodec on Android,
    encoder/display on hosts.
@@ -294,13 +294,13 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
 
 ## Implementation status (2026-10-26)
 
-- `crates/stream-policy` (`orchardpane-policy`) implements capabilities,
+- `crates/stream-policy` (`oyna-policy`) implements capabilities,
   intent, a cost-monotonic ladder, the controller, failed-mode backoff, and 21
   simulated tests. Workspace tests pass.
 - The iOS client reports video-only and total ingress Mbps, decode p50/p95,
   presented fps, decoder queue, and the policy decision in its existing
   diagnostics JSON.
-- `crates/orchard-transport/src/policy_ffi.rs` exposes the policy through a
+- `crates/oyna-transport/src/policy_ffi.rs` exposes the policy through a
   narrow C ABI. `docs/ios-client/Sources/Transport/StreamPolicy.swift` maps
   VideoToolbox display/codec capabilities and measurements across the boundary.
 - Automatic quality is the iOS default. The form exposes `Saver / Balanced /
@@ -325,7 +325,7 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
   - MediaCodec is pipelined: feed-to-output latency is not a throughput budget.
     The Android adapter leaves decode percentiles at zero and lets presented
     fps, drops, and queue depth drive pressure instead.
-- Trace replay: `cargo run -p orchardpane-policy --example replay -- <trace>`
+- Trace replay: `cargo run -p oyna-policy --example replay -- <trace>`
   prints every mode change. `crates/stream-policy/traces/` contains paired
   Apple/Android traces for a clean 1080p60 session and a lagging session. Both
   platforms hold 1080p60 when clean and step to 1080p30 at the same threshold.

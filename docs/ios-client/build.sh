@@ -3,6 +3,6 @@ set -euo pipefail
 cd "$(dirname "$0")"
 bash build-transport.sh
 xcodegen generate
-xcodebuild -project OrchardMobile.xcodeproj -scheme OrchardMobile \
+xcodebuild -project OynaMobile.xcodeproj -scheme OynaMobile \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath .build \
   build

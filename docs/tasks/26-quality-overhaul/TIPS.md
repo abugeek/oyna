@@ -9,7 +9,7 @@
 | SWIFT-01: "unaligned `storeBytes(of:as: UInt32.self)` traps" | Since Swift 5.7 (SE-0349), raw-pointer `storeBytes` allows unaligned stores. | Fix only the non-contiguous `CMBlockBuffer` read. |
 | UI-03: "18 empty `catch {}` blocks" | They have bodies or comments (17 in `StreamView.tsx`). ESLint `no-empty` already passes. | Review each one. Keep deliberate ones, and narrow or log the rest. |
 | §2.1 `[workspace.lints]` table | Sets `unsafe_code = "warn"` and `clippy::all = "warn"`, both **weaker** than today's `deny`. Turns on `nursery` and `cargo` wholesale, which is noisy and unstable. | WS-11's curated table: add lints one per commit, and keep the existing denies. |
-| §2.1 `deny.toml` "layering" | `wrappers = []` with a comment does nothing. | `[[bans.deny]] name = "tauri", wrappers = ["orchardpane-tauri"]` (WS-01). |
+| §2.1 `deny.toml` "layering" | `wrappers = []` with a comment does nothing. | `[[bans.deny]] name = "tauri", wrappers = ["oyna-tauri"]` (WS-01). |
 | §2.1 `rustfmt.toml` `newline_style = "Unix"` | On a Windows-first repo with git autocrlf this can churn every file. | Leave line endings to `.gitattributes`. |
 | §2.3 `Package.swift` with `swift-tools-version: 6.0` | `apple-client-core` already declares 6.4. This would be a downgrade. | Keep the tools version. Enable the language mode per target. |
 | Assumed tool versions (TS 5.8, ESLint 9, Kotlin 2.1, cargo-deny 0.16, Biome 1.9, SwiftLint 0.58, detekt 1.23) | These look like early-2025 numbers, not late 2026. | Look up current versions when you configure (`npm view`, `cargo search`, release pages), and pin exactly. |
@@ -47,12 +47,12 @@
    can send, what pairing protects, and what it doesn't. Most of the Critical findings
    come from not having written this down. WS-03 is the natural place to start it.
 2. **Property-based tests** (`proptest`) for every codec: `decode(encode(x)) == x`
-   for tile codecs, FEC (with any k of n shards), OPV1 packets, and RFB rect
+   for tile codecs, FEC (with any k of n shards), OYN1 packets, and RFB rect
    encoders. They're cheap, and they find edge cases that unit tests miss.
 3. **Mutation testing** (`cargo-mutants`) on the parser crates, once WS-02 and WS-04
    land. It shows which checks have no test that would notice their removal. Run it on
    a schedule, not per PR.
-4. **Miri** on the pure crates (`orchard-stream`, `orchard-transport` packet and
+4. **Miri** on the pure crates (`oyna-stream`, `oyna-transport` packet and
    reassembler code, `stream-policy`) in a nightly CI job. It finds undefined behavior
    in the `unsafe` code that WS-05 and WS-07 are documenting.
 5. **Decision records.** Add short ADRs (`docs/adr/NNNN-title.md`) for the choices this

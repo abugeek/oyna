@@ -1,4 +1,4 @@
-//! OrchardStream Wire Protocol, Packet Framing & Quality Modes
+//! OynaStream Wire Protocol, Packet Framing & Quality Modes
 
 use bytes::{BufMut, BytesMut};
 use serde::{Deserialize, Serialize};
@@ -68,7 +68,7 @@ impl TryFrom<u8> for PacketType {
     }
 }
 
-/// Packet header prepended to every OrchardStream network frame.
+/// Packet header prepended to every OynaStream network frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PacketHeader {
     pub packet_type: PacketType,

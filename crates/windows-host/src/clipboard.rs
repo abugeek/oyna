@@ -1,4 +1,4 @@
-//! Native Windows text clipboard bridge for the OPV1 host.
+//! Native Windows text clipboard bridge for the OYN1 host.
 //!
 //! The clipboard is opened only for the duration of a read or write. All
 //! operations retry briefly because another process can hold the clipboard

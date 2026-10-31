@@ -1,9 +1,9 @@
-# OrchardPane for iPhone and iPad
+# Oyna for iPhone and iPad
 
 Native SwiftUI remote desktop client with VideoToolbox H.264/HEVC/AV1 decoding.
-Requires iOS 27+, Xcode 27 / Swift 6.4, XcodeGen, and Rust. It shares OPV1,
+Requires iOS 27+, Xcode 27 / Swift 6.4, XcodeGen, and Rust. It shares OYN1,
 Annex-B parsing, geometry, and input messages with the macOS Swift spike and
-uses the repository's existing Rust OPV2 receiver. No third-party Swift frameworks.
+uses the repository's existing Rust OYN2 receiver. No third-party Swift frameworks.
 
 ## Features
 
@@ -34,7 +34,7 @@ uses the repository's existing Rust OPV2 receiver. No third-party Swift framewor
 - Stereo host audio scheduled on the shared video PTS playout clock, with a
   bounded queue, mute, explicit text clipboard transfer in both directions, and
   display switching on capable hosts.
-- OPV2 UDP with FEC, reordering, NACKs, and feedback, including AES-256-GCM
+- OYN2 UDP with FEC, reordering, NACKs, and feedback, including AES-256-GCM
   authenticated datagrams in paired mode and unencrypted legacy mode.
 
 ## Host compatibility and pairing
@@ -52,8 +52,8 @@ Build the macOS host, then start it with a device store and an open offer:
 
 ```sh
 bash macos-host/build.sh
-macos-host/.build/release/orchardpane-host --port 5901 --show-cursor \
-  --name 'My Mac' --device-dir "$HOME/Library/Application Support/OrchardPane/device" \
+macos-host/.build/release/oyna-host --port 5901 --show-cursor \
+  --name 'My Mac' --device-dir "$HOME/Library/Application Support/Oyna/device" \
   --pair-device
 ```
 
@@ -67,11 +67,11 @@ The iOS app upgrades a long code with `OPA2`, so use `--device-dir` with the iOS
 app or a host that understands `OPA2` (the Windows and Android hosts). The
 desktop viewers still accept `--pairing-key-file`.
 
-Paired OPV2 media is authenticated and encrypted with AES-256-GCM, using keys
+Paired OYN2 media is authenticated and encrypted with AES-256-GCM, using keys
 derived from the TLS exporter for device sessions (or from the pairing token for
 legacy long-code sessions). Each datagram carries a sender counter; the header
 and counter are authenticated, and the receiver enforces a replay window.
-Legacy Compatibility mode keeps plaintext OPV2 for older hosts.
+Legacy Compatibility mode keeps plaintext OYN2 for older hosts.
 
 ## Simulator
 
@@ -80,11 +80,11 @@ bash docs/ios-client/build.sh
 xcrun simctl list devices available
 xcrun simctl boot SIMULATOR_ID
 xcrun simctl bootstatus SIMULATOR_ID -b
-xcrun simctl install SIMULATOR_ID docs/ios-client/.build/Build/Products/Debug-iphonesimulator/OrchardMobile.app
-xcrun simctl launch SIMULATOR_ID dev.orchardpane.mobile
+xcrun simctl install SIMULATOR_ID docs/ios-client/.build/Build/Products/Debug-iphonesimulator/OynaMobile.app
+xcrun simctl launch SIMULATOR_ID dev.oyna.mobile
 ```
 
-Open `OrchardMobile.xcodeproj` to run/debug in Xcode. Keep simulator signing
+Open `OynaMobile.xcodeproj` to run/debug in Xcode. Keep simulator signing
 **enabled**: the app needs its simulated application identifier for Keychain.
 The transport build produces arm64 device and universal arm64/x86_64 simulator
 libraries. Regenerate the project with `xcodegen generate --spec docs/ios-client/project.yml`
@@ -98,22 +98,22 @@ It requires free TCP ports 15901–15905, 15907, and 15909.
 
 ```sh
 bash docs/ios-client/test-mock.sh SIMULATOR_ID
-cargo test -p orchardpane-transport
+cargo test -p oyna-transport
 ```
 
 Tests cover fragmented TCP, HEVC fallback, touch/drag/keyboard wire messages,
 secure pairing acceptance/rejection, audio playback callbacks, clipboard,
 display changes, trackpad/scroll/zoom, saved credentials, discovery, background
 resume, corrupt-frame recovery, dropped connections, stalled video with live
-control traffic, and OPV2 playback. Logs and test results are under `.build/`.
+control traffic, and OYN2 playback. Logs and test results are under `.build/`.
 
 For a manual enhanced mock (1280×720 encodetest clips only):
 
 ```sh
-macos-host/.build/release/orchardpane-host --encodetest --codec h264 \
+macos-host/.build/release/oyna-host --encodetest --codec h264 \
   --seconds 3 --fps 30 --out /tmp/orchard-test.h264
-macos-host/.build/release/orchardpane-host --mock-stream /tmp/orchard-test.h264 \
-  --codec h264 --fps 30 --port 15903 --name 'OrchardPane Mock' \
+macos-host/.build/release/oyna-host --mock-stream /tmp/orchard-test.h264 \
+  --codec h264 --fps 30 --port 15903 --name 'Oyna Mock' \
   --device-dir /tmp/orchard-device --pair-device
 ```
 
@@ -162,7 +162,7 @@ writes non-secret metrics to
 decisions without applying them; `--policy-active` applies the policy-chosen
 initial mode and keeps shadow decisions visible. The helper accepts
 `ORCHARD_POLICY=shadow|active` for the same flags. Desktop Swift integration
-tests use `ORCHARD_PAIRED_TEST=1` and `ORCHARD_PAIRING_FILE`.
+tests use `OYNA_PAIRED_TEST=1` and `OYNA_PAIRING_FILE`.
 
 ## Measurement and current limits
 

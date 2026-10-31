@@ -1,4 +1,4 @@
-# OrchardPane Engineering Standards & Architecture Rules
+# Oyna Engineering Standards & Architecture Rules
 
 ## 1. Crate Dependency Rules & Layering Boundaries
 1. **Hexagonal Architecture**:
@@ -17,7 +17,7 @@
    - Use `Result` and `Option` combinators, `?`, or explicit fallback handling.
 
 ## 3. Mandatory Testing Standards
-1. **OrchardStream Protocol & Codecs**:
+1. **OynaStream Protocol & Codecs**:
    - Packet framing, FEC recovery, and codec negotiation must have unit test coverage verifying boundary conditions and loss recovery.
 2. **Input Bridge**:
    - Modifier swaps, keycode translation, and gesture sequences must be verified via unit tests in `mac-input-bridge`.
@@ -29,6 +29,6 @@ Before submitting any changes, all of the following commands must succeed with e
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --exclude orchardpane-tauri
+cargo test --workspace --exclude oyna-tauri
 cd ui && npm run typecheck && npm run lint && npm run build
 ```

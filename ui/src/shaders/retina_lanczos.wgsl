@@ -1,4 +1,4 @@
-// OrchardPane WebGPU Lanczos3 + CAS Retina Scaling Shader
+// Oyna WebGPU Lanczos3 + CAS Retina Scaling Shader
 
 struct ViewportUniforms {
     src_size: vec2<f32>,

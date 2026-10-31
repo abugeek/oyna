@@ -21,7 +21,7 @@ two separate problems behind the "130+ Mbps and still laggy" report:
 - New `Encoding::AppleRgb565 = 0x3ea` in `encodings.rs`.
 - Apple servers are now advertised `[0x3ea, Zlib, CopyRect, Raw]` plus the pseudo
   encodings. ZRLE is deliberately **omitted**: with ZRLE in the list the server always
-  chooses it, and its encoder is the bottleneck. (OrchardPane hosts still get
+  chooses it, and its encoder is the bottleneck. (Oyna hosts still get
   `OrchardXorZstd` + ZRLE; generic VNC servers keep the RFC 6143 list.)
 - `decoder.rs` decodes `0x3ea` over the same persistent zlib stream Apple shares with
   `0x06`/`0x3e8`/`0x3e9` (u32 length prefix + deflate, 2 bytes per pixel). Framing is
@@ -51,7 +51,7 @@ Matched samples from the live session (rendered by the app vs. the raw wire word
 | VS Code background | 30, 30, 30 | `0C 43` | 24, 16, 24 |
 | Near-black | 10, 10, 10 | `04 01` | 8, 0, 8 |
 
-### 3. Honest telemetry (`crates/orchard-stream`, `src-tauri`, `ui`)
+### 3. Honest telemetry (`crates/oyna-stream`, `src-tauri`, `ui`)
 
 - `CountingReader` wraps the socket read half and counts every received byte;
   `RfbReader::wire_bytes()` exposes the total.

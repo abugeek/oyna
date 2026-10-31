@@ -1,4 +1,4 @@
-//! Authenticated client-to-host OPV2 control datagrams.
+//! Authenticated client-to-host OYN2 control datagrams.
 //!
 //! NACKs used to ride the TLS control connection. On a 2.4 GHz phone whose
 //! radio is periodically away for Bluetooth, a NACK queued behind a stalled

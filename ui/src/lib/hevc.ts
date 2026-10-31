@@ -1,4 +1,4 @@
-// HEVC helpers for the OPV2 viewer.
+// HEVC helpers for the OYN2 viewer.
 //
 // The Windows host emits Annex-B access units with VPS/SPS/PPS in-band on
 // keyframes. WebKit's in-band HEVC path has been unreliable at high frame

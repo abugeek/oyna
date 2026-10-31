@@ -20,7 +20,7 @@ struct CachedFrame {
     last_seen: Instant,
 }
 
-/// A bounded cache of recently sent OPV2 media datagrams.
+/// A bounded cache of recently sent OYN2 media datagrams.
 #[derive(Debug)]
 pub struct RetransmitCache {
     max_bytes: usize,

@@ -1,8 +1,8 @@
 //! A trusted viewer that answers a headless host's one-off approval requests.
 //!
-//! `cargo run -p orchardpane-device --example approve_remote -- <host> <port> <dir>`
+//! `cargo run -p oyna-device --example approve_remote -- <host> <port> <dir>`
 //!
-//! Pair once with `ORCHARD_PAIR=1` while the host has an offer open, then run
+//! Pair once with `OYNA_PAIR=1` while the host has an offer open, then run
 //! it before the stranger requests access. It signs one approval and exits.
 
 #![allow(clippy::unwrap_used)]
@@ -109,7 +109,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Platform::Windows,
     )?);
 
-    if std::env::var_os("ORCHARD_PAIR").is_some() {
+    if std::env::var_os("OYNA_PAIR").is_some() {
         let stream = TcpStream::connect(&address).await?;
         let peer = pair_with(stream, &runtime, &Accept).await?;
         println!("paired with {} ({:?})", peer.name, peer.platform);

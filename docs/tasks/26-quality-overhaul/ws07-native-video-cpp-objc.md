@@ -14,7 +14,7 @@ build.
 
 `src-tauri/native-video-windows/**`, `src-tauri/native-video/**`,
 `src-tauri/src/native_video.rs`, `src-tauri/src/native_video_windows.rs`, `src-tauri/build.rs`,
-`crates/orchard-transport/include/**`, `macos-host/Sources/COPV2/**`,
+`crates/oyna-transport/include/**`, `macos-host/Sources/COYN2/**`,
 `docs/ios-client/Transport/*.h`, `.clang-format` (new, but not applied repo-wide until
 WS-14), `.clang-tidy` (new).
 
@@ -69,13 +69,13 @@ Every fix below follows from this table. Reviewers check it first.
 - `pts_us * 10` (100-ns units): guard against overflow. Clamp, or reject values that
   would overflow `LONGLONG`.
 - Headers: add `#pragma once` and `extern "C"` guards to `opv2_receiver.h` and similar.
-  Reconcile `crates/orchard-transport/include/opv2.h` with
-  `macos-host/Sources/COPV2/include/opv2.h`: one canonical header, with the other a
+  Reconcile `crates/oyna-transport/include/opv2.h` with
+  `macos-host/Sources/COYN2/include/opv2.h`: one canonical header, with the other a
   copy checked by a CI diff step, or a symlink if the build allows it. `.github/` belongs
   to WS-01, so file the CI step as a cross-workstream request rather than adding it
   yourself. Add
   `opv2_sender_send_frame_borrowed` if it's exported from Rust. Better: generate the
-  header with `cbindgen` from `orchard-transport`, and check in the output.
+  header with `cbindgen` from `oyna-transport`, and check in the output.
 - Rust side (`native_video*.rs`): remove the crate-level
   `allow(clippy::undocumented_unsafe_blocks)`, and write a `// SAFETY:` comment on every
   FFI call. Each one should state who owns the pointer and how long it lives.

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
-const KEYRING_SERVICE: &str = "dev.orchardpane.app";
+const KEYRING_SERVICE: &str = "dev.oyna.app";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,7 +26,7 @@ pub(crate) struct SavedPeerProfile {
 
 fn get_peers_file_path() -> PathBuf {
     let mut dir = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    dir.push("orchardpane");
+    dir.push("oyna");
     if let Err(e) = fs::create_dir_all(&dir) {
         tracing::warn!(error = %e, path = %dir.display(), "Failed to create config directory");
     }

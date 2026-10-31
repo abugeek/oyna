@@ -26,7 +26,7 @@ import javax.security.auth.x500.X500Principal
  *
  * Viewers pin the certificate fingerprint, then prove they know the token
  * with the `OPA1` message before any stream bytes are exchanged. The token
- * also keys the OPV2 UDP datagrams.
+ * also keys the OYN2 UDP datagrams.
  */
 class PairingStore(context: Context) {
     private val preferences = context.getSharedPreferences("oyna_pairing", Context.MODE_PRIVATE)
@@ -45,7 +45,7 @@ class PairingStore(context: Context) {
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             // TLS signs a precomputed hash, which the Keystore calls the NONE digest.
             .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256)
-            .setCertificateSubject(X500Principal("CN=orchardpane-paired-host"))
+            .setCertificateSubject(X500Principal("CN=oyna-paired-host"))
             .setCertificateNotBefore(Date(now - 60_000))
             .setCertificateNotAfter(Date(now + 3650L * 24 * 3600 * 1000))
             .build()

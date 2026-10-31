@@ -2,8 +2,8 @@
 //!
 //! Captures the default render endpoint in shared mode, converts the mix
 //! format to 48 kHz stereo signed 16-bit PCM, and emits 20 ms frames: PCM as
-//! OPV1 type 13 on the writer channel, or (when the client negotiated it)
-//! Opus as OPV2 audio datagrams when UDP is active, else type 13 encoding 2.
+//! OYN1 type 13 on the writer channel, or (when the client negotiated it)
+//! Opus as OYN2 audio datagrams when UDP is active, else type 13 encoding 2.
 #![allow(
     unsafe_code,
     clippy::undocumented_unsafe_blocks,
@@ -93,7 +93,7 @@ impl AudioPtsClock {
 pub struct AudioOutput {
     /// Reliable connection (PCM, and Opus when UDP is not active).
     pub packet_tx: tokio_mpsc::Sender<Vec<u8>>,
-    /// The session's OPV2 sender; Opus uses it (sealed when paired).
+    /// The session's OYN2 sender; Opus uses it (sealed when paired).
     pub sender: Option<Arc<ThreadedSender>>,
 }
 

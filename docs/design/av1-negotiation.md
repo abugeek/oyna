@@ -6,7 +6,7 @@ The hello keeps its one-byte desired codec (`1` H.264, `2` HEVC, `3` AV1) and
 gains an optional final byte, a mask of the codecs the client can
 hardware-decode (bit 0 H.264, bit 1 HEVC, bit 2 AV1). Hosts intersect it with
 the encoders they can hardware-encode and pick the best common codec in the
-order AV1, HEVC, H.264. See `crates/orchard-transport/src/codec.rs`, which holds
+order AV1, HEVC, H.264. See `crates/oyna-transport/src/codec.rs`, which holds
 the pure `select`, `hello_codecs` and `fallback_after_reject` functions and
 their tests, and `macos-host/PROTOCOL.md` for the wire format.
 
@@ -40,7 +40,7 @@ Auto can select AV1.
 | --- | --- | --- | --- |
 | Windows desktop presenter | Media Foundation AV1 extension on RTX 40 | TCP | 2560x1440@60, decoded/presented counters advanced, frame dump matched the desktop |
 | Mac mini M4 | VideoToolbox | TCP via loopback proxy | 2560x1440@60, 366+ frames, 0 failures at both 80 Mbps and 20 Mbps ceilings; probe decoded a 1280x720 desktop frame |
-| iPad Air 11-inch (M3) | VideoToolbox | TCP, then UDP/OPV2 | 1280x720@60 TCP: 240 decoded, 0 dropped; 2560x1440@60 UDP: 450 decoded, 0 dropped, 0 reconnects |
+| iPad Air 11-inch (M3) | VideoToolbox | TCP, then UDP/OYN2 | 1280x720@60 TCP: 240 decoded, 0 dropped; 2560x1440@60 UDP: 450 decoded, 0 dropped, 0 reconnects |
 | iPhone 15 Pro Max (A17 Pro) | VideoToolbox | TCP | 1280x720@60: 12,780 decoded, 0 dropped, decode p50 2.6 ms / p95 3.5 ms. 2560x1440@60 at a 20 Mbps ceiling: 4,108 decoded over ~68 s, 0 dropped, 0 skipped, 0 reconnects, video 19.5 / total 19.5 Mbps, RTT 26.5 ms, decode p50 4.1 ms / p95 4.8 ms; screenshot matched the Windows desktop. |
 | Pixel_10a emulator | `c2.android.av1-dav1d.decoder` (software) | TCP | 1280x720@30 verified; 1080p60 software decode stalls, so this is not a hardware result |
 
@@ -88,4 +88,4 @@ sequence header OBU and reinserts it into keyframes that lack one
 `NOTICE` exists only on `h264-default-and-notice`, so it is not edited here.
 When that branch merges, add: "AV1 is encoded and decoded by the same platform
 and GPU components (NVENC, MediaCodec, VideoToolbox, Windows AV1 Video
-Extension, WebView2). OrchardPane includes no AV1 codec library."
+Extension, WebView2). Oyna includes no AV1 codec library."

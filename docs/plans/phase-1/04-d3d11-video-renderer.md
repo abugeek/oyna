@@ -69,7 +69,7 @@ frames and hides the decode surfaces. The target path calls the GPU decoder
 directly, as Parsec and Moonlight do; Media Foundation stays as the first
 working path and the fallback.
 
-- **New crate `crates/bitstream`** (`orchardpane-bitstream`, pure Rust, no
+- **New crate `crates/bitstream`** (`oyna-bitstream`, pure Rust, no
   `unsafe`, platform-neutral so the Mac/iOS/Android viewers can reuse it):
   H.264 SPS/PPS/slice-header parsing, HEVC VPS/SPS/PPS/slice-segment-header
   parsing (including short-term reference picture sets), AV1 sequence header
@@ -164,7 +164,7 @@ working path and the fallback.
 
 | # | Change | Tests | Rig check |
 |---|---|---|---|
-| M1 | Move C++ into `crates/win-presenter`, safe Rust wrapper, per-instance handles; Tauri's `native_video_windows.rs` uses it. No behaviour change. | `cargo test -p orchardpane-win-presenter` (create/destroy with the WARP software device); workspace tests; `npm run check:ipc` | Tauri native video path on the PC → Mac mini unchanged |
+| M1 | Move C++ into `crates/win-presenter`, safe Rust wrapper, per-instance handles; Tauri's `native_video_windows.rs` uses it. No behaviour change. | `cargo test -p oyna-win-presenter` (create/destroy with the WARP software device); workspace tests; `npm run check:ipc` | Tauri native video path on the PC → Mac mini unchanged |
 | M2 | Composition mode + resize/DPI + waitable pacing; a tiny Win32 test harness (`examples/composition.rs` with a DirectComposition visual) | Unit: resize sequence, swap-chain pointer refcount; WARP device | Harness shows a test stream 1:1 at 100/150/200% DPI |
 | M3 | `crates/viewer` `VideoTarget::Native(Presenter)`: access units go Rust → presenter with no copy into C#; device-lost recovery; `SurfaceReplaced` event | Unit with a fake presenter: keyframe requested after reset | WinUI session window (03-M7) 1440p60 HEVC; force device loss with `dxcap -forcetdr` |
 | M4 | WASAPI player + Opus decode + jitter buffer in `crates/viewer` | Unit: jitter buffer, drift correction, decode benchmark (`cargo bench` or `#[test] #[ignore]` timing) | Music from the Mac plays without clicks for 10 min; A/V offset ≤ 40 ms |
@@ -184,7 +184,7 @@ src/presenter.rs, native/OrchardNativeVideoWindows.cpp, examples/composition.rs}
 `crates/viewer/src/video_target.rs`.
 
 Modified: `Cargo.toml` (member); `src-tauri/build.rs` (stop compiling the C++
-itself); `src-tauri/Cargo.toml` (depend on `orchardpane-win-presenter` on
+itself); `src-tauri/Cargo.toml` (depend on `oyna-win-presenter` on
 Windows); `src-tauri/src/native_video_windows.rs` (adapter over the crate);
 `crates/viewer/Cargo.toml` (Windows deps: `windows` features for
 `Win32_Media_Audio`, `Win32_System_Threading`, `opus-decoder`).

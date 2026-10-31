@@ -1,4 +1,4 @@
-//! OrchardStream Adaptive Streaming Engine & Content Classifier.
+//! OynaStream Adaptive Streaming Engine & Content Classifier.
 //!
 //! Orchestrates Content-Adaptive Hybrid Streaming:
 //! - High-motion detection for video / fast delta streaming
@@ -51,7 +51,7 @@ pub struct StreamingMetrics {
     /// quality preset's preferred media codec.
     pub active_encoding: String,
     /// Transport actually in use for this session, for example
-    /// `"Apple Screen Sharing (RFB 3.889)"` or `"OrchardStream (QUIC)"`.
+    /// `"Apple Screen Sharing (RFB 3.889)"` or `"OynaStream (QUIC)"`.
     pub transport: String,
     pub total_video_frames: u64,
     pub total_lossless_tiles: u64,
@@ -435,7 +435,7 @@ impl StreamEngine {
     /// Records one decoded frame.
     ///
     /// `lossless_tiles` must be the number of bit-exact refinement tiles the
-    /// engine emitted in this frame. For non-OrchardStream peers (standard
+    /// engine emitted in this frame. For non-OynaStream peers (standard
     /// RFB / Apple Screen Sharing) there is no tile pipeline, so callers pass
     /// `0`; passing the rectangle count here would mislabel ordinary
     /// rectangles as "4:4:4 refinement tiles" in the HUD.

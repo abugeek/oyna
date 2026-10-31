@@ -10,7 +10,7 @@
 //!   connection that carries a pairing exchange.
 //! - After the handshake, [`pairing_channel_binding`] gives the value the
 //!   pairing transcript binds to, and [`session_keys`] gives the media secret
-//!   and nonce. They feed the existing `orchardpane-transport` constructors
+//!   and nonce. They feed the existing `oyna-transport` constructors
 //!   (`MediaCipher::from_session(&keys.media_secret, &keys.nonce)` and the
 //!   sender, receiver and uplink `*_session` variants) in place of the pairing
 //!   token and the host-chosen nonce. A new connection means a new secret, so
@@ -40,14 +40,14 @@ pub use legacy::{LEGACY_SERVER_NAME, client_config as legacy_client_config};
 /// TLS API, because the identity key is what gets checked. A host also reads it
 /// from the ClientHello to tell sessions from pairings and from old pinned-code
 /// clients.
-pub const SERVER_NAME: &str = "orchardpane-device";
+pub const SERVER_NAME: &str = "oyna-device";
 /// The server name for the connection that carries a pairing exchange.
-pub const PAIRING_SERVER_NAME: &str = "orchardpane-pairing";
+pub const PAIRING_SERVER_NAME: &str = "oyna-pairing";
 /// The server name for a one-off request from a device outside the group.
 /// The host accepts any well-formed key on this name and asks its person.
-pub const ONCE_SERVER_NAME: &str = "orchardpane-once";
+pub const ONCE_SERVER_NAME: &str = "oyna-once";
 
-const MEDIA_LABEL: &str = "orchardpane-media-v1";
+const MEDIA_LABEL: &str = "oyna-media-v1";
 const UPGRADE_LABEL: &str = "oyna-upgrade-v1";
 /// Length of the per-session nonce handed to the transport.
 pub const SESSION_NONCE_LEN: usize = 16;

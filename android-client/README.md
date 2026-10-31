@@ -1,8 +1,8 @@
-# Orchard Mobile (Android)
+# Oyna Mobile (Android)
 
-A full-screen Android presenter for OrchardPane. It decodes with `MediaCodec`
+A full-screen Android presenter for Oyna. It decodes with `MediaCodec`
 into a `SurfaceView` (or an optional `TextureView` for A/B testing), and
-supports OPV1/TCP with automatic OPV2/UDP media when the host and network allow
+supports OYN1/TCP with automatic OYN2/UDP media when the host and network allow
 it. Hosts that expose a pairing code can be connected with pinned TLS 1.3.
 
 Fresh installs use **automatic quality**. The shared Rust policy chooses
@@ -30,7 +30,7 @@ would add a composition layer without helping the video/IME path.
   steps down the codec ladder (AV1 -> HEVC -> H.264) and then the resolution
   ladder (1440p -> 1080p -> 720p) instead of retrying keyframes on a black
   screen.
-- Automatic quality through the same `orchardpane-policy` Rust crate as iOS:
+- Automatic quality through the same `oyna-policy` Rust crate as iOS:
   `Saver / Balanced / Quality / Latency`, runtime MediaCodec and display
   capabilities, presentation/drop/queue/thermal feedback, live fps and bitrate
   changes, and a controlled session restart for resolution or codec changes.
@@ -57,9 +57,9 @@ would add a composition layer without helping the video/IME path.
   reports severe thermal status, or the UDP receiver sees real repair pressure
   (enough NACKs and <95% completed frames, not a source-limited screen). It
   restores the configured rate when the constraint clears.
-- OPV2/UDP media through the shared Rust FEC/reorder receiver (JNI), with
-  automatic fallback to OPV1/TCP when host-initiated UDP is unreachable.
-- UDP liveness recovery: the host sends an idle OPV2 heartbeat, and the client
+- OYN2/UDP media through the shared Rust FEC/reorder receiver (JNI), with
+  automatic fallback to OYN1/TCP when host-initiated UDP is unreachable.
+- UDP liveness recovery: the host sends an idle OYN2 heartbeat, and the client
   re-runs the handshake after three seconds without any datagram. Three
   consecutive failures fall back to TCP; a default-network change (Wi-Fi to
   cellular, VPN, or a new access point) re-enables UDP and renegotiates.
@@ -73,21 +73,21 @@ would add a composition layer without helping the video/IME path.
   the HUD reports queued audio (`aq`) and target lead (`at`) so A/V buffer
   growth is visible without guessing.
 - Optional pinned TLS 1.3 pairing (`TLS` / `TLS ON`): certificate pin plus
-  `OPA1` token, with AES-256-GCM authenticated OPV2 when the host supports it.
+  `OPA1` token, with AES-256-GCM authenticated OYN2 when the host supports it.
 - Trusted-device pairing through the shared core: the app and the host show the
   same six digits and four-slot emblem, both people confirm, and later sessions
   use mutual TLS with no code. The compare dialog is opened from the `TLS`
   dialog with **Pair this device**; the host must have an offer open. Sessions
-  and their media keys come from `orchardpane-core` through UniFFI, because
+  and their media keys come from `oyna-core` through UniFFI, because
   `SSLSocket` exposes no TLS exporter. Hosts without device pairing still use
   the long code or plain transport.
-- Introductions and revocations travel over device sessions as signed OPV1 type
+- Introductions and revocations travel over device sessions as signed OYN1 type
   17 packets. **Trusted devices / revoke** in the TLS dialog lists the group,
   shows devices added by another device, and can revoke one; the record reaches
   the other devices on their next session.
 - Host capabilities (`HostFeatures` JSON): audio, clipboard, displays, and
   adaptive frame-rate support.
-- 48 kHz mono/stereo PCM playback from OPV1 type 13 packets and a mute toggle.
+- 48 kHz mono/stereo PCM playback from OYN1 type 13 packets and a mute toggle.
 - Bidirectional UTF-8 clipboard (type 14 and control 23) with a size limit.
 - Display switching (control 22) when the host advertises multiple displays.
 - Touch, drag, two-finger scroll, IME text, hardware keyboard, physical mouse
@@ -103,7 +103,7 @@ Requirements:
 - Android SDK platform 37.0 (compileSdk 37; targetSdk 36)
 - Gradle 9.7.1 (the checked-in wrapper downloads it)
 - AGP 9.4.1 and Kotlin 2.4.21
-- Rust + Android NDK 28 and `cargo-ndk` for OPV2/UDP and the shared core:
+- Rust + Android NDK 28 and `cargo-ndk` for OYN2/UDP and the shared core:
 
 ```bash
 cargo install cargo-ndk --locked
@@ -128,13 +128,13 @@ checked in):
 export ANDROID_NDK_HOME="$HOME/Library/Android/sdk/ndk/28.2.13676358"
 cargo ndk -t x86_64 -t arm64-v8a \
   -o android-client/app/src/main/jniLibs \
-  build -p orchardpane-transport --features android-jni --release
+  build -p oyna-transport --features android-jni --release
 cargo ndk -t x86_64 -t arm64-v8a \
   -o android-client/app/src/main/jniLibs \
-  build -p orchardpane-core-ffi --release
-cargo build -p orchardpane-core-ffi
-cargo run -p orchardpane-core-ffi --features bindgen --bin uniffi-bindgen -- \
-  generate --library target/debug/liborchardpane_core_ffi.dylib \
+  build -p oyna-core-ffi --release
+cargo build -p oyna-core-ffi
+cargo run -p oyna-core-ffi --features bindgen --bin uniffi-bindgen -- \
+  generate --library target/debug/liboyna_core_ffi.dylib \
   --language kotlin --out-dir android-client/app/src/main/java
 ```
 
@@ -149,12 +149,12 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Without the native transport the app still builds and runs over TCP; the UDP
-controls are hidden/disabled and the client stays on OPV1.
+controls are hidden/disabled and the client stays on OYN1.
 
 ## Run
 
 ```bash
-adb shell am start -n dev.orchardpane.mobile/.MainActivity \
+adb shell am start -n dev.oyna.mobile/.MainActivity \
   --es host 192.168.1.5 --ei port 5901
 ```
 
@@ -164,7 +164,7 @@ The host defaults to `192.168.1.5:5901`. Optional extras:
 |---|---|---|---|
 | `host` | string | `192.168.1.5` | Host address |
 | `port` | int | `5901` | Host TCP port |
-| `udp` | boolean | `true` on devices, `false` on emulators | Request OPV2/UDP |
+| `udp` | boolean | `true` on devices, `false` on emulators | Request OYN2/UDP |
 | `codec` | string | persisted, `h264` | Manual codec: `h264`, `hevc`, or `av1` |
 | `h264` | boolean | `true` | Legacy manual-mode codec switch; `false` selects HEVC |
 | `automaticQuality` | boolean | `true` | Let the shared policy choose the mode |
@@ -246,18 +246,18 @@ without any system-settings trip.
 ### UDP liveness and recovery
 
 A current host advertises `"heartbeat": true` in its capabilities packet and
-sends an OPV2 ping every second, even when the screen is static. The client
+sends an OYN2 ping every second, even when the screen is static. The client
 treats **any** datagram as liveness and schedules recovery after three seconds
 of silence:
 
 1. attempts 1-2: close the session and re-run the hello with a fresh UDP port
    and session id, so the host rebuilds its sender and NAT mapping;
-2. attempt 3: keep working over OPV1/TCP instead of reconnecting forever;
+2. attempt 3: keep working over OYN1/TCP instead of reconnecting forever;
 3. a `ConnectivityManager` default-network change resets the budget and tries
    UDP again.
 
 For the Wi-Fi and access-point tests, run with logcat filtered to
-`OrchardMobile` and watch for `UDP stalled`, `renegotiating`, and
+`OynaMobile` and watch for `UDP stalled`, `renegotiating`, and
 `fallback=true`. Older hosts that do not advertise a heartbeat keep the
 previous three-second "no datagram at all" probe and never trip this timeout
 while video is flowing.
@@ -274,7 +274,7 @@ video/control packets on TCP.
 For a paired session, pass the code without saving it to the device:
 
 ```bash
-adb shell am start -n dev.orchardpane.mobile/.MainActivity \
+adb shell am start -n dev.oyna.mobile/.MainActivity \
   --es host 192.168.1.5 --ei port 5901 --es pairing "$PAIRING_CODE"
 ```
 
@@ -294,7 +294,7 @@ never downgrade to plaintext if the certificate pin or token is wrong.
   negotiation.
 - Two-finger drag: wheel scrolling in absolute or relative mode.
 - `TLS` / `TLS ON`: opens the pinned TLS pairing dialog. Applying a valid
-  Base64 code reconnects over TLS and enables authenticated OPV2 if the host
+  Base64 code reconnects over TLS and enables authenticated OYN2 if the host
   advertises it; clearing it returns to legacy transport.
 - `AUD`: mutes/unmutes host audio when the host advertises audio.
 - `CLIP`: sends the device clipboard, or fetches the host clipboard. Fetched
@@ -319,21 +319,21 @@ while the Apple trace supplies synchronous VideoToolbox decode percentiles.
 
 ```sh
 # Both platforms hold 1080p60 with clean measurements.
-cargo run -p orchardpane-policy --example replay -- \
+cargo run -p oyna-policy --example replay -- \
   crates/stream-policy/traces/balanced-1080p60.json
 
 # Both platforms halve the frame rate on sustained presentation lag.
-cargo run -p orchardpane-policy --example replay -- \
+cargo run -p oyna-policy --example replay -- \
   crates/stream-policy/traces/lag-1080p60.json
 
 # Five minutes on real 2.4 GHz channel 11 while a 200 MB TCP download
 # contends for the same airtime.
-cargo run -p orchardpane-policy --example replay -- \
+cargo run -p oyna-policy --example replay -- \
   crates/stream-policy/traces/android-2.4ghz-loss.json
 ```
 
 The traces live under `crates/stream-policy/traces/`. `scripts/android-policy-trace.py`
-turns an `adb logcat -v time -s OrchardStats OrchardMobile` capture into the
+turns an `adb logcat -v time -s OrchardStats OynaMobile` capture into the
 same JSON format, so a new loss run can be replayed without hand editing.
 
 The 2.4 GHz loss trace starts at 1080p60, steps to 1080p30 within the first
@@ -390,20 +390,20 @@ captured samples reproduces the same sequence within a few seconds.
 - Windows pinned TLS host: the Pixel_10a emulator logged
   `OPA1 pairing authenticated`, displayed `TLS ON`, decoded H.264 2560x1440@60
   continuously, and received audio/clipboard capabilities. With `udp=true` it
-  creates an authenticated Rust receiver, requests OPV2, and cleanly falls back
+  creates an authenticated Rust receiver, requests OYN2, and cleanly falls back
   to TLS/TCP when the emulator NAT cannot deliver host datagrams. A wrong code
   was rejected with `CertificateException: pairing certificate pin mismatch`;
   the host logged `received fatal alert: CertificateUnknown`.
 - Windows device host, real Honor TFY-LX1, 31 October 2026: paired through the
   shared core (`849 182`), reconnected with mutual TLS, and decoded
-  **authenticated OPV2 UDP** at 1080p60 with `udp dgram=1035 nack=0` and 0
+  **authenticated OYN2 UDP** at 1080p60 with `udp dgram=1035 nack=0` and 0
   dropped frames. The phone then showed an introduced device as "added by a
   device", applied a revocation from the host, and revoking an introduced device
   on the phone removed it from the host's store on the next session.
 - Legacy unpaired regression: the same emulator connected without a pairing
   code, negotiated no TLS, and decoded H.264 2560x1440@60 over TCP with audio
   and clipboard capabilities intact.
-- OPV2: the native receiver negotiates UDP (`transport=1`) and falls back
+- OYN2: the native receiver negotiates UDP (`transport=1`) and falls back
   cleanly to TCP when the emulator NAT cannot receive host-initiated UDP. The
   Rust FEC/reorder core has its own loss/reorder tests.
 - Real Windows NVENC host at 1440x1080@61 H.264: 450+ frames decoded and a
@@ -415,20 +415,20 @@ captured samples reproduces the same sequence within a few seconds.
 ### Synthetic mock
 
 ```bash
-# On the Mac, generate a clip and replay it as an OPV1 host.
+# On the Mac, generate a clip and replay it as an OYN1 host.
 cd macos-host
-.build/release/orchardpane-host --encodetest --seconds 3 --fps 30 --out /tmp/opv-test.h264
+.build/release/oyna-host --encodetest --seconds 3 --fps 30 --out /tmp/opv-test.h264
 cd ..
-python3 scripts/mock-opv1-host.py /tmp/opv-test.h264 --port 5901 --codec h264
+python3 scripts/mock-oyn1-host.py /tmp/opv-test.h264 --port 5901 --codec h264
 # HEVC clip:
-python3 scripts/mock-opv1-host.py /tmp/opv-test-hevc.h265 --port 5901 --codec hevc
+python3 scripts/mock-oyn1-host.py /tmp/opv-test-hevc.h265 --port 5901 --codec hevc
 ```
 
 Point the Android client at the replay host (`10.0.2.2` for an emulator with
 the replay running on the host; the host LAN IP for a physical device):
 
 ```bash
-adb shell am start -n dev.orchardpane.mobile/.MainActivity --es host 10.0.2.2
+adb shell am start -n dev.oyna.mobile/.MainActivity --es host 10.0.2.2
 ```
 
 ## Current limits
@@ -439,7 +439,7 @@ adb shell am start -n dev.orchardpane.mobile/.MainActivity --es host 10.0.2.2
   software dav1d decoder is only practical at 720p and below.
 - Windows pinned TLS pairing is opt-in (`--pairing-key-file`). Legacy hosts
   without a pairing code still use unencrypted Compatibility mode.
-- Paired OPV2 is encrypted with AES-256-GCM when the host supports it. The
+- Paired OYN2 is encrypted with AES-256-GCM when the host supports it. The
   Android emulator cannot receive host-initiated UDP through its NAT, so
   emulator runs exercise the authenticated receiver setup and then fall back
   to TLS/TCP; real-device UDP remains the hardware validation item.

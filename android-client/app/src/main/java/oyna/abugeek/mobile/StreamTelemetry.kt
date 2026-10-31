@@ -4,7 +4,7 @@ import android.util.Log
 import java.util.Locale
 
 /**
- * Per-second video pipeline telemetry, logged under the `OrchardStats` tag.
+ * Per-second video pipeline telemetry, logged under the `OynaStats` tag.
  *
  * It answers the questions decoded-frame counts cannot: did frames arrive in
  * bursts (arrival gaps), did they queue in the network (one-way delay above

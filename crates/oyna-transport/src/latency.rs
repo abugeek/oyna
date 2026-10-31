@@ -1,6 +1,6 @@
 //! Sampled per-frame latency accounting shared by the host and the viewer.
 //!
-//! A frame is identified by its OPV1 presentation timestamp (`pts_us`, see
+//! A frame is identified by its OYN1 presentation timestamp (`pts_us`, see
 //! `docs/design/latency-budget.md`). Measurement is split in two:
 //!
 //! * [`Sampler`] decides which frames get an expensive `tracing` event. The

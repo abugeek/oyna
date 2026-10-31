@@ -1,6 +1,6 @@
 //! Runs the core's identity, pairing and trust over real connections.
 //!
-//! `orchardpane-core` is sans-IO. This crate is the tokio side that the Windows
+//! `oyna-core` is sans-IO. This crate is the tokio side that the Windows
 //! host and the desktop viewer share:
 //!
 //! - [`DeviceRuntime`] opens a device's identity and trust store.
@@ -12,7 +12,7 @@
 //!   side of each.
 //!
 //! The session's media secret comes from the TLS exporter and replaces the
-//! pairing token in the transport's key derivation; see `orchardpane-core`.
+//! pairing token in the transport's key derivation; see `oyna-core`.
 
 mod approval;
 mod frame;

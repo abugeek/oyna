@@ -172,7 +172,7 @@ pub extern "C" fn opv2_receiver_new(session_id: u32) -> *mut c_void {
     .cast()
 }
 
-/// Creates a receiver that only accepts authenticated OPV2 datagrams.
+/// Creates a receiver that only accepts authenticated OYN2 datagrams.
 ///
 /// # Safety
 ///

@@ -37,7 +37,7 @@ class RemoteInputService : AccessibilityService() {
     /**
      * Applies one viewer pointer event. [x] and [y] are video pixels of a
      * [videoWidth] x [videoHeight] stream; they are scaled to the real screen.
-     * Actions follow OPV1: 0 move, 1 down, 2 up, 3 scroll.
+     * Actions follow OYN1: 0 move, 1 down, 2 up, 3 scroll.
      */
     @Synchronized
     fun pointer(x: Int, y: Int, buttons: Int, action: Int, scrollY: Int, videoWidth: Int, videoHeight: Int) {

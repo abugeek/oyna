@@ -6,11 +6,11 @@ User requested implementation of all six recommended areas.
   recovery, reconnect with backoff, resume after foregrounding.
 - Input: direct touch, trackpad/drag lock, right click, two-finger scrolling,
   pinch zoom/pan, keyboard controls, full screen and landscape.
-- Pairing: TLS 1.3 certificate pin, client token before OPV1, Keychain credentials,
+- Pairing: TLS 1.3 certificate pin, client token before OYN1, Keychain credentials,
   loopback-only host backend, no automatic plaintext downgrade.
 - Connections: saved profiles, remembered quality/settings, Bonjour discovery.
 - Performance: observed fps/bitrate/RTT/decode time/drop counts, adaptive bitrate,
-  low-power/thermal response, existing Rust OPV2 FEC/NACK receiver, memory bounds.
+  low-power/thermal response, existing Rust OYN2 FEC/NACK receiver, memory bounds.
 - Audio/polish: stereo playback/capture, explicit clipboard actions, host display
   switching, accessibility actions, device and fault tests.
 

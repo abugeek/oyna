@@ -1,6 +1,6 @@
 # Oyna — product vision
 
-Status: agreed 2026-10-31. The working name in code is still OrchardPane; the
+Status: agreed 2026-10-31. The working name in code is still Oyna; the
 product is being renamed to **Oyna** (store name "Oyna Share") once the
 trademark and domain checks are done.
 

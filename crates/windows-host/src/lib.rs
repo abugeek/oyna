@@ -1,4 +1,4 @@
-//! OrchardPane Windows NVENC game host library.
+//! Oyna Windows NVENC game host library.
 #![allow(unreachable_pub)]
 #![allow(clippy::cast_precision_loss)]
 

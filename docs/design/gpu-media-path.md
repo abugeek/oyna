@@ -154,9 +154,9 @@ Enforcement:
 | W3 | `capture.rs` ~1484, 1513, 1515, 1543: full-frame `CopyResource` into the encoder texture | GPU copy every frame (R2) | Encode from the captured texture before release; ring only per the register | 09 M9 |
 | W4 | `capture.rs` ~903, ~1624: `lock.as_slice().to_vec()` of the NVENC bitstream | Extra copy + allocation per frame (R4, R7) | Packetize from the locked bitstream, unlock after | 09 M9 |
 | W5 | `capture.rs` ~471–747: WGC worker process sends encoded frames to the parent over loopback TCP | Extra process hop, copies, syscalls (R4) | In-process Desktop Duplication as primary; WGC in-process where needed | 09 M9 |
-| W6 | `crates/orchard-transport/src/sender.rs:489` `FrameData::Owned(data.to_vec())` | Copy + allocation per frame (R4, R7) | Borrowed path (already exists, line ~525) everywhere, pooled datagram buffers | 09 M9 |
+| W6 | `crates/oyna-transport/src/sender.rs:489` `FrameData::Owned(data.to_vec())` | Copy + allocation per frame (R4, R7) | Borrowed path (already exists, line ~525) everywhere, pooled datagram buffers | 09 M9 |
 | M1 | `macos-host/.../Encoder.swift` `makeStagingBlock` + `Data` | Bitstream copied before packetizing (R4) | Rust host packetizes from the `CMBlockBuffer` | 09 M2 |
-| M2 | `macos-host/.../CoreListener.swift` loopback proxy (`OPI2`) | Every TCP byte copied through a second socket | Engine serves TLS directly | 09 M1–M5 |
+| M2 | `macos-host/.../CoreListener.swift` loopback proxy (`OYI2`) | Every TCP byte copied through a second socket | Engine serves TLS directly | 09 M1–M5 |
 | V1 | `src-tauri/src/stream_client.rs` → webview (WebCodecs) | Frames cross IPC into JavaScript | WinUI native path | 03, 04 |
 | V2 | `src-tauri/native-video-windows/*.cpp` Media Foundation decoder | OS framework layer that can queue (R3, R6) | D3D11VA direct | 04 M5–M6 |
 | V3 | `macos-client/.../main.swift`, `docs/ios-client/Sources/Video/VideoPresenter.swift`, `src-tauri/native-video/OrchardNativeVideo.mm`: `AVSampleBufferDisplayLayer` | Timestamp-scheduled queue before display (R6) | VideoToolbox → Metal direct present | Phase 3 native renderers |

@@ -1,4 +1,4 @@
-# Moving-window desktop motion generator for OrchardStream tests.
+# Moving-window desktop motion generator for OynaStream tests.
 #
 # DXGI Desktop Duplication only emits a frame when the desktop changes. Moving
 # a topmost window forces both a duplication update and a large luma change, so

@@ -37,7 +37,7 @@ hardware input works at the same time (`Input.swift`); no plan covered it before
 - On any local mouse movement, click, scroll or key, the host drops remote
   input for 1 s after the last local event (held remote keys and buttons are
   released first, so nothing sticks).
-- The host tells the viewer through OPV1 type **36 `HOST_STATE`**
+- The host tells the viewer through OYN1 type **36 `HOST_STATE`**
   (`local_active u8, curtain u8`, capability `hostState`); the session pill
   shows "Someone is using Mac mini" (announced for screen readers) and resumes
   quietly.
@@ -47,7 +47,7 @@ hardware input works at the same time (`Input.swift`); no plan covered it before
 
 - Toggle "Hide Mac's screen" in the session pill (control permission
   required). The host covers every physical display with a borderless black
-  window at `CGShieldingWindowLevel()`, showing only the OrchardPane banner
+  window at `CGShieldingWindowLevel()`, showing only the Oyna banner
   (who is connected, Stop).
 - The curtain windows are **excluded from capture** (`SCContentFilter`
   excluding the host app's windows), so the viewer sees the desktop as usual.
@@ -60,7 +60,7 @@ hardware input works at the same time (`Input.swift`); no plan covered it before
   process; a crash removes them).
 - Honest limits: notifications drawn above the shielding level, and the
   hardware brightness keys, may still show; the banner says "Screen hidden by
-  OrchardPane". This is privacy from the room, not a security boundary.
+  Oyna". This is privacy from the room, not a security boundary.
 - Accessibility (plan 15): the banner and Stop are reachable by VoiceOver and
   announced when the curtain turns on.
 
@@ -68,8 +68,8 @@ hardware input works at the same time (`Input.swift`); no plan covered it before
 
 | Channel | Number | Name | Capability |
 |---|---|---|---|
-| OPV1 type | 36 | `HOST_STATE` (host → viewer) | `hostState` |
-| OPV1 control | 25 | `SET_CURTAIN` (value 0/1; needs `control`) | `hostState` |
+| OYN1 type | 36 | `HOST_STATE` (host → viewer) | `hostState` |
+| OYN1 control | 25 | `SET_CURTAIN` (value 0/1; needs `control`) | `hostState` |
 
 ## Milestones
 

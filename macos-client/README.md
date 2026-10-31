@@ -1,11 +1,11 @@
-# OrchardPane Native Client Spike
+# Oyna Native Client Spike
 
-A macOS-native, hardware-decoded video client for OrchardStream. It connects
-directly to the Windows NVENC host over OPV1/TCP and presents HEVC through
+A macOS-native, hardware-decoded video client for OynaStream. It connects
+directly to the Windows NVENC host over OYN1/TCP and presents HEVC through
 `AVSampleBufferDisplayLayer`.
 
 This is the first step of the v2 native presenter work. It deliberately does
-not yet integrate with the Tauri controls/input; the current OrchardPane app
+not yet integrate with the Tauri controls/input; the current Oyna app
 remains the stable fallback.
 
 ## Build and run
@@ -13,7 +13,7 @@ remains the stable fallback.
 ```bash
 cd macos-client
 bash build.sh
-open -a "$(pwd)/.build/OrchardNativeClient.app" --args 192.168.1.5 5901 2560 1440 120 80000
+open -a "$(pwd)/.build/OynaNativeClient.app" --args 192.168.1.5 5901 2560 1440 120 80000
 ```
 
 Arguments are `host port width height fps bitrate_kbps`. The default is the
@@ -28,23 +28,23 @@ CODE_SIGN_IDENTITY="Apple Development: ..." bash build.sh
 
 ## What it proves
 
-- The host handshake and OPV1 video framing can be consumed outside Tauri.
+- The host handshake and OYN1 video framing can be consumed outside Tauri.
 - HEVC Annex-B parameter sets are converted to a `CMVideoFormatDescription`.
 - Access units are converted to 4-byte length-prefixed NALs and decoded by
   `AVSampleBufferDisplayLayer` at the host's 120 fps.
 - 1440p120 HEVC/TCP decoded at about 8-9% CPU on the M4 Mac mini during the test.
 - Mouse and keyboard events are forwarded from the native window over the same
-  OPV1 TCP connection.
+  OYN1 TCP connection.
 
 ## Not done yet
 
-- UDP/OPV2 (current path is TCP).
+- UDP/OYN2 (current path is TCP).
 - Tauri embedding and control/stats UI.
 - Windows D3D11/DXVA and mobile presenters.
 
 The render layer logs received/decode cadence to `/tmp/orchard-native.log`.
 
-OPV1 framing/input packets and Annex-B splitting are shared with the new
+OYN1 framing/input packets and Annex-B splitting are shared with the new
 [iOS SwiftUI client](../docs/ios-client/README.md) through `apple-client-core`.
 Building now requires Swift 6.4 (Xcode 27); the macOS app retains its existing
 deployment target and Swift language mode. Core framing, NAL boundary, input,

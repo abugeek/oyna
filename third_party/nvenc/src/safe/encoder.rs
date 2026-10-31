@@ -409,7 +409,7 @@ impl EncoderInternal {
         unsafe { &mut *params.as_mut_ptr() }.input_buffer = input.as_ptr();
         unsafe { &mut *params.as_mut_ptr() }.buffer_format = format;
         unsafe { &mut *params.as_mut_ptr() }.picture_struct = pic_struct;
-        // OrchardPane patch: with picture type decision enabled (PTD) NVENC ignores
+        // Oyna patch: with picture type decision enabled (PTD) NVENC ignores
         // `picture_type`, so an IDR request must also carry the force flags or the
         // encoder keeps producing P/CRA frames. See third_party/nvenc/PATCHES.md.
         let force_idr = matches!(ty, NVencPicType::IDR);

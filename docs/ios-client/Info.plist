@@ -20,7 +20,7 @@
 	<string>1</string>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_orchardpane._tcp</string>
+		<string>_oyna._tcp</string>
 	</array>
 </dict>
 </plist>

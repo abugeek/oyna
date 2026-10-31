@@ -1,4 +1,4 @@
-//! Reassembles OPV2 datagrams into encoded access units.
+//! Reassembles OYN2 datagrams into encoded access units.
 //!
 //! Recovery is FEC-first: as soon as a group has any `K` shards, this module
 //! reconstructs its missing data shards and only then considers a NACK. The

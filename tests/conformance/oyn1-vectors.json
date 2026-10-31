@@ -11,7 +11,7 @@
       "type_id": 1,
       "u64_fields": {}
     },
-    "description": "hello with quality, OPV2 fields, and codec mask",
+    "description": "hello with quality, OYN2 fields, and codec mask",
     "hex": "4f594e31010000000000000000000016000103020a0005a00078000138804ba4101234567805",
     "name": "hello_full",
     "version": 1
@@ -45,7 +45,7 @@
       "type_id": 2,
       "u64_fields": {}
     },
-    "description": "successful helloAck with OPV2 transport and uplink flags",
+    "description": "successful helloAck with OYN2 transport and uplink flags",
     "hex": "4f594e31020000000000000000000019000207800438003c0102030444f00000448700000101a41003",
     "name": "helloAck_25",
     "version": 1
@@ -458,7 +458,7 @@
       "type_id": 1,
       "u64_fields": {}
     },
-    "description": "D-06: codec mask at offset 15 without OPV2 fields",
+    "description": "D-06: codec mask at offset 15 without OYN2 fields",
     "hex": "4f594e31010000000000000000000010000103000a0005a00078000138800006",
     "name": "hello_codec_mask_tcp",
     "version": 1
@@ -475,7 +475,7 @@
       "type_id": 1,
       "u64_fields": {}
     },
-    "description": "D-06: codec mask at offset 21 with OPV2 fields",
+    "description": "D-06: codec mask at offset 21 with OYN2 fields",
     "hex": "4f594e31010000000000000000000016000103020a0005a00078000138804ba4101234567805",
     "name": "hello_codec_mask_udp",
     "version": 1

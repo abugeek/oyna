@@ -24,7 +24,7 @@ We forbid `unbounded_channel` on media, control, and diagnostic paths (`docs/tas
    - Used for `FRAME_BARRIER_CAPACITY = 16` via `FrameBarrierQueue` (`src-tauri/src/session.rs`).
    - Because `FrameDecoder::read_framebuffer_update` invokes `on_frame_header` synchronously, it cannot `.await`. Dropping a barrier would leak `outstanding_requests` credits (`MAX_IN_FLIGHT_REQUESTS = 2`) and permanently stall the RFB request loop. When the 16-slot channel is full, `FrameBarrier::coalesce` merges the new barrier into a `Mutex<Option<FrameBarrier>>` overflow slot (summing `replies` while keeping the latest geometry, encoding, and dirty bounds) and signals a `tokio::sync::Notify`.
 3. **Drop Newest (`try_send`) — Expendable Telemetry & Live-Edge Video:**
-   - Used for `APP_LOG_CAPACITY = 256` (`src-tauri/src/app_log.rs`: `std::sync::mpsc::sync_channel` feeding the dedicated `orchard-app-log` background thread), RFB ping replies (`mpsc::channel(16)` in `crates/rfb-protocol/src/server.rs`), and live `MediaSink` video/timing `try_send` on TCP fallback (`crates/windows-host/src/host.rs`), where `ThreadedSender` also bounds `queue_frames: 4` and triggers `force_keyframe` (IDR) when a video frame is dropped.
+   - Used for `APP_LOG_CAPACITY = 256` (`src-tauri/src/app_log.rs`: `std::sync::mpsc::sync_channel` feeding the dedicated `oyna-app-log` background thread), RFB ping replies (`mpsc::channel(16)` in `crates/rfb-protocol/src/server.rs`), and live `MediaSink` video/timing `try_send` on TCP fallback (`crates/windows-host/src/host.rs`), where `ThreadedSender` also bounds `queue_frames: 4` and triggers `force_keyframe` (IDR) when a video frame is dropped.
 
 ## Consequences
 

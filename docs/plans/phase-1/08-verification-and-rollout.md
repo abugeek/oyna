@@ -21,8 +21,8 @@ Terminal window.
   quality matrix, RFB comparison which is explicitly incomplete).
 - Scripts: `scripts/latency-flash.ps1`, `scripts/measure-latency.py`,
   `scripts/latency-probe.html`, `scripts/desktop-connection-audit.py`,
-  `scripts/smoke-real-device.ps1`, `scripts/mock-opv1-host.py`,
-  `scripts/keep-awake.ps1`, `scripts/capture-orchardpane.ps1`.
+  `scripts/smoke-real-device.ps1`, `scripts/mock-oyn1-host.py`,
+  `scripts/keep-awake.ps1`, `scripts/capture-oyna.ps1`.
 - CI: `.github/workflows/ci.yml` (Windows: fmt, clippy, tests; Ubuntu: UI
   typecheck/lint/build, `check-ipc.mjs`), `macos-host.yml` (build, `--help`,
   `--encodetest`, `--selftest`), `release.yml`.
@@ -83,7 +83,7 @@ and the debug log line "capability absent, not sending …").
 ## Tauri regression list (run after 03-M2, 03-M3, 04-M1)
 
 Connect by discovery and by address; device session, one-off, long-code
-`OPA2` upgrade; OPV2 UDP and OPV1 TCP fallback; H.264/HEVC/AV1; audio PCM and
+`OPA2` upgrade; OYN2 UDP and OYN1 TCP fallback; H.264/HEVC/AV1; audio PCM and
 Opus; clipboard both ways; display selection; Ctrl/Cmd swap; native video
 overlay on Windows; reconnect after host restart; trust list and revoke;
 `npm run check:ipc`.

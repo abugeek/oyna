@@ -1,7 +1,7 @@
 //! Temporary end-to-end probe: a trusted device opens a real Windows host
 //! session and decrypts one UDP media datagram with the exporter keys.
 //!
-//! Run with `cargo run -p orchardpane-windows-host --example device_session`.
+//! Run with `cargo run -p oyna-windows-host --example device_session`.
 //! It needs a desktop session and a hardware encoder, so it is manual.
 
 #![cfg(target_os = "windows")]

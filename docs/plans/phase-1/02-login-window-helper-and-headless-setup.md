@@ -9,7 +9,7 @@ Rust engine (09 M5) and the app on it (01-B1). **Blocks Phase 1** (owner decisio
 1. A Mac that has restarted, or whose user has signed out, can still be reached
    from Windows at the login window, so the person can sign in remotely.
 2. A Mac mini with no monitor, keyboard or mouse can be set up once from the
-   Windows PC through macOS Screen Sharing, after which OrchardPane takes over.
+   Windows PC through macOS Screen Sharing, after which Oyna takes over.
 
 **User-visible outcome:** the Windows app shows "Mac mini — at login window";
 connecting shows the login screen; after signing in the session continues with
@@ -40,8 +40,8 @@ signed-in users; enabling Screen Sharing remotely; MDM/PPPC profiles.
 On the Mac mini (macOS 27.2, M4), with the app signed by a stable Apple
 Development identity and granted Screen Recording + Accessibility in the user session:
 
-1. Install `/Library/LaunchAgents/dev.orchardpane.hostapp.loginwindow.plist`:
-   `Program` = `/Applications/OrchardPane Host.app/Contents/MacOS/OrchardPane Host`,
+1. Install `/Library/LaunchAgents/dev.oyna.hostapp.loginwindow.plist`:
+   `Program` = `/Applications/Oyna Host.app/Contents/MacOS/Oyna Host`,
    `ProgramArguments` = `[..., "--login-window"]`,
    `LimitLoadToSessionType` = `LoginWindow`, `RunAtLoad` = true, `KeepAlive` = true.
 2. Sign out. Check that the process runs (as root, `loginwindow` session),
@@ -67,16 +67,16 @@ explicitly during setup; if that fails too, follow the escalation ladder below.
   Rust engine (plan 09) like the menu-bar app: no `MenuBarExtra`,
   no local prompts; `HostPrompter` implementation that refuses local prompts and
   routes one-off requests to `ApprovalRelay` (headless approvals). Listens on
-  **5902**, advertises `_orchardpane._tcp` with TXT `role=loginwindow` and the Mac's rotating `rid`
+  **5902**, advertises `_oyna._tcp` with TXT `role=loginwindow` and the Mac's rotating `rid`
   (plan 14: the helper shares the Mac's advertising key, so trusted viewers
   resolve both to the same Mac).
 - **Same-Mac grouping:** by the shared advertising key (`rid`, plan 14), not a
   permanent machine id.
 - **Helper identity:** its own `CoreDevice` in
-  `/Library/Application Support/OrchardPane/loginwindow/` (root, 0700), sealed
+  `/Library/Application Support/Oyna/loginwindow/` (root, 0700), sealed
   with the existing file wrapping key fallback (no user Keychain at the login window).
-- **Privileged installer daemon** `dev.orchardpane.hostapp.privileged`
-  (`Contents/MacOS/orchardpane-privileged`, registered with
+- **Privileged installer daemon** `dev.oyna.hostapp.privileged`
+  (`Contents/MacOS/oyna-privileged`, registered with
   `SMAppService.daemon(plistName:)`, `MachServices` for XPC, launched on demand).
   A fixed list of narrow calls (complete list, plan 13 rule 6):
   `installLoginWindowAgent(hostPublicKey, signedIntroductions)`,
@@ -84,7 +84,7 @@ explicitly during setup; if that fails too, follow the escalation ladder below.
   `enableWakeForNetwork()` (plan 17, opt-in). It validates the caller with
   `SecCodeCheckValidity` against the app's designated requirement (audit token
   of the XPC connection). It writes the plist, creates the helper directory,
-  runs `orchardpane-host --device-dir <helper dir> --print-public-key` to create
+  runs `oyna-host --device-dir <helper dir> --print-public-key` to create
   the helper identity, and returns the helper public key.
 - **Trust bootstrap** (no new crypto): the user-session app adds the helper as
   a paired device with `Core.finishPairing`-equivalent local trust
@@ -102,11 +102,11 @@ explicitly during setup; if that fails too, follow the escalation ladder below.
 
 ```
 loginwindow session (root)            Aqua session (user)
-  launchd ─► OrchardPane Host --login-window      SMAppService.mainApp ─► OrchardPane Host
+  launchd ─► Oyna Host --login-window      SMAppService.mainApp ─► Oyna Host
              HostEngine on :5902                                  HostEngine on :5901
              identity: /Library/.../loginwindow                    identity: ~/Library/.../device
 system domain
-  launchd ─► orchardpane-privileged (on demand, XPC) ─ installs/removes the LoginWindow plist
+  launchd ─► oyna-privileged (on demand, XPC) ─ installs/removes the LoginWindow plist
 ```
 
 ### Headless first setup (documented flow, not automated)
@@ -137,7 +137,7 @@ the display is off" and "Wake for network access".
 - Daemon not approved in Login Items → the toggle shows "Approve in Login Items"
   with `SMAppService.openSystemSettingsLoginItems()`.
 - Helper cannot capture (TCC) → helper logs, advertises TXT `state=noaccess`;
-  viewer shows "The Mac is at the login window, but OrchardPane needs
+  viewer shows "The Mac is at the login window, but Oyna needs
   permission there" with a link to setup.
 - Port 5902 in use → helper logs and exits non-zero; `KeepAlive` throttles retries (10 s).
 - Helper identity revoked from the group → it refuses sessions like any host.
@@ -149,7 +149,7 @@ Owner decision: Phase 1 does not close without login-window access. There is no
 verification record:
 
 1. Same app binary, LoginWindow LaunchAgent (S2 as written).
-2. A separate helper binary (`Contents/Helpers/orchardpane-loginwindow`, its
+2. A separate helper binary (`Contents/Helpers/oyna-loginwindow`, its
    own bundle id), run once in the user session during setup so the person
    grants it Screen Recording and Accessibility explicitly.
 3. The helper started by the privileged daemon into the `loginwindow` launchd
@@ -168,8 +168,8 @@ before doing anything else in this plan.
 | # | Change | Tests | Rig check |
 |---|---|---|---|
 | S2 | Spike as above; verification record | n/a | Steps 1–5 on the Mac mini |
-| M1 | `--login-window` mode in the app binary; refuse-local prompter (in `crates/host`); port 5902; TXT `role`, `rid`, `state` | `cargo test -p orchardpane-host-engine` prompter routing; advertiser TXT encoding | Run mode from Terminal as root on 5902, stream from Tauri |
-| M2 | `orchardpane-privileged` daemon (XPC, caller check), plist install/remove, helper identity creation; `add_local_sibling` in `crates/core` + `crates/host-ffi` with tests | `cargo test -p orchardpane-core` (sibling add requires unlock, refuses revoked); Swift test for XPC request encoding | Toggle on/off twice; plist present/absent; `launchctl print` |
+| M1 | `--login-window` mode in the app binary; refuse-local prompter (in `crates/host`); port 5902; TXT `role`, `rid`, `state` | `cargo test -p oyna-host-engine` prompter routing; advertiser TXT encoding | Run mode from Terminal as root on 5902, stream from Tauri |
+| M2 | `oyna-privileged` daemon (XPC, caller check), plist install/remove, helper identity creation; `add_local_sibling` in `crates/core` + `crates/host-ffi` with tests | `cargo test -p oyna-core` (sibling add requires unlock, refuses revoked); Swift test for XPC request encoding | Toggle on/off twice; plist present/absent; `launchctl print` |
 | M3 | Viewer: `rid` grouping, 5901→5902 fallback, "Signing in…" reconnect (`crates/viewer`, WinUI only; Tauri gets bug fixes only) | `crates/bonjour-discovery` tests for TXT parsing; reconnect backoff unit test | Sign out from Windows, sign back in through the helper; picture back ≤ 5 s after login |
 | M4 | "Set up a Mac" guide: `docs/setup-headless-mac.md` + WinUI page (03) + Tauri link | Doc review | A fresh user follows the guide on a wiped Mac mini |
 | M5 | FileVault and restart explanations in onboarding; `state=noaccess` UX | Unit: state mapping | Reboot with FileVault on: viewer shows "waiting for the Mac to start" |
@@ -179,13 +179,13 @@ before doing anything else in this plan.
 New: the two helper binaries and the sandbox profile listed in plan 13 (SEC5);
 `crates/host/src/login_window.rs`, 
 `macos-host/App/Sources/HostApp/LoginWindowMode.swift`; `macos-host/App/Sources/Privileged/{main.swift, Installer.swift, CallerCheck.swift}`;
-`macos-host/App/Resources/LaunchDaemons/dev.orchardpane.hostapp.privileged.plist`;
-`macos-host/App/Resources/LoginWindow/dev.orchardpane.hostapp.loginwindow.plist`;
+`macos-host/App/Resources/LaunchDaemons/dev.oyna.hostapp.privileged.plist`;
+`macos-host/App/Resources/LoginWindow/dev.oyna.hostapp.loginwindow.plist`;
 `macos-host/App/Sources/HostApp/LoginWindowToggle.swift`;
 `docs/setup-headless-mac.md`; `docs/verification/phase-1-spike-login-window.md`.
 
 Modified: `crates/host-macos/src/advertiser.rs` (TXT);
-`crates/host-macos/src/bin/orchardpane-host.rs` (`--print-public-key`);
+`crates/host-macos/src/bin/oyna-host.rs` (`--print-public-key`);
 `macos-host/App/project.yml` (daemon target, embedded plists);
 `crates/core/src/trust/*` and `crates/host-ffi/src/lib.rs` (`add_local_sibling`);
 `crates/bonjour-discovery/src/lib.rs` (TXT `rid`/`role`);
@@ -193,7 +193,7 @@ Modified: `crates/host-macos/src/advertiser.rs` (TXT);
 
 ## Test plan
 
-- Unit: as in milestones; `cargo test --workspace --exclude orchardpane-tauri`.
+- Unit: as in milestones; `cargo test --workspace --exclude oyna-tauri`.
 - Integration: helper and user host both running (fast user switching
   simulated by running both on 5901/5902) to check the viewer picks correctly.
 - Hardware: sign-out → login window → sign-in loop 10 times; reboot with FileVault off/on.

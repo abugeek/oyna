@@ -1,16 +1,16 @@
 # Two-session WGC restart smoke test.
 #
-# Starts the Windows host with ORCHARD_WGC_CAPTURE=1, performs two independent
-# OPV1/TCP handshakes, and requires an ACK plus at least one encoded video
+# Starts the Windows host with OYNA_WGC_CAPTURE=1, performs two independent
+# OYN1/TCP handshakes, and requires an ACK plus at least one encoded video
 # packet in each session. The parent must log two restartable WGC workers and no
 # worker-pipe failure. This is the regression check for the old one-shot WGC
 # behaviour.
 #
 # Example:
 #   .\scripts\smoke-wgc-restart.ps1
-#   .\scripts\smoke-wgc-restart.ps1 -HostExe target\release\orchardpane-win-host.exe
+#   .\scripts\smoke-wgc-restart.ps1 -HostExe target\release\oyna-win-host.exe
 param(
-    [string]$HostExe = "target\debug\orchardpane-win-host.exe",
+    [string]$HostExe = "target\debug\oyna-win-host.exe",
     [int]$Port = 15901,
     [int]$Fps = 30,
     [int]$BitrateKbps = 6000
@@ -20,7 +20,7 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $hostPath = Join-Path $repo $HostExe
 if (-not (Test-Path $hostPath)) {
-    throw "host binary not found: $hostPath (build orchardpane-windows-host first)"
+    throw "host binary not found: $hostPath (build oyna-windows-host first)"
 }
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $logDir = Join-Path $repo ".tmp\smoke-wgc-$stamp"
@@ -28,7 +28,7 @@ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $stdoutPath = Join-Path $logDir "host.stdout.log"
 $stderrPath = Join-Path $logDir "host.stderr.log"
 
-$env:ORCHARD_WGC_CAPTURE = "1"
+$env:OYNA_WGC_CAPTURE = "1"
 $process = Start-Process -FilePath $hostPath `
     -ArgumentList @("--port", "$Port", "--fps", "$Fps", "--bitrate", "$BitrateKbps") `
     -PassThru -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
@@ -39,7 +39,7 @@ import socket, struct, sys, time
 port = int(sys.argv[1])
 for attempt in (1, 2):
     payload = struct.pack('>HBBHHHIB', 1, 1, 0, 1280, 720, 30, 6000, 72)
-    header = b'OPV1' + bytes([1, 0]) + struct.pack('>HII', 0, 0, len(payload))
+    header = b'OYN1' + bytes([1, 0]) + struct.pack('>HII', 0, 0, len(payload))
     with socket.create_connection(('127.0.0.1', port), timeout=10) as sock:
         sock.sendall(header + payload)
         sock.settimeout(0.5)

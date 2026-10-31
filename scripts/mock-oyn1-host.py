@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Replay an Annex-B test stream as an OPV1 host for mobile-client tests.
+"""Replay an Annex-B test stream as an OYN1 host for mobile-client tests.
 
 Generate the clip with the macOS host (no Screen Recording permission needed):
-  macos-host/.build/release/orchardpane-host --encodetest --seconds 3 --fps 30 --out /tmp/opv-test.h264
+  macos-host/.build/release/oyna-host --encodetest --seconds 3 --fps 30 --out /tmp/oyn-test.h264
 Then run this on the machine the phone/emulator can reach:
 
 The stream file is the macos-host encodetest format:
@@ -29,7 +29,7 @@ parser.add_argument("--corrupt-once-at", type=int, default=0)
 args = parser.parse_args()
 STREAM, PORT, FPS = args.stream, args.port, args.fps
 CODEC = 2 if args.codec == "hevc" or (args.codec is None and STREAM.endswith((".h265", ".hevc"))) else 1
-MAGIC = b"OPV1"
+MAGIC = b"OYN1"
 fault_lock = threading.Lock()
 fault_claimed = False
 

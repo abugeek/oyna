@@ -66,7 +66,7 @@ in late 2026) with the tool's current docs. Don't assume.
   ```toml
   [[bans.deny]]
   name = "tauri"
-  wrappers = ["orchardpane-tauri"]   # only the app shell may depend on tauri
+  wrappers = ["oyna-tauri"]   # only the app shell may depend on tauri
   ```
 
   Verify the field names against the docs of your pinned cargo-deny version.
@@ -95,7 +95,7 @@ Leave `msrv` to WS-11, since it couples to the edition decision.
   an error.
 - `scripts/prepare-win-host.js`: honor `CARGO_TARGET_DIR` and `CARGO_BUILD_TARGET` when
   locating the built host binary. Fail with a clear message if it's missing.
-- `scripts/mock-opv1-host.py` and other Python: use `with open(...)` or
+- `scripts/mock-oyn1-host.py` and other Python: use `with open(...)` or
   `Path.read_bytes()`. Add type hints where cheap.
 - `ruff.toml`: `target-version` matching the Python you run, `select = ["E","F","W","I","B","UP","SIM","RUF"]`.
   Run `ruff check --fix` and `ruff format` on `scripts/*.py` only.

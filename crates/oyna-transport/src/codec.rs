@@ -171,7 +171,7 @@ pub fn fallback_after_reject(offered_mask: u8, rejected_wire: u8) -> Option<(u8,
 }
 
 /// The capability mask in a hello payload, if present. It is the final byte:
-/// offset 15 without the OPV2 fields, 21 with them.
+/// offset 15 without the OYN2 fields, 21 with them.
 pub fn mask_from_hello(payload: &[u8], udp: bool) -> Option<u8> {
     payload.get(if udp { 21 } else { 15 }).copied()
 }

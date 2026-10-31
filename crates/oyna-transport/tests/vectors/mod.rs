@@ -1,6 +1,6 @@
-//! Shared OPV1 conformance-vector builder.
+//! Shared OYN1 conformance-vector builder.
 //!
-//! The example `gen_opv1_vectors` and the drift test include this module with
+//! The example `gen_oyn1_vectors` and the drift test include this module with
 //! `#[path]`, so the checked-in JSON and the decoder test can never disagree
 //! about what was generated.
 
@@ -45,7 +45,7 @@ pub(crate) fn vectors() -> Vec<Vector> {
     // every packet type
     out.push(valid(
         "hello_full",
-        "hello with quality, OPV2 fields, and codec mask",
+        "hello with quality, OYN2 fields, and codec mask",
         simple(PacketType::Hello, 0, &hello_full()),
     ));
     out.push(valid(
@@ -55,7 +55,7 @@ pub(crate) fn vectors() -> Vec<Vector> {
     ));
     out.push(valid(
         "helloAck_25",
-        "successful helloAck with OPV2 transport and uplink flags",
+        "successful helloAck with OYN2 transport and uplink flags",
         simple(PacketType::HelloAck, 0, &hello_ack(false)),
     ));
     out.push(valid(
@@ -202,12 +202,12 @@ pub(crate) fn vectors() -> Vec<Vector> {
     ));
     out.push(valid(
         "hello_codec_mask_tcp",
-        "D-06: codec mask at offset 15 without OPV2 fields",
+        "D-06: codec mask at offset 15 without OYN2 fields",
         simple(PacketType::Hello, 0, &hello_mask_tcp()),
     ));
     out.push(valid(
         "hello_codec_mask_udp",
-        "D-06: codec mask at offset 21 with OPV2 fields",
+        "D-06: codec mask at offset 21 with OYN2 fields",
         simple(PacketType::Hello, 0, &hello_full()),
     ));
     out.push(valid(
@@ -502,7 +502,7 @@ fn hello_legacy() -> Vec<u8> {
 
 fn hello_full() -> Vec<u8> {
     let mut payload = hello_legacy();
-    // Flag bit 1 (request OPV2 UDP) must be set, or the UDP fields and mask are not parsed.
+    // Flag bit 1 (request OYN2 UDP) must be set, or the UDP fields and mask are not parsed.
     if let Some(flags) = payload.get_mut(3) {
         *flags |= 0b10;
     }

@@ -5,7 +5,7 @@
 Close the two actionable follow-ups from Task 24 and settle the third:
 
 1. The telemetry overlay reported the *quality preset's preferred media codec* (`H264`,
-   "OrchardStream (QUIC)") even on an RFB/`0x3ea` session, so it could not be used to
+   "OynaStream (QUIC)") even on an RFB/`0x3ea` session, so it could not be used to
    confirm what the server actually negotiated.
 2. The Apple encoding list was fixed at handshake time: choosing **Ultra Text
    (Pixel-Perfect)** kept streaming the lossy `0x3ea` fast path, so the preset meant
@@ -15,7 +15,7 @@ Close the two actionable follow-ups from Task 24 and settle the third:
 
 ## Changes
 
-### 1. Negotiated codec + transport in telemetry (`rfb-protocol`, `orchard-stream`, `src-tauri`, `ui`)
+### 1. Negotiated codec + transport in telemetry (`rfb-protocol`, `oyna-stream`, `src-tauri`, `ui`)
 
 - `FrameDecoder` records the last non-pseudo rectangle encoding (`last_frame_encoding`);
   cursor/size pseudo-rectangles do not overwrite it.
@@ -23,7 +23,7 @@ Close the two actionable follow-ups from Task 24 and settle the third:
   `Zlib (lossless)`, `ZRLE`, `Apple 0x3ea (RGB565)`, `OrchardXorZstd`).
 - `StreamingMetrics.active_encoding` is updated by the session reader on each frame, and
   `SessionHandle::spawn` now sets `StreamingMetrics.transport` from the actual peer
-  (`Apple Screen Sharing (RFB 3.889)`, `OrchardStream (QUIC)`, or `RFB`).
+  (`Apple Screen Sharing (RFB 3.889)`, `OynaStream (QUIC)`, or `RFB`).
 - The overlay shows the negotiated encoding under **Video Codec** and the real transport
   under **Transport** instead of hard-coded marketing strings.
 

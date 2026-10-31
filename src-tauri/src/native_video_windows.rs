@@ -106,7 +106,7 @@ extern "C" fn native_log(message: *const c_char) {
         return;
     }
     let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
-    tracing::info!(target: "orchardpane::native_video_win", "{text}");
+    tracing::info!(target: "oyna::native_video_win", "{text}");
     append_log(&text);
 }
 

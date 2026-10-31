@@ -79,7 +79,7 @@ public class NativeGuiRunner {
 }
 "@
 
-$exe = "D:\projects\rust\orchardpane\target\debug\orchardpane-tauri.exe"
-$dir = "D:\projects\rust\orchardpane"
-Write-Host "Starting OrchardPane GUI on WinSta0\default..."
+$exe = "D:\projects\rust\oyna\target\debug\oyna-tauri.exe"
+$dir = "D:\projects\rust\oyna"
+Write-Host "Starting Oyna GUI on WinSta0\default..."
 [NativeGuiRunner]::Run("`"$exe`"", $dir, "WinSta0\default")

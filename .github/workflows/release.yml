@@ -1,4 +1,4 @@
-name: Build & Release OrchardPane Installers
+name: Build & Release Oyna Installers
 
 on:
   push:
@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Run Workspace Unit Tests
-        run: cargo test --workspace --exclude orchardpane-tauri
+        run: cargo test --workspace --exclude oyna-tauri
 
   build-tauri:
     needs: test-rust-crates
@@ -55,8 +55,8 @@ jobs:
         with:
           projectPath: ./src-tauri
           tagName: v__VERSION__
-          releaseName: "OrchardPane v__VERSION__"
-          releaseBody: "Cross-platform native release of OrchardPane."
+          releaseName: "Oyna v__VERSION__"
+          releaseBody: "Cross-platform native release of Oyna."
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}

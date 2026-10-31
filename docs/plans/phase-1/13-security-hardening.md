@@ -22,12 +22,12 @@ Dependencies: 09 (Rust hosts), 03 (viewer), 02 (helper), 06 (files),
 
 1. **No plaintext, anywhere.** Every session is mutually authenticated device
    TLS, a one-off TLS session, or pinned long-code TLS (`OPA1`/`OPA2`, kept for
-   the 12-month upgrade window). Viewers never fall back to plain OPV1; hosts
-   never listen plain. Unsealed OPV2 datagrams are dropped.
-2. **Every OPV2 type is sealed and replay-checked**, including the new ones
+   the 12-month upgrade window). Viewers never fall back to plain OYN1; hosts
+   never listen plain. Unsealed OYN2 datagrams are dropped.
+2. **Every OYN2 type is sealed and replay-checked**, including the new ones
    (11–16). Input over UDP (plan 10) is accepted only on sealed sessions, from
    the session's peer address, inside the existing replay window
-   (`crates/orchard-transport/src/crypto.rs`), and only when the device has the
+   (`crates/oyna-transport/src/crypto.rs`), and only when the device has the
    `control` permission (or a one-off session past its 10 s delay).
 3. **Permissions are checked where the data is applied**, in `crates/host`:
    input → `control`; clipboard → `clipboard`; files → `files` (or one-off with
@@ -39,15 +39,15 @@ Dependencies: 09 (Rust hosts), 03 (viewer), 02 (helper), 06 (files),
    motion hints (regions inside the frame) and DXVA parameters are checked on
    the CPU in Rust before upload or submission; shaders also bounds-check
    their reads.
-5. **Fuzz every parser** that sees network data: OPV1 packets, OPV2 packets
+5. **Fuzz every parser** that sees network data: OYN1 packets, OYN2 packets
    and slices, files, viewport, input, cursor, motion hints, tiles,
    capabilities JSON, bitstream headers (`fuzz/fuzz_targets/*`). Fuzzing runs
    in the nightly rig job (plan 08), not on every push.
 6. **Root does the least.** The login-window helper (plan 02) is split:
-   - `orchardpane-lw-media` (root, LoginWindow session): capture, encode,
+   - `oyna-lw-media` (root, LoginWindow session): capture, encode,
      input injection only. No sockets, no parsing of peer data beyond the
      fixed-size input and control structs it receives.
-   - `orchardpane-lw-net` (unprivileged `_orchardpane` user, sandboxed with a
+   - `oyna-lw-net` (unprivileged `_oyna` user, sandboxed with a
      custom sandbox profile): listening socket, TLS, trust store, protocol,
      permission checks; it sends validated fixed-layout input events and
      control commands to the media process, and receives encoded frames in a
@@ -77,7 +77,7 @@ Dependencies: 09 (Rust hosts), 03 (viewer), 02 (helper), 06 (files),
     maintenance before adding; vendor runtimes (AMF, oneVPL) are loaded by
     full path from the driver's install location, never from the working directory.
 11. **External audit before the first public release**, scoped to: pairing and
-    trust (Phase 0 code), session TLS and OPV2 crypto, the new packet types,
+    trust (Phase 0 code), session TLS and OYN2 crypto, the new packet types,
     file transfer, the privilege-separated helper and the privileged daemon.
 
 ## Current state (verified)
@@ -94,7 +94,7 @@ Plaintext paths that rule 1 removes:
 - Swift Mac host: the default legacy listener when neither `--device-dir` nor
   `--pairing-key-file` is given (`macos-host/README.md`, `main.swift`).
 
-Already good: OPV2 sealing with AES-256-GCM, per-session keys from the TLS
+Already good: OYN2 sealing with AES-256-GCM, per-session keys from the TLS
 exporter and a replay window (`crypto.rs`); mutual TLS and trust from Phase 0;
 `deny.toml`; fuzz targets for `crypto`, `packet`, `receiver`.
 
@@ -118,11 +118,11 @@ New: `docs/security/threat-model.md` (expanded from the table above at S9),
 `docs/security/audit-scope.md`; `fuzz/fuzz_targets/{opv1, slices, files, viewport, input, cursor, motion, tiles, capabilities, bitstream_h264, bitstream_hevc, bitstream_av1}.rs`;
 `crates/host/src/permissions.rs`; `macos-host/App/Sources/LoginWindow/{MediaProcess, NetProcess}`
 (Rust binaries under `crates/host-macos/src/bin/` for both halves) and
-`macos-host/App/Resources/LoginWindow/orchardpane-lw-net.sb` (sandbox profile).
+`macos-host/App/Resources/LoginWindow/oyna-lw-net.sb` (sandbox profile).
 
 Modified: `src-tauri/src/stream_client.rs` (S1 only); `android-client/.../StreamClient.kt`;
 `docs/ios-client/Sources/Connection/{HostTransport, StreamEngine}.swift`;
-`crates/windows-host/src/host.rs`; `macos-host/Sources/OrchardPaneHost/{main, Server}.swift`
+`crates/windows-host/src/host.rs`; `macos-host/Sources/OynaHost/{main, Server}.swift`
 (S2, until the Swift host is deleted); plan 02 helper design (split);
 `docs/packaging.md` (Windows signing).
 

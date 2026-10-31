@@ -115,11 +115,11 @@ The tests named in A–E, plus the existing `cargo test -p` suites for the four 
 ## Verify
 
 ```bash
-cargo clippy -p orchardpane-windows-host -p orchardpane-screen-capture -p orchardpane-input-injector --all-targets -- -D warnings
+cargo clippy -p oyna-windows-host -p oyna-screen-capture -p oyna-input-injector --all-targets -- -D warnings
 ```
 
 ```bash
-cargo test -p orchardpane-windows-host -p orchardpane-screen-capture -p orchardpane-input-injector
+cargo test -p oyna-windows-host -p oyna-screen-capture -p oyna-input-injector
 ```
 
 ```bash

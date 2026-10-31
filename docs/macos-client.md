@@ -10,7 +10,7 @@ node scripts/tauri.js build --bundles app
 The app bundle is written to:
 
 ```text
-target/release/bundle/macos/OrchardPane.app
+target/release/bundle/macos/Oyna.app
 ```
 
 A full `npm run tauri:build` also tries to build a DMG. That step needs a GUI
@@ -24,7 +24,7 @@ addresses behind **Privacy & Security > Local Network**. The app's
 `src-tauri/Info.plist` declares:
 
 - `NSLocalNetworkUsageDescription`
-- `NSBonjourServices` (`_orchardpane._tcp`, `_rfb._tcp`)
+- `NSBonjourServices` (`_oyna._tcp`, `_rfb._tcp`)
 
 The first LAN operation shows an Allow prompt. If the app is unsigned or only
 ad-hoc signed, macOS may deny the operation without a usable prompt; the
@@ -61,9 +61,9 @@ System Settings > Privacy & Security > Local Network
 
 ## Current verification
 
-- Built `OrchardPane.app` on macOS 27 / Apple Silicon.
+- Built `Oyna.app` on macOS 27 / Apple Silicon.
 - Signed with an Apple Development identity and granted Local Network.
-- The Mac client connected directly to the Windows NVENC host over UDP/OPV2:
+- The Mac client connected directly to the Windows NVENC host over UDP/OYN2:
   `2560x1440`, HEVC, 120 fps requested; the host encoded at ~120 fps.
 - A loopback TCP proxy also proved the Mac client transport/UI can connect
   before the permission was granted.
@@ -75,7 +75,7 @@ System Settings > Privacy & Security > Local Network
 ## Distribution follow-up
 
 - Use a Developer ID Application certificate and notarize the final `.app`/DMG.
-- Keep the bundle identifier stable (`dev.orchardpane.app`); local-network
+- Keep the bundle identifier stable (`dev.oyna.app`); local-network
   privacy is tied to the code-signing identity.
 - Add a short first-run explanation before the Local Network prompt so users
   understand why LAN access is required.

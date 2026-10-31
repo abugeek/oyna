@@ -24,7 +24,7 @@ jobs:
       - name: Run Clippy Static Analysis
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run Workspace Tests
-        run: cargo test --workspace --exclude orchardpane-tauri
+        run: cargo test --workspace --exclude oyna-tauri
 
   msrv-check:
     name: Minimum Supported Rust Version (1.99.1)
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.99.1
       - name: Check workspace against MSRV (excluding Tauri)
-        run: cargo check --workspace --exclude orchardpane-tauri --all-targets
+        run: cargo check --workspace --exclude oyna-tauri --all-targets
 
   frontend-checks:
     name: Frontend TypeScript, ESLint & Build

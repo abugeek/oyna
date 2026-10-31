@@ -1,5 +1,5 @@
 ---
-name: OrchardPane
+name: Oyna
 description: A connection console with charcoal surfaces, sage actions, and native controls.
 colors:
   accent: "#a9b998"
@@ -86,7 +86,7 @@ components:
     padding: "20px 24px"
 ---
 
-# Design System: OrchardPane
+# Design System: Oyna
 
 ## Overview
 
@@ -146,7 +146,7 @@ Device rows are bordered, at least 100px high, with 26px internal gap and 16px s
 
 Android uses MaterialButton, MaterialCheckBox and Material text fields under Theme.Material3.DayNight.NoActionBar (dependency 1.14.0). ConsoleStyle enforces minimum 48dp button dimensions and applies system-bar, cutout and keyboard insets. Apple uses Form, native fields, Picker, Toggle, DisclosureGroup, sheets, SF Symbols and semantic foreground roles. These native behaviors take precedence over copying web button dimensions.
 
-Scanning rotates once per second; reduced-motion preference disables web animations and transitions. Generated concept images remain development references. Shipping app-icon rasters in src-tauri/icons are deterministic derivatives of the authored ui/public/favicon.svg: a charcoal rounded square and sage two-pane mark. The installed Tauri CLI regenerated PNG sizes plus ICO/ICNS containers; PNGs embed origin metadata. Regenerate these derivatives from that SVG when changing the mark, and rebuild the packaged desktop app to apply icons. The desktop window title is OrchardPane. No AI-generated concept image is bundled in the UI.
+Scanning rotates once per second; reduced-motion preference disables web animations and transitions. Generated concept images remain development references. Shipping app-icon rasters in src-tauri/icons are deterministic derivatives of the authored ui/public/favicon.svg: a charcoal rounded square and sage two-pane mark. The installed Tauri CLI regenerated PNG sizes plus ICO/ICNS containers; PNGs embed origin metadata. Regenerate these derivatives from that SVG when changing the mark, and rebuild the packaged desktop app to apply icons. The desktop window title is Oyna. No AI-generated concept image is bundled in the UI.
 
 ## Do's and Don'ts
 

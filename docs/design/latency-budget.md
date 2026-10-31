@@ -40,7 +40,7 @@ Rules that both WS-13a and WS-13b must follow:
 
 ## 2. Frame identity
 
-The frame identity is the existing OPV1 presentation timestamp, `pts_us`:
+The frame identity is the existing OYN1 presentation timestamp, `pts_us`:
 
 * The host already assigns it as `capture_host_us - session_epoch_us`, and the
   same value appears in both the `video` payload and the `timing` payload.
@@ -109,9 +109,9 @@ as **viewer**. Any stage whose clock domain differs from the viewer's is marked
   the snapshot `Copy`; it is deliberately not a reservoir sample.
 * The window rotates once per second. The host rotates in the sink when a frame
   arrives more than one second after the last rotation, logs one
-  `orchardpane::latency` line, and keeps the snapshot for the next timing
+  `oyna::latency` line, and keeps the snapshot for the next timing
   packet. The viewer rotates when the UI polls
-  `get_orchard_stream_metrics` (once per second while the HUD is visible).
+  `get_oyna_stream_metrics` (once per second while the HUD is visible).
 * Percentiles are nearest-rank over the bucket counts: `p50`, `p95`, and `p99`.
   The window length is reported as `window_ms` (`1000`).
 
@@ -132,7 +132,7 @@ Decision: **reuse `TYPE_TIMING`; do not add a packet type and do not change the
 
 The host sends the 80-byte form about every 500 ms. Receivers MUST accept any
 length >= 24 and ignore unknown tail bytes. The offset table and version note
-are in [`docs/design/opv1-wire.md`](../design/opv1-wire.md) §3.10, and the
+are in [`docs/design/oyn1-wire.md`](../design/oyn1-wire.md) §3.10, and the
 generated vector corpus contains both the 24-byte and 80-byte forms
 (`timing`, `timing_with_stages`).
 
@@ -191,10 +191,10 @@ section must be updated.
 ## 8. Measured results
 
 Measurement date: 2026-10-28. Machine: the Windows development PC (NVIDIA RTX
-5070, NVENC), Windows 11. Stream: `orchardpane-win-host.exe --fps 60 --bitrate
+5070, NVENC), Windows 11. Stream: `oyna-win-host.exe --fps 60 --bitrate
 50000`, 1080p60, H.264, one viewer over **loopback** (`127.0.0.1`).
 
-The loopback probe (see the runbook) connects over TCP, completes the OPV1
+The loopback probe (see the runbook) connects over TCP, completes the OYN1
 hello, and reads video and timing packets. It measures `recv_us` for each video
 frame and computes the host stages from the timing packet's one-second window.
 `reassemble_us`, `decode_us`, and `present_us` are not produced by the probe:
@@ -227,7 +227,7 @@ scene (for example `latency-probe.html`) is the right way to stress it.
 
 The measured table is filled from the run log in
 `docs/verification/data/2026-10-28/` (`host-loopback.json` plus the per-second
-lines in `host-loopback.log`). The probe was a one-off TCP OPV1 client; the
+lines in `host-loopback.log`). The probe was a one-off TCP OYN1 client; the
 `reassemble_us`, `decode_us`, and `present_us` rows require the Tauri viewer and
 are marked **not measured** rather than guessed. Loopback removes the switch and
 the second machine, so network transit is a lower bound, not a LAN number.

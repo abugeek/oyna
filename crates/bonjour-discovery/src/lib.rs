@@ -1,4 +1,4 @@
-//! OrchardStream host discovery (Bonjour mDNS + /24 port probe) with a local loopback guard.
+//! OynaStream host discovery (Bonjour mDNS + /24 port probe) with a local loopback guard.
 
 pub mod advertiser;
 pub use advertiser::HostAdvertiser;
@@ -167,7 +167,7 @@ pub fn pick_primary_ip(addrs: &[IpAddr]) -> Option<IpAddr> {
     addrs.first().copied()
 }
 
-/// A Mac running the OrchardStream host, as advertised over Bonjour.
+/// A Mac running the OynaStream host, as advertised over Bonjour.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrchardHost {
     pub name: String,
@@ -186,7 +186,7 @@ pub struct OrchardHost {
     pub features: Vec<String>,
 }
 
-/// Browses `_oyna._tcp`, the service OrchardStream hosts advertise.
+/// Browses `_oyna._tcp`, the service OynaStream hosts advertise.
 pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
     let local_ips = get_local_ip_set();
     let mut hosts: Vec<OrchardHost> = Vec::new();
@@ -268,7 +268,7 @@ pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
     shutdown_mdns(&mdns);
 
     // Some APs deliver multicast in one direction only (or block wired-to-
-    // wireless mDNS). A short TCP sweep for the default OrchardStream port
+    // wireless mDNS). A short TCP sweep for the default OynaStream port
     // gives the viewer a fallback that does not depend on multicast.
     hosts.extend(probe_orchard_ports(&local_ips, &hosts));
     hosts.sort_by(|a, b| a.ip.cmp(&b.ip));
@@ -321,7 +321,7 @@ fn probe_orchard_ports(local_ips: &HashSet<IpAddr>, existing: &[OrchardHost]) ->
                         && let Ok(mut guard) = found.lock()
                     {
                         guard.push(OrchardHost {
-                            name: format!("OrchardStream Host ({ip})"),
+                            name: format!("OynaStream Host ({ip})"),
                             ip: ip.clone(),
                             port: 5901,
                             codecs: Vec::new(),

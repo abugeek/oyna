@@ -55,7 +55,7 @@ The audit's proposed table would **lower** `unsafe_code` to `warn` and `clippy::
    | `clippy::undocumented_unsafe_blocks` | deny | Enforces `// SAFETY:` comments. Remove the remaining crate-level allows. |
    | `clippy::await_holding_lock` | deny | A deadlock hazard in async code. |
    | `clippy::large_futures` | warn | Catches huge futures on hot async paths. |
-   | `clippy::indexing_slicing` | warn, **only** in `rfb-protocol`, `orchard-stream`, `orchard-transport`, `pairing` (parser crates). Use a per-crate `[lints]` table that copies the workspace table and adds this. | Parsers should use `.get()`. Everywhere else it's too noisy. |
+   | `clippy::indexing_slicing` | warn, **only** in `rfb-protocol`, `oyna-stream`, `oyna-transport`, `pairing` (parser crates). Use a per-crate `[lints]` table that copies the workspace table and adds this. | Parsers should use `.get()`. Everywhere else it's too noisy. |
    | `clippy::cast_possible_truncation`, `cast_sign_loss`, `cast_possible_wrap` | warn in the parser crates | Wire values. Turning these on workspace-wide would mean thousands of fixes in pixel math. |
    | `clippy::dbg_macro`, `todo`, `unimplemented` | deny | These must never ship. |
 
@@ -88,7 +88,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 ```bash
-cargo test --workspace --exclude orchardpane-tauri
+cargo test --workspace --exclude oyna-tauri
 ```
 
 ```bash

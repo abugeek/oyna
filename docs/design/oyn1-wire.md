@@ -1,15 +1,15 @@
-# OPV1 wire protocol
+# OYN1 wire protocol
 
-Status: canonical for the OPV1 TCP control/stream connection (WS-12a).
+Status: canonical for the OYN1 TCP control/stream connection (WS-12a).
 Scope: framing, header fields, every packet payload, bounds, and malformed-input
-behaviour. OPV2 UDP media has its own specification in
-[`crates/orchard-transport/README.md`](../../crates/orchard-transport/README.md)
-and is out of scope here except where an OPV1 packet negotiates it.
+behaviour. OYN2 UDP media has its own specification in
+[`crates/oyna-transport/README.md`](../../crates/oyna-transport/README.md)
+and is out of scope here except where an OYN1 packet negotiates it.
 
 The Rust implementation is
-[`crates/orchard-transport/src/opv1.rs`](../../crates/orchard-transport/src/opv1.rs).
+[`crates/oyna-transport/src/opv1.rs`](../../crates/oyna-transport/src/opv1.rs).
 The checked-in corpus is
-[`tests/conformance/opv1-vectors.json`](../../tests/conformance/opv1-vectors.json).
+[`tests/conformance/oyn1-vectors.json`](../../tests/conformance/oyn1-vectors.json).
 The macOS host's older prose description remains in
 [`macos-host/PROTOCOL.md`](../../macos-host/PROTOCOL.md); it links here for the
 byte-exact rules. Where the two disagree, this document wins.
@@ -37,7 +37,7 @@ byte-exact rules. Where the two disagree, this document wins.
 
 | Offset | Size | Field | Meaning |
 | --- | --- | --- | --- |
-| 0 | 4 | magic | ASCII `OPV1` (`4F 50 56 31`) |
+| 0 | 4 | magic | ASCII `OYN1` (`4F 50 56 31`) |
 | 4 | 1 | type | packet type, section 2.2 |
 | 5 | 1 | flags | type-specific; ignored unless a section defines a bit |
 | 6 | 2 | reserved | send `0`, receive ignore |
@@ -47,9 +47,9 @@ byte-exact rules. Where the two disagree, this document wins.
 A frame is exactly `16 + payload length` bytes. There is no padding and no
 checksum at this layer.
 
-The maximum payload is **16 MiB** (`MAX_OPV1_PAYLOAD = 16 * 1024 * 1024 =
+The maximum payload is **16 MiB** (`MAX_OYN1_PAYLOAD = 16 * 1024 * 1024 =
 16_777_216` bytes). The declared length is a `u32` on the wire, but a length
-above `MAX_OPV1_PAYLOAD` is rejected before any allocation. A stream reader
+above `MAX_OYN1_PAYLOAD` is rejected before any allocation. A stream reader
 reads exactly the declared payload; if the peer closes earlier, the frame is
 truncated.
 
@@ -105,7 +105,7 @@ NOT require a frame to be the last bytes in a read.
 | --- | --- | --- |
 | 0 | 2 | protocol version, must be `1` |
 | 2 | 1 | desired codec: `1` H.264 Annex-B, `2` HEVC Annex-B, `3` AV1 low-overhead OBU temporal unit |
-| 3 | 1 | flags: bit 0 = match display refresh, bit 1 = request OPV2 UDP, bit 2 = supports per-session media keys; other bits reserved |
+| 3 | 1 | flags: bit 0 = match display refresh, bit 1 = request OYN2 UDP, bit 2 = supports per-session media keys; other bits reserved |
 | 4 | 2 | desired width in pixels, `0` = native |
 | 6 | 2 | desired height in pixels, `0` = native |
 | 8 | 2 | maximum fps, `0` = host default |
@@ -113,7 +113,7 @@ NOT require a frame to be the last bytes in a read.
 | 14 | 1 | *optional* constant-quality target; `0` or absent = host default, otherwise `1..=100` (host clamps to its encoder range; `50..=95` is the interoperable range) |
 | 15 | 2 | *only when flag bit 1 is set* client UDP port |
 | 17 | 4 | *only when flag bit 1 is set* client media session id |
-| 15 or 21 | 1 | *optional* codec mask: offset 15 without the OPV2 fields, 21 with them. Bit 0 H.264, bit 1 HEVC, bit 2 AV1; unknown bits ignored |
+| 15 or 21 | 1 | *optional* codec mask: offset 15 without the OYN2 fields, 21 with them. Bit 0 H.264, bit 1 HEVC, bit 2 AV1; unknown bits ignored |
 
 Valid lengths: `14` (oldest), `15` (quality), `16` (quality + mask), `21`
 (UDP fields without mask), or `22` (UDP fields + mask). Flag bit 1 with fewer
@@ -142,7 +142,7 @@ mask with an unknown desired byte still allows the host to select from the mask.
 | 8 | 4 | display id (`CGDirectDisplayID` on macOS, monitor id elsewhere) |
 | 12 | 4 | display width in points (float32) |
 | 16 | 4 | display height in points (float32) |
-| 20 | 1 | transport: `0` OPV1 TCP video, `1` OPV2 UDP video |
+| 20 | 1 | transport: `0` OYN1 TCP video, `1` OYN2 UDP video |
 | 21 | 1 | input space: `0` video pixels, `1` desktop points |
 | 22 | 2 | sender UDP source port, `0` for TCP video |
 | 24 | 1 | uplink flags: bit 0 sealed NACK datagrams, bit 1 per-session media key |
@@ -249,7 +249,7 @@ layer.
 | 16 | 8 | host send monotonic microseconds |
 
 A client that requires 24 bytes ignores a shorter pong rather than closing the
-connection. The host does not initiate TCP pings; OPV2 heartbeat datagrams are a
+connection. The host does not initiate TCP pings; OYN2 heartbeat datagrams are a
 separate mechanism.
 
 ### 3.8 `nack` (type 9)
@@ -344,7 +344,7 @@ Encoding 2: bytes 14–15 carry the samples per frame (`960` = 20 ms at 48 kHz);
 the body is one or more `u16` big-endian length-prefixed Opus packets, each
 `1..=1275` bytes, consecutive from the PTS.
 
-PCM is the only encoding that is little-endian; every other integer in OPV1 is
+PCM is the only encoding that is little-endian; every other integer in OYN1 is
 big-endian.
 
 ### 3.13 `clipboard` (type 14)
@@ -407,7 +407,7 @@ use the same stable strings.
 
 | Code | Meaning | Framing result |
 | --- | --- | --- |
-| `bad_magic` | first four bytes are not `OPV1` | reject frame / close stream |
+| `bad_magic` | first four bytes are not `OYN1` | reject frame / close stream |
 | `truncated` | fewer bytes than the header, or fewer than the declared payload | reject frame / close stream |
 | `length_exceeds_max` | declared payload is above 16 MiB | reject before allocating / close stream |
 | `unknown_type` | strict `PacketType` parser saw an unassigned type | strict API only; lenient framing forwards it |
@@ -421,7 +421,7 @@ logged or ignored and the connection continues.
 
 ## 6. Conformance vectors
 
-`tests/conformance/opv1-vectors.json` is a JSON array. Every entry has `name`,
+`tests/conformance/oyn1-vectors.json` is a JSON array. Every entry has `name`,
 `description`, `version` (`1`), and lower-case `hex`. A valid entry has
 `decoded`:
 
@@ -448,10 +448,10 @@ code. Trailing bytes are legal: `consumed` may be smaller than `hex.len() / 2`.
 Regenerate with:
 
 ```sh
-cargo run -p orchardpane-transport --example gen_opv1_vectors
+cargo run -p oyna-transport --example gen_oyn1_vectors
 ```
 
-`cargo test -p orchardpane-transport --test opv1_vectors` fails when the
+`cargo test -p oyna-transport --test oyn1_vectors` fails when the
 checked-in file drifts from the generator.
 
 ## 7. Disagreements between implementations
@@ -463,9 +463,9 @@ Swift and Kotlin rows are fixed in WS-12 steps 4 and 5.
 | ID | Topic | One implementation | Another implementation | Canonical resolution | Vector |
 | --- | --- | --- | --- | --- | --- |
 | D-01 | Header length field is `u64` | `docs/adr/0005-protocol-single-source-of-truth.md:9` claims magic + type + flags + reserved + **`u64` payload length** | Every implementation uses `seq:u32` at 8 and `payload length:u32` at 12: `macos-host/PROTOCOL.md:24-25`, `crates/windows-host/src/protocol.rs:210-220`, `macos-host/.../Protocol.swift:207-208`, `android-client/.../StreamClient.kt:1619-1622` | Header is `magic[4] + type:u8 + flags:u8 + reserved:u16 + sequence:u32 + payload_len:u32`. ADR corrected. | none (documentation-only) |
-| D-02 | Non-zero header reserved bytes | `apple-client-core/Sources/OrchardStreamCore/OPV1Framer.swift:16-21` rejects when bytes 6–7 are non-zero | All others ignore them: `crates/windows-host/src/protocol.rs:369-374` checks only magic, `macos-host/.../Protocol.swift:184-197` never reads 6–7, `android-client/.../StreamClient.kt:1627-1640`, `android-client/.../ScreenHostService.kt:1019-1025` | Senders write `0`; receivers ignore. Non-zero reserved is valid. | `header_reserved_nonzero` |
+| D-02 | Non-zero header reserved bytes | `apple-client-core/Sources/OynaStreamCore/OYN1Framer.swift:16-21` rejects when bytes 6–7 are non-zero | All others ignore them: `crates/windows-host/src/protocol.rs:369-374` checks only magic, `macos-host/.../Protocol.swift:184-197` never reads 6–7, `android-client/.../StreamClient.kt:1627-1640`, `android-client/.../ScreenHostService.kt:1019-1025` | Senders write `0`; receivers ignore. Non-zero reserved is valid. | `header_reserved_nonzero` |
 | D-03 | Unknown packet type | `macos-host/.../Protocol.swift:188` returns nil for an unassigned type and `Server.swift:693-696` closes the connection | `crates/windows-host/src/host.rs:1127-1375` falls through `_ => {}`; `src-tauri/src/stream_client.rs:1377-1383` ignores unrelated kinds; `android-client/.../ScreenHostService.kt:499-512` uses `else -> Unit` | Framing tolerates unknown types; applications ignore them. Only the strict `PacketType` parser returns `unknown_type`. | `unknown_type_17` |
-| D-04 | Maximum payload | 16 MiB in `crates/windows-host/src/protocol.rs:376`, `src-tauri/src/stream_client.rs:723`, `OPV1Framer.swift:5,19`, `android-client/.../StreamClient.kt:1559,1634` | 8 MiB in `macos-host/.../Server.swift:697`; 1 MiB in `android-client/.../ScreenHostService.kt:1054,1023`; `macos-host/.../Protocol.swift` has no bound | 16 MiB everywhere, checked before allocation. | `length_exceeds_max`, `exact_max_truncated` |
+| D-04 | Maximum payload | 16 MiB in `crates/windows-host/src/protocol.rs:376`, `src-tauri/src/stream_client.rs:723`, `OYN1Framer.swift:5,19`, `android-client/.../StreamClient.kt:1559,1634` | 8 MiB in `macos-host/.../Server.swift:697`; 1 MiB in `android-client/.../ScreenHostService.kt:1054,1023`; `macos-host/.../Protocol.swift` has no bound | 16 MiB everywhere, checked before allocation. | `length_exceeds_max`, `exact_max_truncated` |
 | D-05 | `hello` payload cap | `macos-host/.../Server.swift:419` rejects a hello over 4096 bytes | Framing allows up to 16 MiB: `crates/windows-host/src/protocol.rs:376`; Android host accepts up to 1 MiB | The hello payload is at most 22 bytes on the wire today. A 4096-byte cap is a payload policy, not a framing rule; hosts may keep it. | `hello_payload_4097` |
 | D-06 | Hello codec mask | Rust reads the mask at offset 15/21 and selects from it: `crates/windows-host/src/codec.rs:173-177`, `crates/windows-host/src/host.rs:825-831` | Swift host ignores the mask (`macos-host/.../Protocol.swift:239-273` parses no mask; `Server.swift:429-441` uses the desired byte); Android host also ignores it (`ScreenHostService.kt:925-941`) | The mask is normative; a host that supports it selects the best offered codec. A legacy host may ignore it. | `hello_codec_mask_tcp`, `hello_codec_mask_udp` |
 | D-07 | `helloAck` minimum length | Rust viewer requires 20 bytes: `src-tauri/src/stream_client.rs:634` | Swift client requires 21: `macos-client/.../main.swift:174`; Kotlin viewer requires 9: `android-client/.../StreamClient.kt:946` | 21 bytes minimum (through input space), 25 normal, 41 with nonce. Legacy 21/24 are accepted. | `hello_ack_9`, `hello_ack_21`, `hello_ack_24`, `hello_ack_25`, `hello_ack_41` |
@@ -477,20 +477,20 @@ Swift and Kotlin rows are fixed in WS-12 steps 4 and 5.
 | D-13 | Short pong | Rust viewer requires 24 bytes: `src-tauri/src/stream_client.rs:583` | Android ignores pong entirely (`StreamClient.kt:862`); Swift client ignores it (`main.swift:195-196`) | Pong is 24 bytes; a client that uses RTT ignores a shorter pong rather than closing. | `pong_short`, `pong_full` |
 | D-14 | Empty PCM audio | Rust host can emit a 16-byte audio payload with no PCM: `crates/windows-host/src/protocol.rs:282-291` | Swift core rejects empty PCM: `apple-client-core/.../AudioPacket.swift:21-22`; Kotlin requires at least 17 bytes: `StreamClient.kt:1059,1074` | Encoding 1 requires at least one whole frame. Senders must not emit an empty body; receivers drop it and keep the connection. | `audio_empty_pcm` |
 | D-15 | Notice length | Rust host does not bound `notice_packet`: `crates/windows-host/src/protocol.rs:327-329`; Rust viewer drops over 2048: `src-tauri/src/stream_client.rs:1380-1390` | Android truncates to 2048: `StreamClient.kt:885-888`; the Swift core has no notice parser | Interoperable maximum is 2048 bytes; senders truncate at a scalar boundary, receivers ignore anything longer. | `notice_2049` |
-| D-16 | Sequence field | Rust senders write `0` and readers ignore it: `crates/windows-host/src/protocol.rs:216`, `src-tauri/src/stream_client.rs:501` | Swift preserves and exposes the sender's sequence: `OPV1Packet.swift:6`, `macos-host/.../Protocol.swift:207` | Advisory only: send `0`, preserve on re-encode, never use for ordering or replay. | `sequence_u32_max` |
-| D-17 | Trailing bytes and packet boundaries | All stream readers read exactly the declared length (e.g. `crates/windows-host/src/protocol.rs:375-384`) | Swift's framer parses every complete packet in one append and retains the rest (`OPV1Framer.swift:10-32`); `PacketHeader.parse` itself would accept extra bytes | A stream reader consumes exactly one frame; a buffer decoder reports `consumed`; an exact decoder rejects trailing bytes. | `trailing_byte_after_packet`, `two_packets_one_buffer` |
+| D-16 | Sequence field | Rust senders write `0` and readers ignore it: `crates/windows-host/src/protocol.rs:216`, `src-tauri/src/stream_client.rs:501` | Swift preserves and exposes the sender's sequence: `OYN1Packet.swift:6`, `macos-host/.../Protocol.swift:207` | Advisory only: send `0`, preserve on re-encode, never use for ordering or replay. | `sequence_u32_max` |
+| D-17 | Trailing bytes and packet boundaries | All stream readers read exactly the declared length (e.g. `crates/windows-host/src/protocol.rs:375-384`) | Swift's framer parses every complete packet in one append and retains the rest (`OYN1Framer.swift:10-32`); `PacketHeader.parse` itself would accept extra bytes | A stream reader consumes exactly one frame; a buffer decoder reports `consumed`; an exact decoder rejects trailing bytes. | `trailing_byte_after_packet`, `two_packets_one_buffer` |
 
 ## 8. Single-source status
 
 | Layer | Owner after WS-12 | Notes |
 | --- | --- | --- |
-| OPV1 framing | `crates/orchard-transport/src/opv1.rs` | Rust hosts/viewers are thin async adapters over it |
-| OPV2 UDP header | `crates/orchard-transport/src/packet.rs` + `ffi.rs` | Already single-sourced; Swift/Kotlin call the FFI |
-| Annex-B / AV1 helpers | `apple-client-core` (Swift) and the Rust FFI | Not duplicated per host; out of scope for OPV1 framing |
-| Golden vectors | `tests/conformance/opv1-vectors.json` | Generated by `orchardpane-transport` |
+| OYN1 framing | `crates/oyna-transport/src/opv1.rs` | Rust hosts/viewers are thin async adapters over it |
+| OYN2 UDP header | `crates/oyna-transport/src/packet.rs` + `ffi.rs` | Already single-sourced; Swift/Kotlin call the FFI |
+| Annex-B / AV1 helpers | `apple-client-core` (Swift) and the Rust FFI | Not duplicated per host; out of scope for OYN1 framing |
+| Golden vectors | `tests/conformance/oyn1-vectors.json` | Generated by `oyna-transport` |
 
 Next steps (separate workstreams): move the Swift framing in
-`OPV1Framer.swift`, `Protocol.swift`, and `main.swift` onto
-`OrchardStreamCore`; move the Kotlin framing in `StreamClient.kt` and
+`OYN1Framer.swift`, `Protocol.swift`, and `main.swift` onto
+`OynaStreamCore`; move the Kotlin framing in `StreamClient.kt` and
 `ScreenHostService.kt` onto one `Opv1Protocol.kt`; run the JSON corpus in
 `swift test` and `./gradlew test`.

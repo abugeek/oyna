@@ -171,7 +171,7 @@ client buffer blindly.
   path now parses Annex-B in place and writes AVCC lengths plus NAL payloads
   directly into the `CMBlockBuffer` VideoToolbox consumes. It no longer builds
   `[Data]`, then a length-prefixed `Data`, then copies that into the block
-  buffer. The helper is shared in `OrchardStreamCore`; keyframes still split
+  buffer. The helper is shared in `OynaStreamCore`; keyframes still split
   only for parameter-set extraction. The iOS Simulator build succeeds with the
   new path. The macOS native client now uses the same helper and avoids its
   previous per-frame `[NalUnit]` + `Data` + `CMBlockBufferReplaceDataBytes`
@@ -258,7 +258,7 @@ default DXGI path is the live-reconfigure target.
 
 ## Verification
 
-- `cargo test -p orchardpane-transport --lib`: 97 passed.
+- `cargo test -p oyna-transport --lib`: 97 passed.
 - Android `:app:assembleDebug`: successful.
 - Android native `cargo ndk` build for x86_64 and arm64-v8a: successful.
 - Android 1080p60 live run after the zero-copy JNI and histogram changes:
@@ -295,7 +295,7 @@ default DXGI path is the live-reconfigure target.
 - iOS Simulator build with the single-copy AVCC block-buffer path: successful.
 - Windows host `cargo check`, release build, and 22 unit tests: successful.
 - Windows live NVENC validation on the RTX 5070 host: Android connected at
-  1080p60 over OPV2/UDP, capture/encode held 60 fps with ~2.1 ms average encode
+  1080p60 over OYN2/UDP, capture/encode held 60 fps with ~2.1 ms average encode
   time and zero stutters. A quality-dialog change logged the control-3 request,
   rebuilt NVENC at 30 fps (encode ~30.0 fps, capture pacing still ~58-60), and a
   second change restored 60 fps. No reconnect or dropped sender frames occurred

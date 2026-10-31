@@ -1,4 +1,4 @@
-// Windows native video presenter for OrchardPane.
+// Windows native video presenter for Oyna.
 //
 // A child HWND is placed above the WebView2 child window and renders decoded
 // video through a DXGI flip-model swapchain. Mouse and keyboard input must keep

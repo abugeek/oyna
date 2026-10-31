@@ -53,4 +53,4 @@ Decoder "c2.android.hevc.decoder" supports
 The phone can allocate a 1440p software decoder but cannot decode even 1080p in
 software at a usable rate. Both hardware decoders stop at 1920x1088, so a
 2560x1440 H.264 or HEVC stream cannot configure, at any frame rate. The hardware
-limit is the SoC decoder block, not an OrchardPane software restriction.
+limit is the SoC decoder block, not an Oyna software restriction.

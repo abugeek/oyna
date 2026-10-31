@@ -59,7 +59,7 @@ struct ClientView: View {
                         .accessibilityIdentifier("showControls")
                 }
             }
-            .navigationTitle(session.isConnected ? "OrchardPane" : "Your devices")
+            .navigationTitle(session.isConnected ? "Oyna" : "Your devices")
             .navigationBarTitleDisplayMode(session.isConnected ? .inline : .large)
             .toolbarVisibility(fullScreen && session.isConnected ? .hidden : .visible, for: .navigationBar)
             .toolbarBackground(.background, for: .navigationBar)

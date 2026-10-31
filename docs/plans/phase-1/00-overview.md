@@ -4,7 +4,7 @@ Design and decisions: [../../design/phase-1-mac-mini-from-windows.md](../../desi
 Every plan follows `AGENTS.md`. Owner decisions of 2026-10-31 are recorded in
 the design's checklist: all-Rust host engine with an interim Swift wrapper,
 login-window access blocks the phase, `CGVirtualDisplay` behind a flag,
-Velopack on Windows, files to `~/Downloads/OrchardPane/`, Mac updater decided
+Velopack on Windows, files to `~/Downloads/Oyna/`, Mac updater decided
 at the end, a separate login-window helper identity, a separate WinUI identity
 (not shared with Tauri), "sharp" = SSIM ≥ 0.98, and the Mac encoder ported
 exactly before it is fixed.
@@ -22,8 +22,8 @@ exactly before it is fixed.
 | 07 | [Sharp text and intra-refresh](07-sharp-text-and-intra-refresh.md) | `crates/host`, `crates/host-macos`, `crates/windows-host`, `crates/viewer` | S4 |
 | 08 | [Verification and rollout](08-verification-and-rollout.md) | `docs/verification/`, `scripts/` | n/a |
 | 09 | [Rust host engine shared by Mac and Windows](09-rust-host-engine.md) | `crates/host`, `crates/host-macos`, `crates/host-ffi`, `crates/windows-host` | S5 |
-| 10 | [Input over UDP, local cursor, Wi-Fi tuning](10-network-input-and-cursor.md) | `crates/protocol`, `crates/orchard-transport`, `crates/host`, `crates/viewer` | N1, N2 |
-| 11 | [Slice pipelining, zero-copy present, VRR, encoder hints](11-pipeline-present-and-encoder-hints.md) | `crates/orchard-transport`, `crates/win-presenter`, hosts | P1–P3 |
+| 10 | [Input over UDP, local cursor, Wi-Fi tuning](10-network-input-and-cursor.md) | `crates/protocol`, `crates/oyna-transport`, `crates/host`, `crates/viewer` | N1, N2 |
+| 11 | [Slice pipelining, zero-copy present, VRR, encoder hints](11-pipeline-present-and-encoder-hints.md) | `crates/oyna-transport`, `crates/win-presenter`, hosts | P1–P3 |
 | 12 | [Frontier research: reprojection, beam racing, GPU text layer, super-resolution](12-frontier-research.md) | viewer and hosts | R1–R4 gates; **Phase 1 scope** |
 | 13 | [Security hardening](13-security-hardening.md) | all crates and apps | applies to every plan |
 | 14 | [Privacy](14-privacy.md) | all apps, `crates/bonjour-discovery`, `crates/core` | applies to every plan |
@@ -86,43 +86,43 @@ All additions are capability-gated; existing numbers are unchanged.
 
 | Channel | Number | Name | Direction | Capability | Plan |
 |---|---|---|---|---|---|
-| OPV1 type | 20–25 | `FILE_OFFER`, `FILE_REPLY`, `FILE_DATA`, `FILE_CREDIT`, `FILE_CANCEL`, `FILE_DONE` | viewer ↔ host | `files` | 06 |
-| OPV1 type | 26 | `VIEWPORT` (incl. mirror/extend flag, `refresh_mhz`) | viewer → host | `viewport` | 05, 11 |
-| OPV1 type | 27 | `CURSOR_SHAPE` (incl. position-only flag) | host → viewer | `cursor` | 10 |
-| OPV1 type | 28 | `INPUT_SEQ` (TCP mirror of UDP input) | viewer → host | `udpInput` | 10 |
-| OPV1 control | 24 | `LTR_ACK` (TCP-only sessions) | viewer → host | `ltr` | 07 |
-| OPV2 type | 7 | `LtrAck` (reserved today, first use) | viewer → host | `ltr` | 07 |
-| OPV2 type | 11 | `VideoSlice` | host → viewer | `slices` | 11 |
-| OPV2 type | 12 / 13 | `Input` / `InputAck` | viewer → host / host → viewer | `udpInput` | 10 |
-| OPV2 type | 14 | `Cursor` | host → viewer | `cursor` | 10 |
-| OPV2 type | 15 | `MotionHint` | host → viewer | `motionHints` | 12 R1 |
-| OPV2 type | 16 | `Tiles` | host → viewer | `textLayer` | 12 R3 |
+| OYN1 type | 20–25 | `FILE_OFFER`, `FILE_REPLY`, `FILE_DATA`, `FILE_CREDIT`, `FILE_CANCEL`, `FILE_DONE` | viewer ↔ host | `files` | 06 |
+| OYN1 type | 26 | `VIEWPORT` (incl. mirror/extend flag, `refresh_mhz`) | viewer → host | `viewport` | 05, 11 |
+| OYN1 type | 27 | `CURSOR_SHAPE` (incl. position-only flag) | host → viewer | `cursor` | 10 |
+| OYN1 type | 28 | `INPUT_SEQ` (TCP mirror of UDP input) | viewer → host | `udpInput` | 10 |
+| OYN1 control | 24 | `LTR_ACK` (TCP-only sessions) | viewer → host | `ltr` | 07 |
+| OYN2 type | 7 | `LtrAck` (reserved today, first use) | viewer → host | `ltr` | 07 |
+| OYN2 type | 11 | `VideoSlice` | host → viewer | `slices` | 11 |
+| OYN2 type | 12 / 13 | `Input` / `InputAck` | viewer → host / host → viewer | `udpInput` | 10 |
+| OYN2 type | 14 | `Cursor` | host → viewer | `cursor` | 10 |
+| OYN2 type | 15 | `MotionHint` | host → viewer | `motionHints` | 12 R1 |
+| OYN2 type | 16 | `Tiles` | host → viewer | `textLayer` | 12 R3 |
 | Capabilities JSON | — | `files`, `viewport` (`modes`), `ltr`, `refine`, `udpInput`, `cursor`, `slices`, `motionHints`, `textLayer`, `advKey`, `clipboardSensitive`, `layoutSync`, `multiDisplay`, `wake` (trusted sessions only), `resume`, `takeover`, `hostState`, `app` (version, protocol level, release date); `hevc444` as an entry in `codecs` | host → viewer | — | 05–07, 10–12, 14, 16, 17 |
-| Message fields | — | plan 10 input/cursor carry `stream_id`; key events carry `hid_usage`; OPV2 keys per stream via HKDF label `orchardpane opv2 stream N` | — | — | 10, 16 |
-| OPV1 type | 29 | `ADV_KEY` (trusted sessions only) | host ↔ viewer | `advKey` | 14 |
-| OPV1 type | 30 | `KEYBOARD_LAYOUT` | viewer → host | `layoutSync` | 06 |
-| OPV1 type | 31 / 32 / 33 | `STREAM_OPEN` / `STREAM_ACK` / `STREAM_CLOSE` | viewer ↔ host | `multiDisplay` | 16 |
-| OPV1 type | 34 / 35 | `RESUME_TOKEN` / `RESUME` | host → viewer / viewer → host | `resume` | 18 |
-| OPV1 type | 36 | `HOST_STATE` (local input active, curtain) | host → viewer | `hostState` | 20 |
-| OPV1 control | 25 | `SET_CURTAIN` | viewer → host | `hostState` | 20 |
+| Message fields | — | plan 10 input/cursor carry `stream_id`; key events carry `hid_usage`; OYN2 keys per stream via HKDF label `oyna opv2 stream N` | — | — | 10, 16 |
+| OYN1 type | 29 | `ADV_KEY` (trusted sessions only) | host ↔ viewer | `advKey` | 14 |
+| OYN1 type | 30 | `KEYBOARD_LAYOUT` | viewer → host | `layoutSync` | 06 |
+| OYN1 type | 31 / 32 / 33 | `STREAM_OPEN` / `STREAM_ACK` / `STREAM_CLOSE` | viewer ↔ host | `multiDisplay` | 16 |
+| OYN1 type | 34 / 35 | `RESUME_TOKEN` / `RESUME` | host → viewer / viewer → host | `resume` | 18 |
+| OYN1 type | 36 | `HOST_STATE` (local input active, curtain) | host → viewer | `hostState` | 20 |
+| OYN1 control | 25 | `SET_CURTAIN` | viewer → host | `hostState` | 20 |
 | Hello ack status | 4 | `IN_USE` (trusted requesters only) | host → viewer | `takeover` | 18 |
 | Hello flag | `0x08` | `TAKEOVER` (`0x01`, `0x02`, `0x04` already used) | viewer → host | `takeover` | 18 |
-| OPV1 type 14 flag | `0x01` | `SENSITIVE` clipboard item | host → viewer | `clipboardSensitive` | 14 |
+| OYN1 type 14 flag | `0x01` | `SENSITIVE` clipboard item | host → viewer | `clipboardSensitive` | 14 |
 | mDNS TXT | — | `rid` (rotating, resolvable by trusted devices), `role`, `state`, protocol range; no name, uuid or `mid` | host | — | 02, 14 |
 
 ## New crates
 
 | Path | Package | Kind | Plan |
 |---|---|---|---|
-| `crates/protocol` | `orchardpane-protocol` | sans-IO OPV1 + new message codecs | 03, 05, 06, 10, 12 |
-| `crates/viewer` | `orchardpane-viewer` | tokio viewer session engine | 03, 04, 06, 10 |
-| `crates/viewer-ffi` | `orchardpane-viewer-ffi` (`orchardpane_viewer.dll`) | UniFFI for C# | 03 |
-| `crates/win-presenter` | `orchardpane-win-presenter` | D3D11/D3D11VA presenter | 04, 11 |
-| `crates/bitstream` | `orchardpane-bitstream` | H.264/HEVC/AV1 header parsing | 04 |
-| `crates/host` | `orchardpane-host-engine` | shared host engine | 09 |
-| `crates/host-macos` | `orchardpane-host-macos` | macOS backends + Rust `orchardpane-host` CLI | 09 |
-| `crates/host-ffi` | `orchardpane-host-ffi` (`liborchardpane_host_ffi.a`) | UniFFI for the Mac app | 09 |
-| `crates/tilecodec` | `orchardpane-tilecodec` | R3 reference format | 12 |
+| `crates/protocol` | `oyna-protocol` | sans-IO OYN1 + new message codecs | 03, 05, 06, 10, 12 |
+| `crates/viewer` | `oyna-viewer` | tokio viewer session engine | 03, 04, 06, 10 |
+| `crates/viewer-ffi` | `oyna-viewer-ffi` (`oyna_viewer.dll`) | UniFFI for C# | 03 |
+| `crates/win-presenter` | `oyna-win-presenter` | D3D11/D3D11VA presenter | 04, 11 |
+| `crates/bitstream` | `oyna-bitstream` | H.264/HEVC/AV1 header parsing | 04 |
+| `crates/host` | `oyna-host-engine` | shared host engine | 09 |
+| `crates/host-macos` | `oyna-host-macos` | macOS backends + Rust `oyna-host` CLI | 09 |
+| `crates/host-ffi` | `oyna-host-ffi` (`liboyna_host_ffi.a`) | UniFFI for the Mac app | 09 |
+| `crates/tilecodec` | `oyna-tilecodec` | R3 reference format | 12 |
 
 ## Recommended sequence
 
@@ -207,7 +207,7 @@ line; their records land as docs. The first three production commits:
 | `--refine` / `--no-refine` | Rust hosts | on after 07-M2 rig pass |
 | `--ltr` | Rust Mac host | off until 07-M3 rig pass |
 | `--intra-refresh` | Windows host | off |
-| `ORCHARDPANE_WINUI_FASTINPUT` | WinUI app | off (C ABI input path, only if needed) |
+| `OYNA_WINUI_FASTINPUT` | WinUI app | off (C ABI input path, only if needed) |
 | `--reproject`, `--beam-race`, `--text-layer`, `--super-res` | viewer/hosts (plan 12) | off until each gate passes |
 | Settings "Lowest latency (VRR)", "Reduce Wi-Fi stutter" (Mac AWDL) | viewer / Mac app | VRR on in full screen when supported; AWDL opt-in |
 | Capabilities JSON (see the wire registry) | host → viewer | advertised only when the host feature is on |
@@ -223,13 +223,13 @@ checks; these run locally before a commit for what changed.
 |---|---|---|
 | Rust format | `cargo fmt --all -- --check` | every Rust change |
 | Rust lint | `cargo clippy --workspace --all-targets -- -D warnings` | every Rust change |
-| Rust tests | `cargo test --workspace --exclude orchardpane-tauri` | every Rust change |
+| Rust tests | `cargo test --workspace --exclude oyna-tauri` | every Rust change |
 | UI | `npm --prefix ui run typecheck`, `npm --prefix ui run lint`, `npm --prefix ui run build` | any `ui/` change |
 | IPC | `npm run check:ipc` | any `src-tauri/` or `ui/src/types/ipc.ts` change |
-| Swift Mac host (until 09 M7) | `macos-host/build.sh`; `orchardpane-host --encodetest --seconds 2`; `--selftest --seconds 2` | any `macos-host/Sources` change |
-| Rust Mac host (from 09 M2) | `cargo build -p orchardpane-host-macos --release`; same `--encodetest`/`--selftest` | any `crates/host*` change |
-| Mac app | `xcodegen` + `xcodebuild -scheme OrchardPaneHostApp build` | any `macos-host/App` change |
-| WinUI | `dotnet build windows-app/OrchardPane.WinUI.sln -c Release` | any `windows-app/` change |
+| Swift Mac host (until 09 M7) | `macos-host/build.sh`; `oyna-host --encodetest --seconds 2`; `--selftest --seconds 2` | any `macos-host/Sources` change |
+| Rust Mac host (from 09 M2) | `cargo build -p oyna-host-macos --release`; same `--encodetest`/`--selftest` | any `crates/host*` change |
+| Mac app | `xcodegen` + `xcodebuild -scheme OynaHostApp build` | any `macos-host/App` change |
+| WinUI | `dotnet build windows-app/Oyna.WinUI.sln -c Release` | any `windows-app/` change |
 | Apple core | `swift test --package-path apple-client-core` | any shared Swift change |
 
 Rig (from `architecture.md`): Windows PC (Ryzen 7 9800X3D, RTX 5070), Mac mini
@@ -242,7 +242,7 @@ each is measured: plan 08.
 Every milestone gets an automated code review (the `code-review` skill at the
 level the milestone warrants) before it is considered done. The owner
 personally reviews only the risky areas: anything touching the wire format
-(`crates/protocol`, `crates/orchard-transport` packet/crypto code), TLS,
+(`crates/protocol`, `crates/oyna-transport` packet/crypto code), TLS,
 pairing and trust (`crates/core`, `crates/device`), privileged or root code
 (the privileged daemon, the login-window helper), file handling (plan 06
 receiver and file sinks) and the security/privacy rules (plans 13, 14). Commit
@@ -258,11 +258,11 @@ no allocation per frame, and the `MediaPathStats` counters prove it.
 
 ## Compatibility rules for every plan
 
-- OPV1, OPV2, OPA1, OPA2 bytes do not change for existing packet types; the
+- OYN1, OYN2, OPA1, OPA2 bytes do not change for existing packet types; the
   Rust Mac host is byte-compatible with the Swift host (09 parity gate).
-- New OPV1 packet types (20–28), control command 24, and new OPV2 packet
+- New OYN1 packet types (20–28), control command 24, and new OYN2 packet
   types (11–16) are sent **only** after the peer advertised the matching
-  capability; the Swift host disconnects on unknown OPV1 types and OPV2 parsing
+  capability; the Swift host disconnects on unknown OYN1 types and OYN2 parsing
   rejects unknown types.
 - Phase 1 closes only when every plan, including the four plan 12 ideas, has
   shipped or the owner has ruled on a failed gate.

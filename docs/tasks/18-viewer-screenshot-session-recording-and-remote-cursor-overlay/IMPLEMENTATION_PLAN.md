@@ -49,7 +49,7 @@ Eliminate the double-cursor & dirty-tile bloat caused by baking a software curso
        const a = document.createElement("a");
        const safeName = peer.name.replace(/[^a-zA-Z0-9_-]/g, "_").toLowerCase();
        a.href = dataUrl;
-       a.download = `orchardpane-${safeName}-${Date.now()}.png`;
+       a.download = `oyna-${safeName}-${Date.now()}.png`;
        a.click();
      }, [peer.name]);
      ```
@@ -58,7 +58,7 @@ Eliminate the double-cursor & dirty-tile bloat caused by baking a software curso
      - When starting recording:
        - Capture stream from `canvasRef.current.captureStream(60)`.
        - Pick supported MIME type (`MediaRecorder.isTypeSupported("video/webm;codecs=vp9") ? "video/webm;codecs=vp9" : "video/webm"`).
-       - Instantiate `MediaRecorder`, push non-empty `ondataavailable` blobs to `recordedChunksRef.current`, and on `onstop`, create a `Blob`, trigger download as `orchardpane-${safeName}-${Date.now()}.webm`, and reset state.
+       - Instantiate `MediaRecorder`, push non-empty `ondataavailable` blobs to `recordedChunksRef.current`, and on `onstop`, create a `Blob`, trigger download as `oyna-${safeName}-${Date.now()}.webm`, and reset state.
    - Add `"📷 Snapshot"` and `"⏺ Record"` (or pulsing red `"⏹ 00:XX"` when recording) buttons in both the `<header>` toolbar and the Fullscreen Floating HUD.
 2. In [`ui/src/components/CommandPalette.tsx`](../../../ui/src/components/CommandPalette.tsx):
    - Add `"Action: Take Remote Screen Snapshot (PNG)"` (`Ctrl+Shift+S` or custom action event) so users can trigger a snapshot directly from the `Ctrl+K` palette.

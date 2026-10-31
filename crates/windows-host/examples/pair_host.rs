@@ -1,7 +1,7 @@
 //! A Windows host that accepts the pairing comparison automatically, for
 //! trying the Android/desktop viewers without clicking the host dialog.
 //!
-//! `cargo run -p orchardpane-windows-host --example pair_host -- <device-dir>`
+//! `cargo run -p oyna-windows-host --example pair_host -- <device-dir>`
 
 #![cfg(target_os = "windows")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -25,13 +25,13 @@ impl PairingPrompt for AutoAccept {
             "pairing request from {}: {} ({} automatically)",
             request.peer_name,
             request.digits,
-            if std::env::var_os("ORCHARD_SHOW_ONLY").is_some() {
+            if std::env::var_os("OYNA_SHOW_ONLY").is_some() {
                 "showing only, type it on the other device"
             } else {
                 "accepted"
             }
         );
-        let answer = if std::env::var_os("ORCHARD_SHOW_ONLY").is_some() {
+        let answer = if std::env::var_os("OYNA_SHOW_ONLY").is_some() {
             PairingAnswer::ShowOnly
         } else {
             PairingAnswer::Accept

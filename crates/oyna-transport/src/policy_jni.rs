@@ -122,7 +122,7 @@ fn long_array(env: &JNIEnv<'_>, values: &[i64]) -> jlongArray {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeNew(
+pub extern "system" fn Java_dev_oyna_mobile_StreamPolicy_nativeNew(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
     display_hz: jint,
@@ -163,7 +163,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeNew(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeNewAt(
+pub extern "system" fn Java_dev_oyna_mobile_StreamPolicy_nativeNewAt(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
     display_hz: jint,
@@ -220,7 +220,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeNewAt(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeUpdate(
+pub extern "system" fn Java_dev_oyna_mobile_StreamPolicy_nativeUpdate(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
     handle: jlong,
@@ -274,7 +274,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeUpdate(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeMode(
+pub extern "system" fn Java_dev_oyna_mobile_StreamPolicy_nativeMode(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
     handle: jlong,
@@ -288,7 +288,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeMode(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeSetIntent(
+pub extern "system" fn Java_dev_oyna_mobile_StreamPolicy_nativeSetIntent(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
     handle: jlong,
@@ -313,7 +313,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeSetIntent(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeFree(
+pub extern "system" fn Java_dev_oyna_mobile_StreamPolicy_nativeFree(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
     handle: jlong,

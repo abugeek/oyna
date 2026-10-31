@@ -20,7 +20,7 @@ later); the Mac updater choice (end of phase).
 
 `.github/workflows/release.yml` builds Tauri installers; Windows builds are
 unsigned (`docs/packaging.md`); there is no updater, no channel, no version
-exchange beyond the OPV1 hello `version` field and capabilities `version: 1`.
+exchange beyond the OYN1 hello `version` field and capabilities `version: 1`.
 
 ## Design
 
@@ -85,7 +85,7 @@ so the Windows app can tell you when the Mac needs an update.
 ## File map
 
 New: `crates/core/src/version.rs` (or a small `crates/buildinfo`);
-`windows-app/OrchardPane.WinUI/Updates/{UpdateService.cs, RollbackGuard.cs}`;
+`windows-app/Oyna.WinUI/Updates/{UpdateService.cs, RollbackGuard.cs}`;
 `scripts/release/{build-beta.ps1, promote-stable.ps1}`; `docs/releasing.md`.
 
 Modified: `crates/host/src/capabilities.rs` (`app` object); `crates/viewer`

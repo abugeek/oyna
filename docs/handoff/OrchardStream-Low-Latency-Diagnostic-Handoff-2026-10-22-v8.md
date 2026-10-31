@@ -1,19 +1,19 @@
-# OrchardStream Low-Latency Diagnostic and Engineering Handoff
+# OynaStream Low-Latency Diagnostic and Engineering Handoff
 
 *1440p120 Mac-to-Windows and Windows-to-Windows streaming: measurements, root cause, current implementation, and next steps*
 
-22 October 2026  |  Revision 8: macOS client builds; local-network permission and Apple signing gate LAN  |  Repository: orchardpane  |  Base commit: 7869895
+22 October 2026  |  Revision 8: macOS client builds; local-network permission and Apple signing gate LAN  |  Repository: oyna  |  Base commit: 7869895
 
 ## Revision 8 update: macOS client
 
 The Tauri client now builds and runs on the Mac mini (macOS 27.0.1, Apple Silicon). The first direct LAN attempts failed with connect to 192.168.1.5:5901: No route to host (os error 65), while loopback to the Mac host worked. The cause was macOS local-network privacy: outgoing TCP/UDP and Bonjour traffic to LAN addresses requires the Local Network privilege, and an unsigned or ad-hoc-signed app can be denied without a usable prompt.
 
-Revision 8 adds src-tauri/Info.plist with NSLocalNetworkUsageDescription and NSBonjourServices (_orchardpane._tcp and _rfb._tcp). Signing the .app with the Mac's Apple Development identity made the Local Network prompt appear; approving it immediately let the Mac client connect directly to the Windows NVENC host. The verified direct connection is:
+Revision 8 adds src-tauri/Info.plist with NSLocalNetworkUsageDescription and NSBonjourServices (_oyna._tcp and _rfb._tcp). Signing the .app with the Mac's Apple Development identity made the Local Network prompt appear; approving it immediately let the Mac client connect directly to the Windows NVENC host. The verified direct connection is:
 
 ```text
 macOS client: 192.168.1.3
 Windows host: 192.168.1.5:5901
-hello: 2560x1440, HEVC, 120 fps, 80 Mbps, UDP/OPV2
+hello: 2560x1440, HEVC, 120 fps, 80 Mbps, UDP/OYN2
 host: 120 encode fps, ~4.6 ms encode
 client: live, Disconnect shown
 ```
@@ -24,7 +24,7 @@ The DMG bundling step currently fails in a headless SSH session at bundle_dmg.sh
 
 Mac input automation is not fully verified yet. Synthetic AppleScript clicks reached toolbar controls, but clicks over the video canvas did not produce a host mouse event. This needs a physical click/pointer-lock test, or a small client-side event trace, before treating Mac mouse input as complete. Video transport and handshake are confirmed.
 
-For iPadOS, iOS, and Android, the durable architecture is to extract the OPV1/OPV2 transport, handshake, input encoding, and reconnect logic into a platform-agnostic client core. Windows and macOS can keep the Tauri UI; iOS/iPadOS should use SwiftUI + VideoToolbox; Android should use Compose + MediaCodec. Shared Rust is appropriate for transport/protocol, not for the native video presentation layer.
+For iPadOS, iOS, and Android, the durable architecture is to extract the OYN1/OYN2 transport, handshake, input encoding, and reconnect logic into a platform-agnostic client core. Windows and macOS can keep the Tauri UI; iOS/iPadOS should use SwiftUI + VideoToolbox; Android should use Compose + MediaCodec. Shared Rust is appropriate for transport/protocol, not for the native video presentation layer.
 
 ## Revision 7 update: pointer-locked relative mouse
 
@@ -46,7 +46,7 @@ A same-PC viewer cannot use relative injection: the host moves the physical curs
 
 ## Revision 6 update: Windows NVENC host live
 
-Revision 6 closes the Windows game-host gap. A new standalone host binary, orchardpane-win-host.exe, captures the selected monitor with DXGI Desktop Duplication, encodes with NVENC H.264 or HEVC, and transmits through the same OPV2 UDP core. The Windows viewer exposes a Host this PC button that starts the bundled host on 127.0.0.1:5901 and sets the panel to UDP/OPV2.
+Revision 6 closes the Windows game-host gap. A new standalone host binary, oyna-win-host.exe, captures the selected monitor with DXGI Desktop Duplication, encodes with NVENC H.264 or HEVC, and transmits through the same OYN2 UDP core. The Windows viewer exposes a Host this PC button that starts the bundled host on 127.0.0.1:5901 and sets the panel to UDP/OYN2.
 
 Windows.Graphics.Capture was tested first and rejected for this use: it delivered 51-67 capture fps on the 240 Hz desktop and only 32-43 encoded fps after throttling. DXGI Desktop Duplication delivered 240 fps capture and a steady 120 fps encode at 1440p. The host copies the BGRA8 duplication texture into a persistent D3D11 texture registered once with NVENC, avoiding per-frame resource registration.
 
@@ -61,11 +61,11 @@ net: +/-0.6 ms, q1, drop 0/0
 pipe: 24 ms (capture-to-canvas estimate)
 ```
 
-The host injects input through the existing SendInput crate, handles keyframe requests, NACKs, receiver reports, ping/pong, and timing samples, and keeps OPV1 TCP video as a fallback. The Tauri app excludes its own window from capture on Windows so a local loopback stream cannot mirror the viewer into itself.
+The host injects input through the existing SendInput crate, handles keyframe requests, NACKs, receiver reports, ping/pong, and timing samples, and keeps OYN1 TCP video as a fallback. The Tauri app excludes its own window from capture on Windows so a local loopback stream cannot mirror the viewer into itself.
 
-The host advertises _orchardpane._tcp with its name, codecs, and fps. Some APs filter wired-to-wireless multicast; on this network the Windows advertisement was not visible from the Mac even though the Mac advertisement reached Windows. The viewer scan therefore also probes TCP port 5901 across the local /24. From the Mac, that fallback found OrchardStream Host (192.168.1.5) without any manual address entry.
+The host advertises _oyna._tcp with its name, codecs, and fps. Some APs filter wired-to-wireless multicast; on this network the Windows advertisement was not visible from the Mac even though the Mac advertisement reached Windows. The viewer scan therefore also probes TCP port 5901 across the local /24. From the Mac, that fallback found OynaStream Host (192.168.1.5) without any manual address entry.
 
-The Tauri build now builds the Windows host and bundles it as a Windows sidecar. The MSI and NSIS installers include orchardpane-win-host.exe, so Host this PC works for installed users rather than only from the cargo target directory.
+The Tauri build now builds the Windows host and bundles it as a Windows sidecar. The MSI and NSIS installers include oyna-win-host.exe, so Host this PC works for installed users rather than only from the cargo target directory.
 
 **Table 2. Windows host implementation**
 
@@ -73,13 +73,13 @@ The Tauri build now builds the Windows host and bundles it as a Windows sidecar.
 |---|---|
 | Capture | DXGI Desktop Duplication, BGRA8, native monitor refresh |
 | Encode | NVENC H.264/HEVC, low-latency P3, CBR, 2 s GOP |
-| Transport | OPV2 UDP with FEC/NACK/pacing; OPV1 TCP fallback |
-| Input | Win32 SendInput via orchardpane-input-injector |
-| Discovery | mDNS _orchardpane._tcp plus a TCP 5901 /24 fallback |
+| Transport | OYN2 UDP with FEC/NACK/pacing; OYN1 TCP fallback |
+| Input | Win32 SendInput via oyna-input-injector |
+| Discovery | mDNS _oyna._tcp plus a TCP 5901 /24 fallback |
 
 Current limitations: the host encodes the full selected monitor without scaling or display-mode switching; NVENC rate control is fixed for the session; HDR, audio, authentication, and mDNS advertising are not implemented yet. The host is trusted-LAN only.
 
-## Revision 5 update: RF gate passed, OPV2 runtime live
+## Revision 5 update: RF gate passed, OYN2 runtime live
 
 This revision is an addendum to the Revision 4 diagnostic record. The v4 measurements below describe the original channel-36 link. They remain useful as the before state, but where they conflict with this update, this section wins.
 
@@ -95,7 +95,7 @@ The original 90-96 ms TCP arrival tail was caused by co-channel interference on 
 | Mac link | 802.11ac, 80 MHz, 780 Mbps PHY | 802.11ac, 80 MHz, 234-260 Mbps PHY |
 | Wi-Fi band | 5 GHz (but briefly fell back to 2.4 GHz) | 5 GHz, channel 149 |
 
-The host and viewer now have an opt-in OPV2 UDP path. The viewer offers Transport: TCP (compatible) and UDP OPV2 (beta); TCP remains the automatic fallback when the host does not accept UDP. The host links the shared Rust transport static library through the COPV2 SwiftPM target. The bounded sender queue, Reed-Solomon FEC, NACK retransmission, microburst pacer, and receiver-report ABR all run in Rust; the Swift encoder callback only copies encoded bytes into the queue.
+The host and viewer now have an opt-in OYN2 UDP path. The viewer offers Transport: TCP (compatible) and UDP OYN2 (beta); TCP remains the automatic fallback when the host does not accept UDP. The host links the shared Rust transport static library through the COYN2 SwiftPM target. The bounded sender queue, Reed-Solomon FEC, NACK retransmission, microburst pacer, and receiver-report ABR all run in Rust; the Swift encoder callback only copies encoded bytes into the queue.
 
 The viewer also has a Low latency playout profile: an 8 ms PTS anchor, a two-frame target, and an 8-frame hard cap. The Smooth profile keeps the previous 25 ms anchor and four-frame target. At 1440p120 HEVC on the 240 Hz Windows panel, the Low profile measured:
 
@@ -110,22 +110,22 @@ The 1440p90 result is limited by the panel/capture path: this 120 Hz panel has n
 
 Revision 5 also adds clock-sync and timing instrumentation. The viewer reports RTT and an estimated capture-to-canvas latency (`pipe`); on the test link RTT is 4-6 ms and pipe is 27-32 ms at 1440p120. This is not glass-to-glass: it excludes Windows compositor and panel scanout.
 
-A development-only `ORCHARDSTREAM_UDP_LOSS_PERCENT` test drops incoming datagrams before reassembly. At 2% and 5% loss the viewer still held 120 decoded / 120 shown with zero output drops; the 5% run made ABR lower the encoder target, while two parity shards covered the loss.
+A development-only `OYNASTREAM_UDP_LOSS_PERCENT` test drops incoming datagrams before reassembly. At 2% and 5% loss the viewer still held 120 decoded / 120 shown with zero output drops; the 5% run made ABR lower the encoder target, while two parity shards covered the loss.
 
-The C ABI is documented in crates/orchard-transport/include/opv2.h. NACK and receiver reports use OPV1 TCP packet types 9 and 10; video and parity use the 40-byte OPV2 UDP header with per-frame K/M. The current test suite has 40 passing tests, and cargo clippy -p orchardpane-transport --all-targets -- -D warnings is clean. The Windows viewer and macOS host were rebuilt and connected over UDP/OPV2 for the measurements above.
+The C ABI is documented in crates/oyna-transport/include/opv2.h. NACK and receiver reports use OYN1 TCP packet types 9 and 10; video and parity use the 40-byte OYN2 UDP header with per-frame K/M. The current test suite has 40 passing tests, and cargo clippy -p oyna-transport --all-targets -- -D warnings is clean. The Windows viewer and macOS host were rebuilt and connected over UDP/OYN2 for the measurements above.
 
 ## Executive summary
 
-This document is a technical handoff for the native Tauri OrchardStream path. It covers the current 2560x1440 at 120 fps HEVC stream from an Apple M4 Mac mini to a Windows RTX 5070 client. It does **not** describe the older RFB path, which remains separate and unchanged.
+This document is a technical handoff for the native Tauri OynaStream path. It covers the current 2560x1440 at 120 fps HEVC stream from an Apple M4 Mac mini to a Windows RTX 5070 client. It does **not** describe the older RFB path, which remains separate and unchanged.
 
 The client-side playout path was reworked during this session. The old fixed 12-frame buffer produced very stable cadence but held 25-75 ms of decoded frames. The new path anchors presentation to the host capture PTS, snaps timestamps to the negotiated frame grid, and drains excess frames at the 240 Hz callback rate instead of dropping them. Revision 5 adds a Low profile with an 8 ms anchor and a two-frame target; the Smooth profile keeps the 25 ms anchor and four-frame target. A naive 25 ms buffer without catch-up was tested and rejected because it dropped about 100 frames per second.
 
-> **Bottom line (Revision 5):** The v4 diagnosis was correct for the original channel-36 link. Moving the AP to channel 149 at 80 MHz removed the active-stream tail, and the opt-in OPV2 UDP runtime is now live. With the Low playout profile, 1440p120 holds 120 decoded / 120 shown, 0 drops, 12-21 ms client lag (settling to 12/13 ms), and p95 active-stream ping of 6-7 ms.
+> **Bottom line (Revision 5):** The v4 diagnosis was correct for the original channel-36 link. Moving the AP to channel 149 at 80 MHz removed the active-stream tail, and the opt-in OYN2 UDP runtime is now live. With the Low playout profile, 1440p120 holds 120 decoded / 120 shown, 0 drops, 12-21 ms client lag (settling to 12/13 ms), and p95 active-stream ping of 6-7 ms.
 
 Current measured client result at 1440p120 HEVC, 240 Hz display:
 
 ```text
-2560x1440 @ 120 - HEVC - UDP/OPV2 - Low profile
+2560x1440 @ 120 - HEVC - UDP/OYN2 - Low profile
 120 dec - 120 shown - 240 Hz - +/-1.7 ms
 lag 12-21 ms (settled 12/13) - net +/-2.5 ms - q1 - drop 0/0
 200-ping (active stream): avg 4.3 ms, p95 7 ms, p99 11 ms, max 13 ms, 0 >20 ms
@@ -133,18 +133,18 @@ lag 12-21 ms (settled 12/13) - net +/-2.5 ms - q1 - drop 0/0
 
 The p50 number is the time from JavaScript receipt of a compressed access unit to the canvas draw call. It excludes host capture/encode, network time before receipt, and final display scanout. In the Revision 5 Low profile the p95 tail is no longer a 90 ms Wi-Fi stall; it is the residual client render/queuing tail around 12-21 ms after settling. The v4 tail explanation in the historical sections below applies to the original channel-36 link.
 
-Since Revision 4, the OPV2 core has been wired into the runtime as an opt-in UDP media path: the macOS host links the Rust static library through a narrow C ABI, the Windows client receives and reorders OPV2 datagrams, and NACK/feedback stay on the existing TCP control channel. The host binds a per-session UDP socket, fragments each encoded access unit into 10+2 Reed-Solomon groups, paces microbursts at 2.75x the target bitrate, and keeps a bounded retransmit cache. The client reassembles FEC-first, requests only the deficit, and restores frame-id order before WebCodecs. The crate now has 40 passing tests and clippy is clean.
+Since Revision 4, the OYN2 core has been wired into the runtime as an opt-in UDP media path: the macOS host links the Rust static library through a narrow C ABI, the Windows client receives and reorders OYN2 datagrams, and NACK/feedback stay on the existing TCP control channel. The host binds a per-session UDP socket, fragments each encoded access unit into 10+2 Reed-Solomon groups, paces microbursts at 2.75x the target bitrate, and keeps a bounded retransmit cache. The client reassembles FEC-first, requests only the deficit, and restores frame-id order before WebCodecs. The crate now has 40 passing tests and clippy is clean.
 
-The next actions are, in order: (1) validate OPV2 under injected loss and on a congested 5 GHz link, (2) add end-to-end latency instrumentation and clock sync, (3) move the Windows renderer to a native D3D11 flip-model path, and (4) build the Windows NVENC game host. The immediate RF and runtime gates are closed on this link.
+The next actions are, in order: (1) validate OYN2 under injected loss and on a congested 5 GHz link, (2) add end-to-end latency instrumentation and clock sync, (3) move the Windows renderer to a native D3D11 flip-model path, and (4) build the Windows NVENC game host. The immediate RF and runtime gates are closed on this link.
 
 ## Reviewer feedback: disposition
 
-An independent reviewer reviewed Revision 1 and agreed with the central diagnosis: the Mac host, encoder, Rust forwarding, Tauri IPC, decoder, and playout code are not the cause of the 80 ms p95 tail. The reviewer also proposed a shared Rust transport crate and identified several OPV2 details worth correcting. The table below records what is accepted, what is modified, and what is rejected after checking the code and Apple's documented behavior.
+An independent reviewer reviewed Revision 1 and agreed with the central diagnosis: the Mac host, encoder, Rust forwarding, Tauri IPC, decoder, and playout code are not the cause of the 80 ms p95 tail. The reviewer also proposed a shared Rust transport crate and identified several OYN2 details worth correcting. The table below records what is accepted, what is modified, and what is rejected after checking the code and Apple's documented behavior.
 
 | Reviewer point | Disposition after review |
 |---|---|
 | Diagnosis and 'do not rewrite the Mac host in C++' | Accepted. The RF link remains the first gate. The Mac host stays Swift + ScreenCaptureKit + VideoToolbox. |
-| Build one shared Rust transport crate for macOS and Windows hosts | Accepted. Create `orchard-transport` with a C ABI. Swift keeps capture/encode and passes compressed access units across the FFI boundary; the Windows NVENC host will link the same crate. |
+| Build one shared Rust transport crate for macOS and Windows hosts | Accepted. Create `oyna-transport` with a C ABI. Swift keeps capture/encode and passes compressed access units across the FFI boundary; the Windows NVENC host will link the same crate. |
 | Pace at 2.5x-3x the negotiated bitrate instead of 1.0x | Accepted with a cap. Use a frame-aware micro-burst, but do not blindly release a large keyframe faster than the AP queue can absorb. Measure p99, not just average. |
 | NACK immediately after a 3-packet sequence gap | Modified. A 1-2 ms reorder grace is still required on Wi-Fi. Use FEC-first recovery, a short gap timer, and a 1-2 ms tail timer; suppress NACKs once the frame deadline has passed. |
 | Use Reed-Solomon 10+2, never span FEC groups across frame IDs | Accepted. XOR cannot produce two parity packets. Use a SIMD RS implementation, adaptive parity, and close the final group at each frame boundary. |
@@ -161,10 +161,10 @@ The reviewer's most valuable architectural correction is the shared Rust transpo
 
 ### Reviewer follow-up: LTR and FEC corrections
 
-A second review round confirmed the three pushbacks and supplied implementation-level detail that is now part of the design. It also found a real flaw in the Revision 2 OPV2 header: a partial final FEC group did not carry its own K/M dimensions, so losing the last data fragment could leave the receiver unable to initialize Reed-Solomon.
+A second review round confirmed the three pushbacks and supplied implementation-level detail that is now part of the design. It also found a real flaw in the Revision 2 OYN2 header: a partial final FEC group did not carry its own K/M dimensions, so losing the last data fragment could leave the receiver unable to initialize Reed-Solomon.
 
 - LTR is the Mac recovery path, but the hardware has only a small pool of LTR slots. If acknowledgement tokens are not returned, the encoder can silently stop producing LTR frames. Ack a token only after the complete frame has been reassembled and the decoder has emitted output for it; never ack at send time or merely when decode() returns. If the decoder errors or resets, request a full IDR and do not reuse the old LTR token.
-- A WebCodecs LTR refresh is still a delta chunk. On a network-deadline skip, discard the incomplete GOP and request an LTR refresh; do not call decoder.reset(). On a decoder error, startup, or missing reference, request a full IDR with in-band VPS/SPS/PPS. OPV2 feedback must distinguish PLI_LTR_REFRESH from PLI_FULL_IDR.
+- A WebCodecs LTR refresh is still a delta chunk. On a network-deadline skip, discard the incomplete GOP and request an LTR refresh; do not call decoder.reset(). On a decoder error, startup, or missing reference, request a full IDR with in-band VPS/SPS/PPS. OYN2 feedback must distinguish PLI_LTR_REFRESH from PLI_FULL_IDR.
 - FEC-first receiver rules: run RS as soon as any K packets of a group arrive and cancel that group's NACK timer; arm the 1-2 ms reorder timer only when the missing count exceeds M or the next FEC group arrives before the current group has K packets; suppress a NACK if now + RTT exceeds the frame deadline.
 - Use an in-process staticlib plus rlib, not a separate transport process. A separate process adds IPC, scheduler wakeups, and TCC lifecycle problems; the Swift callback should call the Rust sender directly and copy the compressed bytes once into the bounded queue.
 
@@ -172,12 +172,12 @@ A second review round confirmed the three pushbacks and supplied implementation-
 
 ## 1. Goal and constraints
 
-- Make native OrchardStream feel as close as possible to a direct HDMI connection over 5 GHz Wi-Fi.
+- Make native OynaStream feel as close as possible to a direct HDMI connection over 5 GHz Wi-Fi.
 - Baseline is 60 fps; target is 1440p120 for desktop and 90-120+ fps for games.
 - Smoothness, clarity, and input latency matter more than average FPS.
 - Mac mini is Wi-Fi-only in the current setup; the Windows client is on 1 Gbps Ethernet.
-- RFB remains the stable fallback path. OrchardStream is a separate beta overlay.
-- OrchardStream beta is trusted-LAN only and currently unauthenticated. Port 5901 must not be exposed to an untrusted network.
+- RFB remains the stable fallback path. OynaStream is a separate beta overlay.
+- OynaStream beta is trusted-LAN only and currently unauthenticated. Port 5901 must not be exposed to an untrusted network.
 - The Mac host must be launched from Terminal so macOS TCC grants ScreenCaptureKit permission.
 
 ## 2. System under test
@@ -189,7 +189,7 @@ macOS host (Mac16,10, M4, macOS 27.0.1)
   display: 2560x1440 panel, modes 60 / 120 / 144 Hz
   capture: ScreenCaptureKit, 1440p120
   encoder: VideoToolbox HEVC Main, hardware CQ path
-  transport: OPV1 over TCP, port 5901
+  transport: OYN1 over TCP, port 5901
         |
         |  5 GHz Wi-Fi, 80 MHz, channel 36, -62 dBm, 780 Mbps PHY
         |  (the only wireless hop)
@@ -199,7 +199,7 @@ Windows client (RTX 5070, 2560x1440 @ 240 Hz)
   app: Tauri 2 + React/WebView2
   decode: WebCodecs HEVC, hardware, optimizeForLatency
   render: 2D canvas, requestAnimationFrame
-  input: Tauri commands -> OPV1 mouse/key packets
+  input: Tauri commands -> OYN1 mouse/key packets
 ```
 
 The Mac is associated at 802.11ac, 5 GHz, channel 36, 80 MHz, signal -62 dBm, noise -94 dBm, transmit rate 780 Mbps, MCS 8. Another AP is visible at -56 dBm on the same channel 36. AWDL is active (`awdl0` up). Power settings: sleep 0 (prevented by caffeinate), powernap 1, lowpowermode 0, tcpkeepalive 1, womp 1.
@@ -210,14 +210,14 @@ The Mac is associated at 802.11ac, 5 GHz, channel 36, 80 MHz, signal -62 dBm, no
 |---|---|---|
 | Host capture | ScreenCaptureKit | 420v bi-planar CVPixelBuffer, queueDepth 8, minimumFrameInterval = 0.9 / fps |
 | Host encode | VideoToolbox HEVC/H.264 | RealTime, no B-frames, no temporal layers, CQ + cap or VBR |
-| Host transport | Swift TCP server, OPV1 | TCP_NODELAY, SO_SNDTIMEO 5 s, synchronous send on encoder callback |
-| Client transport | Rust stream_client.rs | Reads OPV1 packets, forwards video via Tauri Channel |
+| Host transport | Swift TCP server, OYN1 | TCP_NODELAY, SO_SNDTIMEO 5 s, synchronous send on encoder callback |
+| Client transport | Rust stream_client.rs | Reads OYN1 packets, forwards video via Tauri Channel |
 | Client decode | WebCodecs VideoDecoder | Prefer hardware, optimizeForLatency true |
 | Client playout | React/StreamView.tsx | PTS-anchored queue, target 4 frames, catch-up instead of drops |
 | Client render | 2D canvas + rAF | 240 Hz WebView2 compositor |
 | Fallback | RFB path | Untouched by this work |
 
-The wire protocol is documented in `macos-host/PROTOCOL.md`. Each packet has a 16-byte header: magic `OPV1`, type, flags, reserved, 32-bit sequence, and 32-bit payload length. A video payload starts with an 8-byte microsecond PTS and a 4-byte flags/reserved field, followed by H.264 or HEVC Annex-B data with in-band parameter sets at each keyframe. The host serves one client at a time.
+The wire protocol is documented in `macos-host/PROTOCOL.md`. Each packet has a 16-byte header: magic `OYN1`, type, flags, reserved, 32-bit sequence, and 32-bit payload length. A video payload starts with an 8-byte microsecond PTS and a 4-byte flags/reserved field, followed by H.264 or HEVC Annex-B data with in-band parameter sets at each keyframe. The host serves one client at a time.
 
 The hello request carries protocol version, codec, flags, requested width/height, fps, bitrate cap, and an optional quality byte. The host clamps the request to its display and to operator limits, then answers with the actual codec, size, fps, display ID, and point size.
 
@@ -254,7 +254,7 @@ The client lag is not glass-to-glass latency. It measures only the client-side c
 
 ### 3.2 Direct transport probes
 
-Two Python probes bypassed the Tauri app and connected directly to the OPV1 server. Both sent a 1440p120 HEVC hello and measured video packet arrival times.
+Two Python probes bypassed the Tauri app and connected directly to the OYN1 server. Both sent a 1440p120 HEVC hello and measured video packet arrival times.
 
 **Table 2. TCP arrival gaps with and without the wireless link**
 
@@ -431,7 +431,7 @@ Acceptance gate for Phase 0: ping p99 < 15 ms, no 90 ms ping outliers in a 200-p
 
 ### Phase 1 - Shared Rust transport crate and paced UDP
 
-- Create a standalone Rust `orchard-transport` crate with a narrow C ABI. The Swift host and the future Windows NVENC host both link it; only compressed bytes and metadata cross the boundary.
+- Create a standalone Rust `oyna-transport` crate with a narrow C ABI. The Swift host and the future Windows NVENC host both link it; only compressed bytes and metadata cross the boundary.
 - Pace frames as micro-bursts at 2.5x-3x the negotiated bitrate, with a cap for the AP queue. At 120 fps, 1.0x pacing spends the whole frame interval serializing one frame; 2.5x-3x drains a normal frame in about 3 ms.
 - Fragment into ~1200-byte datagrams and use per-frame Reed-Solomon FEC (for example 10 data + 2 parity), with adaptive parity and no FEC group spanning frame IDs. Close the final group at each frame boundary.
 - Use FEC-first recovery. NACK after a 1-2 ms reorder grace (gap >= 2-3 packets), with a 1-2 ms tail timer; suppress NACKs once the frame deadline has passed. An immediate NACK on every 3-packet gap is too aggressive on Wi-Fi.
@@ -489,22 +489,22 @@ These are engineering targets for a clean, stabilized LAN, not current measureme
 # Mac host (from the repo root; launch from Terminal for TCC)
 cd macos-host
 swift build -c release
-./.build/release/orchardpane-host \
+./.build/release/oyna-host \
   --port 5901 --fps 144 --bitrate 80000 --rc quality
 
 # Windows client
 npm run tauri:build
-target\release\orchardpane-tauri.exe
+target\release\oyna-tauri.exe
 
 # Host log
-/usr/local/var/log/orchardpane-host.log   # or /tmp/orchardpane-host.log
+/usr/local/var/log/oyna-host.log   # or /tmp/oyna-host.log
 ```
 
 SSH is available over the LAN with a dedicated key; do not put private keys or credentials in this document. RFB uses the saved Windows Credential Manager entry and is intentionally outside this workstream.
 
 ### 9.2 Probe methodology
 
-The direct probes open a TCP socket to port 5901, send a 15-byte OPV1 hello (version 1, HEVC, 2560x1440, 120 fps, 80000 kbps, quality 85), read the 16-byte header plus payload in a loop, and record `time.perf_counter()` for every type-3 video packet. They also record the 64-bit PTS from the payload. Run one probe from the Mac against 127.0.0.1 to establish the host baseline, then one from Windows against the Mac's LAN address. The difference isolates the wireless link.
+The direct probes open a TCP socket to port 5901, send a 15-byte OYN1 hello (version 1, HEVC, 2560x1440, 120 fps, 80000 kbps, quality 85), read the 16-byte header plus payload in a loop, and record `time.perf_counter()` for every type-3 video packet. They also record the 64-bit PTS from the payload. Run one probe from the Mac against 127.0.0.1 to establish the host baseline, then one from Windows against the Mac's LAN address. The difference isolates the wireless link.
 
 ```text
 # Minimal probe outline
@@ -522,15 +522,15 @@ while time.perf_counter() - start < 20:
 
 | File | Role |
 |---|---|
-| macos-host/Sources/OrchardPaneHost/Capturer.swift | SCK configuration: 90% frame interval, queueDepth 8 |
-| macos-host/Sources/OrchardPaneHost/Encoder.swift | VideoToolbox session, rate control, low-latency properties |
-| macos-host/Sources/OrchardPaneHost/Server.swift | OPV1 server, display matching, synchronous TCP send |
-| macos-host/Sources/OrchardPaneHost/main.swift | Host defaults and CLI flags |
+| macos-host/Sources/OynaHost/Capturer.swift | SCK configuration: 90% frame interval, queueDepth 8 |
+| macos-host/Sources/OynaHost/Encoder.swift | VideoToolbox session, rate control, low-latency properties |
+| macos-host/Sources/OynaHost/Server.swift | OYN1 server, display matching, synchronous TCP send |
+| macos-host/Sources/OynaHost/main.swift | Host defaults and CLI flags |
 | macos-host/PROTOCOL.md | Wire format and lifecycle |
 | src-tauri/src/stream_client.rs | Rust TCP reader and Tauri Channel forwarding |
 | ui/src/components/StreamView.tsx | WebCodecs decode, PTS playout, canvas render |
-| crates/orchard-transport/ | OPV2 framing, FEC, fragmentation, reassembly, pacing, NACK, retransmit, ABR |
-| crates/orchard-transport/README.md | Implemented header layout and module boundaries |
+| crates/oyna-transport/ | OYN2 framing, FEC, fragmentation, reassembly, pacing, NACK, retransmit, ABR |
+| crates/oyna-transport/README.md | Implemented header layout and module boundaries |
 | macos-host/STREAMING-ROADMAP.md | Prior probe results and benchmark plan |
 
 ## 10. Open decisions and risks
@@ -540,7 +540,7 @@ while time.perf_counter() - start < 20:
 1. Can AWDL be disabled and the AP moved to a clean 5 GHz channel? If not, the current p95 cannot be fixed in software.
 2. Is a wired run to the Mac truly impossible? It is the highest-leverage single change.
 3. Do we optimize for lowest p50 with occasional catch-up (current) or for maximum smoothness with a 60-100 ms jitter buffer? The product needs a policy per use case (desktop vs game).
-4. UDP with custom FEC/NACK, QUIC, or WebRTC? Custom UDP fits the existing OPV1 design; QUIC/WebRTC bring congestion control and jitter buffering but add dependencies and protocol surface.
+4. UDP with custom FEC/NACK, QUIC, or WebRTC? Custom UDP fits the existing OYN1 design; QUIC/WebRTC bring congestion control and jitter buffering but add dependencies and protocol surface.
 5. When do we invest in a native D3D11 client? It is not the current RF bottleneck, but it is necessary for competitive input latency.
 6. What is the target latency budget and the acceptable behavior during a 100 ms RF stall: freeze, skip to live, or speed up?
 
@@ -548,7 +548,7 @@ while time.perf_counter() - start < 20:
 
 - Disabling AWDL can affect AirDrop, Handoff, and Continuity; it may be re-enabled by macOS after certain events.
 - A 5 GHz channel change may affect other clients on the AP; 80 MHz on 149-161 may not be available in every region.
-- OPV1 TCP is unauthenticated and trusted-LAN only; do not expose port 5901. A beta authentication/device-pairing design is still required.
+- OYN1 TCP is unauthenticated and trusted-LAN only; do not expose port 5901. A beta authentication/device-pairing design is still required.
 - The host currently serves one client at a time; UDP migration must preserve busy semantics and clean teardown.
 - Synchronous TCP writes on the encoder callback can block capture under congestion; bounded queue work must preserve frame dependencies.
 - Keyframe and CQ bursts can exceed the nominal bitrate ceiling; do not assume the 80 Mbps cap is a hard instantaneous limit.
@@ -559,34 +559,34 @@ while time.perf_counter() - start < 20:
 
 ---
 
-## Implementation status: OPV2 transport core
+## Implementation status: OYN2 transport core
 
-The transport core is now a real crate at `crates/orchard-transport`, not only a design sketch. It builds as `orchardpane-transport`, has no platform dependencies, and is covered by 31 unit tests. `cargo test -p orchardpane-transport` and `cargo clippy -p orchardpane-transport --all-targets -- -D warnings` both pass. The runtime app still uses OPV1/TCP; no streaming behavior changed in these commits.
+The transport core is now a real crate at `crates/oyna-transport`, not only a design sketch. It builds as `oyna-transport`, has no platform dependencies, and is covered by 31 unit tests. `cargo test -p oyna-transport` and `cargo clippy -p oyna-transport --all-targets -- -D warnings` both pass. The runtime app still uses OYN1/TCP; no streaming behavior changed in these commits.
 
-**Table 1. OPV2 core modules landed in this revision**
+**Table 1. OYN2 core modules landed in this revision**
 
 | Module | Implemented behavior |
 |---|---|
-| `packet` / `fec` | 40-byte OPV2 header with strict validation; GF(2^8) Reed-Solomon encode and missing-shard reconstruction |
+| `packet` / `fec` | 40-byte OYN2 header with strict validation; GF(2^8) Reed-Solomon encode and missing-shard reconstruction |
 | `fragment` / `reassembler` | Per-frame groups, no group spans a frame, tail K/M in every packet, FEC-first assembly and exact-size trim |
 | `nack` / `retransmit` | 1.5 ms reorder/tail defaults, deficit-only requests, bounded retries and a byte/frame-bounded retransmit cache |
 | `pacer` / `abr` | 2.5x-3x capped microbursts; fast decrease on loss/NACK/RTT/gap, slow clean-report increase, adaptive parity 2-4 |
 
 > **Header correction from implementation:** the Revision 3 sketch placed a send timestamp after PTS. The implemented header carries `frame_size` instead. Every video and parity packet repeats the exact encoded frame length, so a recovered tail shard can be trimmed deterministically even when the original final shard was lost. Send timestamps were dropped because one-way delay cannot be interpreted without synchronized clocks; RTT is measured with ping/pong and feedback instead.
 
-The remaining integration work is intentionally gated on the RF result: a narrow C ABI and bounded sender queue, UDP socket ownership and callback registration, LTR acknowledgement/refresh feedback, receiver-report transport, OPV1 fallback selection, and the client-side receiver bridge into WebCodecs. Those pieces should be wired behind a runtime option and compared against the same arrival-gap and shown-frame matrix before OPV1 is retired.
+The remaining integration work is intentionally gated on the RF result: a narrow C ABI and bounded sender queue, UDP socket ownership and callback registration, LTR acknowledgement/refresh feedback, receiver-report transport, OYN1 fallback selection, and the client-side receiver bridge into WebCodecs. Those pieces should be wired behind a runtime option and compared against the same arrival-gap and shown-frame matrix before OYN1 is retired.
 
 ---
 
-## Appendix A - OPV2 transport core and wire format
+## Appendix A - OYN2 transport core and wire format
 
-The packet, FEC, fragmentation, reassembly, pacing, NACK, retransmit, and ABR pieces are implemented in `crates/orchard-transport`. This appendix records the wire shape and sender/receiver behavior they enforce. Socket ownership, the C ABI boundary, and runtime fallback remain integration work, so the section is still a specification for wiring rather than a claim that OPV2 is live.
+The packet, FEC, fragmentation, reassembly, pacing, NACK, retransmit, and ABR pieces are implemented in `crates/oyna-transport`. This appendix records the wire shape and sender/receiver behavior they enforce. Socket ownership, the C ABI boundary, and runtime fallback remain integration work, so the section is still a specification for wiring rather than a claim that OYN2 is live.
 
 ### A.1 Packet model
 
 | Field | Size | Purpose |
 |---|---|---|
-| Magic / version | 4 B | `OPV2`; reject mixed versions |
+| Magic / version | 4 B | `OYN2`; reject mixed versions |
 | Type | 1 B | video data, FEC parity, hello, helloAck, NACK, feedback, ping/pong |
 | Flags | 1 B | keyframe, last fragment, retransmit, FEC parity |
 | Header length | 2 B | future extension |
@@ -607,7 +607,7 @@ Use datagrams of roughly 1200 bytes including the header so the UDP payload stay
 
 ### A.2 Sender behavior
 
-- Build a shared Rust `orchard-transport` crate with a narrow C ABI. The Swift host's VideoToolbox callback copies compressed bytes and metadata into a bounded queue; it never blocks on a socket. The same crate will later serve the Windows NVENC host.
+- Build a shared Rust `oyna-transport` crate with a narrow C ABI. The Swift host's VideoToolbox callback copies compressed bytes and metadata into a bounded queue; it never blocks on a socket. The same crate will later serve the Windows NVENC host.
 - Pace frames as micro-bursts at roughly 2.5x-3x the negotiated bitrate, with a cap based on the access-point queue. At 120 fps, 1.0x pacing would spend the entire 8.33 ms interval serializing one frame; 2.5x-3x drains a normal frame in about 3 ms and leaves airtime idle. Do not apply the same burst blindly to a multi-hundred-kilobyte keyframe.
 - Split each access unit into ~1200-byte fragments. Use a per-frame Reed-Solomon group (for example 10 data + 2 parity), adaptive to measured loss, and never let a group span two frame IDs. Close the last group at the frame boundary even if it is partial, and put its K/M counts in every packet so the receiver can decode a tail loss.
 - Put PTS, keyframe flag, and fragment metadata in every packet. The first fragment alone is not sufficient because losing it hides the frame deadline from the receiver.
@@ -637,7 +637,7 @@ elif loss < 0.2% and rtt < 15 ms and queue is healthy:
 clamp(target_bitrate, 8 Mbps, host_cap)
 ```
 
-Keep OPV1 TCP selectable at runtime until OPV2 survives the same RF test matrix. The first OPV2 implementation should be judged by p99 arrival gaps, not average bitrate.
+Keep OYN1 TCP selectable at runtime until OYN2 survives the same RF test matrix. The first OYN2 implementation should be judged by p99 arrival gaps, not average bitrate.
 
 ### A.5 Shared Rust transport crate
 
@@ -662,7 +662,7 @@ Build the crate as `staticlib` plus `rlib`: link the static library directly int
 5. Try `sudo ifconfig awdl0 down`, then repeat steps 2 and 3. Re-enable AWDL when finished.
 6. If possible, move the AP to channel 149/153/157/161 at 80 MHz and repeat. If the Mac has a usable Ethernet path, test it as the control case.
 7. The RF gate is passed on this link. Rebuild and test the current client; verify 120 decoded / 120 shown / 0 drops and the Low profile p95 client lag near 20 ms.
-8. OPV2 is wired behind the viewer transport selector and has been measured at 1440p120/1080p120. Keep both profiles and TCP fallback; next validate injected loss and add end-to-end latency instrumentation.
+8. OYN2 is wired behind the viewer transport selector and has been measured at 1440p120/1080p120. Keep both profiles and TCP fallback; next validate injected loss and add end-to-end latency instrumentation.
 
 > **Control experiment:** a wired Mac would produce a direct comparison between the loopback result and the Wi-Fi result. If wired is smooth and Wi-Fi is not, no client-side algorithm can close the gap without adding buffer or skipping frames.
 

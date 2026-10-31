@@ -1,6 +1,6 @@
-We're starting Phase 0 of Oyna (the code and repo still say OrchardPane; the
+We're starting Phase 0 of Oyna (the code and repo still say Oyna; the
 rename to Oyna comes later, after trademark checks; don't rename anything now).
-Repo: D:\projects\rust\orchardpane (Windows 11, Rust workspace + Tauri v2 +
+Repo: D:\projects\rust\oyna (Windows 11, Rust workspace + Tauri v2 +
 native Swift/Kotlin clients).
 
 ## Read first, in this order
@@ -12,11 +12,11 @@ native Swift/Kotlin clients).
    including its "Decisions" list. Follow it; if something in it turns out to
    be wrong or impossible, stop and tell me before deviating.
 4. Existing code it replaces: crates/pairing/src/lib.rs (long-code pinned TLS +
-   the unsafe PIN mode), crates/orchard-transport/src/crypto.rs (media keys,
-   per-session nonce), docs/design/opv2-session-keys.md.
+   the unsafe PIN mode), crates/oyna-transport/src/crypto.rs (media keys,
+   per-session nonce), docs/design/oyn2-session-keys.md.
 
 ## What Phase 0 is
-A new shared Rust core crate (`crates/core`, package `orchardpane-core`) that
+A new shared Rust core crate (`crates/core`, package `oyna-core`) that
 answers "who is this device, do I trust it, what may it do":
 - Ed25519 device identity; private keys only via a `KeyStore` trait the native
   app implements (Keychain / Android Keystore / Windows CNG-TPM or DPAPI).
@@ -45,7 +45,7 @@ answers "who is this device, do I trust it, what may it do":
   order: (1) crate skeleton + identity + KeyStore trait; (2) pairing state
   machine, sans-IO, with test vectors incl. emblem seed; (3) trust store,
   introductions, revocation, room trust, headless approvals; (4) mutual-TLS
-  sessions + exporter media keys wired into orchard-transport; (5) migration +
+  sessions + exporter media keys wired into oyna-transport; (5) migration +
   removing PIN mode on every platform, rewriting the affected tests; (6) UniFFI
   bindings; (7) end-to-end on the Windows host + desktop viewer, then Android
   and macOS.
@@ -54,14 +54,14 @@ answers "who is this device, do I trust it, what may it do":
   beyond `ring` (and what rustls/rcgen already use) without asking me.
 - Verify with: cargo fmt --all -- --check; cargo clippy --workspace
   --all-targets -- -D warnings; cargo test --workspace --exclude
-  orchardpane-tauri; npm run check:ipc when IPC changes.
+  oyna-tauri; npm run check:ipc when IPC changes.
 - Commit only when I ask. The working tree has a lot of my uncommitted work
   (UI, Android, iOS, icons, brand): never revert or overwrite it; ask me first
   whether to commit it before you start.
 
 ## Real-device rig (when needed)
 - Mac mini at 192.168.1.3, ssh abugeek@ (default key works). Don't touch
-  ~/projects/orchardpane; use a fresh folder per job (copy the tracked working
+  ~/projects/oyna; use a fresh folder per job (copy the tracked working
   tree with git ls-files | tar, strip CRLF). Xcode 27.2; simulator iPhone 18 Pro
   97C8D60E-4E2D-4678-A96A-9D4B0F512D12. iOS UI tests: docs/ios-client/test-mock.sh
   (its apple-client-core step currently fails, see roadmap "Known issues").

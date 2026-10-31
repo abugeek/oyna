@@ -3,10 +3,10 @@ package oyna.abugeek.mobile
 import android.util.Log
 
 /**
- * Thin JNI owner for the repository's Rust OPV2 receiver.
+ * Thin JNI owner for the repository's Rust OYN2 receiver.
  *
  * All calls must be made from the same UDP coroutine. The returned frame
- * buffer starts with the same 12-byte OPV1 video prefix used by TCP:
+ * buffer starts with the same 12-byte OYN1 video prefix used by TCP:
  * [u64 pts][u8 keyframe][3 reserved][Annex-B access unit].
  */
 class Oyn2Receiver(private val sessionId: Int, token: ByteArray? = null) : AutoCloseable {
@@ -77,7 +77,7 @@ class Oyn2Receiver(private val sessionId: Int, token: ByteArray? = null) : AutoC
 
     /**
      * Re-keys this receiver for a session whose host sent a per-session nonce in the hello
-     * ack (see docs/design/opv2-session-keys.md). Call before any datagram is ingested;
+     * ack (see docs/design/oyn2-session-keys.md). Call before any datagram is ingested;
      * the old handle is released. Returns false, leaving the receiver closed, if the
      * native receiver could not be built.
      */
@@ -118,7 +118,7 @@ class Oyn2Receiver(private val sessionId: Int, token: ByteArray? = null) : AutoC
                 System.loadLibrary("oyna_transport")
                 true
             }.getOrElse { error ->
-                Log.w(TAG, "OPV2 native receiver unavailable", error)
+                Log.w(TAG, "OYN2 native receiver unavailable", error)
                 false
             }
         }

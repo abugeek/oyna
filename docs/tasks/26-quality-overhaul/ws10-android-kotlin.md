@@ -52,7 +52,7 @@ from the main thread.
 - `sendVideo`: don't hold `clientLock` across sleep or retry loops (`40 × sleep(5)`).
   Hand the frame to the client's writer coroutine (same pattern as step 1), and let
   backpressure drop old **non-key** frames.
-- Copies: write the 16-byte OPV1 header and 12-byte video header into one reusable
+- Copies: write the 16-byte OYN1 header and 12-byte video header into one reusable
   header array, then write the payload straight from the codec's `ByteBuffer`. Use a
   pooled array and `get(array, 0, size)` once, instead of 4 intermediate copies.
   Measure with Android Studio's memory profiler, or by counting allocations in a debug
@@ -81,9 +81,9 @@ from the main thread.
 - Android Lint: `./gradlew lint`, with `abortOnError` true and a lint baseline.
 
 ### 6. Tests
-Today there are tests in `android-client/app/src/test/java/dev/orchardpane/mobile`.
+Today there are tests in `android-client/app/src/test/java/dev/oyna/mobile`.
 Add JVM tests for:
-- the OPV1 packet encode/decode helpers (also the seed for WS-12 conformance vectors)
+- the OYN1 packet encode/decode helpers (also the seed for WS-12 conformance vectors)
 - `closeSocket` with a blocked writer (step 1)
 - the codec lifecycle order, using a fake codec wrapper interface around `MediaCodec`,
   introduced only where it doesn't distort the code

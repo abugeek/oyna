@@ -137,8 +137,8 @@ Add comprehensive unit tests in `crates/rfb-protocol/src/decoder.rs`:
 ---
 
 ## 5. Verification & Acceptance Criteria
-- [ ] All 7+ unit tests in `crates/rfb-protocol/src/decoder.rs` pass via `cargo test -p orchardpane-rfb-protocol`.
-- [ ] Changing resolution on the remote machine dynamically updates the OrchardPane viewport canvas dimensions without reconnecting.
+- [ ] All 7+ unit tests in `crates/rfb-protocol/src/decoder.rs` pass via `cargo test -p oyna-rfb-protocol`.
+- [ ] Changing resolution on the remote machine dynamically updates the Oyna viewport canvas dimensions without reconnecting.
 - [ ] Remote cursor renders via local CSS hardware cursor with 0ms motion latency.
 - [ ] Disconnecting the remote machine or clicking **Reconnect** cleanly closes the old socket and updates the UI status badge within `<200ms`.
 - [ ] Copying text on Windows and pressing `⌘+V` on the remote Mac (and vice versa) syncs clipboard text seamlessly.

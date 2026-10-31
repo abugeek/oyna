@@ -17,7 +17,7 @@ use thiserror::Error;
 pub struct ReceiverReport {
     /// Unique media packets received in the interval.
     pub received_packets: u32,
-    /// Media packets the receiver asked to have retransmitted. Every OPV2
+    /// Media packets the receiver asked to have retransmitted. Every OYN2
     /// client fills this when it sends a NACK, before the repair arrives, so
     /// it measures pre-repair loss, not frames the viewer lost.
     pub lost_packets: u32,

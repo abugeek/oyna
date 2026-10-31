@@ -8,7 +8,7 @@ work plus the completed iOS/macOS feature branch.
 tagged `verified-cross-platform-nightly-2026-10-23-final`. The follow-up
 Windows pinned TLS pairing and viewer media work is tagged
 `verified-cross-platform-nightly-2026-10-23-pairing`. Round 2 (host
-concurrency, A/V sync, and authenticated OPV2 UDP) is tagged
+concurrency, A/V sync, and authenticated OYN2 UDP) is tagged
 `verified-cross-platform-nightly-2026-10-23-authudp`. The real Android and
 iPhone hardware pass is tagged `verified-real-hardware-2026-10-23`. The iOS
 simulator suite passed 9/9, and the Windows/Android checks below passed.
@@ -20,7 +20,7 @@ The final code is the merge tip of `wip/agent-fixes-20261024` (including
 `verified-real-hardware-2026-10-25`. This section supersedes the earlier
 transport notes below.
 
-- **Android 2.4 GHz:** OPV2 UDP is the default on every band, with TLS 1.3 +
+- **Android 2.4 GHz:** OYN2 UDP is the default on every band, with TLS 1.3 +
   AES-GCM, whole-frame NACK/FEC repair, SurfaceView, low-latency MediaCodec and
   an adaptive playout clock. Honor TFY-LX1 at 2462 MHz, RSSI -49..-62 dBm,
   96 Mbps: Bluetooth off 60/60 fps, barcode probe p50/p95 38/49 ms, 0 audio
@@ -29,7 +29,7 @@ transport notes below.
 - **iOS:** iPhone 15 Pro Max against the macOS host over pinned TLS 1.3 +
   AES-GCM UDP: 1,138 frames in the final smoke, `TLS 1.3 + AES-GCM UDP`, no
   fallback. The iOS simulator suite passes 9/9.
-- **Audio:** negotiated Opus over OPV2 UDP is decoded on Android and iOS;
+- **Audio:** negotiated Opus over OYN2 UDP is decoded on Android and iOS;
   final Android runs had 0 dropped audio packets. PCM remains the fallback.
 - **Checks:** Rust pairing 5/5, transport 92/92, Windows host 22/22, Tauri
   19/19, Apple core 30/30, iOS simulator 9/9, Android build + unit tests, UI
@@ -74,7 +74,7 @@ requires the real controller and phone.
   a keyframe after one second without video and reconnects after six seconds on
   legacy hosts; heartbeat-capable hosts use datagram liveness so a static screen
   does not reconnect.
-- **Checks.** `orchardpane-transport` 51/51, `orchardpane-windows-host` 9/9
+- **Checks.** `oyna-transport` 51/51, `oyna-windows-host` 9/9
   (keyboard integration ignored), `cargo clippy -D warnings` clean for both
   crates, `cargo fmt --check` clean, and Android
   `:app:compileDebugKotlin` successful. New iOS core tests cover ACK input
@@ -87,9 +87,9 @@ This pass closes the code-side P2 items. The only remaining P2 task is the
 physical camera/audio run itself; the recording and analysis tooling is now in
 the repository.
 
-- **Restartable WGC.** `ORCHARD_WGC_CAPTURE=1` no longer becomes DXGI after the
+- **Restartable WGC.** `OYNA_WGC_CAPTURE=1` no longer becomes DXGI after the
   first session. Each WGC session runs in a short-lived child process
-  (`orchardpane-win-host --wgc-worker ...`) with a framed loopback channel
+  (`oyna-win-host --wgc-worker ...`) with a framed loopback channel
   carrying encoded access units and host timestamps. A WinRT teardown fault can
   only kill that worker; the next client gets a fresh process. The parent falls
   back to DXGI only if the worker cannot be spawned. `host_monotonic_us` now
@@ -122,7 +122,7 @@ the repository.
   procedure. This is the required objective measurement path instead of
   inferring latency from logs.
 - **Fuzzing and device smoke tests.** `fuzz/` contains cargo-fuzz targets for
-  the OPV2 packet parser, AES-GCM media-open path, and receiver/FEC/NACK state.
+  the OYN2 packet parser, AES-GCM media-open path, and receiver/FEC/NACK state.
   `scripts/smoke-real-device.ps1` drives an Android phone through adb and checks
   the handshake, UDP receiver, codec configure, and decode evidence;
   `scripts/smoke-ios-real-device.sh` does the equivalent for a real iPhone and
@@ -132,9 +132,9 @@ the repository.
   handshakes, each with a valid ACK and a delivered video packet. The parent
   logged two fresh worker starts and zero worker-pipe failures. This is the
   first two-session WGC pass since the one-shot workaround.
-- **Checks.** `orchardpane-transport` 52/52,
-  `orchardpane-windows-host` 14/14 (keyboard integration ignored),
-  `orchardpane-tauri` 13/13, the workspace suite passed, both Rust crates are
+- **Checks.** `oyna-transport` 52/52,
+  `oyna-windows-host` 14/14 (keyboard integration ignored),
+  `oyna-tauri` 13/13, the workspace suite passed, both Rust crates are
   clippy-clean with `-D warnings`, `cargo fmt --check` is clean, and the UI
   typecheck/lint passed. The external-camera measurement and the real
   Android/iPhone smoke runs still require the physical hardware and are the
@@ -145,14 +145,14 @@ the repository.
 This pass re-ran the agent changes on the integration worktree and exercised the
 Android-to-macOS path on real hardware.
 
-- **Automated.** `orchardpane-transport` 52/52, `orchardpane-windows-host`
+- **Automated.** `oyna-transport` 52/52, `oyna-windows-host`
   14/14, `cargo clippy --workspace --all-targets -- -D warnings` clean,
   `cargo fmt --all -- --check` clean, Android `:app:assembleDebug` successful,
   `apple-client-core` 20/20, the iOS simulator suite 9/9, the macOS host build
   successful, and `scripts/smoke-wgc-restart.ps1` passed two consecutive WGC
   sessions with zero worker-pipe failures.
 - **Wi-Fi UDP and heartbeat.** The real Android phone connected to the macOS
-  host with `heartbeat=true`; a static desktop stayed on `UDP/OPV2` without a
+  host with `heartbeat=true`; a static desktop stayed on `UDP/OYN2` without a
   false TCP fallback. Disabling and re-enabling Wi-Fi triggered
   `default network changed`, a fresh UDP port/session, and a successful
   reconnect. The three-failure TCP fallback was not forced on hardware.
@@ -186,15 +186,15 @@ Android-to-macOS path on real hardware.
 
 This pass closed the Windows-only gaps that did not need physical hardware:
 
-- Added the shared `orchardpane-pairing` crate. It mirrors the macOS pinned TLS
+- Added the shared `oyna-pairing` crate. It mirrors the macOS pinned TLS
   1.3 + `OPA1` design: the Base64 pairing code is exactly 64 bytes (a SHA-256
   certificate fingerprint followed by a 256-bit client token), clients pin the
-  leaf certificate, and the token is checked before any OPV1 bytes flow.
+  leaf certificate, and the token is checked before any OYN1 bytes flow.
 - The Windows host accepts `--pairing-key-file <path>`. It creates
   `<path>.identity/` (`host.cert.der`, `private-key.der`) on first use, prints
   the pairing code and fingerprint, accepts only TLS 1.3, and forces paired
-  media onto TLS or authenticated OPV2. Legacy OPV2 stays plaintext; paired
-  OPV2 datagrams are AES-GCM sealed.
+  media onto TLS or authenticated OYN2. Legacy OYN2 stays plaintext; paired
+  OYN2 datagrams are AES-GCM sealed.
 - Pairing stays opt-in: the Windows host remains in trusted-LAN Compatibility
   mode unless `--pairing-key-file` is supplied. Legacy TCP and UDP behavior is
   unchanged.
@@ -205,13 +205,13 @@ This pass closed the Windows-only gaps that did not need physical hardware:
   labels, host capability parsing, explicit clipboard fetch/copy/send buttons,
   and Web Audio playback scheduled against the video PTS playout clock. Late
   audio (over 80 ms) is dropped; the queue is bounded.
-- The TCP reader now forwards OPV1 types 12-15 to the webview as message kinds
-  2-5 even when video uses OPV2/UDP, which makes audio and clipboard work in
+- The TCP reader now forwards OYN1 types 12-15 to the webview as message kinds
+  2-5 even when video uses OYN2/UDP, which makes audio and clipboard work in
   legacy UDP sessions too.
 - Android gained `PairingKey.kt`, pinned TLS 1.3 + `OPA1`, a `TLS` / `TLS ON`
   button with paste/apply/clear dialog, and intent extras `pairing` or
   `pairingCode`. The code is held in memory only and is never persisted.
-  Paired Android sessions use TLS or authenticated OPV2.
+  Paired Android sessions use TLS or authenticated OYN2.
 
 ### Round 2: host concurrency, A/V sync, authenticated UDP
 
@@ -220,15 +220,15 @@ This pass closed the Windows-only gaps that did not need physical hardware:
   streaming") instead of hanging in the TCP backlog. A guard releases the
   single-session slot on every exit path.
 - Windows capture defaults to DXGI Desktop Duplication at all frame rates.
-  WGC is still available with `ORCHARD_WGC_CAPTURE=1`, but its WinRT teardown
+  WGC is still available with `OYNA_WGC_CAPTURE=1`, but its WinRT teardown
   faulted when a second session started in the same process.
 - Audio and video now share one session PTS epoch on Windows. The viewer,
   Android, and iOS schedule audio against the video playout timeline with
   bounded queues, silence fill, and late-packet dropping.
-- Paired OPV2 is authenticated and encrypted with AES-256-GCM. The key is
+- Paired OYN2 is authenticated and encrypted with AES-256-GCM. The key is
   derived from the pairing token with HKDF-SHA256; each datagram carries a
-  sender counter, the OPV2 header and counter are AEAD associated data, and the
-  receiver enforces a 128-packet replay window. Legacy OPV2 remains plaintext.
+  sender counter, the OYN2 header and counter are AEAD associated data, and the
+  receiver enforces a 128-packet replay window. Legacy OYN2 remains plaintext.
 - Authenticated sender/receiver support is exposed through the Rust sender API,
   C FFI (`opv2_sender_new_authenticated`, `opv2_receiver_new_authenticated`),
   and Android JNI. iOS uses the same Rust receiver through its C header.
@@ -272,7 +272,7 @@ a TCP fallback for sufficiently bad 2.4 GHz links; WebRTC/SRT would be a larger
 rewrite.
 
 **Round 3 real-iPhone result:** the iPhone 15 Pro Max connected to the macOS
-host over pinned TLS 1.3 + AES-GCM OPV2 UDP at 1280x720@60 H.264. The Mac
+host over pinned TLS 1.3 + AES-GCM OYN2 UDP at 1280x720@60 H.264. The Mac
 paired listener proxies TLS through loopback, so the backend originally saw
 127.0.0.1 as the UDP peer and sent datagrams to itself. The proxy now forwards
 the real client IPv4 address in an `OPIP` preamble, the backend consumes it
@@ -297,7 +297,7 @@ the phone sends a punch datagram from its media socket before receiving.
 Android also keeps the UDP session alive when the remote screen is static; the
 fallback now waits for no datagrams rather than no complete frames. The phone
 received 1200-byte AES-GCM datagrams, completed video frames, and stayed on
-`UDP/OPV2` for the full check instead of switching to TCP. A startup race in
+`UDP/OYN2` for the full check instead of switching to TCP. A startup race in
 which a timing packet could overtake the hello ACK was fixed at the same time.
 
 ### Round 2 evidence
@@ -316,7 +316,7 @@ which a timing packet could overtake the hello ACK was fixed at the same time.
   `CertificateException: pairing certificate pin mismatch`; the host logged
   `received fatal alert: CertificateUnknown`. The viewer never downgraded to
   plaintext.
-- **Legacy regression check (unpaired):** Windows viewer over OPV2/UDP decoded
+- **Legacy regression check (unpaired):** Windows viewer over OYN2/UDP decoded
   2560x1440@60 while audio arrived over TCP (`559 played / 0 dropped`);
   Android unpaired over TCP decoded H.264 2560x1440@60 with the same
   capabilities.
@@ -335,7 +335,7 @@ which a timing packet could overtake the hello ACK was fixed at the same time.
   TLS/TCP without crashing the host. Two back-to-back sessions with the new
   DXGI default decoded H.264 2560x1440@60 and kept audio at `400 played / 0
   dropped`.
-- **Tests:** `orchardpane-pairing` 5/5; transport 47/47 (including AES-GCM
+- **Tests:** `oyna-pairing` 5/5; transport 47/47 (including AES-GCM
   tamper/replay tests); workspace tests excluding Tauri passed; Tauri 9/9;
   `cargo fmt --check` clean; UI typecheck and lint clean; Android
   `:app:assembleDebug` successful; iOS simulator suite 9/9.
@@ -343,8 +343,8 @@ which a timing packet could overtake the hello ACK was fixed at the same time.
 ## What was integrated
 
 - Merged `origin/codex/ios-client-upgrades` into the Windows/Android line.
-  The only conflict was `scripts/mock-opv1-host.py`; the enhanced iOS mock
-  (audio/clipboard/capabilities/OPV2 and `--codec`) was retained.
+  The only conflict was `scripts/mock-oyn1-host.py`; the enhanced iOS mock
+  (audio/clipboard/capabilities/OYN2 and `--codec`) was retained.
 - Preserved the Windows NVENC host, Windows viewer, Kotlin/AGP Android work,
   and the iOS SwiftUI/VideoToolbox client in one branch.
 - Fixed an iOS reconnect UX bug: a stale "host stopped responding" notice was
@@ -354,7 +354,7 @@ which a timing packet could overtake the hello ACK was fixed at the same time.
 
 ### Windows NVENC host (`crates/windows-host`)
 
-- OPV1 capabilities packet (type 12), requested immediately and via control 20.
+- OYN1 capabilities packet (type 12), requested immediately and via control 20.
 - UTF-8 clipboard:
   - type 14 client→host with UTF-8 validation and a 65,536-byte limit;
   - control 23 host→client using the native Windows clipboard APIs.
@@ -375,9 +375,9 @@ which a timing packet could overtake the hello ACK was fixed at the same time.
   pressure.
 - Bidirectional clipboard UI and automatic device clipboard copy on fetch.
 - Display switching via control 22, with decoder restart on ACK.
-- OPV2/UDP through the existing Rust FEC/reorder receiver:
+- OYN2/UDP through the existing Rust FEC/reorder receiver:
   - optional `android-jni` feature and JNI bridge in
-    `crates/orchard-transport/src/android_jni.rs`;
+    `crates/oyna-transport/src/android_jni.rs`;
   - native libraries for `x86_64` and `arm64-v8a` via `cargo ndk`;
   - UDP hello fields, native frame ingestion, NACK/feedback control plane;
   - automatic TCP fallback when host-initiated UDP is unreachable.
@@ -413,7 +413,7 @@ which a timing packet could overtake the hello ACK was fixed at the same time.
 
 - H.264 1280×720@30 video decoded and rendered.
 - 48 kHz stereo `AudioTrack` initialized from mock audio.
-- Clipboard fetch returned 26 bytes (`OrchardPane mock clipboard`) and copied
+- Clipboard fetch returned 26 bytes (`Oyna mock clipboard`) and copied
   to the device.
 - Display switch to “Mock secondary” restarted the stream and continued
   decoding.
@@ -428,20 +428,20 @@ which a timing packet could overtake the hello ACK was fixed at the same time.
 - Windows speech was captured by WASAPI and played on Android (48 kHz stereo).
 - Gamepad `KEYCODE_BUTTON_A` and `_B` arrived at the host as left/right mouse
   clicks at the mapped remote pointer.
-- OPV2 UDP hello was accepted (`flags=2`, `transport=1`), then the emulator
+- OYN2 UDP hello was accepted (`flags=2`, `transport=1`), then the emulator
   NAT fallback reconnected over TCP; the fallback path decoded normally.
 
 ### Build/test result
 
-- `cargo test -p orchardpane-transport`: **48 passed**.
-- `cargo test -p orchardpane-windows-host`: **5 passed**, keyboard integration
+- `cargo test -p oyna-transport`: **48 passed**.
+- `cargo test -p oyna-windows-host`: **5 passed**, keyboard integration
   ignored (requires an interactive desktop).
-- `cargo check --workspace --exclude orchardpane-tauri`: clean.
-- `cargo check -p orchardpane-tauri`: clean.
+- `cargo check --workspace --exclude oyna-tauri`: clean.
+- `cargo check -p oyna-tauri`: clean.
 - `cargo fmt --all -- --check`: clean.
 - Android `:app:assembleDebug`: **successful**.
 - iOS generic simulator build: **BUILD SUCCEEDED**.
-- `cargo ndk` built `liborchardpane_transport.so` for `x86_64` and
+- `cargo ndk` built `liboyna_transport.so` for `x86_64` and
   `arm64-v8a`.
 
 ## Remaining gaps
@@ -464,7 +464,7 @@ which a timing packet could overtake the hello ACK was fixed at the same time.
    the host advertises its sender UDP port in the ACK, Android punches from the
    same socket, and the session stays on UDP even when the screen is static. USB
    `adb reverse` remains useful for a zero-configuration fallback.
-7. **Audio on the macOS / 2.4 GHz path (resolved 25 October).** Opus over OPV2
+7. **Audio on the macOS / 2.4 GHz path (resolved 25 October).** Opus over OYN2
    UDP and the final macOS/Android audio clock work replaced PCM on this path;
    the final Bluetooth-off and Bluetooth-on runs reported 0 dropped audio
    packets. See `docs/verification/android-2.4ghz.md`.
@@ -476,22 +476,22 @@ which a timing packet could overtake the hello ACK was fixed at the same time.
 
 ```powershell
 # Windows
-cargo test -p orchardpane-pairing
-cargo test -p orchardpane-transport
-cargo test -p orchardpane-windows-host
-cargo test -p orchardpane-tauri
-cargo check --workspace --exclude orchardpane-tauri
+cargo test -p oyna-pairing
+cargo test -p oyna-transport
+cargo test -p oyna-windows-host
+cargo test -p oyna-tauri
+cargo check --workspace --exclude oyna-tauri
 cargo fmt --all -- --check
 
 # Pinned TLS host: first run creates the identity beside the key file and
 # prints the Base64 code. Paste that code into the viewer Pairing field.
 $key = "$env:TEMP\orchard-pairing.key"
-.\target\debug\orchardpane-win-host.exe --port 5901 --pairing-key-file $key
+.\target\debug\oyna-win-host.exe --port 5901 --pairing-key-file $key
 Get-Content $key
 
 # WGC compatibility sessions use a fresh worker process:
-$env:ORCHARD_WGC_CAPTURE="1"
-.\target\debug\orchardpane-win-host.exe --port 5901 --fps 30 --bitrate 6000
+$env:OYNA_WGC_CAPTURE="1"
+.\target\debug\oyna-win-host.exe --port 5901 --fps 30 --bitrate 6000
 # Automated two-session restart regression:
 .\scripts\smoke-wgc-restart.ps1
 
@@ -500,12 +500,12 @@ $env:ORCHARD_WGC_CAPTURE="1"
 python scripts\measure-latency.py capture.mp4 --fps 240
 .\scripts\smoke-real-device.ps1 -HostAddress 192.168.1.5 -AndroidSerial TFY-LX1
 
-# OPV2 parser/crypto fuzzing (nightly + cargo-fuzz):
+# OYN2 parser/crypto fuzzing (nightly + cargo-fuzz):
 cargo +nightly fuzz run packet
 cargo +nightly fuzz run crypto
 cargo +nightly fuzz run receiver
 
-# Android native OPV2 + APK
+# Android native OYN2 + APK
 .\android-client\build-native.ps1
 cd android-client
 $env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
@@ -514,7 +514,7 @@ $env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
 
 ```bash
 # macOS/iOS
-cd ~/projects/orchardpane-nightly
+cd ~/projects/oyna-nightly
 bash docs/ios-client/build.sh
 bash macos-host/build.sh
 bash docs/ios-client/test-mock.sh <SIMULATOR_UDID>

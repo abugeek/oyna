@@ -1,7 +1,7 @@
 # Task 02: Device State Persistence, OS Keychain & UI Dehardcoding
 
 ## 1. Objective
-Fix **BUG-01** by removing the two fake hardcoded startup devices (`Mac Mini #1` and `Mac Mini #2`), eliminating the crash risk when the device list is empty, replacing all hardcoded `"Mac Mini"` / macOS-only assumptions across the UI and backend with a unified cross-platform **Peer Device** model (supporting Windows, macOS, Linux, and Generic VNC/OrchardStream hosts), and adding local persistence + native OS Credential Keychain storage.
+Fix **BUG-01** by removing the two fake hardcoded startup devices (`Mac Mini #1` and `Mac Mini #2`), eliminating the crash risk when the device list is empty, replacing all hardcoded `"Mac Mini"` / macOS-only assumptions across the UI and backend with a unified cross-platform **Peer Device** model (supporting Windows, macOS, Linux, and Generic VNC/OynaStream hosts), and adding local persistence + native OS Credential Keychain storage.
 
 ---
 
@@ -68,10 +68,10 @@ Every place below assumes the target machine is a `"Mac Mini"` even when connect
 3. **[`ui/src/components/MacViewport.tsx`](../../../ui/src/components/MacViewport.tsx)**:
    - L185: `"Disconnected — Click Connect to start macOS Screen Sharing"`
 4. **[`src-tauri/tauri.conf.json`](../../../src-tauri/tauri.conf.json)**:
-   - L16: `"title": "OrchardPane — Mac Mini Cluster Studio"`
-5. **[`orchardpane_standalone.py`](../../../orchardpane_standalone.py)**:
+   - L16: `"title": "Oyna — Mac Mini Cluster Studio"`
+5. **[`oyna_standalone.py`](../../../oyna_standalone.py)**:
    - L509: `"name": f"Mac Mini ({ip})" if is_apple else f"VNC Host ({ip})"` (should use `macOS Host ({ip})` when Apple, not assume Mac Mini hardware)
-   - L531, L554, L557, L561: `"OrchardPane - Standalone Mac Mini Studio"`, `"swap Mac Minis"`, `"Connect Mac Mini (:5900)"`, `"Connect Mac Mini"`.
+   - L531, L554, L557, L561: `"Oyna - Standalone Mac Mini Studio"`, `"swap Mac Minis"`, `"Connect Mac Mini (:5900)"`, `"Connect Mac Mini"`.
 
 ---
 
@@ -82,14 +82,14 @@ Replace `MacNode` with an OS-aware `PeerDevice` structure in both Rust and TypeS
 
 ```typescript
 export type PeerOsKind = "macos" | "windows" | "linux" | "unknown";
-export type PeerProtocol = "rfb" | "orchard-stream";
+export type PeerProtocol = "rfb" | "oyna-stream";
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
 
 export interface PeerDevice {
   id: string;                  // Canonical stable UUID or deterministic fingerprint (e.g., "peer-192.168.1.50:5900")
   name: string;                // User-friendly label or remote desktop_name / mDNS instance name
   host: string;                // IP or hostname
-  port: number;                // Default 5900 for RFB, 5990 for OrchardStream
+  port: number;                // Default 5900 for RFB, 5990 for OynaStream
   osKind: PeerOsKind;          // Auto-detected from RFB banner / mDNS / ServerInit or user-selected
   protocol: PeerProtocol;
   width: number;
@@ -107,7 +107,7 @@ export interface PeerDevice {
 ### 3.2 OS Auto-Detection Heuristics
 When discovering or connecting to a peer:
 1. If `is_apple_screen_sharing` is true (`RFB 003.889` banner or Security Type 30 offered) → `osKind = "macos"`.
-2. If `ServerInit.desktop_name` or mDNS TXT record contains `"Windows"`, `"TightVNC"`, `"UltraVNC"`, or `"OrchardPane-Win"` → `osKind = "windows"`.
+2. If `ServerInit.desktop_name` or mDNS TXT record contains `"Windows"`, `"TightVNC"`, `"UltraVNC"`, or `"Oyna-Win"` → `osKind = "windows"`.
 3. If `ServerInit.desktop_name` contains `"Linux"`, `"x11vnc"`, `"TigerVNC"`, `"WayVNC"`, or `"gnome"` → `osKind = "linux"`.
 4. Otherwise → `osKind = "unknown"`, allowing the user to override the OS icon/profile in the device settings or `ConnectModal`.
 
@@ -130,7 +130,7 @@ When discovering or connecting to a peer:
 1. Add `keyring = "3"` and `dirs = "5"` (or Tauri's `app.path().app_config_dir()`) to [`src-tauri/Cargo.toml`](../../../src-tauri/Cargo.toml).
 2. Create `src-tauri/src/storage.rs`:
    - Persist `Vec<SavedPeerProfile>` as JSON in `<app_config_dir>/peers.json` (never storing plaintext passwords in JSON).
-   - Provide `save_peer_credentials(peer_id, username, password)`, `load_peer_credentials(peer_id)`, and `delete_peer_credentials(peer_id)` backed by the native Windows Credential Locker / macOS Keychain / Linux Secret Service via `keyring::Entry::new("dev.orchardpane.app", peer_id)`.
+   - Provide `save_peer_credentials(peer_id, username, password)`, `load_peer_credentials(peer_id)`, and `delete_peer_credentials(peer_id)` backed by the native Windows Credential Locker / macOS Keychain / Linux Secret Service via `keyring::Entry::new("dev.oyna.app", peer_id)`.
 3. Expose Tauri commands in `src-tauri/src/main.rs`:
    - `list_saved_peers() -> Result<Vec<SavedPeerProfile>, String>`
    - `upsert_saved_peer(profile: SavedPeerProfile, password: Option<String>) -> Result<SavedPeerProfile, String>`
@@ -159,16 +159,16 @@ When discovering or connecting to a peer:
    - Add `"Remember credentials in OS Keychain"` checkbox (default checked).
    - Submit button text: `{loading ? "Connecting & Handshaking..." : "Connect"}`
 
-### Step 4: Dehardcode `ui/src/components/MacViewport.tsx`, `tauri.conf.json`, and `orchardpane_standalone.py`
+### Step 4: Dehardcode `ui/src/components/MacViewport.tsx`, `tauri.conf.json`, and `oyna_standalone.py`
 1. Rename or alias `MacViewport` → `RemoteViewport` (keeping file/export clean) and update status bar text when disconnected to:
    `"Disconnected — Click Connect to start remote session"`.
-2. Update [`src-tauri/tauri.conf.json`](../../../src-tauri/tauri.conf.json) L16 window title from `"OrchardPane — Mac Mini Cluster Studio"` to `"OrchardPane — Unified Remote Desktop & Screen Sharing Studio"`.
-3. Update [`orchardpane_standalone.py`](../../../orchardpane_standalone.py) strings (`L509`, `L531`, `L554`, `L557`, `L561`) to use OS-neutral terminology (`"Connect Remote Host (:5900)"`, `"macOS Host ({ip})"`, `"VNC Host ({ip})"`).
+2. Update [`src-tauri/tauri.conf.json`](../../../src-tauri/tauri.conf.json) L16 window title from `"Oyna — Mac Mini Cluster Studio"` to `"Oyna — Unified Remote Desktop & Screen Sharing Studio"`.
+3. Update [`oyna_standalone.py`](../../../oyna_standalone.py) strings (`L509`, `L531`, `L554`, `L557`, `L561`) to use OS-neutral terminology (`"Connect Remote Host (:5900)"`, `"macOS Host ({ip})"`, `"VNC Host ({ip})"`).
 
 ---
 
 ## 5. Verification & Acceptance Criteria
-- [ ] Launching OrchardPane on a clean profile shows **0 hardcoded fake devices** and renders the Empty-State Onboarding screen without any console errors.
+- [ ] Launching Oyna on a clean profile shows **0 hardcoded fake devices** and renders the Empty-State Onboarding screen without any console errors.
 - [ ] Zero occurrences of hardcoded `"Mac Mini"` remain in UI labels, buttons, placeholders, or window titles (verified via `rg -i "Mac Mini" ui/ src-tauri/t*`).
 - [ ] Adding a device, connecting, and restarting the app restores the saved device list from `<app_config_dir>/peers.json` and retrieves saved credentials from the OS Keychain.
 - [ ] Users can edit or delete any saved or discovered device from the sidebar.

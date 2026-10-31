@@ -58,7 +58,7 @@ public struct OrchardLogoView: View {
     public var body: some View {
         HStack(spacing: 12) {
             OrchardMarkView(size: size)
-            Text("OrchardPane").font(.title2.weight(.semibold)).foregroundStyle(.primary)
+            Text("Oyna").font(.title2.weight(.semibold)).foregroundStyle(.primary)
         }.accessibilityElement(children: .combine)
     }
 }

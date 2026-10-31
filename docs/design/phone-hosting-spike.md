@@ -1,6 +1,6 @@
 # Phone hosting spike
 
-Question: can an Android or iOS phone share its own screen to the OrchardPane
+Question: can an Android or iOS phone share its own screen to the Oyna
 desktop app (and to other viewers), instead of only watching?
 
 ## Android: working host, partly verified
@@ -12,13 +12,13 @@ changes to the desktop side:
   settings and the pairing code. `ScreenHostService` is a foreground service of
   type `mediaProjection`: VirtualDisplay -> `MediaCodec` H.264 (1280 px long
   side, 30 fps) -> the viewer.
-- **Transport.** OPV2 UDP through the shared Rust sender (`Opv2Sender`, JNI
-  bridge in `crates/orchard-transport/src/android_sender_jni.rs`): FEC, pacing,
-  NACK repair and adaptive bitrate. OPV1 TCP is the fallback.
+- **Transport.** OYN2 UDP through the shared Rust sender (`Opv2Sender`, JNI
+  bridge in `crates/oyna-transport/src/android_sender_jni.rs`): FEC, pacing,
+  NACK repair and adaptive bitrate. OYN1 TCP is the fallback.
 - **Pairing.** Pinned TLS 1.3 with a certificate in the Android Keystore plus the
   `OPA1` token, the same 64-byte pairing code as the desktop hosts. The token
   also keys the UDP datagrams (`tls+udp`).
-- **Discovery.** Advertised as `_orchardpane._tcp` through `NsdManager`; the
+- **Discovery.** Advertised as `_oyna._tcp` through `NsdManager`; the
   desktop app lists it as `STREAM - PAIRED`.
 - **Consent.** A heads-up notification with Allow control / Watch only / Refuse;
   no answer in 25 s refuses. A viewer from the same address reconnecting during a
@@ -102,7 +102,7 @@ stats line on 5906. Started from the system picker, it ran on a real device:
   from the Mac after Local Network was allowed for the app.
 - **Not checked:** that the received stream decodes, behaviour over many
   minutes, motion-heavy content (the screen was mostly static; frames only
-  arrive when it changes), HEVC, and the OPV1/OPV2 protocol itself.
+  arrive when it changes), HEVC, and the OYN1/OYN2 protocol itself.
 - Gotchas: the system picker's own button is nearly invisible in dark mode, so
   the app needs its own visible button; the extension needs `CFBundleVersion`
   or installation fails.

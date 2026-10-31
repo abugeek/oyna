@@ -1,12 +1,12 @@
-OrchardPane
-Copyright (c) 2026 OrchardPane Contributors
+Oyna
+Copyright (c) 2026 Oyna Contributors
 
-OrchardPane is licensed under the MIT License (see LICENSE). The MIT License
+Oyna is licensed under the MIT License (see LICENSE). The MIT License
 does not grant any patent license.
 
 Video codecs
 
-OrchardPane does not implement, include, or redistribute an HEVC (H.265) or
+Oyna does not implement, include, or redistribute an HEVC (H.265) or
 H.264 (AVC) encoder or decoder. Video is encoded and decoded by the operating
 system or GPU hardware on each device:
 
@@ -17,10 +17,10 @@ system or GPU hardware on each device:
   (Windows client, WebView2/WebCodecs)
 
 Patent licensing for these codecs is handled by the platform and hardware
-vendors that provide them. Using OrchardPane does not grant you any HEVC or
+vendors that provide them. Using Oyna does not grant you any HEVC or
 H.264 patent license.
 
-If you build OrchardPane, or distribute a build that includes your own HEVC or
+If you build Oyna, or distribute a build that includes your own HEVC or
 H.264 encoder or decoder (for example a bundled ffmpeg or x265 build), you are
 responsible for obtaining any patent licenses that apply, from the relevant
 pool administrators (for HEVC, for example Access Advance and VCL Advance; for

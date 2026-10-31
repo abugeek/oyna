@@ -138,7 +138,7 @@ private func peerIPv4(_ fd: Int32) -> String? {
 /// the TLS exporter media keys.
 ///
 /// - `OPIP` + IPv4 (8 bytes): the old long-code bridge, control allowed.
-/// - `OPI2` + IPv4 + flags + secret32 + nonce16 (57 bytes): a device session.
+/// - `OYI2` + IPv4 + flags + secret32 + nonce16 (57 bytes): a device session.
 struct PeerOverride {
     let address: String?
     let control: Bool
@@ -439,7 +439,7 @@ final class ClientSession {
     private let approvals: ApprovalRelay?
     private let peerKey: Data?
 
-    /// An authenticated OPV2 sender reads sealed client NACKs from its UDP
+    /// An authenticated OYN2 sender reads sealed client NACKs from its UDP
     /// socket, so the client can skip the TCP control stream for repairs.
     private var udpUplinkFlags: UInt8 {
         guard udpSender != nil else { return 0 }
@@ -452,7 +452,7 @@ final class ClientSession {
         var accepted: UInt64 = 0
         var rejected: UInt64 = 0
         opv2_sender_uplink_stats(sender, &accepted, &rejected)
-        log("OPV2 UDP uplink\(final ? " (session end)" : ""): \(accepted) NACKs accepted, \(rejected) datagrams rejected")
+        log("OYN2 UDP uplink\(final ? " (session end)" : ""): \(accepted) NACKs accepted, \(rejected) datagrams rejected")
     }
 
     init(fd: Int32, options: HostOptions, mediaToken: Data?, device: CoreDevice? = nil, approvals: ApprovalRelay? = nil) {
@@ -756,7 +756,7 @@ final class ClientSession {
         writeLock.unlock()
         sendTrustRecords()
 
-        log("streaming \(width)x\(height) \(codec.label) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID), \(options.rateControl.rawValue), \(udpActive ? "UDP/OPV2" : "TCP/OPV1")")
+        log("streaming \(width)x\(height) \(codec.label) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID), \(options.rateControl.rawValue), \(udpActive ? "UDP/OYN2" : "TCP/OYN1")")
     }
 
     /// Sends signed introductions and revocations after the hello ack. The
@@ -851,7 +851,7 @@ final class ClientSession {
                         let kbps = max(1000, Int(decision.target_bitrate_bps / 1000))
                         activeBitrateKbps = kbps
                         encoder?.setBitrate(kbps: kbps)
-                        log("OPV2 ABR: \(kbps) kbps, parity \(decision.fec_parity_shards), resolution \(decision.resolution_percent)%")
+                        log("OYN2 ABR: \(kbps) kbps, parity \(decision.fec_parity_shards), resolution \(decision.resolution_percent)%")
                         if decision.reason == 1 {
                             encoder?.requestKeyframe()
                         }
@@ -931,7 +931,7 @@ final class ClientSession {
             let udp = udpSender != nil
             writeLock.unlock()
             if changed {
-                let route = encoding == .opus ? (udp ? " over OPV2 UDP" : " over TCP") : ""
+                let route = encoding == .opus ? (udp ? " over OYN2 UDP" : " over TCP") : ""
                 log("client audio: \(encoding.map { $0.capabilityName } ?? "off")\(route)")
             }
         case .clipboardRead:
@@ -1076,12 +1076,12 @@ final class ClientSession {
             }
         }
         guard let sender = udpSender else {
-            log("OPV2 UDP sender could not start; using TCP")
+            log("OYN2 UDP sender could not start; using TCP")
             return nil
         }
         let localPort = opv2_sender_local_port(sender)
         let keyed = mediaToken != nil || proxyMediaSecret != nil
-        log("OPV2 UDP sender ready for \(peer):\(port) local:\(localPort)\(keyed ? " (AES-GCM)" : "")")
+        log("OYN2 UDP sender ready for \(peer):\(port) local:\(localPort)\(keyed ? " (AES-GCM)" : "")")
         return localPort
     }
 
@@ -1091,9 +1091,9 @@ final class ClientSession {
     /// Sends one captured audio buffer in the negotiated encoding.
     ///
     /// `rebase` maps a host-clock PTS onto the video timeline (nil until the
-    /// first video frame sets the base). Opus leaves on the OPV2 sender when
+    /// first video frame sets the base). Opus leaves on the OYN2 sender when
     /// UDP is active, sealed with the session's AES-GCM key when paired, and
-    /// otherwise as OPV1 type 13 on the reliable connection. Runs on the
+    /// otherwise as OYN1 type 13 on the reliable connection. Runs on the
     /// capture (or replay) queue.
     private func handleAudio(_ samples: AudioSamples, rebase: (UInt64) -> UInt64?) {
         writeLock.lock()
@@ -1129,7 +1129,7 @@ final class ClientSession {
                                                       OpusEncoder.sampleRate, OpusEncoder.channels,
                                                       UInt32(OpusEncoder.frameMicros))
                     }
-                    if result != 0 { log("OPV2 audio send failed (code \(result))") }
+                    if result != 0 { log("OYN2 audio send failed (code \(result))") }
                 } else {
                     sendPacket(type: .audio, flags: 0,
                                payload: OpusAudioPacket(ptsMicroseconds: pts, frames: [packet]).payload)
@@ -1272,7 +1272,7 @@ final class ClientSession {
             return false
         }
         if result != 0 {
-            log("OPV2 UDP send failed (code \(result))")
+            log("OYN2 UDP send failed (code \(result))")
             return false
         }
         maybeSendTiming(frame: frame, sendHostUs: sendHostUs)

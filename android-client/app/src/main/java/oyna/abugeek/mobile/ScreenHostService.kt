@@ -51,8 +51,8 @@ import uniffi.oyna_core_ffi.Core
 import uniffi.oyna_core_ffi.TlsSession
 
 /**
- * Shares this phone's screen as an OrchardStream host: MediaProjection ->
- * MediaCodec H.264 -> OPV2 UDP (FEC, NACK repair, adaptive bitrate) or OPV1
+ * Shares this phone's screen as an OynaStream host: MediaProjection ->
+ * MediaCodec H.264 -> OYN2 UDP (FEC, NACK repair, adaptive bitrate) or OYN1
  * TCP, with optional pinned-TLS pairing, per-viewer consent, touch input
  * through [RemoteInputService], Opus playback audio, and mDNS discovery.
  *
@@ -130,7 +130,7 @@ class ScreenHostService : Service() {
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Screen sharing", NotificationManager.IMPORTANCE_LOW))
         manager.createNotificationChannel(NotificationChannel(CONSENT_CHANNEL, "Viewer requests", NotificationManager.IMPORTANCE_HIGH))
         val notification = Notification.Builder(this, CHANNEL)
-            .setContentTitle("OrchardPane is sharing this screen")
+            .setContentTitle("Oyna is sharing this screen")
             .setContentText("Viewers on your network can ask to watch. Stop sharing to end.")
             .setSmallIcon(R.drawable.ic_stat_oyna)
             .setOngoing(true)
@@ -208,8 +208,8 @@ class ScreenHostService : Service() {
                 .onSuccess { Log.i(TAG, "room pairing offer open until $it") }
                 .onFailure { Log.w(TAG, "could not open a room pairing offer", it) }
         }
-        // The consent intents carry an orchardpane:// data URI, so the filter must name its scheme.
-        val filter = IntentFilter(ACTION_CONSENT).apply { addDataScheme("orchardpane") }
+        // The consent intents carry an oyna:// data URI, so the filter must name its scheme.
+        val filter = IntentFilter(ACTION_CONSENT).apply { addDataScheme("oyna") }
         androidx.core.content.ContextCompat.registerReceiver(this, consentReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
 
         thread(name = "oyna-encode-drain") { drainEncoder(codec) }
@@ -298,7 +298,7 @@ class ScreenHostService : Service() {
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) {
-                Log.i(TAG, "advertising \"${info.serviceName}\" on _orchardpane._tcp")
+                Log.i(TAG, "advertising \"${info.serviceName}\" on _oyna._tcp")
             }
 
             override fun onRegistrationFailed(info: NsdServiceInfo, errorCode: Int) {
@@ -479,7 +479,7 @@ class ScreenHostService : Service() {
                 }
                 session.bitrateCap = request.bitrateKbps.coerceIn(1_000, MAX_BITRATE_KBPS) * 1000
                 session.currentBitrate = session.bitrateCap
-                // OPV2 UDP when the viewer asks for it; TCP video otherwise or on any failure.
+                // OYN2 UDP when the viewer asks for it; TCP video otherwise or on any failure.
                 if (request.udpPort != null && request.udpSession != null) {
                     val token = mediaToken(session)
                     val nonce = if (token != null) {
@@ -507,7 +507,7 @@ class ScreenHostService : Service() {
                 session.send(capabilitiesPacket())
                 Log.i(
                     TAG,
-                    "viewer ${request.width}x${request.height} ${if (session.sender != null) "OPV2 UDP" else "TCP"} " +
+                    "viewer ${request.width}x${request.height} ${if (session.sender != null) "OYN2 UDP" else "TCP"} " +
                         "${session.bitrateCap / 1000} kbps${if (session.viewOnly) ", watch only" else ""}" +
                         if (session.sessionNonce != null) ", per-session key" else "",
                 )
@@ -541,7 +541,7 @@ class ScreenHostService : Service() {
             session.audioOn = false
             if (synchronized(clientLock) { client } == null) audio?.stop()
             session.sender?.let { sender ->
-                sender.stats()?.let { Log.i(TAG, "OPV2 sender: ${it[0]} frames, ${it[1]} packets, ${it[3]} dropped frames, ${it[5]} retransmits") }
+                sender.stats()?.let { Log.i(TAG, "OYN2 sender: ${it[0]} frames, ${it[1]} packets, ${it[3]} dropped frames, ${it[5]} retransmits") }
                 sender.close()
             }
             runCatching { socket.close() }
@@ -645,7 +645,7 @@ class ScreenHostService : Service() {
             // Android merges PendingIntents whose Intents differ only by extras, so each
             // answer needs its own data URI as well as its own request code.
             val intent = Intent(ACTION_CONSENT).setPackage(packageName)
-                .setData(Uri.parse("orchardpane://consent/$id/$answer"))
+                .setData(Uri.parse("oyna://consent/$id/$answer"))
                 .putExtra(EXTRA_CONSENT_ID, id).putExtra(EXTRA_CONSENT_ANSWER, answer)
             val pending = PendingIntent.getBroadcast(
                 this, id * 4 + listOf("control", "remember", "watch", "refuse").indexOf(answer), intent,
@@ -681,7 +681,7 @@ class ScreenHostService : Service() {
             CONTROL_KEYFRAME -> requestKeyframe()
             CONTROL_CAPABILITIES -> session.send(capabilitiesPacket())
             CONTROL_AUDIO -> {
-                // 2 = Opus, only offered over OPV2 UDP; anything else turns audio off.
+                // 2 = Opus, only offered over OYN2 UDP; anything else turns audio off.
                 val wantOpus = value == 2 && session.sender != null && audio?.available == true
                 session.audioOn = wantOpus
                 if (wantOpus) audio?.start() else audio?.stop()
@@ -833,7 +833,7 @@ class ScreenHostService : Service() {
         ack.putShort(width.toShort()).putShort(height.toShort()).putShort(FPS.toShort())
         ack.putInt(0) // display id
         ack.putFloat(width.toFloat()).putFloat(height.toFloat())
-        ack.put(if (sender != null) 1 else 0) // transport: 1 = OPV2 UDP
+        ack.put(if (sender != null) 1 else 0) // transport: 1 = OYN2 UDP
         ack.put(0) // pointer coordinates are video pixels
         ack.putShort((sender?.localPort ?: 0).toShort())
         var flags = if (sender != null && mediaToken(session) != null) UPLINK_NACK else 0

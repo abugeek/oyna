@@ -29,7 +29,7 @@ the scrolled region is unknown; content uncovered by the shift is not there yet.
   consecutive captured frames (compute shader, ≤ 0.3 ms) producing
   `(region, dx, dy)`. ScreenCaptureKit dirty rects include moved regions but
   carry no motion vector.
-- New OPV2 type **15 `MotionHint`** (host → viewer, unreliable): frame id,
+- New OYN2 type **15 `MotionHint`** (host → viewer, unreliable): frame id,
   regions with their shift, and the input `seq` (plan 10) that caused it.
 - Viewer keeps a per-region gain model (pixels per input delta, momentum
   decay) fitted from recent hints; on new scroll input it predicts the shift,
@@ -118,7 +118,7 @@ codecs, but on the CPU; we know of no GPU-only implementation in remote desktop.
   Implemented in HLSL (Windows) and Metal (Mac), sharing one bit-exact format
   spec with a Rust reference implementation for tests.
 - Output buffers are read once by the packetizer (the single bitstream write, R4).
-- New OPV2 type **16 `Tiles`** (host → viewer, NACK-repaired like video):
+- New OYN2 type **16 `Tiles`** (host → viewer, NACK-repaired like video):
   frame id, tile coordinates, palette, runs.
 - Tile cache (as in RDP ClearCodec's glyph cache and cache-to-surface):
   tiles are hashed on the GPU; a tile the viewer already holds is sent as a
@@ -186,7 +186,7 @@ VMAF NEG + 5 points, with text unchanged (R3 tiles), and viewer GPU time ≤ 1.5
 
 - Each prototype writes `docs/verification/phase-1-research-r<N>.md` with the
   numbers and the go/no-go call.
-- All new OPV2 types (15, 16) are negotiated by capability (`motionHints`,
+- All new OYN2 types (15, 16) are negotiated by capability (`motionHints`,
   `textLayer`) like plan 10's; nothing changes for older peers.
 - Order: R3 first (largest expected gain for the "sharp text" goal, and R4
   depends on it), then R1, R2, R4.

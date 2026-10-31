@@ -6,7 +6,7 @@ public enum WireError: Error, LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .malformed(let reason): "Invalid OPV1 stream: \(reason)"
+        case .malformed(let reason): "Invalid OYN1 stream: \(reason)"
         case .rejected(let status):
             switch status {
             case 1: "The host is busy."

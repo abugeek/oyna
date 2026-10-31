@@ -1,6 +1,6 @@
 //! Pairs with a remote host and checks that a device session carries video.
 //!
-//! `cargo run -p orchardpane-device --example pair_remote -- 192.168.1.3 5901`
+//! `cargo run -p oyna-device --example pair_remote -- 192.168.1.3 5901`
 
 #![allow(clippy::unwrap_used)]
 
@@ -53,7 +53,7 @@ impl PairingPrompt for Person {
             "compare: {} from {} emblem {:?}/{:?}",
             request.digits, request.peer_name, emblem.shapes, emblem.colors
         );
-        let typed = std::env::var_os("ORCHARD_TYPE_CODE").is_some();
+        let typed = std::env::var_os("OYNA_TYPE_CODE").is_some();
         let digits = request.digits;
         Box::pin(async move {
             if typed {
@@ -93,7 +93,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port: u16 = args.next().map_or(5901, |p| p.parse().unwrap());
     let address = format!("{host}:{port}");
 
-    let dir = match std::env::var_os("ORCHARD_DEVICE_DIR") {
+    let dir = match std::env::var_os("OYNA_DEVICE_DIR") {
         Some(path) => PathBuf::from(path),
         None => tempfile::tempdir()?.keep(),
     };
@@ -115,7 +115,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Platform::Windows,
     )?);
 
-    if std::env::var_os("ORCHARD_SKIP_PAIR").is_none() {
+    if std::env::var_os("OYNA_SKIP_PAIR").is_none() {
         let stream = TcpStream::connect(&address).await?;
         let peer = pair_with(stream, &runtime, &Person).await?;
         println!("paired with {} (platform {:?})", peer.name, peer.platform);

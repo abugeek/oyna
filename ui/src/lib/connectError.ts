@@ -30,7 +30,7 @@ export function explainConnectError(raw: string, host: string): FriendlyConnectE
   if (text.includes("refused") || text.includes("10061")) {
     return {
       title: `Nothing is listening on ${host}.`,
-      hint: "Open OrchardPane on that computer and start hosting, then try again. The default port is 5901.",
+      hint: "Open Oyna on that computer and start hosting, then try again. The default port is 5901.",
     };
   }
   if (
@@ -40,7 +40,7 @@ export function explainConnectError(raw: string, host: string): FriendlyConnectE
   ) {
     return {
       title: `${host} did not respond.`,
-      hint: "Make sure both devices are on the same network, the host is awake, and your firewall allows OrchardPane.",
+      hint: "Make sure both devices are on the same network, the host is awake, and your firewall allows Oyna.",
     };
   }
   return { title: raw || "Could not connect.", hint: "Check the address and try again." };

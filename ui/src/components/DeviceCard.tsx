@@ -257,7 +257,7 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
               fontWeight: 500,
             }}
           >
-            {isStream ? "OrchardStream" : "RFB"}
+            {isStream ? "OynaStream" : "RFB"}
           </span>
 
           {/* Resolution Badge */}

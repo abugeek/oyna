@@ -1,15 +1,15 @@
-# Task 08: OrchardStream — Ultra-Low-Latency Native Streaming & Broadcasting Engine
+# Task 08: OynaStream — Ultra-Low-Latency Native Streaming & Broadcasting Engine
 
 ## 1. Objective
-Deliver the **highest visual quality, lowest latency (<5ms LAN), and most bandwidth-efficient screen sharing engine in its class** when streaming between two devices running OrchardPane (e.g., sharing a Windows PC screen to another Windows PC or Mac at 1080p/1440p/4K 60–144Hz).
+Deliver the **highest visual quality, lowest latency (<5ms LAN), and most bandwidth-efficient screen sharing engine in its class** when streaming between two devices running Oyna (e.g., sharing a Windows PC screen to another Windows PC or Mac at 1080p/1440p/4K 60–144Hz).
 
-While **RFB 3.8 / VNC (`:5900`)** (Tasks 05 & 07) provides universal agentless compatibility with macOS built-in Screen Sharing and legacy VNC servers, traditional TCP-based VNC cannot match hardware GPU video + modern UDP/QUIC transport for high-motion 4K desktop sharing or 1-to-many LAN broadcasting. **OrchardStream** introduces a dual-stack architecture that automatically upgrades OrchardPane-to-OrchardPane sessions to a next-generation hybrid streaming protocol.
+While **RFB 3.8 / VNC (`:5900`)** (Tasks 05 & 07) provides universal agentless compatibility with macOS built-in Screen Sharing and legacy VNC servers, traditional TCP-based VNC cannot match hardware GPU video + modern UDP/QUIC transport for high-motion 4K desktop sharing or 1-to-many LAN broadcasting. **OynaStream** introduces a dual-stack architecture that automatically upgrades Oyna-to-Oyna sessions to a next-generation hybrid streaming protocol.
 
 ---
 
-## 2. Why Existing Remote Desktop Apps Fall Short (And How OrchardStream Beats Them)
+## 2. Why Existing Remote Desktop Apps Fall Short (And How OynaStream Beats Them)
 
-| Competitor / Protocol | Primary Weakness | How **OrchardStream** Solves It |
+| Competitor / Protocol | Primary Weakness | How **OynaStream** Solves It |
 | :--- | :--- | :--- |
 | **TightVNC / UltraVNC / RealVNC** | CPU-only zlib/JPEG encoding over single TCP stream; head-of-line blocking; 15–30fps cap at 4K; no audio. | GPU zero-copy capture + QUIC datagrams/streams + hardware NVENC/AMF/QSV/VideoToolbox + WebGPU Lanczos3 rendering. |
 | **Parsec / Moonlight** | Designed for gaming (chroma 4:2:0 subsampling blurs red/blue IDE text on dark backgrounds); Windows-host-only or requires proprietary cloud account login. | **Hybrid Chroma 4:4:4 + Lossless Text Tile Overlay**; 100% local LAN peer-to-peer with zero cloud account required; works as Host on Windows, macOS, and Linux. |
@@ -17,7 +17,7 @@ While **RFB 3.8 / VNC (`:5900`)** (Tasks 05 & 07) provides universal agentless c
 
 ---
 
-## 3. OrchardStream Hybrid Architecture (`crates/orchard-stream`)
+## 3. OynaStream Hybrid Architecture (`crates/oyna-stream`)
 
 ```mermaid
 flowchart LR
@@ -49,7 +49,7 @@ flowchart LR
 1. **Content-Adaptive Hybrid Encoding (Video + Lossless Text Refinement)**:
    - Pure video encoders (H.264/HEVC 4:2:0) compress full-screen motion (scrolling, video playback, 3D viewports) into a fraction of a megabit, but 4:2:0 chroma subsampling slightly softens 1px colored syntax-highlighted code in IDEs.
    - Pure tile encoders (ZRLE / Zstd) keep text 100% bit-exact lossless, but spike bandwidth during full-screen video or window dragging.
-   - **OrchardStream combines both**:
+   - **OynaStream combines both**:
      - **During motion**: Streams ultra-low-latency hardware-encoded H.264/HEVC/AV1 `Intra-Refresh` P-frames (zero B-frame delay, `<2ms` encode time).
      - **120ms after a 64×64 tile settles (stops moving)**: Sends a tiny background **Lossless Zstd 4:4:4 RGBA refinement tile** for dirty text regions so static desktop/code text becomes **100% mathematically lossless** within 120ms of stopping a scroll!
      - If the GPU supports native **HEVC 4:4:4 / AV1 4:4:4** hardware encoding, enables 4:4:4 directly in hardware.
@@ -58,18 +58,18 @@ flowchart LR
    - **Stream 0 (Highest Priority, Reliable)**: Mouse pointer coordinates, keyboard events, and cursor shape updates—never blocked behind a large video keyframe!
    - **QUIC Datagrams / Per-Frame Unidirectional Streams**: Video frames and Opus audio packets. If a packet is lost on Wi-Fi, the next frame doesn't stall waiting for TCP retransmission; the encoder uses reference-frame invalidation (RFI) or intra-refresh.
    - **Stream 2 (Background Priority, Reliable)**: Clipboard sync and drag-and-drop file transfer chunks.
-   - **Built-in TLS 1.3 Encryption**: Every OrchardStream connection is end-to-end encrypted with TLS 1.3 and authenticated via pinned peer certificate fingerprints + SPAKE2 / Argon2id password/PIN verification.
+   - **Built-in TLS 1.3 Encryption**: Every OynaStream connection is end-to-end encrypted with TLS 1.3 and authenticated via pinned peer certificate fingerprints + SPAKE2 / Argon2id password/PIN verification.
 
 3. **Efficient 1-to-Many LAN Screen Broadcasting (Presentation / Classroom / Studio Mode)**:
-   - When the host enables **Broadcast Mode**, OrchardStream encodes the screen **once** on the GPU and transmits RTP/QUIC-framed packets over a local multicast group (`239.255.77.88:5991`) with lightweight XOR / Reed-Solomon Forward Error Correction (FEC) (plus unicast fallback for Wi-Fi APs that filter multicast).
+   - When the host enables **Broadcast Mode**, OynaStream encodes the screen **once** on the GPU and transmits RTP/QUIC-framed packets over a local multicast group (`239.255.77.88:5991`) with lightweight XOR / Reed-Solomon Forward Error Correction (FEC) (plus unicast fallback for Wi-Fi APs that filter multicast).
    - 10+ Windows/Mac viewers on the same LAN can watch a 4K60 presentation while the host PC's CPU/GPU and network upload only work as hard as streaming to a single viewer!
 
 ---
 
 ## 4. Step-by-Step Implementation Plan
 
-### Step 1: Create `crates/orchard-stream` with QUIC Transport (`quinn` + `rustls`)
-1. Add `crates/orchard-stream` to the workspace with dependencies:
+### Step 1: Create `crates/oyna-stream` with QUIC Transport (`quinn` + `rustls`)
+1. Add `crates/oyna-stream` to the workspace with dependencies:
    - `quinn = "0.11"`, `rustls = "0.23"`, `rcgen = "0.13"` (for self-signed peer identity certificates), `zstd = "0.13"`, `lz4_flex = "0.11"`.
 2. Define the multiplexed channel protocol:
    - `ControlMessage` (Handshake, Auth, DisplayConfig, InputEvent, QoSFeedback, Ping/Pong RTT).
@@ -77,7 +77,7 @@ flowchart LR
    - `LosslessTilePacket` (`frame_id: u64`, `x: u16`, `y: u16`, `w: u16`, `h: u16`, `zstd_bgra: Bytes`).
 
 ### Step 2: Implement Fast Zstd + SIMD Delta-Tile Codec (Zero External Driver Baseline)
-1. Implement `ZstdDeltaTileEncoder` and `ZstdDeltaTileDecoder` in `crates/orchard-stream/src/tile_codec.rs`:
+1. Implement `ZstdDeltaTileEncoder` and `ZstdDeltaTileDecoder` in `crates/oyna-stream/src/tile_codec.rs`:
    - Computes XOR delta between the current 64×64 tile and the previous frame's 64×64 tile at `(x, y)` (for subtle cursor/blinking-caret/typing changes, 98% of bytes in the XOR delta are `0x00`!).
    - Compresses the XOR delta with `zstd` level 1 (or `lz4_flex` in Ultra-Low-Latency mode at `>4 GB/s` per core).
    - Achieves **5–8× faster encoding and 30–50% smaller payloads than RFC 6143 ZRLE/Zlib** with zero GPU codec dependencies!
@@ -102,7 +102,7 @@ Add real-time closed-loop feedback (`QoSFeedback` sent every 250ms from viewer t
 ---
 
 ## 5. Verification & Acceptance Criteria
-- [ ] Connecting two OrchardPane instances automatically negotiates `OrchardStream (QUIC)` while falling back seamlessly to `RFB 3.8 (:5900)` when connecting to agentless macOS Screen Sharing or third-party VNC servers.
+- [ ] Connecting two Oyna instances automatically negotiates `OynaStream (QUIC)` while falling back seamlessly to `RFB 3.8 (:5900)` when connecting to agentless macOS Screen Sharing or third-party VNC servers.
 - [ ] Static code/text on a 4K Windows-to-Windows stream renders 100% pixel-identical to the source display via lossless tile refinement.
 - [ ] End-to-end glass-to-glass latency over Gigabit Ethernet / Wi-Fi 6 measures `<8ms` at 1080p60 and `<14ms` at 4K60.
 - [ ] Enabling **LAN Broadcast Mode** allows 3+ viewers to watch the host screen simultaneously with constant host CPU/GPU usage.

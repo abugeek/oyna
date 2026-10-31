@@ -154,7 +154,7 @@ export function HostControlPanel() {
               ? "Windows PC"
               : currentPlatform === "macos"
                 ? "Mac"
-                : "OrchardPane"}
+                : "Oyna"}
           </h3>
           <p>{currentPlatform === "web" ? c.unavailable : currentPlatform}</p>
         </div>

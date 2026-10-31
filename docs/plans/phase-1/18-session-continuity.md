@@ -50,12 +50,12 @@ several simultaneous controllers.
    `crates/device` (rustls ticketer + client session store) and exposed through
    `core-ffi` for the Apple/Android paths later.
 4. **Continue the same session.** After the first hello ack the host sends
-   OPV1 type **34 `RESUME_TOKEN`** (32 random bytes). After a drop the viewer
-   opens the resumed TLS connection and sends OPV1 type **35 `RESUME`** with the
+   OYN1 type **34 `RESUME_TOKEN`** (32 random bytes). After a drop the viewer
+   opens the resumed TLS connection and sends OYN1 type **35 `RESUME`** with the
    token instead of a hello. The host accepts it only from the same identity
    key, within 60 s of the drop, once; it reattaches the retained session
    (display streams, permissions, one-off timer and control delay **keep
-   running**, clipboard/transfer state), sends new OPV2 session ids derived
+   running**, clipboard/transfer state), sends new OYN2 session ids derived
    from the new exporter, and an LTR refresh or key frame. Otherwise the viewer
    falls back to a full connect.
 5. **Host side while waiting.** For up to 60 s after a drop the host keeps the
@@ -95,8 +95,8 @@ several simultaneous controllers.
 
 | Channel | Number | Name | Capability |
 |---|---|---|---|
-| OPV1 type | 34 | `RESUME_TOKEN` (host → viewer) | `resume` |
-| OPV1 type | 35 | `RESUME` (viewer → host, first message after TLS) | `resume` |
+| OYN1 type | 34 | `RESUME_TOKEN` (host → viewer) | `resume` |
+| OYN1 type | 35 | `RESUME` (viewer → host, first message after TLS) | `resume` |
 | Hello ack status | 4 | `IN_USE` (trusted requesters only) | `takeover` |
 | Hello flag | `0x08` | `TAKEOVER` | `takeover` |
 

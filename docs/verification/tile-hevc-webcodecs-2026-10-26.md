@@ -2,9 +2,9 @@
 
 Question: can stream tiles decode HEVC with WebCodecs, as they do H.264?
 
-Setup: the Windows host (`target/release/orchardpane-win-host.exe`, `--view-only`,
+Setup: the Windows host (`target/release/oyna-win-host.exe`, `--view-only`,
 port 5951) on this PC, a tile in the Tauri app (WebView2) connecting to it over
-OPV2 UDP. The WebView reports a hardware HEVC decoder
+OYN2 UDP. The WebView reports a hardware HEVC decoder
 (`VideoDecoder.isConfigSupported("hvc1.1.6.L120.B0", prefer-hardware)`), and the host
 negotiated HEVC at 1280x720@60 when asked.
 

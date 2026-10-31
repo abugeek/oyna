@@ -93,7 +93,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const audioEnabledRef = useRef(false);
   const audioPlayerRef = useRef<TileOpusPlayer | null>(null);
 
-  // OrchardStream Decoding Refs
+  // OynaStream Decoding Refs
   const decoderRef = useRef<VideoDecoder | null>(null);
   const decoderReadyRef = useRef(false);
   const pendingEncodedRef = useRef<
@@ -286,7 +286,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
     return () => window.clearInterval(timer);
   }, [streamId]);
 
-  // Handle OrchardStream Setup
+  // Handle OynaStream Setup
   useEffect(() => {
     let cancelled = false;
 
@@ -491,7 +491,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
 
   const handlePointerMove = (e: ReactMouseEvent<HTMLCanvasElement>) => {
     if (mode === "game" && isPointerLocked) {
-      // Relative movement for gaming (action 4 in OrchardStream protocol)
+      // Relative movement for gaming (action 4 in OynaStream protocol)
       void ipc("send_oyna_pointer", {
         x: e.movementX & 0xffff,
         y: e.movementY & 0xffff,

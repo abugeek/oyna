@@ -3,14 +3,14 @@ import Network
 import Testing
 @testable import OynaStreamCore
 
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["ORCHARD_PAIRED_TEST"] == "1"))
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["OYNA_PAIRED_TEST"] == "1"))
 struct PairedIntegrationTests: Sendable {
     @Test func validKeyDecryptsVideoAndWrongKeyIsRejected() async throws {
-        let path = ProcessInfo.processInfo.environment["ORCHARD_PAIRING_FILE"] ?? "/tmp/orchard-pairing.key"
+        let path = ProcessInfo.processInfo.environment["OYNA_PAIRING_FILE"] ?? "/tmp/orchard-pairing.key"
         let code = try String(contentsOfFile: path, encoding: .utf8)
         let key = try #require(PairingCode.key(from: code))
         let data = try await probe(key: key)
-        #expect(data.starts(with: Data("OPV1".utf8)))
+        #expect(data.starts(with: Data("OYN1".utf8)))
         await #expect(throws: (any Error).self) { try await probe(key: Data(repeating: 0xf0, count: 64)) }
         var badToken = key
         badToken[63] ^= 0xff

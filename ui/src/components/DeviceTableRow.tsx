@@ -96,7 +96,7 @@ export const DeviceTableRow: React.FC<DeviceTableRowProps> = ({
             borderRadius: tokens.radius.pill,
           }}
         >
-          {device.protocol === "oyna-stream" ? "OrchardStream" : "RFB"}
+          {device.protocol === "oyna-stream" ? "OynaStream" : "RFB"}
         </span>
         {device.width && device.height && (
           <span style={{ fontSize: 11, color: tokens.colors.textMuted }}>

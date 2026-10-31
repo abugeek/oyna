@@ -13,7 +13,7 @@ interface Props {
   isWebGpu: boolean;
   filterModeLabel: string;
   metrics: StreamingMetrics | null;
-  /** Per-stage p50/p95/p99 when the source exposes OPV1 timing. */
+  /** Per-stage p50/p95/p99 when the source exposes OYN1 timing. */
   stageRows?: StageRow[];
 }
 

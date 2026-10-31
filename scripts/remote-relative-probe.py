@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Send OPV1 relative-mouse packets from a remote machine to a Windows host.
+"""Send OYN1 relative-mouse packets from a remote machine to a Windows host.
 
 This is a small, dependency-free probe for the action-4 pointer-lock path. It
 does not receive media (UDP media is advertised so TCP stays free for input).
@@ -22,7 +22,7 @@ import struct
 import sys
 import time
 
-MAGIC = b"OPV1"
+MAGIC = b"OYN1"
 TYPE_HELLO = 1
 TYPE_ACK = 2
 TYPE_MOUSE = 4
@@ -64,7 +64,7 @@ def hello(udp_port: int, udp_session: int) -> bytes:
 
 
 def mouse(dx: int, dy: int, buttons: int = 0, action: int = 4) -> bytes:
-    # 12-byte OPV1 mouse payload: x, y, buttons, action, two reserved bytes,
+    # 12-byte OYN1 mouse payload: x, y, buttons, action, two reserved bytes,
     # scroll_x, scroll_y. Action 4 reinterprets x/y as signed deltas.
     payload = (
         struct.pack(">HHBB", dx & 0xFFFF, dy & 0xFFFF, buttons & 0xFF, action & 0xFF)

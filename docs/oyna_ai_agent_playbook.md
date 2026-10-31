@@ -1,8 +1,8 @@
-# OrchardPane: Architecture Blueprint & Step-by-Step AI Agent Prompt Playbook
+# Oyna: Architecture Blueprint & Step-by-Step AI Agent Prompt Playbook
 
 ## 1. Executive Summary & Project Identity
 
-**Project Name**: **OrchardPane** (verified unoccupied across GitHub, [crates.io](https://www.google.com/search?q=https%3A%2F%2Fcrates.io%2F), and web registries)  
+**Project Name**: **Oyna** (verified unoccupied across GitHub, [crates.io](https://www.google.com/search?q=https%3A%2F%2Fcrates.io%2F), and web registries)  
 **Concept**: A lightweight, native-performance, cross-platform open-source remote desktop app engineered specifically to control a cluster of headless **Apple Mac Minis** from a **Windows** workstation using macOS's built-in Screen Sharing (`TCP :5900`) — while delivering a fluid, native macOS user experience on Windows.
 
 | Architectural Layer | Selected Technology | Why It Outperforms TightVNC on Windows → Mac |
@@ -14,27 +14,27 @@
 | **LAN Auto-Discovery** | [mdns-sd](https://www.google.com/search?q=https%3A%2F%2Fcrates.io%2Fcrates%2Fmdns-sd) (`_rfb._tcp.local.`) | Automatically finds both headless Mac Minis via Bonjour without static IP configuration and measures live `:5900` TCP latency. |
 | **Headless Retina Companion** | [BetterDisplay](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fwaydabber%2Fbetterdisplay) / [FreeDisplay](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fhuberdf%2FFreeDisplay) | Creates a virtual HiDPI display on each headless Mac Mini so macOS enables full Metal GPU hardware acceleration without physical HDMI monitors. |
 
-## 2. Why TightVNC Struggles with Headless Mac Minis (And How OrchardPane Fixes It)
+## 2. Why TightVNC Struggles with Headless Mac Minis (And How Oyna Fixes It)
 
 1. **Apple's `RFB 003.889` Handshake & Security Type 30 (`0x1E`)**:
    - macOS's built-in Screen Sharing server sends the non-standard banner `RFB 003.889\n` ([noVNC Issue #58](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fnovnc%2FnoVNC%2Fissues%2F58), [TigerVNC Issue #51](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FTigerVNC%2Ftigervnc%2Fissues%2F51)). When you connect with a legacy VNC password (Security Type 2), macOS throttles session capabilities and requires enabling the insecure legacy "VNC viewers may control screen with password" checkbox.
-   - **OrchardPane** implements **Security Type 30 (Apple Remote Desktop Diffie-Hellman)**: a 1024-bit Diffie-Hellman key exchange (`g`, `p`, `A`), MD5 shared-secret hashing, and AES-128-ECB encryption of your 64-byte padded macOS username and password.
+   - **Oyna** implements **Security Type 30 (Apple Remote Desktop Diffie-Hellman)**: a 1024-bit Diffie-Hellman key exchange (`g`, `p`, `A`), MD5 shared-secret hashing, and AES-128-ECB encryption of your 64-byte padded macOS username and password.
 2. **Persistent Zlib / ZRLE Dictionary State**:
    - macOS Screen Sharing compresses dirty 64x64 tiles using **ZRLE (Encoding 16)** and **Zlib (Encoding 6)** over a single continuous `zlib` dictionary per connection.
 3. **Windows-to-Mac Input Friction**:
-   - On Windows, physical muscle memory uses `Ctrl+C`/`Ctrl+V`, discrete 120-unit mouse wheel notches, and `Alt+Tab`. OrchardPane's `mac-input-bridge` crate translates Windows modifiers into macOS `Command (⌘)` (`0xFFE7`) and `Option (⌥)` (`0xFFE9`), keeps `Right Ctrl` as genuine Unix `Control (⌃)` (`0xFFE4`) for `Ctrl+C` in Terminal, and runs a 120Hz exponential-decay kinetic scroll physics loop.
+   - On Windows, physical muscle memory uses `Ctrl+C`/`Ctrl+V`, discrete 120-unit mouse wheel notches, and `Alt+Tab`. Oyna's `mac-input-bridge` crate translates Windows modifiers into macOS `Command (⌘)` (`0xFFE7`) and `Option (⌥)` (`0xFFE9`), keeps `Right Ctrl` as genuine Unix `Control (⌃)` (`0xFFE4`) for `Ctrl+C` in Terminal, and runs a 120Hz exponential-decay kinetic scroll physics loop.
 4. **Headless Mac Mini GPU Throttling**:
    - When a Mac Mini boots with no monitor plugged in, macOS disables the hardware display pipeline and locks the screen to `1024x768` at 30Hz. Installing [BetterDisplay](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fwaydabber%2Fbetterdisplay) or [FreeDisplay](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fhuberdf%2FFreeDisplay) on each Mac Mini (or plugging in a $5 HDMI 4K dummy plug) activates a virtual `2560x1440 HiDPI` Retina framebuffer with full Metal GPU acceleration.
 
 ## 3. Step-by-Step AI Coding Agent Prompt Playbook
 
-Use these 10 sequential prompts in **Cursor**, **Claude Code**, **Windsurf**, or **Cline** after running `python orchardpane_bootstrap.py` to build, expand, and package **OrchardPane** on your Windows PC.
+Use these 10 sequential prompts in **Cursor**, **Claude Code**, **Windsurf**, or **Cline** after running `python oyna_bootstrap.py` to build, expand, and package **Oyna** on your Windows PC.
 
 ### Phase 1: Workspace Initialization & Verification
 Paste this prompt first so your AI coding agent indexes the scaffolded repository and verifies the Rust workspace:
 
 > **Prompt 1 — Verify Workspace & Core Unit Tests**  
-> "Inspect the `orchardpane` workspace generated by `orchardpane_bootstrap.py`. Review `Cargo.toml`, `crates/rfb-protocol`, `crates/mac-input-bridge`, `crates/bonjour-discovery`, and `src-tauri`. Run `cargo test --workspace --exclude orchardpane-tauri` to verify all unit tests pass, and add comprehensive unit tests for `authenticate_apple_ard` packet framing and `FrameDecoder::blit_rect` boundary clipping."
+> "Inspect the `oyna` workspace generated by `oyna_bootstrap.py`. Review `Cargo.toml`, `crates/rfb-protocol`, `crates/mac-input-bridge`, `crates/bonjour-discovery`, and `src-tauri`. Run `cargo test --workspace --exclude oyna-tauri` to verify all unit tests pass, and add comprehensive unit tests for `authenticate_apple_ard` packet framing and `FrameDecoder::blit_rect` boundary clipping."
 
 ### Phase 2: Complete ZRLE & Tight + JPEG Turbo Decoder (`crates/rfb-protocol`)
 macOS Screen Sharing uses ZRLE subencodings (`0..=127` for raw/solid/packed palettes and `128..=255` for plain and palette RLE) as well as Apple's adaptive JPEG frames:
@@ -52,17 +52,17 @@ macOS Screen Sharing uses ZRLE subencodings (`0..=127` for raw/solid/packed pale
 If a Mac Mini has multiple virtual displays, macOS sends `ExtendedDesktopSize (-308)`:
 
 > **Prompt 3 — ExtendedDesktopSize (`-308`) & ContinuousUpdates (`-313`)**  
-> "In `crates/rfb-protocol`, implement support for the `ContinuousUpdates (-313)` server message (`EnableContinuousUpdates` client message type `150`) and `ExtendedDesktopSize (-308)` pseudo-encoding. When the server sends `EndOfContinuousUpdates` (message type `150`), automatically enable continuous updates for `(0, 0, width, height)` so OrchardPane achieves 60fps push-based frame delivery without polling latency."
+> "In `crates/rfb-protocol`, implement support for the `ContinuousUpdates (-313)` server message (`EnableContinuousUpdates` client message type `150`) and `ExtendedDesktopSize (-308)` pseudo-encoding. When the server sends `EndOfContinuousUpdates` (message type `150`), automatically enable continuous updates for `(0, 0, width, height)` so Oyna achieves 60fps push-based frame delivery without polling latency."
 
 ### Phase 4: Low-Level Windows Hook for Native Mac Shortcuts (`src-tauri` + `mac-input-bridge`)
 By default, Windows intercepts `Win+Space`, `Alt+Tab`, and `Win+Tab` before a normal window can see them:
 
 > **Prompt 4 — Windows Low-Level Keyboard Hook (`WH_KEYBOARD_LL`) when Viewport is Focused**  
-> "In `crates/mac-input-bridge` and `src-tauri`, add a Windows-only module (`#[cfg(target_os = "windows")]`) using the `windows` crate (`SetWindowsHookExW` with `WH_KEYBOARD_LL`) that activates **only** when the OrchardPane window is focused and the cursor is inside the Mac viewport. Intercept:  
+> "In `crates/mac-input-bridge` and `src-tauri`, add a Windows-only module (`#[cfg(target_os = "windows")]`) using the `windows` crate (`SetWindowsHookExW` with `WH_KEYBOARD_LL`) that activates **only** when the Oyna window is focused and the cursor is inside the Mac viewport. Intercept:  
 > - `Alt + Tab` -> send `Command (⌘) + Tab` to the active Mac Mini (switches macOS apps instead of Windows apps).  
 > - `Win + Space` or `Alt + Space` -> send `Command (⌘) + Space` (opens macOS Spotlight).  
 > - `Ctrl + Win + Left/Right` -> send `Control (⌃) + Left/Right` (switches macOS Spaces).  
-> - `Ctrl + Backtick (\`)` -> handled locally by OrchardPane to flip active focus between Mac Mini #1 and Mac Mini #2.  
+> - `Ctrl + Backtick (\`)` -> handled locally by Oyna to flip active focus between Mac Mini #1 and Mac Mini #2.  
 > Ensure the hook cleanly releases all pressed modifiers on focus loss (`WM_KILLFOCUS`) so keys never stick on the remote Mac."
 
 ### Phase 5: 120Hz Trackpad Inertia & Pixel-Smooth Scroll Synthesizer
@@ -83,7 +83,7 @@ Networked mouse cursors feel sluggish when you wait for the remote server to rep
 > "In `crates/rfb-protocol/src/decoder.rs`, parse `RichCursor (-239)` bitmaps + bitmasks into an RGBA cursor sprite with hotspot `(x, y)` and emit it to the frontend via a dedicated Tauri event `mac-cursor-shape`. Hide the remote framebuffer cursor via `CursorPos (-232)` and set the HTML canvas CSS `cursor: url(...) x y, auto` so the macOS pointer moves at the Windows monitor's native 120Hz/144Hz refresh rate with 0ms perceived latency."
 
 ### Phase 8: Dual-Mac "Stage Manager" & Universal Control Edge-Switching
-Since you have **two headless Mac Minis**, OrchardPane can switch between them just by sliding your mouse to the edge or pressing `Ctrl + Backtick`:
+Since you have **two headless Mac Minis**, Oyna can switch between them just by sliding your mouse to the edge or pressing `Ctrl + Backtick`:
 
 > **Prompt 8 — Live Dual-Mac Stage Manager & Screen-Edge Portal ("Universal Control")**  
 > "Enhance `src-tauri` and `ui/` so both Mac Mini #1 and Mac Mini #2 remain connected concurrently:  
@@ -94,7 +94,7 @@ Since you have **two headless Mac Minis**, OrchardPane can switch between them j
 ### Phase 9: Bidirectional Clipboard & Credential Keychain (`windows-credentials`)
 
 > **Prompt 9 — Bidirectional Clipboard Sync & Windows Credential Manager**  
-> "Add automatic bidirectional clipboard synchronization between Windows (`arboard` or `tauri-plugin-clipboard-manager`) and the active Mac Mini (`ClientCutText` type `6` / `ServerCutText` type `3`) whenever the OrchardPane window gains or loses focus. Store each Mac Mini's Apple Remote Desktop username and password securely in the native Windows Credential Locker using the `keyring` crate so reconnects on startup are 1-click."
+> "Add automatic bidirectional clipboard synchronization between Windows (`arboard` or `tauri-plugin-clipboard-manager`) and the active Mac Mini (`ClientCutText` type `6` / `ServerCutText` type `3`) whenever the Oyna window gains or loses focus. Store each Mac Mini's Apple Remote Desktop username and password securely in the native Windows Credential Locker using the `keyring` crate so reconnects on startup are 1-click."
 
 ### Phase 10: Native Windows Installer & GitHub Open-Source Release Pipeline
 
@@ -107,7 +107,7 @@ To unlock 60fps Metal GPU hardware acceleration and crisp Retina text on your tw
 
 1. **Enable Built-In Screen Sharing**:
    - Open **System Settings → General → Sharing → Screen Sharing** and toggle it **ON**.
-   - Click the `(i)` info button: leave **"Allow access for: All users (or Administrators)"** enabled so OrchardPane can authenticate via **Apple Remote Desktop Diffie-Hellman (Security Type 30)** using your normal macOS login.
+   - Click the `(i)` info button: leave **"Allow access for: All users (or Administrators)"** enabled so Oyna can authenticate via **Apple Remote Desktop Diffie-Hellman (Security Type 30)** using your normal macOS login.
 2. **Add a Virtual HiDPI Display (Eliminates 1024x768 Software Rendering)**:
    - Install [BetterDisplay](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fwaydabber%2Fbetterdisplay) (`brew install --cask betterdisplay`) or the open-source [FreeDisplay](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fhuberdf%2FFreeDisplay) on both Mac Minis.
    - Create a **Virtual Screen** with aspect ratio `16:9` (matching your Windows monitor), enable **HiDPI**, set resolution to `1920x1080 HiDPI` or `2560x1440 HiDPI`, and check **"Connect virtual screen at login"**.

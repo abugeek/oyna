@@ -16,12 +16,12 @@ leaving the session idle costs almost nothing; a lost packet causes no visible
 stall longer than 200 ms at 3% loss.
 
 **Non-goals:** delay-based congestion control and FEC tuning (Phase 2); QUIC;
-lossless tile refinement (`crates/orchard-stream` text tiles); 4:4:4 chroma;
+lossless tile refinement (`crates/oyna-stream` text tiles); 4:4:4 chroma;
 HDR; game-mode tuning; the Android and iOS hosts.
 
 ## Current state (verified)
 
-- **Mac encoder** (`macos-host/Sources/OrchardPaneHost/Encoder.swift`):
+- **Mac encoder** (`macos-host/Sources/OynaHost/Encoder.swift`):
   `RealTime = true`, `AllowFrameReordering = false`,
   **`AllowTemporalCompression = false`** (line 225, commented as "no temporal
   layers"; Apple documents this key as "key frames only" when false),
@@ -40,7 +40,7 @@ HDR; game-mode tuning; the Android and iOS hosts.
 - **Viewer recovery:** NACK every 2 ms, feedback every 100 ms, ping every 1 s
   (`stream_client.rs` lines 71–72, 1628); keyframe request (control 1) after an
   unrecoverable frame.
-- **ABR:** `crates/orchard-transport/src/abr.rs`; `idle_reports_do_not_step_resolution` test exists.
+- **ABR:** `crates/oyna-transport/src/abr.rs`; `idle_reports_do_not_step_resolution` test exists.
 - **Audio:** Opus 48 kHz stereo at 192 kbps (`crates/windows-host/src/opus.rs`
   `DEFAULT_BITRATE_BPS`, "same target as the macOS host"); no DTX/silence suppression found.
 - No measurement exists for "sharp within 0.5 s" or idle bitrate (the
@@ -118,9 +118,9 @@ uses the matching colour space (plan 04).
   negotiated codec.
 - The host keeps a map from frame PTS to the LTR token VideoToolbox attached
   (`RequireLTRAcknowledgementToken`); no token goes on the wire. On UDP
-  sessions the viewer sends the **already reserved, unused OPV2 type 7
-  `LtrAck`** (`crates/orchard-transport/src/packet.rs`) carrying the frame id
-  and PTS, at most 10/s; on TCP-only sessions it sends **OPV1 control command
+  sessions the viewer sends the **already reserved, unused OYN2 type 7
+  `LtrAck`** (`crates/oyna-transport/src/packet.rs`) carrying the frame id
+  and PTS, at most 10/s; on TCP-only sessions it sends **OYN1 control command
   24 `LTR_ACK`** (value = low 32 bits of the frame's PTS in µs). The host turns
   the PTS back into a token.
 - On an unrecoverable frame the viewer sends control 1 (request keyframe) as
@@ -185,7 +185,7 @@ idle signal, retained last buffer); `crates/host/src/{session.rs, capabilities.r
 
 ## Test plan
 
-- Unit: as listed; `cargo test --workspace --exclude orchardpane-tauri`.
+- Unit: as listed; `cargo test --workspace --exclude oyna-tauri`.
 - Hardware: Mac mini → Windows PC (WinUI and Tauri), Ethernet, 5 GHz, throttled 2.4 GHz.
 - Measure against targets: text sharp within 0.5 s; idle < 100 kbps; no freeze
   > 200 ms at 3% random loss; picture back ≤ 300 ms after a 1 s drop; host CPU
@@ -194,7 +194,7 @@ idle signal, retained last buffer); `crates/host/src/{session.rs, capabilities.r
 
 ## Compatibility and rollback
 
-Encoder changes are invisible on the wire (OPV1/OPV2 carry the same access
+Encoder changes are invisible on the wire (OYN1/OYN2 carry the same access
 units; old viewers decode P-frames already, they receive them from the Windows
 host today). Control 24 and the `ltr`/`refine` capability keys are additive and
 gated. Audio gaps: older viewers must tolerate a PTS gap — check Tauri

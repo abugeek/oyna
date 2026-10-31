@@ -11,7 +11,7 @@ object OpusWire {
     const val ENCODING_OPUS = 2
     const val MAX_PACKET_BYTES = 1275
     /** Prefix of a frame popped from the Rust receiver, see [Oyn2Receiver.popAudio]. */
-    const val OPV2_AUDIO_PREFIX = 24
+    const val OYN2_AUDIO_PREFIX = 24
 
     class TcpPacket(
         val ptsUs: Long,
@@ -41,7 +41,7 @@ object OpusWire {
     }
 
     /**
-     * OPV1 type 13 with encoding 2: the 16-byte audio header (samples per
+     * OYN1 type 13 with encoding 2: the 16-byte audio header (samples per
      * frame in bytes 14-15) followed by u16 length-prefixed Opus packets.
      * Returns null for anything malformed.
      */
@@ -80,7 +80,7 @@ object OpusWire {
 
     /** Parses a frame from [Oyn2Receiver.popAudio]. */
     fun parseOpv2(raw: ByteArray): Opv2Frame? {
-        if (raw.size <= OPV2_AUDIO_PREFIX || (raw[21].toInt() and 0xFF) != ENCODING_OPUS) {
+        if (raw.size <= OYN2_AUDIO_PREFIX || (raw[21].toInt() and 0xFF) != ENCODING_OPUS) {
             return null
         }
         val buffer = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN)
@@ -94,7 +94,7 @@ object OpusWire {
             lostBefore = buffer.getInt(12),
             sampleRate = buffer.getInt(16),
             channels = channels,
-            data = raw.copyOfRange(OPV2_AUDIO_PREFIX, raw.size),
+            data = raw.copyOfRange(OYN2_AUDIO_PREFIX, raw.size),
         )
     }
 

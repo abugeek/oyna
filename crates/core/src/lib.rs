@@ -1,4 +1,4 @@
-//! Shared OrchardPane core: who a device is, whether it is trusted, and what
+//! Shared Oyna core: who a device is, whether it is trusted, and what
 //! it may do.
 //!
 //! Phase 0 builds this up in layers. This first layer is the device identity

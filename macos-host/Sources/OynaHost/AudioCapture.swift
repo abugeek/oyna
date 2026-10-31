@@ -45,7 +45,7 @@ enum AudioCapture {
                             interleaved: interleaved)
     }
 
-    /// OPV1 type 13 PCM payload (encoding 1).
+    /// OYN1 type 13 PCM payload (encoding 1).
     static func pcmPayload(_ samples: AudioSamples, ptsMicros: UInt64) -> Data {
         var writer = ByteWriter()
         writer.u64(ptsMicros)

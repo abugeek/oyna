@@ -341,7 +341,7 @@ impl WindowsCapture {
         // WGC backend is isolated in a child process because WinRT's capture
         // teardown can fault on a second in-process session. Each new client
         // therefore gets a clean WGC process instead of falling back to DXGI.
-        if std::env::var("ORCHARD_WGC_CAPTURE").is_ok_and(|value| value == "1") {
+        if std::env::var("OYNA_WGC_CAPTURE").is_ok_and(|value| value == "1") {
             match start_wgc_worker(monitor, Arc::clone(&flags)) {
                 Ok(control) => return Ok(control),
                 Err(error) => {

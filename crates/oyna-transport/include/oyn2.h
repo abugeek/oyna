@@ -42,7 +42,7 @@ Opv2SenderHandle opv2_sender_new(uint32_t session_id,
                                  uint8_t parity_shards,
                                  uint32_t queue_frames);
 
-/* Authenticated/encrypted OPV2 sender keyed by the 32-byte pairing token. */
+/* Authenticated/encrypted OYN2 sender keyed by the 32-byte pairing token. */
 Opv2SenderHandle opv2_sender_new_authenticated(uint32_t session_id,
                                                const char *peer_ip,
                                                uint16_t peer_port,

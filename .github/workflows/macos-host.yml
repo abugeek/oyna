@@ -7,7 +7,7 @@ on:
       - "macos-host/**"
       - "apple-client-core/**"
       - "macos-client/**"
-      - "crates/orchard-transport/**"
+      - "crates/oyna-transport/**"
       - "crates/core/**"
       - "crates/core-ffi/**"
       - "crates/pairing/**"
@@ -18,7 +18,7 @@ on:
       - "macos-host/**"
       - "apple-client-core/**"
       - "macos-client/**"
-      - "crates/orchard-transport/**"
+      - "crates/oyna-transport/**"
       - "crates/core/**"
       - "crates/core-ffi/**"
       - "crates/pairing/**"
@@ -51,15 +51,15 @@ jobs:
         run: ./build.sh
 
       - name: Smoke test the CLI
-        run: .build/release/orchardpane-host --help
+        run: .build/release/oyna-host --help
 
       - name: Encode a synthetic test pattern
-        run: .build/release/orchardpane-host --encodetest --seconds 2 --max-width 1280 --max-height 720 --out encodetest.bin
+        run: .build/release/oyna-host --encodetest --seconds 2 --max-width 1280 --max-height 720 --out encodetest.bin
 
       - name: Attempt capture + encode (CI may lack Screen Recording consent)
         timeout-minutes: 2
         continue-on-error: true
-        run: .build/release/orchardpane-host --selftest --seconds 2 --out selftest.h264
+        run: .build/release/oyna-host --selftest --seconds 2 --out selftest.h264
 
       - uses: actions/upload-artifact@v4
         if: always()

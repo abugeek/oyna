@@ -45,7 +45,7 @@ import uniffi.oyna_core_ffi.Permissions
 import uniffi.oyna_core_ffi.TlsSession
 
 /**
- * OPV1 TCP client for the OrchardStream host.
+ * OYN1 TCP client for the OynaStream host.
  *
  * Networking and input writes run on [Dispatchers.IO]; the UI observes
  * [status] and [videoSize], while a decoder consumes [framesChannel].
@@ -331,7 +331,7 @@ class StreamClient(
     private val pairing: PairingKey? = PairingKey.parse(pairingCode)
     private val pairingInvalid = !pairingCode.isNullOrBlank() && pairing == null
 
-    // OPV2 datagrams are encrypted when a pairing token is present. A one-off
+    // OYN2 datagrams are encrypted when a pairing token is present. A one-off
     // session stays on TCP so a blocked UDP path cannot end the visit.
     private val udpPreferred = udp && Oyn2Receiver.available && !oneOff
 
@@ -542,7 +542,7 @@ class StreamClient(
     }
 
     /**
-     * Control 21 value: 2 asks for Opus (TCP type 13 encoding 2, or OPV2 audio
+     * Control 21 value: 2 asks for Opus (TCP type 13 encoding 2, or OYN2 audio
      * datagrams when UDP is active) and is only sent when the host lists
      * `opus` in capabilities and this device has a decoder. Everything else
      * keeps PCM, so older hosts and clients are unaffected.
@@ -840,9 +840,9 @@ class StreamClient(
                 udpReceiver = receiver
                 udpPort = datagram.localPort
                 udpSessionId = session
-                Log.i(TAG, "OPV2 UDP listening on ${datagram.localPort} session=$session")
+                Log.i(TAG, "OYN2 UDP listening on ${datagram.localPort} session=$session")
             } catch (error: Exception) {
-                Log.w(TAG, "OPV2 UDP setup failed; using TCP", error)
+                Log.w(TAG, "OYN2 UDP setup failed; using TCP", error)
                 runCatching { udpSocket?.close() }
                 udpSocket = null
                 udpReceiver?.close()
@@ -893,7 +893,7 @@ class StreamClient(
                 if (!receiver.useSessionKeys(token, nonce)) {
                     throw IOException("could not key the media receiver for this session")
                 }
-                Log.i(TAG, "OPV2 media uses a per-session key")
+                Log.i(TAG, "OYN2 media uses a per-session key")
             }
             if (datagram != null && receiver != null) {
                 udpJob = scope.launch { udpLoop(datagram, receiver) }
@@ -1159,7 +1159,7 @@ class StreamClient(
         )
     }
 
-    /** OPV1 type 13 encoding 2: u16 length-prefixed Opus packets of equal duration. */
+    /** OYN1 type 13 encoding 2: u16 length-prefixed Opus packets of equal duration. */
     private fun applyOpusAudio(payload: ByteArray) {
         val decoder = opusDecoder ?: return
         val packet = OpusWire.parseTcp(payload) ?: return
@@ -1231,9 +1231,9 @@ class StreamClient(
                 hostAddress = address
                 val punch = DatagramPacket(ByteArray(1), 1, address, udpSourcePort)
                 repeat(3) { socket.send(punch) }
-                Log.i(TAG, "OPV2 UDP punch sent to $host:$udpSourcePort from ${socket.localPort}")
+                Log.i(TAG, "OYN2 UDP punch sent to $host:$udpSourcePort from ${socket.localPort}")
             }.onFailure {
-                Log.w(TAG, "OPV2 UDP punch failed", it)
+                Log.w(TAG, "OYN2 UDP punch failed", it)
             }
         }
         try {
@@ -1259,7 +1259,7 @@ class StreamClient(
                         udpDatagrams++
                         val result = receiver.ingest(buffer, datagram.length)
                         if (result != 0 && ingestErrors++ < 5) {
-                            Log.w(TAG, "OPV2 UDP ingest error code=$result")
+                            Log.w(TAG, "OYN2 UDP ingest error code=$result")
                         }
                     }
                 } catch (_: SocketTimeoutException) {
@@ -1416,7 +1416,7 @@ class StreamClient(
         runCatching {
             socket.send(DatagramPacket(datagram, datagram.size, address, udpSourcePort))
         }.onFailure {
-            Log.w(TAG, "OPV2 UDP NACK send failed; using TCP", it)
+            Log.w(TAG, "OYN2 UDP NACK send failed; using TCP", it)
         }.isSuccess
 
     /**
@@ -1529,14 +1529,14 @@ class StreamClient(
             "requesting ${requestedCodec.label} " +
                 "${width}x${height}@${fps}, ${bitrateKbps}kbps, CQ${quality}, " +
                 "mask=0x${requestedCodec.mask.toString(16)}" +
-                if (hasUdp) " + OPV2 UDP" else "",
+                if (hasUdp) " + OYN2 UDP" else "",
         )
         val payload = ByteArrayOutputStream(if (hasUdp) 22 else 16).also { bytes ->
             DataOutputStream(bytes).apply {
                 writeShort(1)
                 writeByte(requestedCodec.wire)
-                // Bit 1 requests OPV2 UDP; bit 2 says a paired session can use per-session
-                // media keys (docs/design/opv2-session-keys.md).
+                // Bit 1 requests OYN2 UDP; bit 2 says a paired session can use per-session
+                // media keys (docs/design/oyn2-session-keys.md).
                 writeByte(
                     (if (hasUdp) 2 else 0) or
                         (if (hasUdp && (pairing?.token != null || coreMediaSecret != null)) {

@@ -64,7 +64,7 @@ longer than an operation needs.
 
 ## Transport
 
-Today: TLS 1.3 over TCP for control plus a custom UDP channel (OPV2) for media,
+Today: TLS 1.3 over TCP for control plus a custom UDP channel (OYN2) for media,
 with FEC, NACK, pacing and adaptive bitrate.
 
 Target: one **QUIC** connection (`quinn`) per session.
@@ -84,7 +84,7 @@ Target: one **QUIC** connection (`quinn`) per session.
 QUIC does not make video smoother by itself; smoothness on bad Wi-Fi comes from
 our FEC, intra-refresh, reference invalidation and congestion control. The
 switch happens only after the measured rig shows QUIC is at least as good as
-OPV2 today.
+OYN2 today.
 
 ## Video pipeline decisions
 

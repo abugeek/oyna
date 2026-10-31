@@ -1,6 +1,6 @@
 //! Prints the trusted devices in a device directory.
 //!
-//! `cargo run -p orchardpane-device --example dump_trust -- <device-dir>`
+//! `cargo run -p oyna-device --example dump_trust -- <device-dir>`
 
 #![cfg(target_os = "windows")]
 #![allow(clippy::unwrap_used)]

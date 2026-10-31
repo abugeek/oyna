@@ -182,7 +182,7 @@ class HostActivity : Activity() {
 
     private fun copyCode() {
         val code = PairingStore(this).pairingCode
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("OrchardPane pairing code", code))
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Oyna pairing code", code))
         status.text = "Pairing code copied."
     }
 

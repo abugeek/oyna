@@ -1,4 +1,4 @@
-// Native macOS video surface for OrchardPane.
+// Native macOS video surface for Oyna.
 //
 // This file is compiled as Objective-C++ and exposes a narrow C ABI. Rust owns
 // the transport and hands complete H.264/HEVC Annex-B access units or AV1 OBU
@@ -1155,7 +1155,7 @@ void *oyna_native_video_create(void *windowPointer,
             return nullptr;
         }
         auto *handle = new OrchardVideoHandle();
-        handle->queue = dispatch_queue_create("dev.orchardpane.native-video", DISPATCH_QUEUE_SERIAL);
+        handle->queue = dispatch_queue_create("dev.oyna.native-video", DISPATCH_QUEUE_SERIAL);
         handle->probeEnabled = access("/tmp/orchard-native-probe", F_OK) == 0;
         handle->failAfterFrames =
             access("/tmp/orchard-native-force-fail", F_OK) == 0 ? 240 : 0;
@@ -1331,7 +1331,7 @@ void oyna_native_video_push(void *pointer,
 
 // Test-only input injection for end-to-end verification. The native view
 // returns nil from -hitTest:, so this click must travel through AppKit's normal
-// hit testing to the WKWebView, then React, then the OrchardStream transport.
+// hit testing to the WKWebView, then React, then the OynaStream transport.
 void oyna_native_video_post_test_input(void *windowPointer, double x, double y) {
     if (windowPointer == nullptr) {
         return;

@@ -6,7 +6,7 @@ public struct HostFeatures: Codable, Equatable, Sendable {
     public var clipboard: Bool
     public var displays: [RemoteDisplay]
     public var frameRateControl: Bool?
-    /// The host emits an idle OPV2 ping so clients can tell a static screen
+    /// The host emits an idle OYN2 ping so clients can tell a static screen
     /// from a dead UDP path.
     public var heartbeat: Bool?
     /// Audio encodings the host can send (`"pcm"`, `"opus"`). Absent means PCM

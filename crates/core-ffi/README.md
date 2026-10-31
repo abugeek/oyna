@@ -1,6 +1,6 @@
-# orchardpane-core-ffi
+# oyna-core-ffi
 
-UniFFI bindings of `orchardpane-core` for the native apps: Swift and Kotlin now,
+UniFFI bindings of `oyna-core` for the native apps: Swift and Kotlin now,
 C# later through `uniffi-bindgen-cs`. It exposes device identity, pairing, trust,
 permissions and the TLS session used for control traffic as plain values and
 byte strings. Video and audio media do not go through it.
@@ -16,9 +16,9 @@ CNG/DPAPI) and passes it to `Core`. Generated code is not committed.
 ## Generate
 
 ```bash
-cargo build -p orchardpane-core-ffi
-cargo run -p orchardpane-core-ffi --features bindgen --bin uniffi-bindgen -- \
-  generate --library target/debug/liborchardpane_core_ffi.dylib \
+cargo build -p oyna-core-ffi
+cargo run -p oyna-core-ffi --features bindgen --bin uniffi-bindgen -- \
+  generate --library target/debug/liboyna_core_ffi.dylib \
   --language swift --out-dir target/uniffi-swift
 ```
 

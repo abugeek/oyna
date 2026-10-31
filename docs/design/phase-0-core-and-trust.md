@@ -24,7 +24,7 @@ be safe with a 6-digit code, done once per device, and checkable by eye.
      (`crates/pairing/src/lib.rs`, around line 423), and the PIN identity's pin
      is all zeros. Anyone on the same network who answers first, for example by
      advertising the same mDNS name, receives the client's token.
-  2. **The token is `SHA-256("orchardpane-token-pin:" + PIN)`.** With one
+  2. **The token is `SHA-256("oyna-token-pin:" + PIN)`.** With one
      million possible PINs it is reversed in under a second, and the token alone
      lets the attacker connect to the real host.
   PIN derivation is duplicated in five places: `crates/pairing`,
@@ -32,7 +32,7 @@ be safe with a 6-digit code, done once per device, and checkable by eye.
   `macos-host/.../PairingIdentity.swift` and `Server.swift`, and
   `apple-client-core/.../PairingCode.swift`.
 - **Media keys** are already per session for the Windows host, the Android host
-  and the desktop viewer ([opv2-session-keys.md](opv2-session-keys.md)); the
+  and the desktop viewer ([oyn2-session-keys.md](oyn2-session-keys.md)); the
   macOS host and the mobile viewers still use the token-only key.
 - **Pairing is one-directional**: a client trusts a host. Hosts do not know
   which device connected; there is no device list, no permissions, no
@@ -184,7 +184,7 @@ screens always match.
 
 ### 7. Where the code lives
 
-- New crate `crates/core` (package `orchardpane-core` until the rename), with
+- New crate `crates/core` (package `oyna-core` until the rename), with
   `identity`, `pairing`, `trust`, `session` modules, and a UniFFI layer.
 - `crates/pairing` is folded into it; the long-code path stays readable only for
   migration.
@@ -201,7 +201,7 @@ screens always match.
   forgotten. The upgrade path stays for the 12-month compatibility window, so a
   rarely updated classroom panel is still covered.
 - The 12-month compatibility promise starts with the first release that ships
-  this design; older OrchardPane builds are not covered.
+  this design; older Oyna builds are not covered.
 
 ## Tests
 
@@ -280,7 +280,7 @@ What changed from the plan while building it, in the order it was built.
   passes the exporter values in. Running the rustls connection inside the core
   (needed for Apple, which has no exporter) is a later step.
 - **End to end on Windows (M7).** A new `crates/device` (package
-  `orchardpane-device`) is the tokio side of the sans-IO core: `HostAcceptor`
+  `oyna-device`) is the tokio side of the sans-IO core: `HostAcceptor`
   tells sessions, pairings and old pinned-code clients apart by the TLS server
   name, and `connect_session` / `pair_with` / `connect_legacy` are the viewer
   side. The Windows host serves trusted-device sessions and upgrades long-code
@@ -289,7 +289,7 @@ What changed from the plan while building it, in the order it was built.
   six digits and four-slot emblem, and the host offers pairing for two minutes
   from the sharing panel. A device without `view` is refused and one without
   `control` is served view-only. The exporter nonce, not a host-chosen one, is
-  what both ends use for OPV2 media keys; `crates/windows-host/examples/device_session.rs`
+  what both ends use for OYN2 media keys; `crates/windows-host/examples/device_session.rs`
   checks that a real host's sealed datagram decrypts with the exporter keys.
 - **Native apps on the core (M7 continued).** `crates/core-ffi` now exposes a
   sans-IO `TlsSession` (`startClientSession`, `startServerSession`, `receive`,
@@ -299,13 +299,13 @@ What changed from the plan while building it, in the order it was built.
   a real Windows host and the emulator exchanged authenticated video. The
   macOS host terminates core TLS in a proxy listener and passes the exporter
   keys and the device's control permission to the loopback backend over the
-  `OPI2` preamble, so OPV2 stays per-session encrypted on a headless Mac. The
+  `OYI2` preamble, so OYN2 stays per-session encrypted on a headless Mac. The
   macOS viewer and the shared `apple-client-core` package have the same client
   path; a Windows-host ↔ macOS-host/viewer comparison and video run passed.
   iOS consumes `apple-client-core`, but its app project lives outside this
   repository and still has to call the new helpers.
 - **Trust records over sessions (M7 continued).** The hosts and viewers now
-  exchange OPV1 type 17 packets carrying `SignedRecord`s after the hello ack.
+  exchange OYN1 type 17 packets carrying `SignedRecord`s after the hello ack.
   The Windows host, the Android viewer and both macOS apps send
   `records_for(peer)` and apply what they receive; the core keeps revocation
   sticky. A real phone learned another device by introduction, applied a
@@ -325,7 +325,7 @@ What changed from the plan while building it, in the order it was built.
   `docs/design/emblem.md` and tested in Rust, Kotlin and Swift; the Windows
   host dialog prints the four shape/color names because it is a text dialog.
 - **One-off access and headless approvals (M8).** An unknown device can ask
-  the host for a session on `orchardpane-once` without pairing. The host asks
+  the host for a session on `oyna-once` without pairing. The host asks
   its person (Windows/macOS dialog, Android notification) and serves the visit
   view-only, unremembered, and capped at one hour. With `--headless`, the
   Windows host instead sends an `ApprovalRequest` to connected trusted devices

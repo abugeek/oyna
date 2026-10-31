@@ -27,7 +27,7 @@ In legacy `OPA1` PIN pairing (`crates/pairing/src/lib.rs`:
 while accepting any server certificate in PIN mode (`PinnedVerifier` returns
 `ServerCertVerified::assertion()` when `is_pin` is true). The client sends the
 4-byte `"OPA1"` magic followed by the 32-byte
-`SHA-256("orchardpane-token-pin:" || pin)` token; the host replies
+`SHA-256("oyna-token-pin:" || pin)` token; the host replies
 `"OPA1\x01"` or closes the connection (`authenticate_client` /
 `authenticate_server`; `RUST-03` in
 `docs/tasks/26-quality-overhaul/FINDINGS.md`).
@@ -57,17 +57,17 @@ initial PIN enrolment while keeping `OPA1` for reconnects that already hold a
    observed leaf hash through `ObservedCertificate` (`pin_mode_client_config` in
    `crates/pairing/src/lib.rs`); the host uses `HostIdentity::fingerprint`.
    Both sides put that 32-byte binding into `CONTEXT_DOMAIN`
-   (`"orchardpane-pair-v2 context"`) and the transcript built from
-   `TRANSCRIPT_DOMAIN` (`"orchardpane-pair-v2 transcript"`), together with the
+   (`"oyna-pair-v2 context"`) and the transcript built from
+   `TRANSCRIPT_DOMAIN` (`"oyna-pair-v2 transcript"`), together with the
    length-prefixed `client_id` and `host_id`. A MITM with a different
    certificate makes `Hs' != Hs`, so the CPace inputs and confirmation
    transcripts diverge.
 3. **Key confirmation and a fresh long-term token.** `derive_key_schedule` in
    `crates/pairing/src/v2.rs` runs
    `Hkdf::<Sha256>::new(Some(transcript), ikm = k1 || k2)` and expands
-   `LABEL_CLIENT_CONFIRM` (`"orchardpane-pair-v2 client-confirm"`),
-   `LABEL_SERVER_CONFIRM` (`"orchardpane-pair-v2 server-confirm"`), and
-   `LABEL_TOKEN` (`"orchardpane-paired-token-v2"`). The client sends `OPC2`, the
+   `LABEL_CLIENT_CONFIRM` (`"oyna-pair-v2 client-confirm"`),
+   `LABEL_SERVER_CONFIRM` (`"oyna-pair-v2 server-confirm"`), and
+   `LABEL_TOKEN` (`"oyna-paired-token-v2"`). The client sends `OPC2`, the
    host verifies it before sending `OPS2`; `PairV2Client.key` and
    `PairV2Server::token()` carry the resulting fingerprint and 32-byte token.
 4. **PIN rate limiting and expiry.** `PinTracker` in
@@ -85,7 +85,7 @@ initial PIN enrolment while keeping `OPA1` for reconnects that already hold a
 6. **Staged rollout without silent downgrade.** `accept_pairing` in
    `crates/pairing/src/v2.rs` reads the 4-byte magic and gates legacy `OPA1`
    behind `PairingPolicy::allow_legacy_pairing` (default `true`). The Tauri
-   `connect_orchard_stream` command exposes `allowLegacyPairing` (default `false`)
+   `connect_oyna_stream` command exposes `allowLegacyPairing` (default `false`)
    and never retries `OPA1` automatically; `open_paired_v2` returns
    `PairingError::LegacyRejected` instead. When connecting to a legacy host,
    the desktop viewer presents an explicit legacy-consent dialog (WS-08c phase 1)

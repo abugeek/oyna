@@ -1,7 +1,7 @@
 //! Narrow C ABI for the macOS Swift host.
 //!
 //! The Swift host owns ScreenCaptureKit and VideoToolbox. This module owns the
-//! bounded sender queue, OPV2 fragmentation/FEC, retransmission cache, pacing,
+//! bounded sender queue, OYN2 fragmentation/FEC, retransmission cache, pacing,
 //! and ABR. Swift only passes encoded access units and control messages across
 //! the boundary.
 //!
@@ -134,7 +134,7 @@ pub unsafe extern "C" fn opv2_sender_new(
     }
 }
 
-/// Creates a sender whose OPV2 datagrams are authenticated and encrypted with
+/// Creates a sender whose OYN2 datagrams are authenticated and encrypted with
 /// the 32-byte pairing token.
 ///
 /// # Safety

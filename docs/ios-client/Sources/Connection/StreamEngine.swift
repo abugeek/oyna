@@ -215,7 +215,7 @@ actor StreamEngine {
             } else if settings.paired {
                 "TLS 1.3"
             } else if stream.transport == 1 {
-                "UDP / OPV2"
+                "UDP / OYN2"
             } else {
                 "TCP"
             }
@@ -428,7 +428,7 @@ actor StreamEngine {
                                       hostCodecs: hostAudioCodecs)
     }
 
-    /// Opus frames released in order by the OPV2 jitter buffer.
+    /// Opus frames released in order by the OYN2 jitter buffer.
     private func deliverUDPAudio(callbacks: StreamCallbacks) async {
         guard let receiver, streamDescription?.transport == 1 else { return }
         for frame in receiver.audio() {

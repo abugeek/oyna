@@ -23,7 +23,7 @@ Related: plan 13 (security; rule 8 "logs carry no secrets"), vision
 |---|---|---|
 | mDNS advertising | `crates/bonjour-discovery/src/advertiser.rs` puts `name` (device name, e.g. "abdullahs-mac-mini"), a permanent `uuid`, `os`, `ver`, `codec`, `fps` in TXT records; the Swift host's `Advertiser.swift` advertises the Mac's name | Anyone on school/café Wi-Fi can see who owns the machine and track it over time |
 | Planned TXT (plan 02) | `mid` = hash of `IOPlatformUUID` | A permanent machine identifier |
-| Tauri log | `src-tauri/src/app_log.rs` appends to `/tmp/orchard-app.log` (macOS) or the temp dir, no size limit | Readable by other local users on macOS; grows forever |
+| Tauri log | `src-tauri/src/app_log.rs` appends to `/tmp/oyna-app.log` (macOS) or the temp dir, no size limit | Readable by other local users on macOS; grows forever |
 | Swift / Android logs | stdout / `Log.i` with peer IPs and device names (`CoreListener.swift`, `Server.swift`, `MainActivity.kt`) | Addresses and names in plain logs |
 | Saved peers | `src-tauri/src/storage.rs`: `saved_username`, keyring passwords (`save_keyring_password`) from the removed VNC-era flow | Stale credentials in the OS keychain |
 | Clipboard | text only, manual in Tauri; plan 06 makes it automatic | Passwords copied from a password manager would cross automatically |
@@ -44,7 +44,7 @@ Related: plan 13 (security; rule 8 "logs carry no secrets"), vision
   which changes every day and looks random to strangers. The label's 4-character
   code is derived from the same value, so it also rotates.
 - Trusted devices receive the advertising key over the mutually authenticated
-  session (new OPV1 type **29 `ADV_KEY`**, capability `advKey`, sent after the
+  session (new OYN1 type **29 `ADV_KEY`**, capability `advKey`, sent after the
   trust records) and store it with the trusted device. A viewer resolves a
   `rid` by computing today's and yesterday's values for each trusted device:
   it shows the real name and status before connecting, like Bluetooth's
@@ -70,7 +70,7 @@ Related: plan 13 (security; rule 8 "logs carry no secrets"), vision
 - Windows → Mac: when a marked item would sync, the WinUI session pill shows a
   small prompt "Send copied password to Mac mini?" (Send / Don't send, no answer
   in 10 s = don't send). Unmarked text syncs as in plan 06.
-- Mac → Windows: the host marks the OPV1 type 14 packet with header flag
+- Mac → Windows: the host marks the OYN1 type 14 packet with header flag
   `0x01 SENSITIVE` (capability `clipboardSensitive`; hosts never send marked
   items to viewers without it). The viewer asks "Paste the Mac's copied
   password here?" before writing it, and writes it with the exclusion formats
@@ -131,8 +131,8 @@ Related: plan 13 (security; rule 8 "logs carry no secrets"), vision
 
 | Channel | Number | Name | Capability |
 |---|---|---|---|
-| OPV1 type | 29 | `ADV_KEY` (trusted sessions only) | `advKey` |
-| OPV1 type 14 header flag | `0x01` | `SENSITIVE` clipboard item | `clipboardSensitive` |
+| OYN1 type | 29 | `ADV_KEY` (trusted sessions only) | `advKey` |
+| OYN1 type 14 header flag | `0x01` | `SENSITIVE` clipboard item | `clipboardSensitive` |
 | mDNS TXT | — | `rid` replaces `uuid`, `name`, `os`, `codec`, `fps`, `ver` and the planned `mid` | — |
 
 ## Milestones
@@ -148,7 +148,7 @@ Related: plan 13 (security; rule 8 "logs carry no secrets"), vision
 
 ## File map
 
-New: `crates/core/src/advertising.rs`; `crates/log` (`orchardpane-log`, shared
+New: `crates/core/src/advertising.rs`; `crates/log` (`oyna-log`, shared
 `tracing` setup with redaction and rotation); `scripts/redact-rig-data.py`;
 `macos-host/App/Sources/HostApp/{ForgetEverything.swift, WhatsStored.swift}`;
 `windows-app/.../Views/{ForgetEverything, WhatsStored}.xaml(.cs)`.

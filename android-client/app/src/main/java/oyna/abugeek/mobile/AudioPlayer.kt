@@ -20,7 +20,7 @@ import java.util.concurrent.Executors
 import kotlin.math.max
 
 /**
- * Plays interleaved little-endian PCM from OPV1 type 13 packets.
+ * Plays interleaved little-endian PCM from OYN1 type 13 packets.
  *
  * Packets are scheduled against the shared [PlaybackClock]. The writer paces
  * each packet against the audio actually queued in AudioTrack, drops packets

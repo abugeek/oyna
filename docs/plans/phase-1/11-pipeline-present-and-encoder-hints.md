@@ -20,7 +20,7 @@ Windows virtual display through IddCx (Phase 2, owner decision).
 
 ## Current state (verified)
 
-- OPV2 header (`crates/orchard-transport/src/packet.rs`, 44 bytes) carries
+- OYN2 header (`crates/oyna-transport/src/packet.rs`, 44 bytes) carries
   `frame_size`, `fragment_count` and an FNV-1a `frame_checksum` over the
   **complete** access unit, so the first datagram of a frame cannot leave until
   the whole frame is encoded.
@@ -37,7 +37,7 @@ Windows virtual display through IddCx (Phase 2, owner decision).
 
 ### A. Slice pipelining (Windows NVENC host first)
 
-- **Protocol:** new OPV2 packet type **11 `VideoSlice`**, negotiated by the
+- **Protocol:** new OYN2 packet type **11 `VideoSlice`**, negotiated by the
   capability `"slices": {"version": 1}` and a viewer hello flag. Same 44-byte
   header, but `frame_size`, `fragment_*`, FEC fields and `frame_checksum`
   describe **one slice**; a 4-byte payload prefix carries `slice_index u16` and
@@ -120,7 +120,7 @@ Windows virtual display through IddCx (Phase 2, owner decision).
 | P1 | Spike: Composition Swapchain API with D3D11VA textures, NV12, immediate present, MPO | n/a | Record per GPU vendor |
 | P2 | Spike: HEVC 4:4:4 decode profiles via D3D11VA on rig GPUs; NVENC 4:4:4 encode | n/a | Record |
 | P3 | Spike: NVENC sub-frame slice output timing; AMF/oneVPL partial output | n/a | Encode-start-to-first-slice and per-slice timings |
-| M1 | OPV2 `VideoSlice` (11) + `slices` capability in `crates/orchard-transport` and `crates/protocol`; per-slice FEC and reassembly | Unit: reassembly with loss/reorder per slice, FEC per slice, mixed old/new peers | n/a |
+| M1 | OYN2 `VideoSlice` (11) + `slices` capability in `crates/oyna-transport` and `crates/protocol`; per-slice FEC and reassembly | Unit: reassembly with loss/reorder per slice, FEC per slice, mixed old/new peers | n/a |
 | M2 | NVENC slice output → packetizer (Windows host) | Hardware `#[ignore]` test: slices arrive before frame end | Glass-to-glass p50/p95 before/after on Windows host → WinUI |
 | M3 | `SurfaceTarget::PresentationManager` (if P1 passed) | Presenter tests on WARP where possible | `MediaPathStats`: 0 GPU passes between decode and display; latency before/after |
 | M4 | VRR present + setting | Unit: capability detection | VRR monitor: present-to-photon before/after |
@@ -131,12 +131,12 @@ Windows virtual display through IddCx (Phase 2, owner decision).
 
 ## File map
 
-New: `crates/orchard-transport/src/slice.rs`; `crates/host/src/{dirty.rs, qp_map.rs}`;
+New: `crates/oyna-transport/src/slice.rs`; `crates/host/src/{dirty.rs, qp_map.rs}`;
 `crates/windows-host/src/{slices.rs, qp_map.hlsl, qp_map.rs}`;
 `crates/win-presenter/src/presentation_manager.rs`;
 `docs/verification/phase-1-spike-{presentation-manager, hevc444, slices}.md`.
 
-Modified: `crates/orchard-transport/src/{packet.rs, sender.rs, reassembler.rs, fec.rs}`;
+Modified: `crates/oyna-transport/src/{packet.rs, sender.rs, reassembler.rs, fec.rs}`;
 `crates/protocol/src/viewport.rs` (refresh field); `crates/host-macos/src/{encoder.rs, capture.rs, virtual_display.rs}`;
 `crates/windows-host/src/encoder/*`; `crates/win-presenter/src/*`; `crates/viewer/src/*`;
 `windows-app/.../SessionWindow.xaml.cs` (VRR setting).
@@ -151,7 +151,7 @@ Modified: `crates/orchard-transport/src/{packet.rs, sender.rs, reassembler.rs, f
 
 ## Compatibility and rollback
 
-`VideoSlice` is a new OPV2 type sent only after negotiation; type 1 framing is
+`VideoSlice` is a new OYN2 type sent only after negotiation; type 1 framing is
 untouched. `hevc444` appears only in capabilities and is opt-in. The
 `VIEWPORT` refresh field is defined before the packet ships. Every item has a
 flag; rollback = flag off.

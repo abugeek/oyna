@@ -1,4 +1,4 @@
-//! Client for the OrchardStream Video v1 protocol spoken by the macOS host
+//! Client for the OynaStream Video v1 protocol spoken by the macOS host
 //! (`macos-host/`). Frames are H.264 or HEVC Annex-B access units and are
 //! forwarded to the webview as a packed binary message that `StreamView.tsx`
 //! feeds straight into WebCodecs.
@@ -67,7 +67,7 @@ const HELLO_FLAG_MATCH_REFRESH: u8 = 0x01;
 const HELLO_FLAG_UDP: u8 = 0x02;
 
 const UDP_RECEIVE_BUFFER: usize = 2_048;
-const UDP_LOSS_ENV: &str = "ORCHARDSTREAM_UDP_LOSS_PERCENT";
+const UDP_LOSS_ENV: &str = "OYNASTREAM_UDP_LOSS_PERCENT";
 const NACK_TICK: Duration = Duration::from_millis(2);
 const FEEDBACK_TICK: Duration = Duration::from_millis(100);
 const UDP_REORDER_GRACE: Duration = Duration::from_millis(12);
@@ -79,11 +79,11 @@ const UPLINK_RESEND_DELAY: Duration = Duration::from_millis(6);
 /// Messages handed to the webview share a one-byte kind tag.
 ///
 /// Video: `[1][flags][reserved u16][pts_us u64][annex-b bytes]`.
-/// Audio: `[2][0][0][0]` followed by the OPV1 type-13 payload.
+/// Audio: `[2][0][0][0]` followed by the OYN1 type-13 payload.
 /// Clipboard: `[3][0][0][0]` followed by UTF-8.
 /// Notice: `[4][0][0][0]` followed by UTF-8.
 /// Capabilities: `[5][0][0][0]` followed by host-feature JSON.
-/// OPV2 Opus frame: `[6][channels][0][0][pts_us u64][lost_before u32]
+/// OYN2 Opus frame: `[6][channels][0][0][pts_us u64][lost_before u32]
 /// [sample_rate u32]` followed by one Opus packet, in sequence order.
 const VIDEO_MESSAGE_KIND: u8 = 1;
 const AUDIO_MESSAGE_KIND: u8 = 2;
@@ -166,7 +166,7 @@ fn opus_frame_message(released: &ReleasedAudio, sample_rate: u32, channels: u8) 
     message
 }
 
-/// OPV2 audio datagrams in, sequence-ordered Opus frames out.
+/// OYN2 audio datagrams in, sequence-ordered Opus frames out.
 #[derive(Debug, Default)]
 struct UdpAudio {
     jitter: AudioJitter,
@@ -408,7 +408,7 @@ struct Connection {
     metrics: MetricsHandle,
 }
 
-/// Stream id used by the full-screen OrchardStream overlay. Only this stream may
+/// Stream id used by the full-screen OynaStream overlay. Only this stream may
 /// use the process-wide native video presenter; tiles use WebCodecs.
 const DEFAULT_STREAM: &str = "default";
 
@@ -811,7 +811,7 @@ impl UplinkNacks {
         match socket.send_to(datagram, self.target).await {
             Ok(_) => true,
             Err(error) => {
-                tracing::warn!(%error, target = %self.target, "OPV2 UDP NACK send failed; using TCP");
+                tracing::warn!(%error, target = %self.target, "OYN2 UDP NACK send failed; using TCP");
                 false
             }
         }
@@ -1133,7 +1133,7 @@ async fn run_handshake(
             _ => None,
         };
         if let Some(target) = uplink_target {
-            tracing::info!(%target, "OPV2 NACKs use the authenticated UDP uplink");
+            tracing::info!(%target, "OYN2 NACKs use the authenticated UDP uplink");
         }
         udp_socket.map(|socket| UdpSession {
             socket,
@@ -1534,7 +1534,7 @@ fn spawn_udp_reader(
                             let retry_now = last_keyframe_request
                                 .is_none_or(|last| last.elapsed() >= Duration::from_millis(100));
                             if retry_now {
-                                tracing::debug!(?error, "OPV2 access unit rejected; requesting IDR");
+                                tracing::debug!(?error, "OYN2 access unit rejected; requesting IDR");
                                 request_keyframe(&tx);
                                 last_keyframe_request = Some(Instant::now());
                             }
@@ -1722,7 +1722,7 @@ pub(crate) async fn connect_oyna_stream(
         fps = info.fps,
         codec = %info.codec,
         transport = %info.transport,
-        "OrchardStream host connected"
+        "OynaStream host connected"
     );
     if native {
         crate::native_video::set_stream_codec(&info.codec);
@@ -1767,7 +1767,7 @@ pub(crate) async fn connect_oyna_stream(
     let metrics: MetricsHandle = Arc::new(StdMutex::new(StreamMetricsState::default()));
     let audio: AudioHandle = Arc::new(StdMutex::new(AudioNegotiation::default()));
     let (reader, udp_reader) = if let Some(udp) = udp {
-        // Even when video bypasses TCP via OPV2, the TCP reader must stay
+        // Even when video bypasses TCP via OYN2, the TCP reader must stay
         // alive for audio, clipboard, notices, and capability updates.
         let tcp_reader = spawn_tcp_reader(
             app.clone(),
@@ -1991,14 +1991,14 @@ pub(crate) async fn start_oyna_windows_host(
 
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(async move {
-            tracing::info!(bound_port, "OrchardStream in-process Windows host starting");
+            tracing::info!(bound_port, "OynaStream in-process Windows host starting");
             if let Err(error) = oyna_windows_host::run_with_shutdown(args, shutdown_rx).await {
                 tracing::error!(%error, "Windows host task ended with error");
             }
         });
 
         *guard = Some(ActiveStreamHost { shutdown_tx, task });
-        tracing::info!(bound_port, "OrchardStream Windows host started in-process");
+        tracing::info!(bound_port, "OynaStream Windows host started in-process");
         Ok(())
     }
 }
@@ -2141,7 +2141,7 @@ pub(crate) async fn send_oyna_key(
     stream_id: Option<String>,
 ) -> Result<(), String> {
     // Honour the same Ctrl/Cmd swap setting the RFB viewport uses, so the
-    // toggle stays meaningful inside the OrchardStream overlay.
+    // toggle stays meaningful inside the OynaStream overlay.
     let config = app_state.input_bridge.lock().await.config.clone();
     let bridge = MacInputBridge::new(config);
     let keysym =

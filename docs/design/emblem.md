@@ -4,7 +4,7 @@ The six-digit code is the primary check. The emblem is four slots that both
 screens must draw from the same seed; it helps when two codes look alike or the
 person cannot read the digits.
 
-## Derivation (Rust, `orchardpane_core::Emblem`)
+## Derivation (Rust, `oyna_core::Emblem`)
 
 `emblem_seed` is 16 bytes from the pairing transcript. Slot `i` (0..3) uses byte
 `i`:

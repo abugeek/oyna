@@ -1,7 +1,7 @@
-//! End-to-End (E2E) Integration Test Suite for OrchardPane.
+//! End-to-End (E2E) Integration Test Suite for Oyna.
 //!
 //! Verifies the entire multi-crate pipeline:
-//! 1. OrchardStream SIMD XOR delta compression, adaptive QoS, and FEC multicast recovery.
+//! 1. OynaStream SIMD XOR delta compression, adaptive QoS, and FEC multicast recovery.
 //! 2. Mac Input Bridge shortcuts, modifier state auto-draining, and chord synthesis.
 //! 3. LAN Bonjour discovery deduplication, IP scoring, and loopback isolation.
 //! 4. Input Injector keysym translation and guest permissions gating.
@@ -28,10 +28,10 @@ mod tests {
     use oyna_stream::protocol::ControlMessage;
     use oyna_stream::{StreamEngine, StreamingQualityMode};
 
-    /// E2E TEST 3: OrchardStream Engine Processing, SIMD XOR Delta,
+    /// E2E TEST 3: OynaStream Engine Processing, SIMD XOR Delta,
     /// and Adaptive QoS.
     #[test]
-    fn test_e2e_orchard_stream_engine_and_tile_codecs() -> Result<(), Box<dyn std::error::Error>> {
+    fn test_e2e_oyna_stream_engine_and_tile_codecs() -> Result<(), Box<dyn std::error::Error>> {
         let mut engine = StreamEngine::new(1920, 1080, StreamingQualityMode::UltraText);
 
         let w = 1920usize;

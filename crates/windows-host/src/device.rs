@@ -1,4 +1,4 @@
-//! Wires `orchardpane-device` into the host: the Windows key store, the pairing
+//! Wires `oyna-device` into the host: the Windows key store, the pairing
 //! prompt and the acceptor.
 
 use std::future::Future;

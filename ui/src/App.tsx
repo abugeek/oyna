@@ -50,7 +50,7 @@ export function App() {
   const [edgePortal, setEdgePortal] = useState<boolean>(false);
   const [mainTab, setMainTab] = useState<"viewer" | "sessions" | "settings">("viewer");
   const [connectTarget, setConnectTarget] = useState<PeerDevice | null>(null);
-  /** Pairing codes for OrchardStream hosts, kept in memory only. */
+  /** Pairing codes for OynaStream hosts, kept in memory only. */
   const [streamPairing, setStreamPairing] = useState<Record<string, string>>({});
   /** Peers opened as one-off, untrusted sessions. */
   const [streamOneOff, setStreamOneOff] = useState<Record<string, boolean>>({});
@@ -158,7 +158,7 @@ export function App() {
             } else {
               nextList.push({
                 id,
-                name: h.name || `OrchardPane Host (${h.ip})`,
+                name: h.name || `Oyna Host (${h.ip})`,
                 host: h.ip,
                 port: h.port,
                 width: 1920,
@@ -176,7 +176,7 @@ export function App() {
         });
       }
     } catch (err: unknown) {
-      console.error("Failed to discover OrchardStream hosts:", err);
+      console.error("Failed to discover OynaStream hosts:", err);
       setScanError(String(err));
     } finally {
       scanInFlight.current = false;
@@ -821,7 +821,7 @@ export function App() {
                 </div>
               </header>
 
-              {/* One stable grid for every layout. OrchardStream tiles stay mounted
+              {/* One stable grid for every layout. OynaStream tiles stay mounted
                 (hidden with display:none) when a layout does not show them, so
                 switching between 1x1, 1x2 and 2x2 never drops a live stream. */}
               {(() => {

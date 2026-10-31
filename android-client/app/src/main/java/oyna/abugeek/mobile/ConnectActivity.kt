@@ -22,7 +22,7 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 
 /**
- * Launcher screen: discovers active OrchardPane hosts over mDNS, collects the host address,
+ * Launcher screen: discovers active Oyna hosts over mDNS, collects the host address,
  * port and pairing code, remembers the host and port, then hands off to
  * [MainActivity].
  */

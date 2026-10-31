@@ -23,7 +23,7 @@ conflict in your PR.
    target.
 4. **Don't change behavior beyond the fix.** No drive-by refactors, renames or
    reformatting. Formatter-wide rewrites belong to WS-14.
-5. **Wire protocols stay byte-compatible.** OPV1, OPV2, RFB, OPA1 and the IPC
+5. **Wire protocols stay byte-compatible.** OYN1, OYN2, RFB, OPA1 and the IPC
    contract stay compatible unless your plan says otherwise. A deliberate protocol
    change must be versioned (old peers keep working, or get a clear error), and you
    must call it out in the PR title with `[protocol]`.
@@ -97,7 +97,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 ```bash
-cargo test --workspace --exclude orchardpane-tauri
+cargo test --workspace --exclude oyna-tauri
 ```
 
 ```bash

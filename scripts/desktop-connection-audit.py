@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded OPV1 live-host audit; records media reception, not rendered playback."""
+"""Bounded OYN1 live-host audit; records media reception, not rendered playback."""
 import argparse
 import collections
 import datetime
@@ -22,7 +22,7 @@ def exact(sock, size):
 def run(args):
     result = {"utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "host": args.host, "codec_requested": args.codec, "seconds": args.seconds,
-              "scope": "OPV1 TCP handshake and encoded media reception; no decode or input"}
+              "scope": "OYN1 TCP handshake and encoded media reception; no decode or input"}
     counts = collections.Counter()
     arrivals, pts = [], []
     media_bytes = 0
@@ -31,10 +31,10 @@ def run(args):
         sock.settimeout(5)
         hello = struct.pack(">HBBHHHIB", 1, {"h264": 1, "hevc": 2}[args.codec],
                             0, 1920, 1080, 60, 20000, 72)
-        sock.sendall(b"OPV1" + bytes([1, 0]) + struct.pack(">HII", 0, 0, len(hello)) + hello)
+        sock.sendall(b"OYN1" + bytes([1, 0]) + struct.pack(">HII", 0, 0, len(hello)) + hello)
         while time.monotonic() - started < args.seconds:
             header = exact(sock, 16)
-            if header[:4] != b"OPV1":
+            if header[:4] != b"OYN1":
                 raise ValueError("invalid packet magic")
             length = struct.unpack(">I", header[12:])[0]
             if length > 32 * 1024 * 1024:

@@ -7,7 +7,7 @@ desktop is unverified.
 
 ## 1. Right and middle buttons were swapped
 
-The OrchardStream mouse packet uses `1 left, 2 right, 4 middle`
+The OynaStream mouse packet uses `1 left, 2 right, 4 middle`
 (`macos-host/PROTOCOL.md`). `input-injector` follows the VNC convention
 (`1 left, 2 middle, 4 right`) because the RFB host shares it. The Windows stream host
 (`crates/windows-host/src/host.rs`) passed the mask through unchanged, so a right click

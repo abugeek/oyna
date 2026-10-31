@@ -5,8 +5,8 @@ import OynaStreamCore
 /// Terminates the core's mutual TLS on the public port and proxies plaintext to
 /// the loopback backend, exactly like the old pinned-code listener did.
 ///
-/// The proxy passes the exporter media keys to the backend in the `OPI2`
-/// preamble so OPV2 stays encrypted per session, and the device's control
+/// The proxy passes the exporter media keys to the backend in the `OYI2`
+/// preamble so OYN2 stays encrypted per session, and the device's control
 /// permission so a view-only device cannot inject input.
 final class CoreListener {
     private let port: UInt16

@@ -10,7 +10,7 @@ Swift 6 strict concurrency in a controlled way, and is linted.
 
 ## Owns
 
-`macos-host/**` except `Sources/COPV2/**` (WS-07), `apple-client-core/**` except
+`macos-host/**` except `Sources/COYN2/**` (WS-07), `apple-client-core/**` except
 `PairingCode.swift`/`TLSParameters.swift` (WS-03b), `macos-client/**`, `docs/ios-client/**`
 except `Transport/*.h` (WS-07), `.swiftlint.yml` (new), `.swift-format` (new; **don't run it
 repo-wide**, that's WS-14).
@@ -27,8 +27,8 @@ PERF-7 (macOS part).
 Swift traps on an overflowing integer conversion, so any `Int64(x)`, `Int(x)` or
 `UInt32(x)` on a wire value is a remote crash.
 - Search: `rg -n "Int64\(|Int\(|UInt32\(|Int32\(" apple-client-core/Sources docs/ios-client/Sources macos-host/Sources macos-client/Sources`
-- At packet decode boundaries (`OPV2Receiver`, `AudioPacket`, `OpusAudioPacket`,
-  `OPV1Packet` parsing), validate the value, or use `Int64(exactly:)` /
+- At packet decode boundaries (`OYN2Receiver`, `AudioPacket`, `OpusAudioPacket`,
+  `OYN1Packet` parsing), validate the value, or use `Int64(exactly:)` /
   `clamping:` / `truncatingIfNeeded:` deliberately, and drop invalid packets with a log
   line. Same for array subscripts computed from wire offsets.
 - **Tests** in `apple-client-core/Tests`: a packet with `ptsUs = UInt64.max` is rejected,
@@ -91,7 +91,7 @@ declares tools 6.4 in `apple-client-core`; keep `macos-host` consistent.
 
 ### 7. SwiftLint
 Add `.swiftlint.yml` at the repo root, with `included:` limited to the Swift source
-folders, and `excluded:` covering `.build` and `COPV2`. Start from the audit's rule set,
+folders, and `excluded:` covering `.build` and `COYN2`. Start from the audit's rule set,
 but set `force_unwrapping` and `force_try` to **warning** at first. Fix the violations in
 new and touched code, and record the remaining count in the PR. WS-11/WS-14 flip them to
 errors once the count is zero. Ask WS-01 to add a `swiftlint --strict` job (report-only at first).
@@ -111,7 +111,7 @@ swiftlint lint
 ```
 
 Then:
-- `macos-host/.build/release/orchardpane-host --encodetest --seconds 2 --out /tmp/t.bin`
+- `macos-host/.build/release/oyna-host --encodetest --seconds 2 --out /tmp/t.bin`
 - Real device: stream macOS host → Windows viewer, and the iOS client against the macOS
   host. Copy and paste both ways (the clipboard path). Try 120 fps if the display supports it.
 

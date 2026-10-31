@@ -1,9 +1,9 @@
-//! OPV1 TCP framing: the 16-byte header and one frame at a time.
+//! OYN1 TCP framing: the 16-byte header and one frame at a time.
 //!
 //! This module is deliberately I/O-free. Hosts and viewers keep their async
 //! socket loops and call [`decode_header`] before allocating, then
 //! [`decode_packet`] for a borrowed frame. The byte-exact specification is
-//! `docs/design/opv1-wire.md`; OPV2 UDP framing lives in [`crate::packet`].
+//! `docs/design/oyn1-wire.md`; OYN2 UDP framing lives in [`crate::packet`].
 //!
 //! Unknown packet types are forwarded as [`PacketType::Unknown`] so a receiver
 //! can ignore a future extension without closing the connection. Only
@@ -17,9 +17,8 @@ pub const MAGIC: [u8; 4] = *b"OYN1";
 pub const HEADER_SIZE: usize = 16;
 /// Largest payload a frame may declare: 16 MiB.
 pub const MAX_OYN1_PAYLOAD: usize = 16 * 1024 * 1024;
-pub const MAX_OPV1_PAYLOAD: usize = MAX_OYN1_PAYLOAD;
 
-/// OPV1 packet type.
+/// OYN1 packet type.
 ///
 /// [`PacketType::Unknown`] carries any unassigned wire value. Framing tolerates
 /// it; application dispatch ignores it.
@@ -136,11 +135,11 @@ impl From<PacketType> for u8 {
     }
 }
 
-/// Decoded OPV1 header.
+/// Decoded OYN1 header.
 ///
 /// `payload_len` is the declared length from the wire; use
 /// [`PacketHeader::payload_len_usize`] after [`decode_header`], which has
-/// already enforced [`MAX_OPV1_PAYLOAD`].
+/// already enforced [`MAX_OYN1_PAYLOAD`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PacketHeader {
     pub kind: PacketType,
@@ -175,7 +174,7 @@ impl PacketHeader {
     pub fn payload_len_usize(self) -> Result<usize, Opv1Error> {
         let length = usize::try_from(self.payload_len)
             .map_err(|_| Opv1Error::LengthExceedsMax(usize::MAX))?;
-        if length > MAX_OPV1_PAYLOAD {
+        if length > MAX_OYN1_PAYLOAD {
             return Err(Opv1Error::LengthExceedsMax(length));
         }
         Ok(length)
@@ -192,10 +191,10 @@ pub struct Packet<'a> {
     pub consumed: usize,
 }
 
-/// Decode a 16-byte OPV1 header.
+/// Decode a 16-byte OYN1 header.
 ///
 /// Unknown packet types are accepted. A declared payload above
-/// [`MAX_OPV1_PAYLOAD`] is rejected here, before any caller allocates.
+/// [`MAX_OYN1_PAYLOAD`] is rejected here, before any caller allocates.
 ///
 /// # Errors
 ///
@@ -308,7 +307,7 @@ pub fn encode_packet_with_header(
             actual: payload.len(),
         });
     }
-    if payload.len() > MAX_OPV1_PAYLOAD {
+    if payload.len() > MAX_OYN1_PAYLOAD {
         return Err(Opv1Error::LengthExceedsMax(payload.len()));
     }
     let total = HEADER_SIZE
@@ -346,7 +345,7 @@ pub fn encode_into(
             actual: payload.len(),
         });
     }
-    if payload.len() > MAX_OPV1_PAYLOAD {
+    if payload.len() > MAX_OYN1_PAYLOAD {
         return Err(Opv1Error::LengthExceedsMax(payload.len()));
     }
     let total = HEADER_SIZE
@@ -445,22 +444,22 @@ fn be_u32(bytes: &[u8], offset: usize) -> Result<u32, Opv1Error> {
 /// conformance vectors and the Swift/Kotlin ports.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum Opv1Error {
-    #[error("invalid OPV1 magic")]
+    #[error("invalid OYN1 magic")]
     BadMagic,
-    #[error("truncated OPV1 frame: needed {needed} bytes, got {actual}")]
+    #[error("truncated OYN1 frame: needed {needed} bytes, got {actual}")]
     Truncated { needed: usize, actual: usize },
-    #[error("unknown OPV1 packet type {0}")]
+    #[error("unknown OYN1 packet type {0}")]
     UnknownType(u8),
-    #[error("OPV1 payload length {0} exceeds the {MAX_OPV1_PAYLOAD}-byte maximum")]
+    #[error("OYN1 payload length {0} exceeds the {MAX_OYN1_PAYLOAD}-byte maximum")]
     LengthExceedsMax(usize),
-    #[error("OPV1 payload length mismatch: expected {expected}, got {actual}")]
+    #[error("OYN1 payload length mismatch: expected {expected}, got {actual}")]
     PayloadLengthMismatch { expected: usize, actual: usize },
-    #[error("OPV1 encode buffer too small: needed {needed} bytes, got {available}")]
+    #[error("OYN1 encode buffer too small: needed {needed} bytes, got {available}")]
     BufferTooSmall { needed: usize, available: usize },
 }
 
 impl Opv1Error {
-    /// Stable lower-case code used by `tests/conformance/opv1-vectors.json`.
+    /// Stable lower-case code used by `tests/conformance/oyn1-vectors.json`.
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {

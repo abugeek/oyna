@@ -1,7 +1,7 @@
 # Task 17: Live Remote Multi-Monitor Switching, End-to-End Audio Broadcast, and `MulticastReceiver` Client Integration
 
 ## 1. Objective
-Deliver seamless **Remote Multi-Monitor Switching** from the Viewer toolbar (allowing a connected guest to see all monitors on the remote OrchardPane Host and switch between Display 1, Display 2, etc. without reconnecting), complete the **Server-Side Audio Broadcast (`msg_type 253`) & Gapless WebAudio Playback** pipeline, and wire `MulticastReceiver` on the client side when `LanBroadcast` mode is enabled.
+Deliver seamless **Remote Multi-Monitor Switching** from the Viewer toolbar (allowing a connected guest to see all monitors on the remote Oyna Host and switch between Display 1, Display 2, etc. without reconnecting), complete the **Server-Side Audio Broadcast (`msg_type 253`) & Gapless WebAudio Playback** pipeline, and wire `MulticastReceiver` on the client side when `LanBroadcast` mode is enabled.
 
 ---
 
@@ -56,8 +56,8 @@ Deliver seamless **Remote Multi-Monitor Switching** from the Viewer toolbar (all
      - Verify `!is_view_only.load(Ordering::Relaxed)` (only interactive guests can switch the host display, or allow if permitted).
      - Emit `GuestEvent::SwitchDisplay { client_id, display_id }`.
    - Add a `control_tx: broadcast::Sender<OrchardWireControl>` channel on `RfbServer` and a `pub fn broadcast_control(&self, msg: OrchardWireControl)` helper (plus initial `DisplayList` state stored in `Arc<RwLock<Option<OrchardWireControl>>>`) so:
-     - Whenever a guest negotiates `Encoding::OrchardStreamCaps (-319)`, `write_task` immediately sends the current `OrchardWireControl::DisplayList` packet.
-     - Whenever the active display changes, `broadcast_control` sends the updated `OrchardWireControl::DisplayList` to all OrchardStream guests.
+     - Whenever a guest negotiates `Encoding::OynaStreamCaps (-319)`, `write_task` immediately sends the current `OrchardWireControl::DisplayList` packet.
+     - Whenever the active display changes, `broadcast_control` sends the updated `OrchardWireControl::DisplayList` to all OynaStream guests.
    - Furthermore, in `write_task` ([`crates/rfb-protocol/src/server.rs`](../../../crates/rfb-protocol/src/server.rs) line 918), when `frame.width != last_w || frame.height != last_h` (e.g. switching from a 1080p primary monitor to a 4K secondary monitor):
      - If the client negotiated `Encoding::DesktopSize (-223)`, send a `FramebufferUpdate` with a `DesktopSize (-223)` pseudo-rectangle (`[0, 0, frame.width, frame.height, -223]`) before sending the full frame rects so the client resizes its canvas automatically!
 3. In [`src-tauri/src/host.rs`](../../../src-tauri/src/host.rs):
@@ -102,12 +102,12 @@ Deliver seamless **Remote Multi-Monitor Switching** from the Viewer toolbar (all
 ### Step 3.3: Wire Client-Side `MulticastReceiver` When `LanBroadcast` Mode Is Active (`src-tauri/src/session.rs`)
 
 1. In [`src-tauri/src/session.rs`](../../../src-tauri/src/session.rs):
-   - When `SessionCommand::SetQualityMode(mode)` sets `LanBroadcast`, spawn a background task using `orchard_stream::multicast::MulticastReceiver::join(5991)` (guarded by an `AtomicBool` so at most one receiver task runs per session).
+   - When `SessionCommand::SetQualityMode(mode)` sets `LanBroadcast`, spawn a background task using `oyna_stream::multicast::MulticastReceiver::join(5991)` (guarded by an `AtomicBool` so at most one receiver task runs per session).
    - When a complete multicast payload is reassembled by `MulticastReceiver::recv_payload`, parse the `[width: u16, height: u16, rect_count: u16, ...]` dirty-tile batch, decompress each tile with a `ZstdDeltaTileDecoder`, and push the binary IPC frame directly to `frame_channel.send(Response::new(ipc_buf))`, updating `stream_engine.record_frame_stats(...)`.
 
 ---
 
 ## 4. Verification Criteria
 1. Add an E2E test `test_e2e_remote_display_switching_and_desktop_size_resize` in `crates/e2e-tests/src/lib.rs` verifying `OrchardWireControl::DisplayList`, `OrchardWireControl::SwitchDisplay`, and `DesktopSize (-223)` dynamic canvas resizing.
-2. Add a unit/integration test `test_server_audio_packet_broadcast_roundtrip` in `crates/rfb-protocol/src/server.rs` verifying `RfbServer::broadcast_audio` delivers `DecodedUpdate::Audio` to an OrchardStream client.
+2. Add a unit/integration test `test_server_audio_packet_broadcast_roundtrip` in `crates/rfb-protocol/src/server.rs` verifying `RfbServer::broadcast_audio` delivers `DecodedUpdate::Audio` to an OynaStream client.
 3. Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, and `npm run typecheck && npm run lint && npm run build` in `ui/` with 0 warnings or errors.

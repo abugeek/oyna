@@ -3,7 +3,7 @@ import { useI18n } from "../design/i18n";
 import { Modal } from "./Modal";
 import { OynaMark } from "../design/BrandLogo";
 
-/** Port an OrchardStream host listens on unless told otherwise. */
+/** Port an OynaStream host listens on unless told otherwise. */
 export const DEFAULT_STREAM_PORT = 5901;
 
 export interface ConnectFormValues {

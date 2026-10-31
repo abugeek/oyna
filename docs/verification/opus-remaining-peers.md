@@ -11,10 +11,10 @@ client's late/overflow/lost count; "repaired" is frames recovered by NACK.
 | iPhone 15 Pro Max (AVAudioConverter) | macOS nightly, paired | Opus, TLS 1.3 + AES-GCM UDP | 2752 | 2743 | 0 | 0 | 0 |
 | iPhone 15 Pro Max | macOS nightly, paired | Opus, TLS 1.3 TCP (40 s) | 2208 | 2077 | 91 | - | - |
 | iPhone 15 Pro Max | macOS nightly, paired | Opus, TLS 1.3 TCP (80 s) | 4214 | 4206 | 0 | - | - |
-| iPhone 15 Pro Max | Windows host (opus-rs), unpaired | Opus, OPV2 UDP | 2357 | 2303 | 23 | 29 | 0 |
-| Tauri / WebView2 (WebCodecs) | Windows host, loopback | Opus, OPV2 UDP | 2369 | 2369 | 0 | 0 | 0 |
+| iPhone 15 Pro Max | Windows host (opus-rs), unpaired | Opus, OYN2 UDP | 2357 | 2303 | 23 | 29 | 0 |
+| Tauri / WebView2 (WebCodecs) | Windows host, loopback | Opus, OYN2 UDP | 2369 | 2369 | 0 | 0 | 0 |
 | Tauri / WebView2 | Windows host, loopback | Opus, TCP type 13 enc 2 | 2473 | 2473 | 0 | - | - |
-| Tauri / WebView2 | Windows host, 10% injected UDP loss | Opus, OPV2 UDP | 2341 | 2341 | 0 | 239 | 0 |
+| Tauri / WebView2 | Windows host, 10% injected UDP loss | Opus, OYN2 UDP | 2341 | 2341 | 0 | 239 | 0 |
 | Tauri / WebView2 | Windows host `--no-opus` | PCM | 2951 | 2951 | 0 | - | - |
 | Honor TFY-LX1 (c2.android.opus.decoder) | Windows host | Opus, TCP (app fell back from UDP on video loss) | ~2000 | 2000 | 0 | - | 0 |
 

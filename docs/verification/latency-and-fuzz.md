@@ -84,7 +84,7 @@ ago.
 ## WGC restart smoke
 
 Run this on Windows with the host binary built. It launches the host with
-`ORCHARD_WGC_CAPTURE=1`, performs two separate handshakes, and requires an ACK
+`OYNA_WGC_CAPTURE=1`, performs two separate handshakes, and requires an ACK
 plus a video packet from each session and two worker starts in the parent log:
 
 ```powershell

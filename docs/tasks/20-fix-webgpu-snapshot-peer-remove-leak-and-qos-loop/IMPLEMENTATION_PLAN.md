@@ -82,7 +82,7 @@ Fix three subtle runtime defects discovered during the Phase 6 audit:
        let mut engine = engine_reader.lock().await;
        let fps = engine.metrics.current_fps;
        let decode_time_ms = engine.metrics.avg_decode_ms;
-       engine.handle_qos_feedback(&orchardpane_orchard_stream::ControlMessage::QoSFeedback {
+       engine.handle_qos_feedback(&oyna_oyna_stream::ControlMessage::QoSFeedback {
            rtt_ms,
            packet_loss_pct: 0.0,
            decode_time_ms,

@@ -18,9 +18,9 @@ in whichever window has focus.
 
 ## Current state (verified)
 
-One stream per session: the OPV1 hello negotiates one display; control 22
+One stream per session: the OYN1 hello negotiates one display; control 22
 `selectDisplay` switches it (`Server.swift`, capabilities `displays` list);
-OPV2 has one `session_id` per session; mouse packets carry coordinates relative
+OYN2 has one `session_id` per session; mouse packets carry coordinates relative
 to the selected display.
 
 ## Design
@@ -28,19 +28,19 @@ to the selected display.
 ### Protocol (capability `multiDisplay: {"version": 1, "max": 4}`)
 
 - Stream 0 is the existing hello stream; nothing changes for it.
-- OPV1 type **31 `STREAM_OPEN`** (viewer → host): `stream_id u8 (1–3)`,
+- OYN1 type **31 `STREAM_OPEN`** (viewer → host): `stream_id u8 (1–3)`,
   `display_id u32`, `width u16`, `height u16`, `fps u16`, `bitrate_kbps u32`,
   `codec_mask u8`, `udp_port u16`.
-- OPV1 type **32 `STREAM_ACK`** (host → viewer): `stream_id u8`, `status u8`,
+- OYN1 type **32 `STREAM_ACK`** (host → viewer): `stream_id u8`, `status u8`,
   `codec u8`, `width u16`, `height u16`, `opv2_session_id u32`.
-- OPV1 type **33 `STREAM_CLOSE`** (either): `stream_id u8`, `reason u8`.
-- **Keys per stream:** each stream's OPV2 keys come from the session's TLS
-  exporter through HKDF with the label `"orchardpane opv2 stream" || stream_id`,
+- OYN1 type **33 `STREAM_CLOSE`** (either): `stream_id u8`, `reason u8`.
+- **Keys per stream:** each stream's OYN2 keys come from the session's TLS
+  exporter through HKDF with the label `"oyna opv2 stream" || stream_id`,
   so no two streams ever share a key and nonce space (plan 13 rule 2).
 - **Input and cursor carry the stream:** plan 10's pointer, scroll and cursor
   messages include `stream_id u8` (part of their version 1; not built yet).
-  Legacy OPV1 mouse packets (type 4) always mean stream 0.
-- NACK, feedback and LTR acks are per OPV2 session, so they already separate.
+  Legacy OYN1 mouse packets (type 4) always mean stream 0.
+- NACK, feedback and LTR acks are per OYN2 session, so they already separate.
 
 ### Host (`crates/host`, Mac backend first)
 
@@ -79,7 +79,7 @@ to the selected display.
 New: `crates/protocol/src/streams.rs`; `crates/host/src/streams.rs`;
 `crates/viewer/src/streams.rs`; `windows-app/.../Views/DisplayPicker.xaml(.cs)`.
 
-Modified: `crates/orchard-transport/src/crypto.rs` (per-stream key derivation);
+Modified: `crates/oyna-transport/src/crypto.rs` (per-stream key derivation);
 `crates/host/src/{session.rs, capabilities.rs}`; plan 10 message layouts
 (`stream_id`); `crates/viewer/src/*`; `windows-app/.../SessionWindow.xaml.cs`.
 

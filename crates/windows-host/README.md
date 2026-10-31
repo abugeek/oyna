@@ -1,31 +1,31 @@
-# orchardpane-windows-host
+# oyna-windows-host
 
-Windows OrchardStream game host: DXGI Desktop Duplication → NVENC H.264/HEVC
-→ OPV2 UDP, with OPV1 TCP fallback and TCP input/control. Pairing is opt-in
-pinned TLS 1.3 + `OPA1`; paired OPV2 media is additionally sealed with
+Windows OynaStream game host: DXGI Desktop Duplication → NVENC H.264/HEVC
+→ OYN2 UDP, with OYN1 TCP fallback and TCP input/control. Pairing is opt-in
+pinned TLS 1.3 + `OPA1`; paired OYN2 media is additionally sealed with
 AES-256-GCM. The default remains trusted-LAN Compatibility mode.
 
 ## Build
 
 ```powershell
-cargo build -p orchardpane-windows-host --release --bin orchardpane-win-host
+cargo build -p oyna-windows-host --release --bin oyna-win-host
 ```
 
-The binary is `target\release\orchardpane-win-host.exe`. An NVIDIA GPU with the
+The binary is `target\release\oyna-win-host.exe`. An NVIDIA GPU with the
 NVENC driver component is required. The host loads `nvEncodeAPI64.dll` at
 runtime; the CUDA SDK is not required to build.
 
 ## Run
 
 ```powershell
-.\target\release\orchardpane-win-host.exe --port 5901 --fps 120 --bitrate 80000
+.\target\release\oyna-win-host.exe --port 5901 --fps 120 --bitrate 80000
 ```
 
 Arguments:
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--port` | `5901` | OPV1 TCP listener |
+| `--port` | `5901` | OYN1 TCP listener |
 | `--fps` | `120` | capture/encode ceiling |
 | `--bitrate` | `80000` | NVENC ceiling in kbps |
 | `--monitor` | `1` | one-based DXGI monitor index |
@@ -33,9 +33,9 @@ Arguments:
 | `--pairing-key-file` | unset | enable pinned TLS 1.3 + `OPA1`; create the identity beside this file if absent |
 | `--log-input` | off | log injected input for diagnostics |
 
-In the OrchardPane viewer, set the host to the Windows machine's IP (or
+In the Oyna viewer, set the host to the Windows machine's IP (or
 `127.0.0.1` for a local loopback test), port 5901, and choose a transport.
-**UDP OPV2** works in both modes: legacy datagrams are plaintext, while paired
+**UDP OYN2** works in both modes: legacy datagrams are plaintext, while paired
 datagrams are authenticated/encrypted. Paste the host's pairing code when the
 host was started with `--pairing-key-file`.
 
@@ -43,7 +43,7 @@ host was started with `--pairing-key-file`.
 
 ```powershell
 $key = "$env:TEMP\orchard-pairing.key"
-.\target\release\orchardpane-win-host.exe --port 5901 --pairing-key-file $key
+.\target\release\oyna-win-host.exe --port 5901 --pairing-key-file $key
 Get-Content $key
 ```
 
@@ -55,15 +55,15 @@ paste it into the viewer's **Pairing** field, or pass it to Android as the
 
 The code decodes to 64 bytes: a SHA-256 fingerprint of the host certificate
 followed by a 256-bit client token. Clients pin the certificate and send
-`OPA1` plus the token before any OPV1 bytes. TLS 1.3 is the only accepted
+`OPA1` plus the token before any OYN1 bytes. TLS 1.3 is the only accepted
 protocol, and authentication must finish within 10 seconds.
 
-Paired sessions carry input, audio, and clipboard inside TLS. OPV2 media is
+Paired sessions carry input, audio, and clipboard inside TLS. OYN2 media is
 available in paired mode too: each datagram is encrypted with AES-256-GCM using
 a key derived from the pairing token with HKDF-SHA256. The 12-byte nonce is the
 session id plus a sender counter, the header and counter are authenticated as
 associated data, and the receiver rejects replays outside a 128-packet window.
-Plaintext OPV2 is rejected by a paired client. The Windows viewer and Android
+Plaintext OYN2 is rejected by a paired client. The Windows viewer and Android
 client keep the pairing code in memory only; the identity files are private to
 the host and should stay out of source control.
 
@@ -79,21 +79,21 @@ host stays in legacy Compatibility mode with no authentication.
 - H.264 and HEVC are supported. HEVC is preferred because the Windows
   WebView2 H.264 hardware decoder added roughly 100 ms of output latency in
   testing; HEVC showed 19-21 ms client lag at 1440p120.
-- OPV2 UDP media with per-frame Reed-Solomon FEC, NACK retransmission,
+- OYN2 UDP media with per-frame Reed-Solomon FEC, NACK retransmission,
   microburst pacing, and a bounded sender queue.
 - TCP carries input, keyframe requests, NACKs, receiver reports, ping/pong, and
   timing samples. Pointer-locked game input uses mouse action 4: signed pixel
   deltas with the full button state and wheel data; the viewer enables it with
   **Relative mouse (games)**.
 - WASAPI loopback system audio: default render endpoint, 48 kHz stereo signed
-  16-bit PCM in 20 ms OPV1 type-13 packets with host PTS. Clients opt in with
+  16-bit PCM in 20 ms OYN1 type-13 packets with host PTS. Clients opt in with
   control 21. Clients that send value 2 get 96 kbps Opus instead (pure-Rust
-  `opus-rs` encoder, no C toolchain): OPV2 audio datagrams on the UDP sender
+  `opus-rs` encoder, no C toolchain): OYN2 audio datagrams on the UDP sender
   when it is active, otherwise type 13 with encoding 2. `--no-opus` offers PCM
   only.
 - UTF-8 clipboard: client→host type 14 and host→client on control 23, with a
   65,536-byte limit and validation.
-- The host advertises `_orchardpane._tcp` with its name, codecs, fps, and
+- The host advertises `_oyna._tcp` with its name, codecs, fps, and
   `security` / `paired` / `features` / `transport` TXT records. If the AP
   filters multicast, the viewer's scan also probes TCP port 5901 across the
   local /24, so a Windows host can still be found without typing an IP.
@@ -107,12 +107,12 @@ host stays in legacy Compatibility mode with no authentication.
 - The host encodes the full selected monitor; it does not scale to the viewer's
   requested size or switch the Windows display mode yet.
 - NVENC rate-control reconfiguration is not wired into receiver-report ABR; the
-  encoder bitrate is fixed for the session. OPV2 pacing and FEC remain live.
+  encoder bitrate is fixed for the session. OYN2 pacing and FEC remain live.
 - Pairing is opt-in. Without `--pairing-key-file` the host is trusted-LAN only
   and has no authentication.
-- Paired OPV2 datagrams use AES-256-GCM and a replay window; legacy OPV2 is
+- Paired OYN2 datagrams use AES-256-GCM and a replay window; legacy OYN2 is
   plaintext. DXGI Desktop Duplication remains the default. Set
-  `ORCHARD_WGC_CAPTURE=1` to opt into Windows Graphics Capture for compatibility
+  `OYNA_WGC_CAPTURE=1` to opt into Windows Graphics Capture for compatibility
   testing: every session starts a fresh `--wgc-worker` child process, so a
   WinRT teardown fault is contained and the next client can use WGC again. The
   compatibility worker keeps its initial encoder until the next session.

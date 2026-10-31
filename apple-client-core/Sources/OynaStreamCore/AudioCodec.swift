@@ -1,6 +1,6 @@
 import Foundation
 
-/// OPV1 type 13 / OPV2 audio encoding byte.
+/// OYN1 type 13 / OYN2 audio encoding byte.
 public enum AudioEncoding: UInt8, Sendable {
     /// Interleaved signed 16-bit little-endian PCM.
     case pcm = 1
@@ -44,7 +44,7 @@ public enum AudioNegotiation {
     }
 }
 
-/// OPV1 type 13 with encoding 2 (Opus over the reliable connection).
+/// OYN1 type 13 with encoding 2 (Opus over the reliable connection).
 ///
 /// The 16-byte audio header is the PCM one with encoding `2`; its reserved
 /// `u16` carries the samples per frame (960 for 20 ms at 48 kHz). The body is
@@ -115,7 +115,7 @@ public struct OpusFrame: Equatable, Sendable {
     public let sampleRate: UInt32
     public let channels: UInt8
     public let data: Data
-    /// Frames the network lost immediately before this one (OPV2 only).
+    /// Frames the network lost immediately before this one (OYN2 only).
     public let lostBefore: UInt32
 
     public init(ptsMicroseconds: UInt64, sampleRate: UInt32 = 48_000, channels: UInt8 = 2,
@@ -144,7 +144,7 @@ public enum ReceivedAudio: Sendable, Equatable {
     case pcm(AudioPacket)
     case opus(OpusFrame)
 
-    /// Parses an OPV1 type 13 payload by its encoding byte. Unknown future
+    /// Parses an OYN1 type 13 payload by its encoding byte. Unknown future
     /// encodings are skipped instead of being played as noise.
     public static func parse(payload: Data) throws -> [ReceivedAudio] {
         guard payload.count >= 16 else { throw WireError.malformed("audio header") }

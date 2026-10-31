@@ -12,10 +12,10 @@ Fix a critical timing race condition in [`crates/rfb-protocol/src/server.rs`](..
 - When [`src-tauri/src/host.rs`](../../../src-tauri/src/host.rs) (lines 289–314) receives `GuestEvent::ClientConnected`, it immediately calls `server_handle_events.broadcast_control(OrchardWireControl::DisplayList { ... })` (line 310).
 - In `server.rs` (lines 991–1004), when `write_task` pulls that `DisplayList` from `control_rx.recv()`, it checks:
   ```rust
-  if orchard_stream_writer.load(Ordering::Relaxed) { ... }
+  if oyna_stream_writer.load(Ordering::Relaxed) { ... }
   ```
-- Because `read_task` has not yet processed `SetEncodings (msg_type 2)` (line 776) at that instant, `orchard_stream_writer` is still `false`, and **`write_task` silently drops the `DisplayList` packet!**
-- Consequently, a real connected OrchardPane Viewer never receives the initial `DisplayList` on connect unless another guest joins later or the display is switched manually.
+- Because `read_task` has not yet processed `SetEncodings (msg_type 2)` (line 776) at that instant, `oyna_stream_writer` is still `false`, and **`write_task` silently drops the `DisplayList` packet!**
+- Consequently, a real connected Oyna Viewer never receives the initial `DisplayList` on connect unless another guest joins later or the display is switched manually.
 
 ### 2.2 Missing `view_only` Permission Check on `OrchardWireControl::SwitchDisplay` (`crates/rfb-protocol/src/server.rs`)
 - In [`crates/rfb-protocol/src/server.rs`](../../../crates/rfb-protocol/src/server.rs) (lines 935–942), `OrchardWireControl::SwitchDisplay { display_id }` forwards `GuestEvent::SwitchDisplay` without checking `is_view_only`, allowing a View-Only spectator to switch the host's active display.
@@ -47,7 +47,7 @@ Fix a critical timing race condition in [`crates/rfb-protocol/src/server.rs`](..
    - Inside `handle_client_session`, create an `orchard_caps_notify = Arc::new(Notify::new())` shared between `read_task` and `write_task`.
    - In `read_task` (`msg_type == 2`, lines 776–778), when `enc == -320 || enc == -319`:
      ```rust
-     if !orchard_stream_reader.swap(true, Ordering::SeqCst) {
+     if !oyna_stream_reader.swap(true, Ordering::SeqCst) {
          orchard_caps_notify_reader.notify_one();
      }
      ```

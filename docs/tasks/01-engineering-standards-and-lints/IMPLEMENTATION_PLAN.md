@@ -1,7 +1,7 @@
 # Task 01: Industrial Engineering Standards, Lints, Rules & Architecture
 
 ## 1. Objective
-Establish industrial-grade code quality enforcement, architectural boundaries, static analysis lints, formatting standards, structured observability, and CI/CD gates across the Rust workspace (`crates/*`, `src-tauri`) and TypeScript/React frontend (`ui/`) before scaling OrchardPane into a unified cross-platform Remote Desktop & Screen Sharing Host/Client.
+Establish industrial-grade code quality enforcement, architectural boundaries, static analysis lints, formatting standards, structured observability, and CI/CD gates across the Rust workspace (`crates/*`, `src-tauri`) and TypeScript/React frontend (`ui/`) before scaling Oyna into a unified cross-platform Remote Desktop & Screen Sharing Host/Client.
 
 ---
 
@@ -36,7 +36,7 @@ flowchart TD
     INPUT["crates/mac-input-bridge -> crates/input-bridge (Cross-OS Keymap, Hooks, Injector)"]
     RFB["crates/rfb-protocol (RFB 3.8 Client & Server, ARD Auth, Encoders & Decoders)"]
     CAPTURE["crates/screen-capture (DXGI / WGC / ScreenCaptureKit / PipeWire)"]
-    STREAM["crates/orchard-stream (QUIC/WebRTC Native Low-Latency Transport & Hardware Codecs)"]
+    STREAM["crates/oyna-stream (QUIC/WebRTC Native Low-Latency Transport & Hardware Codecs)"]
 
     UI <-->|"Typed Binary IPC & Events"| TAURI
     TAURI --> CORE_TYPES
@@ -112,7 +112,7 @@ workspace = true
    tracing_subscriber::fmt()
        .with_env_filter(
            tracing_subscriber::EnvFilter::try_from_default_env()
-               .unwrap_or_else(|_| "orchardpane=debug,info".into()),
+               .unwrap_or_else(|_| "oyna=debug,info".into()),
        )
        .with_target(true)
        .init();
@@ -141,13 +141,13 @@ Create a repository-level engineering rules file documenting:
 Add `.github/workflows/ci.yml` running on every push and pull request:
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
-3. `cargo test --workspace --exclude orchardpane-tauri`
+3. `cargo test --workspace --exclude oyna-tauri`
 4. `cd ui && npm ci && npm run typecheck && npm run lint && npm run build`
 
 ---
 
 ## 5. Verification & Acceptance Criteria
 - [ ] `cargo fmt --all -- --check` exits with `0`.
-- [ ] `cargo clippy --workspace --exclude orchardpane-tauri --all-targets -- -D warnings` exits with `0`.
+- [ ] `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` exits with `0`.
 - [ ] `cd ui && npm run typecheck && npm run lint` exits with `0` and zero `any` types remain in `ui/src/`.
 - [ ] All ignored `let _ =` and empty `catch {}` blocks are replaced with structured `tracing` logs or UI error states.

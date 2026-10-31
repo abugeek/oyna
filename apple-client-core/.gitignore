@@ -1,4 +1,4 @@
 .build/
 .swiftpm/
-Sources/OrchardStreamCore/Generated/
-Sources/CCoreFfi/include/orchardpane_core_ffiFFI.h
+Sources/OynaStreamCore/Generated/
+Sources/CCoreFfi/include/oyna_core_ffiFFI.h

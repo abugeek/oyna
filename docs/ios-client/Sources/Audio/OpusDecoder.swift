@@ -12,7 +12,7 @@ enum OpusSupport {
 /// Decodes one Opus packet at a time with AVAudioConverter.
 ///
 /// Packets arrive in sequence order (TCP, or the Rust jitter buffer for
-/// OPV2). A lost packet is never decoded: its PTS gap becomes silence in
+/// OYN2). A lost packet is never decoded: its PTS gap becomes silence in
 /// `AudioPlayback`, and `lostBefore` on the next packet counts as a drop.
 @MainActor
 final class OpusDecoder {

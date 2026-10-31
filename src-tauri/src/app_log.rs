@@ -1,8 +1,8 @@
-//! Lightweight file diagnostics for the OrchardStream client.
+//! Lightweight file diagnostics for the OynaStream client.
 //!
 //! A bundled macOS app launched by LaunchServices has no attached stderr, and
 //! the WKWebView has no console that can be read over SSH. These helpers append
-//! to `/tmp/orchard-app.log` so an end-to-end run can be inspected without
+//! to `/tmp/oyna-app.log` so an end-to-end run can be inspected without
 //! screen access.
 
 /// Append one line to the client diagnostic log. Best effort: diagnostics must
@@ -11,9 +11,9 @@
 pub(crate) fn append(line: &str) {
     use std::io::Write;
     let path = if cfg!(target_os = "macos") {
-        std::path::PathBuf::from("/tmp/orchard-app.log")
+        std::path::PathBuf::from("/tmp/oyna-app.log")
     } else {
-        std::env::temp_dir().join("orchard-app.log")
+        std::env::temp_dir().join("oyna-app.log")
     };
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
@@ -59,20 +59,17 @@ pub(crate) struct StreamTestConfig {
 pub(crate) fn stream_test_config() -> StreamTestConfig {
     let marker = std::env::temp_dir().join("orchard-auto-stream");
     StreamTestConfig {
-        host: override_value("ORCHARD_STREAM_HOST", "/tmp/orchard-stream-host"),
-        transport: override_value("ORCHARD_STREAM_TRANSPORT", "/tmp/orchard-stream-transport"),
-        codec: override_value("ORCHARD_STREAM_CODEC", "/tmp/orchard-stream-codec"),
-        fps: override_value("ORCHARD_STREAM_FPS", "/tmp/orchard-stream-fps")
+        host: override_value("OYNA_STREAM_HOST", "/tmp/oyna-stream-host"),
+        transport: override_value("OYNA_STREAM_TRANSPORT", "/tmp/oyna-stream-transport"),
+        codec: override_value("OYNA_STREAM_CODEC", "/tmp/oyna-stream-codec"),
+        fps: override_value("OYNA_STREAM_FPS", "/tmp/oyna-stream-fps")
             .and_then(|value| value.parse().ok()),
-        bitrate_kbps: override_value("ORCHARD_STREAM_BITRATE", "/tmp/orchard-stream-bitrate")
+        bitrate_kbps: override_value("OYNA_STREAM_BITRATE", "/tmp/oyna-stream-bitrate")
             .and_then(|value| value.parse().ok()),
-        native: override_value("ORCHARD_STREAM_NATIVE", "/tmp/orchard-stream-native")
+        native: override_value("OYNA_STREAM_NATIVE", "/tmp/oyna-stream-native")
             .map(|value| value == "1" || value.eq_ignore_ascii_case("true")),
-        pairing_key: override_value(
-            "ORCHARD_STREAM_PAIRING_KEY",
-            "/tmp/orchard-stream-pairing-key",
-        ),
-        auto_open: std::env::var("ORCHARD_AUTO_STREAM").is_ok_and(|value| value == "1")
+        pairing_key: override_value("OYNA_STREAM_PAIRING_KEY", "/tmp/oyna-stream-pairing-key"),
+        auto_open: std::env::var("OYNA_AUTO_STREAM").is_ok_and(|value| value == "1")
             || marker.exists()
             || std::path::Path::new("/tmp/orchard-auto-stream").exists(),
     }
@@ -82,7 +79,7 @@ pub(crate) fn stream_test_config() -> StreamTestConfig {
 /// environment variable and keep using the saved/scan-discovered host.
 #[tauri::command]
 pub(crate) fn stream_default_host() -> Option<String> {
-    override_value("ORCHARD_STREAM_HOST", "/tmp/orchard-stream-host")
+    override_value("OYNA_STREAM_HOST", "/tmp/oyna-stream-host")
 }
 
 /// Trace an event reported by the React UI. This is intentionally tiny and

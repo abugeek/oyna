@@ -1,7 +1,7 @@
-# OrchardPane macOS host
+# Oyna macOS host
 
 A small, dependency-free Swift executable that turns a Mac into a low-latency
-OrchardPane streaming host. It captures the main display with
+Oyna streaming host. It captures the main display with
 **ScreenCaptureKit**, encodes it with **VideoToolbox** (hardware H.264 or
 HEVC), and serves the stream plus remote input over a single TCP connection.
 It advertises itself over Bonjour, so the Windows app can find it with one
@@ -34,23 +34,23 @@ The [iPhone/iPad client](../docs/ios-client/README.md) can use a pinned TLS conn
 with a secret client token. On macOS 15+, start the host with:
 
 ```sh
-.build/release/orchardpane-host --port 5901 --name 'My Mac' --show-cursor \
-  --pairing-key-file "$HOME/Library/Application Support/OrchardPane/pairing.key"
+.build/release/oyna-host --port 5901 --name 'My Mac' --show-cursor \
+  --pairing-key-file "$HOME/Library/Application Support/Oyna/pairing.key"
 ```
 
 The host creates the private pairing code file and adjacent `.identity` directory.
 Paste that code into the iOS app using a trusted transfer. Keep these files private;
 the app stores credentials in Keychain. Paired sessions keep all traffic in TLS and
-do not use the current unauthenticated OPV2 datagrams. Existing desktop clients
+do not use the current unauthenticated OYN2 datagrams. Existing desktop clients
 need the default legacy listener on a separate host invocation/port.
 
 ### Trusted-device pairing (shared core)
 
-The current path is a six-digit comparison backed by `orchardpane-core`; no
+The current path is a six-digit comparison backed by `oyna-core`; no
 long code is copied. Start the host with a device directory and open an offer:
 
 ```sh
-.build/release/orchardpane-host --device-dir "$HOME/Library/Application Support/OrchardPane/device" \
+.build/release/oyna-host --device-dir "$HOME/Library/Application Support/Oyna/device" \
   --pair-device --port 5901
 ```
 
@@ -76,7 +76,7 @@ global desktop origin. See [PROTOCOL.md](PROTOCOL.md) for negotiation and wire f
 `--mock-stream PATH` replays a 1280×720 encodetest clip with a quiet stereo tone,
 two mock displays, and deterministic clipboard text. It skips capture/input
 permissions and logs input instead of injecting it. `--codec` must match the clip.
-This mode supports both paired TCP and legacy OPV2 for repeatable iOS tests.
+This mode supports both paired TCP and legacy OYN2 for repeatable iOS tests.
 
 ## Build
 
@@ -85,9 +85,9 @@ cd macos-host
 ./build.sh
 ```
 
-`build.sh` first builds the shared Rust OPV2 transport and the core library
-(`cargo build -p orchardpane-transport --release` and
-`cargo build -p orchardpane-core-ffi --release`), generates the UniFFI Swift
+`build.sh` first builds the shared Rust OYN2 transport and the core library
+(`cargo build -p oyna-transport --release` and
+`cargo build -p oyna-core-ffi --release`), generates the UniFFI Swift
 bindings (not committed), and then links both into the Swift host. A Rust
 toolchain is required:
 
@@ -95,25 +95,25 @@ toolchain is required:
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
 ```
 
-The binary lands at `.build/release/orchardpane-host`. The host still works with
-the TCP/OPV1 path when a viewer does not request UDP.
+The binary lands at `.build/release/oyna-host`. The host still works with
+the TCP/OYN1 path when a viewer does not request UDP.
 
 ## First run
 
 ```bash
 # 1. Prove VideoToolbox works without needing Screen Recording permission.
-.build/release/orchardpane-host --encodetest --seconds 2
-.build/release/orchardpane-host --encodetest --codec hevc --seconds 2
+.build/release/oyna-host --encodetest --seconds 2
+.build/release/oyna-host --encodetest --codec hevc --seconds 2
 
 # 2. Check that ScreenCaptureKit can see the display.
-.build/release/orchardpane-host --list-displays
+.build/release/oyna-host --list-displays
 
 # 3. Prove capture + encode without a client. Writes an Annex-B file.
-.build/release/orchardpane-host --selftest --seconds 5
-open orchardpane-selftest.h264
+.build/release/oyna-host --selftest --seconds 5
+open oyna-selftest.h264
 ```
 
-`--encodetest` writes a length-prefixed Annex-B file (`orchardpane-encodetest.bin`)
+`--encodetest` writes a length-prefixed Annex-B file (`oyna-encodetest.bin`)
 and prints the encoded frame count. If it reports frames, the hardware encoder is
 healthy and any remaining problem is capture permission or the network.
 
@@ -124,7 +124,7 @@ Then start the server:
 
 ```bash
 # caffeinate keeps a headless Mac's display awake while you stream.
-caffeinate -d -i -m .build/release/orchardpane-host --port 5901 --fps 144 --bitrate 80000
+caffeinate -d -i -m .build/release/oyna-host --port 5901 --fps 144 --bitrate 80000
 ```
 
 `--steady-cadence` is opt-in. It paces capture at the negotiated rate (up to
@@ -132,7 +132,7 @@ caffeinate -d -i -m .build/release/orchardpane-host --port 5901 --fps 144 --bitr
 CVPixelBuffer pool when a short gap needs a repeat. It is useful for testing a
 source-limited desktop; the default source-aware path uses less host CPU.
 
-`--bitrate` is a ceiling. The OrchardStream viewer sends its own ceiling
+`--bitrate` is a ceiling. The OynaStream viewer sends its own ceiling
 (default 20 Mbps, selectable up to 80 Mbps in the overlay) and the host uses
 the lower of the two, so a remote viewer cannot flood a constrained Wi-Fi link.
 Live bitrate changes are clamped to the same host ceiling. The default
@@ -148,9 +148,9 @@ The launcher used on the test Mac is:
 
 ```sh
 #!/bin/sh
-cd "$HOME/projects/rust/orchardpane/macos-host" || exit 1
-caffeinate -d -i -m ./.build/release/orchardpane-host \
-  --port 5901 --fps 144 --bitrate 80000 2>&1 | tee -a /tmp/orchardpane-host.log
+cd "$HOME/projects/rust/oyna/macos-host" || exit 1
+caffeinate -d -i -m ./.build/release/oyna-host \
+  --port 5901 --fps 144 --bitrate 80000 2>&1 | tee -a /tmp/oyna-host.log
 ```
 
 `--quality` only changes the default for clients that do not send a quality
@@ -162,13 +162,13 @@ prevents sleep while the host is running, but it cannot wake a panel that was
 already asleep. The sample launcher therefore runs `caffeinate -u -t 2` before
 starting the host.
 
-The repository includes [`orchardpane-host.command`](orchardpane-host.command)
+The repository includes [`oyna-host.command`](oyna-host.command)
 as a ready-to-copy launcher. Make it executable and open it from Terminal so
 the permission prompts and the running host share the same TCC identity:
 
 ```bash
-chmod +x orchardpane-host.command
-open -a Terminal "$PWD/orchardpane-host.command"
+chmod +x oyna-host.command
+open -a Terminal "$PWD/oyna-host.command"
 ```
 
 ## Permissions
@@ -193,7 +193,7 @@ the server listens. Allow it on the local network.
 ## Usage
 
 ```
-orchardpane-host [options]
+oyna-host [options]
 
   --port N              TCP port (default 5901)
   --fps N               capture/encode ceiling (default 144)
@@ -212,8 +212,8 @@ orchardpane-host [options]
   --selftest            record --seconds to an Annex-B file, then exit
   --encodetest          encode a synthetic pattern (no capture permission) and exit
   --seconds N           selftest/encodetest duration (default 5)
-  --out PATH            output path (default orchardpane-selftest.{h264,h265} /
-                        orchardpane-encodetest.{h264,h265})
+  --out PATH            output path (default oyna-selftest.{h264,h265} /
+                        oyna-encodetest.{h264,h265})
 ```
 
 `--codec auto` lets each client choose: the Windows viewer asks for HEVC when
@@ -223,8 +223,8 @@ host with `--codec h264` is a useful way to verify that fallback.
 Run it in the background with:
 
 ```bash
-nohup .build/release/orchardpane-host --bitrate 12000 > orchardpane-host.log 2>&1 &
-tail -f orchardpane-host.log
+nohup .build/release/oyna-host --bitrate 12000 > oyna-host.log 2>&1 &
+tail -f oyna-host.log
 ```
 
 The macOS pointer is hidden by default; the viewer draws its own cursor so it
@@ -258,7 +258,7 @@ fixed, or uncheck the option in the viewer for a single session.
 
 High refresh is hardware-dependent. On the base M4, 1080p120 and 1440p90 are
 the safer targets; 1440p120 is near the media-engine limit and 1440p144 is an
-experiment. The viewer can now select OPV2 UDP with per-frame FEC, NACK
+experiment. The viewer can now select OYN2 UDP with per-frame FEC, NACK
 recovery, microburst pacing, and ABR; TCP remains the compatibility fallback.
 
 A locked-desktop cursor probe (2026-10-21) capped near **110 fps** for a 120 fps
@@ -355,7 +355,7 @@ the display mode for everyone, so keep the limit low on a base-model Mac.
   on the hot path.
 - On the TCP path, socket writes happen on the encoder's callback queue, so a
   slow client back-pressures VideoToolbox instead of letting an unbounded queue
-  build up. The OPV2 path instead hands frames to a bounded Rust queue and a
+  build up. The OYN2 path instead hands frames to a bounded Rust queue and a
   background pacer, so the encoder callback never blocks on the network. The
   sender drops the newest frame when the queue is full and recovers on the next
   keyframe. See [STREAMING-ROADMAP.md](STREAMING-ROADMAP.md).
@@ -364,10 +364,10 @@ the display mode for everyone, so keep the limit low on a base-model Mac.
 
 ## Discovery
 
-The host publishes `_orchardpane._tcp` with Bonjour (`NetService`) and these
-TXT keys: `name`, `codec=h264,hevc`, `ver=1`, `path=orchardstream`. The Windows
+The host publishes `_oyna._tcp` with Bonjour (`NetService`) and these
+TXT keys: `name`, `codec=h264,hevc`, `ver=1`, `path=oynastream`. The Windows
 viewer's **Scan** browses that service and fills in the address and port.
-**Auto-connect** is on by default, so opening the OrchardStream panel connects
+**Auto-connect** is on by default, so opening the OynaStream panel connects
 as soon as a Mac is known; the checkbox disables it, and the manual
 **Scan → Connect** flow still works. A typed IP works if multicast DNS is
 blocked. This service is separate from macOS Screen Sharing's `_rfb._tcp`;

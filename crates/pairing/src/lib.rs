@@ -1,17 +1,17 @@
-//! Pinned TLS 1.3 pairing shared by OrchardPane hosts and clients.
+//! Pinned TLS 1.3 pairing shared by Oyna hosts and clients.
 //!
 //! The pairing code is the Base64 encoding of exactly 64 bytes: the SHA-256
 //! fingerprint of the host's self-signed leaf certificate followed by a
 //! 256-bit client token. Clients pin the certificate and authenticate with
-//! `OPA1` plus the token before any OPV1 bytes are exchanged.
+//! `OPA1` plus the token before any OYN1 bytes are exchanged.
 //!
 //! A 6-digit PIN mode used to exist next to this code. It was removed: the PIN
 //! client accepted any server certificate and the token was a fast hash of the
 //! PIN. [`PairingKey::parse`] now refuses a PIN with [`PairingError::PinRemoved`].
-//! New pairings use `orchardpane-core`; a host and viewer paired with the long
+//! New pairings use `oyna-core`; a host and viewer paired with the long
 //! code upgrade to device identities with the `OPA2` exchange below.
 //!
-//! This mirrors `macos-host/Sources/OrchardPaneHost/PairingIdentity.swift`,
+//! This mirrors `macos-host/Sources/OynaHost/PairingIdentity.swift`,
 //! `PairedListener.swift`, and `PairedBridge.swift`. It deliberately does not
 //! use the public PKI: the certificate is private to one host, and a different
 //! certificate is never accepted.
@@ -635,7 +635,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
         std::env::temp_dir().join(format!(
-            "orchardpane-pairing-{label}-{}-{unique}.key",
+            "oyna-pairing-{label}-{}-{unique}.key",
             std::process::id()
         ))
     }
@@ -820,9 +820,9 @@ mod tests {
             accept_paired(&acceptor, stream, &host_key).await
         });
 
-        // An unpaired viewer speaks OPV1 straight over TCP.
+        // An unpaired viewer speaks OYN1 straight over TCP.
         let mut stream = TcpStream::connect(address).await.expect("connect");
-        stream.write_all(b"OPV1 ").await.expect("write");
+        stream.write_all(b"OYN1 ").await.expect("write");
         assert!(server.await.expect("server task").is_err());
         cleanup(&key_file);
     }

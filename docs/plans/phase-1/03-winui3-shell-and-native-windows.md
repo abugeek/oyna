@@ -6,7 +6,7 @@ Dependencies: S3 for M4+; 04 for the session window (M7). Unblocks 06, 05-M3, 07
 ## Goal
 
 A Windows app that lives in the tray, opens each session in its own native
-window, and runs the whole session (TLS, OPV1/OPV2, decode, render, audio,
+window, and runs the whole session (TLS, OYN1/OYN2, decode, render, audio,
 input) natively, with the protocol only in Rust.
 
 **User-visible outcome:** tray icon → device list → click "Mac mini" → a
@@ -19,24 +19,24 @@ docking; command palette; store packaging; retiring Tauri.
 ## Current state (verified)
 
 - Viewer engine: `src-tauri/src/stream_client.rs` (2,678 lines). Opens TCP,
-  device TLS (`orchardpane_device::connect_session`/`connect_once`/
-  `connect_legacy`), pinned `OPA1` (`orchardpane_pairing::open_paired`), runs
-  the OPV1 handshake (`run_handshake`, `open_with_fallback`), spawns
-  `spawn_tcp_reader`/`spawn_udp_reader` (OPV2 via `orchardpane_transport`
+  device TLS (`oyna_device::connect_session`/`connect_once`/
+  `connect_legacy`), pinned `OPA1` (`oyna_pairing::open_paired`), runs
+  the OYN1 handshake (`run_handshake`, `open_with_fallback`), spawns
+  `spawn_tcp_reader`/`spawn_udp_reader` (OYN2 via `oyna_transport`
   receiver, NACK, feedback), metrics, audio negotiation, clipboard, and emits
   frames to the webview through `tauri::ipc::Channel<InvokeResponseBody>`
-  (`emit_frames`, line ~1241) and `app.emit("orchard-stream-closed")`.
-- OPV1 is redefined in that file (constants lines 33–57, `packet`,
+  (`emit_frames`, line ~1241) and `app.emit("oyna-stream-closed")`.
+- OYN1 is redefined in that file (constants lines 33–57, `packet`,
   `hello_packet`, `parse_ack`, `read_packet`) and again in
   `crates/windows-host/src/protocol.rs`.
 - Device runtime for Tauri: `src-tauri/src/device.rs` opens
   `DeviceRuntime::open_windows(app_data_dir/"device", name)`; Tauri identifier
-  `dev.orchardpane.app` → `%APPDATA%\dev.orchardpane.app\device`.
+  `dev.oyna.app` → `%APPDATA%\dev.oyna.app\device`.
 - Keyboard capture: `src-tauri/src/win_keyboard_hook.rs` (low-level hook for
-  Win/Alt-Tab passthrough), `orchardpane_mac_input_bridge::MacInputBridge` for
+  Win/Alt-Tab passthrough), `oyna_mac_input_bridge::MacInputBridge` for
   Ctrl/Cmd mapping.
 - Discovery: `crates/bonjour-discovery` (Tauri-free).
-- Windows host sidecar: `orchardpane-win-host.exe` built by
+- Windows host sidecar: `oyna-win-host.exe` built by
   `scripts/prepare-win-host.js`, started by `start_orchard_windows_host`.
 - UniFFI: `crates/core-ffi` uses `uniffi = "0.32"`; bindings generated for Swift
   and Kotlin only. No C# anywhere, no `windows-app/`.
@@ -45,13 +45,13 @@ docking; command palette; store packaging; retiring Tauri.
 
 ### Crates
 
-1. **`crates/protocol`** (`orchardpane-protocol`, sans-IO, no tokio): OPV1
+1. **`crates/protocol`** (`oyna-protocol`, sans-IO, no tokio): OYN1
    header, packet type and control constants, `Hello`, `HelloAck`,
    `ControlEvent`, mouse/key/clipboard/capabilities/notice/timing/pong codecs,
    golden vectors. New Phase 1 types live here too (06, 05, 07).
    `crates/windows-host/src/protocol.rs` becomes a thin re-export plus its
    host-only helpers.
-2. **`crates/viewer`** (`orchardpane-viewer`, tokio, no Tauri): everything in
+2. **`crates/viewer`** (`oyna-viewer`, tokio, no Tauri): everything in
    `stream_client.rs` except `#[tauri::command]` wrappers. Public API:
    ```text
    ViewerRuntime::new(device: Arc<DeviceRuntime>) -> ViewerRuntime
@@ -67,7 +67,7 @@ docking; command palette; store packaging; retiring Tauri.
    Tauri implements `SessionSink` by writing to its `Channel` exactly as today.
    A `ViewerFeatures` config enables Phase 1 features per client; Tauri keeps
    them all off (owner decision: Tauri gets bug fixes only).
-3. **`crates/viewer-ffi`** (`orchardpane_viewer.dll`, `cdylib`, UniFFI 0.32): the
+3. **`crates/viewer-ffi`** (`oyna_viewer.dll`, `cdylib`, UniFFI 0.32): the
    C# surface. Wraps `DeviceRuntime` (this device, trusted devices, pairing by
    comparison/typed, revoke, approvals), discovery, and `ViewerRuntime`.
    Sessions are created with a **native video target**: the Rust side owns the
@@ -83,13 +83,13 @@ docking; command palette; store packaging; retiring Tauri.
   features (USO/URO, some VRR and Wi-Fi APIs) are detected at run time.
   Native AOT if S3 passes, else ReadyToRun.
 - **Process model:** one process. UI thread (XAML), a tokio runtime inside
-  `orchardpane_viewer.dll` (multi-thread, 2 workers + per-session real-time
+  `oyna_viewer.dll` (multi-thread, 2 workers + per-session real-time
   threads created by Rust), presenter render thread per session (plan 04).
 - **Tray:** `Shell_NotifyIcon` via CsWin32 (`TrayIcon.cs`, no third-party
   dependency). Left click opens a small flyout window with trusted devices
   (live status), "Pair a device…", Settings, Quit. Starts at sign-in
   through `HKCU\...\Run` once a device is paired (vision).
-- **Single instance:** named mutex `Local\OrchardPane.WinUI`; second launch
+- **Single instance:** named mutex `Local\Oyna.WinUI`; second launch
   activates the first through a named pipe.
 - **Session window:** one top-level `Window` per session; content is a
   `SwapChainPanel` filling the window, plus a session pill (clipboard, keys,
@@ -100,22 +100,22 @@ docking; command palette; store packaging; retiring Tauri.
   `emblem_slots(seed)`) and typed fallback; the Windows Hello unlock already
   happens in `crates/device` (`UserConsentVerifier`) on the Rust side.
 - **Own device identity (owner decision):** WinUI opens
-  `DeviceRuntime::open_windows(%LOCALAPPDATA%\OrchardPane\device, name)`,
-  separate from Tauri's `%APPDATA%\dev.orchardpane.app\device`. WinUI and
+  `DeviceRuntime::open_windows(%LOCALAPPDATA%\Oyna\device, name)`,
+  separate from Tauri's `%APPDATA%\dev.oyna.app\device`. WinUI and
   Tauri are two devices on the same PC and can run at the same time; WinUI is
   paired with the Mac and phones on first use. The device name gets no suffix by
   default; the pairing UI shows the platform so the two are told apart. The
   single-instance mutex stops two WinUI processes from opening the store at once.
-- **Host sidecar:** shipped beside the app (`orchardpane-win-host.exe`), unused
+- **Host sidecar:** shipped beside the app (`oyna-win-host.exe`), unused
   in Phase 1 unless M9 lands.
 
 ### Data flow
 
 ```
-socket ─► crates/viewer (tokio) ─► OPV2 reassembly/FEC/NACK ─► AccessUnit
+socket ─► crates/viewer (tokio) ─► OYN2 reassembly/FEC/NACK ─► AccessUnit
         ─► win-presenter (C ABI, decode MFT ─► D3D11 ─► composition swap chain) ─► SwapChainPanel
         ─► Opus decode ─► WASAPI
-C# pointer/key ─► viewer-ffi (UniFFI) ─► mac-input-bridge mapping ─► OPV1 mouse/key ─► socket
+C# pointer/key ─► viewer-ffi (UniFFI) ─► mac-input-bridge mapping ─► OYN1 mouse/key ─► socket
 ```
 
 ### Interop rules
@@ -126,7 +126,7 @@ C# pointer/key ─► viewer-ffi (UniFFI) ─► mac-input-bridge mapping ─►
   `SetSwapChain`; the presenter keeps its own reference.
 - Input events: UniFFI call per event (expected < 10 µs). If 08 measures input
   added latency > 1 ms p95, add a C ABI `orchard_viewer_input(session, *const InputEvent)`
-  behind `ORCHARDPANE_WINUI_FASTINPUT`.
+  behind `OYNA_WINUI_FASTINPUT`.
 - Errors: `ViewerError` enum with user-facing kinds that map to the friendly
   messages already in `ui/src/lib/connectError.ts`.
 
@@ -136,17 +136,17 @@ C# pointer/key ─► viewer-ffi (UniFFI) ─► mac-input-bridge mapping ─►
   overlay), Rust resumes the session (plan 18: TLS resumption + resume token; the Tauri viewer has no reconnect logic today); "Never
   broken" principle.
 - GPU device lost: plan 04 recreates the device and requests a keyframe.
-- `orchardpane_viewer.dll` panic: `panic = "abort"` in release → process exits;
+- `oyna_viewer.dll` panic: `panic = "abort"` in release → process exits;
   UniFFI calls are wrapped with `catch_unwind` in debug only. Crash log via
-  `tracing` file appender in `%LOCALAPPDATA%\OrchardPane\logs`.
+  `tracing` file appender in `%LOCALAPPDATA%\Oyna\logs`.
 
 ## Milestones
 
 | # | Change | Tests | Rig check |
 |---|---|---|---|
-| M1 | `crates/protocol` with golden vectors; `windows-host` re-exports; no wire change | `cargo test -p orchardpane-protocol`; vectors cross-checked against the Swift encoders in `macos-host/.../Protocol.swift` and `apple-client-core` `ProtocolTests.swift`; full workspace tests | Tauri ↔ Windows host and Tauri ↔ Mac host stream |
+| M1 | `crates/protocol` with golden vectors; `windows-host` re-exports; no wire change | `cargo test -p oyna-protocol`; vectors cross-checked against the Swift encoders in `macos-host/.../Protocol.swift` and `apple-client-core` `ProtocolTests.swift`; full workspace tests | Tauri ↔ Windows host and Tauri ↔ Mac host stream |
 | M2 | `crates/viewer` part 1: move handshake, `open_with_fallback`, TCP reader, metrics; `SessionSink`; Tauri uses it | Unit: handshake against an in-memory host (`tokio::io::duplex`); `npm run check:ipc` unchanged | Tauri → Mac mini HEVC/UDP 1440p, same metrics as before ±5% |
-| M3 | `crates/viewer` part 2: UDP reader, NACK/feedback, audio negotiation, clipboard; `stream_client.rs` keeps only commands | Existing Tauri flows; `mock-opv1-host.py` smoke | Full Tauri regression list (plan 08) |
+| M3 | `crates/viewer` part 2: UDP reader, NACK/feedback, audio negotiation, clipboard; `stream_client.rs` keeps only commands | Existing Tauri flows; `mock-oyn1-host.py` smoke | Full Tauri regression list (plan 08) |
 | S3 | Spike `uniffi-bindgen-cs` on a toy crate with UniFFI 0.32: objects, callback interface, `Vec<u8>`, errors, async; Native AOT publish | n/a | Record in `docs/verification/phase-1-spike-uniffi-cs.md` |
 | M4 | `crates/viewer-ffi`; C# bindings generated by `windows-app/scripts/gen-bindings.ps1` (not committed) | Rust unit tests; C# xUnit smoke that pairs two in-process cores through loopback | n/a |
 | M5 | `windows-app/` skeleton: solution, tray, single instance, flyout device list (discovery + trust), logs | `dotnet build`; xUnit view-model tests | Launch < 300 ms, tray flyout < 50 ms, idle memory < 100 MB |
@@ -164,12 +164,12 @@ src/tcp_reader.rs, src/udp_reader.rs, src/audio.rs, src/metrics.rs,
 src/sink.rs, src/input.rs, src/keyboard_hook_windows.rs}`;
 `crates/viewer-ffi/{Cargo.toml, src/lib.rs, src/device.rs, src/session.rs,
 src/discovery.rs, src/bin/uniffi-bindgen.rs, README.md}`;
-`windows-app/{OrchardPane.WinUI.sln, Directory.Build.props,
-OrchardPane.WinUI/OrchardPane.WinUI.csproj, App.xaml(.cs), TrayIcon.cs,
+`windows-app/{Oyna.WinUI.sln, Directory.Build.props,
+Oyna.WinUI/Oyna.WinUI.csproj, App.xaml(.cs), TrayIcon.cs,
 SingleInstance.cs, Views/{DevicesFlyout, PairingWindow, SessionWindow,
 SessionPill, SettingsWindow}.xaml(.cs), ViewModels/*.cs, Interop/SwapChainPanelNative.cs,
 NativeMethods.txt, scripts/gen-bindings.ps1, scripts/build.ps1}`;
-`windows-app/OrchardPane.WinUI.Tests/*`.
+`windows-app/Oyna.WinUI.Tests/*`.
 
 Modified: `Cargo.toml` (members); `crates/windows-host/src/protocol.rs`
 (re-export); `src-tauri/src/stream_client.rs` (shrinks to command wrappers +
@@ -183,7 +183,7 @@ Deleted: none in Phase 1 (Tauri stays).
 ## Test plan
 
 - Unit: protocol golden vectors (every existing type, both directions);
-  viewer handshake/fallback against `duplex` hosts (TCP-media-only host, OPV2 UDP host,
+  viewer handshake/fallback against `duplex` hosts (TCP-media-only host, OYN2 UDP host,
   busy ack, legacy pinned).
 - Integration: `crates/viewer` against a real `crates/windows-host` session in
   `crates/e2e-tests` (Windows only; local and nightly) and `--mock-stream` Mac host on the rig.
@@ -193,14 +193,14 @@ Deleted: none in Phase 1 (Tauri stays).
   idle memory < 100 MB; glass-to-glass ≤ 35 ms (`scripts/latency-flash.ps1`,
   `scripts/measure-latency.py`).
 - Commands: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace --exclude orchardpane-tauri`, `npm run check:ipc`,
-  `dotnet build windows-app/OrchardPane.WinUI.sln -c Release`.
+  `cargo test --workspace --exclude oyna-tauri`, `npm run check:ipc`,
+  `dotnet build windows-app/Oyna.WinUI.sln -c Release`.
 
 ## Compatibility and rollback
 
 M1–M3 are byte-identical on the wire and leave the IPC table unchanged
 (`npm run check:ipc` passes; no command renamed or re-argued). WinUI speaks
-exactly what Tauri speaks today, so OPV1/OPV2/OPA1/OPA2 hosts are unaffected.
+exactly what Tauri speaks today, so OYN1/OYN2/OPA1/OPA2 hosts are unaffected.
 Rollback: users keep the Tauri app, which keeps its own identity and pairings.
 Each extraction commit can be reverted alone.
 

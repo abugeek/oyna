@@ -8,7 +8,7 @@
 * CPU: AMD Ryzen 7 9800X3D.
 * GPU: NVIDIA GeForce RTX 5070, driver 32.0.16.2101.
 * Encoder: NVENC H.264, default latency preset (no `--encode-quality`).
-* Stream: `orchardpane-win-host.exe --port 5901 --fps 60 --bitrate 50000
+* Stream: `oyna-win-host.exe --port 5901 --fps 60 --bitrate 50000
   --latency-sample 1`.
 * Source: 1440x1080 desktop, one local viewer over TCP loopback
   (`127.0.0.1:5901`).
@@ -22,7 +22,7 @@
 * Power plan: not changed for the run.
 * No other screen capture or encoder consumer was running.
 * The probe is a one-off Python TCP client (`ws13a_probe.py`, not committed);
-  it sends a plain OPV1 hello with no UDP flag, reads video and timing packets,
+  it sends a plain OYN1 hello with no UDP flag, reads video and timing packets,
   sends a ping every 200 ms, and computes the host/viewer offset from the
   lowest-RTT pong.
 * Camera tools were not used: this run does not include glass-to-glass or A/V
@@ -31,7 +31,7 @@
 ## Results
 
 From `host-loopback.json` (last one-second window) and the 25 per-second
-`orchardpane::latency` lines in `host-loopback.log`:
+`oyna::latency` lines in `host-loopback.log`:
 
 | Stage | p50 | p95 | p99 | Samples | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ Best loopback RTT from ping/pong: 55 us.
 
 ## Files
 
-* `host-loopback.log` - host log with one `orchardpane::latency` window per
+* `host-loopback.log` - host log with one `oyna::latency` window per
   second (ANSI escapes included).
 * `host-loopback.json` - probe summary (last window plus receive/transit
   percentiles).

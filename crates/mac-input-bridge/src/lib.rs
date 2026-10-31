@@ -1,4 +1,4 @@
-//! `OrchardPane` Mac-on-Windows Input Bridge with stateful key tracking and gesture synthesis.
+//! `Oyna` Mac-on-Windows Input Bridge with stateful key tracking and gesture synthesis.
 
 pub mod keymap;
 

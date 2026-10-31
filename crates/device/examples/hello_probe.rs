@@ -1,6 +1,6 @@
 //! Prints whether Windows Hello can verify this user, without prompting.
 //!
-//! `cargo run -p orchardpane-device --example hello_probe`
+//! `cargo run -p oyna-device --example hello_probe`
 
 #![cfg(target_os = "windows")]
 

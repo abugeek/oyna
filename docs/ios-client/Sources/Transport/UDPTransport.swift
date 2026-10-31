@@ -69,7 +69,7 @@ actor UDPTransport {
         guard let connection else { return false }
         return await withCheckedContinuation { result in
             connection.send(content: datagram, completion: .contentProcessed { error in
-                if let error { Self.logger.warning("OPV2 UDP NACK send failed: \(error.localizedDescription, privacy: .public)") }
+                if let error { Self.logger.warning("OYN2 UDP NACK send failed: \(error.localizedDescription, privacy: .public)") }
                 result.resume(returning: error == nil)
             })
         }

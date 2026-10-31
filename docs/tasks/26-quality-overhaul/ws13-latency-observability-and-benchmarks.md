@@ -12,7 +12,7 @@ regressions.
 ## Steps
 
 ### 1. A frame ID that travels with the frame
-Check what the stream already carries: the OPV1 `TYPE_TIMING` (11) packet and
+Check what the stream already carries: the OYN1 `TYPE_TIMING` (11) packet and
 `pts_us` / `capture_host_us` exist. Define one `frame_id` (or reuse `pts_us`) that is
 stamped at capture and carried through encode → packetize → network → reassemble →
 decode → present. Document the flow in `docs/design/latency-budget.md`.
@@ -37,7 +37,7 @@ decode → present. Document the flow in `docs/design/latency-budget.md`.
 - CI: run the WS-04 criterion benches on a schedule (not every PR, because shared
   runners are noisy), and store the results as artifacts. Optionally use a
   benchmark-comparison action, with a generous threshold (±15 %).
-- Swift: an `XCTest` `measure` block for the Annex-B / AV1 / OPV1 parsers. Kotlin:
+- Swift: an `XCTest` `measure` block for the Annex-B / AV1 / OYN1 parsers. Kotlin:
   `kotlinx-benchmark` or `androidx.benchmark` for the framing helpers. Add these only if
   the profiles show those paths matter.
 

@@ -1,8 +1,8 @@
-//! Consolidated Low-Latency Windows Host Session Manager for OrchardPane
+//! Consolidated Low-Latency Windows Host Session Manager for Oyna
 //!
 //! Powered directly by `oyna_windows_host`:
 //! - ScreenCaptureKit / DXGI + Hardware NVENC (H.264/HEVC/AV1)
-//! - OPV2 (UDP + FEC + pacing) and OPV1 (TCP)
+//! - OYN2 (UDP + FEC + pacing) and OYN1 (TCP)
 //! - WASAPI loopback audio + Opus
 //! - mDNS Bonjour auto-advertisement (`_oyna._tcp`)
 //! - In-process Tokio task execution (no external .exe required)

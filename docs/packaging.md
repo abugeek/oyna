@@ -6,8 +6,8 @@ the platform's stream host and places it as a sidecar:
 
 | Platform | Host | Sidecar file |
 | --- | --- | --- |
-| Windows | `orchardpane-win-host` (NVENC) | `src-tauri/binaries/orchardpane-win-host-<triple>.exe` |
-| macOS | `orchardpane-host` (Swift, `macos-host/build.sh`) | `src-tauri/binaries/orchardpane-host-<triple>` |
+| Windows | `oyna-win-host` (NVENC) | `src-tauri/binaries/oyna-win-host-<triple>.exe` |
+| macOS | `oyna-host` (Swift, `macos-host/build.sh`) | `src-tauri/binaries/oyna-host-<triple>` |
 
 The Host tab starts the sidecar next to the app executable.
 

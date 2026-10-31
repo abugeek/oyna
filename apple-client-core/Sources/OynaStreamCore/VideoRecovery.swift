@@ -2,7 +2,7 @@ import Foundation
 
 /// Sizing for the client's bounded UDP receive queues.
 public enum ReceiveQueue {
-    /// Largest OPV2 datagram the client accepts.
+    /// Largest OYN2 datagram the client accepts.
     public static let maxDatagramBytes = 1200
     /// About 1 MB of full datagrams (873). A 300 KB encoder burst is ~250
     /// datagrams, so this leaves room for several back-to-back bursts.

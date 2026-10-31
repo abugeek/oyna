@@ -1,6 +1,6 @@
-# OrchardStream Video v1
+# OynaStream Video v1
 
-The macOS host and the OrchardPane client speak a compact binary protocol over
+The macOS host and the Oyna client speak a compact binary protocol over
 a single TCP connection. All integers are **big-endian**.
 
 The client connects to the host's TCP port (default `5901`) and immediately
@@ -8,16 +8,16 @@ sends a `hello`. The host answers with `helloAck` and then pushes `video`
 packets. The same connection carries mouse and keyboard packets back to the
 host.
 
-The host also publishes `_orchardpane._tcp` over Bonjour. Its TXT record has
+The host also publishes `_oyna._tcp` over Bonjour. Its TXT record has
 `name`, `codec` (comma-separated, best first, e.g. `av1,hevc,h264` on a Windows host
-with an AV1-capable NVIDIA GPU, `hevc,h264` on a Mac), `ver=1` and `path=orchardstream`. Clients may use
+with an AV1-capable NVIDIA GPU, `hevc,h264` on a Mac), `ver=1` and `path=oynastream`. Clients may use
 that to discover the address and port; the protocol itself is unchanged.
 
 ## Header (16 bytes)
 
 | Offset | Size | Field | Notes |
 | --- | --- | --- | --- |
-| 0 | 4 | magic | ASCII `OPV1` |
+| 0 | 4 | magic | ASCII `OYN1` |
 | 4 | 1 | type | see below |
 | 5 | 1 | flags | type-specific |
 | 6 | 2 | reserved | 0 |
@@ -48,17 +48,17 @@ A TCP frame is exactly `16 + payload length` bytes.
 | --- | --- | --- |
 | 0 | 2 | protocol version (`1`) |
 | 2 | 1 | desired codec: `1` = H.264 Annex-B, `2` = HEVC Annex-B, `3` = AV1 (low-overhead OBU temporal units) |
-| 3 | 1 | flags: bit 0 = match the display refresh rate; bit 1 = request OPV2 UDP media; bit 2 = the client supports per-session media keys (paired UDP only; see the helloAck extension); other bits reserved |
+| 3 | 1 | flags: bit 0 = match the display refresh rate; bit 1 = request OYN2 UDP media; bit 2 = the client supports per-session media keys (paired UDP only; see the helloAck extension); other bits reserved |
 | 4 | 2 | desired width in pixels (`0` = native display) |
 | 6 | 2 | desired height in pixels (`0` = native display) |
 | 8 | 2 | maximum fps |
 | 10 | 4 | bitrate ceiling in kbps (host clamps it to its `--bitrate` ceiling; CQ applies a 1.15x burst headroom) |
 | 14 | 1 | *optional* constant-quality target, `0` or absent = host default, otherwise `50`-`95` |
-| 15 | 2 | *OPV2 only* client UDP port |
-| 17 | 4 | *OPV2 only* client media session id |
-| 15 or 21 | 1 | *optional* codec mask, the final byte: offset 15 without OPV2 fields, 21 with them. Bit 0 = H.264, bit 1 = HEVC, bit 2 = AV1; unknown bits are ignored |
+| 15 | 2 | *OYN2 only* client UDP port |
+| 17 | 4 | *OYN2 only* client media session id |
+| 15 or 21 | 1 | *optional* codec mask, the final byte: offset 15 without OYN2 fields, 21 with them. Bit 0 = H.264, bit 1 = HEVC, bit 2 = AV1; unknown bits are ignored |
 
-When flag bit 1 is set the two OPV2 fields are mandatory; a malformed hello is
+When flag bit 1 is set the two OYN2 fields are mandatory; a malformed hello is
 rejected. An older host ignores the trailing fields and answers without the
 transport extension, so the client falls back to TCP video on the same
 connection.
@@ -95,7 +95,7 @@ asks for 1440p.
 | 8 | 4 | `CGDirectDisplayID` |
 | 12 | 4 | display width in points (float32) |
 | 16 | 4 | display height in points (float32) |
-| 20 | 1 | transport: 0 = OPV1 TCP video, 1 = OPV2 UDP video |
+| 20 | 1 | transport: 0 = OYN1 TCP video, 1 = OYN2 UDP video |
 | 21 | 1 | input space: 0 = video pixels, 1 = display points |
 | 22 | 2 | sender UDP source port (0 when TCP video) |
 | 24 | 1 | UDP uplink flags: bit 0 = host accepts sealed NACK datagrams; bit 1 = this session's media is sealed with a per-session key (only if the hello set flags bit 2) |
@@ -139,7 +139,7 @@ startup; the Mac host offers H.264 and HEVC). H.264 is always available.
 5. The client builds its decoder from the codec echoed in the ack (`avc1.*`,
    `hev1.*` or `av01.*`).
 
-The selection rule is one pure function, `orchardpane_transport::codec::select`,
+The selection rule is one pure function, `oyna_transport::codec::select`,
 with unit tests.
 
 ## video (type 3)
@@ -163,18 +163,18 @@ For AV1 the rest of the payload is one **temporal unit** in the low-overhead
 bitstream format (OBUs with size fields), starting with a temporal delimiter.
 Every keyframe carries the sequence header OBU; the Windows host caches the
 last one across reconnects and reinserts it when the encoder omits it. WebCodecs
-needs no `av1C` description. The OPV2 UDP path is codec-agnostic: it carries
+needs no `av1C` description. The OYN2 UDP path is codec-agnostic: it carries
 the temporal unit as an opaque, FEC-protected frame with a keyframe flag.
 
 Timestamps are monotonically increasing. A client that drops frames must not
 rewind the timestamp.
 
-## OPV2 UDP media
+## OYN2 UDP media
 
 When `helloAck` transport is `1`, video and parity leave the TCP connection and
-travel as OPV2 datagrams to the client UDP port advertised in `hello`. The
+travel as OYN2 datagrams to the client UDP port advertised in `hello`. The
 wire format is documented in
-[`crates/orchard-transport/README.md`](../crates/orchard-transport/README.md):
+[`crates/oyna-transport/README.md`](../crates/oyna-transport/README.md):
 a 44-byte header with a per-frame FNV checksum, per-frame Reed-Solomon groups (default 10 data + 2 parity; HEVC and AV1 UDP use 4 parity),
 and a 1200-byte datagram budget. The TCP connection remains the control plane
 for input, keyframe requests, NACKs, and receiver reports.
@@ -193,7 +193,7 @@ re-ordered by frame id before WebCodecs sees them.
 | 6 | 1 | index count |
 | 7 | n | data-shard indices |
 
-The host retransmits cached datagrams with the OPV2 `RETRANSMIT` flag. A NACK is
+The host retransmits cached datagrams with the OYN2 `RETRANSMIT` flag. A NACK is
 only advisory: the receiver's retry budget and the sender's cache bounds decide
 whether a packet can be recovered.
 
@@ -202,14 +202,14 @@ whether a packet can be recovered.
 A TCP NACK queued behind a stalled segment waits for TCP's retransmission
 timer; on a 2.4 GHz phone whose radio leaves for Bluetooth every ~0.6 s that
 head-of-line delay hit every repair. When `helloAck` byte 24 has bit 0 set and
-the session is paired, the client instead sends each NACK as an OPV2 datagram
+the session is paired, the client instead sends each NACK as an OYN2 datagram
 from its media UDP socket to the sender UDP source port:
 
-- OPV2 header type `5` (nack), the client's session id, `frame_id` and
+- OYN2 header type `5` (nack), the client's session id, `frame_id` and
   `fec_group_id` of the request, payload = the type-9 layout above.
 - Sealed exactly like media (`AUTHENTICATED` flag, 8-byte counter, AES-256-GCM,
   header + counter as AAD) but with a separate key: HKDF-SHA256 over the
-  pairing token with salt `orchardpane-opv2-v1` and info
+  pairing token with salt `oyna-opv2-v1` and info
   `opv2-udp-uplink-aes256gcm`. The client counter starts at a random
   63-bit value per session (the receiver accepts any first counter), and the
   host's media counter does the same; neither shares the other's nonce space.
@@ -315,7 +315,7 @@ The host sends a timing sample about every 500 ms while streaming:
 
 | Offset | Size | Field |
 | --- | --- | --- |
-| 0 | 4 | frame PTS (the same relative PTS used in video/OPV2) |
+| 0 | 4 | frame PTS (the same relative PTS used in video/OYN2) |
 | 4 | 8 | host monotonic capture time in microseconds |
 | 12 | 8 | host monotonic send time in microseconds |
 | 20 | 4 | host capture-to-send estimate in microseconds |
@@ -333,7 +333,7 @@ excludes Windows compositor and panel scanout.
    transport byte. On status `2` the client retries with the rejected codec removed (see
    Codec negotiation).
 4. Host starts capture. With transport `0` it streams `video` packets on TCP;
-   with transport `1` it streams OPV2 media on UDP and keeps TCP for control.
+   with transport `1` it streams OYN2 media on UDP and keeps TCP for control.
 5. Input, control, NACK, and feedback packets flow on TCP at any time (NACKs
    move to UDP when negotiated; see "UDP uplink NACKs").
 6. Either side closes the socket. The host stops capture and returns to the
@@ -348,13 +348,13 @@ refuses at the `--require-consent` prompt gets the same busy status.
 
 | Field | Value |
 | --- | --- |
-| Service type | `_orchardpane._tcp` |
+| Service type | `_oyna._tcp` |
 | Instance name | the Mac's localized name (for example `Abdullah's Mac mini`) |
 | Port | the host's TCP port (default `5901`) |
 | TXT `name` | instance name, for clients that do not resolve the full name |
 | TXT `codec` | encoders offered, best first (`h264,hevc` on a Mac; `av1,hevc,h264` on a Windows host with AV1) |
 | TXT `ver` | `1` |
-| TXT `path` | `orchardstream` |
+| TXT `path` | `oynastream` |
 
 The service is advertised by the Swift host via `NetService` and browsed by
 the Windows app's `discover_orchard_hosts` command. It is independent of
@@ -363,24 +363,24 @@ macOS Screen Sharing's `_rfb._tcp`; both can run at the same time.
 ## Paired transport (optional)
 
 `--pairing-key-file PATH` replaces the public plaintext listener with Network.framework
-TLS (minimum TLS 1.3). The existing OPV1 backend binds only to an ephemeral
+TLS (minimum TLS 1.3). The existing OYN1 backend binds only to an ephemeral
 loopback port. A backend connection is opened only after client authentication.
 The key file is Base64 of exactly 64 bytes: SHA-256 of the DER leaf certificate
 (32 bytes), followed by a cryptographically random client token (32 bytes).
 The client pins the exact certificate; it does not use public PKI for this private
 self-signed identity. Pairing codes must be obtained through a trusted channel.
 
-After TLS reaches ready, before OPV1:
+After TLS reaches ready, before OYN1:
 
 1. Client writes ASCII `OPA1` followed by the 32-byte token (36 bytes total).
 2. Host compares the token in constant time and replies `OPA1` plus byte `1`.
-3. Client sends the ordinary OPV1 hello. Invalid pin/token closes the connection;
+3. Client sends the ordinary OYN1 hello. Invalid pin/token closes the connection;
    there is no plaintext fallback. Unauthenticated bridges expire after 10 seconds.
 
 The host limits simultaneous TLS bridges to eight, stores its identity only in
 its private directory (0700, files 0600), and imports the PKCS#12 identity into
 memory without installing it in the user's keychain. Paired mode needs macOS 15+.
-Paired input/clipboard/control stay on TLS/TCP. Paired OPV2 media (video,
+Paired input/clipboard/control stay on TLS/TCP. Paired OYN2 media (video,
 parity, heartbeats, and Opus audio) is sealed with AES-256-GCM under a key
 derived from the pairing token; a paired receiver rejects plaintext datagrams,
 so there is no plaintext downgrade.
@@ -407,11 +407,11 @@ Capabilities version 1 contains `version:1`, `audio:Bool`, `clipboard:Bool`,
 `audioCodecs:[String]` (`"pcm"`, `"opus"`; absent means PCM only). Clients bound the display
 list to 32 entries.
 
-When `heartbeat:true`, the OPV2 sender emits an authenticated (when paired)
+When `heartbeat:true`, the OYN2 sender emits an authenticated (when paired)
 `Ping` datagram about once per second even with no encoded frames. A client
 using UDP should treat any datagram as liveness and re-run the hello with a new
 UDP port after roughly three seconds of silence. Three consecutive recoveries
-may fall back to OPV1/TCP; a default-network change should reset that budget. Do not
+may fall back to OYN1/TCP; a default-network change should reset that budget. Do not
 infer liveness from video frames: a static screen legitimately produces none.
 
 Control type 6 adds commands (one command byte plus optional big-endian u32):
@@ -425,7 +425,7 @@ Control type 6 adds commands (one command byte plus optional big-endian u32):
 
 Display reconfiguration reuses the reliable connection and negotiated quality.
 A client accepts a second helloAck only after it requested a display change.
-A fresh OPV2 receiver is needed when the sender restarts its frame numbering.
+A fresh OYN2 receiver is needed when the sender restarts its frame numbering.
 Mouse framebuffer coordinates map through the selected display's desktop origin,
 including monitors with negative desktop coordinates. A failed switch emits a notice;
 client watchdogs recover if no new video can be produced.
@@ -461,9 +461,9 @@ length-prefixed Opus packets (each 1-1275 bytes), consecutive from the PTS.
    older hosts never see value 2 (if one did, any non-zero value means PCM there).
 3. The host answers value 2 with Opus (48 kHz stereo, 20 ms frames, 96 kbps
    target, `--audio-bitrate` to change) and value 1 with PCM. It logs
-   `client audio: opus over OPV2 UDP` (or `over TCP`).
-4. Route: when the session's OPV2 UDP sender is active, Opus frames leave as
-   OPV2 audio datagrams on the same socket and AES-GCM key as video; otherwise
+   `client audio: opus over OYN2 UDP` (or `over TCP`).
+4. Route: when the session's OYN2 UDP sender is active, Opus frames leave as
+   OYN2 audio datagrams on the same socket and AES-GCM key as video; otherwise
    they are type 13 packets with encoding 2 on the reliable connection.
 
 A client must still check the encoding byte of every type 13 packet.
@@ -475,9 +475,9 @@ one keeps sending `1`. The Tauri viewer requests capabilities (command 20)
 after the helloAck and upgrades from `1` to `2` when they arrive. Decoded
 output trails the PTS by the encoder's 6.5 ms lookahead; clients subtract it.
 
-### OPV2 audio datagrams
+### OYN2 audio datagrams
 
-OPV2 packet type `10` carries audio. It never enters the video assembler, the
+OYN2 packet type `10` carries audio. It never enters the video assembler, the
 video loss counters, or the ABR arrival-gap statistics. Header fields:
 `frame_id` = audio sequence number of the newest frame (consecutive per frame,
 restarting at 0 for each sender), `pts_us` = its low 32 PTS bits,
@@ -505,7 +505,7 @@ grace) the client sends an ordinary type 9 NACK with `fec_group_id = 0xFFFE`,
 `frame_id` = first missing sequence, and the indices = offsets of the missing
 sequences from it. Retries follow the measured repair time (40-120 ms, at most
 five). The host keeps the last 64 frames (1.28 s) and resends the named frames
-with the OPV2 `RETRANSMIT` flag. A frame still missing after 320 ms is declared
+with the OYN2 `RETRANSMIT` flag. A frame still missing after 320 ms is declared
 lost and skipped (the player fills the PTS gap with silence); gaps longer than
 64 frames are skipped at once. Senders without audio ignore group `0xFFFE`.
 

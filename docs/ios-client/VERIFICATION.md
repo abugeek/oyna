@@ -12,14 +12,14 @@ and complete concurrency checking. Simulator signing is required for Keychain.
   letterboxing, zoom transforms, secondary-display origin, retry caps and adaptation.
 - 44 Rust transport tests, including new C-adapter FEC loss recovery, frame
   reordering, ownership, feedback, null pointers and malformed datagrams.
-- 126 repository Rust tests with `--exclude orchardpane-tauri`; 135 with the
+- 126 repository Rust tests with `--exclude oyna-tauri`; 135 with the
   complete workspace. No failures. Transport Clippy and workspace formatting pass.
 - Existing web UI typecheck, lint and production build pass. macOS Swift spike,
   macOS host, generic simulator (arm64/x86_64) and signed arm64 iPhone builds pass.
 - AV1 was verified on two physical M3/A17 Pro devices with Xcode 27.1 and
   OS 27.0.1:
   - **iPad Air 11-inch (M3):** 1280x720@60 TCP reported 240 decoded frames,
-    0 dropped, 0 reconnects; 2560x1440@60 UDP/OPV2 reported 450 decoded
+    0 dropped, 0 reconnects; 2560x1440@60 UDP/OYN2 reported 450 decoded
     frames, 0 dropped, 0 reconnects, decode p50 3.9 ms / p95 4.4 ms.
   - **iPhone 15 Pro Max (A17 Pro):** 1280x720@60 TCP reported 12,780 decoded
     frames, 0 dropped, 0 reconnect, decode p50 2.6 ms / p95 3.5 ms. A
@@ -44,13 +44,13 @@ and complete concurrency checking. Simulator signing is required for Keychain.
   HEVC, HEVC rejection/fallback, discovery, paired audio and both clipboard
   directions, display switching, trackpad/scroll/right click, pinch/reset,
   full screen/landscape, persisted Keychain credentials, foreground resume,
-  OPV2 playback, corrupt video recovery, dropped TCP and frozen video with live
+  OYN2 playback, corrupt video recovery, dropped TCP and frozen video with live
   control traffic. `test-mock.sh` also checks the input wire log.
 
 Final complete harness run: all nine UI cases passed (zero failures), followed
 by a passing wire check for click/drag/release, `hello`, Tab, Escape, Control+A,
 and key releases. The result bundle is
-`.build/Logs/Test/Test-OrchardMobile-2026.10.23_05-12-16-+0500.xcresult`.
+`.build/Logs/Test/Test-OynaMobile-2026.10.23_05-12-16-+0500.xcresult`.
 
 The harness creates real VideoToolbox H.264/HEVC clips at 1280×720/30 fps.
 Legacy replays split TCP writes into 257/251-byte chunks. Credentials are temporary,
@@ -70,7 +70,7 @@ fixture cleanup. No Screen Recording or Accessibility permission is needed for m
 - The initial client also verified H.264/HEVC on this iPhone and received actual
   touch/drag/release packets from the phone. Enhanced gestures and keyboard
   layouts have simulator UI coverage; see the remaining manual checks below.
-- iPad Pro 11 simulator: OPV2 mock playback held around 30 fps, 4.3 ms decode,
+- iPad Pro 11 simulator: OYN2 mock playback held around 30 fps, 4.3 ms decode,
   zero observed decoder/recovery errors and no reconnects in the retained sample
   at 1,084 frames. An earlier load test exposed event-queue pressure; the client
   now retains TCP reads until consumed and coalesces timer wakeups.
@@ -82,7 +82,7 @@ fixture cleanup. No Screen Recording or Accessibility permission is needed for m
   Later the capture source became unavailable and the host closed the session;
   busy/unavailable capture responses are treated as retryable by the client.
 - Existing Windows host `192.168.1.5:5901` accepted TCP connections but returned
-  no OPV1 response to either TCP or UDP requests during this run. Its live
+  no OYN1 response to either TCP or UDP requests during this run. Its live
   streaming path could not be validated. It has not received the new macOS
   pairing/audio/clipboard/display extensions.
 

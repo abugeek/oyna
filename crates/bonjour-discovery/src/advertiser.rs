@@ -1,6 +1,6 @@
 //! mDNS Host Advertiser
 //!
-//! Announces this machine on the local network as an OrchardPane Host
+//! Announces this machine on the local network as an Oyna Host
 //! (`_oyna._tcp.local.`) with metadata TXT records.
 
 use mdns_sd::{ServiceDaemon, ServiceInfo};
@@ -21,7 +21,7 @@ impl std::fmt::Debug for HostAdvertiser {
 }
 
 impl HostAdvertiser {
-    /// Advertise an OrchardStream host (OPV1/OPV2 over TCP/UDP).
+    /// Advertise an OynaStream host (OYN1/OYN2 over TCP/UDP).
     pub fn register_orchard(
         instance_name: &str,
         port: u16,
@@ -50,7 +50,7 @@ impl HostAdvertiser {
             "features".to_string(),
             "audio,clipboard,displays".to_string(),
         );
-        // Paired sessions keep media on TLS/TCP; legacy sessions may use OPV2.
+        // Paired sessions keep media on TLS/TCP; legacy sessions may use OYN2.
         props.insert(
             "transport".to_string(),
             if paired { "tcp" } else { "udp" }.to_string(),

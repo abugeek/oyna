@@ -22,7 +22,7 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 OUT="$ROOT/.tmp/smoke-ios-$STAMP"
 mkdir -p "$OUT"
 
-echo "== OrchardPane iPhone smoke: $HOST:$PORT =="
+echo "== Oyna iPhone smoke: $HOST:$PORT =="
 if ! python3 - "$HOST" "$PORT" <<'PY'
 import socket, sys
 host, port = sys.argv[1], int(sys.argv[2])
@@ -45,7 +45,7 @@ sleep "$DURATION"
 METRICS="$OUT/stream-metrics.json"
 xcrun devicectl device copy from --device "$DEVICE_ID" \
   --source Documents/stream-metrics.json --destination "$METRICS" \
-  --domain-type appDataContainer --domain-identifier dev.orchardpane.mobile || true
+  --domain-type appDataContainer --domain-identifier dev.oyna.mobile || true
 
 if [[ ! -f "$METRICS" ]]; then
   echo "No stream-metrics.json was copied; open the app Diagnostics screen and retry." >&2

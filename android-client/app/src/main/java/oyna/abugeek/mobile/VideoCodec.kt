@@ -1,11 +1,11 @@
 package oyna.abugeek.mobile
 
 /**
- * Video codecs understood by the OPV1 hello/helloAck.
+ * Video codecs understood by the OYN1 hello/helloAck.
  *
  * [wire] is the value carried in the hello byte and the ack byte; [mask] is
  * the matching capability-mask bit. Keep these values in sync with
- * `crates/orchard-transport/src/codec.rs`.
+ * `crates/oyna-transport/src/codec.rs`.
  */
 enum class VideoCodec(
     val wire: Int,

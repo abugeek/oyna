@@ -54,7 +54,7 @@ $sound = New-Object System.Media.SoundPlayer($clickStream)
 $sound.Load()
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "OrchardPane latency flash"
+$form.Text = "Oyna latency flash"
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
 $form.WindowState = [System.Windows.Forms.FormWindowState]::Maximized
 $form.TopMost = $true

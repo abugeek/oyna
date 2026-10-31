@@ -7,9 +7,9 @@ Runs on the machine the phone is attached to (adb on PATH). It:
    persistent `adb shell` and the minimum-RTT sample (error <= RTT/2);
 2. clears logcat, optionally launches the activity, and records for
    `--seconds`;
-3. summarizes `OrchardStats` (per-second pipeline telemetry) and, when the
+3. summarizes `OynaStats` (per-second pipeline telemetry) and, when the
    app runs with `--ez latencyProbe true` against scripts/latency-probe.html,
-   `OrchardProbe` barcode reads as host-draw -> phone-surface latency.
+   `OynaProbe` barcode reads as host-draw -> phone-surface latency.
 
 The probe latency excludes host compositor/scanout before capture and phone
 compositor/scanout after the TextureView latch, so true glass-to-glass is
@@ -74,8 +74,8 @@ def summary(values: list[float]) -> dict[str, float]:
     }
 
 
-STAT_RE = re.compile(r"OrchardStats[^:]*: (.*)$")
-PROBE_RE = re.compile(r"OrchardProbe[^:]*: wallMs=(\d+) host32=(\d+)")
+STAT_RE = re.compile(r"(?:OynaStats|OrchardStats)[^:]*: (.*)$")
+PROBE_RE = re.compile(r"(?:OynaProbe|OrchardProbe)[^:]*: wallMs=(\d+) host32=(\d+)")
 AUDIO_RE = re.compile(r"audio played=(\d+) dropped=(\d+)")
 
 
@@ -201,19 +201,19 @@ def main() -> None:
     offset, rtt = clock_offset_ms()
     subprocess.run(["adb", "logcat", "-c"], check=True)
     if args.launch is not None:
-        subprocess.run(["adb", "shell", "am", "force-stop", "dev.orchardpane.mobile"], check=True)
+        subprocess.run(["adb", "shell", "am", "force-stop", "oyna.abugeek.mobile"], check=True)
         time.sleep(1)
         with open(args.pairing_file, encoding="utf-8") as handle:
             pairing = handle.read().strip()
         command = [
-            "adb", "shell", "am", "start", "-n", "dev.orchardpane.mobile/.MainActivity",
+            "adb", "shell", "am", "start", "-n", "oyna.abugeek.mobile/.MainActivity",
             "--es", "host", args.host, "--ei", "port", args.port, "--es", "pairing", pairing,
             *shlex.split(args.launch),
         ]
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
     time.sleep(args.seconds)
     log = subprocess.run(
-        ["adb", "logcat", "-d", "-v", "time", "OrchardStats:I", "OrchardProbe:I", "OrchardMobile:I", "*:S"],
+        ["adb", "logcat", "-d", "-v", "time", "OynaStats:I", "OynaProbe:I", "OynaMobile:I", "OrchardStats:I", "OrchardProbe:I", "OrchardMobile:I", "*:S"],
         check=True, capture_output=True, text=True,
     ).stdout.splitlines()
     if args.log_out:
@@ -230,7 +230,7 @@ def main() -> None:
         "stats": parse_stats(log),
         "probe_latency_ms": parse_probe(log, (offset + offset_end) / 2, args.host_clock_offset_ms),
         "audio_last": audio[-1].group(0) if audio else None,
-        "transport_lines": [l for l in log if "streaming" in l or "switching" in l or "OPV2" in l][-5:],
+        "transport_lines": [l for l in log if "streaming" in l or "switching" in l or "OYN2" in l][-5:],
     }
     text = json.dumps(result, indent=2)
     print(text)

@@ -1,7 +1,7 @@
 # Task 09: Modern Pro-Studio UI/UX, Multi-Peer Matrix View, Audio & File Transfer
 
 ## 1. Objective
-Elevate OrchardPane's user interface and feature set into a **best-in-class unified Remote Desktop & Screen Sharing Studio** that surpasses single-OS and legacy VNC viewers in design polish, multi-machine ergonomics, observability, and daily workflow productivity.
+Elevate Oyna's user interface and feature set into a **best-in-class unified Remote Desktop & Screen Sharing Studio** that surpasses single-OS and legacy VNC viewers in design polish, multi-machine ergonomics, observability, and daily workflow productivity.
 
 ---
 
@@ -9,7 +9,7 @@ Elevate OrchardPane's user interface and feature set into a **best-in-class unif
 
 ```mermaid
 flowchart TD
-    subgraph StudioShell["OrchardPane Studio UI (ui/src/)"]
+    subgraph StudioShell["Oyna Studio UI (ui/src/)"]
         SIDEBAR["Collapsible Stage Manager Sidebar\n- Live 2fps Peer Thumbnails\n- Host This PC (Share Screen) Card\n- Saved & Discovered Peers with OS Badges"]
         TOPBAR["Context-Aware Header & Floating Fullscreen HUD\n- Dynamic OS Actions (macOS vs Windows/Linux)\n- Monitor Picker (All Displays / Display 1 / Display 2)\n- Quality Preset & Audio/Mic Toggle\n- View Mode Switcher (Single / Split 1x2 / Matrix 2x2)"]
         VIEWPORT["Multi-Peer Viewport Canvas\n- WebGPU Lanczos3 + CAS Renderer\n- Edge Portal Visual Glow Indicator\n- Real-Time Stats HUD (FPS, RTT, Mbps, Codec, Decode ms)\n- Drag-and-Drop File Transfer Overlay"]
@@ -34,19 +34,19 @@ Currently, [`ui/src/App.tsx`](../../../ui/src/App.tsx) only renders one `<MacVie
   4. **Detachable Picture-in-Picture (PiP) Window**: Pop any connected peer into a secondary native Tauri window (`WebviewWindowBuilder`) so users with dual physical monitors can place Remote Machine #1 on Monitor 1 and Remote Machine #2 fullscreen on Monitor 2!
 
 ### 3.2 Immersive Fullscreen Mode with Auto-Hiding Floating HUD Pill
-- In standard windowed mode, Windows title bars and the OrchardPane sidebar reduce usable screen area.
+- In standard windowed mode, Windows title bars and the Oyna sidebar reduce usable screen area.
 - **Enhancement**:
   - Add a **Fullscreen (`F11` or toolbar button)** mode using `@tauri-apps/api/window` (`getCurrentWindow().setFullscreen(true)`) and collapsible sidebar (`Ctrl + B`).
   - When in Fullscreen mode, hide the sidebar and top header completely so the remote desktop fills 100% of the monitor (`1:1` pixel mapping!).
   - Render a sleek translucent **Floating HUD Pill** pinned to the top-center edge that auto-hides after 2 seconds and slides down when the cursor hovers at `y === 0` for `250ms` (with peer switcher tabs, monitor picker, OS shortcut buttons, quality selector, and Exit Fullscreen button).
 
 ### 3.3 Multi-Monitor Switcher & Virtual Display Companion Controls
-- When a remote host has multiple monitors (detected via `ExtendedDesktopSize (-308)` screen descriptors or `OrchardStream` `DisplayConfig`), display a **Monitor Switcher Bar** in the header (`[All Displays] [Display 1: 2560×1440] [Display 2: 1920×1080]`).
+- When a remote host has multiple monitors (detected via `ExtendedDesktopSize (-308)` screen descriptors or `OynaStream` `DisplayConfig`), display a **Monitor Switcher Bar** in the header (`[All Displays] [Display 1: 2560×1440] [Display 2: 1920×1080]`).
 - Selecting a single display crops/requests only that monitor's coordinates and scales it to fill the viewport, or clicking **"Open Display 2 in New Window"** opens the second remote monitor in a separate local window!
 
 ### 3.4 Real-Time Performance & Network Telemetry Overlay ("Stats for Nerds")
 Add a toggleable telemetry HUD (`Ctrl + Shift + I` or toolbar icon) in the corner of the viewport displaying live metrics:
-- **Transport & Codec**: `OrchardStream (QUIC / HEVC 4:4:4 + Zstd)` or `RFB 3.889 (ZRLE)`
+- **Transport & Codec**: `OynaStream (QUIC / HEVC 4:4:4 + Zstd)` or `RFB 3.889 (ZRLE)`
 - **Resolution & Scale**: `2560×1440 → 1920×1080 (Lanczos3 + CAS)`
 - **Frame Rate & Pacing**: `60.0 FPS • Frame time: 1.4 ms (Decode) / 0.3 ms (GPU)`
 - **Network Health**: `RTT: 0.8 ms • Bitrate: 14.2 Mbps • Packet Loss: 0.0%`
@@ -55,13 +55,13 @@ Add a toggleable telemetry HUD (`Ctrl + Shift + I` or toolbar icon) in the corne
 - **Drag-and-Drop File Transfer**:
   - Listen for Tauri's native `tauri://drag-drop` window event over the viewport.
   - When the user drags files or folders from Windows Explorer onto the remote viewport:
-    - On `OrchardStream` peers: Stream files over QUIC Stream 2 with a live transfer progress toast (`MB/s`, ETA, Cancel button) directly into the remote machine's `Downloads/OrchardPane` folder (or current Finder/Explorer directory).
+    - On `OynaStream` peers: Stream files over QUIC Stream 2 with a live transfer progress toast (`MB/s`, ETA, Cancel button) directly into the remote machine's `Downloads/Oyna` folder (or current Finder/Explorer directory).
     - On agentless macOS Screen Sharing peers: Offer optional 1-click SFTP/SCP upload using the exact same macOS username & password already authenticated via Apple Remote Desktop (Security Type 30)!
 - **Rich Clipboard (Text + Images)**:
-  - Extend clipboard synchronization to support PNG screenshots (`⌘+⌃+⇧+4` on Mac or `Win+Shift+S` on Windows) in addition to UTF-8 text when connected via OrchardStream.
+  - Extend clipboard synchronization to support PNG screenshots (`⌘+⌃+⇧+4` on Mac or `Win+Shift+S` on Windows) in addition to UTF-8 text when connected via OynaStream.
 
 ### 3.6 Low-Latency System Audio Streaming (`cpal` + `opus`)
-- When hosting via OrchardStream (Task 07/08), capture system loopback audio (`WASAPI Loopback` on Windows, `ScreenCaptureKit` audio on macOS) via `cpal`, encode with `opus` (`48kHz` stereo, `10ms` frame size), and play back on the viewer with a mute/volume slider in the header toolbar.
+- When hosting via OynaStream (Task 07/08), capture system loopback audio (`WASAPI Loopback` on Windows, `ScreenCaptureKit` audio on macOS) via `cpal`, encode with `opus` (`48kHz` stereo, `10ms` frame size), and play back on the viewer with a mute/volume slider in the header toolbar.
 
 ### 3.7 Edge Portal Visual Feedback & Hold Threshold Fix (`MacViewport.tsx` L81–84)
 - **Current Bug in Edge Portal**: In [`ui/src/components/MacViewport.tsx`](../../../ui/src/components/MacViewport.tsx) (L81–84):

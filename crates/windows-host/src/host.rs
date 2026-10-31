@@ -1,8 +1,8 @@
-//! OrchardStream Windows host. Each viewer gets its own capture and NVENC
+//! OynaStream Windows host. Each viewer gets its own capture and NVENC
 //! session, up to `--max-viewers`.
 //!
 //! WGC captures the primary monitor as BGRA8, NVENC encodes H.264 Annex-B,
-//! and the shared OPV2 Rust sender transports FEC-protected UDP datagrams. The
+//! and the shared OYN2 Rust sender transports FEC-protected UDP datagrams. The
 //! same TCP connection carries input, control, NACKs, receiver reports, ping,
 //! and timing samples.
 
@@ -155,14 +155,14 @@ pub async fn run_with_shutdown(
         None
     };
 
-    tracing::info!(addr = %listener.local_addr().map(|addr| addr.to_string()).unwrap_or_default(), "OrchardStream Windows NVENC host listening");
+    tracing::info!(addr = %listener.local_addr().map(|addr| addr.to_string()).unwrap_or_default(), "OynaStream Windows NVENC host listening");
     if pairing.is_some() {
         tracing::info!(
-            "pinned TLS mode: clients must paste the pairing code; OPV2 UDP is AES-GCM authenticated"
+            "pinned TLS mode: clients must paste the pairing code; OYN2 UDP is AES-GCM authenticated"
         );
     } else {
         tracing::info!(
-            "legacy compatibility mode: select OPV2 UDP in the viewer for the lowest latency path"
+            "legacy compatibility mode: select OYN2 UDP in the viewer for the lowest latency path"
         );
     }
 
@@ -596,7 +596,7 @@ impl FrameSink for MediaSink {
         if let Some(sender) = &self.sender {
             self.note_sender_drops();
             if let Err(error) = sender.send_frame(data, pts_u32, keyframe) {
-                tracing::debug!(?error, "OPV2 sender queue rejected a frame");
+                tracing::debug!(?error, "OYN2 sender queue rejected a frame");
             }
             self.note_sender_drops();
         } else if let Err(error) = self
@@ -742,7 +742,7 @@ where
     let target_bitrate_bps = bitrate_kbps.saturating_mul(1_000);
 
     if let (Some(_), true) = (media_token, hello.use_udp()) {
-        tracing::info!(%peer, "paired session using authenticated OPV2 UDP");
+        tracing::info!(%peer, "paired session using authenticated OYN2 UDP");
     }
     // A client that asked for per-session keys gets a fresh nonce; the ack carries it
     // inside the pinned TLS channel. Older clients keep the token-only key.
@@ -797,7 +797,7 @@ where
         match created {
             Ok(sender) => Some(Arc::new(sender)),
             Err(error) => {
-                tracing::warn!(?error, "OPV2 sender failed; falling back to TCP video");
+                tracing::warn!(?error, "OYN2 sender failed; falling back to TCP video");
                 None
             }
         }
@@ -819,7 +819,7 @@ where
     // Only advertise the nonce when a sender exists to use it.
     let session_nonce = session_nonce.filter(|_| sender.is_some());
     if session_nonce.is_some() {
-        tracing::info!(%peer, "OPV2 media sealed with a per-session key");
+        tracing::info!(%peer, "OYN2 media sealed with a per-session key");
     }
     let force_keyframe = Arc::new(AtomicBool::new(false));
     let sink = Arc::new(MediaSink {
@@ -976,7 +976,7 @@ where
     // high-rate, so only every 60th move is logged; clicks, wheel, and keys
     // are always logged.
     let log_input =
-        args.log_input || std::env::var("ORCHARD_LOG_INPUT").is_ok_and(|value| value == "1");
+        args.log_input || std::env::var("OYNA_LOG_INPUT").is_ok_and(|value| value == "1");
     if log_input {
         tracing::info!(%peer, "input diagnostics enabled for this session");
     }
@@ -987,7 +987,7 @@ where
             interval.tick().await;
             loop {
                 interval.tick().await;
-                log_sender_stats(&sender, "OPV2 sender stats");
+                log_sender_stats(&sender, "OYN2 sender stats");
             }
         })
     });
@@ -1126,7 +1126,7 @@ where
                             let previous = audio_mode.swap(mode as u8, Ordering::Relaxed);
                             if previous != mode as u8 {
                                 let route = match (mode, sender.is_some()) {
-                                    (AudioMode::Opus, true) => " over OPV2 UDP",
+                                    (AudioMode::Opus, true) => " over OYN2 UDP",
                                     (AudioMode::Opus, false) => " over TCP",
                                     _ => "",
                                 };
@@ -1271,7 +1271,7 @@ where
         task.abort();
     }
     if let Some(sender) = &sender {
-        log_sender_stats(sender, "OPV2 sender stats at session end");
+        log_sender_stats(sender, "OYN2 sender stats at session end");
     }
     flags.stop.store(true, Ordering::Relaxed);
     if let Some(control) = capture.take() {
@@ -1441,7 +1441,7 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
     Some(u64::from_be_bytes(value))
 }
 
-/// Converts an OrchardStream mouse button mask (1 left, 2 right, 4 middle) to the
+/// Converts an OynaStream mouse button mask (1 left, 2 right, 4 middle) to the
 /// VNC convention the input injector uses (1 left, 2 middle, 4 right). Passing the
 /// mask through unchanged swapped right and middle clicks.
 fn rfb_buttons(buttons: u8) -> u8 {

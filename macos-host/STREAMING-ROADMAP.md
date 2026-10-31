@@ -1,4 +1,4 @@
-# OrchardStream: competitive streaming roadmap
+# OynaStream: competitive streaming roadmap
 
 This document records what the current host does, how it compares with
 Moonlight/Sunshine and RustDesk-class tools, and the concrete work needed to
@@ -76,7 +76,7 @@ Known limits:
 
 - The default compatibility path is TCP: reliable and ordered, so a lost packet
   stalls every later frame and the encoder callback writes synchronously. The
-  viewer can opt into OPV2 UDP, which adds FEC, NACK, pacing, a bounded sender
+  viewer can opt into OYN2 UDP, which adds FEC, NACK, pacing, a bounded sender
   queue, and receiver-report ABR while keeping the TCP control channel.
 - The beta stream has no authentication or encryption. It is suitable for a
   trusted LAN only.
@@ -121,7 +121,7 @@ networks. The parts worth copying:
   input over the same session.
 
 Moonlight is optimized for games (high motion, HDR, 10-bit, surround audio).
-OrchardPane's advantage is a native macOS capture/encode host with a very
+Oyna's advantage is a native macOS capture/encode host with a very
 efficient desktop codec path and no GPU-vendor lock-in.
 
 ### RustDesk
@@ -137,7 +137,7 @@ RustDesk competes on reach and convenience rather than raw game streaming:
 
 The takeaway is not to copy its video pipeline, but to match its **connection
 and security experience**: pairing, identity, relay/NAT traversal, and
-first-run setup. OrchardPane already has the better macOS-native encoder and
+first-run setup. Oyna already has the better macOS-native encoder and
 LAN discovery; it needs the transport and trust layer.
 
 ### Apple's stack
@@ -156,10 +156,10 @@ LAN discovery; it needs the transport and trust layer.
 
 ### 1. UDP transport with FEC, NACK and pacing (implemented, opt-in)
 
-**Status:** the OPV2 core and runtime are implemented in
-`crates/orchard-transport`, linked into the Swift host through the `COPV2`
+**Status:** the OYN2 core and runtime are implemented in
+`crates/oyna-transport`, linked into the Swift host through the `COYN2`
 static-library target, and selectable in the viewer. The wire format is a
-40-byte OPV2 header rather than the 12-byte sketch below; NACKs and feedback
+40-byte OYN2 header rather than the 12-byte sketch below; NACKs and feedback
 stay on TCP. Measured on the 5 GHz test link at 1440p120 with the low-latency
 profile: 120 decoded / 120 shown, 0 drops, p95 receive-to-draw 19 ms, and
 0 pings over 20 ms. The remaining items below are future tuning.
@@ -188,7 +188,7 @@ and lower p95 frame latency under congestion.
 
 ### 2. Bounded sender queue and latency budget
 
-The TCP path still writes synchronously. The OPV2 path has landed with:
+The TCP path still writes synchronously. The OYN2 path has landed with:
 
 - A small bounded queue in the Rust sender.
 - Drop non-key frames when the queue is full; request a keyframe instead of
@@ -288,7 +288,7 @@ channel and not complicate the media path.
   at 0.7-5 Mbps on the desktop probe, versus 18-20 Mbps for VBR at the same
   frame rate. Re-measure once the AVE hardware-CQ path is benchmarked. VBR
   remains available with `--rc vbr`.
-- **TCP remains the working fallback.** The OPV2 UDP/FEC/NACK path is opt-in and
+- **TCP remains the working fallback.** The OYN2 UDP/FEC/NACK path is opt-in and
   automatically falls back to TCP when the host does not accept UDP; do not
   remove the reliable path.
 - **H.264 fallback is mandatory.** HEVC is preferred when the Windows decoder

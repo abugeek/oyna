@@ -12,7 +12,7 @@ import android.view.View
 
 /**
  * Reads the host-side wall-clock barcode drawn by `scripts/latency-probe.html`
- * back out of the presented video and logs one `OrchardProbe` line per read.
+ * back out of the presented video and logs one `OynaProbe` line per read.
  *
  * Barcode layout (in blocks of equal size, magenta sentinels `S`):
  * ```

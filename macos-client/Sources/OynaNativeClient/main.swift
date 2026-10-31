@@ -682,7 +682,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "OrchardPane Native Video — \(host):\(port)"
+        window.title = "Oyna Native Video — \(host):\(port)"
         view = VideoView(frame: content)
         window.contentView = view
         window.isRestorable = false

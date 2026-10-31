@@ -50,15 +50,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "pairing_v2_server"
-path = "fuzz_targets/pairing_v2_server.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "opv1_parse"
-path = "fuzz_targets/opv1_parse.rs"
+name = "oyn1_parse"
+path = "fuzz_targets/oyn1_parse.rs"
 test = false
 doc = false
 bench = false

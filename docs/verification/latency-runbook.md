@@ -64,8 +64,8 @@ The host logs one line per second and the viewer HUD shows the same window.
 ### 2.1 Host
 
 ```powershell
-$env:RUST_LOG = "orchardpane=info"
-.\target\release\orchardpane-win-host.exe --fps 60 --bitrate 50000 --latency-sample 60
+$env:RUST_LOG = "oyna=info"
+.\target\release\oyna-win-host.exe --fps 60 --bitrate 50000 --latency-sample 60
 ```
 
 `--latency-sample 60` traces one frame in 60 at `DEBUG`; the per-second window is
@@ -75,7 +75,7 @@ treated as `1`.
 Expected line, once per second:
 
 ```
-INFO orchardpane::latency: host latency window capture_p50_us=... capture_p95_us=... capture_p99_us=... encode_p50_us=... send_p50_us=... samples=...
+INFO oyna::latency: host latency window capture_p50_us=... capture_p95_us=... capture_p99_us=... encode_p50_us=... send_p50_us=... samples=...
 ```
 
 ### 2.2 Viewer
@@ -89,7 +89,7 @@ shows `p50`, `p95`, `p99`, and a source badge:
 * `n/a` - no sample in the last window; the stage was not measured. This is not
   the same as zero latency.
 
-The viewer calls `get_orchard_stream_metrics` once per second while the HUD is
+The viewer calls `get_oyna_stream_metrics` once per second while the HUD is
 visible; each call rotates the local window. Keep the HUD open for at least 30
 seconds before copying numbers so the first partial window is not mistaken for a
 steady state.
@@ -101,7 +101,7 @@ their variants are never reported.
 ### 2.3 Loopback probe (no second machine)
 
 Use this to verify the host pipeline and the 80-byte timing packet without a
-switch or a viewer. It connects to `127.0.0.1:5901`, sends an OPV1 hello, and
+switch or a viewer. It connects to `127.0.0.1:5901`, sends an OYN1 hello, and
 reads video/timing packets for a fixed duration. It reports:
 
 * the host window from the last 80-byte timing packet (capture/encode/send

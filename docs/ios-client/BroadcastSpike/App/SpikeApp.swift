@@ -62,7 +62,7 @@ struct SpikeView: View {
         .background(Color.black)
         .onAppear {
             // Browsing triggers the Local Network permission prompt for the app.
-            let browser = NWBrowser(for: .bonjour(type: "_orchardspike._tcp", domain: nil), using: .tcp)
+            let browser = NWBrowser(for: .bonjour(type: "_oynaspike._tcp", domain: nil), using: .tcp)
             browser.stateUpdateHandler = { state in
                 Task { @MainActor in found = "local network: \(state)" }
             }

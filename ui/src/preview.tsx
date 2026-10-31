@@ -105,5 +105,5 @@ mockIPC(
   },
   { shouldMockEvents: true },
 );
-document.title = "OrchardPane · Development preview · sample devices";
+document.title = "Oyna · Development preview · sample devices";
 await import("./main");

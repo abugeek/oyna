@@ -1,5 +1,5 @@
-#ifndef ORCHARDPANE_POLICY_H
-#define ORCHARDPANE_POLICY_H
+#ifndef OYNA_POLICY_H
+#define OYNA_POLICY_H
 
 #include <stdint.h>
 

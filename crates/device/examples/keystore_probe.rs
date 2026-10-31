@@ -1,6 +1,6 @@
 //! Exercises the Windows key store and reports whether the TPM wrapper was used.
 //!
-//! `cargo run -p orchardpane-device --example keystore_probe`
+//! `cargo run -p oyna-device --example keystore_probe`
 
 #![cfg(target_os = "windows")]
 
@@ -8,11 +8,11 @@ use oyna_core::KeyStore;
 
 fn main() {
     let store = oyna_device::DpapiKeyStore;
-    match store.seal_with_tpm(b"orchardpane keystore probe") {
+    match store.seal_with_tpm(b"oyna keystore probe") {
         Ok(sealed) => println!("TPM path sealed {} bytes", sealed.len()),
         Err(error) => println!("TPM path unavailable: {error}"),
     }
-    let sealed = match store.seal(b"orchardpane keystore probe") {
+    let sealed = match store.seal(b"oyna keystore probe") {
         Ok(sealed) => sealed,
         Err(error) => {
             println!("seal failed: {error}");

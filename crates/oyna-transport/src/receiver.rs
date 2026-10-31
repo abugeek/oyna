@@ -1,4 +1,4 @@
-//! Runtime receive state for one OPV2 UDP video session.
+//! Runtime receive state for one OYN2 UDP video session.
 //!
 //! This module deliberately does not own the UDP socket or the Tauri channel.
 //! The platform client feeds it datagrams and asks it for NACKs and receiver
@@ -38,7 +38,7 @@ struct SessionKeys<'a> {
     nonce: Option<&'a [u8; crate::crypto::SESSION_NONCE_LEN]>,
 }
 
-/// Runtime receive state for one OPV2 session.
+/// Runtime receive state for one OYN2 session.
 #[derive(Debug)]
 pub struct Receiver {
     session_id: u32,
@@ -70,7 +70,7 @@ impl Receiver {
         Self::build_unencrypted(session_id, max_frames, max_frame_size)
     }
 
-    /// Creates a receiver that only accepts authenticated OPV2 datagrams.
+    /// Creates a receiver that only accepts authenticated OYN2 datagrams.
     ///
     /// # Errors
     ///

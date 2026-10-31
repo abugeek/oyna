@@ -26,26 +26,26 @@ PY
 }
 trap cleanup EXIT
 mkdir -p docs/ios-client/.build/verification
-HOST_BINARY=macos-host/.build/release/orchardpane-host
+HOST_BINARY=macos-host/.build/release/oyna-host
 "$HOST_BINARY" --encodetest --codec h264 --seconds 3 --fps 30 --out "$FIXTURE_DIR/video.h264" > docs/ios-client/.build/verification/encode-h264.log 2>&1
 "$HOST_BINARY" --encodetest --codec hevc --seconds 3 --fps 30 --out "$FIXTURE_DIR/video.h265" > docs/ios-client/.build/verification/encode-hevc.log 2>&1
-python3 scripts/mock-opv1-host.py "$FIXTURE_DIR/video.h264" 15901 --fragment-size 257 > docs/ios-client/.build/verification/mock-input.log 2>&1 &
+python3 scripts/mock-oyn1-host.py "$FIXTURE_DIR/video.h264" 15901 --fragment-size 257 > docs/ios-client/.build/verification/mock-input.log 2>&1 &
 FIXTURE_PIDS+=("$!")
-python3 scripts/mock-opv1-host.py "$FIXTURE_DIR/video.h265" 15902 --fragment-size 251 > docs/ios-client/.build/verification/mock-hevc.log 2>&1 &
+python3 scripts/mock-oyn1-host.py "$FIXTURE_DIR/video.h265" 15902 --fragment-size 251 > docs/ios-client/.build/verification/mock-hevc.log 2>&1 &
 FIXTURE_PIDS+=("$!")
-"$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15903 --name "OrchardPane Paired Mock" --pairing-key-file "$FIXTURE_DIR/pairing.key" > docs/ios-client/.build/verification/mock-paired.log 2>&1 &
+"$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15903 --name "Oyna Paired Mock" --pairing-key-file "$FIXTURE_DIR/pairing.key" > docs/ios-client/.build/verification/mock-paired.log 2>&1 &
 FIXTURE_PIDS+=("$!")
-python3 scripts/mock-opv1-host.py "$FIXTURE_DIR/video.h264" 15904 --disconnect-once-after 60 > docs/ios-client/.build/verification/mock-disconnect.log 2>&1 &
+python3 scripts/mock-oyn1-host.py "$FIXTURE_DIR/video.h264" 15904 --disconnect-once-after 60 > docs/ios-client/.build/verification/mock-disconnect.log 2>&1 &
 FIXTURE_PIDS+=("$!")
-python3 scripts/mock-opv1-host.py "$FIXTURE_DIR/video.h264" 15905 --stall-once-after 60 > docs/ios-client/.build/verification/mock-stall.log 2>&1 &
+python3 scripts/mock-oyn1-host.py "$FIXTURE_DIR/video.h264" 15905 --stall-once-after 60 > docs/ios-client/.build/verification/mock-stall.log 2>&1 &
 FIXTURE_PIDS+=("$!")
-"$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15907 --name "OrchardPane UDP Mock" > docs/ios-client/.build/verification/mock-udp.log 2>&1 &
+"$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15907 --name "Oyna UDP Mock" > docs/ios-client/.build/verification/mock-udp.log 2>&1 &
 FIXTURE_PIDS+=("$!")
 # Device-pairing fixture for the shipping pair-then-stream path. The long-code
 # host on 15903 stays for the core's paired integration test.
-"$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15908 --name "OrchardPane Device Mock" --device-dir "$FIXTURE_DIR/device-host" --pair-device --accept-pairing > docs/ios-client/.build/verification/mock-device.log 2>&1 &
+"$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15908 --name "Oyna Device Mock" --device-dir "$FIXTURE_DIR/device-host" --pair-device --accept-pairing > docs/ios-client/.build/verification/mock-device.log 2>&1 &
 FIXTURE_PIDS+=("$!")
-python3 scripts/mock-opv1-host.py "$FIXTURE_DIR/video.h264" 15909 --corrupt-once-at 60 > docs/ios-client/.build/verification/mock-corrupt.log 2>&1 &
+python3 scripts/mock-oyn1-host.py "$FIXTURE_DIR/video.h264" 15909 --corrupt-once-at 60 > docs/ios-client/.build/verification/mock-corrupt.log 2>&1 &
 FIXTURE_PIDS+=("$!")
 python3 - "$FIXTURE_DIR/pairing.key" <<'PY'
 import pathlib, socket, sys, time
@@ -60,11 +60,11 @@ for port in (15901, 15902, 15903, 15904, 15905, 15907, 15908, 15909):
         except OSError: time.sleep(.1)
     else: raise SystemExit(f'Fixture {port} failed to start.')
 PY
-ORCHARD_PAIRED_TEST=1 ORCHARD_PAIRING_FILE="$FIXTURE_DIR/pairing.key" swift test --package-path apple-client-core
+OYNA_PAIRED_TEST=1 OYNA_PAIRING_FILE="$FIXTURE_DIR/pairing.key" swift test --package-path apple-client-core
 xcrun simctl bootstatus "$SIMULATOR_ID" -b
-xcrun simctl uninstall "$SIMULATOR_ID" dev.orchardpane.mobile 2>/dev/null || true
-xcrun simctl install "$SIMULATOR_ID" docs/ios-client/.build/Build/Products/Debug-iphonesimulator/OrchardMobile.app
-xcodebuild -project docs/ios-client/OrchardMobile.xcodeproj -scheme OrchardMobile \
+xcrun simctl uninstall "$SIMULATOR_ID" dev.oyna.mobile 2>/dev/null || true
+xcrun simctl install "$SIMULATOR_ID" docs/ios-client/.build/Build/Products/Debug-iphonesimulator/OynaMobile.app
+xcodebuild -project docs/ios-client/OynaMobile.xcodeproj -scheme OynaMobile \
   -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath docs/ios-client/.build \
   -parallel-testing-enabled NO -collect-test-diagnostics never test "$@"
 if [[ $# == 0 || "$*" == *testVideoThenTouchAndKeyboard* ]]; then

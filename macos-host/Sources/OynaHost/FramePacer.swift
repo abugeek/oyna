@@ -40,7 +40,7 @@ final class FramePacer {
     func start() {
         activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .latencyCritical],
-            reason: "low-latency OrchardPane capture pacing"
+            reason: "low-latency Oyna capture pacing"
         )
         queue.async { [weak self] in
             guard let self else { return }

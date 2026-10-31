@@ -4,13 +4,13 @@
 
 ## Goal
 
-Make the OrchardStream tile codec, the FEC/multicast path and the OPV2 transport
+Make the OynaStream tile codec, the FEC/multicast path and the OYN2 transport
 impossible to crash from the network, and remove avoidable per-frame allocations.
 Prove each speed-up with a benchmark.
 
 ## Owns
 
-`crates/orchard-stream/**`, `crates/orchard-transport/src/**` (**not** `include/`, which is
+`crates/oyna-stream/**`, `crates/oyna-transport/src/**` (**not** `include/`, which is
 WS-07), `crates/stream-policy/**`, `fuzz/Cargo.toml`, and new
 `fuzz/fuzz_targets/*` other than `rfb_*` and `pairing_*`.
 
@@ -70,18 +70,18 @@ In `engine.rs` `StreamEngine::process_frame`:
   `[u8] == [u8]` already lowers to `memcmp`.
 
 ### 4. FEC encoder reuse (PERF-5)
-In `orchard-transport/src/fragment.rs` and `fec.rs`: build the Reed–Solomon encoder
+In `oyna-transport/src/fragment.rs` and `fec.rs`: build the Reed–Solomon encoder
 once per `(k, m)` and cache it. Keep shard buffers in the `Fragmenter` and reuse them
 across groups. Watch for aliasing bugs, and add a test that encodes two different
 frames back-to-back and checks that both decode.
 
 ### 5. Benchmarks (a prerequisite for claiming any perf win)
 Add `criterion` as a dev-dependency (check the current version) with:
-- `crates/orchard-stream/benches/engine.rs`: `process_frame` at 1920×1080 and 3840×2160,
+- `crates/oyna-stream/benches/engine.rs`: `process_frame` at 1920×1080 and 3840×2160,
   with 0 %, 5 % and 100 % dirty tiles.
-- `crates/orchard-stream/benches/tile_codec.rs`: encode and decode of a 64×64 tile, zstd
+- `crates/oyna-stream/benches/tile_codec.rs`: encode and decode of a 64×64 tile, zstd
   and lz4.
-- `crates/orchard-transport/benches/fragment.rs`: fragment + FEC for a 50 KB P-frame and
+- `crates/oyna-transport/benches/fragment.rs`: fragment + FEC for a 50 KB P-frame and
   a 500 KB IDR.
 
 Run each **before** your changes (commit the bench first), then after. Put a table in
@@ -109,11 +109,11 @@ Run all of them with `-rss_limit_mb=512`.
 ## Verify
 
 ```bash
-cargo test -p orchardpane-orchard-stream -p orchardpane-transport -p orchardpane-policy
+cargo test -p oyna-oyna-stream -p oyna-transport -p oyna-policy
 ```
 
 ```bash
-cargo bench -p orchardpane-orchard-stream
+cargo bench -p oyna-oyna-stream
 ```
 
 ```bash

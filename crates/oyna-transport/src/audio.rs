@@ -1,4 +1,4 @@
-//! Opus audio over OPV2.
+//! Opus audio over OYN2.
 //!
 //! Audio does not use the video fragmenter or Reed-Solomon groups: a 20 ms
 //! Opus frame is a few hundred bytes and always fits in one datagram. Each
@@ -6,11 +6,11 @@
 //! copies of the frames just before it, so an isolated loss is repaired by the
 //! next datagram without a round trip. Longer bursts (a phone radio that is
 //! away for 200 ms during Bluetooth coexistence) are repaired by NACK: the
-//! receiver names the missing audio sequence numbers in an ordinary OPV1 NACK
+//! receiver names the missing audio sequence numbers in an ordinary OYN1 NACK
 //! whose `fec_group_id` is [`AUDIO_NACK_GROUP`], and the sender resends them
 //! from a short history.
 //!
-//! The datagram header reuses the OPV2 fields as follows: `frame_id` is the
+//! The datagram header reuses the OYN2 fields as follows: `frame_id` is the
 //! audio sequence number of the newest frame, `pts_us` its low 32 PTS bits,
 //! `frame_size` the payload length, `frame_checksum` the FNV-1a checksum of the
 //! payload. Payload layout (big-endian):
@@ -36,9 +36,9 @@ use thiserror::Error;
 use crate::nack::NackRequest;
 use crate::packet::{PacketHeader, PacketType, frame_checksum};
 
-/// OPV1 audio encoding byte for interleaved signed 16-bit little-endian PCM.
+/// OYN1 audio encoding byte for interleaved signed 16-bit little-endian PCM.
 pub const AUDIO_ENCODING_PCM: u8 = 1;
-/// OPV1/OPV2 audio encoding byte for Opus.
+/// OYN1/OYN2 audio encoding byte for Opus.
 pub const AUDIO_ENCODING_OPUS: u8 = 2;
 /// `fec_group_id` that marks a NACK as a request for audio sequence numbers.
 ///
@@ -184,7 +184,7 @@ impl AudioDatagram {
         Ok(datagram)
     }
 
-    /// Builds a complete plaintext OPV2 datagram.
+    /// Builds a complete plaintext OYN2 datagram.
     ///
     /// # Errors
     ///

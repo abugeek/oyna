@@ -1,4 +1,4 @@
-# OrchardPane Development & Verification Guide
+# Oyna Development & Verification Guide
 
 ## Commands
 
@@ -6,7 +6,7 @@
 - **Check formatting**: `cargo fmt --all -- --check`
 - **Auto-format**: `cargo fmt --all`
 - **Lint**: `cargo clippy --workspace --all-targets -- -D warnings`
-- **Test**: `cargo test --workspace --exclude orchardpane-tauri`
+- **Test**: `cargo test --workspace --exclude oyna-tauri`
 
 ### Frontend UI (`ui/`)
 - **Typecheck**: `npm --prefix ui run typecheck`

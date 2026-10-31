@@ -2,7 +2,7 @@
 
 ## 1. Executive Summary & Architectural Goal
 
-An audit of `crates/screen-capture`, `crates/input-injector`, and `src-tauri/src/host.rs` identified three major capability gaps preventing OrchardPane from delivering a complete, cross-platform 60FPS+ host experience:
+An audit of `crates/screen-capture`, `crates/input-injector`, and `src-tauri/src/host.rs` identified three major capability gaps preventing Oyna from delivering a complete, cross-platform 60FPS+ host experience:
 
 1. **Host Capture Loop Capped at 30 FPS (`33ms`) & Missing Non-Windows Fallback (`src-tauri/src/host.rs` L174–221)**:
    - `host.rs` hardcodes `Duration::from_millis(33)` (30 FPS) and wraps the entire capture loop in `#[cfg(target_os = "windows")]`. On macOS or Linux, `capture_task` immediately exits without capturing a single frame.
@@ -12,7 +12,7 @@ An audit of `crates/screen-capture`, `crates/input-injector`, and `src-tauri/src
    - `BitBlt` with `SRCCOPY | CAPTUREBLT` does not composite the hardware mouse cursor unless `GetCursorInfo` + `DrawIconEx` is called on `hdc_mem` (or the cursor position is rendered by the client). When a viewer watches a presentation or screen share in `"View Only"` mode, they cannot see where the host user is pointing!
 
 3. **Missing Real-Time Audio Streaming Pipeline (`src-tauri/src/host.rs`, `src-tauri/src/session.rs`, `ui/src/components/MacViewport.tsx`)**:
-   - Task 09 envisioned low-latency Opus/PCM desktop audio streaming with a Mute/Unmute toggle in the Viewer HUD, and `crates/orchard-stream/src/protocol.rs` already defines `PacketType::Audio = 4`, but no audio packets or UI audio controls (`WebAudio API` `AudioContext`) are wired yet.
+   - Task 09 envisioned low-latency Opus/PCM desktop audio streaming with a Mute/Unmute toggle in the Viewer HUD, and `crates/oyna-stream/src/protocol.rs` already defines `PacketType::Audio = 4`, but no audio packets or UI audio controls (`WebAudio API` `AudioContext`) are wired yet.
 
 ---
 
@@ -33,7 +33,7 @@ An audit of `crates/screen-capture`, `crates/input-injector`, and `src-tauri/src
 
 2. **Draw Host Hardware Cursor & Optimize BGRA->RGBA Conversion in `crates/screen-capture/src/windows_capture.rs`**:
    - Enable `Win32_UI_WindowsAndMessaging` features needed for `GetCursorInfo`, `DrawIconEx`, `CURSORINFO`, `CURSOR_SHOWING`, `DI_NORMAL` (or render a clean software cursor indicator at `(rel_x, rel_y)` into `hdc_mem` / `rgba` when `CursorInfo.visible` is true so no extra Win32 feature flags are needed!).
-   - Specifically, after converting `src_slice` to `rgba`, if `cursor` is `Some(CursorInfo { x, y, visible: true })`, composite a high-contrast 12×12 pointer cursor crosshair/arrow with white border and dark core at `(x, y)` (or only when a guest is in view-only/presentation mode, or via `CursorPos (-232)`). Better yet, sending `CursorPos (-232)` AND drawing a subtle 8px pointer dot when the cursor moves ensures every VNC client and OrchardPane viewer sees the host's live cursor!
+   - Specifically, after converting `src_slice` to `rgba`, if `cursor` is `Some(CursorInfo { x, y, visible: true })`, composite a high-contrast 12×12 pointer cursor crosshair/arrow with white border and dark core at `(x, y)` (or only when a guest is in view-only/presentation mode, or via `CursorPos (-232)`). Better yet, sending `CursorPos (-232)` AND drawing a subtle 8px pointer dot when the cursor moves ensures every VNC client and Oyna viewer sees the host's live cursor!
    - Optimize the BGRA -> RGBA loop in `WindowsGdiCapturer::capture_frame` (`L202–210`):
      - Reuse an internal buffer or perform fast chunked copy, and upgrade the capture loop interval in `src-tauri/src/host.rs` (`L185`) from `Duration::from_millis(33)` (30 FPS) to `Duration::from_millis(16)` (**60 FPS**)!
 
@@ -57,7 +57,7 @@ An audit of `crates/screen-capture`, `crates/input-injector`, and `src-tauri/src
      - In `RfbReader::read_next_event`, handle `msg_type == 253`:
        - Read `len = self.reader.read_u32().await? as usize` (clamped to `262_144`), read `buf`, deserialize `AudioPacket` via `serde_json::from_slice` (or compact binary header: `[sample_rate: u32 BE, channels: u8, pcm_bytes...]`), and return `Ok(ServerEvent::Audio(pkt))`.
    - In `crates/rfb-protocol/src/server.rs`:
-     - Allow the host to broadcast `AudioPacket`s (via an optional `audio_rx: broadcast::Receiver<AudioPacket>` or `ServerFrame` / dedicated channel) to connected clients that support OrchardStream (`supports_orchard_stream`).
+     - Allow the host to broadcast `AudioPacket`s (via an optional `audio_rx: broadcast::Receiver<AudioPacket>` or `ServerFrame` / dedicated channel) to connected clients that support OynaStream (`supports_oyna_stream`).
 
 2. **Emit `"peer-audio-frame"` in `src-tauri/src/session.rs` & Add Audio Mute Toggle in `ui/src/components/MacViewport.tsx`**:
    - In `src-tauri/src/session.rs`:

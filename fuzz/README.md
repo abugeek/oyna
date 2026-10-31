@@ -1,7 +1,7 @@
-# OPV2 parser and crypto fuzzing
+# OYN2 parser and crypto fuzzing
 
-These targets exercise the hostile-input surface of `orchardpane-transport`:
-the OPV2 packet parser, the AES-256-GCM media open path, and the receiver state
+These targets exercise the hostile-input surface of `oyna-transport`:
+the OYN2 packet parser, the AES-256-GCM media open path, and the receiver state
 machine (including FEC/NACK bookkeeping).
 
 ```bash

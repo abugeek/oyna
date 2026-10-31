@@ -69,8 +69,8 @@ start from nothing.
 
 ## File map
 
-New: `windows-app/OrchardPane.WinUI/Strings/en-US/Resources.resw`,
-`windows-app/OrchardPane.WinUI/Accessibility/*.cs`;
+New: `windows-app/Oyna.WinUI/Strings/en-US/Resources.resw`,
+`windows-app/Oyna.WinUI/Accessibility/*.cs`;
 `macos-host/App/Resources/Localizable.xcstrings`;
 `docs/verification/phase-1-accessibility.md` (audit results).
 

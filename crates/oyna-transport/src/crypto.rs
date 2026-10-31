@@ -1,8 +1,8 @@
-//! Authenticated OPV2 media datagrams.
+//! Authenticated OYN2 media datagrams.
 //!
 //! Paired sessions derive an AES-256-GCM key from the 32-byte pairing token
 //! with HKDF-SHA256. Every datagram is sealed with a nonce made from the
-//! session id and a monotonic counter, and the OPV2 header plus that counter
+//! session id and a monotonic counter, and the OYN2 header plus that counter
 //! are authenticated as associated data. The receiver tracks a 128-packet
 //! replay window after successful authentication.
 
@@ -13,7 +13,7 @@ use thiserror::Error;
 
 use crate::packet::{HEADER_SIZE, PacketError, PacketHeader};
 
-/// Flag set on OPV2 datagrams that carry an encrypted payload.
+/// Flag set on OYN2 datagrams that carry an encrypted payload.
 pub const AUTHENTICATED_FLAG: u8 = 0x10;
 /// Wire overhead: 8-byte nonce counter plus a 16-byte GCM tag.
 pub const AUTH_OVERHEAD: usize = 24;
@@ -31,15 +31,15 @@ const HKDF_UPLINK_INFO: &[u8] = b"oyn2-udp-uplink-aes256gcm";
 /// Media authentication and replay errors.
 #[derive(Debug, Error)]
 pub enum CryptoError {
-    #[error("invalid OPV2 media key")]
+    #[error("invalid OYN2 media key")]
     InvalidKey,
-    #[error("OPV2 datagram is not authenticated")]
+    #[error("OYN2 datagram is not authenticated")]
     NotAuthenticated,
-    #[error("OPV2 datagram authentication failed")]
+    #[error("OYN2 datagram authentication failed")]
     Authentication,
-    #[error("OPV2 datagram was already received")]
+    #[error("OYN2 datagram was already received")]
     Replay,
-    #[error("malformed OPV2 datagram: {0}")]
+    #[error("malformed OYN2 datagram: {0}")]
     Packet(#[from] PacketError),
 }
 
@@ -104,7 +104,7 @@ pub fn new_session_nonce() -> Result<[u8; SESSION_NONCE_LEN], CryptoError> {
 /// picks per session and sends in the hello ack, inside the pinned TLS channel.
 /// Two sessions never share a key, and a leaked pairing token does not unlock
 /// recorded sessions, because the nonce only ever travelled under TLS 1.3's
-/// ephemeral keys. See docs/design/opv2-session-keys.md.
+/// ephemeral keys. See docs/design/oyn2-session-keys.md.
 #[must_use]
 pub fn derive_session_media_key(token: &[u8; 32], nonce: &[u8; SESSION_NONCE_LEN]) -> [u8; 32] {
     derive_with_salt(HKDF_SESSION_SALT, token, &[HKDF_INFO, nonce])
@@ -139,7 +139,7 @@ impl KeyType for MediaKeyType {
     }
 }
 
-/// AES-256-GCM seal/open for OPV2 datagrams.
+/// AES-256-GCM seal/open for OYN2 datagrams.
 #[derive(Debug)]
 pub struct MediaCipher {
     key: LessSafeKey,
@@ -196,7 +196,7 @@ impl MediaCipher {
         })
     }
 
-    /// Authenticates and encrypts one complete OPV2 datagram.
+    /// Authenticates and encrypts one complete OYN2 datagram.
     ///
     /// The input datagram is `header + payload`; the result is
     /// `header + counter + ciphertext + tag`. The header gets the authenticated
@@ -253,7 +253,7 @@ impl MediaCipher {
         Ok(output)
     }
 
-    /// Authenticates and decrypts one OPV2 datagram.
+    /// Authenticates and decrypts one OYN2 datagram.
     ///
     /// Returns the sender counter and the original `header + payload` datagram.
     ///

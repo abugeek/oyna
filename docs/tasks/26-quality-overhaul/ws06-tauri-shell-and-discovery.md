@@ -44,7 +44,7 @@ TAURI-01, TAURI-02, TAURI-03, RUST-11 (discovery part).
 - `stream_client.rs` TCP writer: keep its `JoinHandle`. On disconnect, cancel the token,
   then await the handle with a short timeout, then abort as a fallback.
 - **Test:** connect → disconnect 100 times in a loop against a mock host
-  (`scripts/mock-opv1-host.py`, or an in-process Tokio listener). Afterwards the task
+  (`scripts/mock-oyn1-host.py`, or an in-process Tokio listener). Afterwards the task
   count and UDP sockets don't grow. Check with `tokio::runtime::Handle::metrics()`
   (`num_alive_tasks`), if that's available in your Tokio version.
 

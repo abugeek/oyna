@@ -1,5 +1,5 @@
 //! Low-level Windows keyboard hook (`WH_KEYBOARD_LL`) to capture and forward OS-intercepted shortcuts
-//! (such as Alt+Tab, Win+Space, Alt+Space, Win) when the OrchardPane viewport is focused.
+//! (such as Alt+Tab, Win+Space, Alt+Space, Win) when the Oyna viewport is focused.
 
 #![allow(unsafe_code)]
 

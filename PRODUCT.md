@@ -1,4 +1,4 @@
-# OrchardPane
+# Oyna
 
 <!-- impeccable:product-schema 1 -->
 
@@ -26,7 +26,7 @@ Do not promise universal bidirectional control: platform permissions and impleme
 
 ## Brand Commitments
 
-Keep the OrchardPane name. Replace the current visual identity. The user requests a minimal interface, fewer steps, no duplicate actions, and platform appropriate components without losing a shared identity. RustDesk and Zoom are inspiration, not prescribed templates.
+Keep the Oyna name. Replace the current visual identity. The user requests a minimal interface, fewer steps, no duplicate actions, and platform appropriate components without losing a shared identity. RustDesk and Zoom are inspiration, not prescribed templates.
 
 ## Evidence on Hand
 

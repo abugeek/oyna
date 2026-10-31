@@ -1,4 +1,4 @@
-//! UniFFI bindings of `orchardpane-core` for the native apps (Swift and Kotlin
+//! UniFFI bindings of `oyna-core` for the native apps (Swift and Kotlin
 //! now, C# later through `uniffi-bindgen-cs`).
 //!
 //! The surface is for the UI side only: who this device is, pairing, trust and

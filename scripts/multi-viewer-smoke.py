@@ -3,15 +3,15 @@
 
 Starts nothing itself: run the host first, e.g.
 
-    orchardpane-win-host --port 5901 --max-viewers 2
+    oyna-win-host --port 5901 --max-viewers 2
     python scripts/multi-viewer-smoke.py cap
-    orchardpane-win-host --port 5901 --view-only
+    oyna-win-host --port 5901 --view-only
     python scripts/multi-viewer-smoke.py viewonly
-    orchardpane-win-host --port 5901 --require-consent
+    oyna-win-host --port 5901 --require-consent
     python scripts/multi-viewer-smoke.py consent
 
 Windows only. `viewonly` and `consent` move the real mouse cursor briefly.
-Uses the legacy (unpaired) OPV1 TCP path, so do not pass --pairing-key-file.
+Uses the legacy (unpaired) OYN1 TCP path, so do not pass --pairing-key-file.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ import threading
 import time
 from ctypes import wintypes
 
-MAGIC = b"OPV1"
+MAGIC = b"OYN1"
 TYPE_HELLO, TYPE_ACK, TYPE_VIDEO, TYPE_MOUSE = 1, 2, 3, 4
 ACK_OK, ACK_BUSY = 0, 1
 
@@ -52,7 +52,7 @@ def read_packet(sock: socket.socket) -> tuple[int, bytes]:
 
 
 class Viewer:
-    """One OPV1 TCP viewer: H.264, 1280x720, 30 fps."""
+    """One OYN1 TCP viewer: H.264, 1280x720, 30 fps."""
 
     def __init__(self, host: str, port: int, name: str) -> None:
         self.name = name
@@ -180,7 +180,7 @@ def click_dialog(label: str, timeout: float = 10.0) -> bool:
         found: list[int] = []
 
         def top(hwnd: int, _: int) -> bool:
-            if _title(hwnd).startswith("OrchardPane connection request"):
+            if _title(hwnd).startswith("Oyna connection request"):
                 found.append(hwnd)
             return True
 

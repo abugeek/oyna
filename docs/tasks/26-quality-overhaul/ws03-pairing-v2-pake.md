@@ -21,7 +21,7 @@ secret needs a **PAKE**: each protocol run gives an attacker exactly one online 
   `src-tauri` / `crates/windows-host` that select the protocol version. Keep those edits
   minimal, and list them in the PR, since those files belong to WS-05 and WS-06.
 - **Phase 2 (WS-03b, after WS-09 and WS-10 merge):**
-  `apple-client-core/Sources/OrchardStreamCore/{PairingCode,TLSParameters}.swift`,
+  `apple-client-core/Sources/OynaStreamCore/{PairingCode,TLSParameters}.swift`,
   `android-client/.../{PairingKey,PairingStore}.kt`, and the pairing functions in
   `android-client/.../StreamClient.kt` and the hosts.
 
@@ -54,10 +54,10 @@ TLS 1.3 (client still accepts any cert in PIN mode — the PAKE authenticates in
 C → S : "OPA2" ‖ version ‖ pake_msg_C
 S → C : "OPA2" ‖ pake_msg_S
         both derive K from the PAKE, with context
-        ctx = "orchardpane-pair-v2" ‖ Hs(as known to each side) ‖ client_id ‖ host_id
+        ctx = "oyna-pair-v2" ‖ Hs(as known to each side) ‖ client_id ‖ host_id
 C → S : confirm_C = HMAC(K_c, "client-confirm" ‖ transcript)
 S → C : confirm_S = HMAC(K_s, "server-confirm" ‖ transcript)   (only after confirm_C checks out)
-        long_term_token = HKDF(K, "orchardpane-paired-token-v2")   (never derived from the PIN)
+        long_term_token = HKDF(K, "oyna-paired-token-v2")   (never derived from the PIN)
         client pins Hs'; server stores the token for client_id
 ```
 
@@ -68,7 +68,7 @@ S → C : confirm_S = HMAC(K_s, "server-confirm" ‖ transcript)   (only after c
   the RFC/draft byte-for-byte (this matters if Swift/Kotlin implement it natively).
   Record the choice and the reasons in the design doc.
 - **One implementation for all three languages (recommended):** Swift already links a
-  Rust static library (`liborchardpane_transport`), and Android loads a Rust JNI library.
+  Rust static library (`liboyna_transport`), and Android loads a Rust JNI library.
   Expose a small C ABI for the PAKE state machine (`pair_v2_start`, `pair_v2_finish`,
   `pair_v2_confirm`). Then Swift and Kotlin only do I/O, which avoids three diverging
   crypto implementations. Check that both platforms really link Rust today. If they
@@ -120,7 +120,7 @@ S → C : confirm_S = HMAC(K_s, "server-confirm" ‖ transcript)   (only after c
 ## Verify
 
 ```bash
-cargo test -p orchardpane-pairing
+cargo test -p oyna-pairing
 ```
 
 Then pair the Tauri app with the Windows host on two machines, and check that an

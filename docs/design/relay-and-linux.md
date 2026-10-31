@@ -6,7 +6,7 @@ port forwarding, and run hosts/viewers on Linux.
 ## 1. Outside the LAN
 
 ### Constraints from the current stack
-- OPV2 is UDP video with a TLS 1.3 control channel, pinned by a pairing key.
+- OYN2 is UDP video with a TLS 1.3 control channel, pinned by a pairing key.
   The pinned certificate already authenticates the host, so a relay does not
   need to be trusted with content.
 - Discovery is mDNS; the pairing code is entered by hand.
@@ -17,13 +17,13 @@ port forwarding, and run hosts/viewers on Linux.
    report their observed public UDP endpoint (STUN-style). Viewers look up a
    `host_id` and receive the host's candidate endpoints; the server tells the
    host about the viewer at the same time.
-2. **UDP hole punching**: both sides send OPV2 probe packets to each other's
+2. **UDP hole punching**: both sides send OYN2 probe packets to each other's
    candidates simultaneously. Works for most home NATs; fails for symmetric
    NAT and some CGNAT.
 3. **Relay fallback (TURN-like)**: if punching fails within ~3 s, both sides
    connect outbound to a relay that forwards opaque UDP/TLS bytes keyed by a
    session token. Content stays end-to-end protected by the existing pinned
-   TLS and (to add) OPV2 packet encryption keyed from the TLS exporter, so the
+   TLS and (to add) OYN2 packet encryption keyed from the TLS exporter, so the
    relay sees only ciphertext. Relay bandwidth is the real cost: cap bitrate
    (ABR already exists) and require sign-in.
 4. **Identity**: host_id is derived from the pairing key already stored by
@@ -32,9 +32,9 @@ port forwarding, and run hosts/viewers on Linux.
    code. The rendezvous never learns the code.
 
 ### Work items
-- Wire: add a `candidates` exchange and a `relay_token` field to the OPV2
-  handshake; keep OPV1/LAN paths unchanged (feature-gated by capability bit).
-- OPV2 packet encryption (audited 2026-10-26, `crates/orchard-transport/src/crypto.rs`):
+- Wire: add a `candidates` exchange and a `relay_token` field to the OYN2
+  handshake; keep OYN1/LAN paths unchanged (feature-gated by capability bit).
+- OYN2 packet encryption (audited 2026-10-26, `crates/oyna-transport/src/crypto.rs`):
   paired sessions already seal every UDP datagram with AES-256-GCM. The header and
   counter are authenticated but not encrypted, so a relay would see packet types,
   sizes, timing and PTS, never the picture or audio. Findings:
@@ -51,7 +51,7 @@ port forwarding, and run hosts/viewers on Linux.
     client, so it is design work, not a patch.
   - **Open:** the same token is shared by all viewers of a host, so a relay cannot
     tell viewers apart cryptographically. Per-viewer tokens would fix this.
-- Crate `orchard-rendezvous` (server) and client module in `orchard-transport`.
+- Crate `orchard-rendezvous` (server) and client module in `oyna-transport`.
 - Abuse limits: per-account rate limits, relay bandwidth quotas, host consent
   still enforced host-side (`--require-consent`).
 - Hosting: one small VM is enough for rendezvous; relay scales with traffic.

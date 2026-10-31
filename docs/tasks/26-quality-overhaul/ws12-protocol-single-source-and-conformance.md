@@ -4,7 +4,7 @@
 
 ## Goal
 
-OPV1 framing (and the OPV2 and Annex-B/AV1 helpers) is written separately in Rust
+OYN1 framing (and the OYN2 and Annex-B/AV1 helpers) is written separately in Rust
 (`windows-host/src/protocol.rs`, `src-tauri/src/stream_client.rs`), Swift
 (`apple-client-core`, `macos-host/Protocol.swift`, `macos-client/main.swift`) and Kotlin
 (`StreamClient.kt`, `ScreenHostService.kt`). Nothing checks that these copies agree.
@@ -13,14 +13,14 @@ pass the **same golden test vectors**.
 
 ## Owns
 
-`tests/conformance/**` (new), `crates/orchard-transport/src/opv1.rs` (new) and the
+`tests/conformance/**` (new), `crates/oyna-transport/src/opv1.rs` (new) and the
 protocol modules in each language. This is a cross-cutting workstream, so announce it
 and keep other branches out of these files while it runs.
 
 ## Steps
 
 ### 1. Write the spec down
-`docs/design/opv1-wire.md`: every packet type (Hello, HelloAck, Mouse, Key, Gamepad,
+`docs/design/oyn1-wire.md`: every packet type (Hello, HelloAck, Mouse, Key, Gamepad,
 Nack, Feedback, Timing, Audio, …), with byte layout, endianness, field ranges, and how
 receivers treat unknown types or extra trailing bytes. Read all the implementations,
 and note **every disagreement**. Those notes become the first conformance vectors.
@@ -28,7 +28,7 @@ and note **every disagreement**. Those notes become the first conformance vector
 duplicate it.
 
 ### 2. Golden vectors
-`tests/conformance/opv1-vectors.json`, with one entry per case:
+`tests/conformance/oyn1-vectors.json`, with one entry per case:
 
 ```json
 { "name": "hello_v3_h264", "hex": "4f505631…", "decoded": { "type": "Hello", "version": 3, "codec": "h264", … } }
@@ -41,15 +41,15 @@ valid vectors from the Rust implementation with a small `cargo run --example
 gen-vectors`, then check them in. They're data, not generated at test time.
 
 ### 3. Rust: one module
-Move OPV1 framing into `crates/orchard-transport/src/opv1.rs`: a pure, allocation-light
+Move OYN1 framing into `crates/oyna-transport/src/opv1.rs`: a pure, allocation-light
 byte parser and serializer, with no I/O. Make it `no_std`-friendly, if cheap.
 `windows-host` and `src-tauri` depend on it, and their copies are deleted. Add a test
 that runs every vector, plus a fuzz target, `opv1_parse.rs`.
 
 ### 4. Swift: one module
-`apple-client-core/OrchardStreamCore` becomes the only Swift implementation. Delete
+`apple-client-core/OynaStreamCore` becomes the only Swift implementation. Delete
 the duplicated types in `macos-host/.../Protocol.swift` and
-`macos-client/.../main.swift`, and import `OrchardStreamCore` instead (`macos-host`
+`macos-client/.../main.swift`, and import `OynaStreamCore` instead (`macos-host`
 already depends on it). Add an XCTest that loads the JSON vectors from
 `tests/conformance` (via a package resource, or a path relative to `#filePath`).
 

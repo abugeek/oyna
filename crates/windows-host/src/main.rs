@@ -1,7 +1,7 @@
-//! OrchardPane Windows NVENC game host.
+//! Oyna Windows NVENC game host.
 //!
 //! Run `oyna-win-host --port 5901 --fps 120 --bitrate 80000`, then
-//! connect from the OrchardPane viewer with `Transport: UDP OPV2`.
+//! connect from the Oyna viewer with `Transport: UDP OYN2`.
 
 #![allow(unreachable_pub)]
 #![allow(clippy::cast_precision_loss)]

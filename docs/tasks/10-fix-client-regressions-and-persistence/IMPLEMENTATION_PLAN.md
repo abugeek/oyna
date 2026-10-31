@@ -34,7 +34,7 @@ Fix the client-side regressions and incomplete wirings introduced during the fir
 
 ### 2.3 Premature `ContinuousUpdates` Freezes Standard VNC Servers After Frame 1 (`crates/rfb-protocol/src/lib.rs` L226 & `src-tauri/src/session.rs` L110)
 - **Issue**:
-  1. In [`crates/rfb-protocol/src/lib.rs`](../../../crates/rfb-protocol/src/lib.rs) (L226–228), `connect_split` unconditionally sends Client Message Type `150` (`enable_continuous_updates(true, ...)`) during initial handshake before the server has sent `ServerEvent::ContinuousUpdatesEnded (150)`. Standard VNC servers (including TightVNC, x11vnc, and OrchardPane's own `server.rs`) do not recognize client message `150` until negotiated, causing stream desynchronization or immediate disconnect.
+  1. In [`crates/rfb-protocol/src/lib.rs`](../../../crates/rfb-protocol/src/lib.rs) (L226–228), `connect_split` unconditionally sends Client Message Type `150` (`enable_continuous_updates(true, ...)`) during initial handshake before the server has sent `ServerEvent::ContinuousUpdatesEnded (150)`. Standard VNC servers (including TightVNC, x11vnc, and Oyna's own `server.rs`) do not recognize client message `150` until negotiated, causing stream desynchronization or immediate disconnect.
   2. Worse, in [`src-tauri/src/session.rs`](../../../src-tauri/src/session.rs) (L110 & L183), `continuous_enabled` is initialized to `true`, which **completely disables the `16ms` `request_framebuffer_update(true)` polling loop (`if !continuous_enabled`)**! As a result, any server that does not push continuous updates stops sending frames after Frame #1!
 - **Fix**:
   1. Remove `writer.enable_continuous_updates(true, 0, 0, width, height).await?;` from `connect_split` in [`crates/rfb-protocol/src/lib.rs`](../../../crates/rfb-protocol/src/lib.rs) (L226–228).
@@ -62,7 +62,7 @@ Fix the client-side regressions and incomplete wirings introduced during the fir
 ---
 
 ## 3. Verification & Acceptance Criteria
-- [ ] Saved peers in `<app_config_dir>/peers.json` load automatically when OrchardPane starts.
+- [ ] Saved peers in `<app_config_dir>/peers.json` load automatically when Oyna starts.
 - [ ] Pressing `Ctrl + \`` cycles between peers and calls `release_all_keys` on the previous peer.
 - [ ] Connecting to both standard VNC servers and macOS Screen Sharing streams continuous frames past Frame 1 without freezing.
 - [ ] Pressing `Alt+Tab` or `Win+Space` inside the focused Windows viewport triggers the corresponding remote action instead of being silently swallowed.
@@ -79,12 +79,12 @@ Fix the client-side regressions and incomplete wirings introduced during the fir
   2. **Added `FrameBarrier` flow control**: the reader task sends a `FrameBarrier { width, height, full_refresh }` over an unbounded channel **only after a `FramebufferUpdate` has been fully decoded and forwarded to the UI**; the writer task then issues exactly one new `FramebufferUpdateRequest` (incremental, unless a full refresh is pending). At most one update is ever outstanding, and a 3-second watchdog re-issues the in-flight request if no update arrives, so the pipeline can always recover instead of freezing.
   3. **`SessionCommand::RefreshFull`** lets a UI viewport that mounts after the initial full frame request a fresh full repaint; because *more than one outstanding request can never be represented* (Apple's server coalesces queued requests into a single update), a refresh is always folded into the next barrier instead of being sent alongside an in-flight request.
   4. **`Resized` handling**: a server-side resolution change (or a stale-canvas mismatch detected at stream attach) sets `pending_full_refresh`, so the next request is non-incremental (`request_framebuffer_update(false)`).
-  5. **Orchard-only gating**: custom wire controls (`SetQualityMode`, Ping, file chunks) and the `-320` OrchardXorZstd encoding advertisement are sent only to hosts that identify as OrchardPane; standard RFB peers (Apple Screen Sharing, TightVNC, …) receive only spec-compliant messages.
+  5. **Orchard-only gating**: custom wire controls (`SetQualityMode`, Ping, file chunks) and the `-320` OrchardXorZstd encoding advertisement are sent only to hosts that identify as Oyna; standard RFB peers (Apple Screen Sharing, TightVNC, …) receive only spec-compliant messages.
   6. **Strict decoder hardening** in [`crates/rfb-protocol/src/decoder.rs`](../../../crates/rfb-protocol/src/decoder.rs): truncated ZRLE tiles, trailing bytes, short/trailing zlib streams, out-of-bounds rects, and wrong-length Zlib payloads now surface as errors (or are clipped) instead of being zero-filled, which eliminates the persistent dirty-pixel residue after decoder desync.
   7. **UI frame handling**: [`ui/src/components/MacViewport.tsx`](../../../ui/src/components/MacViewport.tsx) drives GPU texture/canvas size from the binary frame header, coalesces renders per `requestAnimationFrame`, and throttles pointer/cursor IPC — no WebGPU device re-initialization on resize.
 
 ### 4.2 Verification
-- `cargo test --workspace --exclude orchardpane-tauri`: 67 passed / 0 failed (incl. new decoder regression tests: truncated tiles, trailing bytes, row-padded palettes, shared Apple-style zlib stream, wrong Zlib length, resize preservation, out-of-bounds raw clipping, output cap).
+- `cargo test --workspace --exclude oyna-tauri`: 67 passed / 0 failed (incl. new decoder regression tests: truncated tiles, trailing bytes, row-padded palettes, shared Apple-style zlib stream, wrong Zlib length, resize preservation, out-of-bounds raw clipping, output cap).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `npm run typecheck` / `npm run lint` in `ui/`: clean.
 - Manual acceptance (Windows viewer → Mac mini Screen Sharing): sustained input latency does not grow; no dirty-pixel residue; window resize re-paints fully; pointer stays responsive.
@@ -93,7 +93,7 @@ Fix the client-side regressions and incomplete wirings introduced during the fir
   2. **Sustained streaming**: 209 → 596 frames in 12 s (~32 fps) with `rtt ≈ 1.5 ms`, then uninterrupted for the rest of the session (4 892+ frames of live content; ~1–2 fps average while the remote screen is static, which is expected as Apple's server only sends updates on change).
   3. **Input round-trips through the real UI** (CDP-dispatched trusted events into the same React handlers a physical mouse/keyboard hits): wheel scrolled the remote session list; a click opened the remote Chrome app menu; `Escape` sent via the keyboard path closed it; pointer moves reach the Mac.
   4. **Reconnect while live** (peer card → *Reconnect* → modal prefill → *Connect*): backend logs `Cleanly disconnecting previous session before replacing on reconnect`, the old reader's teardown is suppressed (`Suppressing peer-disconnected event for locally initiated disconnect`), and the UI stays `LIVE` with no toast or `Disconnected` flip.
-  5. **Keyring persistence** (Windows): `cmdkey /list` shows `LegacyGeneric:target=peer-Abdullahs-Mac-mini-local:5900.dev.orchardpane.app`, and the connect modal prefills the saved password on every open, including after a full app restart.
+  5. **Keyring persistence** (Windows): `cmdkey /list` shows `LegacyGeneric:target=peer-Abdullahs-Mac-mini-local:5900.dev.oyna.app`, and the connect modal prefills the saved password on every open, including after a full app restart.
 
 ### 4.3 Additional Bugs Found During Live Windows → macOS Testing
 

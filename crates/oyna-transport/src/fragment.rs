@@ -1,4 +1,4 @@
-//! Fragments one encoded access unit into OPV2 datagrams with per-frame FEC.
+//! Fragments one encoded access unit into OYN2 datagrams with per-frame FEC.
 //!
 //! FEC groups never cross a frame boundary. Every packet carries the frame
 //! size, fragment bounds, and its group's `K`/`M`, so a partial tail group is
@@ -27,7 +27,7 @@ pub struct FrameRef<'a> {
     pub data: &'a [u8],
 }
 
-/// Produces OPV2 datagrams for one sender session.
+/// Produces OYN2 datagrams for one sender session.
 #[derive(Debug, Clone)]
 pub struct Fragmenter {
     session_id: u32,
@@ -44,7 +44,7 @@ pub struct Fragmenter {
 impl Fragmenter {
     /// Creates a fragmenter.
     ///
-    /// `max_datagram_size` includes the 44-byte OPV2 header. The default
+    /// `max_datagram_size` includes the 44-byte OYN2 header. The default
     /// production value is [`crate::packet::MAX_DATAGRAM_SIZE`].
     ///
     /// # Errors
@@ -254,7 +254,7 @@ impl Fragmenter {
 /// Fragmentation errors.
 #[derive(Debug, Error)]
 pub enum FragmentError {
-    #[error("datagram size {0} is too small for an OPV2 header")]
+    #[error("datagram size {0} is too small for an OYN2 header")]
     DatagramTooSmall(usize),
     #[error("fragment payload {0} exceeds the 16-bit wire field")]
     PayloadTooLarge(usize),

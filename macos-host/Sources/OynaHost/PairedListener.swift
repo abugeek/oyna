@@ -3,7 +3,7 @@ import Network
 import Security
 import OynaStreamCore
 
-/// TLS terminates before any OPV1 bytes reach the existing session parser.
+/// TLS terminates before any OYN1 bytes reach the existing session parser.
 /// The plaintext backend listens only on an ephemeral loopback port.
 final class PairedListener {
     private let listener: NWListener

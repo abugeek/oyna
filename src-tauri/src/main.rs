@@ -24,7 +24,7 @@ struct AppState {
     host: HostManager,
 }
 
-/// Finds Macs advertising the OrchardStream host (`_oyna._tcp`), so the
+/// Finds Macs advertising the OynaStream host (`_oyna._tcp`), so the
 /// beta overlay can offer a one-click connection instead of an IP address.
 #[tauri::command]
 async fn discover_oyna_hosts(timeout_ms: Option<u64>) -> Result<Vec<OrchardHost>, String> {
@@ -33,10 +33,7 @@ async fn discover_oyna_hosts(timeout_ms: Option<u64>) -> Result<Vec<OrchardHost>
     let results = tauri::async_runtime::spawn_blocking(move || scan_orchard_hosts(timeout))
         .await
         .map_err(|error| format!("discovery scan failed: {error}"))?;
-    tracing::info!(
-        count = results.len(),
-        "OrchardStream discovery scan completed"
-    );
+    tracing::info!(count = results.len(), "OynaStream discovery scan completed");
     Ok(results)
 }
 
@@ -195,12 +192,12 @@ fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "orchardpane=debug,info".into()),
+                .unwrap_or_else(|_| "oyna=debug,info".into()),
         )
         .with_target(true)
         .init();
 
-    tracing::info!("Initializing OrchardPane runtime");
+    tracing::info!("Initializing Oyna runtime");
     app_log::append(&format!("app started pid={}", std::process::id()));
 
     if let Err(e) = tauri::Builder::default()
@@ -218,8 +215,7 @@ fn main() {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             {
                 let marker = std::env::temp_dir().join("orchard-auto-stream");
-                let auto_stream = std::env::var("ORCHARD_AUTO_STREAM")
-                    .is_ok_and(|value| value == "1")
+                let auto_stream = std::env::var("OYNA_AUTO_STREAM").is_ok_and(|value| value == "1")
                     || marker.exists()
                     || std::path::Path::new("/tmp/orchard-auto-stream").exists();
                 app_log::append(&format!("setup auto_stream={auto_stream}"));
@@ -335,6 +331,6 @@ fn main() {
         ])
         .run(tauri::generate_context!())
     {
-        tracing::error!(error = %e, "Fatal error running OrchardPane Tauri application");
+        tracing::error!(error = %e, "Fatal error running Oyna Tauri application");
     }
 }

@@ -57,7 +57,7 @@ pub fn ask_remember(peer: SocketAddr) -> bool {
 }
 
 pub fn ask(peer: SocketAddr) -> Decision {
-    let title = format!("OrchardPane connection request ({peer})");
+    let title = format!("Oyna connection request ({peer})");
     let title_wide = wide(&title);
     let body = wide(&format!(
         "{peer} wants to view this screen.\n\n\

@@ -1,4 +1,4 @@
-//! `OrchardPane` High-FPS Screen Capture & Damage Tracker
+//! `Oyna` High-FPS Screen Capture & Damage Tracker
 //!
 //! Provides cross-platform monitor enumeration, hardware/GDI frame capture,
 //! 64x64 SIMD dirty-tile damage tracking, and anti-mirror window exclusion.

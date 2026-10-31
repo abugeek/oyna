@@ -9,16 +9,16 @@ HOST_CODEC="${4:-hevc}"
 CONNECTION_ARGS=(--legacy)
 xcrun devicectl device info lockState --device "$DEVICE_ID" --timeout 15
 xcodegen generate
-xcodebuild -project OrchardMobile.xcodeproj -scheme OrchardMobile \
+xcodebuild -project OynaMobile.xcodeproj -scheme OynaMobile \
   -destination "id=$DEVICE_ID" -derivedDataPath .build-device \
   -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
   build "DEVELOPMENT_TEAM=${DEVELOPMENT_TEAM:-JVSN9NMGVQ}"
 xcrun devicectl device install app --device "$DEVICE_ID" \
-  .build-device/Build/Products/Debug-iphoneos/OrchardMobile.app
+  .build-device/Build/Products/Debug-iphoneos/OynaMobile.app
 if [[ -n "${PAIRING_FILE:-}" ]]; then
   xcrun devicectl device copy to --device "$DEVICE_ID" --source "$PAIRING_FILE" \
     --destination Documents/pairing.key --domain-type appDataContainer \
-    --domain-identifier dev.orchardpane.mobile
+    --domain-identifier dev.oyna.mobile
   CONNECTION_ARGS=(--pairing-document pairing.key)
 elif [[ "${PAIR_DEVICE:-0}" == "1" ]]; then
   CONNECTION_ARGS=(--pair-device)
@@ -42,4 +42,4 @@ if [[ "${ORCHARD_DIAGNOSTICS:-0}" == "1" ]]; then
   APP_ARGS+=(--diagnostics)
 fi
 xcrun devicectl device process launch --device "$DEVICE_ID" --terminate-existing \
-  dev.orchardpane.mobile -- "${APP_ARGS[@]}"
+  dev.oyna.mobile -- "${APP_ARGS[@]}"

@@ -36,7 +36,7 @@ crate itself does not time out individual reads.
 | Mode | Token | Where |
 | --- | --- | --- |
 | Stored pairing (Base64 code) | 32 random bytes from `OsRng` | `HostIdentity::load_or_create` |
-| 6-digit PIN | `SHA-256("orchardpane-token-pin:" ‖ pin)` | `PairingKey::from_pin` |
+| 6-digit PIN | `SHA-256("oyna-token-pin:" ‖ pin)` | `PairingKey::from_pin` |
 
 **The long-term token used by later PIN-mode connections is derived only from
 the PIN.** An attacker who recovers a 6-digit PIN therefore gets permanent
@@ -59,15 +59,15 @@ to record it (see §2.8).
 
 | Role | Language / location | Notes |
 | --- | --- | --- |
-| Windows host | Rust, `crates/windows-host/src/host.rs` (`accept_paired`) | links `orchardpane-pairing` |
-| macOS host | Swift, `macos-host/Sources/OrchardPaneHost/{PairingIdentity,PairedListener,PairedBridge}.swift` | links `liborchardpane_transport` through `macos-host/Package.swift` |
-| Android host | Kotlin, `android-client/.../ScreenHostService.kt` and `StreamClient.kt` | loads `liborchardpane_transport` (`System.loadLibrary`) |
-| Tauri client | Rust, `src-tauri/src/stream_client.rs` (`open_paired`) | links `orchardpane-pairing` |
-| macOS/iOS client | Swift, `apple-client-core/Sources/OrchardStreamCore/PairingCode.swift`, `TLSParameters.swift` | **does not link Rust today** |
+| Windows host | Rust, `crates/windows-host/src/host.rs` (`accept_paired`) | links `oyna-pairing` |
+| macOS host | Swift, `macos-host/Sources/OynaHost/{PairingIdentity,PairedListener,PairedBridge}.swift` | links `liboyna_transport` through `macos-host/Package.swift` |
+| Android host | Kotlin, `android-client/.../ScreenHostService.kt` and `StreamClient.kt` | loads `liboyna_transport` (`System.loadLibrary`) |
+| Tauri client | Rust, `src-tauri/src/stream_client.rs` (`open_paired`) | links `oyna-pairing` |
+| macOS/iOS client | Swift, `apple-client-core/Sources/OynaStreamCore/PairingCode.swift`, `TLSParameters.swift` | **does not link Rust today** |
 | Android client | Kotlin, `android-client/.../PairingKey.kt`, `StreamClient.kt` | loads the Rust transport library |
 
 The Swift client core and the Kotlin client re-implement OPA1 byte-for-byte
-(`PairingCode.swift` lines 18–27 derive the same `orchardpane-token-pin:` hash;
+(`PairingCode.swift` lines 18–27 derive the same `oyna-token-pin:` hash;
 `PairingKey.kt` lines 40–50 do the same). The macOS host and Android app already
 link Rust today; `apple-client-core` does not, which is a cost recorded for
 WS-03b.
@@ -207,11 +207,11 @@ secret.
 Domain strings (exact bytes):
 
 ```
-context    = "orchardpane-pair-v2 context"
-transcript = "orchardpane-pair-v2 transcript"
-label_c    = "orchardpane-pair-v2 client-confirm"
-label_s    = "orchardpane-pair-v2 server-confirm"
-label_t    = "orchardpane-paired-token-v2"
+context    = "oyna-pair-v2 context"
+transcript = "oyna-pair-v2 transcript"
+label_c    = "oyna-pair-v2 client-confirm"
+label_s    = "oyna-pair-v2 server-confirm"
+label_t    = "oyna-paired-token-v2"
 ```
 
 The PAKE context (CPace `ad`, and also the CPace identifiers) is:
@@ -420,7 +420,7 @@ Client side:
 
 ### 2.9 API surface (phase 1)
 
-Public additions to `orchardpane-pairing`:
+Public additions to `oyna-pairing`:
 
 ```rust
 pub const OPA2_VERSION: u8 = 1;
@@ -582,7 +582,7 @@ Notes for WS-05:
   `pins.pin()` and display it. Log the peer address, never the PIN.
 - WS-05's host currently wraps `accept_paired` in a timeout; `accept_pairing`
   also applies per-read `AUTH_TIMEOUT`, so keep the outer timeout as a cap.
-- Do not change the OPV1/OPV2 handshake. Pairing returns the same
+- Do not change the OYN1/OYN2 handshake. Pairing returns the same
   `AsyncRead + AsyncWrite` stream.
 
 ### WS-06 (Tauri client, `src-tauri`)
@@ -632,14 +632,14 @@ Implementation notes (phase 1 wiring):
   running as that user can read both. This is accepted for phase 1 and recorded
   as a follow-up hardening item.
   `--pairing-pin` without a key file uses
-  `%LOCALAPPDATA%\orchardpane\host-identity.key`.
+  `%LOCALAPPDATA%\oyna\host-identity.key`.
 - The host accepts OPA1 token reconnects from the token store even when legacy
   *PIN* pairing is disabled; the policy only gates the deterministic
   `SHA-256(pin)` path.
 - Tauri keeps the non-secret `client-id` in the config directory
-  (`<config>/orchardpane`). A successful OPA2 enrolment stores the Base64
+  (`<config>/oyna`). A successful OPA2 enrolment stores the Base64
   fingerprint+token in the **OS keychain** under service
-  `dev.orchardpane.app.pairing` and account `pairing:<host:port>`. The old
+  `dev.oyna.app.pairing` and account `pairing:<host:port>`. The old
   `pairings.json` is migrated into the keychain and removed; keychain errors are
   returned as `AppError`, never replaced by a plaintext fallback.
 - The Tauri command accepts `allowLegacyPairing` (default `false`). It is the
@@ -656,7 +656,7 @@ Implementation notes (phase 1 wiring):
 
 ## 4. Test plan
 
-`cargo test -p orchardpane-pairing` must cover:
+`cargo test -p oyna-pairing` must cover:
 
 | Test | What it proves |
 | --- | --- |

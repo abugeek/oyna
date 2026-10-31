@@ -1,6 +1,6 @@
-//! OPV1 control protocol used by the Windows OrchardStream host.
+//! OYN1 control protocol used by the Windows OynaStream host.
 //!
-//! Media can travel over OPV2 UDP (preferred) or OPV1 TCP (fallback). Input,
+//! Media can travel over OYN2 UDP (preferred) or OYN1 TCP (fallback). Input,
 //! keyframe requests, NACKs, feedback, and timing samples share the TCP
 //! connection. All integers are big-endian.
 
@@ -265,7 +265,7 @@ pub fn audio_packet(pts_us: u64, sample_rate: u32, channels: u8, pcm: &[u8]) -> 
     packet(TYPE_AUDIO, 0, &payload)
 }
 
-/// OPV1 type 13 with encoding 2: the audio header with the samples per
+/// OYN1 type 13 with encoding 2: the audio header with the samples per
 /// frame in bytes 14-15, then `u16` length-prefixed Opus packets.
 pub fn opus_audio_packet(
     pts_us: u64,
@@ -344,14 +344,14 @@ pub async fn read_packet<R: AsyncRead + Unpin>(reader: &mut R) -> std::io::Resul
     if header[0..4] != MAGIC {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "invalid OPV1 magic",
+            "invalid OYN1 magic",
         ));
     }
     let length = u32::from_be_bytes([header[12], header[13], header[14], header[15]]) as usize;
     if length > 16 * 1024 * 1024 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "OPV1 packet too large",
+            "OYN1 packet too large",
         ));
     }
     let mut payload = vec![0u8; length];

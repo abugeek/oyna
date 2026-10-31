@@ -1,7 +1,7 @@
 import CoreMedia
 import Foundation
 
-// OrchardStream Video v1 — wire format shared with the Rust client
+// OynaStream Video v1 — wire format shared with the Rust client
 // (src-tauri/src/stream_client.rs). All integers are big-endian.
 //
 // Packet header (16 bytes):
@@ -221,7 +221,7 @@ struct HelloRequest {
     let version: UInt16
     let codec: UInt8
     /// Bit 0 asks the host to switch the main display to the requested fps.
-    /// Bit 1 requests OPV2 UDP video and carries the two trailing fields.
+    /// Bit 1 requests OYN2 UDP video and carries the two trailing fields.
     let flags: UInt8
     let desiredWidth: UInt16
     let desiredHeight: UInt16
@@ -230,9 +230,9 @@ struct HelloRequest {
     /// Optional per-session constant-quality target (0...100, encoded as a
     /// single trailing byte). Older clients omit it and get the host default.
     let qualityPercent: UInt8?
-    /// Optional client UDP port for OPV2 media, present when flag bit 1 is set.
+    /// Optional client UDP port for OYN2 media, present when flag bit 1 is set.
     let udpPort: UInt16?
-    /// Optional client session id for OPV2 media.
+    /// Optional client session id for OYN2 media.
     let udpSession: UInt32?
 
     var matchDisplayRefresh: Bool {
@@ -306,7 +306,7 @@ func encodeHelloAck(status: AckStatus,
     writer.u32(displayID)
     writer.f32(pointWidth)
     writer.f32(pointHeight)
-    writer.u8(transport) // 0 = OPV1 TCP video, 1 = OPV2 UDP video
+    writer.u8(transport) // 0 = OYN1 TCP video, 1 = OYN2 UDP video
     writer.u8(0)         // pointer coordinates are in video pixels
     writer.u16(udpSourcePort)
     // UDP uplink capabilities (bit 0: sealed NACK datagrams to udpSourcePort).

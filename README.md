@@ -1,7 +1,7 @@
-# OrchardPane 🍎🪟📱
+# Oyna 🍎🪟📱
 ### Unified Remote Desktop, Screen Sharing & Low-Latency Game Streaming Studio
 
-**OrchardPane** is an ultra-low-latency, cross-platform remote desktop and screen sharing studio built in Rust, Tauri v2, React 19, and native platform engines. Designed to aggregate all your devices (Windows PCs, Apple Macs, Android devices) onto a single screen, OrchardPane delivers sub-15ms glass-to-glass latency for gaming, razor-sharp text for coding, and zero-friction 6-digit PIN pairing.
+**Oyna** is an ultra-low-latency, cross-platform remote desktop and screen sharing studio built in Rust, Tauri v2, React 19, and native platform engines. Designed to aggregate all your devices (Windows PCs, Apple Macs, Android devices) onto a single screen, Oyna delivers sub-15ms glass-to-glass latency for gaming, razor-sharp text for coding, and zero-friction 6-digit PIN pairing.
 
 ---
 
@@ -14,7 +14,7 @@
 - **Android Client**: Native Kotlin client with `MediaCodec` hardware decoding and touchscreen/gamepad input.
 
 ### 2. Pinned Pairing & LAN Auto-Discovery
-- **mDNS Auto-Discovery**: Hosts automatically advertise `_orchardpane._tcp` over Bonjour/mDNS, populating nearby devices into an interactive dashboard on startup.
+- **mDNS Auto-Discovery**: Hosts automatically advertise `_oyna._tcp` over Bonjour/mDNS, populating nearby devices into an interactive dashboard on startup.
 - **Pairing code**: A host shows a long code (its certificate pin plus a secret token). Viewers pin the certificate and authenticate inside an encrypted **TLS 1.3** tunnel. The old 6-digit PIN mode was removed because it was not secure; the replacement (compare a 6-digit code and emblem on both screens) is being built in `crates/core`, see `docs/design/phase-0-core-and-trust.md`.
 
 ### 3. Dual Optimization Presets: Desk Mode vs. Game Mode
@@ -43,8 +43,8 @@
 
 ### 7. Remote / WAN Direct Connect & Invite Links
 - **Tailscale & VPN Detection**: Host Control Panel enumerates all active IPv4 interfaces, highlighting Tailscale (`100.64.0.0/10`), ZeroTier, and VPN virtual adapters.
-- **1-Click Invite Link**: `[ 📋 Copy Invite Link ]` produces direct connection links (`orchardpane://<ip>:<port>?code=<url-encoded pairing code>`).
-- **Direct Connect Bar**: Paste any IP:Port, Tailscale IP, or `orchardpane://` invite URL to connect immediately.
+- **1-Click Invite Link**: `[ 📋 Copy Invite Link ]` produces direct connection links (`oyna://<ip>:<port>?code=<url-encoded pairing code>`).
+- **Direct Connect Bar**: Paste any IP:Port, Tailscale IP, or `oyna://` invite URL to connect immediately.
 
 ### 8. Moonlight / Parsec-Style Performance HUD
 - Press **`F3`** or **`Ctrl+Shift+D`** during a stream to reveal real-time telemetry:
@@ -77,7 +77,7 @@ npm run tauri:dev
 ### 2. Run the Full Test Suite
 ```bash
 # Run all workspace unit tests (108+ tests)
-cargo test --workspace --exclude orchardpane-tauri
+cargo test --workspace --exclude oyna-tauri
 
 # Verify Tauri IPC command table
 npm run check:ipc
@@ -101,16 +101,16 @@ npm run tauri:build
 ## 📁 Repository Structure
 
 ```
-orchardpane/
+oyna/
 ├── android-client/          # Native Android Kotlin client (MediaCodec + SurfaceView)
-├── apple-client-core/       # Shared Apple client framework (Pairing, TLS 1.3, OPV1)
+├── apple-client-core/       # Shared Apple client framework (Pairing, TLS 1.3, OYN1)
 ├── crates/
 │   ├── bonjour-discovery/   # mDNS network discovery and IP interface inspection
 │   ├── e2e-tests/           # End-to-end integration and protocol tests
 │   ├── input-injector/      # Windows input injection (SendInput)
 │   ├── mac-input-bridge/    # Key code translation & modifier mapping
-│   ├── orchard-stream/      # OrchardStream tile codecs & settlement engine
-│   ├── orchard-transport/   # Low-latency UDP/FEC packet transport & JNI bindings
+│   ├── oyna-stream/      # OynaStream tile codecs & settlement engine
+│   ├── oyna-transport/   # Low-latency UDP/FEC packet transport & JNI bindings
 │   ├── pairing/             # Pinned TLS 1.3 pairing code (PIN mode removed)
 │   ├── screen-capture/      # Windows DXGI desktop duplication
 │   ├── stream-policy/       # Dynamic resolution ladder & ABR controller

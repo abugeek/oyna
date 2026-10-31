@@ -42,14 +42,14 @@ In [`crates/bonjour-discovery/src/lib.rs`](../../../crates/bonjour-discovery/src
    - `handleScanLan` generates transient IDs (`mac-lan-1`, `mac-lan-2`) and calls `setMacs(mapped)`, wiping out any manually added or currently connected devices, or creating duplicates when a user later connects by hostname vs IP.
 
 ### 2.2 Why the User's Own Windows PC Appears & Causes the "Mirror Effect" Bug
-In [`crates/bonjour-discovery/src/lib.rs`](../../../crates/bonjour-discovery/src/lib.rs) (L56–84) and [`orchardpane_standalone.py`](../../../orchardpane_standalone.py) (L497–521):
+In [`crates/bonjour-discovery/src/lib.rs`](../../../crates/bonjour-discovery/src/lib.rs) (L56–84) and [`oyna_standalone.py`](../../../oyna_standalone.py) (L497–521):
 1. `detect_local_ipv4_prefix()` binds a UDP socket to `8.8.8.8:80` to find the local `.a.b.c` prefix, **discarding the local machine's fourth octet (`octets[3]`)**!
 2. The loop `for host_byte in 1..=254u8` probes **every IP in the subnet including the local Windows PC's own IP**!
-3. If the user's Windows PC has port `5900` open (e.g., TightVNC Server, UltraVNC, RealVNC, Windows WSL2/Hyper-V port relay, or OrchardPane Host mode), `probe_rfb_banner` connects to the local Windows PC itself (`0.1 ms` RTT) and adds `"RFB Server (<local-windows-ip>)"` to the discovered list!
+3. If the user's Windows PC has port `5900` open (e.g., TightVNC Server, UltraVNC, RealVNC, Windows WSL2/Hyper-V port relay, or Oyna Host mode), `probe_rfb_banner` connects to the local Windows PC itself (`0.1 ms` RTT) and adds `"RFB Server (<local-windows-ip>)"` to the discovered list!
 4. When the user clicks **Connect** on that entry:
-   - OrchardPane connects to the local Windows PC's VNC server.
-   - The local VNC server captures the Windows desktop—which contains the OrchardPane window itself—and sends it to OrchardPane.
-   - OrchardPane draws that frame inside `<canvas>`, which the local VNC server immediately captures again 16ms later, creating the infinite **Hall of Mirrors ("Mirror Effect")** visual recursion AND injecting the user's mouse movements back into the local cursor!
+   - Oyna connects to the local Windows PC's VNC server.
+   - The local VNC server captures the Windows desktop—which contains the Oyna window itself—and sends it to Oyna.
+   - Oyna draws that frame inside `<canvas>`, which the local VNC server immediately captures again 16ms later, creating the infinite **Hall of Mirrors ("Mirror Effect")** visual recursion AND injecting the user's mouse movements back into the local cursor!
 
 ---
 
@@ -62,7 +62,7 @@ flowchart LR
     end
 
     subgraph Sources["2. Concurrent Discovery Sources"]
-        MDNS["mDNS Browse (_rfb._tcp.local. & _orchardpane._tcp.local.)"]
+        MDNS["mDNS Browse (_rfb._tcp.local. & _oyna._tcp.local.)"]
         SWEEP["Bounded Semaphore /24 IPv4 Banner Prober (:5900)"]
     end
 
@@ -104,13 +104,13 @@ flowchart LR
    - Maintain `seen_ips: HashSet<IpAddr>` containing **every** IPv4 and IPv6 address reported by `info.get_addresses()` for each mDNS service, plus a `by_hostname: HashMap<String, DiscoveredPeer>` map keyed by normalized lowercase hostname (or instance name if hostname is empty).
    - If a multi-homed host (Wi-Fi + Ethernet) resolves twice via mDNS or once via mDNS and once via `/24` sweep, merge its alternative IPs into `DiscoveredPeer.alternate_ips` and keep the entry with the lowest `rtt_ms` and richest metadata (mDNS human-readable instance name beats generic `"RFB Server (192.168.1.x)"`).
 4. **Clean Display Names**:
-   - Strip `. _rfb._tcp.local.` and `._orchardpane._tcp.local.` suffixes from `info.get_fullname()`:
+   - Strip `. _rfb._tcp.local.` and `._oyna._tcp.local.` suffixes from `info.get_fullname()`:
      ```rust
      let clean_name = info
          .get_fullname()
          .trim_end_matches('.')
          .trim_end_matches("_rfb._tcp.local")
-         .trim_end_matches("_orchardpane._tcp.local")
+         .trim_end_matches("_oyna._tcp.local")
          .trim_end_matches('.')
          .to_string();
      ```
@@ -131,7 +131,7 @@ In `handleScanLan` ([`ui/src/App.tsx`](../../../ui/src/App.tsx) L63–85):
    - Check `stream.local_addr()?.ip() == stream.peer_addr()?.ip()` OR `bonjour_discovery::is_local_address(&host)`.
    - Return a clear, actionable error:
      `RfbError::SelfConnectionBlocked("Refusing to connect to this machine's own display (192.168.x.x) to prevent an infinite screen-mirroring loop.")`
-2. Also apply the exact same local-IP exclusion in [`orchardpane_standalone.py`](../../../orchardpane_standalone.py) (`scan_lan_for_macs` L497: `if ip == local_ip: continue`).
+2. Also apply the exact same local-IP exclusion in [`oyna_standalone.py`](../../../oyna_standalone.py) (`scan_lan_for_macs` L497: `if ip == local_ip: continue`).
 
 ---
 

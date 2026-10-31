@@ -1,7 +1,7 @@
 //! End-to-end keyboard injection probe.
 //!
 //! This test starts the real `oyna-win-host` binary, connects to it as an
-//! OPV1 client, and sends key packets. It then verifies delivery through two
+//! OYN1 client, and sends key packets. It then verifies delivery through two
 //! independent Windows mechanisms:
 //!
 //! 1. A `WH_KEYBOARD_LL` hook records the injected key stream and the
@@ -14,7 +14,7 @@
 //! ignored by default. Run it explicitly:
 //!
 //! ```text
-//! cargo test -p orchardpane-windows-host --test keyboard_injection -- --ignored --nocapture
+//! cargo test -p oyna-windows-host --test keyboard_injection -- --ignored --nocapture
 //! ```
 
 #![cfg(target_os = "windows")]
@@ -127,7 +127,7 @@ fn create_probe_window() -> Result<HWND, String> {
         if RegisterClassW(&raw const class) == 0 {
             return Err("RegisterClassW failed".to_string());
         }
-        let title = wide("OrchardPane Keyboard Probe");
+        let title = wide("Oyna Keyboard Probe");
         let hwnd = CreateWindowExW(
             0,
             class_name.as_ptr(),

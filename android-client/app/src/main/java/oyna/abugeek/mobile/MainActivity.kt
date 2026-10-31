@@ -199,7 +199,7 @@ class MainActivity : ComponentActivity() {
         // UDP on every band, 2.4 GHz included. Measured on a 2.4 GHz Honor
         // phone, TCP turned each short radio outage (retries, Bluetooth
         // coexistence) into a ~250 ms head-of-line stall plus retransmit
-        // backoff, while OPV2 UDP with FEC/NACK repaired the same losses
+        // backoff, while OYN2 UDP with FEC/NACK repaired the same losses
         // in-place. The receiver's loss watchdog still falls back to TCP when
         // UDP is blocked or collapses. `--ez udp false` forces TCP.
         udp = intent.getBooleanExtra("udp", !emulator)
@@ -1937,7 +1937,7 @@ class MainActivity : ComponentActivity() {
     private fun hostButtonMask(state: Int): Int {
         var mask = 0
         if (state and MotionEvent.BUTTON_PRIMARY != 0) mask = mask or 1
-        // OrchardStream mouse mask: 1 left, 2 right, 4 middle (macos-host/PROTOCOL.md).
+        // OynaStream mouse mask: 1 left, 2 right, 4 middle (macos-host/PROTOCOL.md).
         if (state and MotionEvent.BUTTON_SECONDARY != 0) mask = mask or 2
         if (state and MotionEvent.BUTTON_TERTIARY != 0) mask = mask or 4
         return mask

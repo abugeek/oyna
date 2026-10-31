@@ -38,7 +38,7 @@ function avcCodec(width: number, height: number, fps: number): string {
 const clampU16 = (value: number) => Math.max(0, Math.min(65_535, Math.round(value)));
 
 /**
- * One OrchardStream host shown as a tile. Decodes H.264 with WebCodecs,
+ * One OynaStream host shown as a tile. Decodes H.264 with WebCodecs,
  * forwards pointer and keyboard input while focused, and reconnects on its
  * own after the host drops the stream.
  */

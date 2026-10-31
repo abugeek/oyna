@@ -9,14 +9,14 @@ final class StreamingUITests: XCTestCase {
         app.launch()
         // Nearby devices sit below any saved ones; scroll only until the mock appears.
         // The row reads "<name>, Found nearby", so match on the name.
-        let host = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'OrchardPane Paired Mock'")).firstMatch
+        let host = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Oyna Paired Mock'")).firstMatch
         for _ in 0..<5 where !host.waitForExistence(timeout: 2) { app.swipeUp() }
         XCTAssertTrue(host.waitForExistence(timeout: 10), app.debugDescription)
         host.tap()
         // Choosing a nearby device opens "Connect by address" with it filled in.
         let address = app.textFields["hostAddress"]
         for _ in 0..<4 where !address.exists { app.swipeUp() }
-        XCTAssertEqual(address.value as? String, "OrchardPane Paired Mock")
+        XCTAssertEqual(address.value as? String, "Oyna Paired Mock")
         let options = app.buttons["Connection options"]
         if !options.isHittable { app.swipeUp() }
         options.tap()
@@ -42,7 +42,7 @@ final class StreamingUITests: XCTestCase {
         app.buttons["Clipboard"].tap()
         app.buttons["fetchClipboard"].tap()
         let clipboard = app.staticTexts["hostClipboardText"]
-        expectation(for: NSPredicate(format: "label == 'OrchardPane mock clipboard'"), evaluatedWith: clipboard)
+        expectation(for: NSPredicate(format: "label == 'Oyna mock clipboard'"), evaluatedWith: clipboard)
         waitForExpectations(timeout: 5)
         app.buttons["Copy to this device"].tap()
         app.buttons["Paste text to host clipboard"].tap()
@@ -187,7 +187,7 @@ final class StreamingUITests: XCTestCase {
         expectation(for: NSPredicate(format: "label != 'Decoded 0 frames' AND label != 'Decoded 1 frames'"), evaluatedWith: frames)
         waitForExpectations(timeout: 20)
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", expectedCodec)).firstMatch.exists)
-        if udp { XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'UDP / OPV2'")).firstMatch.waitForExistence(timeout: 5)) }
+        if udp { XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'UDP / OYN2'")).firstMatch.waitForExistence(timeout: 5)) }
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "\(expectedCodec) playback"
         attachment.lifetime = .keepAlways

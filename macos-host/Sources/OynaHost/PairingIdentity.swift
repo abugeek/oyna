@@ -37,7 +37,7 @@ struct PairingIdentity {
             x509_extensions = v3
             prompt = no
             [dn]
-            CN = OrchardPane Paired Host
+            CN = Oyna Paired Host
             [v3]
             basicConstraints = critical,CA:FALSE
             keyUsage = critical,digitalSignature,keyEncipherment

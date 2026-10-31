@@ -42,7 +42,7 @@ export interface PeerDevice {
   rttMs: number | null;
   connected: boolean;
   osKind?: PeerOsKind;
-  /** OrchardStream hosts: true when the host requires a pairing code. */
+  /** OynaStream hosts: true when the host requires a pairing code. */
   paired?: boolean;
   /** TCP fallback discovery cannot determine whether pairing is required. */
   pairingUnknown?: boolean;
@@ -240,7 +240,7 @@ export interface IpcCommands {
   };
   remove_saved_peer: { args: { peerId: string }; result: void };
   get_saved_password: { args: { peerId: string }; result: string | null };
-  // OrchardStream client
+  // OynaStream client
   discover_oyna_hosts: { args: { timeoutMs?: number | null }; result: OynaHostInfo[] };
   connect_oyna_stream: {
     args: {

@@ -1,7 +1,7 @@
 # Task 07: Cross-Platform Host (Server) Engine — Screen Capture, Input Injection & RFB/mDNS Hosting
 
 ## 1. Objective
-Transform OrchardPane from a viewer-only client into a **unified bidirectional Host & Viewer** so any user on Windows, macOS, or Linux can click **"Share My Screen / Host This PC"** and allow other devices running OrchardPane (or any standard VNC / macOS Screen Sharing client) to discover, join, view, and remotely control this machine.
+Transform Oyna from a viewer-only client into a **unified bidirectional Host & Viewer** so any user on Windows, macOS, or Linux can click **"Share My Screen / Host This PC"** and allow other devices running Oyna (or any standard VNC / macOS Screen Sharing client) to discover, join, view, and remotely control this machine.
 
 ---
 
@@ -9,12 +9,12 @@ Transform OrchardPane from a viewer-only client into a **unified bidirectional H
 
 ```mermaid
 flowchart TD
-    subgraph HostMachine["OrchardPane Host Mode (Windows / macOS / Linux)"]
+    subgraph HostMachine["Oyna Host Mode (Windows / macOS / Linux)"]
         CAP["crates/screen-capture\n- Windows: DXGI Desktop Duplication & Windows.Graphics.Capture\n- macOS: ScreenCaptureKit\n- Linux: PipeWire / XShm"]
         DIFF["Dirty-Tile Differ & Damage Tracker\n(64x64 SIMD Block Hash + OS Move/Dirty Rects)"]
         INJ["crates/input-injector\n- Windows: Win32 SendInput\n- macOS: CGEventPost\n- Linux: uinput / XTest"]
         SRV_RFB["RFB 3.8 Server Listener (:5900 / :5901)\n(ZRLE + Zlib + CopyRect + RichCursor + ContinuousUpdates)"]
-        SRV_MDNS["mDNS Advertiser\n(_orchardpane._tcp.local. & _rfb._tcp.local.)"]
+        SRV_MDNS["mDNS Advertiser\n(_oyna._tcp.local. & _rfb._tcp.local.)"]
         ACL["Session Security & Access Control\n(One-Time 6-Digit PIN, Password, View-Only vs Full Control)"]
     end
 
@@ -53,9 +53,9 @@ pub enum CaptureTarget {
      - Zero-copy GPU staging texture readback at 60–144Hz.
      - Directly queries hardware dirty rectangles (`GetFrameDirtyRects`) and scroll/move rectangles (`GetFrameMoveRects` → mapped directly to RFB `CopyRect (1)`!) so unchanged screen regions consume **0% CPU and 0 network bytes**!
      - Extracts hardware cursor shape and position via `DXGI_OUTDUPL_FRAME_INFO.PointerPosition`.
-  2. **Secondary (Per-Window Capture & HDR/Multi-GPU Fallback)**: **`Windows.Graphics.Capture` (`GraphicsCaptureSession`)** so users can share a single application window instead of their entire monitor, and optionally exclude the OrchardPane window itself (`SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)`) so even if a user looks at OrchardPane while hosting, **it is impossible to trigger a mirror effect**!
+  2. **Secondary (Per-Window Capture & HDR/Multi-GPU Fallback)**: **`Windows.Graphics.Capture` (`GraphicsCaptureSession`)** so users can share a single application window instead of their entire monitor, and optionally exclude the Oyna window itself (`SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)`) so even if a user looks at Oyna while hosting, **it is impossible to trigger a mirror effect**!
 - **macOS Backend (`#[cfg(target_os = "macos")]`)**:
-  - `ScreenCaptureKit` (`SCStream`) with `excludingApplications` set to exclude OrchardPane's own window if desired, delivering IOSurface/CVPixelBuffer frames + dirty rects at 60–120fps.
+  - `ScreenCaptureKit` (`SCStream`) with `excludingApplications` set to exclude Oyna's own window if desired, delivering IOSurface/CVPixelBuffer frames + dirty rects at 60–120fps.
 - **Linux Backend (`#[cfg(target_os = "linux")]`)**:
   - X11 `XShmGetImage` + `XDamage` extension on Xorg, and XDG Desktop Portal `ScreenCast` + `PipeWire` on Wayland.
 
@@ -69,7 +69,7 @@ Expose a unified trait `InputInjector`:
   - Uses `CGEventCreateMouseEvent` / `CGEventCreateKeyboardEvent` + `CGEventPost(kCGHIDEventTap, ...)`.
 
 ### 3.3 RFB 3.8 Server Engine in `crates/rfb-protocol/src/server.rs`
-Extend `crates/rfb-protocol` so OrchardPane can **serve** RFB 3.8 over TCP (default port `5900`, or automatic fallback to `5901..5910` if another VNC server is bound to `5900`, advertised accurately via mDNS):
+Extend `crates/rfb-protocol` so Oyna can **serve** RFB 3.8 over TCP (default port `5900`, or automatic fallback to `5901..5910` if another VNC server is bound to `5900`, advertised accurately via mDNS):
 1. **Handshake & Authentication**:
    - Sends `RFB 003.008\n`.
    - Supports Security Type `2` (VNC Challenge-Response using a user-configured password or dynamically generated **6-digit One-Time Session PIN**) and TLS-wrapped RFB (`VeNCrypt` Security Type `19`).
@@ -87,7 +87,7 @@ Extend `crates/rfb-protocol` so OrchardPane can **serve** RFB 3.8 over TCP (defa
 1. Create `crates/screen-capture` and add it to workspace `Cargo.toml`.
 2. Implement `enumerate_displays() -> Vec<DisplayInfo>` (returning monitor ID, name, resolution, refresh rate, DPI scale, primary flag).
 3. Implement `DxgiCapturer::new(monitor_index)` capturing dirty rects, move rects, and hardware cursor shape/position.
-4. Implement `exclude_window_from_capture(hwnd: isize, exclude: bool)` using Win32 `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)` (`0x00000011`) on the OrchardPane Tauri window handle so OrchardPane's own UI is invisible to screen capture loops!
+4. Implement `exclude_window_from_capture(hwnd: isize, exclude: bool)` using Win32 `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)` (`0x00000011`) on the Oyna Tauri window handle so Oyna's own UI is invisible to screen capture loops!
 
 ### Step 2: Scaffold `crates/input-injector` and Implement Windows `SendInput`
 1. Create `crates/input-injector` and add it to workspace `Cargo.toml`.
@@ -102,7 +102,7 @@ Extend `crates/rfb-protocol` so OrchardPane can **serve** RFB 3.8 over TCP (defa
 
 ### Step 4: Advertise Host via mDNS (`crates/bonjour-discovery`)
 1. Add `HostAdvertiser::register(instance_name, port, os_kind, host_uuid)` in `crates/bonjour-discovery` using `mdns_sd::ServiceDaemon::register()`.
-2. Advertise both `_rfb._tcp.local.` (so macOS Finder `⌘+K vnc://...` and third-party VNC viewers discover the Windows PC automatically!) and `_orchardpane._tcp.local.` with TXT records (`os=windows`, `ver=1.0`, `uuid=<machine-uuid>`, `codecs=zrle,h264,hevc`).
+2. Advertise both `_rfb._tcp.local.` (so macOS Finder `⌘+K vnc://...` and third-party VNC viewers discover the Windows PC automatically!) and `_oyna._tcp.local.` with TXT records (`os=windows`, `ver=1.0`, `uuid=<machine-uuid>`, `codecs=zrle,h264,hevc`).
 3. Store `host_uuid` in `AppState` so the local scanner **always ignores its own `host_uuid`** in addition to its local IP set!
 
 ### Step 5: Wire Tauri Host Mode Commands & Floating Host Status Pill (`src-tauri` + `ui/`)
@@ -121,7 +121,7 @@ Extend `crates/rfb-protocol` so OrchardPane can **serve** RFB 3.8 over TCP (defa
 ---
 
 ## 5. Verification & Acceptance Criteria
-- [ ] Starting **Host Mode** on Windows PC #1 advertises the PC on the LAN and allows Windows PC #2 (or a Mac via built-in Screen Sharing / OrchardPane) to discover and connect to Windows PC #1.
-- [ ] Enabling `WDA_EXCLUDEFROMCAPTURE` prevents the OrchardPane window from being captured in the shared stream.
+- [ ] Starting **Host Mode** on Windows PC #1 advertises the PC on the LAN and allows Windows PC #2 (or a Mac via built-in Screen Sharing / Oyna) to discover and connect to Windows PC #1.
+- [ ] Enabling `WDA_EXCLUDEFROMCAPTURE` prevents the Oyna window from being captured in the shared stream.
 - [ ] Switching a connected guest from **Full Control** to **View-Only** immediately blocks remote mouse/keyboard injection while keeping the video stream live.
 - [ ] Stopping Host Mode or disconnecting a guest cleanly releases any held modifier keys on the host OS.

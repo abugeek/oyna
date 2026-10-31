@@ -11,7 +11,7 @@ and every message type has a fuzz target.
 ## Owns
 
 `crates/rfb-protocol/**`, `fuzz/fuzz_targets/rfb_*.rs` (new). You may append `[[bin]]`
-entries and an `orchardpane-rfb-protocol` path dependency to `fuzz/Cargo.toml`. WS-04 also
+entries and an `oyna-rfb-protocol` path dependency to `fuzz/Cargo.toml`. WS-04 also
 appends there; keep both sides on rebase.
 
 ## Findings
@@ -118,7 +118,7 @@ Cap allocations: run with `-rss_limit_mb=512`, so an allocation bomb shows up as
 ## Verify
 
 ```bash
-cargo test -p orchardpane-rfb-protocol
+cargo test -p oyna-rfb-protocol
 ```
 
 ```bash

@@ -21,7 +21,7 @@ it works for free.
 ## Current state (verified)
 
 - No `CGVirtualDisplay` or other display creation code anywhere in the repo.
-- `macos-host/Sources/OrchardPaneHost/DisplayMode.swift`: lists modes with
+- `macos-host/Sources/OynaHost/DisplayMode.swift`: lists modes with
   `CGDisplayCopyAllDisplayModes` and switches with
   `CGBeginDisplayConfiguration` / `CGConfigureDisplayWithDisplayMode`
   (line ~87), used today only to match refresh rate (`--match-refresh`).
@@ -29,7 +29,7 @@ it works for free.
   JSON `displays` list (`Server.swift` `availableDisplayList`, `sendCapabilities`).
 - `Capturer.swift` builds an `SCStream` for one `SCDisplay`; resolution change
   path exists (`reconfigureResolution(percent:)`, `Server.swift:1183`).
-- Viewer hello carries `width`/`height` (OPV1 hello), fixed for the session.
+- Viewer hello carries `width`/`height` (OYN1 hello), fixed for the session.
 
 ## Feasibility (D4)
 
@@ -105,7 +105,7 @@ Pass = 1–6 and 8. Record in `docs/verification/phase-1-spike-virtual-display.m
   to the capabilities JSON only when the feature is on.
 - Capability object also lists `"modes": ["mirror", "extend"]` when a
   physical display is online.
-- New OPV1 packet type **26 `VIEWPORT`** (viewer → host), defined in
+- New OYN1 packet type **26 `VIEWPORT`** (viewer → host), defined in
   `crates/protocol`: `width_px u16, height_px u16, scale_percent u16, flags u8, refresh_mhz u32`
   (viewer display refresh in millihertz, used for refresh matching, plan 11 D)
   (bit 0 = final after resize, bit 1 = full screen, bit 2 = extend instead of mirror). Sent only after the
@@ -145,7 +145,7 @@ the host captures whatever framebuffer macOS provides and the viewer scales.
 |---|---|---|---|
 | S1 | Spike and record | n/a | Steps 1–8 |
 | M1 | `virtual_display.rs` behind `--virtual-display`; create/destroy with session; capture + input on it | `cargo test`: debounce and clamp logic (platform-neutral) | Tauri session (fixed size) shows the virtual display at 2560×1440@2x |
-| M2 | `VIEWPORT` (26) + `viewport` capability in `crates/protocol` and `crates/host`; resize path | `cargo test -p orchardpane-protocol` (encode/decode, bounds, rate limit helper); Swift test via generated bindings | Scripted viewport messages from a new `scripts/viewport-probe.py` (device session via a Rust example client) resize the display |
+| M2 | `VIEWPORT` (26) + `viewport` capability in `crates/protocol` and `crates/host`; resize path | `cargo test -p oyna-protocol` (encode/decode, bounds, rate limit helper); Swift test via generated bindings | Scripted viewport messages from a new `scripts/viewport-probe.py` (device session via a Rust example client) resize the display |
 | M3 | Viewer: `set_viewport` in `crates/viewer`; WinUI sends on resize/DPI; "Mirror / Extend" in the session pill when the capability lists both | Unit: debounce/final flag | Resize WinUI window: new size on screen ≤ 1 s p95; text 1:1 |
 | M4 | Mirror/extend switch with layout save/restore; fallback `--fit-mode` with mode restore | Unit: nearest-mode picker | Dummy plug: window 1920×1080 → host mode 1920×1080 HiDPI |
 | M5 (stretch) | Login-window virtual display (if S1 step 7 passed) | n/a | Login window at the viewer's size |

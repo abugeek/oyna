@@ -1,4 +1,4 @@
-//! OrchardStream OPV2 transport core.
+//! OynaStream OYN2 transport core.
 //!
 //! This crate owns packet framing, per-frame Reed-Solomon FEC, fragmentation,
 //! and reassembly. It deliberately does not own capture, encode, decode, or

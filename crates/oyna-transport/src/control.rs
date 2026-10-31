@@ -1,4 +1,4 @@
-//! Control messages carried over the reliable OrchardStream TCP channel.
+//! Control messages carried over the reliable OynaStream TCP channel.
 //!
 //! Video and parity datagrams travel over UDP, but NACKs and receiver reports
 //! stay on the existing TCP control connection. TCP gives the sender a single

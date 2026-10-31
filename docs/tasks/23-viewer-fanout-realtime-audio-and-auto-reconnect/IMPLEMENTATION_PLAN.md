@@ -63,7 +63,7 @@ macOS Screen Sharing host (Windows → Mac mini over LAN):
 ## Verification
 
 - `cargo clippy --workspace --all-targets -- -D warnings` clean.
-- `cargo test --workspace --exclude orchardpane-tauri` — 67/67 passing.
+- `cargo test --workspace --exclude oyna-tauri` — 67/67 passing.
 - `npm run typecheck` + `npm run lint` (eslint, `--max-warnings 0`) clean.
 - Live Windows → macOS (Screen Sharing) end-to-end via WebView2 CDP:
   - connect: `Peer connected successfully` → `Attached binary frame stream channel`

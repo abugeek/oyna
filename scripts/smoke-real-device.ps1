@@ -1,4 +1,4 @@
-# Real Android device smoke test for a running OrchardPane host.
+# Real Android device smoke test for a running Oyna host.
 #
 # This does not claim latency correctness. It proves the physical handshake,
 # UDP punch/receiver startup, codec negotiation, and a live decode path. Pair
@@ -38,7 +38,7 @@ function Invoke-Adb {
     }
 }
 
-Write-Host "== OrchardPane real-device smoke: $HostAddress`:$Port =="
+Write-Host "== Oyna real-device smoke: $HostAddress`:$Port =="
 $client = [System.Net.Sockets.TcpClient]::new()
 try {
     $connect = $client.BeginConnect($HostAddress, $Port, $null, $null)
@@ -72,7 +72,7 @@ if ($Apk -and -not $NoInstall) {
 
 Invoke-Adb logcat -c | Out-Null
 $intent = @(
-    "shell", "am", "start", "-n", "dev.orchardpane.mobile/.MainActivity",
+    "shell", "am", "start", "-n", "dev.oyna.mobile/.MainActivity",
     "--es", "host", $HostAddress,
     "--ei", "port", "$Port"
 )
@@ -89,7 +89,7 @@ $log | Set-Content -Path $logcatPath -Encoding utf8
 
 $checks = [ordered]@{
     "handshake ACK"       = "ack kind=2"
-    "UDP receiver"        = "OPV2 UDP listening"
+    "UDP receiver"        = "OYN2 UDP listening"
     "codec configured"    = "MediaCodec|configured|decoder"
     "decoded frames"      = "decoded|frames=|fps"
     "UDP fallback warning" = "no UDP datagrams|reconnecting over TCP|UDP stalled"
@@ -110,7 +110,7 @@ foreach ($entry in $checks.GetEnumerator()) {
     }
 }
 
-$udpPunch = [bool]($log | Select-String -Pattern "OPV2 UDP punch" -Quiet)
+$udpPunch = [bool]($log | Select-String -Pattern "OYN2 UDP punch" -Quiet)
 $lines += "{0,-22} {1}" -f "UDP punch evidence", $(if ($udpPunch) { "PASS" } else { "MISS (may be unnecessary on this AP)" })
 
 $lines += ""

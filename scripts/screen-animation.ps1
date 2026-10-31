@@ -1,4 +1,4 @@
-# Continuous desktop animation for OrchardStream end-to-end tests.
+# Continuous desktop animation for OynaStream end-to-end tests.
 #
 # DXGI Desktop Duplication only produces a new frame when the desktop changes.
 # A headless/static test desktop therefore looks like a 0 fps host. This window
@@ -13,7 +13,7 @@ $logPath = Join-Path $env:TEMP 'orchard-motion.log'
 
 try {
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = "OrchardStream Motion Generator"
+    $form.Text = "OynaStream Motion Generator"
     $form.WindowState = [System.Windows.Forms.FormWindowState]::Maximized
     $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
     $form.TopMost = $true

@@ -46,7 +46,7 @@ wildcards = "allow"
 
 [[bans.deny]]
 name = "tauri"
-wrappers = ["orchardpane-tauri", "tauri-plugin-macos-fps"]
+wrappers = ["oyna-tauri", "tauri-plugin-macos-fps"]
 
 [sources]
 unknown-registry = "deny"
