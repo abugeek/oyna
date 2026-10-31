@@ -43,7 +43,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 | Status | Milestone | Commit | Note |
 |---|---|---|---|
-| [ ] | 03-M1 crates/protocol | | |
+| [x] | 03-M1 crates/protocol | | `oyna-protocol` owns OYN1 framing and golden vectors; `windows-host` re-exports it |
 
 ## Stage 4 — host engine (09)
 
