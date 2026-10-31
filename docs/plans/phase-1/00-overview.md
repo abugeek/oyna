@@ -69,61 +69,73 @@ S4 ─► 07-M1 encoder fix (Swift now, Rust after parity) ─► 07-M2 refineme
 
 ## Recommended sequence
 
-Rough order, not commitments; the owner chose the longer, cleaner path.
+Owner decisions (2026-10-31): foundations before features; the Rust host
+engine is the first big track after `crates/protocol`; only the Windows host's
+move onto the engine precedes the Mac backend; every spike runs up front;
+login-window access is spiked early and built later; frontier prototypes start
+once the WinUI viewer and the Rust hosts work; desk research for plan 12 runs
+in a separate session meanwhile; Tauri gets bug fixes only. Written for one
+person working in order; stages, not dates.
 
-| Stage | Mac track | Windows track |
+| Stage | Work | Why here |
 |---|---|---|
-| 1 | 01-A1..A3; spikes S2, S4, S5 | 03-M1; spike S3 |
-| 2 | 01-A4..A6 (daily use starts); 07-M0, 07-M1 in the Swift host | 03-M2, 03-M3 (Tauri on `crates/viewer`) |
-| 3 | 09-M1 (Windows host onto `crates/host`) | 04-M1, 04-M2, 03-M4 |
-| 4 | 09-M2, 09-M3 | 03-M5, 03-M6, 04-M3, 04-M4 |
-| 5 | 09-M4, 09-M5 parity | 03-M7, 06-M1, 06-M2 (WinUI → Mac usable daily) |
-| 6 | 01-B1, 09-M6, 09-M7 (Swift host deleted); 07-M1 in Rust | 06-M3, 03-M8 (Velopack) |
-| 7 | 02 (S2 result or escalation ladder); 05-M1, 05-M2 | 06-M4, 06-M5, 06-M6; 05-M3 |
-| 8 | 07-M2, 07-M3, 05-M4 | 07-M4; 04-M5, 04-M6 (`crates/bitstream`, direct D3D11VA) |
-| 8b | | 09-M9 (Windows host zero-copy), 09-M8 (AMF and oneVPL encoders), 04-M7 (counters) |
-| 8c | 10-M1..M5 (input over UDP, local cursor, Wi-Fi) | 10-M2..M4 on WinUI; 11-M1..M8 |
-| 8d | 12: R3 → R1 → R2 → R4 prototypes and, for each "go", production milestones | |
-| 9 | 08: rig matrix, phase report, daily-use week | |
+| 0 Baseline | 07-M0 harness and baseline numbers on today's code; `MediaPathStats` counters wired into the existing hosts/viewer where cheap | Every later change is measured against this |
+| 1 Spikes | S1 virtual display, S2 login window (+ escalation ladder if it fails), S3 C# bindings, S4 VideoToolbox, S5 Rust Mac capture, N1 Wi-Fi marking, N2 ECN, P1 Composition Swapchain, P2 HEVC 4:4:4, P3 encoder slices; plan corrections committed | Cheapest moment to change designs |
+| 2 Interim daily use | 01-A1..A6 (menu-bar app on the Swift host, start at login); 07-M1 encoder fix in the Swift host (bug fix) | The Mac mini is usable every day from Tauri while foundations are built |
+| 3 Protocol | 03-M1 `crates/protocol` | Everything in Rust builds on it |
+| 4 Host engine | 09-M1 (Windows host onto `crates/host`), then 09-M2..M5 Rust Mac backend to parity (S5 design), 09-M6 host-ffi, 01-B1 app on the Rust engine, 09-M7 Swift host deleted; 07-M1 applied in the Rust port after parity | The primary host reaches its final architecture first |
+| 5 Viewer | 03-M2/M3 viewer extraction (Tauri moves onto `crates/viewer` with new features off), 04-M1..M4, 03-M4..M7 (WinUI → Mac usable daily), 04-M5/M6 `crates/bitstream` + direct D3D11VA, 04-M7 counters, 03-M8 Velopack | Native viewer on the final architecture |
+| 6 Windows host completion | 09-M9 zero-copy pass, 09-M8 AMF and oneVPL | After the Mac reached parity (owner decision) |
+| 7 Features | 10 (UDP input, local cursor, Wi-Fi), 06 (Ctrl/Cmd, clipboard, file drop), 05 (virtual display, mirror/extend), 07-M2..M5 (refinement, LTR, intra-refresh), 11 (slices, zero-copy present, VRR, encoder hints) | Built once, on the final engine and viewer |
+| 8 Login window | 02-M1..M5 on the Rust engine, using the S2 result or the escalation ladder | De-risked in stage 1, built on the final engine |
+| 9 Frontier | 12: R3 → R1 → R2 → R4 prototypes (designs sharpened by the desk-research notes), then production milestones for each "go" | Needs the native viewer and engine to measure honestly |
+| 10 Close | 08: rig matrix, head-to-head comparisons, phase report, daily-use week, owner sign-off | |
 
 Why this order:
 
-1. **Interim wrapper first (owner decision).** The Tauri viewer already streams
-   from the Swift host; a menu-bar app that starts with the Mac is usable every
-   day while the Rust engine is built. Its UI is kept for the Rust engine.
-2. **`crates/protocol` before anything else in Rust.** The viewer extraction,
-   the host engine and every new wire feature build on it.
-3. **Windows host onto `crates/host` before the Mac backend.** The engine is
-   extracted from working Rust code first and proven behaviour-neutral; the Mac
-   backend then plugs into a tested engine.
-4. **New features after the engine.** Virtual display, file receive,
-   refinement and LTR are built once in `crates/host` and never in the frozen
-   Swift host.
-5. **Gated work after its spike.** 02, 05, 09 M2+ and the LTR half of 07 depend
-   on behaviour no document guarantees. 02 must succeed before the phase closes.
+1. **Measure first.** Baseline numbers and counters exist before any change.
+2. **Spikes up front.** Every uncertain API is answered before designs harden.
+3. **Interim app early.** Daily use starts while foundations are built; its UI
+   is kept for the Rust engine.
+4. **Foundations before features.** Protocol, host engine and viewer reach
+   their final shape first, so every feature lands once.
+5. **Host before viewer.** The primary host carries most of the media-path
+   work; the Tauri viewer keeps working meanwhile.
+6. **Frontier last among builds.** Prototypes measured on the final pipeline
+   are trustworthy; built earlier they would be built twice.
+
+### Tauri during Phase 1
+
+Bug fixes only (owner decision). From 03-M3 it runs on `crates/viewer`, which
+gets a per-client `ViewerFeatures` config; Tauri keeps every Phase 1 feature
+off (UDP input, local cursor, file drop, viewport, LTR acks, slices, motion
+hints, text layer), so its behaviour stays as today and it remains a stable
+reference viewer.
 
 ## First three commits
 
-1. **`macos-host: split OrchardHostKit library from the CLI`** (01-A1). Move
+Spikes run first on throwaway `spike/*` branches and are not commits on this
+line; their records land as docs. The first three production commits:
+
+1. **`scripts: measurement harness for idle traffic, text sharpness and freezes`**
+   (07-M0). `scripts/text-sharpness/{workload.html, ssim.py}`,
+   `scripts/idle-traffic.ps1`, a present-gap analyser for freezes, and a debug
+   `--dump-frame-on-idle` flag in the Swift host. No behaviour change in normal
+   runs. Check: script self-tests on recorded fixtures; baseline numbers for
+   today's Tauri viewer and Swift/Windows hosts recorded in
+   `docs/verification/data/phase-1/baseline/`.
+2. **`macos-host: split OrchardHostKit library from the CLI`** (01-A1). Move
    every file except `main.swift` into `Sources/OrchardHostKit`, make the types
    the CLI uses `public`, leave `main.swift` as the CLI. No behaviour change.
    Check: `macos-host/build.sh`, CI's `--help`, `--encodetest`, `--selftest`;
    on the rig, the Tauri viewer streams from the CLI host as before.
-2. **`crates/protocol: shared OPV1 framing and constants`** (03-M1). New
-   Tauri-free crate with packet types, header encode/decode, hello/ack/control/
-   clipboard/capabilities codecs and golden byte vectors cross-checked with the
-   current Rust and Swift encoders. `crates/windows-host/src/protocol.rs`
-   re-exports it. Wire bytes unchanged. Check: `cargo fmt --all -- --check`,
-   `cargo clippy --workspace --all-targets -- -D warnings`,
-   `cargo test --workspace --exclude orchardpane-tauri`, `npm run check:ipc`.
-3. **`crates/host: engine traits and admission moved out of windows-host`**
-   (first step of 09-M1). New `crates/host` with the backend traits
-   (`DisplaySource`, `FrameSink`, `InputSink`, `AudioSource`, `Clipboard`,
-   `Advertiser`, `HostPrompter`, `HostObserver`) and the admission logic (viewer
-   slots, busy ack, view-only, one-off control delay) moved from
-   `crates/windows-host/src/host.rs` with unit tests on fake backends; the
-   Windows host calls it. Behaviour-neutral. Check: workspace fmt/clippy/tests;
-   Phase 0 Windows-host flows on the rig (Tauri, Honor, iOS).
+3. **`macos-host: route prompts through a HostPrompter seam`** (01-A2). Replace
+   the `readLine` pairing prompt and `osascript` consent with a callback whose
+   CLI implementation is the moved original code. Check: `--pair-device`,
+   `--pair-typed`, `--accept-one-off` and `--require-consent` behave as in the
+   Phase 0 verification record.
+
+`crates/protocol` (03-M1) follows once the interim app (01-A3..A6) is in daily use.
 
 ## Feature flags
 

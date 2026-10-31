@@ -162,7 +162,7 @@ before doing anything else in this plan.
 | S2 | Spike as above; verification record | n/a | Steps 1–5 on the Mac mini |
 | M1 | `--login-window` mode in the app binary; refuse-local prompter (in `crates/host`); port 5902; TXT `role`, `mid`, `state` | `cargo test -p orchardpane-host-engine` prompter routing; advertiser TXT encoding | Run mode from Terminal as root on 5902, stream from Tauri |
 | M2 | `orchardpane-privileged` daemon (XPC, caller check), plist install/remove, helper identity creation; `add_local_sibling` in `crates/core` + `crates/host-ffi` with tests | `cargo test -p orchardpane-core` (sibling add requires unlock, refuses revoked); Swift test for XPC request encoding | Toggle on/off twice; plist present/absent; `launchctl print` |
-| M3 | Viewer: `mid` grouping, 5901→5902 fallback, "Signing in…" reconnect (Tauri `stream_client.rs` + `crates/viewer` when 03-M3 lands) | `crates/bonjour-discovery` tests for TXT parsing; reconnect backoff unit test | Sign out from Windows, sign back in through the helper; picture back ≤ 5 s after login |
+| M3 | Viewer: `mid` grouping, 5901→5902 fallback, "Signing in…" reconnect (`crates/viewer`, WinUI only; Tauri gets bug fixes only) | `crates/bonjour-discovery` tests for TXT parsing; reconnect backoff unit test | Sign out from Windows, sign back in through the helper; picture back ≤ 5 s after login |
 | M4 | "Set up a Mac" guide: `docs/setup-headless-mac.md` + WinUI page (03) + Tauri link | Doc review | A fresh user follows the guide on a wiped Mac mini |
 | M5 | FileVault and restart explanations in onboarding; `state=noaccess` UX | Unit: state mapping | Reboot with FileVault on: viewer shows "waiting for the Mac to start" |
 
@@ -180,7 +180,7 @@ Modified: `crates/host-macos/src/advertiser.rs` (TXT);
 `macos-host/App/project.yml` (daemon target, embedded plists);
 `crates/core/src/trust/*` and `crates/host-ffi/src/lib.rs` (`add_local_sibling`);
 `crates/bonjour-discovery/src/lib.rs` (TXT `mid`/`role`);
-`src-tauri/src/stream_client.rs` or `crates/viewer` (fallback/reconnect).
+`crates/viewer` (fallback/reconnect, WinUI only).
 
 ## Test plan
 

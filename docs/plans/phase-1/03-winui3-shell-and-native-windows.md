@@ -65,6 +65,8 @@ docking; command palette; store packaging; retiring Tauri.
                       on_closed(CloseReason)
    ```
    Tauri implements `SessionSink` by writing to its `Channel` exactly as today.
+   A `ViewerFeatures` config enables Phase 1 features per client; Tauri keeps
+   them all off (owner decision: Tauri gets bug fixes only).
 3. **`crates/viewer-ffi`** (`orchardpane_viewer.dll`, `cdylib`, UniFFI 0.32): the
    C# surface. Wraps `DeviceRuntime` (this device, trusted devices, pairing by
    comparison/typed, revoke, approvals), discovery, and `ViewerRuntime`.

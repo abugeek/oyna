@@ -177,8 +177,7 @@ idle signal, retained last buffer); `crates/host/src/{session.rs, capabilities.r
 (refinement scheduling, control 24); `crates/windows-host/src/capture.rs`
 (intra-refresh config);
 `third_party/nvenc` (only if fields are missing) + `PATCHES.md`;
-`crates/viewer/src/*` (LTR acks, idle feedback cadence); `src-tauri/src/stream_client.rs`
-(idle feedback cadence only, to keep Tauri comparable); `crates/core-ffi/src/lib.rs`.
+`crates/viewer/src/*` (LTR acks, idle feedback cadence; off for Tauri, which gets bug fixes only).
 
 ## Test plan
 
