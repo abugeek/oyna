@@ -23,6 +23,8 @@ orchardpane-transport = { path = "../orchard-transport" }
 orchardpane-input-injector = { path = "../input-injector" }
 orchardpane-bonjour-discovery = { path = "../bonjour-discovery" }
 orchardpane-pairing = { path = "../pairing" }
+orchardpane-core = { path = "../core" }
+orchardpane-device = { path = "../device" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # Pure-Rust libopus port: no cmake or C toolchain, so `cargo test --workspace`

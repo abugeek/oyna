@@ -49,6 +49,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(target_os = "windows")]
 fn parse_args() -> HostArgs {
     let mut args = HostArgs::default();
+    let mut device_dir: Option<String> = None;
+    let mut allow_pairing = false;
     let mut iter = env::args().skip(1);
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -112,14 +114,42 @@ fn parse_args() -> HostArgs {
                     args.pairing_key_file = Some(value);
                 }
             }
+            "--device-dir" => {
+                device_dir = iter.next();
+            }
+            "--allow-pairing" => {
+                allow_pairing = true;
+            }
             "--help" | "-h" => {
                 println!(
-                    "orchardpane-win-host\n  --port <port>       default 5901\n  --fps <fps>         default 120\n  --bitrate <kbps>    default 80000\n  --monitor <index>   default 1 (primary)\n  --bind <addr>       default 0.0.0.0\n  --pairing-key-file <path>\n                      enable pinned TLS 1.3 + OPA1 pairing;\n                      create the private identity beside this file if absent\n  --no-opus           offer only PCM audio\n  --audio-bitrate <kbps>\n                      Opus bitrate in kbps (default 192)\n  --audio-redundancy <count>\n                      copies of previous frames per audio datagram (default 0)\n  --max-viewers <n>   simultaneous viewers, one NVENC session each (default 4, max 8)\n  --require-consent   ask at this PC before serving each viewer\n  --view-only         viewers can watch but not control\n  --log-input         log injected input for diagnostics\n  --encode-quality    P6 + high-quality tuning, VBR (better text detail)"
+                    "orchardpane-win-host\n  --port <port>       default 5901\n  --fps <fps>         default 120\n  --bitrate <kbps>    default 80000\n  --monitor <index>   default 1 (primary)\n  --bind <addr>       default 0.0.0.0\n  --pairing-key-file <path>\n                      enable pinned TLS 1.3 + OPA1 pairing;\n                      create the private identity beside this file if absent\n  --device-dir <path> keep this host's device identity and trusted devices here;\n                      viewers pair by comparing a code, no pairing code needed\n  --allow-pairing     let a new device pair for the first two minutes (needs --device-dir)\n  --no-opus           offer only PCM audio\n  --audio-bitrate <kbps>\n                      Opus bitrate in kbps (default 192)\n  --audio-redundancy <count>\n                      copies of previous frames per audio datagram (default 0)\n  --max-viewers <n>   simultaneous viewers, one NVENC session each (default 4, max 8)\n  --require-consent   ask at this PC before serving each viewer\n  --view-only         viewers can watch but not control\n  --log-input         log injected input for diagnostics\n  --encode-quality    P6 + high-quality tuning, VBR (better text detail)"
                 );
                 std::process::exit(0);
             }
             other => eprintln!("ignoring unknown argument: {other}"),
         }
+    }
+    if let Some(dir) = device_dir {
+        let name = env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_string());
+        match orchardpane_windows_host::device::build_acceptor(
+            std::path::Path::new(&dir),
+            args.pairing_key_file.as_deref().map(std::path::Path::new),
+            &name,
+        ) {
+            Ok(acceptor) => {
+                if allow_pairing {
+                    acceptor.open_pairing_offer();
+                }
+                args.device = Some(acceptor);
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+    } else if allow_pairing {
+        eprintln!("--allow-pairing needs --device-dir");
+        std::process::exit(1);
     }
     args
 }

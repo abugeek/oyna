@@ -191,6 +191,7 @@ impl HostManager {
                 monitor: (req.display_id as usize).max(1),
                 log_input: false,
                 pairing_key_file: key_path.map(|path| path.to_string_lossy().into_owned()),
+                device: None,
                 opus: true,
                 audio_bitrate_kbps: 192,
                 audio_redundancy: 0,

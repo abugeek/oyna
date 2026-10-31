@@ -395,6 +395,13 @@ impl PairingSession {
         Message::Reject
     }
 
+    /// The name the peer announced. It is unauthenticated until the exchange
+    /// completes, so show it next to the code, never instead of it.
+    #[must_use]
+    pub fn peer_name(&self) -> Option<&str> {
+        self.peer.as_ref().map(|peer| peer.name.as_str())
+    }
+
     /// The paired device, once both people have accepted.
     #[must_use]
     pub fn paired_peer(&self) -> Option<PairedPeer> {

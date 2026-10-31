@@ -24,9 +24,9 @@ pub use pairing::{
     OFFER_LIFETIME,
 };
 pub use session::{
-    client_config, pairing_channel_binding, peer_public_key, server_config, server_name,
-    session_keys, upgrade_channel_binding, PeerPolicy, PeerVerification, SessionError, SessionKeys,
-    SERVER_NAME, SESSION_NONCE_LEN,
+    client_config, pairing_channel_binding, pairing_server_name, peer_public_key, server_config,
+    server_name, session_keys, upgrade_channel_binding, PeerPolicy, PeerVerification, SessionError,
+    SessionKeys, PAIRING_SERVER_NAME, SERVER_NAME, SESSION_NONCE_LEN,
 };
 pub use trust::{
     Approval, ApprovalRequest, DeviceEvent, DeviceKind, Permissions, Platform, RecordBody,

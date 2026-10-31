@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use orchardpane_bonjour_discovery::HostAdvertiser;
+use orchardpane_core::Permissions;
+use orchardpane_device::{Accepted, HostAcceptor};
 use orchardpane_input_injector::{GuestPermission, InputInjector};
 use orchardpane_pairing::{accept_paired, HostIdentity, AUTH_TIMEOUT};
 use orchardpane_transport::codec::{self, ClientRequest, CodecSet};
@@ -49,6 +51,9 @@ pub struct HostArgs {
     pub monitor: usize,
     pub log_input: bool,
     pub pairing_key_file: Option<String>,
+    /// Device identity and trust: viewers that paired by comparing codes, and
+    /// old long-code viewers that upgrade. Built with [`crate::device::build_acceptor`].
+    pub device: Option<Arc<HostAcceptor>>,
     /// Offer Opus audio when the encoder is available (`--no-opus` clears it).
     pub opus: bool,
     /// Target audio bitrate in kbps (default 192).
@@ -76,6 +81,7 @@ impl Default for HostArgs {
             monitor: 1,
             log_input: false,
             pairing_key_file: None,
+            device: None,
             opus: true,
             audio_bitrate_kbps: 192,
             audio_redundancy: 0,
@@ -157,7 +163,7 @@ pub async fn run_with_shutdown(
         "windows",
         &advertised_codecs,
         args.fps,
-        pairing.is_some(),
+        pairing.is_some() || args.device.is_some(),
     ) {
         Ok(advertiser) => {
             tracing::info!(%instance_name, port = args.port, "advertising _orchardpane._tcp over mDNS");
@@ -269,6 +275,53 @@ async fn handle_connection(
     // cannot race the others into the capture/encoder setup.
     let slot = ViewerSlot::acquire(&active_viewers, args.max_viewers.max(1));
 
+    if let Some(device) = args.device.clone() {
+        return match device.accept(stream).await {
+            Ok(Accepted::Session(session)) => {
+                let permissions = session.peer.permissions;
+                if !permissions.contains(Permissions::VIEW) {
+                    tracing::warn!(%peer, device = %session.peer.name, "trusted device may not view this screen");
+                    return Err("the device lacks the view permission".to_string());
+                }
+                tracing::info!(%peer, device = %session.peer.name, "trusted device authenticated");
+                let view_only = !permissions.contains(Permissions::CONTROL);
+                admit_and_serve(
+                    session.stream,
+                    peer,
+                    &args,
+                    slot.is_some(),
+                    Some(&session.media_secret),
+                    view_only,
+                )
+                .await
+            }
+            Ok(Accepted::Legacy(legacy)) => {
+                match &legacy.upgraded {
+                    Some(device) => {
+                        tracing::info!(%peer, device = %device.name, "pairing code client upgraded to a device identity");
+                    }
+                    None => {
+                        tracing::info!(%peer, "paired client authenticated with the pairing code");
+                    }
+                }
+                admit_and_serve(
+                    legacy.stream,
+                    peer,
+                    &args,
+                    slot.is_some(),
+                    Some(&legacy.token),
+                    false,
+                )
+                .await
+            }
+            Ok(Accepted::Paired(device)) => {
+                tracing::info!(%peer, device = %device.name, "device paired");
+                Ok(())
+            }
+            Err(error) => Err(format!("device handshake: {error}")),
+        };
+    }
+
     if let Some(identity) = pairing {
         let acceptor = identity
             .acceptor()
@@ -292,10 +345,11 @@ async fn handle_connection(
             &args,
             slot.is_some(),
             Some(identity.pairing_key().token()),
+            false,
         )
         .await
     } else {
-        admit_and_serve(stream, peer, &args, slot.is_some(), None).await
+        admit_and_serve(stream, peer, &args, slot.is_some(), None, false).await
     }
 }
 
@@ -307,6 +361,7 @@ async fn admit_and_serve<S>(
     args: &HostArgs,
     has_slot: bool,
     media_token: Option<&[u8; 32]>,
+    force_view_only: bool,
 ) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -314,9 +369,10 @@ where
     if !has_slot {
         return reject_busy(stream, peer).await;
     }
-    let Some(access) = authorize_viewer(peer, args).await else {
+    let Some(mut access) = authorize_viewer(peer, args).await else {
         return reject_with(stream, peer, ACK_STATUS_BUSY).await;
     };
+    access.view_only |= force_view_only;
     serve_client(stream, peer, args, access, media_token).await
 }
 

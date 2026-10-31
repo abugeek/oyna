@@ -1,0 +1,141 @@
+//! The viewer side of a session, a pairing and an old pinned-code connection.
+
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use orchardpane_core::{
+    client_config, pairing_channel_binding, pairing_server_name, peer_public_key, server_name,
+    session_keys, DeviceKind, Message, PairedPeer, PairingSession, PeerPolicy, PeerVerification,
+    Platform,
+};
+use orchardpane_pairing::{open_paired_auto, PairingKey, UpgradeIdentity};
+use tokio::net::TcpStream;
+use tokio_rustls::client::TlsStream;
+use tokio_rustls::TlsConnector;
+
+use crate::runtime::confirm_and_finish;
+use crate::{frame, DeviceError, DeviceRuntime, PairingPrompt};
+
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+const PAIRING_TIMEOUT: Duration = Duration::from_secs(150);
+
+/// What a session's TLS connection proved and derived.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SessionSecrets {
+    /// The host's identity key, which the trust store already knew.
+    pub host_key: [u8; 32],
+    /// Replaces the pairing token in the transport's media key derivation.
+    pub media_secret: [u8; 32],
+}
+
+impl std::fmt::Debug for SessionSecrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionSecrets").finish_non_exhaustive()
+    }
+}
+
+/// Opens a session with a host this device trusts.
+///
+/// TLS 1.3 reports success to the client before the host has checked the
+/// client's certificate, so a host that does not know this device shows up as a
+/// failure on the first read, not here.
+pub async fn connect_session(
+    stream: TcpStream,
+    runtime: &DeviceRuntime,
+) -> Result<(TlsStream<TcpStream>, SessionSecrets), DeviceError> {
+    let policy: Arc<dyn PeerPolicy> = runtime.trust().clone();
+    let config = client_config(runtime.identity(), PeerVerification::Trusted(policy))?;
+    let tls = tokio::time::timeout(
+        HANDSHAKE_TIMEOUT,
+        TlsConnector::from(config).connect(server_name(), stream),
+    )
+    .await
+    .map_err(|_| DeviceError::Timeout)??;
+    let connection = tls.get_ref().1;
+    let host_key = peer_public_key(connection.peer_certificates())
+        .ok_or(DeviceError::Protocol("no device certificate"))?;
+    let secrets = session_keys(&**connection)?;
+    Ok((
+        tls,
+        SessionSecrets {
+            host_key,
+            media_secret: secrets.media_secret,
+        },
+    ))
+}
+
+/// Pairs with a host that has an offer open. The person compares the code and
+/// emblem through `prompt`; the host's person does the same.
+pub async fn pair_with(
+    stream: TcpStream,
+    runtime: &DeviceRuntime,
+    prompt: &dyn PairingPrompt,
+) -> Result<PairedPeer, DeviceError> {
+    tokio::time::timeout(PAIRING_TIMEOUT, run_pairing(stream, runtime, prompt))
+        .await
+        .map_err(|_| DeviceError::Timeout)?
+}
+
+async fn run_pairing(
+    stream: TcpStream,
+    runtime: &DeviceRuntime,
+    prompt: &dyn PairingPrompt,
+) -> Result<PairedPeer, DeviceError> {
+    let config = client_config(runtime.identity(), PeerVerification::AnyKeyForPairing)?;
+    let mut tls = TlsConnector::from(config)
+        .connect(pairing_server_name(), stream)
+        .await?;
+    let connection = tls.get_ref().1;
+    let host_key = peer_public_key(connection.peer_certificates())
+        .ok_or(DeviceError::Protocol("no device certificate"))?;
+    let binding = pairing_channel_binding(&**connection)?;
+
+    let identity = runtime.identity();
+    let (mut session, commit) = PairingSession::initiate(identity, runtime.name(), binding)?;
+    frame::write(&mut tls, &commit.encode()).await?;
+
+    let response = Message::decode(&frame::read(&mut tls).await?)?;
+    match &response {
+        Message::Response { public_key, .. } if *public_key == host_key => {}
+        Message::Response { .. } => return Err(DeviceError::IdentityMismatch),
+        Message::Reject => return Err(DeviceError::Declined),
+        _ => return Err(DeviceError::Protocol("expected a response")),
+    }
+    let reveal = session
+        .handle(identity, response)?
+        .ok_or(DeviceError::Protocol("no reveal produced"))?;
+    frame::write(&mut tls, &reveal.encode()).await?;
+
+    let peer = confirm_and_finish(&mut tls, &mut session, runtime, prompt).await?;
+    runtime.add_peer(&peer, Platform::Unknown, DeviceKind::Personal)?;
+    Ok(peer)
+}
+
+/// Connects with an old long pairing code. When the host can upgrade, both
+/// sides learn each other's identity and the second value is the host; the
+/// caller can then drop the code and use [`connect_session`] from now on.
+pub async fn connect_legacy<F, Fut>(
+    connect: F,
+    key: &PairingKey,
+    runtime: &DeviceRuntime,
+) -> Result<(TlsStream<TcpStream>, Option<PairedPeer>), DeviceError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = std::io::Result<TcpStream>>,
+{
+    let me = UpgradeIdentity {
+        identity: runtime.identity().as_ref(),
+        name: runtime.name(),
+        platform: runtime.platform(),
+    };
+    let (tls, outcome) = open_paired_auto(connect, key, Some(&me)).await?;
+    let upgraded = match outcome {
+        Some(outcome) => {
+            runtime.add_upgraded(&outcome.peer, outcome.platform)?;
+            Some(outcome.peer)
+        }
+        None => None,
+    };
+    Ok((tls, upgraded))
+}

@@ -1,0 +1,182 @@
+//! A device's identity and trust store, and the prompt for comparing codes.
+
+use std::future::Future;
+use std::path::Path;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+use orchardpane_core::{
+    DeviceEvent, DeviceKind, Identity, KeyStore, Message, PairedPeer, PairingSession, Platform,
+    StoreMode, TrustStore, EMBLEM_SEED_LEN,
+};
+use tokio::io::{AsyncRead, AsyncWrite};
+
+use crate::{frame, DeviceError};
+
+/// This installation's identity and trust store.
+#[derive(Debug)]
+pub struct DeviceRuntime {
+    identity: Arc<Identity>,
+    trust: Arc<Mutex<TrustStore>>,
+    name: String,
+    platform: Platform,
+}
+
+impl DeviceRuntime {
+    /// Opens (or creates) the identity and trust store in `data_dir`, sealed
+    /// through `key_store`.
+    pub fn open(
+        data_dir: &Path,
+        key_store: Arc<dyn KeyStore>,
+        mode: StoreMode,
+        name: &str,
+        platform: Platform,
+    ) -> Result<Self, DeviceError> {
+        let identity = Identity::load_or_create(&*key_store, data_dir)?;
+        let trust = TrustStore::load_or_create(&identity, mode, key_store, data_dir)?;
+        Ok(Self {
+            identity: Arc::new(identity),
+            trust: Arc::new(Mutex::new(trust)),
+            name: name.to_owned(),
+            platform,
+        })
+    }
+
+    /// Opens the runtime with the Windows DPAPI key store.
+    #[cfg(windows)]
+    pub fn open_windows(data_dir: &Path, name: &str) -> Result<Self, DeviceError> {
+        Self::open(
+            data_dir,
+            Arc::new(crate::DpapiKeyStore),
+            StoreMode::Personal,
+            name,
+            Platform::Windows,
+        )
+    }
+
+    #[must_use]
+    pub fn identity(&self) -> &Arc<Identity> {
+        &self.identity
+    }
+
+    #[must_use]
+    pub fn trust(&self) -> &Arc<Mutex<TrustStore>> {
+        &self.trust
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    #[must_use]
+    pub fn platform(&self) -> Platform {
+        self.platform
+    }
+
+    fn lock_trust(&self) -> Result<std::sync::MutexGuard<'_, TrustStore>, DeviceError> {
+        self.trust
+            .lock()
+            .map_err(|_| DeviceError::Protocol("trust store lock poisoned"))
+    }
+
+    /// Stores a device the person just confirmed (asks for the unlock first).
+    pub(crate) fn add_peer(
+        &self,
+        peer: &PairedPeer,
+        platform: Platform,
+        kind: DeviceKind,
+    ) -> Result<DeviceEvent, DeviceError> {
+        Ok(self
+            .lock_trust()?
+            .add_paired(peer, platform, kind, now_secs())?)
+    }
+
+    /// Stores the device of a long-code upgrade. A device that is already
+    /// trusted keeps the permissions it has.
+    pub(crate) fn add_upgraded(
+        &self,
+        peer: &PairedPeer,
+        platform: Platform,
+    ) -> Result<(), DeviceError> {
+        let mut trust = self.lock_trust()?;
+        if trust.device(&peer.public_key).is_none() {
+            trust.add_paired(peer, platform, DeviceKind::Personal, now_secs())?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn public_key(&self) -> [u8; 32] {
+        let mut key = [0u8; 32];
+        key.copy_from_slice(self.identity.public_key());
+        key
+    }
+}
+
+/// What the person is asked to compare.
+#[derive(Debug, Clone)]
+pub struct PairingRequest {
+    pub peer_name: String,
+    /// Six digits, the same on both screens.
+    pub digits: String,
+    /// Seed of the emblem, drawn with `orchardpane_core::Emblem::from_seed`.
+    pub emblem_seed: [u8; EMBLEM_SEED_LEN],
+}
+
+/// Shows the code and emblem and returns whether the person says they match.
+pub trait PairingPrompt: Send + Sync {
+    fn confirm<'a>(
+        &'a self,
+        request: PairingRequest,
+    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
+}
+
+/// After the first three messages: ask the person, exchange the confirmations
+/// and return the paired device.
+pub(crate) async fn confirm_and_finish<S>(
+    stream: &mut S,
+    session: &mut PairingSession,
+    runtime: &DeviceRuntime,
+    prompt: &dyn PairingPrompt,
+) -> Result<PairedPeer, DeviceError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let identity = runtime.identity();
+    let (digits, emblem_seed) = session
+        .confirmation()
+        .map(|c| (c.digits.clone(), c.emblem_seed))
+        .ok_or(DeviceError::Protocol("no confirmation yet"))?;
+    let peer_name = session
+        .peer_name()
+        .ok_or(DeviceError::Protocol("peer unknown"))?
+        .to_owned();
+
+    let accepted = prompt
+        .confirm(PairingRequest {
+            peer_name,
+            digits,
+            emblem_seed,
+        })
+        .await;
+    if !accepted {
+        let reject = session.reject();
+        frame::write(stream, &reject.encode()).await?;
+        return Err(DeviceError::Declined);
+    }
+
+    let confirm = session.accept(identity)?;
+    frame::write(stream, &confirm.encode()).await?;
+    let reply = Message::decode(&frame::read(stream).await?)?;
+    session.handle(identity, reply)?;
+    session
+        .paired_peer()
+        .ok_or(DeviceError::Protocol("the peer did not confirm"))
+}
+
+pub(crate) fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}

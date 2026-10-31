@@ -12,6 +12,8 @@ pub mod clipboard;
 #[cfg(target_os = "windows")]
 pub mod consent;
 #[cfg(target_os = "windows")]
+pub mod device;
+#[cfg(target_os = "windows")]
 pub mod host;
 #[cfg(target_os = "windows")]
 pub mod opus;

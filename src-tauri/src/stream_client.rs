@@ -1720,6 +1720,7 @@ pub(crate) async fn start_orchard_windows_host(
             monitor: 1,
             log_input: false,
             pairing_key_file: None,
+            device: None,
             opus: true,
             audio_bitrate_kbps: 192,
             audio_redundancy: 0,

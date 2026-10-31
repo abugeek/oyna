@@ -11,6 +11,7 @@ members = [
     "crates/pairing",
     "crates/core",
     "crates/core-ffi",
+    "crates/device",
     "crates/windows-host",
     "crates/e2e-tests",
     "src-tauri",

@@ -30,9 +30,13 @@ use crate::identity::{Identity, PUBLIC_KEY_LEN};
 use crate::pairing::EXPORTER_LABEL;
 pub use verify::{PeerPolicy, PeerVerification};
 
-/// The server name clients present; it only satisfies the TLS API, because
-/// the identity key is what gets checked.
+/// The server name clients present for a normal session; it only satisfies the
+/// TLS API, because the identity key is what gets checked. A host also reads it
+/// from the ClientHello to tell sessions from pairings and from old pinned-code
+/// clients.
 pub const SERVER_NAME: &str = "orchardpane-device";
+/// The server name for the connection that carries a pairing exchange.
+pub const PAIRING_SERVER_NAME: &str = "orchardpane-pairing";
 
 const MEDIA_LABEL: &str = "orchardpane-media-v1";
 const UPGRADE_LABEL: &str = "orchardpane-upgrade-v1";
@@ -87,10 +91,17 @@ pub fn client_config(
     Ok(Arc::new(config))
 }
 
-/// The name to connect with.
+/// The name to connect with for a session.
 #[must_use]
 pub fn server_name() -> ServerName<'static> {
     ServerName::try_from(SERVER_NAME).unwrap_or_else(|_| unreachable!("constant is a valid name"))
+}
+
+/// The name to connect with for a pairing.
+#[must_use]
+pub fn pairing_server_name() -> ServerName<'static> {
+    ServerName::try_from(PAIRING_SERVER_NAME)
+        .unwrap_or_else(|_| unreachable!("constant is a valid name"))
 }
 
 /// The identity key the peer proved it holds, from the connection's

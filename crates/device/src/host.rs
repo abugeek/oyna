@@ -1,0 +1,265 @@
+//! The host side: tells a connection's purpose from its TLS server name.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use orchardpane_core::{
+    pairing_channel_binding, peer_public_key, server_config, upgrade_channel_binding, DeviceKind,
+    Message, OfferGate, PairedPeer, PairingSession, PeerPolicy, PeerVerification, TrustedDevice,
+    PAIRING_SERVER_NAME, SERVER_NAME,
+};
+use orchardpane_pairing::{authenticate_upgradable_server, HostIdentity, UpgradeIdentity};
+use rustls::server::Acceptor;
+use tokio::net::TcpStream;
+use tokio_rustls::server::TlsStream;
+use tokio_rustls::{LazyConfigAcceptor, StartHandshake};
+
+use crate::runtime::confirm_and_finish;
+use crate::{frame, DeviceError, DeviceRuntime, PairingPrompt};
+
+/// How long a client gets to finish a TLS handshake or the pinned-code check.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+/// A pairing waits for two people, so it gets longer.
+const PAIRING_TIMEOUT: Duration = Duration::from_secs(150);
+
+/// A trusted device opened a session.
+#[derive(Debug)]
+pub struct SessionAccepted {
+    pub stream: TlsStream<TcpStream>,
+    pub peer: TrustedDevice,
+    /// Replaces the pairing token in the transport's media key derivation.
+    pub media_secret: [u8; 32],
+}
+
+/// An old pinned-code client passed the token check.
+#[derive(Debug)]
+pub struct LegacyAccepted {
+    pub stream: TlsStream<TcpStream>,
+    /// The pairing token, for the transport's media key derivation.
+    pub token: [u8; 32],
+    /// Set when the client upgraded to a device identity on this connection.
+    pub upgraded: Option<PairedPeer>,
+}
+
+/// What an accepted connection turned out to be.
+#[derive(Debug)]
+pub enum Accepted {
+    Session(SessionAccepted),
+    /// A pairing completed; there is nothing more to serve on this connection.
+    Paired(PairedPeer),
+    Legacy(LegacyAccepted),
+}
+
+/// Accepts connections on a host.
+pub struct HostAcceptor {
+    runtime: Arc<DeviceRuntime>,
+    legacy: Option<Arc<HostIdentity>>,
+    prompt: Arc<dyn PairingPrompt>,
+    offer: Mutex<Option<OfferGate>>,
+}
+
+impl std::fmt::Debug for HostAcceptor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostAcceptor")
+            .field("legacy", &self.legacy.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl HostAcceptor {
+    /// `legacy` is the host's long-code identity, kept while old viewers still
+    /// connect with it; `None` refuses them.
+    #[must_use]
+    pub fn new(
+        runtime: Arc<DeviceRuntime>,
+        legacy: Option<Arc<HostIdentity>>,
+        prompt: Arc<dyn PairingPrompt>,
+    ) -> Self {
+        Self {
+            runtime,
+            legacy,
+            prompt,
+            offer: Mutex::new(None),
+        }
+    }
+
+    #[must_use]
+    pub fn runtime(&self) -> &Arc<DeviceRuntime> {
+        &self.runtime
+    }
+
+    /// Lets a new device pair for the next two minutes.
+    pub fn open_pairing_offer(&self) {
+        if let Ok(mut offer) = self.offer.lock() {
+            *offer = Some(OfferGate::new(Instant::now()));
+            tracing::info!("pairing offer opened");
+        }
+    }
+
+    pub fn close_pairing_offer(&self) {
+        if let Ok(mut offer) = self.offer.lock() {
+            *offer = None;
+        }
+    }
+
+    fn check_offer(&self) -> Result<(), DeviceError> {
+        let offer = self.offer.lock().map_err(|_| DeviceError::NoOffer)?;
+        offer
+            .as_ref()
+            .ok_or(DeviceError::NoOffer)?
+            .check(Instant::now())?;
+        Ok(())
+    }
+
+    fn note_rejection(&self) {
+        if let Ok(mut offer) = self.offer.lock() {
+            if let Some(gate) = offer.as_mut() {
+                gate.record_rejection(Instant::now());
+            }
+        }
+    }
+
+    fn consume_offer(&self) {
+        if let Ok(mut offer) = self.offer.lock() {
+            if let Some(gate) = offer.as_mut() {
+                gate.consume();
+            }
+        }
+    }
+
+    /// Works out what the connection is and completes it.
+    pub async fn accept(&self, stream: TcpStream) -> Result<Accepted, DeviceError> {
+        let start = tokio::time::timeout(
+            HANDSHAKE_TIMEOUT,
+            LazyConfigAcceptor::new(Acceptor::default(), stream),
+        )
+        .await
+        .map_err(|_| DeviceError::Timeout)??;
+        let name = start.client_hello().server_name().map(str::to_owned);
+        match name.as_deref() {
+            Some(SERVER_NAME) => self.accept_session(start).await,
+            Some(PAIRING_SERVER_NAME) => self.accept_pairing(start).await,
+            _ => self.accept_legacy(start).await,
+        }
+    }
+
+    async fn accept_session(
+        &self,
+        start: StartHandshake<TcpStream>,
+    ) -> Result<Accepted, DeviceError> {
+        let policy: Arc<dyn PeerPolicy> = self.runtime.trust().clone();
+        let config = server_config(self.runtime.identity(), PeerVerification::Trusted(policy))?;
+        let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, start.into_stream(config))
+            .await
+            .map_err(|_| DeviceError::Timeout)??;
+        let connection = tls.get_ref().1;
+        let key = peer_public_key(connection.peer_certificates())
+            .ok_or(DeviceError::Protocol("no device certificate"))?;
+        let secrets = orchardpane_core::session_keys(&**connection)?;
+        // The key was trusted during the handshake; it may have been revoked
+        // since, so look it up again.
+        let peer = self
+            .runtime
+            .trust()
+            .lock()
+            .map_err(|_| DeviceError::Protocol("trust store lock poisoned"))?
+            .device(&key)
+            .cloned()
+            .ok_or(DeviceError::NotPermitted)?;
+        Ok(Accepted::Session(SessionAccepted {
+            stream: tls,
+            peer,
+            media_secret: secrets.media_secret,
+        }))
+    }
+
+    async fn accept_pairing(
+        &self,
+        start: StartHandshake<TcpStream>,
+    ) -> Result<Accepted, DeviceError> {
+        self.check_offer()?;
+        let result = tokio::time::timeout(PAIRING_TIMEOUT, self.run_pairing(start))
+            .await
+            .map_err(|_| DeviceError::Timeout)
+            .and_then(|inner| inner);
+        match &result {
+            Ok(_) => self.consume_offer(),
+            Err(error) => {
+                tracing::warn!(%error, "pairing attempt failed");
+                self.note_rejection();
+            }
+        }
+        result.map(Accepted::Paired)
+    }
+
+    async fn run_pairing(
+        &self,
+        start: StartHandshake<TcpStream>,
+    ) -> Result<PairedPeer, DeviceError> {
+        let config = server_config(self.runtime.identity(), PeerVerification::AnyKeyForPairing)?;
+        let mut tls = start.into_stream(config).await?;
+        let connection = tls.get_ref().1;
+        let tls_key = peer_public_key(connection.peer_certificates())
+            .ok_or(DeviceError::Protocol("no device certificate"))?;
+        let binding = pairing_channel_binding(&**connection)?;
+
+        let commit = Message::decode(&frame::read(&mut tls).await?)?;
+        match &commit {
+            Message::Commit { public_key, .. } if *public_key == tls_key => {}
+            Message::Commit { .. } => return Err(DeviceError::IdentityMismatch),
+            _ => return Err(DeviceError::Protocol("expected a commit")),
+        }
+        let (mut session, response) = PairingSession::respond(
+            self.runtime.identity(),
+            self.runtime.name(),
+            binding,
+            commit,
+        )?;
+        frame::write(&mut tls, &response.encode()).await?;
+        let reveal = Message::decode(&frame::read(&mut tls).await?)?;
+        session.handle(self.runtime.identity(), reveal)?;
+
+        let peer = confirm_and_finish(&mut tls, &mut session, &self.runtime, &*self.prompt).await?;
+        self.runtime.add_peer(
+            &peer,
+            orchardpane_core::Platform::Unknown,
+            DeviceKind::Personal,
+        )?;
+        Ok(peer)
+    }
+
+    async fn accept_legacy(
+        &self,
+        start: StartHandshake<TcpStream>,
+    ) -> Result<Accepted, DeviceError> {
+        let legacy = self.legacy.clone().ok_or(DeviceError::UnknownName)?;
+        let config = Arc::new(legacy.server_config()?);
+        let mut tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, start.into_stream(config))
+            .await
+            .map_err(|_| DeviceError::Timeout)??;
+        let binding = upgrade_channel_binding(&**tls.get_ref().1)?;
+        let me = UpgradeIdentity {
+            identity: self.runtime.identity().as_ref(),
+            name: self.runtime.name(),
+            platform: self.runtime.platform(),
+        };
+        let outcome = tokio::time::timeout(
+            HANDSHAKE_TIMEOUT,
+            authenticate_upgradable_server(&mut tls, legacy.pairing_key(), Some(&me), binding),
+        )
+        .await
+        .map_err(|_| DeviceError::Timeout)??;
+        let upgraded = match outcome {
+            Some(outcome) => {
+                self.runtime.add_upgraded(&outcome.peer, outcome.platform)?;
+                Some(outcome.peer)
+            }
+            None => None,
+        };
+        Ok(Accepted::Legacy(LegacyAccepted {
+            stream: tls,
+            token: *legacy.pairing_key().token(),
+            upgraded,
+        }))
+    }
+}

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowW, MessageBoxW, PostMessageW, IDCANCEL, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND,
-    MB_SYSTEMMODAL, MB_TOPMOST, MB_YESNOCANCEL, WM_CLOSE,
+    MB_SYSTEMMODAL, MB_TOPMOST, MB_YESNO, MB_YESNOCANCEL, WM_CLOSE,
 };
 
 /// How long the host user has to answer before the viewer is refused.
@@ -72,5 +72,54 @@ pub fn ask(peer: SocketAddr) -> Decision {
             }
             Decision::Deny
         }
+    }
+}
+
+/// How long the person has to compare the two screens.
+pub const PAIRING_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Asks the person at this PC whether the code on this screen matches the one
+/// on the device that wants to pair. Blocks, so call it from `spawn_blocking`.
+/// No answer in [`PAIRING_TIMEOUT`] counts as "no".
+pub fn ask_pairing(peer_name: &str, digits: &str) -> bool {
+    let title_wide = wide("Pair a new device");
+    let grouped = if digits.len() == 6 {
+        format!("{} {}", &digits[..3], &digits[3..])
+    } else {
+        digits.to_owned()
+    };
+    let body = wide(&format!(
+        "\"{peer_name}\" wants to pair with this PC.\n\n\
+         The code on both screens must be:\n\n    {grouped}\n\n\
+         Choose Yes only if they match."
+    ));
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let dialog_title = title_wide.clone();
+    std::thread::spawn(move || {
+        let answer = unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                body.as_ptr(),
+                dialog_title.as_ptr(),
+                MB_YESNO | MB_ICONQUESTION | MB_SYSTEMMODAL | MB_TOPMOST | MB_SETFOREGROUND,
+            )
+        };
+        if tx.send(answer).is_err() {
+            tracing::debug!("pairing answer arrived after the prompt timed out");
+        }
+    });
+
+    if let Ok(answer) = rx.recv_timeout(PAIRING_TIMEOUT) {
+        answer == IDYES
+    } else {
+        tracing::warn!("pairing prompt timed out; declining");
+        unsafe {
+            let window = FindWindowW(std::ptr::null(), title_wide.as_ptr());
+            if !window.is_null() {
+                PostMessageW(window, WM_CLOSE, 0, 0);
+            }
+        }
+        false
     }
 }

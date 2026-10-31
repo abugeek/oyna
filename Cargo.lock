@@ -3039,6 +3039,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "orchardpane-device"
+version = "1.0.0"
+dependencies = [
+ "orchardpane-core",
+ "orchardpane-pairing",
+ "rustls",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "orchardpane-e2e-tests"
 version = "1.0.0"
 dependencies = [
@@ -3172,6 +3187,8 @@ dependencies = [
  "opus-decoder",
  "opus-rs",
  "orchardpane-bonjour-discovery",
+ "orchardpane-core",
+ "orchardpane-device",
  "orchardpane-input-injector",
  "orchardpane-pairing",
  "orchardpane-transport",

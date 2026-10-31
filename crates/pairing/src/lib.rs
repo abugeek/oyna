@@ -361,24 +361,22 @@ async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Vec<u8>, Pai
     Ok(bytes)
 }
 
-/// Client half of `OPA2`: the token check, then the identity upgrade.
-///
-/// A host from before the upgrade closes the connection on the unknown magic;
-/// the caller then connects again with [`open_paired`] (see
-/// [`open_paired_auto`]).
-pub async fn open_paired_upgrading(
-    stream: TcpStream,
+/// Client half of `OPA2` on an established pinned TLS stream: the token check,
+/// then the identity upgrade. `binding` is the TLS exporter value from
+/// `orchardpane_core::upgrade_channel_binding`.
+pub async fn authenticate_upgrading_client<S>(
+    tls: &mut S,
     key: &PairingKey,
     me: &UpgradeIdentity<'_>,
-) -> Result<(TlsStream<TcpStream>, UpgradeOutcome), PairingError> {
-    let connector = TlsConnector::from(Arc::new(client_config(key)?));
-    let server_name = ServerName::try_from(SERVER_NAME).map_err(|_| PairingError::InvalidCode)?;
-    let mut tls = connector.connect(server_name, stream).await?;
+    binding: [u8; 32],
+) -> Result<UpgradeOutcome, PairingError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let channel = UpgradeChannel {
         pinned_fingerprint: *key.fingerprint(),
-        binding: upgrade_channel_binding(&**tls.get_ref().1).map_err(upgrade_error)?,
+        binding,
     };
-
     let mut message = [0u8; 36];
     message[..4].copy_from_slice(MAGIC_UPGRADE);
     message[4..].copy_from_slice(key.token());
@@ -398,12 +396,30 @@ pub async fn open_paired_upgrading(
         &channel,
     )
     .map_err(upgrade_error)?;
-    write_frame(&mut tls, &hello.encode()).await?;
-    let host_hello = UpgradeHello::decode(&read_frame(&mut tls).await?).map_err(upgrade_error)?;
+    write_frame(tls, &hello.encode()).await?;
+    let host_hello = UpgradeHello::decode(&read_frame(tls).await?).map_err(upgrade_error)?;
     let (peer, platform) = host_hello
         .verify(UpgradeRole::Host, &channel)
         .map_err(upgrade_error)?;
-    Ok((tls, UpgradeOutcome { peer, platform }))
+    Ok(UpgradeOutcome { peer, platform })
+}
+
+/// Client half of `OPA2`: the token check, then the identity upgrade.
+///
+/// A host from before the upgrade closes the connection on the unknown magic;
+/// the caller then connects again with [`open_paired`] (see
+/// [`open_paired_auto`]).
+pub async fn open_paired_upgrading(
+    stream: TcpStream,
+    key: &PairingKey,
+    me: &UpgradeIdentity<'_>,
+) -> Result<(TlsStream<TcpStream>, UpgradeOutcome), PairingError> {
+    let connector = TlsConnector::from(Arc::new(client_config(key)?));
+    let server_name = ServerName::try_from(SERVER_NAME).map_err(|_| PairingError::InvalidCode)?;
+    let mut tls = connector.connect(server_name, stream).await?;
+    let binding = upgrade_channel_binding(&**tls.get_ref().1).map_err(upgrade_error)?;
+    let outcome = authenticate_upgrading_client(&mut tls, key, me, binding).await?;
+    Ok((tls, outcome))
 }
 
 /// Connects with the identity upgrade when the host supports it and falls back
@@ -429,16 +445,18 @@ where
     Ok((open_paired(connect().await?, key).await?, None))
 }
 
-/// Host half: accepts both `OPA1` (legacy) and `OPA2` (upgrade) clients. With
-/// `me` set, an `OPA2` client gets the identity exchange; without it, `OPA2` is
-/// refused like any unknown magic.
-pub async fn accept_paired_upgradable(
-    acceptor: &TlsAcceptor,
-    stream: TcpStream,
+/// Host half on an established pinned TLS stream: accepts both `OPA1` (legacy)
+/// and `OPA2` (upgrade) clients. With `me` set, an `OPA2` client gets the
+/// identity exchange; without it, `OPA2` is refused like any unknown magic.
+pub async fn authenticate_upgradable_server<S>(
+    tls: &mut S,
     key: &PairingKey,
     me: Option<&UpgradeIdentity<'_>>,
-) -> Result<(ServerTlsStream<TcpStream>, Option<UpgradeOutcome>), PairingError> {
-    let mut tls = acceptor.accept(stream).await?;
+    binding: [u8; 32],
+) -> Result<Option<UpgradeOutcome>, PairingError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let mut message = [0u8; 36];
     tls.read_exact(&mut message).await?;
     if !constant_time_eq(&message[4..], key.token()) {
@@ -447,18 +465,18 @@ pub async fn accept_paired_upgradable(
     if &message[..4] == b"OPA1" {
         tls.write_all(b"OPA1\x01").await?;
         tls.flush().await?;
-        return Ok((tls, None));
+        return Ok(None);
     }
     let (true, Some(me)) = (message[..4] == *MAGIC_UPGRADE, me) else {
         return Err(PairingError::AuthenticationRejected);
     };
     let channel = UpgradeChannel {
         pinned_fingerprint: *key.fingerprint(),
-        binding: upgrade_channel_binding(&**tls.get_ref().1).map_err(upgrade_error)?,
+        binding,
     };
     tls.write_all(b"OPA2\x01").await?;
     tls.flush().await?;
-    let viewer_hello = UpgradeHello::decode(&read_frame(&mut tls).await?).map_err(upgrade_error)?;
+    let viewer_hello = UpgradeHello::decode(&read_frame(tls).await?).map_err(upgrade_error)?;
     let (peer, platform) = viewer_hello
         .verify(UpgradeRole::Viewer, &channel)
         .map_err(upgrade_error)?;
@@ -470,8 +488,21 @@ pub async fn accept_paired_upgradable(
         &channel,
     )
     .map_err(upgrade_error)?;
-    write_frame(&mut tls, &hello.encode()).await?;
-    Ok((tls, Some(UpgradeOutcome { peer, platform })))
+    write_frame(tls, &hello.encode()).await?;
+    Ok(Some(UpgradeOutcome { peer, platform }))
+}
+
+/// Host half: accepts both `OPA1` (legacy) and `OPA2` (upgrade) clients.
+pub async fn accept_paired_upgradable(
+    acceptor: &TlsAcceptor,
+    stream: TcpStream,
+    key: &PairingKey,
+    me: Option<&UpgradeIdentity<'_>>,
+) -> Result<(ServerTlsStream<TcpStream>, Option<UpgradeOutcome>), PairingError> {
+    let mut tls = acceptor.accept(stream).await?;
+    let binding = upgrade_channel_binding(&**tls.get_ref().1).map_err(upgrade_error)?;
+    let outcome = authenticate_upgradable_server(&mut tls, key, me, binding).await?;
+    Ok((tls, outcome))
 }
 
 /// Compares two byte slices without an early exit.
