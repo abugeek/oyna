@@ -256,6 +256,14 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   seconds while these runs were active; the retained iPhone media metrics cover
   4,792 frames, so the video path itself held. This deserves a follow-up with a
   single app instance before calling the iOS client finished.
+- **Repeated introduce prompt fixed.** Every new iOS session used to call the
+  trust-record sync, which asks for the device passcode/biometrics. A cancelled
+  prompt or an early disconnect then restarted the session, prompting again, so
+  the person saw an endless "Introduce your devices" loop. The app now asks at
+  most once per app run per host, skips the prompt entirely when there is
+  nothing to introduce, and runs the sync off the media read path. The existing
+  reconnect observation above is a separate issue and still needs a
+  single-instance follow-up.
 
 ## Not checked on hardware
 
