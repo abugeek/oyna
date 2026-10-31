@@ -28,21 +28,21 @@ typedef struct Opv2AudioStats {
     uint64_t nacks;
     uint64_t malformed;
 } Opv2AudioStats;
-void *oyn2_receiver_new(uint32_t session_id);
-void *oyn2_receiver_new_authenticated(uint32_t session_id, const uint8_t *token, size_t token_len);
-void *oyn2_receiver_new_authenticated_session(uint32_t session_id, const uint8_t *token,
+void *opv2_receiver_new(uint32_t session_id);
+void *opv2_receiver_new_authenticated(uint32_t session_id, const uint8_t *token, size_t token_len);
+void *opv2_receiver_new_authenticated_session(uint32_t session_id, const uint8_t *token,
                                               size_t token_len, const uint8_t *nonce,
                                               size_t nonce_len);
-int32_t oyn2_receiver_ingest(void *handle, const uint8_t *bytes, size_t len);
-int32_t oyn2_receiver_pop(void *handle, Opv2ReceivedFrame *out);
-int32_t oyn2_receiver_pop_audio(void *handle, Opv2ReceivedAudio *out);
-int32_t oyn2_receiver_audio_stats(void *handle, Opv2AudioStats *out);
-uint8_t oyn2_receiver_poll(void *handle);
-int32_t oyn2_receiver_control(void *handle, const uint8_t **data, size_t *len);
-/* Seals an encoded NACK from oyn2_receiver_control for the host's UDP sender
+int32_t opv2_receiver_ingest(void *handle, const uint8_t *bytes, size_t len);
+int32_t opv2_receiver_pop(void *handle, Opv2ReceivedFrame *out);
+int32_t opv2_receiver_pop_audio(void *handle, Opv2ReceivedAudio *out);
+int32_t opv2_receiver_audio_stats(void *handle, Opv2AudioStats *out);
+uint8_t opv2_receiver_poll(void *handle);
+int32_t opv2_receiver_control(void *handle, const uint8_t **data, size_t *len);
+/* Seals an encoded NACK from opv2_receiver_control for the host's UDP sender
  * port. Returns the datagram length, 0 when the NACK must go over TCP
  * (unpaired, or the UDP uplink stopped getting answers), or -1 on error. */
-ptrdiff_t oyn2_receiver_seal_nack(void *handle, const uint8_t *control, size_t control_len,
+ptrdiff_t opv2_receiver_seal_nack(void *handle, const uint8_t *control, size_t control_len,
                                   uint8_t *out, size_t out_cap);
-int32_t oyn2_receiver_report(void *handle, uint8_t *out, uint32_t rtt_ms, uint32_t frame_interval_ms);
-void oyn2_receiver_free(void *handle);
+int32_t opv2_receiver_report(void *handle, uint8_t *out, uint32_t rtt_ms, uint32_t frame_interval_ms);
+void opv2_receiver_free(void *handle);
