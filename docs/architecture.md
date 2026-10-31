@@ -30,14 +30,28 @@ The "Today" notes say where it is now.
   separate thin C interface that hands buffers over without copying.
 - **Media stays native.** Capture, encode, decode and render use each platform's
   own APIs with no extra layers:
-  - Windows: DXGI Desktop Duplication / Windows Graphics Capture, NVENC, AMF,
-    QSV or Media Foundation; D3D11 video decode straight to a swap chain.
+  - Windows: DXGI Desktop Duplication / Windows Graphics Capture; NVENC, AMF
+    and oneVPL (QSV) called directly, Media Foundation only as a fallback;
+    D3D11 video decode (D3D11VA) called directly and presented straight to a
+    swap chain, Media Foundation decode only as a fallback.
   - macOS: ScreenCaptureKit, VideoToolbox, Metal.
   - iOS/iPadOS: VideoToolbox and Metal for viewing; ReplayKit broadcast
     extension for view-only sharing.
-  - Android: MediaProjection and MediaCodec; AccessibilityService for control.
+  - Android: MediaProjection for capture consent and the capture surface,
+    AccessibilityService for control, and playback-audio capture stay in
+    Kotlin because Android only offers them in Java. Encode, decode, audio
+    playback (AAudio) and the protocol move to Rust through the NDK
+    (`AMediaCodec` on the capture surface and on a `SurfaceView` window), so
+    encoded frames never enter the Java heap and the Kotlin protocol code goes
+    away (decided 2026-10-31; after Phase 1).
 - **The streaming path has a budget.** Dedicated real-time threads, no
   allocation per frame, buffer pools reused.
+- **Frames stay on the GPU.** Capture → hardware encoder and hardware decoder →
+  screen with no CPU pixels and no GPU copies, hardware codecs called at the
+  lowest public level, the bitstream written once per side, each frame shown
+  the moment it is decoded. The binding rules, the per-platform and per-GPU
+  matrix, the exception register and the counters are in
+  [design/gpu-media-path.md](design/gpu-media-path.md).
 - Crates under `crates/*` never depend on Tauri. The Tauri/React desktop app
   stays until the WinUI 3 and SwiftUI desktop apps can do everything it does,
   then it is retired.

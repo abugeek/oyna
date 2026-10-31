@@ -168,6 +168,6 @@
   "transport_lines": [
     "10-25 17:05:12.086 I/OrchardMobile(15758): OPV2 UDP listening on 37770 session=206791406",
     "10-25 17:05:12.086 I/OrchardMobile(15758): requesting H.264 1920x1080@60, 6000kbps, CQ60 + OPV2 UDP",
-    "10-25 17:05:12.226 I/OrchardMobile(15758): OPV2 UDP punch sent to 192.168.1.3:57766 from 37770"
+    "10-25 17:05:12.226 I/OrchardMobile(15758): OPV2 UDP punch sent to MAC_HOST_IP:57766 from 37770"
   ]
 }

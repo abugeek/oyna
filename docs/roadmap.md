@@ -5,7 +5,8 @@ it meets its targets, not before.
 
 ## How every phase runs
 
-1. A short design doc in `docs/design/`, approved before any code.
+1. A short design doc in `docs/design/`, approved before any code. Media work
+   follows [design/gpu-media-path.md](design/gpu-media-path.md).
 2. Small, reviewed commits; formatting, lints, tests and `npm run check:ipc` pass.
 3. Measured on the real-device rig; the numbers go into the phase report.
 4. A week of daily use. Classroom builds go to the teacher only once polished.
@@ -40,6 +41,9 @@ Design: [design/phase-0-core-and-trust.md](design/phase-0-core-and-trust.md).
 ## Phase 2 — classroom casting
 
 - Android Room mode on the panel; Windows "Cast to" with one-click recast.
+- Windows virtual display through an IddCx user-mode display driver (size and
+  refresh follow the viewer window); needs Microsoft attestation signing and an
+  EV code-signing certificate (decided 2026-10-31).
 - Touch from the panel controls the laptop; laptop audio on the panel; Pause.
 - 2.4 GHz hardening: delay-based congestion control, tuned FEC, UDP broadcast
   discovery, TCP fallback for networks that block UDP.
