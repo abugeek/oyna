@@ -96,8 +96,9 @@ crates/host-ffi        UniFFI control API for the SwiftUI menu-bar app (and late
   in `sys.rs` and the `ffi_*` modules (`#![allow(unsafe_code)]` there), every
   block with a `// SAFETY:` comment.
 - **Capture + encode (zero copy, [gpu-media-path.md](../../design/gpu-media-path.md)):**
-  `SCStream` is configured for IOSurface-backed NV12 (`420v`) output with
-  `queueDepth` 3, so the display pipeline converts colour in hardware and the
+  `SCStream` is configured for IOSurface-backed NV12 (`420v`) output in sRGB
+  (`colorSpaceName = kCGColorSpaceSRGB`, owner decision; P3 and HDR come in
+  Phase 3) with `queueDepth` 3, so the display pipeline converts colour in hardware and the
   encoder needs no conversion; buffers arrive on a dedicated serial dispatch
   queue and the same callback hands them to `VTCompressionSessionEncodeFrame`.
   The VideoToolbox output callback passes the `CMBlockBuffer`'s memory (a list

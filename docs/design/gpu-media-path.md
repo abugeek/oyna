@@ -91,6 +91,13 @@ Additions decided on 2026-10-31 (plans 10–12):
   phase lock, a GPU-only lossless text layer, motion-only super-resolution;
   each gated by measurements.
 
+**Colour (decided 2026-10-31):** sRGB end to end in Phase 1. Capture asks the
+OS for sRGB (ScreenCaptureKit `colorSpaceName`; Desktop Duplication is sRGB
+for SDR desktops), streams are tagged BT.709 primaries and matrix with the
+sRGB transfer function, and viewers present in sRGB. The conversion from a P3
+Mac display happens in the display pipeline (R1). Display P3 and HDR are
+negotiated in Phase 3 game mode.
+
 Audio follows the same idea with each OS's lowest-latency path: WASAPI
 `IAudioClient3` shared low-latency period, Core Audio `AudioUnit`, AAudio
 (MMAP where available); Opus is encoded/decoded in Rust.

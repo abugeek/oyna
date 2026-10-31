@@ -31,7 +31,9 @@ exactly before it is fixed.
 | 16 | [One window per host display](16-multiple-displays.md) | `crates/protocol`, `crates/host`, `crates/viewer`, `windows-app/` | none |
 | 17 | [Waking a sleeping Mac](17-wake-on-lan.md) | `crates/host-macos`, `crates/viewer`, `macos-host/App` | none |
 | 18 | [Session continuity: fast resume, take over, Mac audio](18-session-continuity.md) | `crates/core`, `crates/device`, `crates/host`, `crates/viewer` | A1 |
+| L1 | Tell local input from injected input on the Mac (event marker, tap permissions, cost) | 1 day | 20 SM1 |
 | 19 | [Releases, update channels and rollback](19-releases-and-updates.md) | `windows-app/`, `crates/core`, `scripts/release` | none |
+| 20 | [Sharing the Mac with someone in the room](20-shared-mac-use.md) | `crates/host`, `crates/host-macos`, `macos-host/App` | L1 |
 
 ## Spikes (time-boxed, throwaway code, results recorded before the gated work)
 
@@ -95,12 +97,14 @@ All additions are capability-gated; existing numbers are unchanged.
 | OPV2 type | 14 | `Cursor` | host → viewer | `cursor` | 10 |
 | OPV2 type | 15 | `MotionHint` | host → viewer | `motionHints` | 12 R1 |
 | OPV2 type | 16 | `Tiles` | host → viewer | `textLayer` | 12 R3 |
-| Capabilities JSON | — | `files`, `viewport` (`modes`), `ltr`, `refine`, `udpInput`, `cursor`, `slices`, `motionHints`, `textLayer`, `advKey`, `clipboardSensitive`, `layoutSync`, `multiDisplay`, `wake` (trusted sessions only), `resume`, `takeover`, `app` (version, protocol level, release date); `hevc444` as an entry in `codecs` | host → viewer | — | 05–07, 10–12, 14, 16, 17 |
+| Capabilities JSON | — | `files`, `viewport` (`modes`), `ltr`, `refine`, `udpInput`, `cursor`, `slices`, `motionHints`, `textLayer`, `advKey`, `clipboardSensitive`, `layoutSync`, `multiDisplay`, `wake` (trusted sessions only), `resume`, `takeover`, `hostState`, `app` (version, protocol level, release date); `hevc444` as an entry in `codecs` | host → viewer | — | 05–07, 10–12, 14, 16, 17 |
 | Message fields | — | plan 10 input/cursor carry `stream_id`; key events carry `hid_usage`; OPV2 keys per stream via HKDF label `orchardpane opv2 stream N` | — | — | 10, 16 |
 | OPV1 type | 29 | `ADV_KEY` (trusted sessions only) | host ↔ viewer | `advKey` | 14 |
 | OPV1 type | 30 | `KEYBOARD_LAYOUT` | viewer → host | `layoutSync` | 06 |
 | OPV1 type | 31 / 32 / 33 | `STREAM_OPEN` / `STREAM_ACK` / `STREAM_CLOSE` | viewer ↔ host | `multiDisplay` | 16 |
 | OPV1 type | 34 / 35 | `RESUME_TOKEN` / `RESUME` | host → viewer / viewer → host | `resume` | 18 |
+| OPV1 type | 36 | `HOST_STATE` (local input active, curtain) | host → viewer | `hostState` | 20 |
+| OPV1 control | 25 | `SET_CURTAIN` | viewer → host | `hostState` | 20 |
 | Hello ack status | 4 | `IN_USE` (trusted requesters only) | host → viewer | `takeover` | 18 |
 | Hello flag | `0x08` | `TAKEOVER` (`0x01`, `0x02`, `0x04` already used) | viewer → host | `takeover` | 18 |
 | OPV1 type 14 flag | `0x01` | `SENSITIVE` clipboard item | host → viewer | `clipboardSensitive` | 14 |
@@ -133,14 +137,14 @@ person working in order; stages, not dates.
 | Stage | Work | Why here |
 |---|---|---|
 | 0 Baseline | 07-M0 harness and baseline numbers on today's code; `MediaPathStats` counters wired into the existing hosts/viewer where cheap | Every later change is measured against this |
-| 1 Spikes | S1 virtual display, S2 login window (+ escalation ladder if it fails), S3 C# bindings, S4 VideoToolbox, S5 Rust Mac capture, N1 Wi-Fi marking, N2 ECN, P1 Composition Swapchain, P2 HEVC 4:4:4, P3 encoder slices, A1 audio-while-muted, and the frontier probes R1-S0 (move-rect coverage), R2-S0 (PresentMon flip mode), R3-M0 (tile acceptance on real screenshots); plan corrections committed | Cheapest moment to change designs |
+| 1 Spikes | S1 virtual display, S2 login window (+ escalation ladder if it fails), S3 C# bindings, S4 VideoToolbox, S5 Rust Mac capture, N1 Wi-Fi marking, N2 ECN, P1 Composition Swapchain, P2 HEVC 4:4:4, P3 encoder slices, A1 audio-while-muted, L1 local-input detection, and the frontier probes R1-S0 (move-rect coverage), R2-S0 (PresentMon flip mode), R3-M0 (tile acceptance on real screenshots); plan corrections committed | Cheapest moment to change designs |
 | 2 Interim daily use | 01-A1..A6 (menu-bar app on the Swift host, start at login); 07-M1 encoder fix in the Swift host (bug fix) | The Mac mini is usable every day from Tauri while foundations are built |
 | 3 Protocol | 03-M1 `crates/protocol` | Everything in Rust builds on it |
 | 4 Host engine | 09-M1 (Windows host onto `crates/host`), then 09-M2..M5 Rust Mac backend to parity (S5 design), 09-M6 host-ffi, 01-B1 app on the Rust engine, 09-M7 Swift host deleted; 07-M1 applied in the Rust port after parity | The primary host reaches its final architecture first |
 | 5 Viewer | 03-M2/M3 viewer extraction (Tauri moves onto `crates/viewer` with new features off), 04-M1..M4, 03-M4..M7 (WinUI → Mac usable daily), 04-M5/M6 `crates/bitstream` + direct D3D11VA, 04-M7 counters, 03-M8 Velopack | Native viewer on the final architecture |
 | 6 Windows host completion | 09-M9 zero-copy pass, 09-M8 AMF and oneVPL | After the Mac reached parity (owner decision) |
 | 7 Features | 10 (UDP input, local cursor, Wi-Fi), 06 (Ctrl/Cmd, clipboard, file drop), 05 (virtual display, mirror/extend), 07-M2..M5 (refinement, LTR, intra-refresh), 11 (slices, zero-copy present, VRR, encoder hints) | Built once, on the final engine and viewer |
-| 7b More features | 06-M1b layout sync, 16 (several display windows), 17 (wake), 18 (fast resume, take over, Mac mute), 19-RL1 (versions) | Same final engine and viewer |
+| 7b More features | 06-M1b layout sync, 16 (several display windows), 17 (wake), 18 (fast resume, take over, Mac mute), 19-RL1 (versions), 20 (local input first, privacy curtain) | Same final engine and viewer |
 | 8 Login window | 02-M1..M5 on the Rust engine, using the S2 result or the escalation ladder | De-risked in stage 1, built on the final engine |
 | 9 Frontier | 12: R3 → R1 → R2 → R4 prototypes (designs sharpened by the desk-research notes), then production milestones for each "go" | Needs the native viewer and engine to measure honestly |
 | Release track | 19-RL2/RL3 (channels, signed feed, rollback) before WinUI daily use with 13-SEC7; RL4 with every data-format change | |
@@ -232,6 +236,17 @@ Rig (from `architecture.md`): Windows PC (Ryzen 7 9800X3D, RTX 5070), Mac mini
 M4 macOS 27.2 at 2560×1440, Honor phone, iPhone, iPad; a throttled 2.4 GHz
 profile (`clumsy` on Windows or `tc netem` on a Linux bridge). Targets and how
 each is measured: plan 08.
+
+## Review (owner decision, 2026-10-31)
+
+Every milestone gets an automated code review (the `code-review` skill at the
+level the milestone warrants) before it is considered done. The owner
+personally reviews only the risky areas: anything touching the wire format
+(`crates/protocol`, `crates/orchard-transport` packet/crypto code), TLS,
+pairing and trust (`crates/core`, `crates/device`), privileged or root code
+(the privileged daemon, the login-window helper), file handling (plan 06
+receiver and file sinks) and the security/privacy rules (plans 13, 14). Commit
+messages for those carry `[owner-review]` so they are easy to find.
 
 ## Media-path rules for every plan
 

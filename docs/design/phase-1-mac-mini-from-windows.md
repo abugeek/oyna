@@ -291,4 +291,9 @@ Answered by the owner on 2026-10-31:
 - [x] Stable and beta channels, previous version kept for one-click and
       automatic rollback, versions shown with a 12-month warning (plan 19).
 
+- [x] sRGB end to end in Phase 1; P3/HDR in Phase 3.
+- [x] Local input on the Mac wins over remote input; optional privacy curtain (plan 20).
+- [x] Automated review on every milestone; the owner reviews protocol, TLS/trust,
+      privileged code, file handling and the security/privacy rules.
+
 Nothing is open. New questions found during implementation go to the owner.

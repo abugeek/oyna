@@ -80,8 +80,12 @@ HDR; game-mode tuning; the Android and iOS hosts.
 `AllowTemporalCompression = true`, keep no reordering and `MaxFrameDelayCount = 0`
 (no B-frames, no latency added). Key frames only on request, at session start,
 and every 10 s → raise to 60 s once LTR (M3) lands. Tag colour explicitly
-(`kVTCompressionPropertyKey_ColorPrimaries/TransferFunction/YCbCrMatrix` =
-ITU_R_709_2, matching plan 04's input colour space).
+(owner decision: sRGB everywhere in Phase 1): primaries and matrix
+`ITU_R_709_2`, transfer function sRGB (`kCVImageBufferTransferFunction_sRGB`,
+VUI transfer characteristics 13), video range; ScreenCaptureKit is asked for
+sRGB (`SCStreamConfiguration.colorSpaceName = kCGColorSpaceSRGB`) so P3 Mac
+displays are converted by the display hardware; the viewer's video processor
+uses the matching colour space (plan 04).
 
 ### M2 — Still-screen refinement (Rust engine, Mac backend first)
 
