@@ -288,8 +288,26 @@ What changed from the plan while building it, in the order it was built.
   `control` is served view-only. The exporter nonce, not a host-chosen one, is
   what both ends use for OPV2 media keys; `crates/windows-host/examples/device_session.rs`
   checks that a real host's sealed datagram decrypts with the exporter keys.
-  Android and macOS still use the long-code path and are the next step: they
-  need the UniFFI bindings linked into their builds, platform keystores, and,
-  on Apple, rustls run from the core because Network.framework has no exporter. Generated bindings
+- **Native apps on the core (M7 continued).** `crates/core-ffi` now exposes a
+  sans-IO `TlsSession` (`startClientSession`, `startServerSession`, `receive`,
+  `send`, `read`, exporter bindings and `sessionKeys`) so apps that own their
+  sockets still get mutual TLS and per-session media keys. The Android viewer
+  uses it with an Android Keystore wrapping key and pairs from its TLS dialog;
+  a real Windows host and the emulator exchanged authenticated video. The
+  macOS host terminates core TLS in a proxy listener and passes the exporter
+  keys and the device's control permission to the loopback backend over the
+  `OPI2` preamble, so OPV2 stays per-session encrypted on a headless Mac. The
+  macOS viewer and the shared `apple-client-core` package have the same client
+  path; a Windows-host ↔ macOS-host/viewer comparison and video run passed.
+  iOS consumes `apple-client-core`, but its app project lives outside this
+  repository and still has to call the new helpers.
+- **Still open after M7.** The signed-record flows (introductions, revocation
+  propagation, the "added by" notice with Undo) are tested in the core but are
+  not exchanged over live sessions by any host yet. Room trust and headless
+  approvals are library-only. Windows still uses DPAPI without Windows Hello,
+  the macOS headless fallback is a mode-0600 file key, peer platform is stored
+  as unknown for comparison pairings, the host-side Windows dialog shows digits
+  without the emblem, and the real Honor/Mac mini rig still needs the
+  introduction/room/headless passes. Generated bindings
   are not committed; `crates/core-ffi/README.md` says how to produce them.
 

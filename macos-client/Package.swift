@@ -1,5 +1,10 @@
 // swift-tools-version: 5.9
+import Foundation
 import PackageDescription
+
+let packageDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+let repositoryRoot = packageDirectory.deletingLastPathComponent()
+let rustLibraryDirectory = repositoryRoot.appendingPathComponent("target/release").path
 
 let package = Package(
     name: "OrchardNativeClient",
@@ -11,6 +16,7 @@ let package = Package(
             dependencies: [.product(name: "OrchardStreamCore", package: "apple-client-core")],
             path: "Sources/OrchardNativeClient",
             linkerSettings: [
+                .unsafeFlags([rustLibraryDirectory + "/liborchardpane_core_ffi.a"]),
                 .linkedFramework("AppKit"),
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("CoreMedia"),

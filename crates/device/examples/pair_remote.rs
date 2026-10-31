@@ -1,0 +1,105 @@
+//! Pairs with a remote host and checks that a device session carries video.
+//!
+//! `cargo run -p orchardpane-device --example pair_remote -- 192.168.1.3 5901`
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use orchardpane_core::testing::MemoryKeyStore;
+use orchardpane_core::{Emblem, Platform, StoreMode};
+use orchardpane_device::{
+    connect_session, pair_with, DeviceRuntime, PairingPrompt, PairingRequest,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+struct Person;
+
+impl PairingPrompt for Person {
+    fn confirm<'a>(
+        &'a self,
+        request: PairingRequest,
+    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+        let emblem = Emblem::from_seed(&request.emblem_seed);
+        println!(
+            "compare: {} from {} emblem {:?}/{:?}",
+            request.digits, request.peer_name, emblem.shapes, emblem.colors
+        );
+        Box::pin(async { true })
+    }
+}
+
+fn hello() -> Vec<u8> {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&1u16.to_be_bytes());
+    payload.push(1); // H.264
+    payload.push(0); // TCP
+    payload.extend_from_slice(&1280u16.to_be_bytes());
+    payload.extend_from_slice(&720u16.to_be_bytes());
+    payload.extend_from_slice(&30u16.to_be_bytes());
+    payload.extend_from_slice(&8_000u32.to_be_bytes());
+    payload.push(72);
+    let mut out = Vec::with_capacity(16 + payload.len());
+    out.extend_from_slice(b"OPV1");
+    out.push(1);
+    out.push(0);
+    out.extend_from_slice(&0u16.to_be_bytes());
+    out.extend_from_slice(&0u32.to_be_bytes());
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    out.extend_from_slice(&payload);
+    out
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let host = args.next().unwrap_or_else(|| "127.0.0.1".to_string());
+    let port: u16 = args.next().map_or(5901, |p| p.parse().unwrap());
+    let address = format!("{host}:{port}");
+
+    let dir = tempfile::tempdir()?;
+    let runtime = Arc::new(DeviceRuntime::open(
+        dir.path(),
+        Arc::new(MemoryKeyStore::new()),
+        StoreMode::Personal,
+        "Windows Probe",
+        Platform::Windows,
+    )?);
+
+    let stream = TcpStream::connect(&address).await?;
+    let peer = pair_with(stream, &runtime, &Person).await?;
+    println!("paired with {}", peer.name);
+
+    let (mut tls, secrets) = connect_session(TcpStream::connect(&address).await?, &runtime).await?;
+    println!("device session open, host key {} bytes", secrets.host_key.len());
+    tls.write_all(&hello()).await?;
+
+    let mut header = [0u8; 16];
+    tls.read_exact(&mut header).await?;
+    assert_eq!(&header[..4], b"OPV1");
+    let kind = header[4];
+    let length = u32::from_be_bytes([header[12], header[13], header[14], header[15]]) as usize;
+    let mut payload = vec![0u8; length];
+    tls.read_exact(&mut payload).await?;
+    println!("first packet kind={kind} len={length} status={:?}", payload.first());
+    assert_eq!(kind, 2, "expected a hello ack");
+    assert_eq!(payload[0], 0, "host refused the stream");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut video = 0usize;
+    let mut bytes = 0usize;
+    while Instant::now() < deadline && video < 10 {
+        tls.read_exact(&mut header).await?;
+        let length = u32::from_be_bytes([header[12], header[13], header[14], header[15]]) as usize;
+        let mut payload = vec![0u8; length];
+        tls.read_exact(&mut payload).await?;
+        if header[4] == 3 {
+            video += 1;
+            bytes += length;
+        }
+    }
+    println!("received {video} video packets, {bytes} bytes over device TLS");
+    Ok(())
+}

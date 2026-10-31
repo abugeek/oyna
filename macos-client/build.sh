@@ -2,24 +2,23 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-IDENTITY="${CODE_SIGN_IDENTITY:-Apple Development: abdullohabdupattaev2002@gmail.com (K678P3DVNW)}"
-APP=".build/OrchardNativeClient.app"
+if [ -f "$HOME/.cargo/env" ]; then
+  # shellcheck disable=SC1091
+  . "$HOME/.cargo/env"
+fi
+
+cargo build -p orchardpane-core-ffi --release --manifest-path ../Cargo.toml
+
+GEN=../target/uniffi-swift
+rm -rf "$GEN"
+mkdir -p "$GEN" \
+  ../apple-client-core/Sources/OrchardStreamCore/Generated \
+  ../apple-client-core/Sources/CCoreFfi/include
+cargo run -q --manifest-path ../Cargo.toml -p orchardpane-core-ffi --features bindgen --bin uniffi-bindgen -- \
+  generate --library ../target/release/liborchardpane_core_ffi.dylib \
+  --language swift --out-dir "$GEN" --no-format
+cp "$GEN/orchardpane_core_ffi.swift" ../apple-client-core/Sources/OrchardStreamCore/Generated/
+cp "$GEN/orchardpane_core_ffiFFI.h" ../apple-client-core/Sources/CCoreFfi/include/
 
 swift build -c release
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/OrchardNativeClient "$APP/Contents/MacOS/"
-cp Info.plist "$APP/Contents/Info.plist"
-
-# App icon: actool compiles the Icon Composer file into Assets.car (Liquid Glass,
-# macOS 26+) and AppIcon.icns (macOS 13-15), and reports the Info.plist keys.
-ICON_PLIST="$(mktemp)"
-xcrun actool ../assets/brand/oyna/platforms/apple/AppIcon.icon \
-  --compile "$APP/Contents/Resources" --platform macosx \
-  --minimum-deployment-target 13.0 --app-icon AppIcon \
-  --output-partial-info-plist "$ICON_PLIST" >/dev/null
-/usr/libexec/PlistBuddy -c "Merge $ICON_PLIST" "$APP/Contents/Info.plist"
-rm -f "$ICON_PLIST"
-codesign --force --deep --sign "$IDENTITY" "$APP"
-echo "built: $(pwd)/$APP"
-echo "run: open -a \"$(pwd)/$APP\" --args 192.168.1.5 5901 2560 1440 120 80000"
+echo "built: $(pwd)/.build/release/OrchardNativeClient"

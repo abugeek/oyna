@@ -1,2 +1,4 @@
 .build/
 .swiftpm/
+Sources/OrchardStreamCore/Generated/
+Sources/CCoreFfi/include/orchardpane_core_ffiFFI.h

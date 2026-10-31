@@ -5,7 +5,7 @@ import PackageDescription
 // The Swift host links the OPV2 transport core as a static library. `build.sh`
 // builds it with Cargo before invoking SwiftPM; using an absolute -L path keeps
 // `swift build` working from any current directory.
-let packageDirectory = URL(fileURLWithPath: #file).deletingLastPathComponent()
+let packageDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let repositoryRoot = packageDirectory.deletingLastPathComponent()
 let rustLibraryDirectory = repositoryRoot.appendingPathComponent("target/release").path
 
@@ -29,6 +29,7 @@ let package = Package(
             dependencies: ["COPV2", .product(name: "OrchardStreamCore", package: "apple-client-core")],
             path: "Sources/OrchardPaneHost",
             linkerSettings: [
+                .unsafeFlags([rustLibraryDirectory + "/liborchardpane_core_ffi.a"]),
                 .unsafeFlags(["-L", rustLibraryDirectory, "-lorchardpane_transport"]),
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("VideoToolbox"),

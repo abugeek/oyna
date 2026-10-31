@@ -49,6 +49,19 @@ Opv2SenderHandle opv2_sender_new_authenticated(uint32_t session_id,
                                                const uint8_t *token,
                                                size_t token_len);
 
+/* Same, keyed by the TLS exporter media secret and its 16-byte nonce. */
+Opv2SenderHandle opv2_sender_new_authenticated_session(uint32_t session_id,
+                                                       const char *peer_ip,
+                                                       uint16_t peer_port,
+                                                       uint32_t bitrate_bps,
+                                                       uint8_t data_shards,
+                                                       uint8_t parity_shards,
+                                                       uint32_t queue_frames,
+                                                       const uint8_t *secret,
+                                                       size_t secret_len,
+                                                       const uint8_t *nonce,
+                                                       size_t nonce_len);
+
 int32_t opv2_sender_send_frame(Opv2SenderHandle sender,
                                const uint8_t *data,
                                size_t len,

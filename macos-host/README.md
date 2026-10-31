@@ -44,6 +44,29 @@ the app stores credentials in Keychain. Paired sessions keep all traffic in TLS 
 do not use the current unauthenticated OPV2 datagrams. Existing desktop clients
 need the default legacy listener on a separate host invocation/port.
 
+### Trusted-device pairing (shared core)
+
+The current path is a six-digit comparison backed by `orchardpane-core`; no
+long code is copied. Start the host with a device directory and open an offer:
+
+```sh
+.build/release/orchardpane-host --device-dir "$HOME/Library/Application Support/OrchardPane/device" \
+  --pair-device --port 5901
+```
+
+The viewer (desktop app, Android app, or the macOS viewer with `--pair`) shows
+the same six digits and four-slot emblem. The host prints the code and asks
+`Allow? [y/N]`; `--accept-pairing` skips that prompt for rig tests. After the
+comparison the host stores the viewer's identity and later sessions use mutual
+TLS with no code. `--pair-device` opens an offer for two minutes; restart or add
+a menu-bar action later to open another. `--device-dir` and `--pairing-key-file`
+are alternatives, not combinable.
+
+On a headless Mac over SSH the login Keychain is usually unavailable, so the
+core falls back to a mode-0600 `wrapping.key` in the device directory. The
+identity and trust store are still sealed; a GUI-session build uses the
+Keychain when it can.
+
 The capability extension supplies stereo 48 kHz system audio, explicit UTF-8
 clipboard transfers (64 KB), selected-display capture/input, and live frame-rate
 control. Audio is initially disabled until requested by the viewer. ScreenCaptureKit
@@ -62,9 +85,11 @@ cd macos-host
 ./build.sh
 ```
 
-`build.sh` first builds the shared Rust OPV2 transport static library
-(`cargo build -p orchardpane-transport --release`) and then links it into the
-Swift host through the `COPV2` SwiftPM target. A Rust toolchain is required:
+`build.sh` first builds the shared Rust OPV2 transport and the core library
+(`cargo build -p orchardpane-transport --release` and
+`cargo build -p orchardpane-core-ffi --release`), generates the UniFFI Swift
+bindings (not committed), and then links both into the Swift host. A Rust
+toolchain is required:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal

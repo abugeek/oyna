@@ -1,0 +1,266 @@
+import CryptoKit
+import Foundation
+import Security
+
+/// Why the shared core could not be opened or asked to do something.
+public enum CoreDeviceError: Error, LocalizedError {
+    case keyStore(String)
+    case core(String)
+    case tls(String)
+    case pairing(String)
+    case closed
+
+    public var errorDescription: String? {
+        switch self {
+        case .keyStore(let detail): return "key store: \(detail)"
+        case .core(let detail): return "core: \(detail)"
+        case .tls(let detail): return "TLS: \(detail)"
+        case .pairing(let detail): return "pairing: \(detail)"
+        case .closed: return "the connection closed"
+        }
+    }
+}
+
+/// The core's wrapping key in the macOS/iOS Keychain.
+///
+/// The core generates the Ed25519 identity; the Keychain holds the AES-256-GCM
+/// key that seals it. The raw identity key exists only in the core's memory
+/// while running.
+public final class KeychainKeyStore: PlatformKeyStore, @unchecked Sendable {
+    private let service = "dev.orchardpane.device"
+    private let account = "wrap-v1"
+
+    public init() {}
+
+    public func seal(plaintext: Data) throws -> Data {
+        let sealed = try AES.GCM.seal(plaintext, using: try wrappingKey())
+        guard let combined = sealed.combined else {
+            throw KeyStoreFailure.Unavailable(detail: "AES-GCM produced no combined box")
+        }
+        return combined
+    }
+
+    public func unseal(sealed: Data) throws -> Data {
+        do {
+            let box = try AES.GCM.SealedBox(combined: sealed)
+            return try AES.GCM.open(box, using: try wrappingKey())
+        } catch {
+            throw KeyStoreFailure.Rejected
+        }
+    }
+
+    public func authenticate(reason: String) throws {
+        // The key is sealed to this device and this app's Keychain item. A
+        // LocalAuthentication prompt for every add-device action is the next
+        // step; see docs/design/phase-0-core-and-trust.md.
+    }
+
+    private func wrappingKey() throws -> SymmetricKey {
+        if let existing = readKey() {
+            return SymmetricKey(data: existing)
+        }
+        var bytes = Data(count: 32)
+        let status = bytes.withUnsafeMutableBytes { buffer in
+            SecRandomCopyBytes(kSecRandomDefault, 32, buffer.baseAddress!)
+        }
+        guard status == errSecSuccess else {
+            throw KeyStoreFailure.Unavailable(detail: "SecRandomCopyBytes failed: \(status)")
+        }
+        let add: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: bytes,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let added = SecItemAdd(add as CFDictionary, nil)
+        guard added == errSecSuccess else {
+            throw KeyStoreFailure.Unavailable(detail: "Keychain add failed: \(added)")
+        }
+        return SymmetricKey(data: bytes)
+    }
+
+    private func readKey() -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else {
+            return nil
+        }
+        return item as? Data
+    }
+}
+
+/// A file-backed wrapping key for headless hosts where the login Keychain is
+/// unavailable over SSH. The key file is mode 0600, the same protection the
+/// existing long-code host uses for its PKCS#12 password.
+public final class FileKeyStore: PlatformKeyStore, @unchecked Sendable {
+    private let keyFile: URL
+    private var cached: SymmetricKey?
+
+    public init(directory: URL) {
+        keyFile = directory.appendingPathComponent("wrapping.key")
+    }
+
+    public func seal(plaintext: Data) throws -> Data {
+        let sealed = try AES.GCM.seal(plaintext, using: try key())
+        guard let combined = sealed.combined else {
+            throw KeyStoreFailure.Unavailable(detail: "AES-GCM produced no combined box")
+        }
+        return combined
+    }
+
+    public func unseal(sealed: Data) throws -> Data {
+        do {
+            return try AES.GCM.open(try AES.GCM.SealedBox(combined: sealed), using: try key())
+        } catch {
+            throw KeyStoreFailure.Rejected
+        }
+    }
+
+    public func authenticate(reason: String) throws {}
+
+    private func key() throws -> SymmetricKey {
+        if let cached { return cached }
+        let manager = FileManager.default
+        if let data = try? Data(contentsOf: keyFile), data.count == 32 {
+            let key = SymmetricKey(data: data)
+            cached = key
+            return key
+        }
+        var bytes = Data(count: 32)
+        let status = bytes.withUnsafeMutableBytes { buffer in
+            SecRandomCopyBytes(kSecRandomDefault, 32, buffer.baseAddress!)
+        }
+        guard status == errSecSuccess else {
+            throw KeyStoreFailure.Unavailable(detail: "SecRandomCopyBytes failed: \(status)")
+        }
+        guard manager.createFile(atPath: keyFile.path, contents: bytes,
+                                 attributes: [.posixPermissions: 0o600]) else {
+            throw KeyStoreFailure.Unavailable(detail: "cannot write \(keyFile.path)")
+        }
+        let key = SymmetricKey(data: bytes)
+        cached = key
+        return key
+    }
+}
+
+/// One core per app: identity, trust store and permissions.
+public final class CoreDevice: @unchecked Sendable {
+    public static let shared: CoreDevice = {
+        do {
+            return try CoreDevice()
+        } catch {
+            fatalError("OrchardPane device core failed to open: \(error)")
+        }
+    }()
+
+    public let core: Core
+    public let info: DeviceInfo
+
+    public init(dataDir: URL? = nil, deviceName: String? = nil) throws {
+        let directory = dataDir ?? CoreDevice.defaultDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let name = deviceName ?? ProcessInfo.processInfo.hostName
+        let keyStore: PlatformKeyStore
+        let keychain = KeychainKeyStore()
+        if let probe = try? keychain.seal(plaintext: Data([1, 2, 3])), (try? keychain.unseal(sealed: probe)) != nil {
+            keyStore = keychain
+        } else {
+            FileHandle.standardError.write(
+                Data("[device] Keychain unavailable; sealing with \(directory.path)/wrapping.key (0600)\n".utf8))
+            keyStore = FileKeyStore(directory: directory)
+        }
+        do {
+            core = try Core(
+                keyStore: keyStore,
+                dataDir: directory.path,
+                mode: .personal,
+                deviceName: String(name.prefix(64)),
+                platform: .macOs
+            )
+            info = core.thisDevice()
+        } catch let error as KeyStoreFailure {
+            throw CoreDeviceError.keyStore("\(error)")
+        } catch {
+            throw CoreDeviceError.core("\(error)")
+        }
+    }
+
+    public static func defaultDirectory() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        return base.appendingPathComponent("OrchardPane/device", isDirectory: true)
+    }
+
+    /// Starts the viewer side. The first outgoing bytes are the ClientHello.
+    public func startClient(pairing: Bool) throws -> TlsSession {
+        do {
+            return try core.startClientSession(pairing: pairing)
+        } catch {
+            throw CoreDeviceError.tls("\(error)")
+        }
+    }
+
+    /// Accepts a host connection from the accumulated ClientHello bytes.
+    /// Returns nil until the ClientHello is complete.
+    public func acceptServer(clientHello: Data) throws -> TlsSession? {
+        do {
+            return try core.startServerSession(clientHello: clientHello)
+        } catch CoreError.Incomplete {
+            return nil
+        } catch {
+            throw CoreDeviceError.tls("\(error)")
+        }
+    }
+
+    public func device(forKey key: Data) -> TrustedDevice? {
+        (try? core.trustedDevices())?.first { $0.publicKey == key }
+    }
+
+    public func allows(_ key: Data, view: Bool, control: Bool) -> Bool {
+        let permissions = Permissions(
+            view: view,
+            control: control,
+            clipboard: false,
+            files: false,
+            cast: false,
+            touchBack: false
+        )
+        return (try? core.allows(publicKey: key, permissions: permissions)) ?? false
+    }
+
+    public func openPairingOffer() throws -> Date {
+        let expiry = try core.openPairingOffer()
+        return Date(timeIntervalSince1970: TimeInterval(expiry))
+    }
+
+    public func beginPairingInitiator(channelBinding: Data) throws -> PairingStart {
+        do {
+            return try core.beginPairingInitiator(channelBinding: channelBinding)
+        } catch {
+            throw CoreDeviceError.pairing("\(error)")
+        }
+    }
+
+    public func beginPairingResponder(channelBinding: Data, commit: Data) throws -> PairingStart {
+        do {
+            return try core.beginPairingResponder(channelBinding: channelBinding, commit: commit)
+        } catch {
+            throw CoreDeviceError.pairing("\(error)")
+        }
+    }
+
+    public func finishPairing(_ session: PairingHandle) throws {
+        do {
+            _ = try core.finishPairing(session: session, kind: .personal, peerPlatform: .macOs)
+        } catch {
+            throw CoreDeviceError.pairing("\(error)")
+        }
+    }
+}

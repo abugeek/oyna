@@ -1,7 +1,7 @@
 import AppKit
 import AVFoundation
 import CoreMedia
-import Network
+import Darwin
 import VideoToolbox
 import OrchardStreamCore
 
@@ -63,57 +63,95 @@ private func splitAnnexB(_ data: Data) -> [NalUnit] {
 }
 
 private final class HostConnection {
-    private let connection: NWConnection
-    private let queue = DispatchQueue(label: "orchard.native.network")
-    private var framer = OPV1Framer()
-    private var sentHello = false
+    private let host: String
+    private let port: UInt16
     private let width: UInt16
     private let height: UInt16
     private let fps: UInt16
     private let bitrate: UInt32
     private let renderer: NativeRenderer
+    private let pairOnStart: Bool
+    private var framer = OPV1Framer()
+    private var sentHello = false
+    private var fd: Int32 = -1
+    private var channel: CoreTlsChannel?
     var onVideoSize: ((Int, Int) -> Void)?
 
-    init(host: String, port: UInt16, width: UInt16, height: UInt16, fps: UInt16, bitrate: UInt32, renderer: NativeRenderer) {
+    init(host: String, port: UInt16, width: UInt16, height: UInt16, fps: UInt16,
+         bitrate: UInt32, pairOnStart: Bool, renderer: NativeRenderer) {
+        self.host = host
+        self.port = port
         self.width = width
         self.height = height
         self.fps = fps
         self.bitrate = bitrate
+        self.pairOnStart = pairOnStart
         self.renderer = renderer
-        self.connection = NWConnection(
-            host: NWEndpoint.Host(host),
-            port: NWEndpoint.Port(rawValue: port)!,
-            using: .tcp
-        )
     }
 
     func start() {
-        connection.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            switch state {
-            case .ready:
-                log("TCP connected")
-                self.sendHello()
-                self.receive()
-            case .failed(let error):
-                log("TCP failed: \(error)")
-            case .waiting(let error):
-                log("TCP waiting: \(error)")
-            case .cancelled:
-                log("TCP cancelled")
-            default:
-                break
+        Thread.detachNewThread { [weak self] in self?.run() }
+    }
+
+    private func run() {
+        do {
+            var socket = try connectTCP()
+            let session: TlsSession
+            do {
+                session = try CoreTls.connectClient(fd: socket, core: CoreDevice.shared, pairing: false)
+            } catch {
+                closeSocket(socket)
+                guard pairOnStart else {
+                    log("device session failed: \(error)")
+                    return
+                }
+                log("host is not paired; starting the comparison")
+                let pairSocket = try connectTCP()
+                do {
+                    try CoreTls.pairClient(fd: pairSocket, core: CoreDevice.shared) { [weak self] shown in
+                        self?.askPairing(shown) ?? false
+                    }
+                } catch {
+                    log("pairing failed: \(error)")
+                    closeSocket(pairSocket)
+                    return
+                }
+                closeSocket(pairSocket)
+                socket = try connectTCP()
+                session = try CoreTls.connectClient(fd: socket, core: CoreDevice.shared, pairing: false)
             }
+            fd = socket
+            CoreTls.setTimeouts(fd: socket, seconds: 600)
+            let active = CoreTlsChannel(session: session, fd: socket)
+            channel = active
+            log("device TLS connected")
+            sendHello()
+            readLoop(active)
+        } catch {
+            log("connection failed: \(error)")
         }
-        connection.start(queue: queue)
+        closeSocket(fd)
+        fd = -1
+        channel = nil
+    }
+
+    private func connectTCP() throws -> Int32 {
+        try CoreTls.connectTCP(host: host, port: port)
+    }
+
+    private func closeSocket(_ socket: Int32) {
+        guard socket >= 0 else { return }
+        shutdown(socket, SHUT_RDWR)
+        close(socket)
     }
 
     private func send(_ data: Data) {
-        connection.send(content: data, completion: .contentProcessed { error in
-            if let error {
-                log("send failed: \(error)")
-            }
-        })
+        guard let channel else { return }
+        do {
+            try channel.writePlaintext(data)
+        } catch {
+            log("send failed: \(error)")
+        }
     }
 
     private func sendHello() {
@@ -140,30 +178,39 @@ private final class HostConnection {
                               scrollX: scrollX, scrollY: scrollY).encoded)
     }
 
-    private func receive() {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, complete, error in
-            guard let self else { return }
-            if let data, !data.isEmpty {
-                do {
-                    for packet in try self.framer.append(data) {
-                        self.handlePacket(kind: packet.kind, payload: packet.payload)
-                    }
-                } catch {
-                    log("OPV1 framing failed: \(error)")
-                    self.connection.cancel()
-                    return
+    private func readLoop(_ channel: CoreTlsChannel) {
+        while true {
+            do {
+                let data = try channel.readPlaintext()
+                if data.isEmpty { return }
+                for packet in try framer.append(data) {
+                    handlePacket(kind: packet.kind, payload: packet.payload)
                 }
-            }
-            if let error {
+            } catch {
                 log("receive failed: \(error)")
                 return
             }
-            if complete {
-                log("host closed the TCP stream")
-                return
-            }
-            self.receive()
         }
+    }
+
+    private func askPairing(_ shown: CoreConfirmation) -> Bool {
+        var allowed = false
+        DispatchQueue.main.sync {
+            let alert = NSAlert()
+            alert.messageText = "Compare the codes"
+            alert.informativeText = """
+            Check that this code and emblem match the host.
+
+            \(shown.groupedDigits)
+            \(shown.emblemGlyphs)
+
+            Only pair if they are identical.
+            """
+            alert.addButton(withTitle: "They match")
+            alert.addButton(withTitle: "They do not match")
+            allowed = alert.runModal() == .alertFirstButtonReturn
+        }
+        return allowed
     }
 
     private func handlePacket(kind: UInt8, payload: Data) {
@@ -600,6 +647,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             height: height,
             fps: fps,
             bitrate: bitrate,
+            pairOnStart: args.contains("--pair"),
             renderer: view.renderer
         )
         view.mouseHandler = { [weak self] x, y, buttons, action, scrollX, scrollY in
@@ -648,6 +696,64 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         log("application should terminate")
         return .terminateNow
     }
+}
+
+private func runSelfTest() -> Int32 {
+    let args = CommandLine.arguments
+    let positional = args.dropFirst().filter { !$0.hasPrefix("--") }
+    let host = positional.count > 0 ? positional[0] : "127.0.0.1"
+    let port = UInt16(positional.count > 1 ? positional[1] : "5901") ?? 5901
+    let pair = args.contains("--pair")
+    let accept = args.contains("--accept-pairing")
+    do {
+        var fd = try CoreTls.connectTCP(host: host, port: port)
+        let session: TlsSession
+        do {
+            session = try CoreTls.connectClient(fd: fd, core: CoreDevice.shared, pairing: false)
+        } catch {
+            guard pair else {
+                print("selftest: session failed: \(error)")
+                return 1
+            }
+            print("selftest: not paired (\(error)); starting comparison")
+            close(fd)
+            fd = try CoreTls.connectTCP(host: host, port: port)
+            try CoreTls.pairClient(fd: fd, core: CoreDevice.shared) { shown in
+                print("code \(shown.groupedDigits) emblem \(shown.emblemGlyphs)")
+                if accept { return true }
+                print("match? [y/N] ", terminator: "")
+                fflush(stdout)
+                return (readLine() ?? "").lowercased().hasPrefix("y")
+            }
+            close(fd)
+            fd = try CoreTls.connectTCP(host: host, port: port)
+            session = try CoreTls.connectClient(fd: fd, core: CoreDevice.shared, pairing: false)
+        }
+        let channel = CoreTlsChannel(session: session, fd: fd)
+        try channel.writePlaintext(
+            OPV1Packet.hello(codec: .hevc, width: 1280, height: 720, fps: 30, bitrate: 8_000).encoded
+        )
+        var framer = OPV1Framer()
+        var video = 0
+        var bytes = 0
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline && video < 10 {
+            let data = try channel.readPlaintext()
+            for packet in try framer.append(data) where packet.kind == 3 {
+                video += 1
+                bytes += packet.payload.count
+            }
+        }
+        print("selftest: \(video) video packets, \(bytes) bytes")
+        return video > 0 ? 0 : 1
+    } catch {
+        print("selftest: failed: \(error)")
+        return 1
+    }
+}
+
+if CommandLine.arguments.contains("--selftest") {
+    exit(runSelfTest())
 }
 
 private let app = NSApplication.shared

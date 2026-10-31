@@ -1,0 +1,4 @@
+module orchardpane_core_ffiFFI {
+    header "orchardpane_core_ffiFFI.h"
+    export *
+}

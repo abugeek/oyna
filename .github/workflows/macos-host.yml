@@ -6,14 +6,22 @@ on:
     paths:
       - "macos-host/**"
       - "apple-client-core/**"
+      - "macos-client/**"
       - "crates/orchard-transport/**"
+      - "crates/core/**"
+      - "crates/core-ffi/**"
+      - "crates/pairing/**"
       - "Cargo.lock"
       - ".github/workflows/macos-host.yml"
   pull_request:
     paths:
       - "macos-host/**"
       - "apple-client-core/**"
+      - "macos-client/**"
       - "crates/orchard-transport/**"
+      - "crates/core/**"
+      - "crates/core-ffi/**"
+      - "crates/pairing/**"
       - "Cargo.lock"
       - ".github/workflows/macos-host.yml"
 
@@ -34,17 +42,13 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      # Package.swift links liborchardpane_transport from the Cargo release
-      # output (build.sh does the same locally).
-      - name: Build the Rust transport library
-        working-directory: .
-        run: cargo build -p orchardpane-transport --release
-
       - name: Toolchain
         run: swift --version
 
+      # Builds the transport and core static libraries, generates the UniFFI
+      # Swift bindings (not committed), then runs `swift build -c release`.
       - name: Build (release)
-        run: swift build -c release
+        run: ./build.sh
 
       - name: Smoke test the CLI
         run: .build/release/orchardpane-host --help

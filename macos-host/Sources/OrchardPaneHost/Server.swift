@@ -134,22 +134,51 @@ private func peerIPv4(_ fd: Int32) -> String? {
 
 /// The paired macOS listener terminates TLS and proxies plaintext to a
 /// loopback backend, so `getpeername` reports 127.0.0.1. The bridge prefixes
-/// the backend stream with `OPIP` + the real client IPv4 address; consume it
-/// only when present, leaving legacy direct connections untouched.
-private func readPeerOverride(_ fd: Int32) -> String? {
-    var prefix = [UInt8](repeating: 0, count: 8)
-    let peeked = prefix.withUnsafeMutableBytes { raw -> Int in
+/// the backend stream with the real client details and, for device sessions,
+/// the TLS exporter media keys.
+///
+/// - `OPIP` + IPv4 (8 bytes): the old long-code bridge, control allowed.
+/// - `OPI2` + IPv4 + flags + secret32 + nonce16 (57 bytes): a device session.
+struct PeerOverride {
+    let address: String?
+    let control: Bool
+    let mediaSecret: Data?
+    let mediaNonce: Data?
+}
+
+private func readPeerOverride(_ fd: Int32) -> PeerOverride? {
+    var magic = [UInt8](repeating: 0, count: 4)
+    let peeked = magic.withUnsafeMutableBytes { raw -> Int in
         recv(fd, raw.baseAddress, raw.count, MSG_PEEK)
     }
-    guard peeked == 8, Data(prefix.prefix(4)) == Data("OPIP".utf8) else {
-        return nil
+    guard peeked == 4 else { return nil }
+
+    if Data(magic) == Data("OPIP".utf8) {
+        guard let consumed = readExact(fd, 8), consumed.count == 8 else { return nil }
+        return PeerOverride(address: addressString(consumed.subdata(in: 4..<8)),
+                            control: true, mediaSecret: nil, mediaNonce: nil)
     }
-    guard let consumed = readExact(fd, 8), consumed.count == 8 else {
-        return nil
+    if Data(magic) == Data("OPI2".utf8) {
+        guard let consumed = readExact(fd, 57), consumed.count == 57 else { return nil }
+        let flags = consumed[8]
+        let keys = flags & 0x02 != 0
+        return PeerOverride(
+            address: addressString(consumed.subdata(in: 4..<8)),
+            control: flags & 0x01 != 0,
+            mediaSecret: keys ? consumed.subdata(in: 9..<41) : nil,
+            mediaNonce: keys ? consumed.subdata(in: 41..<57) : nil
+        )
     }
+    return nil
+}
+
+private func addressString(_ bytes: Data) -> String? {
+    guard bytes.count == 4 else { return nil }
     var address = in_addr()
-    withUnsafeMutableBytes(of: &address) { raw in
-        consumed.copyBytes(to: raw, from: 4..<8)
+    bytes.withUnsafeBytes { raw in
+        withUnsafeMutableBytes(of: &address) { dest in
+            dest.copyMemory(from: raw)
+        }
     }
     var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
     var rawAddress = address
@@ -251,6 +280,7 @@ final class StreamServer {
     private let viewerLock = NSLock()
     private var activeViewers = 0
     private var pairedListener: PairedListener?
+    private var coreListener: CoreListener?
 
     init(options: HostOptions) {
         self.options = options
@@ -258,9 +288,33 @@ final class StreamServer {
 
     func run() throws {
         let isPaired = options.pairingKeyFile != nil
-        let listener = try makeListener(port: !isPaired ? options.port : 0,
-                                        loopback: isPaired)
+        let isDevice = options.deviceDir != nil
+        let listener = try makeListener(port: !isPaired && !isDevice ? options.port : 0,
+                                        loopback: isPaired || isDevice)
         var mediaToken: Data?
+        if isDevice {
+            var address = sockaddr_in()
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let result = withUnsafeMutablePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &length) }
+            }
+            guard result == 0 else { throw HostError.network("cannot locate private listener") }
+            let directory = options.deviceDir.map { URL(fileURLWithPath: $0) }
+            let device = try CoreDevice(dataDir: directory)
+            if options.pairDevice {
+                let expiry = try device.openPairingOffer()
+                log("device pairing offer open until \(expiry)")
+            }
+            let secure = try CoreListener(
+                port: options.port,
+                backendPort: UInt16(bigEndian: address.sin_port),
+                device: device,
+                autoAcceptPairing: options.acceptPairing
+            )
+            coreListener = secure
+            secure.start()
+            log("trusted-device sessions enabled; identity in \(directory?.path ?? CoreDevice.defaultDirectory().path)")
+        }
         if isPaired {
             var address = sockaddr_in()
             var length = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -359,15 +413,22 @@ final class ClientSession {
     private var inputFrameSize = CGSize.zero
     private var restartingMedia = false
     private var lastUplinkLog = Date.distantPast
+    /// Device-session bridge details: the exporter keys and whether this
+    /// device may inject input.
+    private let proxyControl: Bool
+    private let proxyMediaSecret: Data?
+    private let proxyMediaNonce: Data?
 
     /// An authenticated OPV2 sender reads sealed client NACKs from its UDP
     /// socket, so the client can skip the TCP control stream for repairs.
     private var udpUplinkFlags: UInt8 {
-        udpSender != nil && mediaToken?.count == 32 ? 0x01 : 0
+        guard udpSender != nil else { return 0 }
+        if proxyMediaNonce != nil { return 0x01 | 0x02 }
+        return mediaToken?.count == 32 ? 0x01 : 0
     }
 
     private func logUplinkStats(_ sender: UnsafeMutableRawPointer, final: Bool) {
-        guard mediaToken?.count == 32 else { return }
+        guard mediaToken?.count == 32 || proxyMediaSecret != nil else { return }
         var accepted: UInt64 = 0
         var rejected: UInt64 = 0
         opv2_sender_uplink_stats(sender, &accepted, &rejected)
@@ -378,12 +439,16 @@ final class ClientSession {
         self.fd = fd
         self.options = options
         self.mediaToken = mediaToken
-        self.viewOnly = options.viewOnly
+        let override = readPeerOverride(fd)
+        self.peerOverride = override?.address
+        self.proxyControl = override?.control ?? true
+        self.proxyMediaSecret = override?.mediaSecret
+        self.proxyMediaNonce = override?.mediaNonce
+        self.viewOnly = options.viewOnly || (override != nil && !(override?.control ?? true))
     }
 
     func run() {
         configureSocket()
-        peerOverride = readPeerOverride(fd)
         defer { cleanup() }
 
         guard let headerData = readExact(fd, packetHeaderSize),
@@ -631,7 +696,8 @@ final class ClientSession {
             pointHeight: Float(pointBounds.height),
             transport: udpActive ? 1 : 0,
             udpSourcePort: udpSourcePort ?? 0,
-            uplinkFlags: udpUplinkFlags
+            uplinkFlags: udpUplinkFlags,
+            sessionNonce: proxyMediaNonce
         )
 
         do {
@@ -885,7 +951,7 @@ final class ClientSession {
         let ack = encodeHelloAck(status: .ok, codec: hello.codec, width: 1280, height: 720,
             fps: UInt16(fps), displayID: selectedDisplayID == 0 ? 1 : selectedDisplayID, pointWidth: 1280, pointHeight: 720,
             transport: udpActive ? 1 : 0, udpSourcePort: udpSourcePort ?? 0,
-            uplinkFlags: udpUplinkFlags)
+            uplinkFlags: udpUplinkFlags, sessionNonce: proxyMediaNonce)
         sendPacket(type: .helloAck, flags: 0, payload: ack)
         writeLock.lock()
         ready = true
@@ -919,7 +985,20 @@ final class ClientSession {
         guard hello.useUdp, let port = hello.udpPort,
               let session = hello.udpSession, port != 0,
               let peer = peerOverride ?? peerIPv4(fd) else { return nil }
-        if let mediaToken, mediaToken.count == 32 {
+        if let secret = proxyMediaSecret, let nonce = proxyMediaNonce,
+           secret.count == 32, nonce.count == 16 {
+            udpSender = secret.withUnsafeBytes { secretBytes in
+                nonce.withUnsafeBytes { nonceBytes in
+                    peer.withCString { peerPointer in
+                        opv2_sender_new_authenticated_session(
+                            session, peerPointer, port, UInt32(max(1000, bitrate)) * 1000,
+                            10, 2, 8,
+                            secretBytes.bindMemory(to: UInt8.self).baseAddress, 32,
+                            nonceBytes.bindMemory(to: UInt8.self).baseAddress, 16)
+                    }
+                }
+            }
+        } else if let mediaToken, mediaToken.count == 32 {
             udpSender = mediaToken.withUnsafeBytes { token in
                 peer.withCString { peerPointer in
                     opv2_sender_new_authenticated(
@@ -938,7 +1017,8 @@ final class ClientSession {
             return nil
         }
         let localPort = opv2_sender_local_port(sender)
-        log("OPV2 UDP sender ready for \(peer):\(port) local:\(localPort)\(mediaToken == nil ? "" : " (AES-GCM)")")
+        let keyed = mediaToken != nil || proxyMediaSecret != nil
+        log("OPV2 UDP sender ready for \(peer):\(port) local:\(localPort)\(keyed ? " (AES-GCM)" : "")")
         return localPort
     }
 

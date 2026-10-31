@@ -54,6 +54,12 @@ struct HostOptions {
     var outPath: String = "orchardpane-selftest.h264"
     var listDisplays: Bool = false
     var pairingKeyFile: String?
+    /// Device identity/trust directory; enables paired-device sessions.
+    var deviceDir: String?
+    /// Open a pairing offer at startup for two minutes.
+    var pairDevice: Bool = false
+    /// Accept the next comparison without asking; for the test rig only.
+    var acceptPairing: Bool = false
     /// Simultaneous viewers. Each runs its own capture and encoder.
     var maxViewers: Int = 4
     /// Ask the person at this Mac before serving each viewer.
@@ -90,6 +96,10 @@ struct HostOptions {
       --hide-cursor       do not capture the pointer (default)
       --list-displays     print available displays and exit
       --pairing-key-file PATH  enable TLS 1.3 pairing; create a private key file if absent
+      --device-dir PATH   keep this Mac's device identity and trusted devices here;
+                          viewers pair by comparing a code, no long code needed
+      --pair-device       open a device-pairing offer at startup for two minutes
+      --accept-pairing    accept the next comparison without asking (test rig only)
       --max-viewers N     simultaneous viewers, one capture+encoder each (default 4, max 8)
       --require-consent   ask at this Mac before serving each viewer
       --view-only         viewers can watch but not control
@@ -223,6 +233,12 @@ struct HostOptions {
                 options.listDisplays = true
             case "--pairing-key-file":
                 options.pairingKeyFile = try nextValue(argument)
+            case "--device-dir":
+                options.deviceDir = try nextValue(argument)
+            case "--pair-device":
+                options.pairDevice = true
+            case "--accept-pairing":
+                options.acceptPairing = true
             case "--pairing-pin":
                 throw HostError.unsupported("--pairing-pin was removed because PIN pairing was not secure; use --pairing-key-file")
             case "--max-viewers":
@@ -243,6 +259,9 @@ struct HostOptions {
                 throw HostError.unsupported("unknown argument: \(argument)")
             }
             index += 1
+        }
+        if options.pairingKeyFile != nil && options.deviceDir != nil {
+            throw HostError.unsupported("choose --pairing-key-file or --device-dir, not both")
         }
         return options
     }
@@ -559,7 +578,7 @@ if options.mockStream == nil, !InputInjector.ensureAccessibility() {
     log("warning: Accessibility permission not granted — remote keyboard/mouse will be dropped until you enable it in System Settings > Privacy & Security > Accessibility")
 }
 
-let advertiser = HostAdvertiser(port: options.port, paired: options.pairingKeyFile != nil, name: options.serviceName)
+let advertiser = HostAdvertiser(port: options.port, paired: options.pairingKeyFile != nil || options.deviceDir != nil, name: options.serviceName)
 advertiser.start()
 
 let server = StreamServer(options: options)

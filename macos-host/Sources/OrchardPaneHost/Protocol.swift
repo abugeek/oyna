@@ -103,6 +103,10 @@ struct ByteWriter {
         data.append(UInt8(value & 0xFF))
     }
 
+    mutating func bytes(_ value: Data) {
+        data.append(value)
+    }
+
     mutating func i16(_ value: Int16) {
         u16(UInt16(bitPattern: value))
     }
@@ -236,6 +240,11 @@ struct HelloRequest {
         flags & 0x02 != 0
     }
 
+    /// The client can derive per-session media keys from the TLS exporter.
+    var wantsSessionKeys: Bool {
+        flags & 0x04 != 0
+    }
+
     static func parse(_ payload: Data) -> HelloRequest? {
         var reader = ByteReader(payload)
         guard let version = reader.u16(),
@@ -283,7 +292,8 @@ func encodeHelloAck(status: AckStatus,
                     pointHeight: Float,
                     transport: UInt8 = 0,
                     udpSourcePort: UInt16 = 0,
-                    uplinkFlags: UInt8 = 0) -> Data {
+                    uplinkFlags: UInt8 = 0,
+                    sessionNonce: Data? = nil) -> Data {
     var writer = ByteWriter()
     writer.u8(status.rawValue)
     writer.u8(codec)
@@ -299,6 +309,9 @@ func encodeHelloAck(status: AckStatus,
     // UDP uplink capabilities (bit 0: sealed NACK datagrams to udpSourcePort).
     // Clients that predate it read at most 24 bytes.
     writer.u8(uplinkFlags)
+    if let sessionNonce {
+        writer.bytes(sessionNonce)
+    }
     return writer.data
 }
 
