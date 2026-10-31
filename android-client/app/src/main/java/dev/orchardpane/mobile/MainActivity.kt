@@ -547,9 +547,21 @@ class MainActivity : ComponentActivity() {
             quality.maxJitterMs <= 180 -> 35L
             else -> 50L
         }.coerceAtMost(quality.maxJitterMs.toLong())
+        // Low-latency mode caps the adaptive buffer at 60 ms; the default keeps
+        // the full quality budget.
+        val lowLatency = intent.getBooleanExtra("lowLatency", false)
+        val minDelayNs = if (lowLatency) 4_000_000L else 8_000_000L
+        val maxDelayNs = if (lowLatency) {
+            minOf(quality.maxJitterMs * 1_000_000L, 60_000_000L)
+        } else {
+            quality.maxJitterMs * 1_000_000L
+        }
         val clock = PlaybackClock(
-            maxDelayNs = quality.maxJitterMs * 1_000_000L,
+            minDelayNs = minDelayNs,
+            maxDelayNs = maxDelayNs,
             initialDelayNs = initialJitterMs * 1_000_000L,
+            // Opt-in: the A/V anchor trades video delay for audio sync.
+            avAnchorEnabled = intent.getBooleanExtra("avAnchor", false),
         )
         playbackClock = clock
         currentHostFps = quality.fps
@@ -901,6 +913,7 @@ class MainActivity : ComponentActivity() {
         // that says what the viewer actually sees.
         val glassPts = telemetry?.scheduledVideoPts(now) ?: Long.MIN_VALUE
         val slot = telemetry?.scheduledVideoSlot(now)
+        val slotPts = slot?.first ?: Long.MIN_VALUE
         val slotAgeMs = if (slot != null) (now - slot.second) / 1_000_000 else -1
         val offsetMs = if (videoPts != Long.MIN_VALUE) {
             (sync.hostPtsUs - videoPts) / 1_000.0
@@ -916,6 +929,18 @@ class MainActivity : ComponentActivity() {
             (sync.headPtsUs - glassPts) / 1_000.0
         } else {
             Double.NaN
+        }
+        // The frame actually on screen is the slot's frame. glassPts advances
+        // inside the slot and overstates content time by the slot age.
+        val slotOffsetMs = if (slotPts != Long.MIN_VALUE) {
+            (sync.hostPtsUs - slotPts) / 1_000.0
+        } else {
+            Double.NaN
+        }
+        if (!slotOffsetMs.isNaN() && audioTsAgeMs <= 500) {
+            // A stale hardware timestamp after the sound stops must not keep
+            // feeding the anchor old offsets (and video delay) forever.
+            playbackClock?.onAvOffsetSample(slotOffsetMs)
         }
         avHud = if (glassOffsetMs.isNaN()) {
             ""
