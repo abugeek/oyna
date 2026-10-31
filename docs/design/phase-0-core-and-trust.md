@@ -356,6 +356,16 @@ What changed from the plan while building it, in the order it was built.
   "Remember", which stores the visitor as a personal device after the unlock.
   The Android room panel stores a salted admin PIN and requires it before
   clearing room pairings.
+- **Stabilization after M10.** The iOS UI suite pairs through the shipping
+  device path (the Simulator skips the unusable LocalAuthentication prompt) and
+  all nine tests pass. Trust listing and revocation were exercised on the macOS
+  host and in the desktop sharing panel; the latter exposed a synchronous Tauri
+  command that deadlocked on the Windows Hello prompt and is now async. The
+  Android room-PIN clear was driven by hand (wrong PIN refused, right PIN
+  cleared), and the desktop showed clear errors for a stopped host and a wrong
+  pairing code. One-off hints now describe the host person's control choice,
+  the ten-second delay and the hour cap, and a headless Windows host honours the
+  control bit in the signed approval.
 - **Platform key stores (M10).** Windows now wraps a random AES-GCM key with a
   persisted CNG key from the Microsoft Platform Crypto Provider (TPM), keeps
   draft-DPAPI blobs readable, and falls back to DPAPI when TPM wrapping is not

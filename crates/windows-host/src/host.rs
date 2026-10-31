@@ -376,6 +376,16 @@ async fn handle_connection(
                 if !allowed {
                     return Err("the host person refused one-off access".to_string());
                 }
+                if args.headless {
+                    // A headless approval is signed with the permissions the
+                    // approving device chose; serve the same control the macOS
+                    // host grants instead of always forcing view-only.
+                    if let Some(device) = args.device.as_ref() {
+                        if let Ok(trust) = device.runtime().trust().lock() {
+                            allow_control = trust.allows(&one.peer_key, Permissions::CONTROL);
+                        }
+                    }
+                }
                 if !args.headless && consent::ask_remember(peer) {
                     let name = format!("Guest at {}", peer.ip());
                     if let Some(device) = args.device.as_ref() {

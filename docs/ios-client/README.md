@@ -41,34 +41,37 @@ uses the repository's existing Rust OPV2 receiver. No third-party Swift framewor
 
 The upgraded **macOS host** supplies pairing, audio, clipboard, and display
 selection. The updated **Windows NVENC host** supplies audio, clipboard, and a
-single display, and now supports opt-in pinned TLS 1.3 pairing via
-`--pairing-key-file`. Without that flag it runs in trusted-LAN Compatibility
-mode, which remains the default. Older hosts continue to work in Compatibility
-mode; unavailable features are omitted from the viewer menu. Compatibility
-traffic, including input and clipboard if offered by a host, is unencrypted.
+single display. Both hosts pair a device by comparing a six-digit code and a
+four-slot emblem: start pairing on the host, choose **Pair with this host** in
+the app, and confirm that both screens match. Without a device store the hosts
+fall back to trusted-LAN Compatibility mode; unavailable features are omitted
+from the viewer menu, and Compatibility traffic (including input and clipboard
+if offered) is unencrypted.
 
-Build the macOS host, then enable pairing:
+Build the macOS host, then start it with a device store and an open offer:
 
 ```sh
 bash macos-host/build.sh
 macos-host/.build/release/orchardpane-host --port 5901 --show-cursor \
-  --name 'My Mac' \
-  --pairing-key-file "$HOME/Library/Application Support/OrchardPane/pairing.key"
+  --name 'My Mac' --device-dir "$HOME/Library/Application Support/OrchardPane/device" \
+  --pair-device
 ```
 
-The host creates the private pairing file and an adjacent `.identity` directory.
-Transfer the pairing code through a trusted channel and paste it into the app's
-**Host pairing code** field. Save/Connect stores the credential in Keychain;
-Forget removes it. Keep the host file and identity directory private and out of
-source control. Pairing on the host requires macOS 15+; legacy hosting still
-supports macOS 13+. Rotating the token requires removing/recreating the pairing
-file while preserving `.identity`, then pairing every client again. Replacing
-`.identity` changes the host pin and also requires re-pairing.
+The host keeps its identity and the trusted-device group in `--device-dir`.
+Pairing on the host requires macOS 15+; legacy hosting still supports macOS
+13+. Revoking a device from the host, or from the desktop sharing panel, removes
+it from the group; it must pair again.
 
-Paired OPV2 media is authenticated and encrypted with AES-256-GCM, using a key
-derived from the pairing token with HKDF-SHA256. Each datagram carries a sender
-counter; the header and counter are authenticated, and the receiver enforces a
-replay window. Legacy Compatibility mode keeps plaintext OPV2 for older hosts.
+The macOS host's `--pairing-key-file` mode is the old long-code path (`OPA1`).
+The iOS app upgrades a long code with `OPA2`, so use `--device-dir` with the iOS
+app or a host that understands `OPA2` (the Windows and Android hosts). The
+desktop viewers still accept `--pairing-key-file`.
+
+Paired OPV2 media is authenticated and encrypted with AES-256-GCM, using keys
+derived from the TLS exporter for device sessions (or from the pairing token for
+legacy long-code sessions). Each datagram carries a sender counter; the header
+and counter are authenticated, and the receiver enforces a replay window.
+Legacy Compatibility mode keeps plaintext OPV2 for older hosts.
 
 ## Simulator
 
@@ -111,7 +114,7 @@ macos-host/.build/release/orchardpane-host --encodetest --codec h264 \
   --seconds 3 --fps 30 --out /tmp/orchard-test.h264
 macos-host/.build/release/orchardpane-host --mock-stream /tmp/orchard-test.h264 \
   --codec h264 --fps 30 --port 15903 --name 'OrchardPane Mock' \
-  --pairing-key-file /tmp/orchard-pairing.key
+  --device-dir /tmp/orchard-device --pair-device
 ```
 
 The enhanced mock emits a quiet stereo tone, two mock displays, and deterministic
@@ -127,7 +130,10 @@ first build for a new device registers its UDID with the team automatically when
 Xcode is signed in to that account.
 
 ```sh
-# Paired host: import through the app's container, then delete the import file.
+# Device host with an offer open: pair by comparing the code and emblem.
+PAIR_DEVICE=1 bash docs/ios-client/run-device.sh DEVICE_ID 192.168.1.4 5901 h264
+
+# OPA2 long-code host: import the code, upgrade once, then delete it.
 PAIRING_FILE='/absolute/private/pairing.key' \
   bash docs/ios-client/run-device.sh DEVICE_ID 192.168.1.4 5901 h264
 
@@ -135,16 +141,18 @@ PAIRING_FILE='/absolute/private/pairing.key' \
 bash docs/ios-client/run-device.sh DEVICE_ID 192.168.1.5 5901 hevc
 ```
 
-The helper uses Compatibility mode when `PAIRING_FILE` is absent. The connection
-form itself defaults to paired mode. Connections default to **automatic
-quality**: the shared policy chooses resolution, frame rate, codec, and
-bitrate from the device and network, and the form exposes
+The helper uses Compatibility mode when neither `PAIR_DEVICE` nor `PAIRING_FILE`
+is set. The connection form itself defaults to paired mode. A long code only
+upgrades on hosts that speak `OPA2` (Windows and Android); the macOS host's
+`--pairing-key-file` mode speaks `OPA1`, so use `--device-dir` there. Connections
+default to **automatic quality**: the shared policy chooses resolution, frame
+rate, codec, and bitrate from the device and network, and the form exposes
 `Saver / Balanced / Quality / Latency` instead of raw knobs. Manual controls
 live under Advanced when Automatic quality is off.
 
 Launch flags for diagnostics/testing are `--host`, `--port`,
 `--codec h264|hevc|av1`, `--autoconnect`, `--legacy`, `--udp`, `--no-reconnect`,
-`--pairing-document NAME`, `--diagnostics`, `--intent saver|balanced|quality|latency`,
+`--pairing-document NAME`, `--pairing-file PATH`, `--pair-device`, `--diagnostics`, `--intent saver|balanced|quality|latency`,
 `--policy-shadow`, `--policy-active`, and `--legacy-quality`. Any explicit
 `--width`, `--height`, `--fps`, `--bitrate`, or `--quality` argument also keeps
 manual settings, so existing test harnesses are unchanged. `--diagnostics`

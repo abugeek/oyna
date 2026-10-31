@@ -291,14 +291,57 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   Android's one-off socket timeout was raised to match.
 - **Room admin PIN.** The Android host stores a salted SHA-256 PIN and requires
   it before clearing room pairings. The PIN-set dialog was exercised on the
-  emulator (`roomPinSalt`/`roomPinHash` appeared in `orchard_host` preferences);
-  the clear operation is covered by the core store tests.
+  emulator (`roomPinSalt`/`roomPinHash` appeared in `orchard_host` preferences).
+  The clear flow was then driven by hand: a wrong PIN showed "Wrong room admin
+  PIN." and left the room store untouched; the right PIN showed
+  "Cleared 0 room pairing(s)." and created `files/room/identity.sealed` and
+  `files/room/trust.sealed`.
 - **Repeated introduce prompt fixed.** Every new iOS session used to call the
   trust-record sync, which asks for the device passcode/biometrics. A cancelled
   prompt or an early disconnect then restarted the session, prompting again, so
   the person saw an endless "Introduce your devices" loop. The app now asks at
   most once per app run per host, skips the prompt entirely when there is
   nothing to introduce, and runs the sync off the media read path.
+
+## Stabilization pass (after M10)
+
+- **iOS Simulator pairing.** Pairing hung for two minutes in the Simulator:
+  `finishPairing` calls `TrustStore::add_paired`, which asks the platform key
+  store to authenticate, and the Simulator's LocalAuthentication prompt cannot
+  be answered by a UI test. `KeychainKeyStore.authenticate` now returns
+  immediately for `targetEnvironment(simulator)`; device builds still require
+  the passcode/biometric unlock.
+- **iOS UI suite.** The paired UI test now drives the shipping device-pairing
+  path against a `--device-dir --pair-device --accept-pairing` fixture on port
+  15908, passes `--pair-device` so an earlier test's saved hosts cannot fold the
+  form away, and relaunches with `--diagnostics` (the old test expected
+  `decodedFrames` without the flag). The harness uninstalls the app first and
+  no longer copies a long-code document into Documents. All 9 UI tests pass,
+  including `testPairedAudioClipboardDisplaysAndLandscape`.
+- **Trust list and revoke (macOS host).** After pairing the Simulator app,
+  `orchardpane-host --list-devices --device-dir /tmp/verify-trust` printed
+  `abdullahs-mac-mini.local  macOs  paired  Permissions(view/control/clipboard/files)`.
+  `--revoke-device` emptied the list. A running host keeps its in-memory store,
+  so after a reload the revoked client was refused with
+  `invalid peer certificate: ApplicationVerificationFailure`.
+- **Desktop trust list and revoke.** The sharing panel listed two trusted
+  devices and Revoke asked for Windows Hello. The first attempt froze the whole
+  window: `revoke_device` was a synchronous Tauri command, and joining the WinRT
+  consent prompt on the main thread deadlocks. The command is now async and runs
+  the blocking part in `spawn_blocking`; the second attempt stayed responsive,
+  the Hello prompt completed, and the list dropped from 2 to 1.
+- **Connection errors.** Connecting the desktop to a stopped host showed
+  "Nothing is listening on 192.168.1.3. Open OrchardPane on that computer and
+  start hosting, then try again." with Try again/Close. A deliberately altered
+  long code was refused by the host (`handshake failure`) and the desktop showed
+  "The pairing code was not accepted. Check the code shown on 192.168.1.3 (Host
+  tab) and try again. Codes change when the host restarts."
+- **One-off and Remember text.** The desktop and Android one-off hints no longer
+  promise view-only/unremembered sessions; both now describe the host person's
+  choice, the 10-second control delay and the one-hour cap. The Windows consent
+  dialog says control starts after 10 seconds, the Android notification says the
+  same, and a headless Windows host now honours the control bit in the signed
+  approval instead of always serving view-only (matching the macOS host).
 
 ## Not checked on hardware
 

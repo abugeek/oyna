@@ -263,9 +263,12 @@ pub(crate) fn list_device_trust(
 
 /// Revokes a device here. The signed record is sent to the rest of the group
 /// on their next session.
+///
+/// Async and off the UI thread: revoking asks for Windows Hello, and joining
+/// the WinRT prompt on the main thread deadlocks the whole window.
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)]
-pub(crate) fn revoke_device(
+pub(crate) async fn revoke_device(
     app: AppHandle,
     state: tauri::State<'_, DeviceState>,
     public_key: Vec<u8>,
@@ -275,18 +278,22 @@ pub(crate) fn revoke_device(
         .try_into()
         .map_err(|_| "a device key must be 32 bytes".to_string())?;
     let runtime = state.runtime(&app)?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs());
-    let record = {
-        let mut trust = runtime
-            .trust()
-            .lock()
-            .map_err(|_| "device state poisoned".to_string())?;
-        trust
-            .revoke(&key, runtime.identity(), now)
-            .map_err(|error| format!("revoke: {error}"))?
-    };
-    tracing::info!(bytes = record.encode().len(), "device revoked");
-    Ok(())
+    tauri::async_runtime::spawn_blocking(move || {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_secs());
+        let record = {
+            let mut trust = runtime
+                .trust()
+                .lock()
+                .map_err(|_| "device state poisoned".to_string())?;
+            trust
+                .revoke(&key, runtime.identity(), now)
+                .map_err(|error| format!("revoke: {error}"))?
+        };
+        tracing::info!(bytes = record.encode().len(), "device revoked");
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("revoke task: {error}"))?
 }

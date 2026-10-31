@@ -20,6 +20,8 @@ if [[ -n "${PAIRING_FILE:-}" ]]; then
     --destination Documents/pairing.key --domain-type appDataContainer \
     --domain-identifier dev.orchardpane.mobile
   CONNECTION_ARGS=(--pairing-document pairing.key)
+elif [[ "${PAIR_DEVICE:-0}" == "1" ]]; then
+  CONNECTION_ARGS=(--pair-device)
 fi
 APP_ARGS=(--host "$HOST_ADDRESS" --port "$HOST_PORT" \
   --codec "$HOST_CODEC" "${CONNECTION_ARGS[@]}" --autoconnect)

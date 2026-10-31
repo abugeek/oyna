@@ -143,8 +143,9 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit, onPair }) 
             style={{ marginTop: 2 }}
           />
           <span>
-            Request one-off access without pairing. The host asks its person;
-            the session is view-only, ends after an hour, and is not remembered.
+            Request one-off access without pairing. The host person decides
+            whether you can control; control starts after 10 seconds. The
+            session ends after an hour. The host may remember this device.
           </span>
         </label>
 

@@ -1,11 +1,14 @@
-//! The Windows key store: DPAPI, scoped to the signed-in user.
+//! The Windows key store: a TPM/CNG AES-GCM key, with DPAPI as the fallback.
 //!
-//! DPAPI seals the identity key under a key derived from the user's logon
-//! credentials, so another user, or the same disk on another machine, cannot
-//! open it. It is not hardware-backed; a TPM-backed CNG key is the next step.
-//! There is also no unlock prompt yet: [`KeyStore::authenticate`] succeeds, so
-//! on Windows adding a device is protected by being signed in and by the
-//! comparison on both screens, not by Windows Hello.
+//! On a machine with a usable TPM, a persisted CNG key wraps a random AES-256
+//! key that seals the identity, so the raw identity key only exists in memory
+//! while the app runs. Blobs carry a TPM marker; a legacy DPAPI blob still
+//! unseals through the fallback when no TPM is available.
+//!
+//! [`KeyStore::authenticate`] asks for Windows Hello when the device supports
+//! it, so adding or removing a device requires the person's approval. When
+//! Hello is unavailable it logs that fact and continues, because a desktop
+//! without a PIN or biometrics would otherwise be unable to pair at all.
 
 #![allow(unsafe_code, clippy::undocumented_unsafe_blocks)]
 

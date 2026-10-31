@@ -61,7 +61,7 @@ pub fn ask(peer: SocketAddr) -> Decision {
     let title_wide = wide(&title);
     let body = wide(&format!(
         "{peer} wants to view this screen.\n\n\
-         Yes = allow viewing and control\n\
+         Yes = allow viewing and control (control starts after 10 seconds)\n\
          No = allow viewing only\n\
          Cancel = refuse"
     ));

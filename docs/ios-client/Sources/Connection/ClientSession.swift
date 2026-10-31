@@ -58,6 +58,11 @@ final class ClientSession {
             settings = host.settings
             profileName = host.name
         }
+        // A pairing document imported on this launch, or the long code kept for
+        // a host that has not upgraded yet, drives the OPA2 upgrade.
+        if let stored = PairingStore.load(id: settings.id) {
+            pairingCode = String(data: stored, encoding: .utf8) ?? ""
+        }
     }
 
     func connect() {
@@ -201,6 +206,12 @@ final class ClientSession {
             self.updateConstraints()
             do { try self.saveCurrentHost() }
             catch { self.notice = error.localizedDescription }
+            // The code has done its job: the host and this device now hold each
+            // other's identities, so later sessions use device TLS.
+            if !self.pairingCode.isEmpty {
+                self.pairingCode = ""
+                try? PairingStore.delete(id: self.settings.id)
+            }
         }, onFrame: { [weak self] frame in
             guard let self, self.generation == id, self.attemptID == attempt else { return }
             try self.presenter.display(frame)

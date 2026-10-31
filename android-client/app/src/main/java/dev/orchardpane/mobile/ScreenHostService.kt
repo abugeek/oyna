@@ -655,7 +655,7 @@ class ScreenHostService : Service() {
         }
         val notification = Notification.Builder(this, CONSENT_CHANNEL)
             .setContentTitle("$peer wants to view this screen")
-            .setContentText("Allow control, watch only, remember, or refuse. Refuses in 25 seconds.")
+            .setContentText("Allow control (from 10 seconds), watch only, remember, or refuse. Refuses in 25 seconds.")
             .setSmallIcon(R.drawable.ic_stat_orchardpane)
             .setTimeoutAfter(26_000)
             .setCategory(Notification.CATEGORY_CALL)

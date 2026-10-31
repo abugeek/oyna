@@ -9,7 +9,7 @@
  <string name="console_connect">Connect</string>
  <string name="console_options">Connection options</string>
  <string name="console_one_off">Ask for one-off access</string>
- <string name="console_one_off_hint">For a host you have not paired with. The host asks its person; the session is view only, ends after an hour, and is not remembered.</string>
+ <string name="console_one_off_hint">For a host you have not paired with. The host person decides whether you can control; control starts after 10 seconds, the session ends after an hour, and the host may remember this device.</string>
  <string name="console_devices">Nearby devices</string>
  <string name="console_discovering">Looking for devices on your network…</string>
  <string name="console_this_device">This device</string>

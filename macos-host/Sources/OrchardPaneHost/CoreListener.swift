@@ -119,8 +119,10 @@ final class CoreListener {
                     log("one-off request from \(peer) has no identity certificate")
                     return
                 }
+                let mayControl: Bool
                 if acceptOneOff {
                     log("auto-accepting one-off access from \(peer)")
+                    mayControl = true
                 } else {
                     let request: Data
                     do {
@@ -139,15 +141,18 @@ final class CoreListener {
                         return
                     }
                     log("a trusted device approved one-off access from \(peer)")
+                    // The approval carries the permissions the approving device
+                    // chose; serve the same control bit the Windows host does.
+                    mayControl = device.allows(requester, view: true, control: true)
                 }
-                log("one-off session with \(peer): view only, one hour at most")
+                log("one-off session with \(peer): \(mayControl ? "control after ten seconds" : "watch only"), one hour at most")
                 try bridge(
                     session: session,
                     fd: fd,
                     peer: peer,
-                    control: true,
+                    control: mayControl,
                     keys: keys,
-                    controlDelay: true,
+                    controlDelay: mayControl,
                     timeLimit: 3_600
                 )
                 return
