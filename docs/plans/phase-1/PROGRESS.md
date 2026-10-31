@@ -77,7 +77,10 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Open blockers
 
-- TCC (Screen Recording, Accessibility) for a new app bundle needs the owner at
-  the keyboard; runtime capture tests run through the CLI host meanwhile.
+- TCC is granted for `dev.oyna.hostapp` (one switch in Device Control and Data
+  Access, one in Screen & System Audio Recording); the launchd-started app
+  captures, advertises and listens on 5901 with no terminal.
+- The Mac's display locks when idle, so any rig run that needs live capture has
+  to be done with someone signed in.
 - `windows-app/` does not exist yet; WinUI work starts from the plan.
 - PC `gh` token invalid; source is synced from this Mac instead of GitHub.
