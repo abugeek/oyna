@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Builds the menu-bar app: the Swift host kit, then the Xcode project, then a
+# stable signature (a new ad-hoc signature on every build would drop the
+# Screen Recording grant, SCStreamErrorDomain -3801).
+set -euo pipefail
+cd "$(dirname "$0")"
+
+if [ -f "$HOME/.cargo/env" ]; then
+  # shellcheck disable=SC1091
+  . "$HOME/.cargo/env"
+fi
+
+../build.sh
+
+command -v xcodegen >/dev/null 2>&1 || {
+  echo "xcodegen not found: brew install xcodegen" >&2
+  exit 1
+}
+
+xcodegen generate --quiet
+
+CONFIGURATION="${CONFIGURATION:-Release}"
+DERIVED="$(pwd)/.build"
+xcodebuild \
+  -project OynaHostApp.xcodeproj \
+  -scheme OynaHostApp \
+  -configuration "$CONFIGURATION" \
+  -derivedDataPath "$DERIVED" \
+  CODE_SIGNING_ALLOWED=NO \
+  build
+
+APP="$DERIVED/Build/Products/$CONFIGURATION/Oyna Host.app"
+if [ ! -d "$APP" ]; then
+  echo "expected app at $APP" >&2
+  exit 1
+fi
+
+if [ -n "${OYNA_CODESIGN_IDENTITY:-}" ]; then
+  codesign --force --deep --sign "$OYNA_CODESIGN_IDENTITY" \
+    --identifier dev.oyna.hostapp "$APP"
+  codesign --verify --deep --strict "$APP"
+fi
+
+echo
+echo "built: $APP"
+echo "install: cp -R \"$APP\" /Applications/"

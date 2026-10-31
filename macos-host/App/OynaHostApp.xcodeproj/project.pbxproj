@@ -1,0 +1,395 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		7890E361A0CB404D56CB0AF9 /* HostEngineProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48024B713933045D21F13D9E /* HostEngineProtocol.swift */; };
+		962E809DEB0EE321EE5647F9 /* OynaHostKit in Frameworks */ = {isa = PBXBuildFile; productRef = 75B7F3499A3CF3A495D56DCC /* OynaHostKit */; };
+		CAD0F1C8E8B5AB515AFADEE5 /* SwiftKitEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57E976979ED0AAEF5D86138B /* SwiftKitEngine.swift */; };
+		CE1AA0759F247F9DC012744A /* MenuContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F2D206E9995F434741784A6 /* MenuContent.swift */; };
+		F8BF58339B524A7271FF9335 /* HostApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B8FA39B1C2FFEFEECCF76EE /* HostApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		48024B713933045D21F13D9E /* HostEngineProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostEngineProtocol.swift; sourceTree = "<group>"; };
+		57E976979ED0AAEF5D86138B /* SwiftKitEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftKitEngine.swift; sourceTree = "<group>"; };
+		5B8FA39B1C2FFEFEECCF76EE /* HostApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostApp.swift; sourceTree = "<group>"; };
+		7F2D206E9995F434741784A6 /* MenuContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuContent.swift; sourceTree = "<group>"; };
+		8B7DA467DEE5DA315EEADB5C /* OynaHostApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OynaHostApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E7E6A2256FE1E1414830A25F /* macos-host */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "macos-host"; path = ..; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		27F1BD8951B19795FDDB4F77 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				962E809DEB0EE321EE5647F9 /* OynaHostKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		03FC3E9F7A6FD314565FE15A /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				E7E6A2256FE1E1414830A25F /* macos-host */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		12B8846A8CD21E479ED3AE6B /* HostApp */ = {
+			isa = PBXGroup;
+			children = (
+				5B8FA39B1C2FFEFEECCF76EE /* HostApp.swift */,
+				7F2D206E9995F434741784A6 /* MenuContent.swift */,
+				7F4EFCBAB79B1B73EB9661EC /* Engine */,
+			);
+			path = HostApp;
+			sourceTree = "<group>";
+		};
+		435373C209BDDD23B4CF71EC /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				8B7DA467DEE5DA315EEADB5C /* OynaHostApp.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		5EE74ECBDA50535E706CACC6 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				12B8846A8CD21E479ED3AE6B /* HostApp */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		7F4EFCBAB79B1B73EB9661EC /* Engine */ = {
+			isa = PBXGroup;
+			children = (
+				48024B713933045D21F13D9E /* HostEngineProtocol.swift */,
+				57E976979ED0AAEF5D86138B /* SwiftKitEngine.swift */,
+			);
+			path = Engine;
+			sourceTree = "<group>";
+		};
+		DD8CAB673AAF1F3A4123A849 = {
+			isa = PBXGroup;
+			children = (
+				03FC3E9F7A6FD314565FE15A /* Packages */,
+				5EE74ECBDA50535E706CACC6 /* Sources */,
+				435373C209BDDD23B4CF71EC /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		80A3EE8A1152D6B2292D0EA1 /* OynaHostApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EE9F4925A096FDD7C53A9F2C /* Build configuration list for PBXNativeTarget "OynaHostApp" */;
+			buildPhases = (
+				D40DEBA7BEB2D4AE782C806A /* Sources */,
+				27F1BD8951B19795FDDB4F77 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OynaHostApp;
+			packageProductDependencies = (
+				75B7F3499A3CF3A495D56DCC /* OynaHostKit */,
+			);
+			productName = OynaHostApp;
+			productReference = 8B7DA467DEE5DA315EEADB5C /* OynaHostApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		FEB2AFA9A10C701028A5EF7E /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = FAB3A7C01D98386B990B35F6 /* Build configuration list for PBXProject "OynaHostApp" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = DD8CAB673AAF1F3A4123A849;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				A06A9306691713ED49EAE87D /* XCLocalSwiftPackageReference ".." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 435373C209BDDD23B4CF71EC /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				80A3EE8A1152D6B2292D0EA1 /* OynaHostApp */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		D40DEBA7BEB2D4AE782C806A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F8BF58339B524A7271FF9335 /* HostApp.swift in Sources */,
+				7890E361A0CB404D56CB0AF9 /* HostEngineProtocol.swift in Sources */,
+				CE1AA0759F247F9DC012744A /* MenuContent.swift in Sources */,
+				CAD0F1C8E8B5AB515AFADEE5 /* SwiftKitEngine.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		1C5F25CC155DBD6566479F51 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LIBRARY_SEARCH_PATHS = (
+					"$(SRCROOT)/../../target/release",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				OTHER_LDFLAGS = (
+					"-loyna_transport",
+					"$(SRCROOT)/../../target/release/liboyna_core_ffi.a",
+					"-framework ScreenCaptureKit",
+					"-framework VideoToolbox",
+					"-framework CoreMedia",
+					"-framework CoreVideo",
+					"-framework CoreGraphics",
+					"-framework CoreText",
+					"-framework ApplicationServices",
+					"-framework AppKit",
+					"-framework Network",
+					"-framework Security",
+				);
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		5E6017648CBA226161C38514 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				INFOPLIST_FILE = Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.oyna.hostapp;
+				PRODUCT_NAME = "Oyna Host";
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		D0E26FD8E3A0B59BEABCCCA7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LIBRARY_SEARCH_PATHS = (
+					"$(SRCROOT)/../../target/release",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_LDFLAGS = (
+					"-loyna_transport",
+					"$(SRCROOT)/../../target/release/liboyna_core_ffi.a",
+					"-framework ScreenCaptureKit",
+					"-framework VideoToolbox",
+					"-framework CoreMedia",
+					"-framework CoreVideo",
+					"-framework CoreGraphics",
+					"-framework CoreText",
+					"-framework ApplicationServices",
+					"-framework AppKit",
+					"-framework Network",
+					"-framework Security",
+				);
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		E28F987953D1E3822876EB8B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				INFOPLIST_FILE = Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.oyna.hostapp;
+				PRODUCT_NAME = "Oyna Host";
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		EE9F4925A096FDD7C53A9F2C /* Build configuration list for PBXNativeTarget "OynaHostApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E6017648CBA226161C38514 /* Debug */,
+				E28F987953D1E3822876EB8B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		FAB3A7C01D98386B990B35F6 /* Build configuration list for PBXProject "OynaHostApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D0E26FD8E3A0B59BEABCCCA7 /* Debug */,
+				1C5F25CC155DBD6566479F51 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A06A9306691713ED49EAE87D /* XCLocalSwiftPackageReference ".." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		75B7F3499A3CF3A495D56DCC /* OynaHostKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = OynaHostKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = FEB2AFA9A10C701028A5EF7E /* Project object */;
+}

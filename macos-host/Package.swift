@@ -42,13 +42,13 @@ let package = Package(
         .target(
             name: "OynaHostKit",
             dependencies: ["COYN2", .product(name: "OynaStreamCore", package: "apple-client-core")],
-            path: "Sources/OynaHostKit",
-            linkerSettings: hostLinkerSettings
+            path: "Sources/OynaHostKit"
         ),
         .executableTarget(
             name: "OynaHost",
             dependencies: ["OynaHostKit"],
-            path: "Sources/OynaHost"
+            path: "Sources/OynaHost",
+            linkerSettings: hostLinkerSettings
         )
     ]
 )

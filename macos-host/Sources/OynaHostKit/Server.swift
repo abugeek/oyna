@@ -287,6 +287,9 @@ public final class StreamServer {
     private var coreListener: CoreListener?
     private var device: CoreDevice?
     private var approvals: ApprovalRelay?
+    private let listenerLock = NSLock()
+    private var listenerFD: Int32 = -1
+    private var shuttingDown = false
 
     public init(options: HostOptions) {
         self.options = options
@@ -297,6 +300,14 @@ public final class StreamServer {
         let isDevice = options.deviceDir != nil
         let listener = try makeListener(port: !isPaired && !isDevice ? options.port : 0,
                                         loopback: isPaired || isDevice)
+        listenerLock.lock()
+        listenerFD = listener
+        let alreadyStopped = shuttingDown
+        listenerLock.unlock()
+        if alreadyStopped {
+            close(listener)
+            return
+        }
         var mediaToken: Data?
         if isDevice {
             var address = sockaddr_in()
@@ -349,6 +360,10 @@ public final class StreamServer {
         log("waiting for a client...")
 
         while true {
+            listenerLock.lock()
+            let stopped = shuttingDown
+            listenerLock.unlock()
+            if stopped { break }
             let clientFD = acceptClient(listener)
             if clientFD < 0 {
                 continue
@@ -376,6 +391,25 @@ public final class StreamServer {
                 self.viewerLock.unlock()
             }
         }
+        coreListener?.stop()
+        pairedListener?.stop()
+        log("host stopped")
+    }
+
+    /// Closes the accept socket so a blocking `run()` returns. Safe to call
+    /// from any thread and more than once; the menu-bar app uses it for Stop.
+    public func shutdown() {
+        listenerLock.lock()
+        shuttingDown = true
+        let fd = listenerFD
+        listenerFD = -1
+        listenerLock.unlock()
+        if fd >= 0 {
+            Darwin.shutdown(fd, SHUT_RDWR)
+            close(fd)
+        }
+        coreListener?.stop()
+        pairedListener?.stop()
     }
 }
 

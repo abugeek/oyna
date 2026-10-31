@@ -1,0 +1,55 @@
+name: OynaHostApp
+options:
+  bundleIdPrefix: dev.oyna
+  createIntermediateGroups: true
+  deploymentTarget:
+    macOS: "13.0"
+
+packages:
+  OynaHost:
+    path: ..
+
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    MACOSX_DEPLOYMENT_TARGET: "13.0"
+    # The kit comes from the local SwiftPM package; only the Rust static
+    # libraries and frameworks are linked by hand.
+    LIBRARY_SEARCH_PATHS:
+      - $(SRCROOT)/../../target/release
+    OTHER_LDFLAGS:
+      - -loyna_transport
+      - $(SRCROOT)/../../target/release/liboyna_core_ffi.a
+      - -framework ScreenCaptureKit
+      - -framework VideoToolbox
+      - -framework CoreMedia
+      - -framework CoreVideo
+      - -framework CoreGraphics
+      - -framework CoreText
+      - -framework ApplicationServices
+      - -framework AppKit
+      - -framework Network
+      - -framework Security
+    # Signing happens in App/build.sh with a stable identity so the Screen
+    # Recording grant survives rebuilds; xcodebuild must not re-sign.
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    ENABLE_HARDENED_RUNTIME: NO
+
+targets:
+  OynaHostApp:
+    type: application
+    platform: macOS
+    dependencies:
+      - package: OynaHost
+        product: OynaHostKit
+    sources:
+      - path: Sources/HostApp
+    settings:
+      base:
+        PRODUCT_NAME: Oyna Host
+        PRODUCT_BUNDLE_IDENTIFIER: dev.oyna.hostapp
+        INFOPLIST_FILE: Resources/Info.plist
+        ENABLE_APP_SANDBOX: NO

@@ -37,4 +37,12 @@ final class PairedListener {
         }
         listener.start(queue: queue)
     }
+
+    /// Cancels the listener and every bridged connection. The app calls this
+    /// for Stop; the CLI never does, so behaviour there is unchanged.
+    func stop() {
+        listener.cancel()
+        for bridge in bridges.values { bridge.stop() }
+        bridges.removeAll()
+    }
 }

@@ -1,6 +1,10 @@
 import Foundation
 
 public struct HostOptions {
+    /// Explicit because the implicit memberwise init is internal, and the app
+    /// builds options field by field rather than through the flag parser.
+    public init() {}
+
     public var port: UInt16 = 5901
     /// Maximum negotiated rate. The client's request is capped by this; a
     /// desktop session still asks for 60 by default.

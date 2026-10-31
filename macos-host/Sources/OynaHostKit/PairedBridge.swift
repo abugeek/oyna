@@ -114,7 +114,7 @@ final class PairedBridge {
         }
     }
 
-    private func stop() {
+    func stop() {
         guard !stopped else { return }
         stopped = true
         client.cancel()
