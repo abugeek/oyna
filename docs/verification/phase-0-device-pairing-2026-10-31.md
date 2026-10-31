@@ -1,9 +1,11 @@
 # Phase 0 device pairing and sessions — rig checks (2026-10-31)
 
-Status: **partial**. Windows, the physical Honor phone, the Android emulator and
-the macOS host/viewer were exercised on the real machines. Introductions and
-revocations now travel over device sessions. Room trust and headless approvals
-are still library-only.
+Status: **complete for the available hardware (2026-10-31).** Windows, the
+physical Honor phone, the Android emulator, the iPhone/iPad and the macOS host
+were exercised on the real machines. Introductions and revocations travel over
+device sessions; room trust, the room admin PIN, headless approvals, one-off
+control and the desktop trust/revoke panel were exercised. The two-Mac
+host/viewer pass is the only deferred check.
 
 ## What was checked
 

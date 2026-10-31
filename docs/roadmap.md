@@ -13,6 +13,10 @@ it meets its targets, not before.
 
 ## Phase 0 — shared core and trust
 
+Status: **closed 2026-10-31 for the available hardware.** The two-Mac
+host/viewer pass is deferred to a later stabilization phase; none of the
+remaining Phase 1 work depends on it.
+
 The foundation every app builds on.
 
 - A shared Rust core crate with a UniFFI API for the native apps.
@@ -77,18 +81,21 @@ Bluetooth coexistence on the Honor phone (about 200 ms Wi-Fi gaps every 0.6 s)
 cannot be hidden by FEC; its target is no visible freeze, a gentle quality drop,
 and a one-time hint to use 5 GHz.
 
-## Known issues carried in
+## Phase 0 close-out
 
-Found while verifying the iPhone home-screen redesign (2026-10-31):
+The issues carried into the phase were fixed before closing it:
 
-- `apple-client-core` test `pairingRequiresFullEntropyKey` failed because PIN
-  pairing accepted a 6-digit PIN. PIN pairing was removed in Phase 0 milestone 5
-  and the test passes again.
-- `testNearbyHostDiscovery` looked for a button labelled exactly with the host
-  name, but the row reads "name, Found nearby"; fixed to match the start of the
-  label, and it passes on the redesigned home screen.
-- Six iOS UI video tests failed on the redesign run. They wait for the
-  `decodedFrames` label, which only appears with `--diagnostics`, a flag the
-  tests do not pass. A comparison run on the code before the redesign hung in
-  the simulator, so "they failed before too" is likely but not yet confirmed.
-- Xcode on the Mac mini needed a component update before simulators would run.
+- PIN pairing is gone; `pairingRequiresFullEntropyKey` passes against 64-byte
+  long codes.
+- `testNearbyHostDiscovery` matches the “name, Found nearby” row.
+- The six iOS video tests pass `--diagnostics`; the paired UI test now uses the
+  shipping device-pairing path and the full suite passes 9/9.
+- The Simulator no longer blocks pairing on an unanswerable LocalAuthentication
+  prompt.
+- The desktop revoke no longer freezes on the Windows Hello prompt.
+- One-off control, Remember, room-PIN clear, trust listing/revocation and
+  connection-error states were exercised; see the verification record.
+
+Deferred, with no Phase 1 dependency: a two-Mac host/viewer pass. Xcode on the
+Mac mini needed a component update before simulators would run; that is a rig
+setup fact, not a product issue.

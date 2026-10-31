@@ -1,6 +1,9 @@
 # Phase 0: shared core and trust
 
-Status: **proposal, waiting for approval.** No code until it is approved.
+Status: **closed 2026-10-31 for the available hardware.** Implemented through
+M10 plus the stabilization pass; the two-Mac host/viewer pass is deferred to a
+later stabilization phase. Verification:
+[../verification/phase-0-device-pairing-2026-10-31.md](../verification/phase-0-device-pairing-2026-10-31.md).
 Context: [../vision.md](../vision.md), [../architecture.md](../architecture.md).
 
 ## Goal
