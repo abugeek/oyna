@@ -18,29 +18,56 @@ interface Props {
   initial?: Partial<Pick<ConnectFormValues, "name" | "host" | "port">>;
   onClose: () => void;
   onSubmit: (values: ConnectFormValues) => Promise<void>;
+  /** Pairs as a trusted device first; the compare modal appears while this runs. */
+  onPair?: (values: ConnectFormValues) => Promise<void>;
 }
 
-export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
+export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit, onPair }) => {
   const { t } = useI18n();
   const [name, setName] = useState(initial?.name ?? "");
   const [host, setHost] = useState(initial?.host ?? "");
   const [port, setPort] = useState(initial?.port ?? DEFAULT_STREAM_PORT);
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [pairing, setPairing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const values = (): ConnectFormValues => ({
+    name: name.trim() || host.trim() || "Remote Host",
+    host: host.trim(),
+    port,
+    password: password.trim(),
+  });
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
     try {
-      const finalName = name.trim() || host.trim() || "Remote Host";
-      await onSubmit({ name: finalName, host: host.trim(), port, password });
+      const final = values();
+      await onSubmit(final);
       onClose();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handlePair = async () => {
+    if (!onPair) return;
+    setPairing(true);
+    setError(null);
+    try {
+      const final = values();
+      await onPair(final);
+      // Pairing stored the host; connect without a long code.
+      await onSubmit({ ...final, password: "" });
+      onClose();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPairing(false);
     }
   };
 
@@ -112,7 +139,12 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
           <button type="button" onClick={onClose}>{t.common.cancel}</button>
-          <button type="submit" className="primary" disabled={loading}>
+          {onPair && (
+            <button type="button" onClick={() => void handlePair()} disabled={loading || pairing}>
+              {pairing ? t.modal.connectingProgress : t.modal.pairDevice}
+            </button>
+          )}
+          <button type="submit" className="primary" disabled={loading || pairing}>
             {loading ? t.modal.connectingProgress : t.modal.connectButton}
           </button>
         </div>

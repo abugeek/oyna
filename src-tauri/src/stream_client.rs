@@ -10,6 +10,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use orchardpane_device::{connect_legacy, connect_session, DeviceRuntime};
 use orchardpane_mac_input_bridge::{MacInputBridge, MacSystemGesture};
 use orchardpane_pairing::{open_paired, PairingKey};
 use orchardpane_transport::codec::{self, Codec};
@@ -26,6 +27,8 @@ use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
+
+use crate::device::DeviceState;
 
 const MAGIC: &[u8; 4] = b"OPV1";
 const HEADER_SIZE: usize = 16;
@@ -836,6 +839,15 @@ enum OpenFailure {
     Message(String),
 }
 
+impl OpenFailure {
+    fn message(&self) -> String {
+        match self {
+            Self::Unsupported => "the host rejected the stream request".to_string(),
+            Self::Message(message) => message.clone(),
+        }
+    }
+}
+
 fn new_session_id() -> u32 {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -843,11 +855,18 @@ fn new_session_id() -> u32 {
     (nanos ^ std::process::id().rotate_left(16)) | 1
 }
 
-async fn open_session(
-    address: &str,
-    request: &StreamRequest,
-    pairing_key: Option<&PairingKey>,
-) -> Result<OpenedSession, OpenFailure> {
+/// A connected transport plus the media keys it established.
+struct ConnectedTransport {
+    stream: BoxedStream,
+    /// Peer IP before TLS/split; the destination for the UDP punch.
+    peer_ip: Option<std::net::IpAddr>,
+    /// Takes the pairing token's place in the media key derivation.
+    media_token: Option<[u8; 32]>,
+    /// The exporter nonce for a device session; `None` lets the host pick one.
+    media_nonce: Option<[u8; SESSION_NONCE_LEN]>,
+}
+
+async fn connect_tcp(address: &str) -> Result<TcpStream, OpenFailure> {
     let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(address))
         .await
         .map_err(|_| OpenFailure::Message(format!("connect to {address}: timed out")))?
@@ -855,23 +874,133 @@ async fn open_session(
     stream
         .set_nodelay(true)
         .map_err(|e| OpenFailure::Message(format!("set TCP_NODELAY: {e}")))?;
-    // Keep the peer address before TLS/split; it is the destination for the
-    // UDP punch when the host advertises its sender source port.
-    let udp_peer_ip = stream.peer_addr().ok().map(|peer| peer.ip());
+    Ok(stream)
+}
 
-    // Pinned TLS is authenticated before the first OPV1 byte. Paired OPV2
-    // datagrams are sealed with a key derived from the pairing token.
-    let stream: BoxedStream = if let Some(key) = pairing_key {
+async fn connect_device(
+    address: &str,
+    runtime: &DeviceRuntime,
+) -> Result<ConnectedTransport, OpenFailure> {
+    let stream = connect_tcp(address).await?;
+    let peer_ip = stream.peer_addr().ok().map(|peer| peer.ip());
+    let (tls, secrets) = connect_session(stream, runtime)
+        .await
+        .map_err(|error| OpenFailure::Message(format!("device session with {address}: {error}")))?;
+    Ok(ConnectedTransport {
+        stream: Box::new(tls),
+        peer_ip,
+        media_token: Some(secrets.media_secret),
+        media_nonce: Some(secrets.media_nonce),
+    })
+}
+
+async fn connect_plain(address: &str) -> Result<ConnectedTransport, OpenFailure> {
+    let stream = connect_tcp(address).await?;
+    let peer_ip = stream.peer_addr().ok().map(|peer| peer.ip());
+    Ok(ConnectedTransport {
+        stream: Box::new(stream),
+        peer_ip,
+        media_token: None,
+        media_nonce: None,
+    })
+}
+
+/// Opens the long-code channel. With a device runtime, the `OPA2` exchange
+/// upgrades both sides to identities on the same connection; without one, the
+/// old pinned `OPA1` handshake is used.
+async fn connect_pinned(
+    address: &str,
+    key: &PairingKey,
+    device: Option<&Arc<DeviceRuntime>>,
+) -> Result<ConnectedTransport, OpenFailure> {
+    if let Some(runtime) = device {
+        let (tls, upgraded) = connect_legacy(|| TcpStream::connect(address), key, runtime)
+            .await
+            .map_err(|error| {
+                OpenFailure::Message(format!("TLS pairing with {address}: {error}"))
+            })?;
+        match upgraded {
+            Some(peer) => {
+                tracing::info!(%address, device = %peer.name, "long pairing code upgraded to a device identity");
+            }
+            None => {
+                tracing::info!(%address, "paired with the long code; the host cannot upgrade yet");
+            }
+        }
+        let peer_ip = tls.get_ref().0.peer_addr().ok().map(|peer| peer.ip());
+        Ok(ConnectedTransport {
+            stream: Box::new(tls),
+            peer_ip,
+            media_token: Some(*key.token()),
+            media_nonce: None,
+        })
+    } else {
+        let stream = connect_tcp(address).await?;
+        let peer_ip = stream.peer_addr().ok().map(|peer| peer.ip());
         let tls = tokio::time::timeout(Duration::from_secs(15), open_paired(stream, key))
             .await
             .map_err(|_| OpenFailure::Message(format!("TLS pairing with {address}: timed out")))?
             .map_err(|error| {
                 OpenFailure::Message(format!("TLS pairing with {address}: {error}"))
             })?;
-        Box::new(tls)
+        Ok(ConnectedTransport {
+            stream: Box::new(tls),
+            peer_ip,
+            media_token: Some(*key.token()),
+            media_nonce: None,
+        })
+    }
+}
+
+/// Opens the best authentication the host and this device can agree on:
+/// an identity-bound TLS session, a long pairing code, or a plain host.
+async fn open_session(
+    address: &str,
+    request: &StreamRequest,
+    pairing_key: Option<&PairingKey>,
+    device: Option<&Arc<DeviceRuntime>>,
+) -> Result<OpenedSession, OpenFailure> {
+    let connected = if let Some(key) = pairing_key {
+        connect_pinned(address, key, device).await?
+    } else if let Some(runtime) = device {
+        match connect_device(address, runtime).await {
+            Ok(connected) => connected,
+            Err(device_error) => {
+                tracing::debug!(
+                    %address,
+                    error = %device_error.message(),
+                    "no device session; trying the plain protocol"
+                );
+                match connect_plain(address).await {
+                    Ok(connected) => connected,
+                    Err(plain_error) => {
+                        return Err(OpenFailure::Message(format!(
+                            "{} ({})",
+                            plain_error.message(),
+                            device_error.message()
+                        )));
+                    }
+                }
+            }
+        }
     } else {
-        Box::new(stream)
+        connect_plain(address).await?
     };
+    run_handshake(address, request, connected).await
+}
+
+async fn run_handshake(
+    address: &str,
+    request: &StreamRequest,
+    connected: ConnectedTransport,
+) -> Result<OpenedSession, OpenFailure> {
+    let ConnectedTransport {
+        stream,
+        peer_ip: udp_peer_ip,
+        media_token,
+        media_nonce,
+    } = connected;
+    let authenticated = media_token.is_some();
 
     let use_udp = request.udp;
     let mut udp_socket = None;
@@ -899,9 +1028,9 @@ async fn open_session(
             request.bitrate_kbps,
             request.codec,
             request.quality_percent,
-            // A paired UDP session asks the host for per-session media keys.
+            // An authenticated UDP session asks for per-session media keys.
             request.flags
-                | if pairing_key.is_some() && udp_port.is_some() {
+                | if authenticated && udp_port.is_some() {
                     HELLO_SESSION_KEYS
                 } else {
                     0
@@ -944,8 +1073,13 @@ async fn open_session(
                 tracing::info!(%target, "UDP punch sent from the media socket");
             }
         }
-        let media_token = pairing_key.map(|key| *key.token());
-        // Uplink datagrams are always sealed, so only paired sessions use it.
+        // A device session uses the exporter nonce both ends already hold; a
+        // long-code session uses the nonce the host chose and sent in the ack.
+        let session_nonce = match (media_nonce, parsed.session_nonce) {
+            (Some(nonce), _) => Some(nonce),
+            (None, host_nonce) => host_nonce,
+        };
+        // Uplink datagrams are always sealed, so only authenticated sessions use it.
         let uplink_target = match (media_token.is_some() && parsed.uplink_nack, udp_peer_ip) {
             (true, Some(peer_ip)) => Some(SocketAddr::new(peer_ip, parsed.udp_source_port)),
             _ => None,
@@ -957,7 +1091,7 @@ async fn open_session(
             socket,
             session_id: udp_session_id,
             media_token,
-            session_nonce: media_token.and(parsed.session_nonce),
+            session_nonce,
             uplink_target,
         })
     } else {
@@ -970,7 +1104,7 @@ async fn open_session(
         } else {
             "udp".to_string()
         };
-    } else if pairing_key.is_some() {
+    } else if authenticated {
         info.transport = "tls".to_string();
     } else {
         info.transport = "tcp".to_string();
@@ -990,10 +1124,11 @@ async fn open_with_fallback(
     address: &str,
     request: &StreamRequest,
     pairing_key: Option<&PairingKey>,
+    device: Option<&Arc<DeviceRuntime>>,
 ) -> Result<OpenedSession, String> {
     let mut attempt = *request;
     loop {
-        match open_session(address, &attempt, pairing_key).await {
+        match open_session(address, &attempt, pairing_key, device).await {
             Ok(session) => return Ok(session),
             Err(OpenFailure::Unsupported) => {
                 let offered = attempt
@@ -1425,6 +1560,7 @@ fn spawn_clock(tx: mpsc::Sender<Vec<u8>>) -> JoinHandle<()> {
 pub(crate) async fn connect_orchard_stream(
     app: AppHandle,
     state: tauri::State<'_, StreamManager>,
+    devices: tauri::State<'_, DeviceState>,
     host: String,
     port: u16,
     width: Option<u16>,
@@ -1454,6 +1590,13 @@ pub(crate) async fn connect_orchard_stream(
         "connect request address={address} codec={codec:?} transport={transport:?} paired={} fps={fps:?} bitrate={bitrate_kbps:?}",
         pairing_key.is_some()
     ));
+    let device_runtime = match devices.runtime(&app) {
+        Ok(runtime) => Some(runtime),
+        Err(error) => {
+            tracing::debug!(%error, "device identity unavailable; using the pairing-code path");
+            None
+        }
+    };
     let request = StreamRequest {
         width: width.unwrap_or(1920),
         height: height.unwrap_or(1080),
@@ -1475,12 +1618,17 @@ pub(crate) async fn connect_orchard_stream(
         read_half,
         mut write_half,
         udp,
-    } = open_with_fallback(&address, &request, pairing_key.as_ref())
-        .await
-        .map_err(|error| {
-            crate::app_log::append(&format!("connect failed: {error}"));
-            error
-        })?;
+    } = open_with_fallback(
+        &address,
+        &request,
+        pairing_key.as_ref(),
+        device_runtime.as_ref(),
+    )
+    .await
+    .map_err(|error| {
+        crate::app_log::append(&format!("connect failed: {error}"));
+        error
+    })?;
 
     tracing::info!(
         %address,

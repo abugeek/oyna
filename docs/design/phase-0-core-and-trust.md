@@ -275,6 +275,21 @@ What changed from the plan while building it, in the order it was built.
   with `PlatformKeyStore` and `DeviceEventListener` as foreign traits. It does
   not yet expose TLS sessions: the app still builds its own connection, and
   passes the exporter values in. Running the rustls connection inside the core
-  (needed for Apple, which has no exporter) is a later step. Generated bindings
+  (needed for Apple, which has no exporter) is a later step.
+- **End to end on Windows (M7).** A new `crates/device` (package
+  `orchardpane-device`) is the tokio side of the sans-IO core: `HostAcceptor`
+  tells sessions, pairings and old pinned-code clients apart by the TLS server
+  name, and `connect_session` / `pair_with` / `connect_legacy` are the viewer
+  side. The Windows host serves trusted-device sessions and upgrades long-code
+  clients on the same connection. The Tauri host and desktop viewer share one
+  `DeviceRuntime`; the viewer pairs from the connection dialog by comparing the
+  six digits and four-slot emblem, and the host offers pairing for two minutes
+  from the sharing panel. A device without `view` is refused and one without
+  `control` is served view-only. The exporter nonce, not a host-chosen one, is
+  what both ends use for OPV2 media keys; `crates/windows-host/examples/device_session.rs`
+  checks that a real host's sealed datagram decrypts with the exporter keys.
+  Android and macOS still use the long-code path and are the next step: they
+  need the UniFFI bindings linked into their builds, platform keystores, and,
+  on Apple, rustls run from the core because Network.framework has no exporter. Generated bindings
   are not committed; `crates/core-ffi/README.md` says how to produce them.
 

@@ -12,6 +12,8 @@ orchardpane-input-injector = { path = "../crates/input-injector" }
 orchardpane-orchard-stream = { path = "../crates/orchard-stream" }
 orchardpane-transport = { path = "../crates/orchard-transport" }
 orchardpane-pairing = { path = "../crates/pairing" }
+orchardpane-core = { path = "../crates/core" }
+orchardpane-device = { path = "../crates/device" }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

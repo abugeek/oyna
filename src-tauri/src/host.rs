@@ -7,11 +7,17 @@
 //! - mDNS Bonjour auto-advertisement (`_orchardpane._tcp`)
 //! - In-process Tokio task execution (no external .exe required)
 
+use std::sync::Arc;
+
 use orchardpane_screen_capture::{enumerate_displays, exclude_window_from_capture, DisplayInfo};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
+
+use crate::device::DeviceState;
+use orchardpane_device::HostAcceptor;
+use orchardpane_pairing::HostIdentity;
 
 /// How a viewer proves it may connect to this host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +25,8 @@ pub(crate) enum HostAuthMode {
     None,
     /// The host's long pairing code, kept in the app data directory.
     PairingCode,
+    /// Only devices that paired by comparing a code and emblem.
+    Device,
     Password(String),
 }
 
@@ -37,6 +45,41 @@ fn host_pairing_code(key_file: &std::path::Path) -> Result<String, String> {
     orchardpane_pairing::HostIdentity::load_or_create(key_file)
         .map(|identity| identity.pairing_code())
         .map_err(|error| format!("pairing identity: {error}"))
+}
+
+/// Builds the device acceptor when the selected mode accepts paired devices.
+/// `PairingCode` keeps both paths: the long code for old viewers, and paired
+/// devices for updated ones. `Device` refuses the long code entirely.
+fn build_device_acceptor(
+    app: &AppHandle,
+    devices: &DeviceState,
+    mode: &HostAuthMode,
+    key_path: Option<&std::path::Path>,
+) -> Result<Option<Arc<HostAcceptor>>, String> {
+    if !matches!(mode, HostAuthMode::PairingCode | HostAuthMode::Device) {
+        return Ok(None);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let runtime = devices.runtime(app)?;
+        let legacy = key_path
+            .map(HostIdentity::load_or_create)
+            .transpose()
+            .map_err(|error| format!("pairing identity: {error}"))?
+            .map(Arc::new);
+        Ok(Some(Arc::new(HostAcceptor::new(
+            runtime,
+            legacy,
+            Arc::new(orchardpane_windows_host::device::WindowsPairingPrompt),
+        ))))
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, devices, key_path);
+        Ok(None)
+    }
 }
 
 /// A viewer currently connected to this host.
@@ -74,6 +117,10 @@ pub(crate) struct HostStatus {
     pub(crate) auth_mode: HostAuthMode,
     /// The code a viewer enters, when `auth_mode` is `PairingCode`.
     pub(crate) pairing_code: Option<String>,
+    /// New devices may compare codes for the next two minutes.
+    pub(crate) device_pairing_open: bool,
+    /// Devices that paired with this installation.
+    pub(crate) trusted_devices: usize,
     pub(crate) guests: Vec<GuestInfo>,
 }
 
@@ -85,6 +132,8 @@ struct ActiveHostSession {
     display_height: u32,
     auth_mode: HostAuthMode,
     pairing_code: Option<String>,
+    /// Set when viewers may authenticate as paired devices.
+    device: Option<Arc<HostAcceptor>>,
     shutdown_tx: watch::Sender<bool>,
     task_handle: JoinHandle<()>,
 }
@@ -119,6 +168,14 @@ impl HostManager {
                 display_height: session.display_height,
                 auth_mode: session.auth_mode.clone(),
                 pairing_code: session.pairing_code.clone(),
+                device_pairing_open: session
+                    .device
+                    .as_ref()
+                    .is_some_and(|device| device.pairing_offer_open()),
+                trusted_devices: session
+                    .device
+                    .as_ref()
+                    .map_or(0, |device| device.trusted_device_count()),
                 guests: Vec::new(),
             }
         } else {
@@ -130,6 +187,8 @@ impl HostManager {
                 display_height: 0,
                 auth_mode: HostAuthMode::None,
                 pairing_code: None,
+                device_pairing_open: false,
+                trusted_devices: 0,
                 guests: Vec::new(),
             }
         }
@@ -139,6 +198,7 @@ impl HostManager {
     pub(crate) async fn start_hosting(
         &self,
         app: AppHandle,
+        devices: &DeviceState,
         req: StartHostRequest,
         window_hwnd: isize,
     ) -> Result<HostStatus, String> {
@@ -163,11 +223,12 @@ impl HostManager {
             exclude_window_from_capture(window_hwnd, false);
         }
 
-        let key_path = match req.auth_mode {
+        let key_path = match &req.auth_mode {
             HostAuthMode::PairingCode => Some(host_pairing_key_file(&app)?),
             _ => None,
         };
         let pairing_code = key_path.as_deref().map(host_pairing_code).transpose()?;
+        let device = build_device_acceptor(&app, devices, &req.auth_mode, key_path.as_deref())?;
 
         let bound_port = if req.port == 0 || req.port == 5900 {
             5901
@@ -191,7 +252,7 @@ impl HostManager {
                 monitor: (req.display_id as usize).max(1),
                 log_input: false,
                 pairing_key_file: key_path.map(|path| path.to_string_lossy().into_owned()),
-                device: None,
+                device: device.clone(),
                 opus: true,
                 audio_bitrate_kbps: 192,
                 audio_redundancy: 0,
@@ -219,6 +280,7 @@ impl HostManager {
                 display_height: disp_height,
                 auth_mode: req.auth_mode.clone(),
                 pairing_code: pairing_code.clone(),
+                device: device.clone(),
                 shutdown_tx,
                 task_handle,
             });
@@ -235,7 +297,7 @@ impl HostManager {
 
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (app, req, window_hwnd, key_path);
+            let _ = (app, req, window_hwnd, key_path, device, devices);
             return Err("Consolidated host is currently available on Windows".to_string());
         }
 
@@ -247,8 +309,39 @@ impl HostManager {
             display_height: disp_height,
             auth_mode: req.auth_mode,
             pairing_code,
+            device_pairing_open: false,
+            trusted_devices: device
+                .as_ref()
+                .map_or(0, |device| device.trusted_device_count()),
             guests: Vec::new(),
         })
+    }
+
+    /// Lets a new device compare codes for the next two minutes. The person
+    /// must press this while the host is running.
+    pub(crate) async fn open_device_pairing(&self) -> Result<(), String> {
+        let guard = self.active_session.lock().await;
+        let session = guard
+            .as_ref()
+            .ok_or_else(|| "the host is not running".to_string())?;
+        let device = session
+            .device
+            .as_ref()
+            .ok_or_else(|| "device pairing is off for this host".to_string())?;
+        device.open_pairing_offer();
+        Ok(())
+    }
+
+    /// Refuses pairing attempts again and cancels an open offer.
+    pub(crate) async fn close_device_pairing(&self) -> Result<(), String> {
+        let guard = self.active_session.lock().await;
+        let session = guard
+            .as_ref()
+            .ok_or_else(|| "the host is not running".to_string())?;
+        if let Some(device) = session.device.as_ref() {
+            device.close_pairing_offer();
+        }
+        Ok(())
     }
 
     /// Stops hosting.

@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { UnifiedStreamPlayer } from "./components/UnifiedStreamPlayer";
 import { ConnectModal, ConnectFormValues } from "./components/ConnectModal";
+import { DevicePairingModal } from "./components/DevicePairingModal";
 import { Modal } from "./components/Modal";
 import { ConnectionWorkspace } from "./components/ConnectionWorkspace";
 import { useConsoleCopy } from "./design/consoleCopy";
@@ -12,7 +13,7 @@ import { NavigationRail } from "./components/NavigationRail";
 import { SettingsView } from "./components/SettingsView";
 import { tokens } from "./design/tokens";
 import { useI18n } from "./design/i18n";
-import type { MacSystemGesture, PeerDevice, PeerOsKind, SavedPeerProfile } from "./types/ipc";
+import type { MacSystemGesture, PeerDevice, PeerOsKind, SavedPeerProfile, DevicePairingRequest } from "./types/ipc";
 import { ipc, onIpcEvent, warnOnReject } from "./lib/ipc";
 
 const peerIdFor = (host: string, port: number) => `orchard-${host}:${port}`;
@@ -47,9 +48,38 @@ export function App() {
   const [streamPairing, setStreamPairing] = useState<Record<string, string>>({});
   const [pairingPeer, setPairingPeer] = useState<PeerDevice | null>(null);
   const [pairingInput, setPairingInput] = useState<string>("");
+  const [devicePairing, setDevicePairing] = useState<DevicePairingRequest | null>(null);
 
   useEffect(() => {
     void ipc("ui_trace", { event: "app-mounted" }).catch(warnOnReject("ui_trace"));
+  }, []);
+
+  // The Rust pairing command waits for this answer while it runs.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    onIpcEvent("device-pairing-request", (event) => {
+      setDevicePairing(event.payload);
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch((error: unknown) => {
+        console.warn("device-pairing listener failed", error);
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  const answerDevicePairing = useCallback((accept: boolean) => {
+    setDevicePairing(null);
+    void ipc("answer_device_pairing", { accept }).catch(warnOnReject("answer_device_pairing"));
   }, []);
   const [scanning, setScanning] = useState<boolean>(false);
   const [layoutMode, setLayoutMode] = useState<"1x1" | "1x2" | "2x2" | "pip">("1x1");
@@ -342,6 +372,15 @@ export function App() {
       },
       code || null,
     );
+  };
+
+  /** Pair as a trusted device; the compare modal is shown while this waits. */
+  const handlePairDevice = async (values: ConnectFormValues) => {
+    const paired = await ipc("pair_orchard_device", {
+      host: values.host,
+      port: values.port,
+    });
+    console.info(`Paired with ${paired.name}`);
   };
 
   const handleDisconnectPeer = async (peerId: string) => {
@@ -874,7 +913,7 @@ export function App() {
             />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button type="button" onClick={() => setPairingPeer(null)}>{t.common.cancel}</button>
-              {pairingPeer.pairingUnknown && (
+              {(pairingPeer.pairingUnknown || pairingPeer.paired) && (
                 <button type="button" onClick={() => {
                   const target = pairingPeer;
                   setPairingPeer(null);
@@ -896,7 +935,12 @@ export function App() {
           }}
           onClose={() => setConnectTarget(null)}
           onSubmit={handleConnectSubmit}
+          onPair={handlePairDevice}
         />
+      )}
+
+      {devicePairing && (
+        <DevicePairingModal request={devicePairing} onAnswer={answerDevicePairing} />
       )}
     </div>
   );

@@ -102,6 +102,11 @@ export interface Translations {
     passwordPlaceholder: string;
     connectingProgress: string;
     connectButton: string;
+    pairDevice: string;
+    pairCompareTitle: string;
+    pairCompareDesc: string;
+    pairCompareMatch: string;
+    pairCompareMismatch: string;
   };
   hud: {
     missionControl: string;
@@ -320,6 +325,11 @@ const en: Translations = {
     passwordPlaceholder: 'Paste the pairing code, or leave blank for No Auth',
     connectingProgress: 'Connecting & Handshaking…',
     connectButton: 'Connect',
+    pairDevice: 'Pair this device',
+    pairCompareTitle: 'Compare the codes',
+    pairCompareDesc: 'Check that this code and emblem match the ones on the host. The host must press "Pair this device" too.',
+    pairCompareMatch: 'They match',
+    pairCompareMismatch: 'They do not match',
   },
   hud: {
     missionControl: 'Mission Control',
@@ -538,6 +548,11 @@ const ru: Translations = {
     passwordPlaceholder: 'Вставьте код сопряжения или оставьте пустым',
     connectingProgress: 'Подключение и согласование…',
     connectButton: 'Подключиться',
+    pairDevice: 'Сопрячь это устройство',
+    pairCompareTitle: 'Сравните коды',
+    pairCompareDesc: 'Убедитесь, что код и эмблема совпадают с показанными на хосте. На хосте тоже нужно нажать «Сопрячь это устройство».',
+    pairCompareMatch: 'Совпадают',
+    pairCompareMismatch: 'Не совпадают',
   },
   hud: {
     missionControl: 'Mission Control',
@@ -756,6 +771,11 @@ const uz: Translations = {
     passwordPlaceholder: 'Juftlash kodini qo‘ying yoki bo‘sh qoldiring',
     connectingProgress: 'Ulanmoqda va tekshirilmoqda…',
     connectButton: 'Ulanish',
+    pairDevice: 'Bu qurilmani juftlash',
+    pairCompareTitle: 'Kodlarni solishtiring',
+    pairCompareDesc: 'Kod va emblema hostda ko‘rsatilganiga mos kelishini tekshiring. Hostda ham “Bu qurilmani juftlash” tugmasini bosish kerak.',
+    pairCompareMatch: 'Ular mos keladi',
+    pairCompareMismatch: 'Ular mos kelmaydi',
   },
   hud: {
     missionControl: 'Mission Control',
@@ -974,6 +994,11 @@ const es: Translations = {
     passwordPlaceholder: 'Pegue el código de emparejamiento',
     connectingProgress: 'Conectando y negociando…',
     connectButton: 'Conectar',
+    pairDevice: 'Emparejar este dispositivo',
+    pairCompareTitle: 'Compare los códigos',
+    pairCompareDesc: 'Compruebe que este código y emblema coinciden con los del anfitrión. El anfitrión también debe pulsar "Emparejar este dispositivo".',
+    pairCompareMatch: 'Coinciden',
+    pairCompareMismatch: 'No coinciden',
   },
   hud: {
     missionControl: 'Mission Control',

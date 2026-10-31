@@ -83,6 +83,7 @@ export interface DisplayInfo {
 export type HostAuthMode =
   | "None"
   | "PairingCode"
+  | "Device"
   | { Password: string };
 
 export interface StartHostRequest {
@@ -117,7 +118,27 @@ export interface HostStatus {
   auth_mode: HostAuthMode;
   /** The code a viewer enters when `auth_mode` is `PairingCode`. */
   pairing_code: string | null;
+  /** New devices may compare codes for the next two minutes. */
+  device_pairing_open: boolean;
+  /** Devices that paired with this installation. */
+  trusted_devices: number;
   guests: GuestInfo[];
+}
+
+/** What the app shows while a device pairing is being compared. */
+export interface DevicePairingRequest {
+  peerName: string;
+  digits: string;
+  /** Shape index 0–7 for each of the four emblem slots. */
+  shapes: [number, number, number, number];
+  /** Color index 0–7 for each of the four emblem slots. */
+  colors: [number, number, number, number];
+}
+
+/** The device a viewer-side pairing just stored. */
+export interface PairedDeviceInfo {
+  name: string;
+  deviceId: string;
 }
 
 /** Arguments of the `set_orchard_audio` command. */
@@ -265,9 +286,13 @@ export interface IpcCommands {
   is_host_supported: { args: null; result: boolean };
   list_local_displays: { args: null; result: DisplayInfo[] };
   get_host_status: { args: null; result: HostStatus };
+  open_host_device_pairing: { args: null; result: HostStatus };
+  close_host_device_pairing: { args: null; result: HostStatus };
   get_host_addresses: { args: null; result: HostAddressInfo[] };
   start_hosting: { args: { req: StartHostRequest }; result: HostStatus };
   stop_hosting: { args: null; result: void };
+  pair_orchard_device: { args: { host: string; port: number }; result: PairedDeviceInfo };
+  answer_device_pairing: { args: { accept: boolean }; result: void };
   start_orchard_windows_host: {
     args: {
       port?: number | null;
@@ -344,4 +369,5 @@ export interface IpcEvents {
   "native-pointer": NativePointerPayload;
   "native-key": NativeKeyPayload;
   "native-relative-released": null;
+  "device-pairing-request": DevicePairingRequest;
 }

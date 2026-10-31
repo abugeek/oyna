@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_log;
+mod device;
 mod host;
 mod native_video;
 mod storage;
@@ -10,6 +11,7 @@ mod win_keyboard_hook;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+use device::DeviceState;
 use host::{HostManager, HostStatus, StartHostRequest};
 use orchardpane_bonjour_discovery::{scan_orchard_hosts, OrchardHost};
 use orchardpane_mac_input_bridge::{MacInputBridge, MacInputConfig};
@@ -112,6 +114,7 @@ async fn start_hosting(
     window: tauri::Window,
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
+    devices: tauri::State<'_, DeviceState>,
     req: StartHostRequest,
 ) -> Result<HostStatus, String> {
     if !host_supported() {
@@ -124,7 +127,10 @@ async fn start_hosting(
     #[cfg(not(target_os = "windows"))]
     let hwnd = 0isize;
 
-    state.host.start_hosting(app, req, hwnd).await
+    state
+        .host
+        .start_hosting(app, &devices, req, hwnd)
+        .await
 }
 
 const HOST_UNSUPPORTED_MESSAGE: &str =
@@ -148,6 +154,21 @@ async fn stop_hosting(state: tauri::State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 async fn get_host_status(state: tauri::State<'_, AppState>) -> Result<HostStatus, String> {
+    Ok(state.host.get_status().await)
+}
+
+/// Lets a new device pair by comparing a code for the next two minutes.
+#[tauri::command]
+async fn open_host_device_pairing(state: tauri::State<'_, AppState>) -> Result<HostStatus, String> {
+    state.host.open_device_pairing().await?;
+    Ok(state.host.get_status().await)
+}
+
+#[tauri::command]
+async fn close_host_device_pairing(
+    state: tauri::State<'_, AppState>,
+) -> Result<HostStatus, String> {
+    state.host.close_device_pairing().await?;
     Ok(state.host.get_status().await)
 }
 
@@ -266,6 +287,7 @@ fn main() {
             input_bridge: Arc::new(Mutex::new(MacInputBridge::new(MacInputConfig::default()))),
             host: HostManager::new(),
         })
+        .manage(DeviceState::default())
         .manage(stream_client::StreamManager::default())
         .invoke_handler(tauri::generate_handler![
             set_terminal_passthrough,
@@ -279,8 +301,12 @@ fn main() {
             start_hosting,
             stop_hosting,
             get_host_status,
+            open_host_device_pairing,
+            close_host_device_pairing,
             get_host_addresses,
             discover_orchard_hosts,
+            device::pair_orchard_device,
+            device::answer_device_pairing,
             stream_client::connect_orchard_stream,
             stream_client::disconnect_orchard_stream,
             stream_client::set_orchard_audio,
