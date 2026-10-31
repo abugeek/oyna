@@ -393,13 +393,16 @@ impl TrustStore {
             return Err(TrustError::RoomStore);
         }
         self.personal_signer(peer)?;
-        self.keystore.authenticate("Introduce your devices")?;
         let subjects: Vec<TrustedDevice> = self
             .devices
             .values()
             .filter(|d| d.kind == DeviceKind::Personal && d.public_key != *peer)
             .cloned()
             .collect();
+        if subjects.is_empty() && self.revocations.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.keystore.authenticate("Introduce your devices")?;
         let mut records = Vec::with_capacity(subjects.len() + self.revocations.len());
         for subject in subjects {
             let counter = self.next_counter();

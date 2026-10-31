@@ -182,6 +182,8 @@ public final class CoreDevice: @unchecked Sendable {
 
     public let core: Core
     public let info: DeviceInfo
+    private let trustSyncLock = NSLock()
+    private var trustSyncStarted: Set<Data> = []
 
     public init(dataDir: URL? = nil, deviceName: String? = nil) throws {
         let directory = dataDir ?? CoreDevice.defaultDirectory()
@@ -280,6 +282,27 @@ public final class CoreDevice: @unchecked Sendable {
             touchBack: false
         )
         return (try? core.allows(publicKey: key, permissions: permissions)) ?? false
+    }
+
+    /// Signed introductions for `peerKey`, asked for at most once per app run.
+    ///
+    /// Sending records needs the person's unlock. A dropped or reconnecting
+    /// stream must not re-open that prompt on every attempt, so a refusal or a
+    /// prompt in flight is remembered for this process.
+    public func trustRecordsOnce(peerKey: Data) -> [Data] {
+        trustSyncLock.lock()
+        if trustSyncStarted.contains(peerKey) {
+            trustSyncLock.unlock()
+            return []
+        }
+        trustSyncStarted.insert(peerKey)
+        trustSyncLock.unlock()
+        do {
+            return try core.recordsFor(peerKey: peerKey)
+        } catch {
+            NSLog("Trusted-device introductions not sent: %@", error.localizedDescription)
+            return []
+        }
     }
 
     public func openPairingOffer() throws -> Date {

@@ -97,14 +97,18 @@ actor StreamEngine {
                 height: UInt16(settings.height), fps: UInt16(settings.fps), bitrate: UInt32(settings.bitrate),
                 quality: UInt8(settings.quality), udpPort: udpPort, sessionID: sessionID,
                 codecMask: settings.codec.mask)])
-            if let peerKey = await transport.peerKey(),
-               let records = try? CoreDevice.shared.core.recordsFor(peerKey: peerKey),
-               !records.isEmpty {
-                try await transport.send(records.map { OPV1Packet(kind: 17, payload: $0) })
-            }
+            let peerKey = await transport.peerKey()
             let (events, continuation) = AsyncThrowingStream<IncomingEvent, Error>.makeStream(
                 bufferingPolicy: .bufferingOldest(ReceiveQueue.datagramCapacity + 64))
             let pendingTick = Mutex(false)
+            if let peerKey {
+                let syncTransport = transport
+                Task.detached {
+                    let records = CoreDevice.shared.trustRecordsOnce(peerKey: peerKey)
+                    guard !records.isEmpty else { return }
+                    try? await syncTransport.send(records.map { OPV1Packet(kind: 17, payload: $0) })
+                }
+            }
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask { [transport] in
                     do {
