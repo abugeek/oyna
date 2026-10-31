@@ -336,6 +336,12 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   long code was refused by the host (`handshake failure`) and the desktop showed
   "The pairing code was not accepted. Check the code shown on 192.168.1.3 (Host
   tab) and try again. Codes change when the host restarts."
+- **iOS long-code import.** `--pairing-document` / `--pairing-file` used to
+  write a pin that nothing read. They now keep the code text in Keychain, load
+  it into the connection so the first attempt runs the `OPA2` upgrade, and
+  delete it after a stream succeeds. The macOS `--pairing-key-file` fixture only
+  speaks `OPA1`, so the README now points iOS at `--device-dir` and documents
+  `PAIR_DEVICE=1` in `run-device.sh`.
 - **One-off and Remember text.** The desktop and Android one-off hints no longer
   promise view-only/unremembered sessions; both now describe the host person's
   choice, the 10-second control delay and the one-hour cap. The Windows consent
