@@ -27,6 +27,9 @@ exactly before it is fixed.
 | 12 | [Frontier research: reprojection, beam racing, GPU text layer, super-resolution](12-frontier-research.md) | viewer and hosts | R1–R4 gates; **Phase 1 scope** |
 | 13 | [Security hardening](13-security-hardening.md) | all crates and apps | applies to every plan |
 | 14 | [Privacy](14-privacy.md) | all apps, `crates/bonjour-discovery`, `crates/core` | applies to every plan |
+| 15 | [Accessibility](15-accessibility.md) (English first, translation-ready) | `windows-app/`, `macos-host/App` | applies to every UI milestone |
+| 16 | [One window per host display](16-multiple-displays.md) | `crates/protocol`, `crates/host`, `crates/viewer`, `windows-app/` | none |
+| 17 | [Waking a sleeping Mac](17-wake-on-lan.md) | `crates/host-macos`, `crates/viewer`, `macos-host/App` | none |
 
 ## Spikes (time-boxed, throwaway code, results recorded before the gated work)
 
@@ -67,6 +70,8 @@ Stage 7  10 (needs 03-M3, 09-M5) · 06 (M4 needs 09-M5, M5 needs 03-M7) · 05 (S
 Stage 8  02-M1..M5 login window (S2 result; privilege split per 13-SEC5) ── required to close
 Stage 9  12: R3 ► R1 ► R2 ► R4 (needs 03-M7, 04-M6, 09-M9, 10-M1, 11-M5); lawyer review before R1-M2/R2-M2 ship
 Across   13-SEC1/SEC2 right after stage 3 · SEC3/SEC4 with each feature · SEC5 with 02 · SEC6 with 06 · SEC7 before WinUI daily use · SEC8/SEC9 at close
+Across   14-PR1 logging + PR5 redaction before stage 0 data is collected · PR2/PR3 with plans 02/06 · PR4 before WinUI daily use · PR6 before going public
+Across   15-AX1..AX5 with every UI milestone of 01, 02, 03, 06, 10, 14, 16, 17
 Stage 10 08 close: rig matrix, comparisons, phase report, daily-use week
 ```
 
@@ -87,8 +92,11 @@ All additions are capability-gated; existing numbers are unchanged.
 | OPV2 type | 14 | `Cursor` | host → viewer | `cursor` | 10 |
 | OPV2 type | 15 | `MotionHint` | host → viewer | `motionHints` | 12 R1 |
 | OPV2 type | 16 | `Tiles` | host → viewer | `textLayer` | 12 R3 |
-| Capabilities JSON | — | `files`, `viewport` (`modes`), `ltr`, `refine`, `udpInput`, `cursor`, `slices`, `motionHints`, `textLayer`; `hevc444` as an entry in `codecs` | host → viewer | — | 05–07, 10–12 |
+| Capabilities JSON | — | `files`, `viewport` (`modes`), `ltr`, `refine`, `udpInput`, `cursor`, `slices`, `motionHints`, `textLayer`, `advKey`, `clipboardSensitive`, `layoutSync`, `multiDisplay`, `wake` (trusted sessions only); `hevc444` as an entry in `codecs` | host → viewer | — | 05–07, 10–12, 14, 16, 17 |
+| Message fields | — | plan 10 input/cursor carry `stream_id`; key events carry `hid_usage`; OPV2 keys per stream via HKDF label `orchardpane opv2 stream N` | — | — | 10, 16 |
 | OPV1 type | 29 | `ADV_KEY` (trusted sessions only) | host ↔ viewer | `advKey` | 14 |
+| OPV1 type | 30 | `KEYBOARD_LAYOUT` | viewer → host | `layoutSync` | 06 |
+| OPV1 type | 31 / 32 / 33 | `STREAM_OPEN` / `STREAM_ACK` / `STREAM_CLOSE` | viewer ↔ host | `multiDisplay` | 16 |
 | OPV1 type 14 flag | `0x01` | `SENSITIVE` clipboard item | host → viewer | `clipboardSensitive` | 14 |
 | mDNS TXT | — | `rid` (rotating, resolvable by trusted devices), `role`, `state`, protocol range; no name, uuid or `mid` | host | — | 02, 14 |
 
@@ -126,6 +134,7 @@ person working in order; stages, not dates.
 | 5 Viewer | 03-M2/M3 viewer extraction (Tauri moves onto `crates/viewer` with new features off), 04-M1..M4, 03-M4..M7 (WinUI → Mac usable daily), 04-M5/M6 `crates/bitstream` + direct D3D11VA, 04-M7 counters, 03-M8 Velopack | Native viewer on the final architecture |
 | 6 Windows host completion | 09-M9 zero-copy pass, 09-M8 AMF and oneVPL | After the Mac reached parity (owner decision) |
 | 7 Features | 10 (UDP input, local cursor, Wi-Fi), 06 (Ctrl/Cmd, clipboard, file drop), 05 (virtual display, mirror/extend), 07-M2..M5 (refinement, LTR, intra-refresh), 11 (slices, zero-copy present, VRR, encoder hints) | Built once, on the final engine and viewer |
+| 7b More features | 06-M1b layout sync, 16 (several display windows), 17 (wake) | Same final engine and viewer |
 | 8 Login window | 02-M1..M5 on the Rust engine, using the S2 result or the escalation ladder | De-risked in stage 1, built on the final engine |
 | 9 Frontier | 12: R3 → R1 → R2 → R4 prototypes (designs sharpened by the desk-research notes), then production milestones for each "go" | Needs the native viewer and engine to measure honestly |
 | Across stages: security | 13-SEC1/SEC2 (plaintext removed) right after stage 3 so no new code depends on it; SEC3/SEC4 with each feature; SEC5 with plan 02; SEC6 with plan 06; SEC7 before daily use of WinUI; SEC8/SEC9 at close | |

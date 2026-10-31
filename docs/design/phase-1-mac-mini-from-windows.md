@@ -275,4 +275,14 @@ Answered by the owner on 2026-10-31:
       everything" in every app; rig data redacted (committed logs redacted
       2026-10-31); git-history scrub decided before going public.
 
+- [x] Accessibility in Phase 1 for the new apps (plan 15); languages before
+      the public release, with all strings in resource files now.
+- [x] Keyboard: physical keys plus automatic Mac layout sync, "type
+      characters" mode as fallback (plan 06).
+- [x] One native window per host display over one connection (plan 16);
+      several virtual displays later.
+- [x] Wake-on-LAN in Phase 1 (plan 17).
+- [x] Minimums: Windows 10 22H2 and 11; macOS 14 Sonoma.
+- [x] Rig steps run by the owner from one-command scripts per machine (plan 08).
+
 Nothing is open. New questions found during implementation go to the owner.
