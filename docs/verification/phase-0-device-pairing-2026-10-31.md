@@ -73,6 +73,24 @@ received 10 video packets, 131889 bytes, 5 trust records over device TLS
   **introduced** devices, learned from the Windows host without pairing with
   them.
 
+### macOS host ↔ physical Honor phone
+
+- Mac mini host with a fresh `--device-dir`, `--pair-device
+  --accept-pairing --mock-stream`.
+- The Honor paired (`686 840`), reconnected as a trusted device, and created
+  an AES-GCM OPV2 sender on the Mac:
+
+```text
+trusted device TFY-LX1 at 192.168.1.10 connected (control=true)
+OPV2 UDP sender ready for 192.168.1.10:39351 local:63496 (AES-GCM)
+```
+
+- The guest Wi-Fi path delivered no UDP datagrams to the phone in this run, so
+  the client's liveness recovery fell back to TCP after three attempts and
+  decoded the mock stream at 60 fps. This still exercises the macOS
+  exporter-key sender creation; the physical Windows-host UDP path is the one
+  with confirmed datagrams.
+
 ### Introductions and revocation over sessions
 
 - After the phone and emulator both paired with the Windows host, the next phone
