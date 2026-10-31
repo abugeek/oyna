@@ -77,7 +77,7 @@ Gate: host adds to its capabilities JSON
 `"files": {"version": 1, "maxFileBytes": 4294967296, "maxTransferBytes": 17179869184, "maxFiles": 256, "chunk": 16384, "window": 1048576}`
 only for **mutually authenticated device sessions whose device has the `files`
 permission**, and for **one-off visitors once they are allowed control** (after
-the 10 s delay, never in watch-only). Never for legacy `OPA1` or plain sessions.
+the 10 s delay, never in watch-only). Never for legacy `OPA1` sessions (plaintext sessions no longer exist, plan 13).
 The viewer sends file packets only after seeing it.
 
 All integers big-endian, in the standard 16-byte OPV1 header. Defined and

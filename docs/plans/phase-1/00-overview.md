@@ -44,29 +44,64 @@ record in `docs/verification/phase-1-spike-<name>.md`.
 | P1 | Windows Composition Swapchain API presenting D3D11VA textures directly (NV12, immediate, MPO) per GPU vendor | 2 days | 11 M3 |
 | P2 | HEVC 4:4:4 D3D11VA decode profiles and NVENC 4:4:4 encode on rig GPUs | 1 day | 11 M7 |
 | P3 | NVENC sub-frame slice output timing; AMF/oneVPL partial output | 1 day | 11 M2 |
-| R1–R4 | Frontier prototypes with go/no-go gates (plan 12) | 1–3 weeks each | 12 |
+| R1-S0, R2-S0, R3-M0 | Frontier probes (move-rect coverage, PresentMon flip mode, tile acceptance); run in stage 1 | 1–2 days each | 12 |
+| R1–R4 | Frontier prototypes with go/no-go gates (plan 12), stage 9 | 1–3 weeks each | 12 |
 
 ## Dependency graph
 
+Stages refer to the sequence table below.
+
 ```
-01-A1 kit split ─► 01-A2 prompter seam ─► 01-A3 app ─► 01-A4 login item ─► 01-A5/A6   (interim daily use)
-                                                         │
-03-M1 crates/protocol ─┬─► 03-M2/M3 crates/viewer ─► 03-M4 viewer-ffi (S3) ─► 03-M5/M6 WinUI shell
-                       │              │                                                 │
-                       │   04-M1 win-presenter ─► 04-M2 composition ─► 04-M3/M4 ───────►03-M7 session window
-                       │                                                                 │
-                       └─► 09-M1 crates/host (Windows host on it) ─► 09-M2..M4 host-macos (S5)
-                                     │                                   │
-                                     │                                   ▼
-                                     │                     09-M5 parity ─► 01-B1 app on Rust ─► 09-M6/M7 delete Swift host
-                                     │                                   │
-                                     ▼                                   ├─► 02-M1..M5 login window (S2) ── phase close
-            06-M3 files protocol ─► 06-M4 host receiver ◄────────────────┤
-            03-M7 ─► 06-M1 Ctrl/Cmd, 06-M2 clipboard, 06-M5 Explorer drop
-                                                                         ├─► 05-M1..M4 virtual display (S1; 05-M3 needs 03-M7)
-S4 ─► 07-M1 encoder fix (Swift now, Rust after parity) ─► 07-M2 refinement ─► 07-M3 LTR ─► 07-M4 NVENC ─► 07-M5
-07-M0 harness ─► every measurement in 08
+Stage 0  07-M0 harness + baseline ───────────────────────────────► every measurement (08)
+Stage 1  spikes S1–S5, N1–N2, P1–P3, R1-S0, R2-S0, R3-M0 ─────────► corrections to 02, 03, 05, 07, 09, 10, 11, 12
+Stage 2  01-A1 ► A2 ► A3 ► A4 ► A5 ► A6 (interim app);  07-M1 in the Swift host
+Stage 3  03-M1 crates/protocol ─────────────┬──────────────────────────────┐
+                                            ▼                              ▼
+Stage 4  09-M1 Windows host on crates/host ► 09-M2..M5 Rust Mac host (S5) ► 09-M6 ► 01-B1 ► 09-M7 (Swift host gone)
+                                            │                              │   (07-M1 ported after parity)
+Stage 5  03-M2/M3 crates/viewer ► 04-M1..M4 ► 03-M4 (S3) ► 03-M5/M6 ► 03-M7 ► 04-M5/M6 D3D11VA ► 04-M7 ► 03-M8
+Stage 6  09-M9 Windows zero-copy ► 09-M8 AMF/oneVPL
+Stage 7  10 (needs 03-M3, 09-M5) · 06 (M4 needs 09-M5, M5 needs 03-M7) · 05 (S1; M3 needs 03-M7)
+         07-M2..M5 (needs 09-M5; M4 needs 09-M8) · 11 (needs 04-M6, 09-M9, 05-M2)
+Stage 8  02-M1..M5 login window (S2 result; privilege split per 13-SEC5) ── required to close
+Stage 9  12: R3 ► R1 ► R2 ► R4 (needs 03-M7, 04-M6, 09-M9, 10-M1, 11-M5); lawyer review before R1-M2/R2-M2 ship
+Across   13-SEC1/SEC2 right after stage 3 · SEC3/SEC4 with each feature · SEC5 with 02 · SEC6 with 06 · SEC7 before WinUI daily use · SEC8/SEC9 at close
+Stage 10 08 close: rig matrix, comparisons, phase report, daily-use week
 ```
+
+## Wire registry (every Phase 1 addition)
+
+All additions are capability-gated; existing numbers are unchanged.
+
+| Channel | Number | Name | Direction | Capability | Plan |
+|---|---|---|---|---|---|
+| OPV1 type | 20–25 | `FILE_OFFER`, `FILE_REPLY`, `FILE_DATA`, `FILE_CREDIT`, `FILE_CANCEL`, `FILE_DONE` | viewer ↔ host | `files` | 06 |
+| OPV1 type | 26 | `VIEWPORT` (incl. mirror/extend flag, `refresh_mhz`) | viewer → host | `viewport` | 05, 11 |
+| OPV1 type | 27 | `CURSOR_SHAPE` (incl. position-only flag) | host → viewer | `cursor` | 10 |
+| OPV1 type | 28 | `INPUT_SEQ` (TCP mirror of UDP input) | viewer → host | `udpInput` | 10 |
+| OPV1 control | 24 | `LTR_ACK` (TCP-only sessions) | viewer → host | `ltr` | 07 |
+| OPV2 type | 7 | `LtrAck` (reserved today, first use) | viewer → host | `ltr` | 07 |
+| OPV2 type | 11 | `VideoSlice` | host → viewer | `slices` | 11 |
+| OPV2 type | 12 / 13 | `Input` / `InputAck` | viewer → host / host → viewer | `udpInput` | 10 |
+| OPV2 type | 14 | `Cursor` | host → viewer | `cursor` | 10 |
+| OPV2 type | 15 | `MotionHint` | host → viewer | `motionHints` | 12 R1 |
+| OPV2 type | 16 | `Tiles` | host → viewer | `textLayer` | 12 R3 |
+| Capabilities JSON | — | `files`, `viewport` (`modes`), `ltr`, `refine`, `udpInput`, `cursor`, `slices`, `motionHints`, `textLayer`; `hevc444` as an entry in `codecs` | host → viewer | — | 05–07, 10–12 |
+| mDNS TXT | — | `mid`, `role`, `state` | host | — | 02 |
+
+## New crates
+
+| Path | Package | Kind | Plan |
+|---|---|---|---|
+| `crates/protocol` | `orchardpane-protocol` | sans-IO OPV1 + new message codecs | 03, 05, 06, 10, 12 |
+| `crates/viewer` | `orchardpane-viewer` | tokio viewer session engine | 03, 04, 06, 10 |
+| `crates/viewer-ffi` | `orchardpane-viewer-ffi` (`orchardpane_viewer.dll`) | UniFFI for C# | 03 |
+| `crates/win-presenter` | `orchardpane-win-presenter` | D3D11/D3D11VA presenter | 04, 11 |
+| `crates/bitstream` | `orchardpane-bitstream` | H.264/HEVC/AV1 header parsing | 04 |
+| `crates/host` | `orchardpane-host-engine` | shared host engine | 09 |
+| `crates/host-macos` | `orchardpane-host-macos` | macOS backends + Rust `orchardpane-host` CLI | 09 |
+| `crates/host-ffi` | `orchardpane-host-ffi` (`liborchardpane_host_ffi.a`) | UniFFI for the Mac app | 09 |
+| `crates/tilecodec` | `orchardpane-tilecodec` | R3 reference format | 12 |
 
 ## Recommended sequence
 
@@ -81,7 +116,7 @@ person working in order; stages, not dates.
 | Stage | Work | Why here |
 |---|---|---|
 | 0 Baseline | 07-M0 harness and baseline numbers on today's code; `MediaPathStats` counters wired into the existing hosts/viewer where cheap | Every later change is measured against this |
-| 1 Spikes | S1 virtual display, S2 login window (+ escalation ladder if it fails), S3 C# bindings, S4 VideoToolbox, S5 Rust Mac capture, N1 Wi-Fi marking, N2 ECN, P1 Composition Swapchain, P2 HEVC 4:4:4, P3 encoder slices; plan corrections committed | Cheapest moment to change designs |
+| 1 Spikes | S1 virtual display, S2 login window (+ escalation ladder if it fails), S3 C# bindings, S4 VideoToolbox, S5 Rust Mac capture, N1 Wi-Fi marking, N2 ECN, P1 Composition Swapchain, P2 HEVC 4:4:4, P3 encoder slices, and the frontier probes R1-S0 (move-rect coverage), R2-S0 (PresentMon flip mode), R3-M0 (tile acceptance on real screenshots); plan corrections committed | Cheapest moment to change designs |
 | 2 Interim daily use | 01-A1..A6 (menu-bar app on the Swift host, start at login); 07-M1 encoder fix in the Swift host (bug fix) | The Mac mini is usable every day from Tauri while foundations are built |
 | 3 Protocol | 03-M1 `crates/protocol` | Everything in Rust builds on it |
 | 4 Host engine | 09-M1 (Windows host onto `crates/host`), then 09-M2..M5 Rust Mac backend to parity (S5 design), 09-M6 host-ffi, 01-B1 app on the Rust engine, 09-M7 Swift host deleted; 07-M1 applied in the Rust port after parity | The primary host reaches its final architecture first |
@@ -90,7 +125,7 @@ person working in order; stages, not dates.
 | 7 Features | 10 (UDP input, local cursor, Wi-Fi), 06 (Ctrl/Cmd, clipboard, file drop), 05 (virtual display, mirror/extend), 07-M2..M5 (refinement, LTR, intra-refresh), 11 (slices, zero-copy present, VRR, encoder hints) | Built once, on the final engine and viewer |
 | 8 Login window | 02-M1..M5 on the Rust engine, using the S2 result or the escalation ladder | De-risked in stage 1, built on the final engine |
 | 9 Frontier | 12: R3 → R1 → R2 → R4 prototypes (designs sharpened by the desk-research notes), then production milestones for each "go" | Needs the native viewer and engine to measure honestly |
-| Across stages: security | 13-S1/S2 (plaintext removed) right after stage 3 so no new code depends on it; S3–S4 with each feature; S5 with plan 02; S6 with plan 06; S7 before daily use of WinUI; S8–S9 at close | |
+| Across stages: security | 13-SEC1/SEC2 (plaintext removed) right after stage 3 so no new code depends on it; SEC3/SEC4 with each feature; SEC5 with plan 02; SEC6 with plan 06; SEC7 before daily use of WinUI; SEC8/SEC9 at close | |
 | 10 Close | 08: rig matrix, head-to-head comparisons, phase report, daily-use week, owner sign-off | |
 
 Why this order:
@@ -152,7 +187,7 @@ line; their records land as docs. The first three production commits:
 | `ORCHARDPANE_WINUI_FASTINPUT` | WinUI app | off (C ABI input path, only if needed) |
 | `--reproject`, `--beam-race`, `--text-layer`, `--super-res` | viewer/hosts (plan 12) | off until each gate passes |
 | Settings "Lowest latency (VRR)", "Reduce Wi-Fi stutter" (Mac AWDL) | viewer / Mac app | VRR on in full screen when supported; AWDL opt-in |
-| Capabilities JSON `files`, `viewport`, `ltr`, `udpInput`, `cursor`, `slices`, `hevc444`, `motionHints`, `textLayer` | host → viewer | advertised only when the host feature is on |
+| Capabilities JSON (see the wire registry) | host → viewer | advertised only when the host feature is on |
 
 ## Shared verification matrix
 

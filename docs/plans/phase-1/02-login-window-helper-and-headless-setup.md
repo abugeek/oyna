@@ -173,7 +173,8 @@ before doing anything else in this plan.
 
 ## File map
 
-New: `crates/host/src/login_window.rs`, `crates/host-macos/src/machine_id.rs`;
+New: the two helper binaries and the sandbox profile listed in plan 13 (SEC5);
+`crates/host/src/login_window.rs`, `crates/host-macos/src/machine_id.rs`;
 `macos-host/App/Sources/HostApp/LoginWindowMode.swift`; `macos-host/App/Sources/Privileged/{main.swift, Installer.swift, CallerCheck.swift}`;
 `macos-host/App/Resources/LaunchDaemons/dev.orchardpane.hostapp.privileged.plist`;
 `macos-host/App/Resources/LoginWindow/dev.orchardpane.hostapp.loginwindow.plist`;

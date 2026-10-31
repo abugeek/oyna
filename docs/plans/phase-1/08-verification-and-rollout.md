@@ -152,7 +152,7 @@ existing workflows stay as they are. Testing happens in three places:
 
 New: `docs/verification/phase-1-mac-mini-from-windows-<date>.md`,
 `docs/verification/data/phase-1/*`, `docs/verification/phase-1-spike-*.md`
-(written by S1–S4), `scripts/clumsy-2g4.txt`, `scripts/mac-host-cpu.sh`,
+(written by every stage 1 spike and probe), `scripts/clumsy-2g4.txt`, `scripts/mac-host-cpu.sh`,
 `scripts/wpr/winui-launch.wprp`.
 
 New (nightly): `.github/workflows/nightly-rig.yml` (scheduled only, self-hosted runners, never on push or pull requests), `scripts/nightly/{run.ps1, run.sh, perf-gate.py}`, `docs/verification/data/phase-1/baseline/*.json`.

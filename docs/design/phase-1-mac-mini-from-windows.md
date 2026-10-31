@@ -192,16 +192,12 @@ and LTR land on it, not on the Swift host. Everything new is behind flags.
 
 ## Milestones
 
-1. **M-A Mac host you can leave running:** plan 01 Part A (interim wrapper,
-   start at login, prompts in UI). Used from the Tauri viewer.
-2. **M-B Measured baseline:** plan 07 M0, Swift encoder bug fix (07 M1).
-3. **M-C WinUI viewer to Mac:** plans 03 + 04.
-4. **M-D Rust host engine at parity:** plan 09 (Mac and Windows backends);
-   menu-bar app switched to it (01 Part B); Swift host deleted.
-5. **M-E Desk features:** plan 06 (Ctrl/Cmd, clipboard, file drop).
-6. **M-F Headless:** plans 02 (blocking) and 05.
-7. **M-G Sharp and resilient:** plan 07 M2–M5.
-8. **Phase report and a week of daily use:** plan 08.
+The order of work is the stage table in
+[../plans/phase-1/00-overview.md](../plans/phase-1/00-overview.md): baseline,
+spikes and probes, interim Mac app, shared protocol, Rust host engine, native
+WinUI viewer, remaining Windows host work, features (plans 05, 06, 07, 10, 11),
+login-window helper, frontier prototypes (plan 12), security throughout
+(plan 13), and the close (plan 08).
 
 ## Risks
 

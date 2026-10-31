@@ -181,7 +181,7 @@ Deleted: none in Phase 1 (Tauri stays).
 ## Test plan
 
 - Unit: protocol golden vectors (every existing type, both directions);
-  viewer handshake/fallback against `duplex` hosts (OPV1-only host, OPV2 host,
+  viewer handshake/fallback against `duplex` hosts (TCP-media-only host, OPV2 UDP host,
   busy ack, legacy pinned).
 - Integration: `crates/viewer` against a real `crates/windows-host` session in
   `crates/e2e-tests` (Windows only; local and nightly) and `--mock-stream` Mac host on the rig.

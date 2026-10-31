@@ -99,15 +99,15 @@ exporter and a replay window (`crypto.rs`); mutual TLS and trust from Phase 0;
 
 | # | Change | Tests | Rig check |
 |---|---|---|---|
-| S1 | Remove plaintext in the viewers: Tauri `connect_plain` fallback (security fix, allowed under "bug fixes only"), Android, iOS; clear message "This host is running an old, insecure version. Update it." | Unit: connect refuses plain; error mapping | Old plain host → each viewer shows the message, never streams |
-| S2 | Remove plaintext in the hosts: Windows host requires a device runtime or long-code identity (creates one by default); Swift host's legacy listener removed (security fix in the frozen host); Rust hosts never had it | Unit: host refuses plain hello | Each host with default flags only accepts TLS |
-| S3 | Permission checks centralised in `crates/host` for every applied message (rule 3), including all new types | Table-driven tests: each message × each permission set × one-off states | One-off and view-only sessions on the rig |
-| S4 | Fuzz targets for every new parser (rule 5) + CPU validation before GPU/driver (rule 4) | `cargo fuzz` locally for each target; nightly long runs | n/a |
-| S5 | Privilege-separated login-window helper (rule 6) and caller checks on the daemon | Unit: message validation in the media process; sandbox profile denies file/network access to the media process | Login window session works with the split; `ps` shows the net process unprivileged |
-| S6 | Visitor file prompt with risky-type warning (rule 7) | Unit: type classifier table | Prompt screenshots reviewed |
-| S7 | Windows code signing for app, sidecar and Velopack packages; updater rejects unsigned updates (rule 9) | Update test with an unsigned package is refused | Install and update signed builds on a clean VM |
-| S8 | Log audit (rule 8) and dependency review (rule 10) | Grep-based check in the nightly job for known secret field names in log macros | n/a |
-| S9 | Threat-model review at phase close; audit scope document for the external audit (rule 11) | Doc review | n/a |
+| SEC1 | Remove plaintext in the viewers: Tauri `connect_plain` fallback (security fix, allowed under "bug fixes only"), Android, iOS; clear message "This host is running an old, insecure version. Update it." | Unit: connect refuses plain; error mapping | Old plain host → each viewer shows the message, never streams |
+| SEC2 | Remove plaintext in the hosts: Windows host requires a device runtime or long-code identity (creates one by default); Swift host's legacy listener removed (security fix in the frozen host); Rust hosts never had it | Unit: host refuses plain hello | Each host with default flags only accepts TLS |
+| SEC3 | Permission checks centralised in `crates/host` for every applied message (rule 3), including all new types | Table-driven tests: each message × each permission set × one-off states | One-off and view-only sessions on the rig |
+| SEC4 | Fuzz targets for every new parser (rule 5) + CPU validation before GPU/driver (rule 4) | `cargo fuzz` locally for each target; nightly long runs | n/a |
+| SEC5 | Privilege-separated login-window helper (rule 6) and caller checks on the daemon | Unit: message validation in the media process; sandbox profile denies file/network access to the media process | Login window session works with the split; `ps` shows the net process unprivileged |
+| SEC6 | Visitor file prompt with risky-type warning (rule 7) | Unit: type classifier table | Prompt screenshots reviewed |
+| SEC7 | Windows code signing for app, sidecar and Velopack packages; updater rejects unsigned updates (rule 9) | Update test with an unsigned package is refused | Install and update signed builds on a clean VM |
+| SEC8 | Log audit (rule 8) and dependency review (rule 10) | Grep-based check in the nightly job for known secret field names in log macros | n/a |
+| SEC9 | Threat-model review at phase close; audit scope document for the external audit (rule 11) | Doc review | n/a |
 
 ## File map
 

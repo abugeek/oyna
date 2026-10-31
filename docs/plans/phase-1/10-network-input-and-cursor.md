@@ -70,8 +70,10 @@ fragment format (plan 11 does that).
   `"cursor": {"version": 1}`.
 - **Shape:** new OPV1 type **27 `CURSOR_SHAPE`** (TCP, reliable):
   `shape_id u32, hotspot_x u16, hotspot_y u16, width u16, height u16,
-  scale_percent u16, BGRA premultiplied pixels` (≤ 256×256). Shapes are cached
-  by `shape_id` on the viewer; the host sends a shape once per session.
+  scale_percent u16, flags u8, x u16, y u16, BGRA premultiplied pixels`
+  (≤ 256×256). Flag bit 0 = position-only update (no pixels; used only when UDP
+  is unavailable); bit 1 = visible. Shapes are cached by `shape_id` on the
+  viewer; the host sends a shape once per session.
   - Mac host: `NSCursor.currentSystem` polled at 60 Hz on the main thread,
     compared by object identity before any pixel work; image read once per new
     cursor. Windows host: Desktop Duplication pointer shape
@@ -106,7 +108,7 @@ fragment format (plan 11 does that).
 ### Failure and recovery
 
 - UDP blocked → `udpInput` unused, TCP input as today; cursor shapes still
-  work (TCP), positions fall back to OPV1 type 27 updates at ≤ 30 Hz.
+  work (TCP), positions fall back to OPV1 type 27 position-only updates (flag bit 0) at ≤ 30 Hz.
 - qWAVE or WLAN API unavailable (no Wi-Fi, Server SKU) → logged once, skipped.
 - ECN bleached → no CE marks ever; ABR unchanged.
 

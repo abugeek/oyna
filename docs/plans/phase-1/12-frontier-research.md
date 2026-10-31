@@ -42,7 +42,7 @@ the scrolled region is unknown; content uncovered by the shift is not there yet.
   last hint is < 500 ms old and its recent predictions matched; otherwise
   wait for the real frame.
 
-**Spike R1-S0 (2 days, first):** log move rects vs dirty rects while scrolling
+**Spike R1-S0 (2 days, first; runs in stage 1 with the other spikes):** log move rects vs dirty rects while scrolling
 in Edge/Chrome, VS Code, Word, File Explorer, Settings and Notepad; record the
 share of scroll frames with a move rect. Low coverage → the block-matcher is
 built for both hosts (HLSL and Metal).
@@ -91,7 +91,7 @@ of the wait, so the gain is for fixed-refresh panels.
   runs only when PresentMon-style present-mode checks show independent flip
   (expected: full screen), and never under VRR.
 
-**Spike R2-S0 (1 day, first):** PresentMon on the WinUI viewer, windowed and
+**Spike R2-S0 (1 day, first; runs in stage 1):** PresentMon on the WinUI viewer, windowed and
 full screen, on NVIDIA/AMD/Intel; record the present mode.
 **Prototype (2 weeks):** WinUI on a 60 Hz fixed-refresh monitor, Mac host with
 virtual display.
@@ -134,7 +134,7 @@ codecs, but on the CPU; we know of no GPU-only implementation in remote desktop.
 - The video encoder gets those tiles as low-priority regions (QP map, plan 11)
   so it spends its bits on motion.
 
-**R3-M0 (2 days, first):** share of changed text tiles with ≤ 16 colours on
+**R3-M0 (2 days, first; runs in stage 1 on real screenshots):** share of changed text tiles with ≤ 16 colours on
 Windows ClearType and macOS text at 100% and 200% scale; if low, raise the
 palette limit or allow a small residual before writing the format.
 **Prototype (3 weeks):** Windows host → WinUI first (HLSL both ends), then Metal on the Mac host.
