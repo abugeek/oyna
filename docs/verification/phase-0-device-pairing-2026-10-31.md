@@ -265,14 +265,26 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   at 59.9 fps with 0 dropped frames on the previous build; the latest build is
   installed on both.
 - **Windows TPM wrapper.** `cargo run -p orchardpane-device --example
-  keystore_probe` printed `TPM/CNG + AES-GCM` for a 246-byte test blob and
-  unsealed it. Existing DPAPI blobs still unseal through the fallback path.
-- **One-off controls.** The Windows/macOS/Android hosts now allow input after
-  ten seconds only when the host person chose control; choosing watch-only keeps
-  the visitor's input ignored. The Windows prompt and Android notification also
-  offer Remember, which stores the visitor after the unlock. The ten-second
-  switch and Remember were compiled and reviewed but not exercised on hardware
-  in this pass.
+  keystore_probe` printed `TPM/CNG + AES-GCM`, sealed a 318-byte blob and
+  unsealed it. Reopening a fresh identity directory twice kept the same device
+  id. Existing DPAPI blobs still unseal through the fallback path.
+- **One-off controls.** A real one-off session from the Honor to the macOS host
+  logged `one-off viewer gets control after 10 seconds`; a tap after the wait
+  produced `MOCK MOUSE x=640 y=367 buttons=1 action=1` in the host. The Windows
+  prompt and Android notification also offer Remember, which stores the visitor
+  after the unlock.
+- **Real-UI headless approval.** The Mac host ran without `--accept-one-off`,
+  the iPhone was connected as a trusted viewer, and the Honor requested one-off
+  access. The iPhone app answered the `TYPE_APPROVAL_REQUEST` through its normal
+  approval path; the host logged `approval from the trusted viewer`,
+  `a trusted device approved one-off access`, and the Honor showed
+  `H.264 1280x720@60 TCP media`.
+- **Desktop GUI click-through.** The Tauri app was rebuilt (the first release
+  binary was stale and reported `Command pair_orchard_device not found`). In
+  the rebuilt app, Command Palette -> Add Remote Device -> Pair this device
+  showed the compare modal (`573 726`), matched, and connected after the Windows
+  Hello PIN. The session panel showed `1280×720 · H264 · 4ms`, and the Mac host
+  listed the Windows device as trusted.
 - **Room admin PIN.** The Android host stores a salted SHA-256 PIN and requires
   it before clearing room pairings. The UI compiles; the PIN dialog was not
   driven on the phone.
@@ -285,9 +297,10 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
 
 ## Not checked on hardware
 
-- A second physical approver device: the live approval used the
-  `approve_remote` probe instead of the macOS/Android approval UI.
-- The ten-second one-off control upgrade; one-off stays view-only.
+- A two-Mac host/viewer pass; only one physical Mac is available, so the Mac
+  host was exercised from Windows, iPhone/iPad and the Honor.
+- The room admin PIN dialog was not driven by hand; the host UI and core method
+  compile and the store tests cover the clear operation.
 
 ## Notes
 
