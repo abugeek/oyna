@@ -62,6 +62,47 @@ in Tauri.
   `IDXGISwapChain2::SetMatrixTransform` for exact 1:1 pixels),
   `orchard_native_video_win_device_lost` (query).
 
+### Direct D3D11 video decoding (owner decision: lowest level)
+
+The Media Foundation decoder is a layer over the same hardware that can queue
+frames and hides the decode surfaces. The target path calls the GPU decoder
+directly, as Parsec and Moonlight do; Media Foundation stays as the first
+working path and the fallback.
+
+- **New crate `crates/bitstream`** (`orchardpane-bitstream`, pure Rust, no
+  `unsafe`, platform-neutral so the Mac/iOS/Android viewers can reuse it):
+  H.264 SPS/PPS/slice-header parsing, HEVC VPS/SPS/PPS/slice-segment-header
+  parsing (including short-term reference picture sets), AV1 sequence header
+  and frame header (OBU) parsing, and the decoded-picture-buffer bookkeeping
+  for each (reference marking, POC computation, AV1 reference frame slots).
+  The host sends no B-frames and no reordering (07), which keeps the DPB small,
+  but the parser handles the general case so any compliant stream decodes.
+  Golden tests use streams recorded from VideoToolbox, NVENC and the MF
+  encoder, plus conformance clips where licences allow.
+- **D3D11VA decoder in `crates/win-presenter`** (Rust over the `windows`
+  crate, `unsafe` confined to `d3d11va/ffi.rs`): `ID3D11VideoDevice::
+  CheckVideoDecoderFormat` / `GetVideoDecoderProfile` for
+  `D3D11_DECODER_PROFILE_H264_VLD_NOFGT`, `HEVC_VLD_MAIN`, `AV1_VLD_PROFILE0`;
+  one `ID3D11VideoDecoder` per stream; a texture array of NV12 decode surfaces
+  (DPB size + 2); per frame: fill the DXVA picture parameters, inverse
+  quantization matrices and slice control buffers from `crates/bitstream`
+  (`DXVA_PicParams_H264`, `DXVA_PicParams_HEVC`, `DXVA_PicParams_AV1` and their
+  slice structs), copy the bitstream into the decoder's bitstream buffer
+  (`GetDecoderBuffer`; the only CPU write of the frame, straight from the
+  network reassembly buffer), `DecoderBeginFrame` / `SubmitDecoderBuffers` /
+  `DecoderEndFrame`.
+- The decoded NV12 surface goes to the existing `ID3D11VideoProcessor` →
+  swap-chain back buffer, on the same device: GPU only, no readback, no queue
+  between decode and present. The frame is presented as soon as its decode
+  completes.
+- **Fallback rules:** if a codec profile is missing, the driver rejects a
+  stream, or decode errors repeat (3 in 5 s), the session switches to the
+  Media Foundation decoder for that codec until the session ends, logs why,
+  and requests a key frame. A setting forces either path for diagnosis.
+- **Error concealment:** a frame whose references are missing is not
+  submitted; the viewer keeps the last good picture and asks for recovery
+  (LTR refresh or key frame, plan 07) instead of showing corrupted output.
+
 ### Threads and pacing
 
 - **Decode/render thread** per presenter (already in the C++; one `std::thread`
@@ -114,11 +155,17 @@ in Tauri.
 | M2 | Composition mode + resize/DPI + waitable pacing; a tiny Win32 test harness (`examples/composition.rs` with a DirectComposition visual) | Unit: resize sequence, swap-chain pointer refcount; WARP in CI | Harness shows a test stream 1:1 at 100/150/200% DPI |
 | M3 | `crates/viewer` `VideoTarget::Native(Presenter)`: access units go Rust → presenter with no copy into C#; device-lost recovery; `SurfaceReplaced` event | Unit with a fake presenter: keyframe requested after reset | WinUI session window (03-M7) 1440p60 HEVC; force device loss with `dxcap -forcetdr` |
 | M4 | WASAPI player + Opus decode + jitter buffer in `crates/viewer` | Unit: jitter buffer, drift correction, decode benchmark (`cargo bench` or `#[test] #[ignore]` timing) | Music from the Mac plays without clicks for 10 min; A/V offset ≤ 40 ms |
-| M5 | Metrics: decode time, present latency, dropped frames, audio underruns in `StreamMetricsSnapshot`; session pill "stats" view | Unit: metric windows | Numbers recorded in the phase report |
+| M5 | `crates/bitstream`: H.264 then HEVC then AV1 header parsers and DPB logic | Unit + golden streams from VideoToolbox, NVENC and MF encoders; `fuzz/fuzz_targets/bitstream_{h264,hevc,av1}.rs` | n/a |
+| M6 | D3D11VA decoder for H.264 and HEVC with MF fallback rules; AV1 after | Unit: DXVA parameter filling against recorded reference dumps (MF/DXVA trace from the same stream via `dxcap`); fallback switch test with an injected failure | Decode-to-present p95 lower than the MF path on the same stream; no visual corruption over 30 min of scrolling and 3% loss |
+| M7 | Metrics: decode time, present latency, dropped frames, audio underruns in `StreamMetricsSnapshot`; session pill "stats" view | Unit: metric windows | Numbers recorded in the phase report |
 
 ## File map
 
-New: `crates/win-presenter/{Cargo.toml, build.rs, src/lib.rs, src/ffi.rs,
+New: `crates/bitstream/{Cargo.toml, src/lib.rs, src/bits.rs, src/h264.rs,
+src/hevc.rs, src/av1.rs, src/dpb.rs, tests/golden/*}`;
+`crates/win-presenter/src/d3d11va/{mod.rs, ffi.rs, h264.rs, hevc.rs, av1.rs, surfaces.rs}`;
+`fuzz/fuzz_targets/bitstream_{h264,hevc,av1}.rs`;
+`crates/win-presenter/{Cargo.toml, build.rs, src/lib.rs, src/ffi.rs,
 src/presenter.rs, native/OrchardNativeVideoWindows.cpp, examples/composition.rs}`;
 `crates/viewer/src/audio_windows.rs`, `crates/viewer/src/jitter.rs`,
 `crates/viewer/src/video_target.rs`.
@@ -150,6 +197,10 @@ from its old path if M1 is reverted.
 
 ## Risks
 
+- Filling DXVA parameters wrongly gives corrupted pictures on some drivers →
+  golden dumps compared against the MF path's DXVA trace, the fallback rule,
+  and testing on NVIDIA, AMD and Intel GPUs before the default switches.
+
 - `CreateSwapChainForComposition` + MF decoder output format mismatch on some
   drivers → keep video processor conversion to BGRA (already there).
 - `opus-decoder` quality/perf unknown in production → M4 benchmark; fallback
@@ -157,6 +208,9 @@ from its old path if M1 is reverted.
 - WARP lacks video decode → decode tests are rig-only.
 
 ## Open questions / decisions for the user
+
+Decided (2026-10-31): direct D3D11VA decoding is the target path, Media
+Foundation the first working path and fallback.
 
 Decided (2026-10-31): desk mode drops late frames and shows the newest;
 revisit in game mode.

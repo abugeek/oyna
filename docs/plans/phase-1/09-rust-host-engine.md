@@ -194,6 +194,7 @@ compiled by `cc` in `crates/host-macos/native/` (still no Swift on the hot path)
 | M4 | Keychain keystore + file fallback, LocalAuthentication unlock, dns-sd advertiser, permission probes; full CLI flag set | Keystore round-trip opens a Swift-created identity dir fixture; flag parsing tests | Rust host opens the Mac mini's existing identity: already-paired viewers connect without re-pairing |
 | M5 | Parity pass: every row of the parity list below, side by side with the Swift host | Compat matrix in plan 08 | Rig numbers: first frame, latency, CPU, idle traffic equal or better |
 | M6 | `crates/host-ffi`; menu-bar app (01 Part B) switches to the Rust engine; a week of daily use | Swift app tests against the generated bindings | Daily use on Rust engine |
+| M8 | Windows encoder backends for AMD and Intel called directly: **AMF** (AMD) and **oneVPL** (Intel) from Rust, input = the captured D3D11 texture (no copy), H.264/HEVC/AV1 where the GPU supports them, low-latency presets, intra-refresh and reference-frame invalidation exposed through the same `CaptureHandle` API as NVENC; Media Foundation (`wmf.rs`) stays as the fallback for anything else | Unit: config builders, capability probe parsing; `#[ignore]` hardware tests per vendor | AMD and Intel machines (borrowed if needed): codec list, encode latency, 3% loss behaviour equal to NVENC |
 | M7 | Delete the Swift host (`macos-host/Sources/OrchardPaneHost`, `COPV2`), update CI, README, packaging; keep `apple-client-core` (viewers use it) | CI green | Fresh install from the new bundle |
 
 ### Parity list (M5 gate)
@@ -207,6 +208,29 @@ display list and selection, cursor show/hide, PCM and Opus audio, clipboard
 both ways, view-only, max viewers, consent prompt, `--mock-stream`,
 `--selftest`, `--encodetest`, `--list-devices`, `--revoke-device`.
 
+### Windows encoders (owner decision: vendor SDKs directly)
+
+Today NVENC is called directly (`capture.rs`, patched `third_party/nvenc`),
+while AMD and Intel GPUs go through Media Foundation's H.264 encoder
+(`crates/windows-host/src/wmf.rs`), which hides low-latency and recovery
+controls. M8 adds direct backends:
+
+- **AMF:** the runtime (`amfrt64.dll`) ships with the AMD driver and is loaded
+  at run time; Rust declarations for the needed AMF interfaces (component
+  factory, `AMFVideoEncoderVCE_AVC`, `AMFVideoEncoder_HEVC`, `AMFVideoEncoder_AV1`)
+  written by hand from the MIT-licensed AMF headers. Low-latency usage, no
+  B-frames, intra-refresh (`IntraRefreshNumMBsPerSlot`), LTR where supported.
+- **oneVPL:** the dispatcher loads the Intel runtime shipped with the driver
+  (`libmfx64-gen.dll`); bindings generated from the MIT-licensed oneVPL headers.
+  `MFX_TARGETUSAGE_BEST_SPEED`, low-latency (`AsyncDepth = 1`), D3D11 surface
+  input, intra-refresh (`mfxExtCodingOption2::IntRefType`), reference list
+  control for invalidation.
+- One `HardwareEncoder` trait in `crates/windows-host` over NVENC, AMF and
+  oneVPL, chosen by probing in that order for the GPU that owns the captured
+  output; Media Foundation last.
+- No encoder code of our own is shipped: these SDKs drive the GPU vendors'
+  hardware encoders (architecture rule on patent-encumbered encoders).
+
 ## File map
 
 New: `crates/host/{Cargo.toml, src/lib.rs, src/engine.rs, src/admission.rs,
@@ -217,6 +241,7 @@ src/capture.rs, src/encoder.rs, src/annexb.rs, src/input.rs, src/keymap.rs,
 src/audio.rs, src/clipboard.rs, src/displays.rs, src/advertiser.rs,
 src/keystore.rs, src/permissions.rs, src/bin/orchardpane-host.rs, native/ (only if S5 needs it)}`;
 `crates/host-ffi/{Cargo.toml, src/lib.rs, src/bin/uniffi-bindgen.rs, README.md}`;
+`crates/windows-host/src/encoder/{mod.rs, nvenc.rs, amf.rs, amf_sys.rs, onevpl.rs, onevpl_sys.rs}` (M8);
 `docs/verification/phase-1-spike-rust-mac-capture.md`.
 
 Modified: `Cargo.toml` (members); `crates/windows-host/src/{host.rs, lib.rs,
@@ -267,6 +292,9 @@ signatures; `check:ipc` passes.
   Part A) carries daily use meanwhile (owner decision).
 
 ## Open questions / decisions for the user
+
+Decided (2026-10-31): AMD and Intel encoders are called directly through AMF
+and oneVPL (M8), Media Foundation as the fallback.
 
 Decided (2026-10-31): port the encoder settings exactly first, so parity is
 measured like for like; plan 07 M1 changes them afterwards.

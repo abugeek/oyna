@@ -226,4 +226,10 @@ Answered by the owner on 2026-10-31:
       visitors may send files after a per-transfer prompt; codec default from
       measurements; compare with Screen Sharing, Parsec and RustDesk; owner signs off.
 
+- [x] Lowest-level media paths everywhere (2026-10-31): Windows viewer decodes
+      with D3D11VA directly (plan 04, Media Foundation as fallback); Windows
+      host uses AMF and oneVPL directly for AMD/Intel (plan 09 M8); Android
+      moves encode/decode/protocol to Rust via the NDK after Phase 1
+      (`architecture.md`).
+
 Nothing is open. New questions found during implementation go to the owner.
