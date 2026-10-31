@@ -260,4 +260,12 @@ Answered by the owner on 2026-10-31:
       gate goes back to the owner.
 - [x] Windows virtual display (IddCx driver, EV certificate) is Phase 2.
 
+- [x] Security (plan 13): no plaintext sessions anywhere; privilege-separated
+      login-window helper; risky-type warning for visitor files; Windows code
+      signing and signed updates in Phase 1; external audit before the first
+      public release.
+- [x] Testing (plan 08): no new CI jobs; local checks per commit; a nightly
+      self-hosted rig run with hardware tests, a hard 5% performance gate,
+      fuzzing and `cargo-deny`; compatibility checked manually before each release.
+
 Nothing is open. New questions found during implementation go to the owner.

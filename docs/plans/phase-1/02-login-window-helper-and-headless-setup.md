@@ -58,6 +58,11 @@ explicitly during setup; if that fails too, follow the escalation ladder below.
 
 ### Components (if S2 passes)
 
+- **Privilege separation (owner decision, plan 13 rule 6):** the login-window
+  helper is two processes: a root media process (capture, encode, input
+  injection, no sockets) and an unprivileged, sandboxed network process (TLS,
+  trust, protocol, permissions) linked by a socketpair and a shared-memory
+  frame ring.
 - **Login-window mode** of the app binary (`--login-window`), which links the
   Rust engine (plan 09) like the menu-bar app: no `MenuBarExtra`,
   no local prompts; `HostPrompter` implementation that refuses local prompts and

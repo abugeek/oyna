@@ -88,6 +88,36 @@ Opus; clipboard both ways; display selection; Ctrl/Cmd swap; native video
 overlay on Windows; reconnect after host restart; trust list and revoke;
 `npm run check:ipc`.
 
+## Testing strategy (owner decisions, 2026-10-31)
+
+Development speed comes first: **no new CI jobs on push or pull requests**; the
+existing workflows stay as they are. Testing happens in three places:
+
+1. **Locally, per commit** (the `AGENTS.md` commands for what changed): Rust
+   fmt/clippy/tests, `npm run check:ipc` when Tauri/UI change,
+   `macos-host/build.sh` or the Rust host build, `dotnet build` for WinUI, and
+   the milestone's unit tests. Spike and frontier prototypes are exempt.
+2. **Nightly on the rig** (self-hosted GitHub runners on the Windows PC and
+   the Mac mini, scheduled only, never triggered by pushes or pull requests;
+   must stay restricted if the repository becomes public):
+   - hardware tests (`#[ignore]` tests run with `--ignored`): capture, encode,
+     decode, present, `MediaPathStats` counters per backend;
+   - an automated end-to-end session Windows ↔ Mac on the rig LAN with the
+     latency flash, idle-traffic, text-sharpness and freeze probes;
+   - **hard performance gate:** the run fails if glass-to-glass p95, host CPU,
+     idle traffic, text-sharpness time, freeze count or any media-path counter
+     is worse than the stored baseline by more than 5% (counters with target 0
+     must stay 0). Baselines change only in a deliberate commit that says why;
+   - fuzzing: 10 minutes per target;
+   - `cargo-deny` and the log-secret grep (plan 13);
+   - the report lands in `docs/verification/data/phase-1/nightly/<date>.json`
+     and a red run is the first thing to look at next morning; it never blocks
+     a push.
+3. **Manually before each release:** the compatibility check (newest viewer ↔
+   oldest supported host and the reverse, on Windows, Mac, Android, iOS), the
+   full Tauri regression list, and the visual checks (pairing emblem, prompts,
+   cursor shapes, mirror/extend).
+
 ## Rollout
 
 1. **Flags off by default** until their rig row passes: `--virtual-display`,
@@ -114,7 +144,7 @@ overlay on Windows; reconnect after host restart; trust list and revoke;
 | # | Change | Tests | Rig check |
 |---|---|---|---|
 | M1 | Rig profiles: `scripts/clumsy-2g4.txt` (documented settings), `scripts/mac-host-cpu.sh`, WPR profile for WinUI launch | Script dry-runs | Baseline numbers for Tauri + CLI host recorded before Phase 1 changes |
-| M2 | CI additions: macOS app build, WinUI build + bindings generation, protocol vectors job, fuzz targets in nightly | CI green | n/a |
+| M2 | Nightly rig run (see "Testing strategy"): self-hosted runners on the Windows PC and Mac mini, hardware tests, performance gate against the stored baseline, fuzz long runs, `cargo-deny`, log-secret grep; report written to `docs/verification/data/phase-1/nightly/` | Dry run on both machines | First green nightly with the stage 0 baseline |
 | M3 | Per-milestone rig runs logged in a running sheet `docs/verification/data/phase-1/runs.csv` | n/a | ongoing |
 | M4 | Daily-use week and phase report; `docs/roadmap.md` Phase 1 status; `docs/architecture.md` "Today" notes | Doc review | Owner sign-off |
 
@@ -125,7 +155,9 @@ New: `docs/verification/phase-1-mac-mini-from-windows-<date>.md`,
 (written by S1–S4), `scripts/clumsy-2g4.txt`, `scripts/mac-host-cpu.sh`,
 `scripts/wpr/winui-launch.wprp`.
 
-Modified: `.github/workflows/{ci.yml, macos-host.yml}`, `NIGHTLY_INTEGRATION.md`,
+New (nightly): `.github/workflows/nightly-rig.yml` (scheduled only, self-hosted runners, never on push or pull requests), `scripts/nightly/{run.ps1, run.sh, perf-gate.py}`, `docs/verification/data/phase-1/baseline/*.json`.
+
+Modified: `NIGHTLY_INTEGRATION.md`,
 `docs/roadmap.md`, `docs/architecture.md`, `AGENTS.md` (new commands: Mac app
 build, `dotnet build`, bindings generation).
 

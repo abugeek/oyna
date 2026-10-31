@@ -150,7 +150,7 @@ C# pointer/key ─► viewer-ffi (UniFFI) ─► mac-input-bridge mapping ─►
 | M5 | `windows-app/` skeleton: solution, tray, single instance, flyout device list (discovery + trust), logs | `dotnet build`; xUnit view-model tests | Launch < 300 ms, tray flyout < 50 ms, idle memory < 100 MB |
 | M6 | Pairing UI (comparison, typed, Windows Hello), revoke, approval requests | View-model tests with a fake core | Pair with the Mac mini by comparison and typed; revoke |
 | M7 | Session window with `SwapChainPanel` + plan 04 presenter, pill, reconnect UX | Window lifetime tests (open/close 50 sessions, no leak) | Windows → Mac mini first frame ≤ 1 s, 1440p60, close/reopen |
-| M8 | Velopack installer + updater, start at sign-in, firewall rule, CI job building `windows-app` | CI `dotnet build` + bindings generation | Clean Windows VM install → pair → stream |
+| M8 | Velopack installer + updater, start at sign-in, firewall rule | Local `dotnet build` + bindings generation | Clean Windows VM install → pair → stream |
 | M9 (optional) | "Share this PC" toggle that starts the sidecar | Process lifetime test | Honor views the PC from the WinUI-started sidecar |
 
 ## File map
@@ -173,7 +173,7 @@ Modified: `Cargo.toml` (members); `crates/windows-host/src/protocol.rs`
 (re-export); `src-tauri/src/stream_client.rs` (shrinks to command wrappers +
 `SessionSink` impl); `src-tauri/src/win_keyboard_hook.rs` → moved into
 `crates/viewer` and re-used; `src-tauri/Cargo.toml`;
-`.github/workflows/ci.yml` (WinUI job);
+
 `AGENTS.md` (dotnet commands, bindings); `docs/architecture.md` "Today" notes.
 
 Deleted: none in Phase 1 (Tauri stays).
@@ -184,7 +184,7 @@ Deleted: none in Phase 1 (Tauri stays).
   viewer handshake/fallback against `duplex` hosts (OPV1-only host, OPV2 host,
   busy ack, legacy pinned).
 - Integration: `crates/viewer` against a real `crates/windows-host` session in
-  `crates/e2e-tests` (Windows CI only) and `--mock-stream` Mac host on the rig.
+  `crates/e2e-tests` (Windows only; local and nightly) and `--mock-stream` Mac host on the rig.
 - UI: view-model tests in xUnit; manual script in 08.
 - Hardware: Windows PC → Mac mini over Ethernet, 5 GHz, throttled 2.4 GHz.
 - Measure: trusted device to first frame ≤ 1 s; launch < 300 ms; tray < 50 ms;

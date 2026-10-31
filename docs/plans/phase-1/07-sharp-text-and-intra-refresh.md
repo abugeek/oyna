@@ -158,7 +158,7 @@ bytes spent; record in the phase report.
 |---|---|---|---|
 | M0 | Harness: `scripts/text-sharpness/{workload.html, ssim.py}`, `scripts/idle-traffic.ps1`, host `--dump-frame-on-idle` (debug) | Script self-test on recorded fixtures | Baseline numbers for current hosts recorded |
 | S4 | Spike as above | n/a | Record |
-| M1 | Encoder temporal compression fix + colour tags | `--encodetest` key-frame count (new `--report-keyframes`); CI | Bitrate and SSIM before/after on the workload |
+| M1 | Encoder temporal compression fix + colour tags | `--encodetest` key-frame count (new `--report-keyframes`) | Bitrate and SSIM before/after on the workload |
 | M2 | `StillDetector`, refinement pass, audio silence suppression, feedback 1/s when idle | Unit: detector timing with injected clock; feedback cadence | Sharp ≤ 0.5 s; idle < 100 kbps with audio on |
 | M3 | LTR on Mac + `LTR_ACK` (control 24) in `crates/protocol`, `crates/host`, `crates/viewer` | Protocol vectors; viewer ack rate limit; PTS→token map test | 3% loss: no freeze > 200 ms; recovery frames ≤ 1/5 of IDR size |
 | M4 | NVENC intra-refresh/RPI behind `--intra-refresh`; the same flag drives AMF and oneVPL once 09 M8 lands | Unit: config builder; `#[ignore]` hardware test | Windows host → Mac/Honor viewer at 3% loss |

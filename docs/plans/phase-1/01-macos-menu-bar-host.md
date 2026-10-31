@@ -134,9 +134,9 @@ Part A (interim, daily use):
 
 | # | Change | Tests | Rig check |
 |---|---|---|---|
-| A1 | Split `OrchardHostKit` library + CLI `main.swift`; no behaviour change | `build.sh`; CI `--help`, `--encodetest`, `--selftest` | Tauri viewer streams from the CLI host; `--pair-device` pairs |
+| A1 | Split `OrchardHostKit` library + CLI `main.swift`; no behaviour change | `build.sh`; `--help`, `--encodetest`, `--selftest` locally | Tauri viewer streams from the CLI host; `--pair-device` pairs |
 | A2 | `HostPrompter` + session callbacks in the kit; CLI implementations are the moved original code | `swift test`: fake prompter accept/reject, one-off timeout | Phase 0 typed pairing and one-off flows unchanged |
-| A3 | `App/` XcodeGen project, `HostEngineProtocol` + `SwiftKitEngine`, menu bar with Start/Stop/status; `App/build.sh`; CI builds unsigned | `xcodebuild build` | App launches < 300 ms, menu opens < 50 ms, streams to Tauri |
+| A3 | `App/` XcodeGen project, `HostEngineProtocol` + `SwiftKitEngine`, menu bar with Start/Stop/status; `App/build.sh` | `xcodebuild build` | App launches < 300 ms, menu opens < 50 ms, streams to Tauri |
 | A4 | Onboarding with live grant detection; "Start with this Mac" via `SMAppService.mainApp`; `device.lock` | Unit: permission state machine with injected probes | Reboot, sign in: host running without opening it |
 | A5 | Pairing (comparison + typed), one-off consent, trusted devices + Revoke, session banner with Pause/Stop | Unit: prompter timeouts; emblem view vs `docs/design/emblem.md` vectors | Pair Windows (Tauri) both ways; revoke; one-off from Honor; pause/resume ≤ 300 ms |
 | A6 | Packaging: `.app` in `/Applications`, notarization script | `codesign --verify --deep --strict`, `spctl -a -vv` | Fresh macOS user: install, grant, pair, stream |
@@ -146,7 +146,7 @@ Part B (after plan 09 M5):
 | # | Change | Tests | Rig check |
 |---|---|---|---|
 | B1 | `RustEngine` adapter over `crates/host-ffi`; debug setting chooses the engine | Swift tests against generated bindings with a fake engine config | Same rig list as A5 on the Rust engine |
-| B2 | Rust engine becomes the only engine; `SwiftKitEngine` and the Swift host deleted (with 09 M7) | CI green | A week of daily use (plan 08) |
+| B2 | Rust engine becomes the only engine; `SwiftKitEngine` and the Swift host deleted (with 09 M7) | Local checks green; nightly rig run green | A week of daily use (plan 08) |
 
 ## File map
 
@@ -163,7 +163,7 @@ HostCallbacks.swift}` (Part A only); `scripts/notarize-mac-host.sh`.
 
 Modified (Part A): `macos-host/Package.swift`; `Sources/OrchardPaneHost/main.swift`;
 `CoreListener.swift`, `Server.swift` (prompter seam only); `macos-host/build.sh`;
-`macos-host/README.md`; `.github/workflows/macos-host.yml`; `AGENTS.md`;
+`macos-host/README.md`; `AGENTS.md`;
 `docs/packaging.md`.
 
 Moved (A1, no content change): `macos-host/Sources/OrchardPaneHost/*.swift`
@@ -183,7 +183,7 @@ Deleted (B2): `SwiftKitEngine.swift`, `macos-host/Sources/OrchardHostKit/`,
 
 ## Compatibility and rollback
 
-Part A: no wire or IPC change; the CLI stays for rig and CI; rollback is "use
+Part A: no wire or IPC change; the CLI stays for the rig; rollback is "use
 the CLI". Part B: wire-identical by plan 09's parity gate; rollback until B2 is
 the debug engine setting. The identity directory is shared, so pairings survive
 every switch.
@@ -191,7 +191,7 @@ every switch.
 ## Risks
 
 - Prompter seam changes a consent path's timing → move code verbatim, test each flag.
-- TCC grant lost on rebuild (ad-hoc signature) → stable signing; CI builds unsigned only.
+- TCC grant lost on rebuild (ad-hoc signature) → stable signing for rig builds.
 - Part A work is partly thrown away → kept to two small seams; the UI is kept.
 
 ## Open questions / decisions for the user

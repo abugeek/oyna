@@ -181,7 +181,7 @@ Modified: `crates/host/src/{session.rs, capabilities.rs}`; `crates/host-ffi`
 ## Test plan
 
 - Unit and fuzz as above; `cargo test --workspace --exclude orchardpane-tauri`;
-  fuzz for 10 minutes per target in CI nightly (`NIGHTLY_INTEGRATION.md`).
+  fuzz for 10 minutes per target in the nightly rig run (plan 08).
 - Security review checklist for M4: traversal, symlink races (`openat` on a
   directory fd), resource exhaustion (credit, max files, free space), no auto-open,
   no secrets or full paths in logs (log the transfer id and sizes only).

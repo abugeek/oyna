@@ -25,6 +25,7 @@ exactly before it is fixed.
 | 10 | [Input over UDP, local cursor, Wi-Fi tuning](10-network-input-and-cursor.md) | `crates/protocol`, `crates/orchard-transport`, `crates/host`, `crates/viewer` | N1, N2 |
 | 11 | [Slice pipelining, zero-copy present, VRR, encoder hints](11-pipeline-present-and-encoder-hints.md) | `crates/orchard-transport`, `crates/win-presenter`, hosts | P1–P3 |
 | 12 | [Frontier research: reprojection, beam racing, GPU text layer, super-resolution](12-frontier-research.md) | viewer and hosts | R1–R4 gates; **Phase 1 scope** |
+| 13 | [Security hardening](13-security-hardening.md) | all crates and apps | applies to every plan |
 
 ## Spikes (time-boxed, throwaway code, results recorded before the gated work)
 
@@ -89,6 +90,7 @@ person working in order; stages, not dates.
 | 7 Features | 10 (UDP input, local cursor, Wi-Fi), 06 (Ctrl/Cmd, clipboard, file drop), 05 (virtual display, mirror/extend), 07-M2..M5 (refinement, LTR, intra-refresh), 11 (slices, zero-copy present, VRR, encoder hints) | Built once, on the final engine and viewer |
 | 8 Login window | 02-M1..M5 on the Rust engine, using the S2 result or the escalation ladder | De-risked in stage 1, built on the final engine |
 | 9 Frontier | 12: R3 → R1 → R2 → R4 prototypes (designs sharpened by the desk-research notes), then production milestones for each "go" | Needs the native viewer and engine to measure honestly |
+| Across stages: security | 13-S1/S2 (plaintext removed) right after stage 3 so no new code depends on it; S3–S4 with each feature; S5 with plan 02; S6 with plan 06; S7 before daily use of WinUI; S8–S9 at close | |
 | 10 Close | 08: rig matrix, head-to-head comparisons, phase report, daily-use week, owner sign-off | |
 
 Why this order:
@@ -127,7 +129,7 @@ line; their records land as docs. The first three production commits:
 2. **`macos-host: split OrchardHostKit library from the CLI`** (01-A1). Move
    every file except `main.swift` into `Sources/OrchardHostKit`, make the types
    the CLI uses `public`, leave `main.swift` as the CLI. No behaviour change.
-   Check: `macos-host/build.sh`, CI's `--help`, `--encodetest`, `--selftest`;
+   Check (local): `macos-host/build.sh`, then `--help`, `--encodetest`, `--selftest`;
    on the rig, the Tauri viewer streams from the CLI host as before.
 3. **`macos-host: route prompts through a HostPrompter seam`** (01-A2). Replace
    the `readLine` pairing prompt and `osascript` consent with a callback whose
@@ -154,7 +156,10 @@ line; their records land as docs. The first three production commits:
 
 ## Shared verification matrix
 
-Every milestone lists its own checks; these always run before a commit.
+Owner decision: no new CI jobs; checks run locally before each commit, and
+hardware tests, the performance gate, fuzzing and `cargo-deny` run in the
+nightly rig job (plan 08, "Testing strategy"). Every milestone lists its own
+checks; these run locally before a commit for what changed.
 
 | Check | Command | Applies to |
 |---|---|---|
@@ -165,8 +170,8 @@ Every milestone lists its own checks; these always run before a commit.
 | IPC | `npm run check:ipc` | any `src-tauri/` or `ui/src/types/ipc.ts` change |
 | Swift Mac host (until 09 M7) | `macos-host/build.sh`; `orchardpane-host --encodetest --seconds 2`; `--selftest --seconds 2` | any `macos-host/Sources` change |
 | Rust Mac host (from 09 M2) | `cargo build -p orchardpane-host-macos --release`; same `--encodetest`/`--selftest` | any `crates/host*` change |
-| Mac app | `xcodegen` + `xcodebuild -scheme OrchardPaneHostApp build` (added in 01-A3) | any `macos-host/App` change |
-| WinUI | `dotnet build windows-app/OrchardPane.WinUI.sln -c Release` (added in 03-M5) | any `windows-app/` change |
+| Mac app | `xcodegen` + `xcodebuild -scheme OrchardPaneHostApp build` | any `macos-host/App` change |
+| WinUI | `dotnet build windows-app/OrchardPane.WinUI.sln -c Release` | any `windows-app/` change |
 | Apple core | `swift test --package-path apple-client-core` | any shared Swift change |
 
 Rig (from `architecture.md`): Windows PC (Ryzen 7 9800X3D, RTX 5070), Mac mini

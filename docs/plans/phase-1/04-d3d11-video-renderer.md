@@ -164,8 +164,8 @@ working path and the fallback.
 
 | # | Change | Tests | Rig check |
 |---|---|---|---|
-| M1 | Move C++ into `crates/win-presenter`, safe Rust wrapper, per-instance handles; Tauri's `native_video_windows.rs` uses it. No behaviour change. | `cargo test -p orchardpane-win-presenter` (create/destroy headless with WARP device in CI); workspace tests; `npm run check:ipc` | Tauri native video path on the PC → Mac mini unchanged |
-| M2 | Composition mode + resize/DPI + waitable pacing; a tiny Win32 test harness (`examples/composition.rs` with a DirectComposition visual) | Unit: resize sequence, swap-chain pointer refcount; WARP in CI | Harness shows a test stream 1:1 at 100/150/200% DPI |
+| M1 | Move C++ into `crates/win-presenter`, safe Rust wrapper, per-instance handles; Tauri's `native_video_windows.rs` uses it. No behaviour change. | `cargo test -p orchardpane-win-presenter` (create/destroy with the WARP software device); workspace tests; `npm run check:ipc` | Tauri native video path on the PC → Mac mini unchanged |
+| M2 | Composition mode + resize/DPI + waitable pacing; a tiny Win32 test harness (`examples/composition.rs` with a DirectComposition visual) | Unit: resize sequence, swap-chain pointer refcount; WARP device | Harness shows a test stream 1:1 at 100/150/200% DPI |
 | M3 | `crates/viewer` `VideoTarget::Native(Presenter)`: access units go Rust → presenter with no copy into C#; device-lost recovery; `SurfaceReplaced` event | Unit with a fake presenter: keyframe requested after reset | WinUI session window (03-M7) 1440p60 HEVC; force device loss with `dxcap -forcetdr` |
 | M4 | WASAPI player + Opus decode + jitter buffer in `crates/viewer` | Unit: jitter buffer, drift correction, decode benchmark (`cargo bench` or `#[test] #[ignore]` timing) | Music from the Mac plays without clicks for 10 min; A/V offset ≤ 40 ms |
 | M5 | `crates/bitstream`: H.264 then HEVC then AV1 header parsers and DPB logic | Unit + golden streams from VideoToolbox, NVENC and MF encoders; `fuzz/fuzz_targets/bitstream_{h264,hevc,av1}.rs` | n/a |
@@ -194,7 +194,7 @@ Moved: `src-tauri/native-video-windows/OrchardNativeVideoWindows.cpp` →
 
 ## Test plan
 
-- Unit/CI: WARP device lets `windows-latest` create the device, video processor
+- Unit: the WARP software device lets any Windows machine create the device, video processor
   and composition swap chain without a GPU; decoder MFT tests need hardware and
   are `#[ignore]` with a rig script.
 - Hardware: RTX 5070 (NVDEC through MF), plus one Intel/AMD iGPU laptop if available.

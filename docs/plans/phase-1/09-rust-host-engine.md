@@ -147,7 +147,7 @@ Control only; no media crosses it.
   `--bitrate`, `--codec`, `--rc`, `--quality`, `--match-refresh`,
   `--steady-cadence`, `--show-cursor`, `--mock-stream`, `--selftest`,
   `--encodetest`, `--list-displays`, `--pairing-key-file`), so rig scripts and
-  CI keep working. Flags parsed with `clap`.
+  the rig keep working. Flags parsed with `clap`.
 - `orchardpane-win-host` keeps its binary name and arguments.
 
 ### Process and thread model (Mac)
@@ -192,14 +192,14 @@ compiled by `cc` in `crates/host-macos/native/` (still no Swift on the hot path)
 |---|---|---|---|
 | S5 | Spike above | n/a | Record |
 | M1 | `crates/host` engine extracted from `windows-host/src/host.rs` with backend traits; Windows host runs on it, behaviour-neutral | Unit: admission (busy, view-only, one-off delay), control handling, capabilities JSON golden; existing windows-host tests; `crates/device` tests | Phase 0 flows on the Windows host (Tauri, Honor, iOS viewers) unchanged |
-| M2 | `crates/host-macos` capture + encode backend; Rust `orchardpane-host --encodetest`, `--selftest`, `--list-displays` | Annex-B conversion and parameter-set unit tests; CI macOS job runs the Rust `--encodetest`/`--selftest` next to the Swift ones | Byte stream decodes in the Tauri viewer; CPU ≤ Swift host |
+| M2 | `crates/host-macos` capture + encode backend; Rust `orchardpane-host --encodetest`, `--selftest`, `--list-displays` | Annex-B conversion and parameter-set unit tests; the Rust `--encodetest`/`--selftest` run next to the Swift ones locally and nightly | Byte stream decodes in the Tauri viewer; CPU ≤ Swift host |
 | M3 | Input, clipboard, audio (Opus/PCM), display selection and refresh matching | Keysym table tests ported from Swift; Opus frame tests (existing decoder check) | Typing/clicking/scroll/clipboard/audio from Tauri and iOS |
 | M4 | Keychain keystore + file fallback, LocalAuthentication unlock, dns-sd advertiser, permission probes; full CLI flag set | Keystore round-trip opens a Swift-created identity dir fixture; flag parsing tests | Rust host opens the Mac mini's existing identity: already-paired viewers connect without re-pairing |
 | M5 | Parity pass: every row of the parity list below, side by side with the Swift host | Compat matrix in plan 08 | Rig numbers: first frame, latency, CPU, idle traffic equal or better |
 | M6 | `crates/host-ffi`; menu-bar app (01 Part B) switches to the Rust engine; a week of daily use | Swift app tests against the generated bindings | Daily use on Rust engine |
 | M8 | Windows encoder backends for AMD and Intel called directly: **AMF** (AMD) and **oneVPL** (Intel) from Rust, input = the captured D3D11 texture (no copy), H.264/HEVC/AV1 where the GPU supports them, low-latency presets, intra-refresh and reference-frame invalidation exposed through the same `CaptureHandle` API as NVENC; Media Foundation (`wmf.rs`) stays as the fallback for anything else | Unit: config builders, capability probe parsing; `#[ignore]` hardware tests per vendor | AMD and Intel machines (borrowed if needed): codec list, encode latency, 3% loss behaviour equal to NVENC |
 | M9 | Windows host zero-copy pass (audit W2–W6 in `gpu-media-path.md`): Desktop Duplication in-process as the primary capture (dirty/move rects exposed for still detection), WGC in-process where duplication is unavailable (worker process and loopback removed); NVENC reads the captured texture directly (registered resource, encode before `ReleaseFrame`, GPU ring only per the register); GPU fences/queries instead of the 1×1 staging `Map`; packetize from the locked bitstream (no `to_vec()`); transport sender borrowed path everywhere with pooled datagram buffers | Counting-allocator steady-state test for the sender; `MediaPathStats` counters asserted in `#[ignore]` hardware tests (0 CPU pixel bytes, 0 GPU copies, 0 blocking waits) | GPUView/PIX trace shows no copy or CPU wait per frame; host encode-to-send p95 lower than before |
-| M7 | Delete the Swift host (`macos-host/Sources/OrchardPaneHost`, `COPV2`), update CI, README, packaging; keep `apple-client-core` (viewers use it) | CI green | Fresh install from the new bundle |
+| M7 | Delete the Swift host (`macos-host/Sources/OrchardPaneHost`, `COPV2`), README, packaging; keep `apple-client-core` (viewers use it) | Local checks green; nightly rig run green | Fresh install from the new bundle |
 
 ### Parity list (M5 gate)
 
@@ -249,8 +249,7 @@ src/keystore.rs, src/permissions.rs, src/bin/orchardpane-host.rs, native/ (only 
 `docs/verification/phase-1-spike-rust-mac-capture.md`.
 
 Modified: `Cargo.toml` (members); `crates/windows-host/src/{host.rs, lib.rs,
-main.rs}` (backends over `crates/host`); `.github/workflows/macos-host.yml`
-(Rust host build and checks); `macos-host/App/*` (01 Part B);
+main.rs}` (backends over `crates/host`); `macos-host/App/*` (01 Part B);
 `macos-host/build.sh` → builds the Rust host and `host-ffi`; `docs/packaging.md`;
 `scripts/prepare-win-host.js` (unchanged output name); `AGENTS.md`.
 
