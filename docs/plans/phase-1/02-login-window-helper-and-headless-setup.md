@@ -1,7 +1,8 @@
 # 02 — Login-window helper and headless first setup
 
 Decision: D2 in the [design](../../design/phase-1-mac-mini-from-windows.md).
-Dependencies: 01-M4 (app, login item, lock), spike S2. Feeds 08.
+Dependencies: spike S2 (run early, on the interim app from 01-A4); M1+ on the
+Rust engine (09 M5) and the app on it (01-B1). **Blocks Phase 1** (owner decision). Feeds 08.
 
 ## Goal
 
@@ -53,11 +54,12 @@ Development identity and granted Screen Recording + Accessibility in the user se
 
 Pass = 2 and 3 work. Record in `docs/verification/phase-1-spike-login-window.md`.
 If 2 fails because of TCC, retry with a separate helper binary that is granted
-explicitly during setup; if that fails too, take the fallback below.
+explicitly during setup; if that fails too, follow the escalation ladder below.
 
 ### Components (if S2 passes)
 
-- **Login-window mode** of the app binary (`--login-window`): no `MenuBarExtra`,
+- **Login-window mode** of the app binary (`--login-window`), which links the
+  Rust engine (plan 09) like the menu-bar app: no `MenuBarExtra`,
   no local prompts; `HostPrompter` implementation that refuses local prompts and
   routes one-off requests to `ApprovalRelay` (headless approvals). Listens on
   **5902**, advertises `_orchardpane._tcp` with TXT `role=loginwindow`,
@@ -78,7 +80,7 @@ explicitly during setup; if that fails too, take the fallback below.
   the helper identity, and returns the helper public key.
 - **Trust bootstrap** (no new crypto): the user-session app adds the helper as
   a paired device with `Core.finishPairing`-equivalent local trust
-  (`TrustStore::add_paired` through a new core-ffi call `add_local_sibling`,
+  (`TrustStore::add_paired` through a new `crates/core` call `add_local_sibling` exposed through `crates/host-ffi`,
   requiring the platform unlock like any pairing), and the helper store gets the
   app's key as paired via the daemon. From then on Phase 0 introductions carry the
   group to the helper and the helper to the group, and revocation spreads normally.
@@ -131,38 +133,51 @@ the display is off" and "Wake for network access".
 - Port 5902 in use → helper logs and exits non-zero; `KeepAlive` throttles retries (10 s).
 - Helper identity revoked from the group → it refuses sessions like any host.
 
-### Fallback if S2 fails
+### If S2 fails: escalation ladder (Phase 1 waits)
 
-Ship 02 as documentation only: keep the user signed in with the screen locked
-(the user-session host serves the lock screen, verified in S2 step 5), enable
-"Start with this Mac", and explain that after a restart someone must sign in
-once. The `mid` grouping and reconnect UX still land because sign-out/sign-in
-uses them.
+Owner decision: Phase 1 does not close without login-window access. There is no
+"stay signed in" fallback. Try, in order, each as its own short spike with a
+verification record:
+
+1. Same app binary, LoginWindow LaunchAgent (S2 as written).
+2. A separate helper binary (`Contents/Helpers/orchardpane-loginwindow`, its
+   own bundle id), run once in the user session during setup so the person
+   grants it Screen Recording and Accessibility explicitly.
+3. The helper started by the privileged daemon into the `loginwindow` launchd
+   domain on demand (`launchctl bootstrap loginwindow/<uid>` equivalent through
+   `SMAppService`-registered daemon) instead of a static plist.
+4. Capture through a different supported path at the login window (for
+   example `CGDisplayStream`/`CGWindowListCreateImage` if ScreenCaptureKit is
+   refused there) with the same grants.
+
+Never: MDM/PPPC profiles, disabling SIP, editing the TCC database, unsigned
+kernel extensions. If all four fail, stop and bring the findings to the owner
+before doing anything else in this plan.
 
 ## Milestones
 
 | # | Change | Tests | Rig check |
 |---|---|---|---|
 | S2 | Spike as above; verification record | n/a | Steps 1–5 on the Mac mini |
-| M1 | `--login-window` mode in the app binary; refuse-local prompter; port 5902; TXT `role`, `mid`, `state` | Kit unit: prompter routing; advertiser TXT encoding | Run mode from Terminal as root on 5902, stream from Tauri |
-| M2 | `orchardpane-privileged` daemon (XPC, caller check), plist install/remove, helper identity creation; `add_local_sibling` in `crates/core` + `crates/core-ffi` with tests | `cargo test -p orchardpane-core` (sibling add requires unlock, refuses revoked); Swift test for XPC request encoding | Toggle on/off twice; plist present/absent; `launchctl print` |
+| M1 | `--login-window` mode in the app binary; refuse-local prompter (in `crates/host`); port 5902; TXT `role`, `mid`, `state` | `cargo test -p orchardpane-host-engine` prompter routing; advertiser TXT encoding | Run mode from Terminal as root on 5902, stream from Tauri |
+| M2 | `orchardpane-privileged` daemon (XPC, caller check), plist install/remove, helper identity creation; `add_local_sibling` in `crates/core` + `crates/host-ffi` with tests | `cargo test -p orchardpane-core` (sibling add requires unlock, refuses revoked); Swift test for XPC request encoding | Toggle on/off twice; plist present/absent; `launchctl print` |
 | M3 | Viewer: `mid` grouping, 5901→5902 fallback, "Signing in…" reconnect (Tauri `stream_client.rs` + `crates/viewer` when 03-M3 lands) | `crates/bonjour-discovery` tests for TXT parsing; reconnect backoff unit test | Sign out from Windows, sign back in through the helper; picture back ≤ 5 s after login |
 | M4 | "Set up a Mac" guide: `docs/setup-headless-mac.md` + WinUI page (03) + Tauri link | Doc review | A fresh user follows the guide on a wiped Mac mini |
 | M5 | FileVault and restart explanations in onboarding; `state=noaccess` UX | Unit: state mapping | Reboot with FileVault on: viewer shows "waiting for the Mac to start" |
 
 ## File map
 
-New: `macos-host/Sources/OrchardHostKit/LoginWindowMode.swift`,
-`MachineId.swift`; `macos-host/App/Sources/Privileged/{main.swift, Installer.swift, CallerCheck.swift}`;
+New: `crates/host/src/login_window.rs`, `crates/host-macos/src/machine_id.rs`;
+`macos-host/App/Sources/HostApp/LoginWindowMode.swift`; `macos-host/App/Sources/Privileged/{main.swift, Installer.swift, CallerCheck.swift}`;
 `macos-host/App/Resources/LaunchDaemons/dev.orchardpane.hostapp.privileged.plist`;
 `macos-host/App/Resources/LoginWindow/dev.orchardpane.hostapp.loginwindow.plist`;
 `macos-host/App/Sources/HostApp/LoginWindowToggle.swift`;
 `docs/setup-headless-mac.md`; `docs/verification/phase-1-spike-login-window.md`.
 
-Modified: `macos-host/Sources/OrchardHostKit/Advertiser.swift` (TXT);
-`macos-host/Sources/OrchardPaneHost/main.swift` (`--print-public-key`);
+Modified: `crates/host-macos/src/advertiser.rs` (TXT);
+`crates/host-macos/src/bin/orchardpane-host.rs` (`--print-public-key`);
 `macos-host/App/project.yml` (daemon target, embedded plists);
-`crates/core/src/trust/*` and `crates/core-ffi/src/lib.rs` (`add_local_sibling`);
+`crates/core/src/trust/*` and `crates/host-ffi/src/lib.rs` (`add_local_sibling`);
 `crates/bonjour-discovery/src/lib.rs` (TXT `mid`/`role`);
 `src-tauri/src/stream_client.rs` or `crates/viewer` (fallback/reconnect).
 
@@ -184,7 +199,8 @@ toggle off (daemon removes the plist), or `sudo rm` the plist (documented).
 
 ## Risks
 
-- TCC behaviour at the login window is undocumented → S2 gate and fallback.
+- TCC behaviour at the login window is undocumented → S2 and the escalation
+  ladder; Phase 1 waits for it (owner decision).
 - `SMAppService.daemon` approval UX is confusing → onboarding screenshots, live status.
 - A root process parsing network input increases exposure → the helper runs the
   same hardened code; consider dropping to `nobody` after binding in a later
@@ -196,5 +212,5 @@ toggle off (daemon removes the plist), or `sudo rm` the plist (documented).
   than one shared machine identity? Recommended yes for Phase 1.
 - **Q2** Recommend RealVNC Viewer by name in the guide? (Third-party, free
   viewer; alternative is TigerVNC with the VNC password option.)
-- **Q3** Is "keep the user signed in, screen locked" an acceptable Phase 1
-  answer if S2 fails?
+Decided (2026-10-31): login-window access blocks Phase 1; no "stay signed in"
+fallback.

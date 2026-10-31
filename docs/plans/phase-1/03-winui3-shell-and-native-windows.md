@@ -148,7 +148,7 @@ C# pointer/key ─► viewer-ffi (UniFFI) ─► mac-input-bridge mapping ─►
 | M5 | `windows-app/` skeleton: solution, tray, single instance, flyout device list (discovery + trust), logs | `dotnet build`; xUnit view-model tests | Launch < 300 ms, tray flyout < 50 ms, idle memory < 100 MB |
 | M6 | Pairing UI (comparison, typed, Windows Hello), revoke, approval requests | View-model tests with a fake core | Pair with the Mac mini by comparison and typed; revoke |
 | M7 | Session window with `SwapChainPanel` + plan 04 presenter, pill, reconnect UX | Window lifetime tests (open/close 50 sessions, no leak) | Windows → Mac mini first frame ≤ 1 s, 1440p60, close/reopen |
-| M8 | Installer (Q1), start at sign-in, firewall rule, CI job building `windows-app` | CI `dotnet build` + bindings generation | Clean Windows VM install → pair → stream |
+| M8 | Velopack installer + updater, start at sign-in, firewall rule, CI job building `windows-app` | CI `dotnet build` + bindings generation | Clean Windows VM install → pair → stream |
 | M9 (optional) | "Share this PC" toggle that starts the sidecar | Process lifetime test | Honor views the PC from the WinUI-started sidecar |
 
 ## File map
@@ -211,9 +211,8 @@ identity. Each extraction commit can be reverted alone.
 
 ## Open questions / decisions for the user
 
-- **Q1** Installer/updater: Velopack (open source, delta updates, no account)
-  vs MSIX sideload vs WiX/Inno. Recommended: Velopack now, MSIX when the Store
-  build is prepared.
-- **Q2** .NET 8 LTS or .NET 10 (if released and supported by Windows App SDK at
+Decided (2026-10-31): installer and updater is **Velopack**; MSIX later for the Store.
+
+- **Q1** .NET 8 LTS or .NET 10 (if released and supported by Windows App SDK at
   implementation time)? Recommended: newest LTS that the Windows App SDK supports with Native AOT.
-- **Q3** Share identity with Tauri (one device) — recommended — or give WinUI its own identity during the overlap?
+- **Q2** Share identity with Tauri (one device) — recommended — or give WinUI its own identity during the overlap?

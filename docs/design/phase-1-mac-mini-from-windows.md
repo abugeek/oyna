@@ -1,7 +1,7 @@
 # Phase 1: the Mac mini from Windows
 
-Status: **proposal, awaiting approval (2026-10-31).** No Phase 1 code is written
-until the checklist at the end is signed off. Plans:
+Status: **decisions D1–D6 approved by the owner on 2026-10-31** (see the
+checklist at the end); the plans are ready for review before coding starts. Plans:
 [../plans/phase-1/00-overview.md](../plans/phase-1/00-overview.md). Context:
 [../vision.md](../vision.md), [../architecture.md](../architecture.md),
 [../roadmap.md](../roadmap.md), [phase-0-core-and-trust.md](phase-0-core-and-trust.md).
@@ -61,25 +61,34 @@ when still · loss recovery without full key frames.
 QUIC (Phase 2 measures it first) · classroom casting and Room mode changes ·
 game mode, 120 fps tuning, controllers and rumble · relay and Linux · HDR ·
 handoff · Mac→Windows file drag-out and folder transfer · resumable transfers ·
-a built-in VNC client · FileVault pre-boot unlock · moving the Mac host's capture
-or encode into Rust · retiring Tauri (it stays until WinUI reaches parity) ·
+a built-in VNC client · FileVault pre-boot unlock · new features in the Swift
+host (it is frozen and retired at parity) · retiring Tauri (it stays until WinUI reaches parity) ·
 the Oyna rename · store builds.
 
 ## Decisions
 
-**D1. Mac host structure: wrap now, with a hard migration boundary.**
-Split the Swift package into an `OrchardHostKit` library plus the existing CLI,
-and build a SwiftUI `MenuBarExtra` app that runs the kit in-process. Moving all
-host protocol code to Rust first would delay the most useful slice by weeks and
-would touch working capture/encode code. The boundary that stops new drift:
-- Rust already owns TLS, pairing, trust and OPV2; that stays.
-- **Every new wire feature in Phase 1 (file transfer, viewport, LTR acks) is
-  encoded, parsed and handled in Rust** (`crates/protocol`, exposed to Swift
-  through `crates/core-ffi`). Swift only forwards the packet bytes.
-- Existing Swift packet handling (`Protocol.swift`, `Server.swift` read loop) is
-  frozen: bug fixes only, no new message types.
-- Exit (Phase 2 stabilization): a Rust session engine replaces the Swift read
-  loop; Swift keeps capture, encode, input and UI behind a C ABI.
+**D1. Mac host structure: one Rust host engine, Swift only for the menu bar.**
+Approved: move the host to Rust *before* building on it, all the way down. A new
+`crates/host` engine owns listening, device TLS, sessions, OPV1/OPV2, consent,
+ABR, files, viewport and LTR, and is **shared by the Mac and Windows hosts**
+(the Windows host already captures and encodes in Rust). Platform backends sit
+behind traits: `crates/host-macos` calls ScreenCaptureKit, VideoToolbox,
+CoreMedia, CoreGraphics events, NSPasteboard, Keychain and dns-sd directly
+through the `objc2` bindings; `crates/windows-host` becomes the Windows backend.
+SwiftUI is only the menu-bar UI, talking to the engine through UniFFI
+(`crates/host-ffi`). Why: the hardware does the heavy work either way, so the
+gain is not raw speed but fewer copies (encoded `CMBlockBuffer` bytes go
+straight to the packetizer), one threading model and real-time budget, no Swift
+runtime on the hot path, and one engine to fix for both desktop hosts. Cost:
+the longest path in Phase 1 (plan 09, spike S5).
+- **Interim:** a thin SwiftUI menu-bar wrapper around today's Swift host
+  (plan 01) for daily use while the engine is built; the app then swaps to the
+  Rust engine and the Swift host (`macos-host/Sources/OrchardPaneHost`) is
+  deleted after it matches on the rig.
+- The Swift host is frozen meanwhile: bug fixes only. New wire features
+  (files, viewport, LTR, refinement) are built **only** in the Rust engine.
+- Exceptions on other platforms stay native by necessity: Android capture
+  (Kotlin `MediaProjection`) and the iOS broadcast extension (Swift).
 
 **D2. Start at login and the login window.**
 - The menu-bar app registers itself with `SMAppService.mainApp` (user login item).
@@ -99,8 +108,11 @@ would touch working capture/encode code. The boundary that stops new drift:
   it and show it under the same Mac (mDNS TXT `mid`).
 - Not automated: enabling Screen Sharing, TCC grants, the Login Items approval,
   FileVault pre-boot unlock, `fdesetup authrestart`. Setup explains each.
-- If S2 fails, Phase 1 ships without the helper and documents "keep the Mac
-  signed in, screen locked"; the user-session host already handles the lock screen.
+- **Phase 1 is blocked on this (owner decision).** If S2 fails with one
+  binary, try a separate helper binary with its own grants, then other
+  supported launchd/TCC arrangements; never MDM profiles or disabling SIP.
+  Phase 1 does not close until login-window access works; if every approach
+  fails, the findings go back to the owner.
 
 **D3. WinUI 3 interop.** C# (.NET 8+, Windows App SDK) for UI only. A new
 Tauri-free `crates/viewer` holds the session engine moved out of
@@ -110,7 +122,8 @@ Rust session pushes access units to the existing C++ presenter, moved into
 `crates/win-presenter`, which gains a composition swap chain. C# gets one
 `IDXGISwapChain1*` and calls `ISwapChainPanelNative::SetSwapChain`. Rust plays
 audio through WASAPI. Input goes from C# to Rust through UniFFI, with a C ABI
-fast path only if measurement needs it. No C++/WinRT. The Windows host sidecar
+fast path only if measurement needs it. No C++/WinRT. Installer and updater:
+**Velopack** (approved); MSIX later for the Store. The Windows host sidecar
 (`orchardpane-win-host.exe`) ships beside the app unchanged. Tauri and WinUI
 share one device identity under the existing app data directory, guarded by a
 store lock. Tauri keeps working and is retired only after the parity checklist
@@ -120,7 +133,7 @@ in plan 08.
 `CGVirtualDisplay` is private CoreGraphics SPI (used by DeskPad, BetterDisplay);
 DriverKit has no display-driver family; ScreenCaptureKit only captures. Use it
 behind a flag in the Developer ID host only (the Mac App Store build is a viewer
-anyway). **S1 gate:** create/resize/destroy 50 times without a leak, resize ≤ 1 s,
+anyway). Approved by the owner. **S1 gate:** create/resize/destroy 50 times without a leak, resize ≤ 1 s,
 captured by ScreenCaptureKit, input lands correctly, survives sleep/wake on
 macOS 27.x / M4. The login window is a stretch goal. **Fallback that still ships
 Phase 1:** switch a real or dummy-plug display to the nearest mode
@@ -146,30 +159,41 @@ authenticated device sessions with the `files` permission; never for one-off or
 legacy sessions. 16 KiB chunks, a 1 MiB credit window, input always written
 first, cancellation from either side, size and free-space limits,
 basename-only names with strict validation, `O_NOFOLLOW` partial files renamed on
-completion, quarantine attribute set, never opened. OPV2 and existing types are
-untouched.
+completion, quarantine attribute set, never opened. Destination
+`~/Downloads/OrchardPane/`; limits 4 GiB per file, 16 GiB and 256 files per
+transfer; own devices get a banner with Cancel, no prompt (approved). OPV2 and
+existing types are untouched.
 
-**D7. Sequence.** The menu-bar host goes first: today's Tauri viewer already
-streams from the Mac, so a host that starts with the Mac is the first daily-use
-win. In parallel, the protocol and viewer extraction unblocks WinUI. Everything
-new lands behind flags (see the overview).
+**D7. Sequence.** The interim menu-bar wrapper goes first: today's Tauri
+viewer already streams from the Mac, so a host that starts with the Mac is the
+first daily-use win. In parallel, `crates/protocol` and the viewer extraction
+unblock WinUI, and spike S5 proves the Rust capture → encode path. The Rust
+host engine (09) is then the spine: virtual display, file receive, refinement
+and LTR land on it, not on the Swift host. Everything new is behind flags.
 
 ## Milestones
 
-1. **M-A Mac host you can leave running:** plan 01 (kit split, menu-bar app,
+1. **M-A Mac host you can leave running:** plan 01 Part A (interim wrapper,
    start at login, prompts in UI). Used from the Tauri viewer.
-2. **M-B Measured baseline and encoder fix:** plan 07 M0–M1.
-3. **M-C WinUI viewer to Mac:** plans 03 + 04 (extraction, bindings, tray,
-   session window, D3D11, audio).
-4. **M-D Desk features:** plan 06 (Ctrl/Cmd, clipboard, file drop).
-5. **M-E Headless polish:** plans 02 and 05 (each gated by its spike).
-6. **M-F Sharp and resilient:** plan 07 M2–M5.
-7. **Phase report and a week of daily use:** plan 08.
+2. **M-B Measured baseline:** plan 07 M0, Swift encoder bug fix (07 M1).
+3. **M-C WinUI viewer to Mac:** plans 03 + 04.
+4. **M-D Rust host engine at parity:** plan 09 (Mac and Windows backends);
+   menu-bar app switched to it (01 Part B); Swift host deleted.
+5. **M-E Desk features:** plan 06 (Ctrl/Cmd, clipboard, file drop).
+6. **M-F Headless:** plans 02 (blocking) and 05.
+7. **M-G Sharp and resilient:** plan 07 M2–M5.
+8. **Phase report and a week of daily use:** plan 08.
 
 ## Risks
 
 - Private `CGVirtualDisplay` breaks in a macOS update → flag-gated, fallback mode switch.
-- TCC grants do not apply at the login window → helper ships later; documented fallback.
+- TCC grants do not apply at the login window → escalation ladder in plan 02;
+  Phase 1 waits (owner decision).
+- Rust ↔ Apple framework bindings (`objc2-screen-capture-kit`,
+  `objc2-video-toolbox`) are incomplete or lag the SDK → spike S5; hand-write
+  the missing declarations in `crates/host-macos`.
+- Moving the Windows host onto `crates/host` regresses it → behaviour-neutral
+  steps with the Phase 0 verification flows as the regression list.
 - `uniffi-bindgen-cs` lags UniFFI 0.32 or fails Native AOT → spike S3; fallback
   is a hand-written C ABI for the small control surface.
 - Extracting `stream_client.rs` regresses Tauri → move in three behaviour-neutral
@@ -180,12 +204,19 @@ new lands behind flags (see the overview).
 
 ## Approval checklist
 
-- [ ] D1 wrapper now, with the Rust-owns-new-wire-features boundary.
-- [ ] D2 SMAppService main app + daemon-installed LoginWindow agent; separate
-      helper identity on port 5902.
-- [ ] D3 C# + UniFFI control, media fully native, shared device identity with Tauri.
-- [ ] D4 private `CGVirtualDisplay` behind a flag, Developer ID only, with the S1 gate.
-- [ ] D5 measure-then-fix the encoder; refinement frame; LTR / intra-refresh.
-- [ ] D6 OPV1 packet types 20–25 gated by the `files` capability.
-- [ ] Installer/updater choice for Windows (plan 03 Q1) and Mac (plan 01 Q2).
-- [ ] Phase 1 non-goals above.
+Answered by the owner on 2026-10-31:
+
+- [x] D1 all-Rust host engine shared by Mac and Windows; SwiftUI menu bar only;
+      interim wrapper around the Swift host for daily use.
+- [x] D2 login-window access blocks Phase 1 (no "stay signed in" fallback).
+- [x] D4 private `CGVirtualDisplay` behind a flag, Developer ID only.
+- [x] Windows installer/updater: Velopack.
+- [x] D6 destination `~/Downloads/OrchardPane/`, limits as above, no per-transfer prompt.
+- [x] Mac auto-update: decide at the end of the phase.
+
+Still open (recommendations stand unless the owner says otherwise):
+
+- [ ] D2 separate helper identity on port 5902 (vs one shared machine identity).
+- [ ] D3 WinUI shares the device identity with Tauri.
+- [ ] D5 SSIM ≥ 0.98 on a text crop as the definition of "sharp".
+- [ ] The smaller questions at the end of each plan.

@@ -1,7 +1,9 @@
 # 06 — Input, clipboard and file drop
 
 Decision: D6 (file drop) in the [design](../../design/phase-1-mac-mini-from-windows.md).
-Dependencies: 03-M1 (protocol), 03-M3 (viewer), 03-M7 (session window), 01-M1 (kit).
+Dependencies: 03-M1 (protocol), 03-M3 (viewer), 03-M7 (session window), 09 M5 (Rust Mac host) for M4.
+Approved by the owner: destination `~/Downloads/OrchardPane/`, the limits below,
+no per-transfer prompt for own devices.
 
 ## Goal
 
@@ -132,9 +134,9 @@ Rules (enforced by the sans-IO `FileReceiver` / `FileSender` state machines):
   building, chunking, credit, pacing decisions) + name validation.
 - `crates/protocol::files::fs_sink` (`cfg(unix)`) — the `openat`/`O_NOFOLLOW`
   file sink, quarantine xattr via `libc`, free-space check via `statvfs`.
-- **Mac host:** `crates/core-ffi` exposes `FileReceiverHandle` (UniFFI;
-  per-chunk copy of ≤ 16 KiB is fine). Swift's read loop forwards types 20, 22,
-  24 to it and writes the returned packets. Swift never parses file payloads (D1 boundary).
+- **Hosts:** `crates/host` drives `FileReceiver` in the session loop for both
+  the Mac and Windows hosts; the platform backend supplies the file sink and the
+  "receiving files" notification. The frozen Swift host never advertises `files`.
 - **Windows host** (`crates/windows-host`): same receiver with a Windows file
   sink (`CreateFileW` with `CREATE_NEW`, `FILE_FLAG_OPEN_REPARSE_POINT`, Mark of
   the Web `Zone.Identifier` stream) — M6, optional for Phase 1.
@@ -151,23 +153,22 @@ Rules (enforced by the sans-IO `FileReceiver` / `FileSender` state machines):
 | M1 | Ctrl/Cmd mapping + keyboard hook in `crates/viewer`; WinUI key handling; release-all on focus loss | Unit: mapping table (Ctrl+C → Cmd+C, right Ctrl stays Ctrl), stuck-key release | Copy/paste/Cmd-Tab/Spotlight on the Mac from Windows; no stuck modifiers after Alt-Tab away |
 | M2 | Automatic text clipboard in WinUI both ways, permission-gated | Unit: change detection, truncation at 64 KB on char boundary | Copy 10 KB of Cyrillic text both ways |
 | M3 | `crates/protocol::files` codecs, validation, `FileReceiver`/`FileSender` state machines; fuzz target | Unit: every status, ordering violations, credit overrun, name table (traversal, NUL, RTL override, NFC/NFD, 255-byte limit); `fuzz/fuzz_targets/files.rs` | n/a |
-| M4 | Unix fs sink + `core-ffi` `FileReceiverHandle`; Mac host forwards 20/22/24 and advertises `files` for permitted device sessions; banner + notification | `cargo test` with tempdir: symlink in destination refused, partial deleted on cancel, quarantine xattr set, collision naming; Swift test calling the binding | A Rust test client sends 1 GB to the Mac; checksum matches; Finder shows quarantine |
+| M4 | Unix fs sink; `crates/host` handles 20/22/24 and advertises `files` for permitted device sessions; Mac banner + notification through `HostObserver` | `cargo test` with tempdir: symlink in destination refused, partial deleted on cancel, quarantine xattr set, collision naming; engine test with a fake viewer | A Rust test client sends 1 GB to the Mac; checksum matches; Finder shows quarantine |
 | M5 | Viewer `send_files` with pacing and priority writer; WinUI drop UI, progress, cancel | Unit: writer prioritisation (input never waits behind > 1 chunk), pacing math | Drop 3 files (1 KB, 200 MB, 2 GB) over 5 GHz and throttled 2.4 GHz; measure input latency during transfer |
-| M6 (optional) | Windows host receiver with Mark of the Web | Unit: Windows sink | Honor/Mac viewer later; Phase 1 checks with a test client |
+| M6 | Windows host file sink with Mark of the Web (the engine logic is shared, so this is only the sink) | Unit: Windows sink | Honor/Mac viewer later; Phase 1 checks with a test client |
 
 ## File map
 
 New: `crates/protocol/src/files/{mod.rs, codec.rs, names.rs, receiver.rs,
 sender.rs, fs_unix.rs, fs_windows.rs}`; `crates/viewer/src/{input.rs,
 keyboard_hook_windows.rs, clipboard.rs, transfer.rs, writer.rs}`;
-`fuzz/fuzz_targets/files.rs`; `macos-host/Sources/OrchardHostKit/FileReceiveBanner.swift`;
+`fuzz/fuzz_targets/files.rs`; `crates/host/src/files.rs`;
+`macos-host/App/Sources/HostApp/FileReceiveBanner.swift`;
 `windows-app/OrchardPane.WinUI/Views/TransferPill.xaml(.cs)`.
 
-Modified: `crates/core-ffi/src/lib.rs` (`FileReceiverHandle`);
-`macos-host/.../Server.swift` (forward 20/22/24; capability), `HostFeatures`
-use in `apple-client-core/Sources/OrchardStreamCore/HostFeatures.swift`
-(optional `files` field, decoded leniently); `crates/windows-host/src/protocol.rs`
-(capability, M6); `src-tauri/src/win_keyboard_hook.rs` (moved);
+Modified: `crates/host/src/{session.rs, capabilities.rs}`; `crates/host-ffi`
+(transfer events for the banner); `apple-client-core/Sources/OrchardStreamCore/HostFeatures.swift`
+(optional `files` field, decoded leniently); `crates/windows-host` (sink, M6); `src-tauri/src/win_keyboard_hook.rs` (moved);
 `windows-app/.../SessionWindow.xaml(.cs)`; `fuzz/Cargo.toml`.
 
 ## Test plan
@@ -201,7 +202,7 @@ host stops advertising `files`.
 
 ## Open questions / decisions for the user
 
-- **Q1** Destination `~/Downloads/OrchardPane/` (recommended) or `~/Downloads`?
-- **Q2** Limits 4 GiB per file / 16 GiB per transfer / 256 files acceptable?
-- **Q3** Should own devices need a per-transfer prompt on the Mac? Recommended
-  no (banner with Cancel), since the device already holds the `files` permission.
+Decided (2026-10-31): `~/Downloads/OrchardPane/`; 4 GiB per file, 16 GiB and
+256 files per transfer; own devices get a banner with Cancel, no prompt.
+
+- **Q1** Allow one-off visitors to send files after the host person accepts? Recommended: not in Phase 1.

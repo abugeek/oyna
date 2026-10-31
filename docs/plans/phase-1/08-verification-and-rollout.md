@@ -54,7 +54,9 @@ file throughput and input latency during a transfer (06).
 | WinUI → Mac mini, H.264 / HEVC, 1440p60 | ✓ | ✓ | ✓ | primary |
 | Tauri → Mac mini (regression after 03-M2/M3, 04-M1) | ✓ | ✓ | | reference viewer |
 | Tauri → Windows host, Android/iOS → Mac host (compat) | | ✓ | | wire unchanged |
-| Login window helper (02) | ✓ | | | sign-out/in ×10, reboot FileVault off/on |
+| Login window helper (02, required to close the phase) | ✓ | | | sign-out/in ×10, reboot FileVault off/on |
+| Rust Mac host vs Swift host (09 parity list) | ✓ | ✓ | | every viewer; CPU, latency, first frame equal or better |
+| Windows host on `crates/host` (09 M1) | ✓ | ✓ | | Phase 0 flows unchanged |
 | Virtual display resize (05) | ✓ | ✓ | | headless, dummy plug, monitor |
 | File drop (06) | ✓ | ✓ | ✓ | 1 KB / 200 MB / 2 GB, cancel mid-way, disk nearly full |
 | Clipboard + Ctrl/Cmd (06) | ✓ | | | scripted key list |
@@ -77,8 +79,9 @@ overlay on Windows; reconnect after host restart; trust list and revoke;
 1. **Flags off by default** until their rig row passes: `--virtual-display`,
    `--ltr`, `--intra-refresh`. `--refine` and the login-window helper turn on
    when their rows pass.
-2. **Daily-use week** with: Mac app + login-window helper (if S2 passed) + WinUI
-   viewer; Tauri installed but closed. Every annoyance goes into the phase report.
+2. **Daily-use week** with: Mac app on the Rust engine + login-window helper +
+   WinUI viewer; Tauri installed but closed. Phase 1 does not close until
+   login-window access works (owner decision) and the Swift host is deleted (09 M7). Every annoyance goes into the phase report.
 3. **Phase report** `docs/verification/phase-1-mac-mini-from-windows-<date>.md`
    with the target table filled, raw data in `docs/verification/data/phase-1/`,
    head-to-head notes against Parsec, RustDesk and macOS Screen Sharing on the
@@ -90,7 +93,7 @@ overlay on Windows; reconnect after host restart; trust list and revoke;
    store lock, and its IPC table only changes when a plan says so.
 5. **Distribution for the rig phase:** Mac app signed with the Apple Development
    identity, notarized build when Developer ID secrets exist (`docs/packaging.md`);
-   WinUI unsigned with the chosen installer (03 Q1); SmartScreen accepted for testing.
+   WinUI unsigned with the Velopack installer; SmartScreen accepted for testing.
 
 ## Milestones
 

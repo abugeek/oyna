@@ -1,7 +1,9 @@
 # 07 — Sharp text when still, and recovery without full key frames
 
 Decision: D5 in the [design](../../design/phase-1-mac-mini-from-windows.md).
-Dependencies: S4; 01-M1 (kit) for M2; 03-M1 (protocol) for M3; 03-M3 (viewer) for viewer acks.
+Dependencies: S4; plan 09 M5 (Rust Mac host) for M2–M3; 03-M1 (protocol) for M3; 03-M3 (viewer) for viewer acks.
+M1 is a bug fix allowed in the frozen Swift host for interim daily use, and is
+made the same way in the Rust port right after its parity pass (09 Q1).
 
 ## Goal
 
@@ -81,9 +83,9 @@ and every 10 s → raise to 60 s once LTR (M3) lands. Tag colour explicitly
 (`kVTCompressionPropertyKey_ColorPrimaries/TransferFunction/YCbCrMatrix` =
 ITU_R_709_2, matching plan 04's input colour space).
 
-### M2 — Still-screen refinement (Mac)
+### M2 — Still-screen refinement (Rust engine, Mac backend first)
 
-- `StillDetector` (kit): marks "still" when no `.complete` frame for 150 ms
+- `StillDetector` (`crates/host/src/still.rs`): marks "still" when no `.complete` frame for 150 ms
   (ScreenCaptureKit delivers `.idle` status in that case; the detector also
   treats `.idle` callbacks as a signal).
 - On still: re-encode the **cached last pixel buffer** (retained from the last
@@ -120,10 +122,10 @@ ITU_R_709_2, matching plan 04's input colour space).
   `AcknowledgedLTRTokens` (a P-frame referencing the last acknowledged frame)
   and parameter sets prepended, and falls back to an IDR if no token was
   acknowledged within 1 s.
-- Control 24 is sent only after the `ltr` capability; the Swift
-  `ControlEvent.parse` ignores unknown commands (returns nil), but the gate
-  keeps it explicit. The value is parsed in `crates/protocol` and passed to
-  Swift through `core-ffi` like other new wire features.
+- Control 24 is sent only after the `ltr` capability (the Swift host ignores
+  unknown control commands, but the gate keeps it explicit). Parsed in
+  `crates/protocol`, handled in `crates/host`, applied by the VideoToolbox
+  backend in `crates/host-macos` and by NVENC in `crates/windows-host`.
 
 ### M4 — Windows host: intra-refresh and reference invalidation (flag)
 
@@ -155,29 +157,30 @@ bytes spent; record in the phase report.
 | M0 | Harness: `scripts/text-sharpness/{workload.html, ssim.py}`, `scripts/idle-traffic.ps1`, host `--dump-frame-on-idle` (debug) | Script self-test on recorded fixtures | Baseline numbers for current hosts recorded |
 | S4 | Spike as above | n/a | Record |
 | M1 | Encoder temporal compression fix + colour tags | `--encodetest` key-frame count (new `--report-keyframes`); CI | Bitrate and SSIM before/after on the workload |
-| M2 | `StillDetector`, refinement pass, audio silence suppression, feedback 1/s when idle | Kit unit: detector timing with injected clock; Rust unit: feedback cadence | Sharp ≤ 0.5 s; idle < 100 kbps with audio on |
-| M3 | LTR on Mac + `LTR_ACK` (control 24) in `crates/protocol`, `crates/viewer`, core-ffi | Protocol vectors; viewer ack rate limit; Swift mapping test | 3% loss: no freeze > 200 ms; recovery frames ≤ 1/5 of IDR size |
+| M2 | `StillDetector`, refinement pass, audio silence suppression, feedback 1/s when idle | Unit: detector timing with injected clock; feedback cadence | Sharp ≤ 0.5 s; idle < 100 kbps with audio on |
+| M3 | LTR on Mac + `LTR_ACK` (control 24) in `crates/protocol`, `crates/host`, `crates/viewer` | Protocol vectors; viewer ack rate limit; PTS→token map test | 3% loss: no freeze > 200 ms; recovery frames ≤ 1/5 of IDR size |
 | M4 | NVENC intra-refresh/RPI behind `--intra-refresh` | Unit: config builder; `#[ignore]` hardware test | Windows host → Mac/Honor viewer at 3% loss |
 | M5 | Tuning and phase report numbers | n/a | All quality-target rows filled |
 
 ## File map
 
-New: `macos-host/Sources/OrchardHostKit/{StillDetector.swift, RefinementPolicy.swift, LtrTracker.swift, AudioSilence.swift}`;
+New: `crates/host/src/{still.rs, refinement.rs, ltr.rs, audio_silence.rs}` (shared by both hosts);
 `crates/protocol/src/ltr.rs`; `scripts/text-sharpness/{workload.html, ssim.py, README.md}`;
 `scripts/idle-traffic.ps1`; `docs/verification/phase-1-spike-videotoolbox.md`.
 
-Modified: `Encoder.swift` (temporal compression, colour tags, LTR options,
-quality bump API); `Capturer.swift` (idle signal, retain last buffer);
-`Server.swift` (refinement scheduling, control 24, capabilities);
-`AudioCapture.swift`/`OpusEncoder.swift` (silence gate); `crates/windows-host/src/capture.rs`
-(intra-refresh config), `crates/windows-host/src/opus.rs` or audio path (silence gate);
+Modified: `macos-host/.../Encoder.swift` (M1 only: temporal compression and
+colour tags in the interim Swift host); `crates/host-macos/src/{encoder.rs,
+capture.rs}` (temporal compression, colour tags, LTR options, quality bump,
+idle signal, retained last buffer); `crates/host/src/{session.rs, capabilities.rs}`
+(refinement scheduling, control 24); `crates/windows-host/src/capture.rs`
+(intra-refresh config);
 `third_party/nvenc` (only if fields are missing) + `PATCHES.md`;
 `crates/viewer/src/*` (LTR acks, idle feedback cadence); `src-tauri/src/stream_client.rs`
 (idle feedback cadence only, to keep Tauri comparable); `crates/core-ffi/src/lib.rs`.
 
 ## Test plan
 
-- Unit: as listed; `cargo test --workspace --exclude orchardpane-tauri`; Swift kit tests.
+- Unit: as listed; `cargo test --workspace --exclude orchardpane-tauri`.
 - Hardware: Mac mini → Windows PC (WinUI and Tauri), Ethernet, 5 GHz, throttled 2.4 GHz.
 - Measure against targets: text sharp within 0.5 s; idle < 100 kbps; no freeze
   > 200 ms at 3% random loss; picture back ≤ 300 ms after a 1 s drop; host CPU

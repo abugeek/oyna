@@ -1,7 +1,8 @@
 # 05 — Virtual display that follows the viewer window
 
 Decision: D4 in the [design](../../design/phase-1-mac-mini-from-windows.md).
-Dependencies: S1; 01-M1 (kit); 03-M1 (protocol) for M2; 03-M7 for M3.
+Dependencies: S1; plan 09 M5 (Rust Mac host); 03-M1 (protocol) for M2; 03-M7 for M3.
+Approved by the owner: private `CGVirtualDisplay`, flag-gated, Developer ID only.
 
 ## Goal
 
@@ -68,10 +69,11 @@ Pass = 1–6 and 8. Record in `docs/verification/phase-1-spike-virtual-display.m
 
 ### Host
 
-- `VirtualDisplay.swift` (kit): owns one `CGVirtualDisplay`; `create(size,
-  scale, refresh)`, `resize(size, scale)`, `destroy()`. Private API declared in
-  `Sources/CVirtualDisplay/include/CGVirtualDisplay.h` (a C target, like `COPV2`),
-  resolved with `NSClassFromString` so a missing class fails closed.
+- `crates/host-macos/src/virtual_display.rs`: owns one `CGVirtualDisplay`;
+  `create(size, scale, refresh)`, `resize(size, scale)`, `destroy()`. The
+  private classes are declared by hand with `objc2` (`extern_class!`) and looked
+  up at runtime (`AnyClass::get`), so a missing class fails closed. A
+  `VirtualDisplay` trait in `crates/host` keeps the engine platform-neutral.
 - Lifecycle: created when a session that negotiated `viewport` starts and no
   other session uses it; destroyed 10 s after the last session ends (avoids
   churn on reconnect); destroyed on app quit and on `SIGTERM`.
@@ -93,9 +95,9 @@ Pass = 1–6 and 8. Record in `docs/verification/phase-1-spike-virtual-display.m
   `crates/protocol`: `width_px u16, height_px u16, scale_percent u16, flags u8`
   (bit 0 = final after resize, bit 1 = full screen). Sent only after the
   capability; at most 4 per second; hosts without the capability never see it.
-- Parsed in Rust (`crates/protocol::viewport`) and exposed to Swift through
-  `crates/core-ffi` (`decode_viewport(payload) -> Viewport`), per the D1 boundary.
-  The Swift read loop adds one case that forwards the payload.
+- Parsed in `crates/protocol::viewport` and handled by the Rust engine
+  (`crates/host`), which calls the `VirtualDisplay` backend. The Swift host
+  never sees it (frozen; it never advertises `viewport`).
 - The host answers with the new stream size through the existing capabilities
   update + keyframe; the viewer's decoder already handles a size change on a keyframe.
 
@@ -127,28 +129,27 @@ the host captures whatever framebuffer macOS provides and the viewer scales.
 | # | Change | Tests | Rig check |
 |---|---|---|---|
 | S1 | Spike and record | n/a | Steps 1–8 |
-| M1 | `VirtualDisplay.swift` + C header target behind `--virtual-display`; create/destroy with session; capture + input on it | Kit unit: debounce and clamp logic (pure Swift) | Tauri session (fixed size) shows the virtual display at 2560×1440@2x |
-| M2 | `VIEWPORT` (26) + `viewport` capability in `crates/protocol` and `crates/core-ffi`; Swift forwards; resize path | `cargo test -p orchardpane-protocol` (encode/decode, bounds, rate limit helper); Swift test via generated bindings | Scripted viewport messages from a new `scripts/viewport-probe.py` (device session via a Rust example client) resize the display |
+| M1 | `virtual_display.rs` behind `--virtual-display`; create/destroy with session; capture + input on it | `cargo test`: debounce and clamp logic (platform-neutral) | Tauri session (fixed size) shows the virtual display at 2560×1440@2x |
+| M2 | `VIEWPORT` (26) + `viewport` capability in `crates/protocol` and `crates/host`; resize path | `cargo test -p orchardpane-protocol` (encode/decode, bounds, rate limit helper); Swift test via generated bindings | Scripted viewport messages from a new `scripts/viewport-probe.py` (device session via a Rust example client) resize the display |
 | M3 | Viewer: `set_viewport` in `crates/viewer`; WinUI sends on resize/DPI | Unit: debounce/final flag | Resize WinUI window: new size on screen ≤ 1 s p95; text 1:1 |
 | M4 | Fallback `--fit-mode` with mode restore | Unit: nearest-mode picker | Dummy plug: window 1920×1080 → host mode 1920×1080 HiDPI |
 | M5 (stretch) | Login-window virtual display (if S1 step 7 passed) | n/a | Login window at the viewer's size |
 
 ## File map
 
-New: `macos-host/Sources/CVirtualDisplay/{include/CGVirtualDisplay.h, dummy.c}`;
-`macos-host/Sources/OrchardHostKit/{VirtualDisplay.swift, ViewportController.swift, FitMode.swift}`;
+New: `crates/host-macos/src/{virtual_display.rs, fit_mode.rs}`;
+`crates/host/src/viewport.rs` (controller, debounce, clamp);
 `crates/protocol/src/viewport.rs`; `crates/viewer/examples/viewport_probe.rs`;
 `scripts/viewport-probe.py`; `docs/verification/phase-1-spike-virtual-display.md`.
 
-Modified: `macos-host/Package.swift` (C target); `Server.swift` (forward type 26,
-switch capture display, capabilities); `Capturer.swift` (reconfigure on size);
-`DisplayMode.swift` (nearest-mode helper); `crates/core-ffi/src/lib.rs`
-(`decode_viewport`); `crates/viewer/src/*` (`set_viewport`);
+Modified: `crates/host/src/{session.rs, capabilities.rs}` (type 26, capture
+display switch); `crates/host-macos/src/{capture.rs, displays.rs}` (reconfigure
+on size, nearest-mode helper); `crates/viewer/src/*` (`set_viewport`);
 `windows-app/.../SessionWindow.xaml.cs`.
 
 ## Test plan
 
-- Unit: protocol vectors; Swift debounce/clamp; nearest-mode picker.
+- Unit: protocol vectors; debounce/clamp; nearest-mode picker.
 - Hardware: headless Mac mini (no plug), with a dummy plug, and with a monitor.
 - Measure: resize-to-new-frame p95 ≤ 1 s; host CPU at 1440p60 < 5% with the
   virtual display; text sharpness at 1:1 (plan 07 method); no leaked displays after 50 cycles.
@@ -171,6 +172,5 @@ flag off; the fallback mode switch remains.
 
 ## Open questions / decisions for the user
 
-- **Q1** Accept a private macOS API in the Developer ID host, flag-gated? (Recommended yes.)
 - **Q2** With a physical monitor attached: mirror (recommended) or extend?
 - **Q3** Recommend an HDMI dummy plug in the headless guide as the fallback?
