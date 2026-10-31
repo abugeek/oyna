@@ -166,6 +166,13 @@ completion, quarantine attribute set, never opened. Destination
 transfer; own devices get a banner with Cancel, no prompt (approved). OPV2 and
 existing types are untouched.
 
+**D9. Beyond the frame path (owner decision).** Plans 10–12 add the proven
+techniques the code lacks today (input is TCP-only, the cursor is drawn into
+the video, Windows drops our Wi-Fi priority marking, frames cannot leave before
+they are fully encoded because the OPV2 header carries whole-frame size and
+checksum) and four frontier ideas with go/no-go gates. New OPV2 types 11–16 and
+OPV1 types 27–28 are capability-gated.
+
 **D8. Media path (owner decision).** Every capture, encode, decode and
 present path follows [gpu-media-path.md](gpu-media-path.md): pixels never leave
 the GPU, no GPU copies outside a short exception register, hardware codecs at
@@ -241,5 +248,16 @@ Answered by the owner on 2026-10-31:
       host uses AMF and oneVPL directly for AMD/Intel (plan 09 M8); Android
       moves encode/decode/protocol to Rust via the NDK after Phase 1
       (`architecture.md`).
+
+- [x] Proven low-latency techniques added to Phase 1 (2026-10-31): input over
+      UDP with redundancy and a local hardware cursor, Wi-Fi/network tuning
+      (plan 10); slice pipelining, zero-copy present, VRR, dirty-rect and
+      text-aware encoder hints, one-frame size cap, 4:4:4, refresh matching
+      (plan 11).
+- [x] Frontier research is **Phase 1 scope** (plan 12): scroll/drag
+      reprojection, beam racing with phase lock, GPU-only lossless text layer,
+      motion-only super-resolution, each with a measured go/no-go gate; a failed
+      gate goes back to the owner.
+- [x] Windows virtual display (IddCx driver, EV certificate) is Phase 2.
 
 Nothing is open. New questions found during implementation go to the owner.

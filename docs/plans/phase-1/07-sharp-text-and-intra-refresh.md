@@ -113,10 +113,12 @@ ITU_R_709_2, matching plan 04's input colour space).
 - Capability JSON `"ltr": {"version": 1}` when S4 step 2 passed for the
   negotiated codec.
 - The host keeps a map from frame PTS to the LTR token VideoToolbox attached
-  (`RequireLTRAcknowledgementToken`); no token goes on the wire. The viewer
-  sends **control command 24 `LTR_ACK`** (value = low 32 bits of the frame's PTS
-  in µs) for decoded frames, at most 10/s, and the host turns that PTS back into
-  a token.
+  (`RequireLTRAcknowledgementToken`); no token goes on the wire. On UDP
+  sessions the viewer sends the **already reserved, unused OPV2 type 7
+  `LtrAck`** (`crates/orchard-transport/src/packet.rs`) carrying the frame id
+  and PTS, at most 10/s; on TCP-only sessions it sends **OPV1 control command
+  24 `LTR_ACK`** (value = low 32 bits of the frame's PTS in µs). The host turns
+  the PTS back into a token.
 - On an unrecoverable frame the viewer sends control 1 (request keyframe) as
   today; a host with LTR enabled answers with `ForceLTRRefresh` +
   `AcknowledgedLTRTokens` (a P-frame referencing the last acknowledged frame)

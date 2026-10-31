@@ -53,7 +53,13 @@ counter above its target outside the exception register.
 
 Extra Phase 1 numbers recorded but without a roadmap target: resize to new
 frame (05, ≤ 1 s p95), login window to first frame and sign-in handoff (02),
-file throughput and input latency during a transfer (06).
+file throughput and input latency during a transfer (06), click-to-photon under
+3%/10% loss with UDP input vs TCP and pointer latency with the local cursor
+(10), latency-spike count per 10 min on 2.4 GHz before/after Wi-Fi tuning (10),
+encode-to-first-datagram and glass-to-glass with slices, zero-copy present and
+VRR (11), and each plan 12 gate's numbers (R1 scroll input-to-photon and
+prediction SSIM, R2 fixed-refresh glass-to-glass and tearing, R3 exact text and
+bitrate ratio, R4 VMAF).
 
 ## Test matrix
 

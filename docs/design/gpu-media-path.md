@@ -69,6 +69,28 @@ change that raises one needs an exception-register entry and review.
 | **Android (Qualcomm, MediaTek, Exynos, Tensor)** | `MediaProjection` → `VirtualDisplay` rendering into the encoder's input surface (Kotlin only for consent and the surface) | **NDK `AMediaCodec`** from Rust, input surface, vendor low-latency keys; output buffer pointer read by Rust directly | **NDK `AMediaCodec`** from Rust, `KEY_LOW_LATENCY` and vendor keys | decoder renders into the `SurfaceView`'s `ANativeWindow` (hardware overlay via SurfaceFlinger), released immediately |
 | **Linux (Phase 4)** | PipeWire with DMA-BUF | VA-API / NVENC / Vulkan Video encode from the DMA-BUF | VA-API or Vulkan Video | DMA-BUF → Vulkan swap chain, mailbox mode |
 
+Additions decided on 2026-10-31 (plans 10–12):
+
+- **Present without any GPU pass** where the OS allows it: the Windows
+  Composition Swapchain API presenting D3D11VA textures directly (spike P1),
+  `CALayer.contents` = decoder IOSurface on Apple (Phase 3 viewers); VRR
+  displays refresh on our frame (plan 11).
+- **Slices leave before the frame is done** where the encoder exposes partial
+  output (NVENC sub-frame write; AMF/oneVPL per spike P3). VideoToolbox has no
+  public per-slice output: an honest limit for Mac hosts.
+- **Input and cursor never wait for video or TCP:** input travels over UDP with
+  redundancy (TCP mirror as fallback) and the cursor is drawn by the viewer
+  OS's hardware cursor plane at the local mouse position (plan 10).
+- **The radio is tuned for sessions:** Windows Wi-Fi media streaming mode and
+  qWAVE marking, ECN/L4S where the network supports it, optional AWDL quieting
+  on the Mac (plan 10).
+- **The encoder is told where text is:** dirty/move rects and a GPU text map
+  drive QP/emphasis maps on NVENC/AMF/oneVPL; one-frame size cap on all
+  encoders; HEVC 4:4:4 where both ends support it (plan 11).
+- **Frontier work** (plan 12): scroll/drag reprojection, beam racing with
+  phase lock, a GPU-only lossless text layer, motion-only super-resolution;
+  each gated by measurements.
+
 Audio follows the same idea with each OS's lowest-latency path: WASAPI
 `IAudioClient3` shared low-latency period, Core Audio `AudioUnit`, AAudio
 (MMAP where available); Opus is encoded/decoded in Rust.

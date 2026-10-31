@@ -106,7 +106,8 @@ Pass = 1–6 and 8. Record in `docs/verification/phase-1-spike-virtual-display.m
 - Capability object also lists `"modes": ["mirror", "extend"]` when a
   physical display is online.
 - New OPV1 packet type **26 `VIEWPORT`** (viewer → host), defined in
-  `crates/protocol`: `width_px u16, height_px u16, scale_percent u16, flags u8`
+  `crates/protocol`: `width_px u16, height_px u16, scale_percent u16, flags u8, refresh_mhz u32`
+  (viewer display refresh in millihertz, used for refresh matching, plan 11 D)
   (bit 0 = final after resize, bit 1 = full screen, bit 2 = extend instead of mirror). Sent only after the
   capability; at most 4 per second; hosts without the capability never see it.
 - Parsed in `crates/protocol::viewport` and handled by the Rust engine

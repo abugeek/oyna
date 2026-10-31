@@ -22,6 +22,9 @@ exactly before it is fixed.
 | 07 | [Sharp text and intra-refresh](07-sharp-text-and-intra-refresh.md) | `crates/host`, `crates/host-macos`, `crates/windows-host`, `crates/viewer` | S4 |
 | 08 | [Verification and rollout](08-verification-and-rollout.md) | `docs/verification/`, `scripts/` | n/a |
 | 09 | [Rust host engine shared by Mac and Windows](09-rust-host-engine.md) | `crates/host`, `crates/host-macos`, `crates/host-ffi`, `crates/windows-host` | S5 |
+| 10 | [Input over UDP, local cursor, Wi-Fi tuning](10-network-input-and-cursor.md) | `crates/protocol`, `crates/orchard-transport`, `crates/host`, `crates/viewer` | N1, N2 |
+| 11 | [Slice pipelining, zero-copy present, VRR, encoder hints](11-pipeline-present-and-encoder-hints.md) | `crates/orchard-transport`, `crates/win-presenter`, hosts | P1–P3 |
+| 12 | [Frontier research: reprojection, beam racing, GPU text layer, super-resolution](12-frontier-research.md) | viewer and hosts | R1–R4 gates; **Phase 1 scope** |
 
 ## Spikes (time-boxed, throwaway code, results recorded before the gated work)
 
@@ -35,6 +38,12 @@ record in `docs/verification/phase-1-spike-<name>.md`.
 | S3 | Does `uniffi-bindgen-cs` generate working C# for UniFFI 0.32 objects, callbacks and async? Does it survive Native AOT? | 1 day | 03 M4+ |
 | S4 | On the M4: keyframe ratio with `AllowTemporalCompression=false` vs `true`; does `EnableLTR` work for H.264 and HEVC with the low-latency encoder? | 1 day | 07 M1+ |
 | S5 | Rust-only `SCStream` → `VTCompressionSession` → Annex-B via `objc2`: API coverage, no per-frame allocation, CPU vs the Swift host | 2 days | 09 M2+ |
+| N1 | Which DSCP/WMM marking reaches the air (plain `IP_TOS` vs qWAVE); effect of Windows Wi-Fi media streaming mode | 1 day | 10 M4 |
+| N2 | Does ECT(1)/L4S survive the home router; are CE marks readable on both OSes | 1 day | 10 M5 |
+| P1 | Windows Composition Swapchain API presenting D3D11VA textures directly (NV12, immediate, MPO) per GPU vendor | 2 days | 11 M3 |
+| P2 | HEVC 4:4:4 D3D11VA decode profiles and NVENC 4:4:4 encode on rig GPUs | 1 day | 11 M7 |
+| P3 | NVENC sub-frame slice output timing; AMF/oneVPL partial output | 1 day | 11 M2 |
+| R1–R4 | Frontier prototypes with go/no-go gates (plan 12) | 1–3 weeks each | 12 |
 
 ## Dependency graph
 
@@ -73,6 +82,8 @@ Rough order, not commitments; the owner chose the longer, cleaner path.
 | 7 | 02 (S2 result or escalation ladder); 05-M1, 05-M2 | 06-M4, 06-M5, 06-M6; 05-M3 |
 | 8 | 07-M2, 07-M3, 05-M4 | 07-M4; 04-M5, 04-M6 (`crates/bitstream`, direct D3D11VA) |
 | 8b | | 09-M9 (Windows host zero-copy), 09-M8 (AMF and oneVPL encoders), 04-M7 (counters) |
+| 8c | 10-M1..M5 (input over UDP, local cursor, Wi-Fi) | 10-M2..M4 on WinUI; 11-M1..M8 |
+| 8d | 12: R3 → R1 → R2 → R4 prototypes and, for each "go", production milestones | |
 | 9 | 08: rig matrix, phase report, daily-use week | |
 
 Why this order:
@@ -125,7 +136,9 @@ Why this order:
 | `--ltr` | Rust Mac host | off until 07-M3 rig pass |
 | `--intra-refresh` | Windows host | off |
 | `ORCHARDPANE_WINUI_FASTINPUT` | WinUI app | off (C ABI input path, only if needed) |
-| Capabilities JSON `files`, `viewport`, `ltr` | host → viewer | advertised only when the host feature is on |
+| `--reproject`, `--beam-race`, `--text-layer`, `--super-res` | viewer/hosts (plan 12) | off until each gate passes |
+| Settings "Lowest latency (VRR)", "Reduce Wi-Fi stutter" (Mac AWDL) | viewer / Mac app | VRR on in full screen when supported; AWDL opt-in |
+| Capabilities JSON `files`, `viewport`, `ltr`, `udpInput`, `cursor`, `slices`, `hevc444`, `motionHints`, `textLayer` | host → viewer | advertised only when the host feature is on |
 
 ## Shared verification matrix
 
@@ -161,9 +174,12 @@ no allocation per frame, and the `MediaPathStats` counters prove it.
 
 - OPV1, OPV2, OPA1, OPA2 bytes do not change for existing packet types; the
   Rust Mac host is byte-compatible with the Swift host (09 parity gate).
-- New packet types (20–26) and control command 24 are sent **only** after the
-  peer advertised the matching capability; the Swift host disconnects on
-  unknown packet types.
+- New OPV1 packet types (20–28), control command 24, and new OPV2 packet
+  types (11–16) are sent **only** after the peer advertised the matching
+  capability; the Swift host disconnects on unknown OPV1 types and OPV2 parsing
+  rejects unknown types.
+- Phase 1 closes only when every plan, including the four plan 12 ideas, has
+  shipped or the owner has ruled on a failed gate.
 - The Swift host is frozen: bug fixes only, never new wire features.
 - The Tauri IPC table changes only where a plan says so, and `npm run check:ipc` passes.
 - Tauri keeps building and streaming at every commit; it is the reference viewer.
