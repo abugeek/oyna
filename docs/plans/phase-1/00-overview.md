@@ -71,7 +71,8 @@ Rough order, not commitments; the owner chose the longer, cleaner path.
 | 5 | 09-M4, 09-M5 parity | 03-M7, 06-M1, 06-M2 (WinUI → Mac usable daily) |
 | 6 | 01-B1, 09-M6, 09-M7 (Swift host deleted); 07-M1 in Rust | 06-M3, 03-M8 (Velopack) |
 | 7 | 02 (S2 result or escalation ladder); 05-M1, 05-M2 | 06-M4, 06-M5, 06-M6; 05-M3 |
-| 8 | 07-M2, 07-M3, 05-M4 | 07-M4 |
+| 8 | 07-M2, 07-M3, 05-M4 | 07-M4; 04-M5, 04-M6 (`crates/bitstream`, direct D3D11VA) |
+| 8b | | 09-M8 (AMF and oneVPL encoders), 04-M7 |
 | 9 | 08: rig matrix, phase report, daily-use week | |
 
 Why this order:
