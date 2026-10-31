@@ -285,4 +285,10 @@ Answered by the owner on 2026-10-31:
 - [x] Minimums: Windows 10 22H2 and 11; macOS 14 Sonoma.
 - [x] Rig steps run by the owner from one-command scripts per machine (plan 08).
 
+- [x] Fast resume after network drops (TLS resumption + resume token, picture
+      back ≤ 300 ms); take over from another own device; Mac speakers muted
+      while audio streams (plan 18).
+- [x] Stable and beta channels, previous version kept for one-click and
+      automatic rollback, versions shown with a 12-month warning (plan 19).
+
 Nothing is open. New questions found during implementation go to the owner.

@@ -133,7 +133,7 @@ C# pointer/key ─► viewer-ffi (UniFFI) ─► mac-input-bridge mapping ─►
 ### Failure and recovery
 
 - Network drop: session keeps the last frame, the window dims it (presenter
-  overlay), Rust reconnects with backoff (same policy as Tauri today); "Never
+  overlay), Rust resumes the session (plan 18: TLS resumption + resume token; the Tauri viewer has no reconnect logic today); "Never
   broken" principle.
 - GPU device lost: plan 04 recreates the device and requests a keyframe.
 - `orchardpane_viewer.dll` panic: `panic = "abort"` in release → process exits;
