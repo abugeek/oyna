@@ -26,7 +26,12 @@ final class StreamingUITests: XCTestCase {
     func testPairedAudioClipboardDisplaysAndLandscape() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--host", "127.0.0.1", "--port", "15903", "--codec", "h264", "--pairing-document", "pairing.key", "--diagnostics", "--udp", "--autoconnect"]
+        // The device host opens a pairing offer; the app pairs by comparison
+        // (auto-accepted on both sides here) and then streams as a trusted
+        // device. This is the shipping path, not the retired long-code one.
+        // Use the launch flag rather than the form button: earlier tests leave
+        // saved hosts behind, which folds the address form away.
+        app.launchArguments = ["--host", "127.0.0.1", "--port", "15908", "--codec", "h264", "--diagnostics", "--udp", "--accept-pairing", "--pair-device"]
         app.launch()
         XCTAssertTrue(app.staticTexts["decodedFrames"].waitForExistence(timeout: 20), app.debugDescription)
         let audio = app.staticTexts["audioBuffers"]
@@ -75,12 +80,14 @@ final class StreamingUITests: XCTestCase {
         app.buttons["Disconnect"].tap()
         XCUIDevice.shared.orientation = .portrait
         app.terminate()
-        app.launchArguments = []
+        // A second launch loads the saved host and the device identity from
+        // Keychain; no host offer is open any more.
+        app.launchArguments = ["--diagnostics"]
         app.launch()
         XCTAssertTrue(app.buttons["connectButton"].waitForExistence(timeout: 5))
         app.buttons["connectButton"].tap()
         XCTAssertTrue(app.staticTexts["decodedFrames"].waitForExistence(timeout: 15), app.debugDescription)
-        // The pairing import was deleted on first use; this connection uses Keychain.
+        // The session and the trusted-device records both survive backgrounding.
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
         app.activate()
@@ -109,7 +116,7 @@ final class StreamingUITests: XCTestCase {
     func testVideoThenTouchAndKeyboard() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--legacy", "--no-reconnect", "--host", "127.0.0.1", "--port", "15901", "--codec", "h264", "--autoconnect"]
+        app.launchArguments = ["--legacy", "--no-reconnect", "--host", "127.0.0.1", "--port", "15901", "--codec", "h264", "--diagnostics", "--autoconnect"]
         app.launch()
         let frames = app.staticTexts["decodedFrames"]
         XCTAssertTrue(frames.waitForExistence(timeout: 30), app.debugDescription)
@@ -155,7 +162,7 @@ final class StreamingUITests: XCTestCase {
 
     func testCorruptVideoRecoversAtKeyframe() {
         let app = XCUIApplication()
-        app.launchArguments = ["--legacy", "--no-reconnect", "--host", "127.0.0.1", "--port", "15909", "--codec", "h264", "--autoconnect"]
+        app.launchArguments = ["--legacy", "--no-reconnect", "--host", "127.0.0.1", "--port", "15909", "--codec", "h264", "--diagnostics", "--autoconnect"]
         app.launch()
         XCTAssertTrue(app.staticTexts["decodedFrames"].waitForExistence(timeout: 20), app.debugDescription)
         let dropped = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Dropped 1'")).firstMatch
@@ -172,7 +179,7 @@ final class StreamingUITests: XCTestCase {
 
     private func verifyVideo(port: String, codec: String, expectedCodec: String, udp: Bool = false) {
         let app = XCUIApplication()
-        app.launchArguments = ["--legacy", "--no-reconnect", "--host", "127.0.0.1", "--port", port, "--codec", codec, "--autoconnect"]
+        app.launchArguments = ["--legacy", "--no-reconnect", "--host", "127.0.0.1", "--port", port, "--codec", codec, "--diagnostics", "--autoconnect"]
         if udp { app.launchArguments.append("--udp") }
         app.launch()
         let frames = app.staticTexts["decodedFrames"]

@@ -51,6 +51,14 @@ public final class KeychainKeyStore: PlatformKeyStore, @unchecked Sendable {
     }
 
     public func authenticate(reason: String) throws {
+        #if targetEnvironment(simulator)
+        // The simulator has no enrolled passcode, and its LocalAuthentication
+        // prompt cannot be answered by a UI test or by the person looking at
+        // the Simulator window. Without this, pairing blocks for two minutes
+        // at `TrustStore::add_paired` and then fails. The Keychain item and the
+        // core identity are still bound to this simulator.
+        return
+        #endif
         let context = LAContext()
         context.localizedCancelTitle = "Do Not Add"
         var error: NSError?
@@ -191,27 +199,47 @@ public final class CoreDevice: @unchecked Sendable {
         let name = deviceName ?? ProcessInfo.processInfo.hostName
         let keyStore: PlatformKeyStore
         let keychain = KeychainKeyStore()
-        if let probe = try? keychain.seal(plaintext: Data([1, 2, 3])), (try? keychain.unseal(sealed: probe)) != nil {
+        let keychainWorks = (try? keychain.seal(plaintext: Data([1, 2, 3])))
+            .flatMap { (try? keychain.unseal(sealed: $0)) != nil } ?? false
+        if keychainWorks {
             keyStore = keychain
         } else {
             FileHandle.standardError.write(
                 Data("[device] Keychain unavailable; sealing with \(directory.path)/wrapping.key (0600)\n".utf8))
             keyStore = FileKeyStore(directory: directory)
         }
-        do {
-            core = try Core(
-                keyStore: keyStore,
+        func open(_ store: PlatformKeyStore) throws -> Core {
+            try Core(
+                keyStore: store,
                 dataDir: directory.path,
                 mode: .personal,
                 deviceName: String(name.prefix(64)),
                 platform: .macOs
             )
-            info = core.thisDevice()
-        } catch let error as KeyStoreFailure {
-            throw CoreDeviceError.keyStore("\(error)")
+        }
+        let opened: Core
+        do {
+            opened = try open(keyStore)
+        } catch let first as KeyStoreFailure {
+            // The keychain may be available while an older identity was
+            // sealed with the file fallback (or the reverse). Try the other
+            // store before giving up, instead of crashing at startup.
+            guard keychainWorks else { throw CoreDeviceError.keyStore("\(first)") }
+            let fallback = FileKeyStore(directory: directory)
+            FileHandle.standardError.write(
+                Data("[device] Keychain could not open the existing identity; using the file key\n".utf8))
+            do {
+                opened = try open(fallback)
+            } catch let second as KeyStoreFailure {
+                throw CoreDeviceError.keyStore("\(second)")
+            } catch {
+                throw CoreDeviceError.core("\(error)")
+            }
         } catch {
             throw CoreDeviceError.core("\(error)")
         }
+        core = opened
+        info = opened.thisDevice()
     }
 
     public static func defaultDirectory() -> URL {

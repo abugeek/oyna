@@ -6,7 +6,7 @@ SIMULATOR_ID="${1:?Usage: bash docs/ios-client/test-mock.sh SIMULATOR_ID}"
 shift
 python3 - <<'PY'
 import socket
-for port in (15901, 15902, 15903, 15904, 15905, 15907, 15909):
+for port in (15901, 15902, 15903, 15904, 15905, 15907, 15908, 15909):
     with socket.socket() as sock:
         try: sock.bind(('127.0.0.1', port))
         except OSError: raise SystemExit(f'Port {port} is in use. Stop the previous test fixture before running this suite.')
@@ -41,6 +41,10 @@ python3 scripts/mock-opv1-host.py "$FIXTURE_DIR/video.h264" 15905 --stall-once-a
 FIXTURE_PIDS+=("$!")
 "$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15907 --name "OrchardPane UDP Mock" > docs/ios-client/.build/verification/mock-udp.log 2>&1 &
 FIXTURE_PIDS+=("$!")
+# Device-pairing fixture for the shipping pair-then-stream path. The long-code
+# host on 15903 stays for the core's paired integration test.
+"$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15908 --name "OrchardPane Device Mock" --device-dir "$FIXTURE_DIR/device-host" --pair-device --accept-pairing > docs/ios-client/.build/verification/mock-device.log 2>&1 &
+FIXTURE_PIDS+=("$!")
 python3 scripts/mock-opv1-host.py "$FIXTURE_DIR/video.h264" 15909 --corrupt-once-at 60 > docs/ios-client/.build/verification/mock-corrupt.log 2>&1 &
 FIXTURE_PIDS+=("$!")
 python3 - "$FIXTURE_DIR/pairing.key" <<'PY'
@@ -49,7 +53,7 @@ for _ in range(100):
     if pathlib.Path(sys.argv[1]).exists(): break
     time.sleep(.1)
 else: raise SystemExit('Paired fixture did not create its credential. See mock-paired.log.')
-for port in (15901, 15902, 15903, 15904, 15905, 15907, 15909):
+for port in (15901, 15902, 15903, 15904, 15905, 15907, 15908, 15909):
     for _ in range(100):
         try:
             with socket.create_connection(('127.0.0.1', port), timeout=.1): break
@@ -58,9 +62,8 @@ for port in (15901, 15902, 15903, 15904, 15905, 15907, 15909):
 PY
 ORCHARD_PAIRED_TEST=1 ORCHARD_PAIRING_FILE="$FIXTURE_DIR/pairing.key" swift test --package-path apple-client-core
 xcrun simctl bootstatus "$SIMULATOR_ID" -b
+xcrun simctl uninstall "$SIMULATOR_ID" dev.orchardpane.mobile 2>/dev/null || true
 xcrun simctl install "$SIMULATOR_ID" docs/ios-client/.build/Build/Products/Debug-iphonesimulator/OrchardMobile.app
-APP_DATA=$(xcrun simctl get_app_container "$SIMULATOR_ID" dev.orchardpane.mobile data)
-cp "$FIXTURE_DIR/pairing.key" "$APP_DATA/Documents/pairing.key"
 xcodebuild -project docs/ios-client/OrchardMobile.xcodeproj -scheme OrchardMobile \
   -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath docs/ios-client/.build \
   -parallel-testing-enabled NO -collect-test-diagnostics never test "$@"
