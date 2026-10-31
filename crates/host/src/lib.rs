@@ -1,0 +1,55 @@
+//! The Oyna host engine: one implementation of the OYN1 host that every
+//! desktop host runs.
+//!
+//! Everything in this crate is platform-neutral. Capture, encode, input,
+//! audio, clipboard, advertising and prompting reach the operating system only
+//! through the traits in [`backend`], one implementation per platform. The
+//! bytes on the wire are owned by `oyna-protocol` and `oyna-transport`; this
+//! crate only decides what to send and when, so extracting it from the Windows
+//! host did not change the protocol.
+//!
+//! ```text
+//! engine::run ─► admission   viewer slots, busy ack, consent, one-off timers
+//!              ─► session     hello, codec choice, OYN1 loop, ABR, trust sync
+//!                    └─► backend::{DisplaySource, InputSource, AudioSource, Clipboard}
+//! ```
+//!
+//! The engine owns:
+//!
+//! - the accept loop and device handshakes through `oyna_device::HostAcceptor`
+//!   (no loopback proxy: the TLS stream is served directly);
+//! - admission: viewer slots, the busy acknowledgement, `--view-only`, the
+//!   one-off 10 s control delay and its one-hour cap, headless approvals;
+//! - the OYN1 session: capabilities, control, input, clipboard, ping/pong,
+//!   NACK and receiver reports, ABR, and signed trust records;
+//! - the OYN2 [`oyna_transport::ThreadedSender`] and its parameter-set /
+//!   AV1 sequence-header repair.
+//!
+//! It owns no codec, no window handle and no OS call: those are backends.
+
+pub mod admission;
+pub mod av1;
+pub mod backend;
+pub mod capabilities;
+pub mod control;
+pub mod engine;
+pub mod observer;
+mod parameter_sets;
+pub mod prompter;
+mod session;
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod tests;
+
+pub use admission::{AdmissionPolicy, ONE_OFF_CONTROL_DELAY, ViewerAccess, ViewerSlot};
+pub use backend::{
+    AdvertiseInfo, Advertiser, AudioConfig, AudioHandle, AudioOutput, AudioSource, Backends,
+    CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DEFAULT_AUDIO_BITRATE_BPS, DisplayInfo,
+    DisplaySource, EncodedFrame, FrameSink, HostClock, InputSink, InputSource,
+};
+pub use capabilities::Capabilities;
+pub use control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
+pub use engine::{EngineConfig, run, run_with_shutdown};
+pub use observer::{HostObserver, NoopObserver};
+pub use prompter::{HostPrompter, OneOffDecision, PromptFuture, ViewerDecision};

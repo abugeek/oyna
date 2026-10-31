@@ -1,0 +1,27 @@
+[package]
+name = "oyna-host-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Platform-neutral Oyna host engine: admission, OYN1 sessions and OYN2 media"
+
+[lib]
+name = "oyna_host_engine"
+path = "src/lib.rs"
+
+[dependencies]
+tokio.workspace = true
+tracing.workspace = true
+oyna-protocol = { path = "../protocol" }
+oyna-transport = { path = "../oyna-transport" }
+oyna-core = { path = "../core" }
+oyna-device = { path = "../device" }
+oyna-pairing = { path = "../pairing" }
+oyna-bonjour-discovery = { path = "../bonjour-discovery" }
+
+[dev-dependencies]
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "io-util"] }
+
+[lints]
+workspace = true

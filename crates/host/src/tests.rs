@@ -1,0 +1,863 @@
+//! Behaviour locks for the engine: admission, control handling, the
+//! capabilities document, the media sink's timing gate, and the parameter-set
+//! repair.
+//!
+//! These assertions were written against the Windows host before the
+//! extraction and moved here with the code, so the refactor is measured
+//! against the same expectations on every platform.
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use oyna_protocol::{
+    ACK_STATUS_BUSY, CONTROL_REQUEST_CAPABILITIES, CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE,
+    CONTROL_SET_FPS, ControlEvent, Hello, TYPE_ACK, TYPE_CAPABILITIES, TYPE_HELLO, TYPE_PONG,
+    control_packet, mouse_packet, packet, ping_packet,
+};
+use oyna_transport::codec::{Codec, CodecSet};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::sync::mpsc;
+
+use crate::admission::{
+    self, AdmissionPolicy, ONE_OFF_CONTROL_DELAY, ViewerAccess, ViewerSlot, authorize_viewer,
+};
+use crate::backend::{
+    Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DisplayInfo, DisplaySource,
+    EncodedFrame, FrameSink, HostClock, InputSink, InputSource,
+};
+use crate::capabilities::Capabilities;
+use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
+use crate::engine::EngineConfig;
+use crate::observer::NoopObserver;
+use crate::parameter_sets::ensure_parameter_sets;
+use crate::prompter::{HostPrompter, OneOffDecision, PromptFuture, ViewerDecision};
+use crate::session::{MediaKeys, MediaSink, read_packet, send_ack};
+
+fn peer() -> SocketAddr {
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)), 5555)
+}
+
+fn test_config() -> EngineConfig {
+    EngineConfig {
+        bind: "127.0.0.1".to_string(),
+        port: 0,
+        fps: 60,
+        bitrate_kbps: 20_000,
+        monitor: 0,
+        max_viewers: 1,
+        require_consent: false,
+        view_only: false,
+        headless: false,
+        opus: true,
+        audio_bitrate_kbps: 192,
+        audio_redundancy: 0,
+        encode_quality: false,
+        log_input: false,
+        pairing_key_file: None,
+        device: None,
+        approvals: None,
+        instance_name: "Test host".to_string(),
+        platform: "test".to_string(),
+    }
+}
+
+#[derive(Debug, Default)]
+struct FakeState {
+    opened: AtomicUsize,
+    keyframes: AtomicUsize,
+    reconfigured: AtomicUsize,
+    bitrate_bps: AtomicU32,
+    fps: AtomicU32,
+    stopped: AtomicBool,
+    released: AtomicBool,
+    pointers: Mutex<Vec<(u8, u16, u16)>>,
+    relative: Mutex<Vec<(u8, i16, i16)>>,
+    scrolls: Mutex<Vec<(i16, i16)>>,
+    keys: Mutex<Vec<(bool, u32)>>,
+    clipboard: Mutex<String>,
+}
+
+struct FakeDisplay(Arc<FakeState>);
+
+impl DisplaySource for FakeDisplay {
+    fn codecs(&self) -> CodecSet {
+        CodecSet::EMPTY.with(Codec::H264)
+    }
+
+    fn display(&self, index: usize) -> Result<DisplayInfo, String> {
+        Ok(DisplayInfo {
+            index,
+            width: 1920,
+            height: 1080,
+        })
+    }
+
+    fn open(
+        &self,
+        config: CaptureConfig,
+        _sink: Arc<dyn FrameSink>,
+    ) -> Result<Box<dyn CaptureHandle>, String> {
+        self.0.opened.fetch_add(1, Ordering::Relaxed);
+        self.0.fps.store(config.fps, Ordering::Relaxed);
+        self.0
+            .bitrate_bps
+            .store(config.bitrate_bps, Ordering::Relaxed);
+        Ok(Box::new(FakeCapture(Arc::clone(&self.0))))
+    }
+}
+
+struct FakeCapture(Arc<FakeState>);
+
+impl CaptureHandle for FakeCapture {
+    fn reconfigure(&mut self, target: CaptureTarget) {
+        self.0.reconfigured.fetch_add(1, Ordering::Relaxed);
+        self.0
+            .bitrate_bps
+            .store(target.bitrate_bps, Ordering::Relaxed);
+    }
+
+    fn set_bitrate_bps(&mut self, bitrate_bps: u32) {
+        self.0.bitrate_bps.store(bitrate_bps, Ordering::Relaxed);
+    }
+
+    fn set_fps(&mut self, fps: u32) {
+        self.0.fps.store(fps, Ordering::Relaxed);
+    }
+
+    fn request_keyframe(&mut self) {
+        self.0.keyframes.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn stop(&mut self) {
+        self.0.stopped.store(true, Ordering::Relaxed);
+    }
+}
+
+struct FakeInput(Arc<FakeState>);
+
+impl InputSource for FakeInput {
+    fn open(&self, _width: u32, _height: u32) -> Box<dyn InputSink> {
+        Box::new(FakeInputSink(Arc::clone(&self.0)))
+    }
+}
+
+struct FakeInputSink(Arc<FakeState>);
+
+impl InputSink for FakeInputSink {
+    fn pointer(&mut self, buttons: u8, x: u16, y: u16) {
+        if let Ok(mut pointers) = self.0.pointers.lock() {
+            pointers.push((buttons, x, y));
+        }
+    }
+
+    fn relative_pointer(&mut self, buttons: u8, dx: i16, dy: i16, _scroll_x: i16, _scroll_y: i16) {
+        if let Ok(mut relative) = self.0.relative.lock() {
+            relative.push((buttons, dx, dy));
+        }
+    }
+
+    fn scroll(&mut self, scroll_x: i16, scroll_y: i16) {
+        if let Ok(mut scrolls) = self.0.scrolls.lock() {
+            scrolls.push((scroll_x, scroll_y));
+        }
+    }
+
+    fn key(&mut self, down: bool, keysym: u32) {
+        if let Ok(mut keys) = self.0.keys.lock() {
+            keys.push((down, keysym));
+        }
+    }
+
+    fn release_all(&mut self) {
+        self.0.released.store(true, Ordering::Relaxed);
+    }
+}
+
+struct FakeClipboard(Arc<FakeState>);
+
+impl Clipboard for FakeClipboard {
+    fn read_text(&self) -> Option<String> {
+        self.0.clipboard.lock().ok().map(|text| text.clone())
+    }
+
+    fn write_text(&self, text: &str) -> bool {
+        if let Ok(mut clipboard) = self.0.clipboard.lock() {
+            *clipboard = text.to_string();
+        }
+        true
+    }
+}
+
+#[derive(Debug, Default)]
+struct FakeClock(AtomicU64);
+
+impl HostClock for FakeClock {
+    fn now_us(&self) -> u64 {
+        self.0.fetch_add(1_000, Ordering::Relaxed) + 1_000
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FakePrompter {
+    viewer: ViewerDecision,
+    one_off: OneOffDecision,
+    remember: bool,
+}
+
+impl FakePrompter {
+    fn control() -> Self {
+        Self {
+            viewer: ViewerDecision::Control,
+            one_off: OneOffDecision::Control,
+            remember: false,
+        }
+    }
+
+    fn decline() -> Self {
+        Self {
+            viewer: ViewerDecision::Deny,
+            one_off: OneOffDecision::Deny,
+            remember: false,
+        }
+    }
+}
+
+impl HostPrompter for FakePrompter {
+    fn confirm_viewer(&self, _peer: SocketAddr) -> PromptFuture<'_, ViewerDecision> {
+        let decision = self.viewer;
+        Box::pin(async move { decision })
+    }
+
+    fn ask_one_off(&self, _peer: SocketAddr) -> PromptFuture<'_, OneOffDecision> {
+        let decision = self.one_off;
+        Box::pin(async move { decision })
+    }
+
+    fn ask_remember(&self, _peer: SocketAddr) -> PromptFuture<'_, bool> {
+        let remember = self.remember;
+        Box::pin(async move { remember })
+    }
+}
+
+fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
+    Backends {
+        display: Arc::new(FakeDisplay(Arc::clone(state))),
+        input: Arc::new(FakeInput(Arc::clone(state))),
+        audio: None,
+        clipboard: Arc::new(FakeClipboard(Arc::clone(state))),
+        advertiser: None,
+        clock: Arc::new(FakeClock::default()),
+        prompter: Arc::new(prompter),
+        observer: Arc::new(NoopObserver),
+    }
+}
+
+fn hello_packet() -> Vec<u8> {
+    let hello = Hello {
+        version: 1,
+        codec: Codec::H264.wire_id(),
+        flags: 0,
+        width: 1280,
+        height: 720,
+        fps: 60,
+        bitrate_kbps: 8_000,
+        quality: 0,
+        codec_mask: None,
+        udp_port: None,
+        udp_session: None,
+    };
+    packet(TYPE_HELLO, 0, &hello.encode_payload())
+}
+
+fn control(command: u8, value: u32) -> Vec<u8> {
+    packet(
+        oyna_protocol::TYPE_CONTROL,
+        0,
+        &control_packet(command, value),
+    )
+}
+
+/// Reads one packet, failing the test on a stall instead of hanging.
+async fn next_packet<S>(stream: &mut S) -> (u8, Vec<u8>)
+where
+    S: AsyncRead + Unpin,
+{
+    tokio::time::timeout(Duration::from_secs(5), read_packet(stream))
+        .await
+        .expect("a packet within five seconds")
+        .expect("a well-formed packet")
+}
+
+/// Reads until the engine answers a ping, so everything sent before the ping
+/// has been handled by the session loop.
+async fn sync<S>(stream: &mut S) -> (u8, Vec<u8>)
+where
+    S: AsyncRead + Unpin + AsyncWrite + Unpin,
+{
+    loop {
+        let (kind, payload) = next_packet(stream).await;
+        if kind == TYPE_PONG {
+            return (kind, payload);
+        }
+    }
+}
+
+#[test]
+fn stream_buttons_map_to_the_injector_convention() {
+    // left stays left
+    assert_eq!(rfb_buttons(1), 1);
+    // protocol right (2) becomes the injector's right (4), middle (4) becomes 2
+    assert_eq!(rfb_buttons(2), 4);
+    assert_eq!(rfb_buttons(4), 2);
+    assert_eq!(rfb_buttons(1 | 2 | 4), 7);
+    assert_eq!(rfb_buttons(0), 0);
+}
+
+#[test]
+fn abr_resolution_ladder_matches_720p_rungs() {
+    assert_eq!(scaled_dimension(1280, 100), 1280);
+    assert_eq!(scaled_dimension(1280, 75), 960);
+    assert_eq!(scaled_dimension(1280, 50), 640);
+    assert_eq!(scaled_dimension(720, 100), 720);
+    assert_eq!(scaled_dimension(720, 75), 540);
+    assert_eq!(scaled_dimension(720, 50), 360);
+}
+
+#[tokio::test]
+async fn timing_packet_cannot_leave_before_the_ack_gate_opens() {
+    let (tx, mut rx) = mpsc::channel(8);
+    let sink = MediaSink::new(
+        None,
+        tx.clone(),
+        Codec::H264.wire_id(),
+        Arc::new(AtomicBool::new(false)),
+    );
+    send_ack(&tx, 0, 1, 1280, 720, 60, 0, 1280.0, 720.0, 0, 0, 0).await;
+    sink.on_encoded(EncodedFrame {
+        data: b"frame",
+        keyframe: true,
+        pts_us: 10,
+        capture_host_us: 100,
+        send_host_us: 200,
+    });
+    let ack = rx.recv().await.expect("ack");
+    assert_eq!(ack[4], oyna_protocol::TYPE_ACK);
+    let video = rx.recv().await.expect("video");
+    assert_eq!(video[4], oyna_protocol::TYPE_VIDEO);
+    assert!(
+        rx.try_recv().is_err(),
+        "unarmed sink must not emit a timing packet"
+    );
+
+    sink.arm();
+    sink.on_encoded(EncodedFrame {
+        data: b"frame",
+        keyframe: false,
+        pts_us: 11,
+        capture_host_us: 200,
+        send_host_us: 900_000,
+    });
+    assert_eq!(
+        rx.recv().await.expect("video")[4],
+        oyna_protocol::TYPE_VIDEO
+    );
+    assert_eq!(
+        rx.recv().await.expect("timing")[4],
+        oyna_protocol::TYPE_TIMING
+    );
+}
+
+#[test]
+fn parity_only_abr_change_leaves_the_encoder_alone() {
+    let state = Arc::new(FakeState::default());
+    let mut capture = FakeCapture(Arc::clone(&state));
+    let mut target = EncoderTarget::new(1280, 720, 8_000_000, 30);
+
+    assert!(!target.store(1280, 720, 8_000_000), "nothing changed");
+    assert!(target.store(1280, 720, 6_800_000), "new bitrate");
+    assert_eq!(target.bitrate_bps(), 6_800_000);
+    assert!(target.store(960, 540, 6_800_000), "new size");
+    assert_eq!(target.width(), 960);
+    assert_eq!(target.fps(), 30, "ABR never touches the frame rate");
+
+    // The session only calls interrupt-free reconfigures for a real change, and
+    // a reconfigure never requests an IDR: the encoder restart does.
+    capture.reconfigure(CaptureTarget {
+        width: 960,
+        height: 540,
+        bitrate_bps: 6_800_000,
+    });
+    assert_eq!(state.reconfigured.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        state.keyframes.load(Ordering::Relaxed),
+        0,
+        "the encoder restart, not the ABR handler, sends the IDR"
+    );
+}
+
+#[test]
+fn viewer_slots_cap_concurrency_and_free_on_drop() {
+    let active = Arc::new(AtomicUsize::new(0));
+    let first = ViewerSlot::acquire(&active, 2).expect("first slot");
+    let second = ViewerSlot::acquire(&active, 2).expect("second slot");
+    assert!(ViewerSlot::acquire(&active, 2).is_none(), "cap reached");
+    drop(first);
+    let third = ViewerSlot::acquire(&active, 2).expect("slot freed by drop");
+    drop((second, third));
+    assert_eq!(active.load(Ordering::Acquire), 0);
+}
+
+#[test]
+fn av1_keyframe_without_sequence_header_gets_the_cached_one() {
+    let cache = Mutex::new(std::collections::HashMap::new());
+    let td = [0x12, 0x00];
+    let seq = [0x0A, 0x03, 0xAA, 0xBB, 0xCC];
+    let frame = [0x32, 0x02, 0x01, 0x02];
+    let first = [td.as_slice(), seq.as_slice(), frame.as_slice()].concat();
+    let bare = [td.as_slice(), frame.as_slice()].concat();
+
+    // Nothing cached yet, so a bare keyframe is forwarded untouched.
+    assert!(ensure_parameter_sets(&cache, &bare, true, Codec::Av1.wire_id()).is_none());
+    assert!(ensure_parameter_sets(&cache, &first, true, Codec::Av1.wire_id()).is_none());
+    let fixed =
+        ensure_parameter_sets(&cache, &bare, true, Codec::Av1.wire_id()).expect("cached header");
+    assert_eq!(fixed, first);
+    // Delta frames are never rewritten.
+    assert!(ensure_parameter_sets(&cache, &bare, false, Codec::Av1.wire_id()).is_none());
+    // Unparseable data is passed through.
+    assert!(ensure_parameter_sets(&cache, &[0x80, 0x00], true, Codec::Av1.wire_id()).is_none());
+}
+
+#[test]
+fn partial_keyframe_gets_missing_parameter_sets_prepended() {
+    let cache = Mutex::new(std::collections::HashMap::new());
+    // HEVC NAL headers: VPS=32, SPS=33, PPS=34, IDR=19.
+    let vps: [u8; 6] = [0, 0, 0, 1, 0x40, 0x01];
+    let sps: [u8; 6] = [0, 0, 0, 1, 0x42, 0x01];
+    let pps: [u8; 6] = [0, 0, 0, 1, 0x44, 0x01];
+    let idr: [u8; 6] = [0, 0, 0, 1, 0x26, 0x01];
+    let full = [
+        vps.as_slice(),
+        sps.as_slice(),
+        pps.as_slice(),
+        idr.as_slice(),
+    ]
+    .concat();
+    let partial = [vps.as_slice(), sps.as_slice(), idr.as_slice()].concat();
+
+    assert!(ensure_parameter_sets(&cache, &full, true, Codec::Hevc.wire_id()).is_none());
+    let augmented =
+        ensure_parameter_sets(&cache, &partial, true, Codec::Hevc.wire_id()).expect("missing PPS");
+    assert!(augmented.starts_with(&pps));
+    assert_eq!(&augmented[pps.len()..], partial.as_slice());
+}
+
+/// The capabilities JSON the Windows host has always sent. Viewers parse these
+/// keys, so the bytes are pinned: a renamed or reordered key is a wire change.
+const CAPABILITIES_GOLDEN: &str = r#"{"audio":true,"audioCodecs":["pcm","opus"],"clipboard":true,"displays":[{"height":1080,"id":0,"name":"Windows desktop","width":1920}],"frameRateControl":true,"heartbeat":true,"version":1}"#;
+
+#[test]
+fn capabilities_json_is_the_windows_golden() {
+    let capabilities = Capabilities::new(1920, 1080, true, true);
+    let payload = capabilities.payload();
+    let text = String::from_utf8(payload.clone()).expect("UTF-8");
+    assert_eq!(text, CAPABILITIES_GOLDEN);
+
+    // The same bytes the pre-extraction host produced through `oyna-protocol`.
+    assert_eq!(
+        payload,
+        oyna_protocol::capabilities_packet(1920, 1080, true, true)[oyna_protocol::HEADER_SIZE..]
+            .to_vec()
+    );
+    let full = capabilities.packet();
+    assert_eq!(full[4], TYPE_CAPABILITIES);
+    assert_eq!(full[5], 0, "capabilities carry no flags");
+}
+
+#[test]
+fn capabilities_list_opus_only_when_the_encoder_exists() {
+    let codecs = |audio, opus| {
+        let payload = Capabilities::new(1920, 1080, audio, opus).payload();
+        let json: serde_json::Value = serde_json::from_slice(&payload).expect("JSON");
+        json["audioCodecs"].clone()
+    };
+    assert_eq!(codecs(true, true), serde_json::json!(["pcm", "opus"]));
+    assert_eq!(codecs(true, false), serde_json::json!(["pcm"]));
+    assert_eq!(codecs(false, true), serde_json::json!([]));
+}
+
+#[test]
+fn a_zero_viewer_limit_still_serves_one() {
+    let policy = AdmissionPolicy {
+        max_viewers: 0,
+        require_consent: false,
+        view_only: false,
+    };
+    assert_eq!(policy.slots(), 1, "zero would serve nobody");
+}
+
+#[tokio::test]
+async fn full_host_answers_busy_without_serving_the_viewer() {
+    let config = test_config();
+    let state = Arc::new(FakeState::default());
+    let backends = test_backends(&state, FakePrompter::control());
+    let (mut client, host_side) = tokio::io::duplex(8_192);
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    // `has_slot == false` is how a connection that lost the race arrives here.
+    let result = admission::admit_and_serve(
+        host_side,
+        peer(),
+        &config,
+        &backends,
+        false,
+        MediaKeys::default(),
+        false,
+        None,
+        None,
+    )
+    .await;
+
+    assert!(result.is_ok(), "the busy path is a clean rejection");
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_ACK);
+    let ack = oyna_protocol::HelloAck::decode(&payload).expect("helloAck");
+    assert_eq!(ack.status, ACK_STATUS_BUSY);
+    assert_eq!(ack.codec, Codec::H264.wire_id(), "codec is echoed back");
+    assert_eq!((ack.width, ack.height, ack.fps), (0, 0, 0));
+    assert_eq!(ack.display_id, 0);
+    assert_eq!((ack.point_width, ack.point_height), (0.0, 0.0));
+    assert_eq!(ack.transport, 0);
+    assert_eq!(ack.udp_source_port, 0);
+    assert_eq!(ack.uplink_flags, 0);
+    assert_eq!(
+        state.opened.load(Ordering::Relaxed),
+        0,
+        "no capture started"
+    );
+}
+
+#[tokio::test]
+async fn a_declined_viewer_also_gets_the_busy_ack() {
+    let mut config = test_config();
+    config.require_consent = true;
+    let state = Arc::new(FakeState::default());
+    let backends = test_backends(&state, FakePrompter::decline());
+    let (mut client, host_side) = tokio::io::duplex(8_192);
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    let result = admission::admit_and_serve(
+        host_side,
+        peer(),
+        &config,
+        &backends,
+        true,
+        MediaKeys::default(),
+        false,
+        None,
+        None,
+    )
+    .await;
+
+    assert!(result.is_ok());
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_ACK);
+    assert_eq!(
+        payload[0], ACK_STATUS_BUSY,
+        "no refusal code exists that old clients parse"
+    );
+    assert_eq!(state.opened.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn view_only_comes_from_the_policy_or_the_device_permission() {
+    let policy = AdmissionPolicy::from_config(&test_config());
+    let allowed = authorize_viewer(peer(), policy, &FakePrompter::control())
+        .await
+        .expect("served");
+    assert!(!allowed.view_only());
+    assert!(allowed.control_allowed(Instant::now()));
+
+    let mut view_only_policy = AdmissionPolicy::from_config(&test_config());
+    view_only_policy.view_only = true;
+    let watch_only = authorize_viewer(peer(), view_only_policy, &FakePrompter::control())
+        .await
+        .expect("served");
+    assert!(watch_only.view_only());
+    assert!(!watch_only.control_allowed(Instant::now()));
+
+    // A trusted device without the control permission arrives with
+    // `force_view_only`, which the consent answer must not undo.
+    let mut consent_policy = AdmissionPolicy::from_config(&test_config());
+    consent_policy.require_consent = true;
+    let mut device_view_only = authorize_viewer(peer(), consent_policy, &FakePrompter::control())
+        .await
+        .expect("served");
+    device_view_only.force_view_only();
+    assert!(device_view_only.view_only());
+}
+
+#[test]
+fn one_off_viewers_get_control_after_ten_seconds() {
+    let start = Instant::now();
+    let mut access = ViewerAccess::new(false, start);
+    access.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
+
+    assert_eq!(access.control_after(), start + Duration::from_secs(10));
+    assert!(!access.control_allowed(start), "control is blocked at once");
+    assert!(!access.control_allowed(start + Duration::from_millis(9_999)));
+    assert!(access.control_allowed(start + Duration::from_secs(10)));
+    assert!(
+        !access.view_only(),
+        "the delay is a timer, not a watch-only flag"
+    );
+
+    // A one-off viewer the host person only allowed to watch never gains
+    // control, however long the session runs.
+    let mut watch_only = ViewerAccess::new(true, start);
+    watch_only.delay_control_at(start, ONE_OFF_CONTROL_DELAY);
+    assert!(!watch_only.control_allowed(start + Duration::from_secs(3_600)));
+}
+
+#[test]
+fn control_messages_retarget_the_encoder_within_the_host_limits() {
+    let state = Arc::new(FakeState::default());
+    let mut capture = FakeCapture(Arc::clone(&state));
+    let mut target = EncoderTarget::new(1280, 720, 8_000_000, 30);
+    let limits = ControlLimits {
+        fps: 60,
+        bitrate_kbps: 50_000,
+    };
+
+    handle_control(
+        ControlEvent {
+            command: CONTROL_REQUEST_KEYFRAME,
+            value: 0,
+        },
+        Some(&mut capture),
+        &mut target,
+        None,
+        limits,
+    );
+    assert_eq!(state.keyframes.load(Ordering::Relaxed), 1);
+
+    // Below the 1000 kbps floor.
+    handle_control(
+        ControlEvent {
+            command: CONTROL_SET_BITRATE,
+            value: 200,
+        },
+        Some(&mut capture),
+        &mut target,
+        None,
+        limits,
+    );
+    assert_eq!(target.bitrate_bps(), 1_000_000);
+    assert_eq!(state.bitrate_bps.load(Ordering::Relaxed), 1_000_000);
+
+    // Above the host's ceiling.
+    handle_control(
+        ControlEvent {
+            command: CONTROL_SET_BITRATE,
+            value: 60_000,
+        },
+        Some(&mut capture),
+        &mut target,
+        None,
+        limits,
+    );
+    assert_eq!(target.bitrate_bps(), 50_000_000);
+    assert_eq!(state.bitrate_bps.load(Ordering::Relaxed), 50_000_000);
+
+    // Frame rate is clamped to the protocol range, not the host ceiling: the
+    // encoder decides what it can sustain.
+    handle_control(
+        ControlEvent {
+            command: CONTROL_SET_FPS,
+            value: 300,
+        },
+        Some(&mut capture),
+        &mut target,
+        None,
+        limits,
+    );
+    assert_eq!(target.fps(), 240);
+    assert_eq!(state.fps.load(Ordering::Relaxed), 240);
+
+    handle_control(
+        ControlEvent {
+            command: CONTROL_SET_FPS,
+            value: 0,
+        },
+        Some(&mut capture),
+        &mut target,
+        None,
+        limits,
+    );
+    assert_eq!(target.fps(), 1);
+
+    // Commands the session loop owns are ignored here.
+    handle_control(
+        ControlEvent {
+            command: oyna_protocol::CONTROL_AUDIO,
+            value: 1,
+        },
+        None,
+        &mut target,
+        None,
+        limits,
+    );
+    assert_eq!(state.keyframes.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn session_answers_hello_and_applies_control() {
+    let state = Arc::new(FakeState::default());
+    let config = Arc::new(test_config());
+    let backends = Arc::new(test_backends(&state, FakePrompter::control()));
+    let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
+
+    let server = tokio::spawn({
+        let config = Arc::clone(&config);
+        let backends = Arc::clone(&backends);
+        async move {
+            crate::session::serve_client(
+                host_side,
+                peer(),
+                &config,
+                &backends,
+                ViewerAccess::new(false, Instant::now()),
+                MediaKeys::default(),
+                None,
+            )
+            .await
+        }
+    });
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    let (kind, ack) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_ACK);
+    assert_eq!(ack[0], 0, "accepted");
+    assert_eq!(ack[1], Codec::H264.wire_id());
+    // 1280x720 requested, even and within the fake display.
+    assert_eq!(u16::from_be_bytes([ack[2], ack[3]]), 1280);
+    assert_eq!(u16::from_be_bytes([ack[4], ack[5]]), 720);
+
+    // Capabilities: no audio backend in this host, so audio is off.
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_CAPABILITIES);
+    let json: serde_json::Value = serde_json::from_slice(&payload).expect("JSON");
+    assert_eq!(json["displays"][0]["width"], 1920);
+    assert_eq!(json["displays"][0]["height"], 1080);
+    assert_eq!(json["audio"], false);
+    assert_eq!(json["audioCodecs"], serde_json::json!([]));
+    assert_eq!(state.opened.load(Ordering::Relaxed), 1, "capture started");
+
+    // A capabilities request is answered with the same document.
+    client
+        .write_all(&control(CONTROL_REQUEST_CAPABILITIES, 0))
+        .await
+        .expect("control");
+    let (kind, again) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_CAPABILITIES);
+    assert_eq!(again, payload);
+
+    // Retarget controls reach the capture handle.
+    client
+        .write_all(&control(CONTROL_REQUEST_KEYFRAME, 0))
+        .await
+        .expect("control");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    sync(&mut client).await;
+    assert_eq!(state.keyframes.load(Ordering::Relaxed), 1);
+
+    client
+        .write_all(&control(CONTROL_SET_FPS, 30))
+        .await
+        .expect("control");
+    client.write_all(&ping_packet(2)).await.expect("ping");
+    sync(&mut client).await;
+    assert_eq!(state.fps.load(Ordering::Relaxed), 30);
+
+    // Input is converted to the injector's button convention and reaches the
+    // sink once the viewer may control the host.
+    client
+        .write_all(&mouse_packet(100, 200, 2, 0, 0, 0))
+        .await
+        .expect("mouse");
+    client.write_all(&ping_packet(3)).await.expect("ping");
+    sync(&mut client).await;
+    assert_eq!(
+        state.pointers.lock().expect("pointers").as_slice(),
+        &[(4, 100, 200)]
+    );
+
+    drop(client);
+    let result = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("session ends")
+        .expect("no panic");
+    assert!(result.is_err(), "a closed connection is a session error");
+    assert!(state.stopped.load(Ordering::Relaxed), "capture stopped");
+    assert!(state.released.load(Ordering::Relaxed), "input released");
+}
+
+#[tokio::test]
+async fn a_view_only_session_ignores_input_and_clipboard() {
+    let state = Arc::new(FakeState::default());
+    let config = Arc::new(test_config());
+    let backends = Arc::new(test_backends(&state, FakePrompter::control()));
+    let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
+
+    let server = tokio::spawn({
+        let config = Arc::clone(&config);
+        let backends = Arc::clone(&backends);
+        async move {
+            crate::session::serve_client(
+                host_side,
+                peer(),
+                &config,
+                &backends,
+                ViewerAccess::new(true, Instant::now()),
+                MediaKeys::default(),
+                None,
+            )
+            .await
+        }
+    });
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    let _ = next_packet(&mut client).await;
+    let _ = next_packet(&mut client).await;
+
+    client
+        .write_all(&mouse_packet(10, 20, 1, 0, 0, 0))
+        .await
+        .expect("mouse");
+    client
+        .write_all(&oyna_protocol::key_packet(true, 0x61))
+        .await
+        .expect("key");
+    client
+        .write_all(&control(oyna_protocol::CONTROL_CLIPBOARD_READ, 0))
+        .await
+        .expect("clipboard read");
+    client
+        .write_all(&oyna_protocol::clipboard_packet("secret"))
+        .await
+        .expect("clipboard write");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    sync(&mut client).await;
+
+    assert!(state.pointers.lock().expect("pointers").is_empty());
+    assert!(state.keys.lock().expect("keys").is_empty());
+    assert!(
+        state.clipboard.lock().expect("clipboard").is_empty(),
+        "a watch-only viewer must not change the host clipboard"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}

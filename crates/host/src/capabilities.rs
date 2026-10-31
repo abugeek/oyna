@@ -1,0 +1,53 @@
+//! The capabilities document the host sends after the ack.
+//!
+//! The bytes are produced by [`oyna_protocol::capabilities_packet`]; this
+//! module only decides which values go in. The golden test in `tests.rs` pins
+//! the exact JSON so a refactor cannot quietly change a key, an order or a
+//! value the viewers parse.
+
+use oyna_protocol::capabilities_packet;
+
+/// Display name the Windows host advertises; the JSON key viewers read.
+pub const WINDOWS_DISPLAY_NAME: &str = "Windows desktop";
+
+/// What this host can do, as sent in the capabilities packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Native display width in pixels.
+    pub width: u16,
+    /// Native display height in pixels.
+    pub height: u16,
+    /// Whether system audio capture started for this session.
+    pub audio: bool,
+    /// Whether Opus is offered alongside PCM.
+    pub opus: bool,
+}
+
+impl Capabilities {
+    /// Builds the capabilities for one session.
+    #[must_use]
+    pub const fn new(width: u16, height: u16, audio: bool, opus: bool) -> Self {
+        Self {
+            width,
+            height,
+            audio,
+            opus,
+        }
+    }
+
+    /// The complete OYN1 capabilities packet, header included.
+    #[must_use]
+    pub fn packet(self) -> Vec<u8> {
+        capabilities_packet(self.width, self.height, self.audio, self.opus)
+    }
+
+    /// The JSON payload without the OYN1 header.
+    #[must_use]
+    pub fn payload(self) -> Vec<u8> {
+        let packet = self.packet();
+        packet
+            .get(oyna_protocol::HEADER_SIZE..)
+            .unwrap_or_default()
+            .to_vec()
+    }
+}

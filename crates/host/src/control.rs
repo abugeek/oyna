@@ -1,0 +1,154 @@
+//! Viewer control messages that retarget the encoder, and the two small wire
+//! conversions the session loop needs.
+
+use std::sync::Arc;
+
+use oyna_protocol::{CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE, CONTROL_SET_FPS, ControlEvent};
+use oyna_transport::ThreadedSender;
+
+use crate::backend::CaptureHandle;
+
+/// The host's ceiling for the two controls a viewer may retarget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlLimits {
+    /// Highest frame rate the host accepts (`--fps`).
+    pub fps: u32,
+    /// Highest bitrate the host accepts (`--bitrate`).
+    pub bitrate_kbps: u32,
+}
+
+/// The encoder target the engine believes is latched.
+///
+/// The engine keeps this mirror next to the capture handle so "did anything
+/// change?" is decided once, in engine code: an ABR rung that only changes FEC
+/// parity must not restart the encoder, because the restart sends an IDR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EncoderTarget {
+    width: u32,
+    height: u32,
+    bitrate_bps: u32,
+    fps: u32,
+}
+
+impl EncoderTarget {
+    /// The target a session starts with.
+    #[must_use]
+    pub const fn new(width: u32, height: u32, bitrate_bps: u32, fps: u32) -> Self {
+        Self {
+            width,
+            height,
+            bitrate_bps,
+            fps,
+        }
+    }
+
+    /// Current encoded width.
+    #[must_use]
+    pub const fn width(self) -> u32 {
+        self.width
+    }
+
+    /// Current encoded height.
+    #[must_use]
+    pub const fn height(self) -> u32 {
+        self.height
+    }
+
+    /// Current bitrate in bits per second.
+    #[must_use]
+    pub const fn bitrate_bps(self) -> u32 {
+        self.bitrate_bps
+    }
+
+    /// Current frame rate.
+    #[must_use]
+    pub const fn fps(self) -> u32 {
+        self.fps
+    }
+
+    /// Latches an ABR rung. Returns false when it equals the current target, so
+    /// the caller neither reconfigures the encoder nor logs a restart.
+    pub fn store(&mut self, width: u32, height: u32, bitrate_bps: u32) -> bool {
+        if self.width == width && self.height == height && self.bitrate_bps == bitrate_bps {
+            return false;
+        }
+        self.width = width;
+        self.height = height;
+        self.bitrate_bps = bitrate_bps;
+        true
+    }
+
+    /// Latches a bitrate requested by control 8.
+    pub fn store_bitrate(&mut self, bitrate_bps: u32) {
+        self.bitrate_bps = bitrate_bps;
+    }
+
+    /// Latches a frame rate requested by control 9.
+    pub fn store_fps(&mut self, fps: u32) {
+        self.fps = fps;
+    }
+}
+
+/// Applies the three controls that retarget the encoder.
+///
+/// `CONTROL_REQUEST_CAPABILITIES`, `CONTROL_AUDIO` and `CONTROL_CLIPBOARD_READ`
+/// are handled by the session loop because they touch its queues.
+pub fn handle_control(
+    event: ControlEvent,
+    capture: Option<&mut (dyn CaptureHandle + '_)>,
+    target: &mut EncoderTarget,
+    sender: Option<&Arc<ThreadedSender>>,
+    limits: ControlLimits,
+) {
+    match event.command {
+        CONTROL_REQUEST_KEYFRAME => {
+            if let Some(capture) = capture {
+                capture.request_keyframe();
+            }
+        }
+        CONTROL_SET_BITRATE => {
+            let kbps = event.value.clamp(1_000, limits.bitrate_kbps.max(1_000));
+            let bps = kbps.saturating_mul(1_000);
+            target.store_bitrate(bps);
+            if let Some(capture) = capture {
+                capture.set_bitrate_bps(bps);
+            }
+            if let Some(sender) = sender
+                && let Err(error) = sender.set_bitrate(bps)
+            {
+                tracing::warn!(?error, "client bitrate request rejected by sender");
+            }
+            tracing::info!(
+                requested_kbps = kbps,
+                current_kbps = limits.bitrate_kbps,
+                "client requested a new bitrate; restarting the encoder"
+            );
+        }
+        CONTROL_SET_FPS => {
+            let requested = event.value.clamp(1, 240);
+            target.store_fps(requested);
+            if let Some(capture) = capture {
+                capture.set_fps(requested);
+            }
+            tracing::info!(
+                requested,
+                current = limits.fps,
+                "client requested a new frame rate; the encoder will reconfigure"
+            );
+        }
+        _ => {}
+    }
+}
+
+/// Scales a negotiated dimension by an ABR rung while keeping it even.
+pub fn scaled_dimension(base: u32, percent: u8) -> u32 {
+    let percent = u32::from(percent.clamp(50, 100));
+    (base.saturating_mul(percent) / 100).max(2) & !1
+}
+
+/// Converts an OynaStream mouse button mask (1 left, 2 right, 4 middle) to the
+/// VNC convention the input backends use (1 left, 2 middle, 4 right). Passing
+/// the mask through unchanged swapped right and middle clicks.
+pub fn rfb_buttons(buttons: u8) -> u8 {
+    (buttons & 1) | ((buttons & 2) << 1) | ((buttons & 4) >> 1) | (buttons & !7)
+}
