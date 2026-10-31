@@ -431,6 +431,8 @@ final class ClientSession {
     private var closed = false
     private var ready = false
     private var capturer: ScreenCapturer?
+    /// Measurement-only: dumps the source frame each time capture goes still.
+    private var idleDumper: IdleFrameDumper?
     private var encoder: VideoEncoder?
     private var framePacer: FramePacer?
     private var injector: InputInjector?
@@ -728,8 +730,14 @@ final class ClientSession {
         } else {
             framePacer = nil
         }
+        if let directory = options.dumpFrameOnIdle {
+            let dumper = IdleFrameDumper(directory: URL(fileURLWithPath: directory))
+            idleDumper = dumper
+            log("idle frame dump enabled: \(directory)")
+        }
         capturer.onFrame = { [weak self, weak encoder] pixelBuffer, time in
             guard let self else { return }
+            self.idleDumper?.note(pixelBuffer, pts: time)
             if let pacer = self.framePacer {
                 pacer.submit(pixelBuffer)
                 return

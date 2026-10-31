@@ -10,6 +10,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 | Status | Milestone | Commit | Note |
 |---|---|---|---|
+| [~] | 07-M0a `--dump-frame-on-idle` | | kit writes `frame-<pts>s.png` when capture goes still, so the sharpness harness has a reference frame; 3 unit tests. Not yet exercised on a live screen (display was locked) |
 | [x] | 07-M0 measurement harness | | `scripts/text-sharpness` (SSIM + time-to-sharp), `scripts/present-gap.py` (freezes, drop recovery), `scripts/idle-traffic.ps1`; each has a `--selftest` that passes. `idle-traffic.ps1` is unproven until it runs elevated on Windows. |
 | [ ] | Baseline numbers recorded | | |
 

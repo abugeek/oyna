@@ -60,6 +60,9 @@ public struct HostOptions {
     /// Every viewer can watch but not control, whatever the prompt says.
     public var viewOnly: Bool = false
     public var mockStream: String?
+    /// Directory for debug frames written when capture goes still. Measurement
+    /// harness only (07-M0); the frames are what SSIM is scored against.
+    public var dumpFrameOnIdle: String?
     public var serviceName: String?
     public var help: Bool = false
 
@@ -101,6 +104,8 @@ public struct HostOptions {
       --require-consent   ask at this Mac before serving each viewer
       --view-only         viewers can watch but not control
       --mock-stream PATH  replay an encodetest clip, synthetic stereo audio, and mock displays
+      --dump-frame-on-idle DIR  write a PNG of the captured source frame each time
+                          capture goes still (measurement only)
       --selftest          capture and encode for --seconds, write an Annex-B file
       --encodetest        encode a synthetic pattern (no capture permission)
       --seconds N         selftest duration in seconds (default 5)
@@ -258,6 +263,8 @@ public struct HostOptions {
                 options.viewOnly = true
             case "--mock-stream":
                 options.mockStream = try nextValue(argument)
+            case "--dump-frame-on-idle":
+                options.dumpFrameOnIdle = try nextValue(argument)
             case "--help", "-h":
                 options.help = true
             default:
