@@ -1,6 +1,8 @@
 //! Helpers for tests, here and in the native bindings. Not for production:
 //! the wrapping key lives in ordinary memory.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
 use ring::rand::{SecureRandom, SystemRandom};
 
@@ -9,6 +11,7 @@ use crate::keystore::{KeyStore, KeyStoreError};
 /// A [`KeyStore`] whose AES-256-GCM wrapping key is held in memory.
 pub struct MemoryKeyStore {
     key: LessSafeKey,
+    deny_unlock: AtomicBool,
 }
 
 impl std::fmt::Debug for MemoryKeyStore {
@@ -32,7 +35,13 @@ impl MemoryKeyStore {
         let unbound = UnboundKey::new(&AES_256_GCM, &bytes).expect("32-byte AES-256 key");
         Self {
             key: LessSafeKey::new(unbound),
+            deny_unlock: AtomicBool::new(false),
         }
+    }
+
+    /// Makes [`KeyStore::authenticate`] fail, as if the person cancelled.
+    pub fn set_unlock_denied(&self, denied: bool) {
+        self.deny_unlock.store(denied, Ordering::SeqCst);
     }
 }
 
@@ -74,5 +83,13 @@ impl KeyStore for MemoryKeyStore {
             .open_in_place(nonce, Aad::empty(), &mut buffer)
             .map_err(|_| KeyStoreError::Rejected)?;
         Ok(plain.to_vec())
+    }
+
+    fn authenticate(&self, _reason: &str) -> Result<(), KeyStoreError> {
+        if self.deny_unlock.load(Ordering::SeqCst) {
+            Err(KeyStoreError::Denied)
+        } else {
+            Ok(())
+        }
     }
 }

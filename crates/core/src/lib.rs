@@ -9,6 +9,7 @@ mod error;
 mod identity;
 mod keystore;
 mod pairing;
+mod trust;
 
 pub mod testing;
 
@@ -19,4 +20,8 @@ pub use pairing::{
     Confirmation, Emblem, GateError, Message, OfferGate, PairedPeer, PairingError, PairingSession,
     CODE_DIGITS, EMBLEM_SEED_LEN, EXPORTER_LABEL, LOCKOUT, MAX_NAME_LEN, MAX_REJECTIONS,
     OFFER_LIFETIME,
+};
+pub use trust::{
+    Approval, ApprovalRequest, DeviceEvent, DeviceKind, Permissions, Platform, RecordBody,
+    SignedRecord, StoreMode, TrustError, TrustStore, TrustedDevice, APPROVAL_LIFETIME,
 };

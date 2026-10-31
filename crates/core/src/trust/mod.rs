@@ -1,0 +1,235 @@
+//! Trust: which devices this one knows, what each may do, and how that
+//! knowledge spreads and is taken back. See
+//! `docs/design/phase-0-core-and-trust.md` section 3.
+//!
+//! # Rules
+//!
+//! - A **personal** device is trusted after a direct pairing (default: every
+//!   permission) or an introduction. An introduced device gets the permissions
+//!   the receiving device already grants to the introducer.
+//! - A **room** device (a classroom panel and the laptops that cast to it) is
+//!   paired one to one with fixed, narrow permissions. Room devices never send
+//!   or accept introductions, never appear in one, and a room-mode store
+//!   refuses all of them.
+//! - **Records** (introductions and revocations) are signed by a trusted
+//!   personal device. A record about a subject is applied only if its counter
+//!   is higher than any earlier one from the same signer about the same
+//!   subject, which refuses replays and rollbacks.
+//! - **Revocation is sticky**: a revoked key is refused in later introductions
+//!   even if the record is older or newer. Only a fresh, direct pairing (which
+//!   needs the person's unlock) brings it back, on that device.
+//! - Adding or removing trust asks the person to unlock the device first
+//!   ([`KeyStore::authenticate`](crate::KeyStore::authenticate)). Receiving a
+//!   record or an approval does not, because the person who unlocked is the
+//!   one on the sending device.
+
+mod approval;
+mod record;
+mod store;
+
+use std::fmt;
+
+use crate::identity::{DeviceId, PUBLIC_KEY_LEN};
+use crate::keystore::KeyStoreError;
+
+pub use approval::{Approval, ApprovalRequest, APPROVAL_LIFETIME};
+pub use record::{RecordBody, SignedRecord};
+pub use store::{StoreMode, TrustStore};
+
+/// What a peer may do to or with this device.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Permissions(u8);
+
+impl Permissions {
+    pub const NONE: Self = Self(0);
+    /// See this device's screen.
+    pub const VIEW: Self = Self(1);
+    /// Send mouse, keyboard and touch input.
+    pub const CONTROL: Self = Self(2);
+    pub const CLIPBOARD: Self = Self(4);
+    pub const FILES: Self = Self(8);
+    /// Room pairing: cast a screen between the two devices.
+    pub const CAST: Self = Self(16);
+    /// Room pairing: send touch and pen input back during a cast the other
+    /// device started.
+    pub const TOUCH_BACK: Self = Self(32);
+    /// Everything a personal device can hold; the default for your own devices.
+    pub const ALL_PERSONAL: Self = Self(15);
+    /// The fixed permissions of a room pairing.
+    pub const ROOM: Self = Self(48);
+
+    #[must_use]
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// Rebuilds permissions from stored bits; `None` if unknown bits are set.
+    #[must_use]
+    pub const fn from_bits(bits: u8) -> Option<Self> {
+        if bits & !63 == 0 {
+            Some(Self(bits))
+        } else {
+            None
+        }
+    }
+
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    #[must_use]
+    pub const fn intersect(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+impl fmt::Debug for Permissions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names = [
+            (Self::VIEW, "view"),
+            (Self::CONTROL, "control"),
+            (Self::CLIPBOARD, "clipboard"),
+            (Self::FILES, "files"),
+            (Self::CAST, "cast"),
+            (Self::TOUCH_BACK, "touch_back"),
+        ];
+        let set: Vec<&str> = names
+            .iter()
+            .filter(|(p, _)| self.contains(*p))
+            .map(|(_, n)| *n)
+            .collect();
+        write!(f, "Permissions({})", set.join("|"))
+    }
+}
+
+/// The operating system of a device, shown next to its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    Unknown,
+    Windows,
+    MacOs,
+    Ios,
+    Android,
+    Linux,
+}
+
+impl Platform {
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Unknown => 0,
+            Self::Windows => 1,
+            Self::MacOs => 2,
+            Self::Ios => 3,
+            Self::Android => 4,
+            Self::Linux => 5,
+        }
+    }
+
+    /// Unrecognised values from newer versions read as `Unknown`.
+    #[must_use]
+    pub const fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::Windows,
+            2 => Self::MacOs,
+            3 => Self::Ios,
+            4 => Self::Android,
+            5 => Self::Linux,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// Which kind of trust relationship a device has with this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceKind {
+    /// Part of the person's own group.
+    Personal,
+    /// One to one with a classroom panel or a teacher's laptop.
+    Room,
+}
+
+/// A device this one trusts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustedDevice {
+    pub public_key: [u8; PUBLIC_KEY_LEN],
+    pub name: String,
+    pub platform: Platform,
+    pub kind: DeviceKind,
+    pub permissions: Permissions,
+    /// Unix seconds.
+    pub added_at: u64,
+    /// Public key of the device that introduced or approved this one.
+    pub introduced_by: Option<[u8; PUBLIC_KEY_LEN]>,
+}
+
+impl TrustedDevice {
+    #[must_use]
+    pub fn device_id(&self) -> DeviceId {
+        DeviceId::from_public_key(&self.public_key)
+    }
+}
+
+/// Something the UI should tell the person about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceEvent {
+    /// Paired directly.
+    Paired { device: DeviceId },
+    /// Added through another device. Show "X was added by Y" with Undo.
+    Introduced {
+        device: DeviceId,
+        introduced_by: DeviceId,
+    },
+    /// Removed from the group.
+    Revoked { device: DeviceId },
+}
+
+/// Why a trust operation was refused.
+#[derive(Debug, thiserror::Error)]
+pub enum TrustError {
+    #[error("malformed record: {0}")]
+    Malformed(&'static str),
+    #[error("key store: {0}")]
+    KeyStore(#[from] KeyStoreError),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("trust store file {0} exists but cannot be used; refusing to replace it")]
+    Unusable(String),
+    #[error("storage format error: {0}")]
+    Format(String),
+    #[error("signature does not verify")]
+    BadSignature,
+    #[error("the signer is not a trusted personal device")]
+    NotTrusted,
+    #[error("the record is older than one already seen")]
+    Replay,
+    #[error("the device was revoked")]
+    Revoked,
+    #[error("not allowed for room devices")]
+    RoomDevice,
+    #[error("a room-mode store holds only room pairings and takes no records")]
+    RoomStore,
+    #[error("the record is about this device itself")]
+    SelfReference,
+    #[error("unknown device")]
+    UnknownDevice,
+    #[error("the device was paired directly, not introduced")]
+    NotIntroduced,
+    #[error("no such approval request")]
+    UnknownApproval,
+    #[error("the approval request has expired")]
+    ApprovalExpired,
+    #[error("cryptographic operation failed")]
+    Crypto,
+}

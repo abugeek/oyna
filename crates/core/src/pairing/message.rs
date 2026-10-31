@@ -61,7 +61,7 @@ impl std::fmt::Debug for Message {
 }
 
 /// Checks a device name received from a peer or about to be sent.
-pub(super) fn validate_name(name: &str) -> Result<(), PairingError> {
+pub(crate) fn validate_name(name: &str) -> Result<(), PairingError> {
     if name.is_empty() || name.len() > MAX_NAME_LEN || name.chars().any(char::is_control) {
         return Err(PairingError::Malformed("device name"));
     }

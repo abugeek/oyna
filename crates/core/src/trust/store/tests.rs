@@ -1,0 +1,783 @@
+#![allow(clippy::unwrap_used)]
+
+use std::sync::Arc;
+
+use super::*;
+use crate::keystore::KeyStoreError;
+use crate::testing::MemoryKeyStore;
+
+const NOW: u64 = 1_000;
+
+struct Node {
+    identity: Identity,
+    keystore: Arc<MemoryKeyStore>,
+    store: TrustStore,
+    dir: tempfile::TempDir,
+}
+
+impl Node {
+    fn new(mode: StoreMode) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let keystore = Arc::new(MemoryKeyStore::new());
+        let identity = Identity::load_or_create(&*keystore, dir.path()).unwrap();
+        let store =
+            TrustStore::load_or_create(&identity, mode, keystore.clone(), dir.path()).unwrap();
+        Self {
+            identity,
+            keystore,
+            store,
+            dir,
+        }
+    }
+
+    fn personal() -> Self {
+        Self::new(StoreMode::Personal)
+    }
+
+    fn key(&self) -> Key {
+        let mut k = [0u8; PUBLIC_KEY_LEN];
+        k.copy_from_slice(self.identity.public_key());
+        k
+    }
+
+    fn peer(&self, name: &str) -> PairedPeer {
+        PairedPeer {
+            public_key: self.key(),
+            device_id: self.identity.device_id(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn reload(&self) -> TrustStore {
+        TrustStore::load_or_create(
+            &self.identity,
+            self.store.mode,
+            self.keystore.clone(),
+            self.dir.path(),
+        )
+        .unwrap()
+    }
+}
+
+/// Pairs two personal devices directly, both ways.
+fn pair(a: &mut Node, a_name: &str, b: &mut Node, b_name: &str) {
+    a.store
+        .add_paired(
+            &b.peer(b_name),
+            Platform::Windows,
+            DeviceKind::Personal,
+            NOW,
+        )
+        .unwrap();
+    b.store
+        .add_paired(&a.peer(a_name), Platform::MacOs, DeviceKind::Personal, NOW)
+        .unwrap();
+}
+
+/// Three devices: `a` is paired with `b` and `c`; `b` and `c` have not met.
+fn trio() -> (Node, Node, Node) {
+    let mut a = Node::personal();
+    let mut b = Node::personal();
+    let mut c = Node::personal();
+    pair(&mut a, "Mac mini", &mut b, "Phone");
+    pair(&mut a, "Mac mini", &mut c, "Tablet");
+    (a, b, c)
+}
+
+#[test]
+fn direct_pairing_grants_everything_and_survives_a_reload() {
+    let mut a = Node::personal();
+    let b = Node::personal();
+    let event = a
+        .store
+        .add_paired(
+            &b.peer("Phone"),
+            Platform::Android,
+            DeviceKind::Personal,
+            NOW,
+        )
+        .unwrap();
+    assert_eq!(
+        event,
+        DeviceEvent::Paired {
+            device: b.identity.device_id()
+        }
+    );
+    assert!(a.store.allows(&b.key(), Permissions::ALL_PERSONAL));
+
+    let reloaded = a.reload();
+    assert_eq!(reloaded.devices(), a.store.devices());
+    assert_eq!(reloaded.device(&b.key()).unwrap().name, "Phone");
+}
+
+#[test]
+fn trust_file_is_sealed_and_never_replaced_when_unusable() {
+    let mut a = Node::personal();
+    let b = Node::personal();
+    a.store
+        .add_paired(
+            &b.peer("Phone"),
+            Platform::Android,
+            DeviceKind::Personal,
+            NOW,
+        )
+        .unwrap();
+    let path = a.dir.path().join(TRUST_FILE);
+    let before = fs::read(&path).unwrap();
+    assert!(!before.windows(5).any(|w| w == b"Phone"));
+
+    // A different wrapping key, as after a keychain reset.
+    let other = Arc::new(MemoryKeyStore::new());
+    let error = TrustStore::load_or_create(&a.identity, StoreMode::Personal, other, a.dir.path())
+        .unwrap_err();
+    assert!(matches!(error, TrustError::Unusable(_)));
+    assert_eq!(before, fs::read(&path).unwrap());
+
+    // Tampering is caught too.
+    let mut tampered = before;
+    let last = tampered.len() - 1;
+    tampered[last] ^= 1;
+    fs::write(&path, tampered).unwrap();
+    assert!(matches!(
+        TrustStore::load_or_create(
+            &a.identity,
+            StoreMode::Personal,
+            a.keystore.clone(),
+            a.dir.path()
+        ),
+        Err(TrustError::Unusable(_))
+    ));
+}
+
+#[test]
+fn a_store_from_another_identity_or_mode_is_refused() {
+    let a = Node::personal();
+    let stranger = Node::personal();
+    let wrong_identity = TrustStore::load_or_create(
+        &stranger.identity,
+        StoreMode::Personal,
+        a.keystore.clone(),
+        a.dir.path(),
+    );
+    assert!(matches!(wrong_identity, Err(TrustError::Unusable(_))));
+    let wrong_mode = TrustStore::load_or_create(
+        &a.identity,
+        StoreMode::Room,
+        a.keystore.clone(),
+        a.dir.path(),
+    );
+    assert!(matches!(wrong_mode, Err(TrustError::Unusable(_))));
+}
+
+#[test]
+fn adding_introducing_and_revoking_need_the_unlock() {
+    let (mut a, b, c) = trio();
+    a.keystore.set_unlock_denied(true);
+
+    let d = Node::personal();
+    assert!(matches!(
+        a.store.add_paired(
+            &d.peer("Laptop"),
+            Platform::Windows,
+            DeviceKind::Personal,
+            NOW
+        ),
+        Err(TrustError::KeyStore(KeyStoreError::Denied))
+    ));
+    assert!(a.store.device(&d.key()).is_none());
+    assert!(matches!(
+        a.store.records_for(&b.key(), &a.identity, NOW),
+        Err(TrustError::KeyStore(KeyStoreError::Denied))
+    ));
+    assert!(matches!(
+        a.store.revoke(&c.key(), &a.identity, NOW),
+        Err(TrustError::KeyStore(KeyStoreError::Denied))
+    ));
+    assert!(a.store.device(&c.key()).is_some(), "still trusted");
+}
+
+#[test]
+fn introduced_device_inherits_the_introducers_permissions_with_a_notice() {
+    let (mut a, mut b, c) = trio();
+    // B only lets A view it, so C should get view only.
+    b.store
+        .set_permissions(&a.key(), Permissions::VIEW)
+        .unwrap();
+    let records = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    assert_eq!(records.len(), 1, "only C; B is the recipient");
+    let event = b.store.apply_record(&records[0], NOW).unwrap().unwrap();
+    assert_eq!(
+        event,
+        DeviceEvent::Introduced {
+            device: c.identity.device_id(),
+            introduced_by: a.identity.device_id()
+        }
+    );
+    let added = b.store.device(&c.key()).unwrap();
+    assert_eq!(added.permissions, Permissions::VIEW);
+    assert_eq!(added.introduced_by, Some(a.key()));
+    assert_eq!(added.name, "Tablet");
+}
+
+#[test]
+fn records_from_untrusted_signers_or_altered_records_are_refused() {
+    let (mut a, mut b, _c) = trio();
+    let stranger = Node::personal();
+    let subject = Node::personal();
+    let forged = SignedRecord::sign(
+        &stranger.identity,
+        1,
+        NOW,
+        RecordBody::Introduction {
+            subject: subject.key(),
+            name: "Intruder".into(),
+            platform: Platform::Linux,
+        },
+    );
+    assert!(matches!(
+        b.store.apply_record(&forged, NOW),
+        Err(TrustError::NotTrusted)
+    ));
+
+    let mut records = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    if let RecordBody::Introduction { name, .. } = &mut records[0].body {
+        *name = "Renamed".into();
+    }
+    assert!(matches!(
+        b.store.apply_record(&records[0], NOW),
+        Err(TrustError::BadSignature)
+    ));
+}
+
+#[test]
+fn replayed_and_rolled_back_records_are_refused() {
+    let (mut a, mut b, c) = trio();
+    let first = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    let second = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    assert!(second[0].counter > first[0].counter);
+
+    b.store.apply_record(&second[0], NOW).unwrap();
+    assert!(matches!(
+        b.store.apply_record(&second[0], NOW),
+        Err(TrustError::Replay)
+    ));
+    // An older record about the same device is a rollback.
+    assert!(matches!(
+        b.store.apply_record(&first[0], NOW),
+        Err(TrustError::Replay)
+    ));
+    assert!(b.store.device(&c.key()).is_some());
+}
+
+#[test]
+fn revocation_spreads_and_beats_a_late_introduction() {
+    let (mut a, mut b, c) = trio();
+    // B learns of C from A, and A is told to drop C by B... first A keeps an
+    // old introduction of C from before the revocation.
+    let old_intro = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+
+    // C is lost: the person revokes it on A.
+    let revocation = a.store.revoke(&c.key(), &a.identity, NOW).unwrap();
+    assert!(a.store.is_revoked(&c.key()));
+    assert!(a.store.device(&c.key()).is_none());
+
+    // B hears about the revocation first, then the late introduction arrives.
+    assert_eq!(
+        b.store.apply_record(&revocation, NOW).unwrap(),
+        Some(DeviceEvent::Revoked {
+            device: c.identity.device_id()
+        })
+    );
+    // Refused either as older than the revocation or because the key is revoked.
+    assert!(matches!(
+        b.store.apply_record(&old_intro[0], NOW),
+        Err(TrustError::Revoked | TrustError::Replay)
+    ));
+    assert!(b.store.device(&c.key()).is_none());
+
+    // A passes the revocation on to anyone who connects later.
+    let later = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    assert!(later
+        .iter()
+        .any(|r| matches!(r.body, RecordBody::Revocation { .. })));
+}
+
+#[test]
+fn a_revocation_before_the_device_is_known_still_blocks_it() {
+    let (mut a, mut b, c) = trio();
+    let intro = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    let revocation = a.store.revoke(&c.key(), &a.identity, NOW).unwrap();
+    b.store.apply_record(&revocation, NOW).unwrap();
+    // Refused either as older than the revocation or because the key is revoked.
+    assert!(matches!(
+        b.store.apply_record(&intro[0], NOW),
+        Err(TrustError::Revoked | TrustError::Replay)
+    ));
+}
+
+#[test]
+fn a_revoked_device_can_no_longer_issue_records() {
+    let (mut a, mut b, _c) = trio();
+    let intro_from_a = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    let revocation_of_a = {
+        // B revokes A.
+        b.store.revoke(&a.key(), &b.identity, NOW).unwrap()
+    };
+    assert_eq!(revocation_of_a.subject(), a.key());
+    assert!(matches!(
+        b.store.apply_record(&intro_from_a[0], NOW),
+        Err(TrustError::NotTrusted)
+    ));
+}
+
+#[test]
+fn undo_revokes_an_introduced_device_everywhere() {
+    let (mut a, mut b, c) = trio();
+    pair(&mut a, "Mac mini", &mut Node::personal(), "x"); // unrelated extra pairing
+    let records = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    for r in &records {
+        let _ = b.store.apply_record(r, NOW);
+    }
+    assert!(b.store.device(&c.key()).is_some());
+
+    let undo = b
+        .store
+        .undo_introduction(&c.key(), &b.identity, NOW)
+        .unwrap();
+    assert!(b.store.device(&c.key()).is_none());
+    // A, which trusts B, applies the undo.
+    assert_eq!(
+        a.store.apply_record(&undo, NOW).unwrap(),
+        Some(DeviceEvent::Revoked {
+            device: c.identity.device_id()
+        })
+    );
+    // A directly paired device cannot be "undone".
+    assert!(matches!(
+        a.store.undo_introduction(&b.key(), &a.identity, NOW),
+        Err(TrustError::NotIntroduced)
+    ));
+}
+
+#[test]
+fn a_record_about_this_device_is_refused() {
+    let (mut a, mut b, _c) = trio();
+    let revocation_of_b = a.store.revoke(&b.key(), &a.identity, NOW).unwrap();
+    assert!(matches!(
+        b.store.apply_record(&revocation_of_b, NOW),
+        Err(TrustError::SelfReference)
+    ));
+}
+
+#[test]
+fn direct_repairing_brings_back_a_revoked_device_on_that_device_only() {
+    let (mut a, mut b, c) = trio();
+    let revocation = b.store.revoke(&c.key(), &b.identity, NOW).unwrap();
+    a.store.apply_record(&revocation, NOW).unwrap();
+    assert!(a.store.is_revoked(&c.key()));
+
+    // The person pairs C with A again, in person.
+    a.store
+        .add_paired(&c.peer("Tablet"), Platform::Ios, DeviceKind::Personal, NOW)
+        .unwrap();
+    assert!(!a.store.is_revoked(&c.key()));
+    assert!(a.store.device(&c.key()).is_some());
+
+    // The old revocation, delivered again, does not remove it a second time.
+    assert!(matches!(
+        a.store.apply_record(&revocation, NOW),
+        Err(TrustError::Replay)
+    ));
+    assert!(a.store.device(&c.key()).is_some());
+}
+
+#[test]
+fn record_wire_format_round_trips_and_is_strict() {
+    let (mut a, b, _c) = trio();
+    let records = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    let record = &records[0];
+    let bytes = record.encode();
+    assert_eq!(&SignedRecord::decode(&bytes).unwrap(), record);
+    assert!(SignedRecord::decode(&bytes[..bytes.len() - 1]).is_err());
+    let mut extra = bytes.clone();
+    extra.push(0);
+    assert!(SignedRecord::decode(&extra).is_err());
+    let mut bad_kind = bytes;
+    bad_kind[0] = 9;
+    assert!(SignedRecord::decode(&bad_kind).is_err());
+}
+
+// ---- room trust ----
+
+#[test]
+fn room_pairings_are_fixed_and_narrow() {
+    let mut laptop = Node::personal();
+    let panel = Node::new(StoreMode::Room);
+    laptop
+        .store
+        .add_paired(
+            &panel.peer("Room 12"),
+            Platform::Android,
+            DeviceKind::Room,
+            NOW,
+        )
+        .unwrap();
+    let entry = laptop.store.device(&panel.key()).unwrap();
+    assert_eq!(entry.permissions, Permissions::ROOM);
+    assert!(laptop.store.allows(&panel.key(), Permissions::TOUCH_BACK));
+    assert!(!laptop.store.allows(&panel.key(), Permissions::VIEW));
+    assert!(!laptop.store.allows(&panel.key(), Permissions::CONTROL));
+    assert!(matches!(
+        laptop
+            .store
+            .set_permissions(&panel.key(), Permissions::ALL_PERSONAL),
+        Err(TrustError::RoomDevice)
+    ));
+}
+
+#[test]
+fn a_room_store_holds_only_room_pairings_and_takes_no_records() {
+    let mut panel = Node::new(StoreMode::Room);
+    let laptop = Node::personal();
+    assert!(matches!(
+        panel.store.add_paired(
+            &laptop.peer("Laptop"),
+            Platform::Windows,
+            DeviceKind::Personal,
+            NOW
+        ),
+        Err(TrustError::RoomStore)
+    ));
+    panel
+        .store
+        .add_paired(
+            &laptop.peer("Laptop"),
+            Platform::Windows,
+            DeviceKind::Room,
+            NOW,
+        )
+        .unwrap();
+
+    let mut other = Node::personal();
+    let record = SignedRecord::sign(
+        &laptop.identity,
+        1,
+        NOW,
+        RecordBody::Introduction {
+            subject: other.key(),
+            name: "Other".into(),
+            platform: Platform::Linux,
+        },
+    );
+    assert!(matches!(
+        panel.store.apply_record(&record, NOW),
+        Err(TrustError::RoomStore)
+    ));
+    assert!(matches!(
+        panel.store.records_for(&laptop.key(), &panel.identity, NOW),
+        Err(TrustError::RoomStore)
+    ));
+    assert!(matches!(
+        panel
+            .store
+            .request_approval(other.key(), "Other", Platform::Linux, NOW),
+        Err(TrustError::RoomStore)
+    ));
+    let _ = &mut other;
+}
+
+#[test]
+fn room_devices_are_never_introduced_or_introduced_to() {
+    let (mut a, b, _c) = trio();
+    let panel = Node::new(StoreMode::Room);
+    a.store
+        .add_paired(
+            &panel.peer("Room 12"),
+            Platform::Android,
+            DeviceKind::Room,
+            NOW,
+        )
+        .unwrap();
+
+    // The panel is not in anyone's introductions...
+    let records = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    assert!(records.iter().all(|r| r.subject() != panel.key()));
+    // ...and nothing can be sent to the panel.
+    assert!(a.store.records_for(&panel.key(), &a.identity, NOW).is_err());
+
+    // A record naming the panel cannot upgrade it to a personal device.
+    let mut b = b;
+    let fake = SignedRecord::sign(
+        &a.identity,
+        99,
+        NOW,
+        RecordBody::Introduction {
+            subject: panel.key(),
+            name: "Room 12".into(),
+            platform: Platform::Android,
+        },
+    );
+    b.store.apply_record(&fake, NOW).unwrap();
+    assert_eq!(
+        b.store.device(&panel.key()).unwrap().kind,
+        DeviceKind::Personal
+    );
+    // But where the panel is already a room device, the record is refused.
+    let mut c = Node::personal();
+    pair(&mut a, "Mac mini", &mut c, "Tablet");
+    c.store
+        .add_paired(
+            &panel.peer("Room 12"),
+            Platform::Android,
+            DeviceKind::Room,
+            NOW,
+        )
+        .unwrap();
+    let fake2 = SignedRecord::sign(
+        &a.identity,
+        100,
+        NOW,
+        RecordBody::Introduction {
+            subject: panel.key(),
+            name: "Room 12".into(),
+            platform: Platform::Android,
+        },
+    );
+    assert!(matches!(
+        c.store.apply_record(&fake2, NOW),
+        Err(TrustError::RoomDevice)
+    ));
+}
+
+#[test]
+fn a_room_device_cannot_sign_records_or_approvals() {
+    let mut laptop = Node::personal();
+    let panel = Node::new(StoreMode::Room);
+    let target = Node::personal();
+    laptop
+        .store
+        .add_paired(
+            &panel.peer("Room 12"),
+            Platform::Android,
+            DeviceKind::Room,
+            NOW,
+        )
+        .unwrap();
+    let record = SignedRecord::sign(
+        &panel.identity,
+        1,
+        NOW,
+        RecordBody::Introduction {
+            subject: target.key(),
+            name: "Target".into(),
+            platform: Platform::Linux,
+        },
+    );
+    assert!(matches!(
+        laptop.store.apply_record(&record, NOW),
+        Err(TrustError::NotTrusted)
+    ));
+}
+
+#[test]
+fn clearing_room_pairings_removes_every_teacher() {
+    let mut panel = Node::new(StoreMode::Room);
+    let teachers: Vec<Node> = (0..3).map(|_| Node::personal()).collect();
+    for (i, t) in teachers.iter().enumerate() {
+        panel
+            .store
+            .add_paired(
+                &t.peer(&format!("Teacher {i}")),
+                Platform::Windows,
+                DeviceKind::Room,
+                NOW,
+            )
+            .unwrap();
+    }
+    assert_eq!(panel.store.room_devices().len(), 3);
+    panel.store.forget_room_device(&teachers[0].key()).unwrap();
+    assert_eq!(panel.store.clear_room_devices().unwrap(), 2);
+    assert_eq!(panel.store.devices().len(), 0);
+    assert_eq!(panel.reload().devices().len(), 0);
+}
+
+// ---- headless approvals ----
+
+/// A headless host `h` paired with owner device `p`, and a new device `x`.
+fn headless() -> (Node, Node, Node) {
+    let mut h = Node::personal();
+    let mut p = Node::personal();
+    pair(&mut h, "Mac mini", &mut p, "Phone");
+    (h, p, Node::personal())
+}
+
+#[test]
+fn headless_host_accepts_an_approval_signed_by_a_trusted_device() {
+    let (mut h, p, x) = headless();
+    let request = h
+        .store
+        .request_approval(x.key(), "Laptop", Platform::Windows, NOW)
+        .unwrap();
+    // The request reaches P, which trusts the host and answers.
+    let approval = p
+        .store
+        .approve(
+            &request,
+            Permissions::VIEW.union(Permissions::CONTROL),
+            &p.identity,
+            NOW,
+        )
+        .unwrap();
+    let wire = Approval::decode(&approval.encode()).unwrap();
+    let event = h.store.apply_approval(&wire, NOW).unwrap();
+    assert_eq!(
+        event,
+        DeviceEvent::Introduced {
+            device: x.identity.device_id(),
+            introduced_by: p.identity.device_id()
+        }
+    );
+    let added = h.store.device(&x.key()).unwrap();
+    assert_eq!(added.name, "Laptop");
+    assert_eq!(
+        added.permissions,
+        Permissions::VIEW.union(Permissions::CONTROL)
+    );
+}
+
+#[test]
+fn an_approval_cannot_exceed_what_the_host_grants_the_approver() {
+    let (mut h, p, x) = headless();
+    h.store
+        .set_permissions(&p.key(), Permissions::VIEW)
+        .unwrap();
+    let request = h
+        .store
+        .request_approval(x.key(), "Laptop", Platform::Windows, NOW)
+        .unwrap();
+    let approval = p
+        .store
+        .approve(&request, Permissions::ALL_PERSONAL, &p.identity, NOW)
+        .unwrap();
+    h.store.apply_approval(&approval, NOW).unwrap();
+    assert_eq!(
+        h.store.device(&x.key()).unwrap().permissions,
+        Permissions::VIEW
+    );
+}
+
+#[test]
+fn approvals_from_untrusted_or_revoked_devices_are_refused() {
+    let (mut h, p, x) = headless();
+    let request = h
+        .store
+        .request_approval(x.key(), "Laptop", Platform::Windows, NOW)
+        .unwrap();
+
+    // A stranger signs an approval for the real request.
+    let stranger = Node::personal();
+    let forged = Approval::sign(&stranger.identity, &request, Permissions::ALL_PERSONAL);
+    assert!(matches!(
+        h.store.apply_approval(&forged, NOW),
+        Err(TrustError::NotTrusted)
+    ));
+    // The refusal did not burn the real request.
+    let real = p
+        .store
+        .approve(&request, Permissions::VIEW, &p.identity, NOW)
+        .unwrap();
+
+    // P is revoked on the host before its answer arrives.
+    h.store.revoke(&p.key(), &h.identity, NOW).unwrap();
+    assert!(matches!(
+        h.store.apply_approval(&real, NOW),
+        Err(TrustError::NotTrusted)
+    ));
+    assert!(h.store.device(&x.key()).is_none());
+}
+
+#[test]
+fn approvals_are_single_use_expire_and_must_match_the_request() {
+    let (mut h, p, x) = headless();
+    let request = h
+        .store
+        .request_approval(x.key(), "Laptop", Platform::Windows, NOW)
+        .unwrap();
+    let approval = p
+        .store
+        .approve(&request, Permissions::VIEW, &p.identity, NOW)
+        .unwrap();
+
+    // Altered after signing.
+    let mut tampered = approval.clone();
+    tampered.permissions = Permissions::ALL_PERSONAL;
+    assert!(matches!(
+        h.store.apply_approval(&tampered, NOW),
+        Err(TrustError::BadSignature)
+    ));
+
+    h.store.apply_approval(&approval, NOW).unwrap();
+    assert!(matches!(
+        h.store.apply_approval(&approval, NOW),
+        Err(TrustError::UnknownApproval)
+    ));
+
+    // Too late.
+    let late_request = h
+        .store
+        .request_approval(Node::personal().key(), "Late", Platform::Linux, NOW)
+        .unwrap();
+    let late = p
+        .store
+        .approve(&late_request, Permissions::VIEW, &p.identity, NOW)
+        .unwrap();
+    assert!(matches!(
+        h.store
+            .apply_approval(&late, NOW + APPROVAL_LIFETIME.as_secs()),
+        Err(TrustError::ApprovalExpired)
+    ));
+    assert!(matches!(
+        p.store.approve(
+            &late_request,
+            Permissions::VIEW,
+            &p.identity,
+            NOW + APPROVAL_LIFETIME.as_secs()
+        ),
+        Err(TrustError::ApprovalExpired)
+    ));
+}
+
+#[test]
+fn approving_needs_the_unlock_and_a_host_the_approver_trusts() {
+    let (mut h, p, x) = headless();
+    let request = h
+        .store
+        .request_approval(x.key(), "Laptop", Platform::Windows, NOW)
+        .unwrap();
+    p.keystore.set_unlock_denied(true);
+    assert!(matches!(
+        p.store
+            .approve(&request, Permissions::VIEW, &p.identity, NOW),
+        Err(TrustError::KeyStore(KeyStoreError::Denied))
+    ));
+    // A device that does not know the host refuses to answer for it.
+    let outsider = Node::personal();
+    assert!(matches!(
+        outsider
+            .store
+            .approve(&request, Permissions::VIEW, &outsider.identity, NOW),
+        Err(TrustError::NotTrusted)
+    ));
+}
+
+#[test]
+fn a_revoked_device_cannot_ask_to_come_back_through_approval() {
+    let (mut h, p, x) = headless();
+    h.store.revoke(&x.key(), &h.identity, NOW).unwrap();
+    assert!(matches!(
+        h.store
+            .request_approval(x.key(), "Laptop", Platform::Windows, NOW),
+        Err(TrustError::Revoked)
+    ));
+    let _ = p;
+}

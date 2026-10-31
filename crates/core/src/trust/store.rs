@@ -1,0 +1,691 @@
+//! The trust store: devices, records seen, revocations, sealed on disk.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
+
+use super::approval::{Approval, ApprovalRequest, APPROVAL_LIFETIME};
+use super::record::{RecordBody, SignedRecord};
+use super::{DeviceEvent, DeviceKind, Permissions, Platform, TrustError, TrustedDevice};
+use crate::identity::{write_atomically, DeviceId, Identity, PUBLIC_KEY_LEN};
+use crate::keystore::KeyStore;
+use crate::pairing::{validate_name, PairedPeer};
+
+const TRUST_FILE: &str = "trust.sealed";
+const FORMAT_VERSION: u32 = 1;
+const MAX_PENDING_APPROVALS: usize = 16;
+
+type Key = [u8; PUBLIC_KEY_LEN];
+
+/// Whether this installation belongs to a person's own group or is a shared
+/// classroom panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreMode {
+    Personal,
+    Room,
+}
+
+#[derive(Debug)]
+struct PendingApproval {
+    nonce: [u8; 16],
+    requester_key: Key,
+    name: String,
+    platform: Platform,
+    expires_at: u64,
+}
+
+/// Every device this one trusts, and the records that say so.
+pub struct TrustStore {
+    keystore: Arc<dyn KeyStore>,
+    path: PathBuf,
+    mode: StoreMode,
+    own_key: Key,
+    own_counter: u64,
+    devices: BTreeMap<Key, TrustedDevice>,
+    revoked: BTreeSet<Key>,
+    /// Highest counter seen per (signer, subject).
+    seen: BTreeMap<(Key, Key), u64>,
+    /// Revocation records to pass on to devices that connect later.
+    revocations: Vec<SignedRecord>,
+    pending: Vec<PendingApproval>,
+}
+
+impl std::fmt::Debug for TrustStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TrustStore")
+            .field("mode", &self.mode)
+            .field("devices", &self.devices.len())
+            .finish_non_exhaustive()
+    }
+}
+
+// ---- stored form ----
+
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    version: u32,
+    room_mode: bool,
+    owner: String,
+    own_counter: u64,
+    devices: Vec<StoredDevice>,
+    revoked: Vec<String>,
+    seen: Vec<StoredSeen>,
+    revocations: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredDevice {
+    public_key: String,
+    name: String,
+    platform: u8,
+    room: bool,
+    permissions: u8,
+    added_at: u64,
+    introduced_by: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredSeen {
+    signer: String,
+    subject: String,
+    counter: u64,
+}
+
+fn enc(bytes: &[u8]) -> String {
+    STANDARD.encode(bytes)
+}
+
+fn dec_key(text: &str) -> Result<Key, TrustError> {
+    let bytes = STANDARD
+        .decode(text)
+        .map_err(|_| TrustError::Format("bad key encoding".into()))?;
+    Key::try_from(bytes.as_slice()).map_err(|_| TrustError::Format("bad key length".into()))
+}
+
+fn id_of(key: &Key) -> DeviceId {
+    DeviceId::from_public_key(key)
+}
+
+impl TrustStore {
+    /// Opens the trust store in `data_dir`, creating an empty one on first use.
+    ///
+    /// A file that cannot be unsealed or parsed is an error, never replaced:
+    /// starting empty would silently forget every trusted device.
+    pub fn load_or_create(
+        identity: &Identity,
+        mode: StoreMode,
+        keystore: Arc<dyn KeyStore>,
+        data_dir: &Path,
+    ) -> Result<Self, TrustError> {
+        let mut own_key = [0u8; PUBLIC_KEY_LEN];
+        own_key.copy_from_slice(identity.public_key());
+        let path = data_dir.join(TRUST_FILE);
+        let mut store = Self {
+            keystore,
+            path,
+            mode,
+            own_key,
+            own_counter: 0,
+            devices: BTreeMap::new(),
+            revoked: BTreeSet::new(),
+            seen: BTreeMap::new(),
+            revocations: Vec::new(),
+            pending: Vec::new(),
+        };
+        if store.path.exists() {
+            store.read_file()?;
+        } else {
+            fs::create_dir_all(data_dir)?;
+            store.persist()?;
+        }
+        Ok(store)
+    }
+
+    fn unusable(&self) -> TrustError {
+        TrustError::Unusable(self.path.display().to_string())
+    }
+
+    fn read_file(&mut self) -> Result<(), TrustError> {
+        let sealed = fs::read(&self.path)?;
+        let json = self.keystore.unseal(&sealed).map_err(|error| {
+            tracing::error!(%error, path = %self.path.display(), "cannot unseal trust store");
+            self.unusable()
+        })?;
+        let stored: Stored = serde_json::from_slice(&json).map_err(|error| {
+            tracing::error!(%error, "trust store is not valid");
+            self.unusable()
+        })?;
+        let expected_mode = self.mode == StoreMode::Room;
+        if stored.version != FORMAT_VERSION
+            || stored.room_mode != expected_mode
+            || dec_key(&stored.owner).ok() != Some(self.own_key)
+        {
+            tracing::error!("trust store belongs to another identity, mode or version");
+            return Err(self.unusable());
+        }
+        self.load_stored(&stored).map_err(|error| {
+            tracing::error!(%error, "trust store contents are invalid");
+            self.unusable()
+        })
+    }
+
+    fn load_stored(&mut self, stored: &Stored) -> Result<(), TrustError> {
+        self.own_counter = stored.own_counter;
+        for d in &stored.devices {
+            let key = dec_key(&d.public_key)?;
+            let permissions = Permissions::from_bits(d.permissions)
+                .ok_or_else(|| TrustError::Format("permissions".into()))?;
+            let introduced_by = d.introduced_by.as_deref().map(dec_key).transpose()?;
+            self.devices.insert(
+                key,
+                TrustedDevice {
+                    public_key: key,
+                    name: d.name.clone(),
+                    platform: Platform::from_u8(d.platform),
+                    kind: if d.room {
+                        DeviceKind::Room
+                    } else {
+                        DeviceKind::Personal
+                    },
+                    permissions,
+                    added_at: d.added_at,
+                    introduced_by,
+                },
+            );
+        }
+        for r in &stored.revoked {
+            self.revoked.insert(dec_key(r)?);
+        }
+        for s in &stored.seen {
+            self.seen
+                .insert((dec_key(&s.signer)?, dec_key(&s.subject)?), s.counter);
+        }
+        for r in &stored.revocations {
+            let bytes = STANDARD
+                .decode(r)
+                .map_err(|_| TrustError::Format("bad record encoding".into()))?;
+            self.revocations.push(SignedRecord::decode(&bytes)?);
+        }
+        Ok(())
+    }
+
+    fn persist(&self) -> Result<(), TrustError> {
+        let stored = Stored {
+            version: FORMAT_VERSION,
+            room_mode: self.mode == StoreMode::Room,
+            owner: enc(&self.own_key),
+            own_counter: self.own_counter,
+            devices: self
+                .devices
+                .values()
+                .map(|d| StoredDevice {
+                    public_key: enc(&d.public_key),
+                    name: d.name.clone(),
+                    platform: d.platform.as_u8(),
+                    room: d.kind == DeviceKind::Room,
+                    permissions: d.permissions.bits(),
+                    added_at: d.added_at,
+                    introduced_by: d.introduced_by.as_ref().map(|k| enc(k)),
+                })
+                .collect(),
+            revoked: self.revoked.iter().map(|k| enc(k)).collect(),
+            seen: self
+                .seen
+                .iter()
+                .map(|((signer, subject), counter)| StoredSeen {
+                    signer: enc(signer),
+                    subject: enc(subject),
+                    counter: *counter,
+                })
+                .collect(),
+            revocations: self.revocations.iter().map(|r| enc(&r.encode())).collect(),
+        };
+        let json =
+            serde_json::to_vec(&stored).map_err(|error| TrustError::Format(error.to_string()))?;
+        let sealed = self.keystore.seal(&json)?;
+        write_atomically(&self.path, &sealed)?;
+        Ok(())
+    }
+
+    // ---- queries ----
+
+    /// Every trusted device.
+    #[must_use]
+    pub fn devices(&self) -> Vec<TrustedDevice> {
+        self.devices.values().cloned().collect()
+    }
+
+    #[must_use]
+    pub fn device(&self, public_key: &Key) -> Option<&TrustedDevice> {
+        self.devices.get(public_key)
+    }
+
+    /// Whether `public_key` is trusted and holds every bit of `permission`.
+    /// This is what a session checks before serving a peer.
+    #[must_use]
+    pub fn allows(&self, public_key: &Key, permission: Permissions) -> bool {
+        self.devices
+            .get(public_key)
+            .is_some_and(|d| d.permissions.contains(permission))
+    }
+
+    #[must_use]
+    pub fn is_revoked(&self, public_key: &Key) -> bool {
+        self.revoked.contains(public_key)
+    }
+
+    // ---- adding and changing ----
+
+    /// Records a device the person just paired with and confirmed.
+    ///
+    /// Asks for the device unlock first. A direct pairing also clears an
+    /// earlier revocation of the same key, here only.
+    pub fn add_paired(
+        &mut self,
+        peer: &PairedPeer,
+        platform: Platform,
+        kind: DeviceKind,
+        now: u64,
+    ) -> Result<DeviceEvent, TrustError> {
+        if self.mode == StoreMode::Room && kind == DeviceKind::Personal {
+            return Err(TrustError::RoomStore);
+        }
+        if peer.public_key == self.own_key {
+            return Err(TrustError::SelfReference);
+        }
+        self.keystore.authenticate("Add a device")?;
+        let permissions = match kind {
+            DeviceKind::Personal => Permissions::ALL_PERSONAL,
+            DeviceKind::Room => Permissions::ROOM,
+        };
+        self.revoked.remove(&peer.public_key);
+        self.devices.insert(
+            peer.public_key,
+            TrustedDevice {
+                public_key: peer.public_key,
+                name: peer.name.clone(),
+                platform,
+                kind,
+                permissions,
+                added_at: now,
+                introduced_by: None,
+            },
+        );
+        self.persist()?;
+        tracing::info!(device = %peer.device_id, ?kind, "device paired");
+        Ok(DeviceEvent::Paired {
+            device: peer.device_id,
+        })
+    }
+
+    /// Changes what a personal device may do. Room permissions are fixed.
+    pub fn set_permissions(
+        &mut self,
+        public_key: &Key,
+        permissions: Permissions,
+    ) -> Result<(), TrustError> {
+        let device = self
+            .devices
+            .get_mut(public_key)
+            .ok_or(TrustError::UnknownDevice)?;
+        if device.kind == DeviceKind::Room {
+            return Err(TrustError::RoomDevice);
+        }
+        device.permissions = permissions.intersect(Permissions::ALL_PERSONAL);
+        self.persist()
+    }
+
+    // ---- records ----
+
+    fn personal_signer(&self, signer: &Key) -> Result<&TrustedDevice, TrustError> {
+        self.devices
+            .get(signer)
+            .filter(|d| d.kind == DeviceKind::Personal)
+            .ok_or(TrustError::NotTrusted)
+    }
+
+    fn next_counter(&mut self) -> u64 {
+        self.own_counter += 1;
+        self.own_counter
+    }
+
+    /// Introductions for `peer` about this device's other personal devices,
+    /// plus the revocations this device knows. Asks for the unlock first.
+    pub fn records_for(
+        &mut self,
+        peer: &Key,
+        identity: &Identity,
+        now: u64,
+    ) -> Result<Vec<SignedRecord>, TrustError> {
+        if self.mode == StoreMode::Room {
+            return Err(TrustError::RoomStore);
+        }
+        self.personal_signer(peer)?;
+        self.keystore.authenticate("Introduce your devices")?;
+        let subjects: Vec<TrustedDevice> = self
+            .devices
+            .values()
+            .filter(|d| d.kind == DeviceKind::Personal && d.public_key != *peer)
+            .cloned()
+            .collect();
+        let mut records = Vec::with_capacity(subjects.len() + self.revocations.len());
+        for subject in subjects {
+            let counter = self.next_counter();
+            records.push(SignedRecord::sign(
+                identity,
+                counter,
+                now,
+                RecordBody::Introduction {
+                    subject: subject.public_key,
+                    name: subject.name,
+                    platform: subject.platform,
+                },
+            ));
+        }
+        records.extend(self.revocations.iter().cloned());
+        self.persist()?;
+        Ok(records)
+    }
+
+    /// Applies a record received from a peer.
+    ///
+    /// Returns what the UI should show, or `None` when the record changed
+    /// nothing (the subject was already known).
+    pub fn apply_record(
+        &mut self,
+        record: &SignedRecord,
+        now: u64,
+    ) -> Result<Option<DeviceEvent>, TrustError> {
+        if self.mode == StoreMode::Room {
+            return Err(TrustError::RoomStore);
+        }
+        if !record.verify_signature() {
+            return Err(TrustError::BadSignature);
+        }
+        let signer = self.personal_signer(&record.signer)?;
+        let inherited = signer.permissions;
+        let subject = record.subject();
+        let seen_key = (record.signer, subject);
+        if self
+            .seen
+            .get(&seen_key)
+            .is_some_and(|&last| record.counter <= last)
+        {
+            return Err(TrustError::Replay);
+        }
+        if subject == self.own_key {
+            return Err(TrustError::SelfReference);
+        }
+        match &record.body {
+            RecordBody::Introduction { name, platform, .. } => {
+                if self.revoked.contains(&subject) {
+                    return Err(TrustError::Revoked);
+                }
+                if let Some(existing) = self.devices.get(&subject) {
+                    if existing.kind == DeviceKind::Room {
+                        return Err(TrustError::RoomDevice);
+                    }
+                    self.seen.insert(seen_key, record.counter);
+                    self.persist()?;
+                    return Ok(None);
+                }
+                validate_name(name).map_err(|_| TrustError::Malformed("device name"))?;
+                self.devices.insert(
+                    subject,
+                    TrustedDevice {
+                        public_key: subject,
+                        name: name.clone(),
+                        platform: *platform,
+                        kind: DeviceKind::Personal,
+                        permissions: inherited.intersect(Permissions::ALL_PERSONAL),
+                        added_at: now,
+                        introduced_by: Some(record.signer),
+                    },
+                );
+                self.seen.insert(seen_key, record.counter);
+                self.persist()?;
+                tracing::info!(device = %id_of(&subject), by = %id_of(&record.signer), "device introduced");
+                Ok(Some(DeviceEvent::Introduced {
+                    device: id_of(&subject),
+                    introduced_by: id_of(&record.signer),
+                }))
+            }
+            RecordBody::Revocation { .. } => {
+                if self
+                    .devices
+                    .get(&subject)
+                    .is_some_and(|d| d.kind == DeviceKind::Room)
+                {
+                    return Err(TrustError::RoomDevice);
+                }
+                self.devices.remove(&subject);
+                self.revoked.insert(subject);
+                self.seen.insert(seen_key, record.counter);
+                self.keep_revocation(record.clone());
+                self.persist()?;
+                tracing::info!(device = %id_of(&subject), by = %id_of(&record.signer), "device revoked");
+                Ok(Some(DeviceEvent::Revoked {
+                    device: id_of(&subject),
+                }))
+            }
+        }
+    }
+
+    fn keep_revocation(&mut self, record: SignedRecord) {
+        self.revocations
+            .retain(|r| !(r.signer == record.signer && r.subject() == record.subject()));
+        self.revocations.push(record);
+    }
+
+    /// Removes a personal device from the group everywhere. Returns the signed
+    /// record to send to every other device. Asks for the unlock first.
+    pub fn revoke(
+        &mut self,
+        subject: &Key,
+        identity: &Identity,
+        now: u64,
+    ) -> Result<SignedRecord, TrustError> {
+        if self.mode == StoreMode::Room {
+            return Err(TrustError::RoomStore);
+        }
+        if *subject == self.own_key {
+            return Err(TrustError::SelfReference);
+        }
+        if self
+            .devices
+            .get(subject)
+            .is_some_and(|d| d.kind == DeviceKind::Room)
+        {
+            return Err(TrustError::RoomDevice);
+        }
+        self.keystore.authenticate("Remove a device")?;
+        let counter = self.next_counter();
+        let record = SignedRecord::sign(
+            identity,
+            counter,
+            now,
+            RecordBody::Revocation { subject: *subject },
+        );
+        self.devices.remove(subject);
+        self.revoked.insert(*subject);
+        self.keep_revocation(record.clone());
+        self.persist()?;
+        tracing::info!(device = %id_of(subject), "device revoked locally");
+        Ok(record)
+    }
+
+    /// The Undo on the "X was added by Y" notice: revokes the device.
+    pub fn undo_introduction(
+        &mut self,
+        subject: &Key,
+        identity: &Identity,
+        now: u64,
+    ) -> Result<SignedRecord, TrustError> {
+        let device = self.devices.get(subject).ok_or(TrustError::UnknownDevice)?;
+        if device.introduced_by.is_none() {
+            return Err(TrustError::NotIntroduced);
+        }
+        self.revoke(subject, identity, now)
+    }
+
+    // ---- room pairings ----
+
+    /// Every room pairing, for the room admin's list.
+    #[must_use]
+    pub fn room_devices(&self) -> Vec<TrustedDevice> {
+        self.devices
+            .values()
+            .filter(|d| d.kind == DeviceKind::Room)
+            .cloned()
+            .collect()
+    }
+
+    /// Forgets one room pairing.
+    pub fn forget_room_device(&mut self, public_key: &Key) -> Result<(), TrustError> {
+        match self.devices.get(public_key) {
+            Some(d) if d.kind == DeviceKind::Room => {}
+            Some(_) => return Err(TrustError::NotTrusted),
+            None => return Err(TrustError::UnknownDevice),
+        }
+        self.devices.remove(public_key);
+        self.persist()
+    }
+
+    /// Forgets every room pairing; returns how many. The app asks for the room
+    /// admin PIN before calling this.
+    pub fn clear_room_devices(&mut self) -> Result<usize, TrustError> {
+        let before = self.devices.len();
+        self.devices.retain(|_, d| d.kind != DeviceKind::Room);
+        let removed = before - self.devices.len();
+        self.persist()?;
+        tracing::info!(removed, "room pairings cleared");
+        Ok(removed)
+    }
+
+    // ---- approvals for headless hosts ----
+
+    /// Headless host: a device not yet trusted asks for access. Returns the
+    /// request to show on the owner's other devices.
+    pub fn request_approval(
+        &mut self,
+        requester_key: Key,
+        name: &str,
+        platform: Platform,
+        now: u64,
+    ) -> Result<ApprovalRequest, TrustError> {
+        if self.mode == StoreMode::Room {
+            return Err(TrustError::RoomStore);
+        }
+        validate_name(name).map_err(|_| TrustError::Malformed("device name"))?;
+        if self.revoked.contains(&requester_key) {
+            return Err(TrustError::Revoked);
+        }
+        let mut nonce = [0u8; 16];
+        SystemRandom::new()
+            .fill(&mut nonce)
+            .map_err(|_| TrustError::Crypto)?;
+        self.pending.retain(|p| p.expires_at > now);
+        if self.pending.len() >= MAX_PENDING_APPROVALS {
+            self.pending.remove(0);
+        }
+        let expires_at = now + APPROVAL_LIFETIME.as_secs();
+        self.pending.push(PendingApproval {
+            nonce,
+            requester_key,
+            name: name.to_owned(),
+            platform,
+            expires_at,
+        });
+        Ok(ApprovalRequest {
+            host_key: self.own_key,
+            requester_key,
+            requester_name: name.to_owned(),
+            requester_platform: platform,
+            nonce,
+            expires_at,
+        })
+    }
+
+    /// Approving device: signs an answer to a request about a host it trusts.
+    /// Asks for the unlock first.
+    pub fn approve(
+        &self,
+        request: &ApprovalRequest,
+        permissions: Permissions,
+        identity: &Identity,
+        now: u64,
+    ) -> Result<Approval, TrustError> {
+        if self.mode == StoreMode::Room {
+            return Err(TrustError::RoomStore);
+        }
+        self.personal_signer(&request.host_key)?;
+        if now >= request.expires_at {
+            return Err(TrustError::ApprovalExpired);
+        }
+        self.keystore
+            .authenticate("Let a device use your computer")?;
+        Ok(Approval::sign(
+            identity,
+            request,
+            permissions.intersect(Permissions::ALL_PERSONAL),
+        ))
+    }
+
+    /// Headless host: accepts an approval signed by a device it trusts.
+    pub fn apply_approval(
+        &mut self,
+        approval: &Approval,
+        now: u64,
+    ) -> Result<DeviceEvent, TrustError> {
+        if self.mode == StoreMode::Room {
+            return Err(TrustError::RoomStore);
+        }
+        if approval.host_key != self.own_key {
+            return Err(TrustError::UnknownApproval);
+        }
+        if !approval.verify_signature() {
+            return Err(TrustError::BadSignature);
+        }
+        let granted_by = self.personal_signer(&approval.approver)?.permissions;
+        let index = self
+            .pending
+            .iter()
+            .position(|p| p.nonce == approval.nonce && p.requester_key == approval.requester_key)
+            .ok_or(TrustError::UnknownApproval)?;
+        let pending = self.pending.remove(index);
+        if now >= pending.expires_at {
+            return Err(TrustError::ApprovalExpired);
+        }
+        let permissions = approval
+            .permissions
+            .intersect(granted_by)
+            .intersect(Permissions::ALL_PERSONAL);
+        self.devices.insert(
+            pending.requester_key,
+            TrustedDevice {
+                public_key: pending.requester_key,
+                name: pending.name,
+                platform: pending.platform,
+                kind: DeviceKind::Personal,
+                permissions,
+                added_at: now,
+                introduced_by: Some(approval.approver),
+            },
+        );
+        self.persist()?;
+        tracing::info!(device = %id_of(&pending.requester_key), by = %id_of(&approval.approver), "device approved");
+        Ok(DeviceEvent::Introduced {
+            device: id_of(&pending.requester_key),
+            introduced_by: id_of(&approval.approver),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

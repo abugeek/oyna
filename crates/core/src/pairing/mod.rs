@@ -13,6 +13,7 @@ mod session;
 
 pub use derive::{Confirmation, Emblem, CODE_DIGITS, EMBLEM_SEED_LEN, EXPORTER_LABEL};
 pub use gate::{GateError, OfferGate, LOCKOUT, MAX_REJECTIONS, OFFER_LIFETIME};
+pub(crate) use message::validate_name;
 pub use message::{Message, MAX_NAME_LEN};
 pub use session::{PairedPeer, PairingSession};
 
