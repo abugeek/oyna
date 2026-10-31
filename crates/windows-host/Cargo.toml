@@ -12,6 +12,24 @@ path = "src/lib.rs"
 name = "oyna-win-host"
 path = "src/main.rs"
 
+# Both examples start with `#![cfg(target_os = "windows")]`, so on any other
+# host the crate body is empty and the build fails with E0601 ("main function
+# not found"). Declaring them explicitly and gating them behind a feature keeps
+# `cargo test --workspace` green on macOS without weakening the examples.
+[[example]]
+name = "pair_host"
+path = "examples/pair_host.rs"
+required-features = ["windows-only-example"]
+
+[[example]]
+name = "device_session"
+path = "examples/device_session.rs"
+required-features = ["windows-only-example"]
+
+[features]
+# Never enabled by default: it exists only to mark the Windows-only examples.
+windows-only-example = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
