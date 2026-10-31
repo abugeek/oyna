@@ -2846,6 +2846,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "orchardpane-core"
+version = "1.0.0"
+dependencies = [
+ "rcgen",
+ "ring",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
 name = "orchardpane-e2e-tests"
 version = "1.0.0"
 dependencies = [

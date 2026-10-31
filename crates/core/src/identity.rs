@@ -1,0 +1,284 @@
+//! Device identity: one Ed25519 key per installation.
+
+use std::fmt;
+use std::fs;
+use std::io::Write as _;
+use std::path::Path;
+use std::sync::Arc;
+
+use rcgen::{CertificateParams, KeyPair, RemoteKeyPair, SignatureAlgorithm, PKCS_ED25519};
+use ring::digest::{digest, SHA256};
+use ring::rand::SystemRandom;
+use ring::signature::{Ed25519KeyPair, KeyPair as _, UnparsedPublicKey, ED25519};
+
+use crate::error::Error;
+use crate::keystore::KeyStore;
+
+/// Length of an Ed25519 public key.
+pub const PUBLIC_KEY_LEN: usize = 32;
+/// Length of an Ed25519 signature.
+pub const SIGNATURE_LEN: usize = 64;
+/// Length of a [`DeviceId`].
+pub const DEVICE_ID_LEN: usize = 16;
+
+const IDENTITY_FILE: &str = "identity.sealed";
+
+/// First 16 bytes of the SHA-256 of a device's public key.
+///
+/// People never see this as hex; it only appears inside the emblem. `Display`
+/// is for logs.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DeviceId([u8; DEVICE_ID_LEN]);
+
+impl DeviceId {
+    /// Derives the id of a public key.
+    #[must_use]
+    pub fn from_public_key(public_key: &[u8]) -> Self {
+        let hash = digest(&SHA256, public_key);
+        let mut id = [0u8; DEVICE_ID_LEN];
+        id.copy_from_slice(&hash.as_ref()[..DEVICE_ID_LEN]);
+        Self(id)
+    }
+
+    #[must_use]
+    pub fn from_bytes(bytes: [u8; DEVICE_ID_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8; DEVICE_ID_LEN] {
+        &self.0
+    }
+}
+
+impl fmt::Display for DeviceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
+    }
+}
+
+impl fmt::Debug for DeviceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "DeviceId({self})")
+    }
+}
+
+/// Lets rcgen sign the certificate with the identity key without the PKCS#8
+/// bytes ever being handed to it.
+struct IdentitySigner(Arc<Ed25519KeyPair>);
+
+impl RemoteKeyPair for IdentitySigner {
+    fn public_key(&self) -> &[u8] {
+        self.0.public_key().as_ref()
+    }
+
+    fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, rcgen::Error> {
+        Ok(self.0.sign(msg).as_ref().to_vec())
+    }
+
+    fn algorithm(&self) -> &'static SignatureAlgorithm {
+        &PKCS_ED25519
+    }
+}
+
+/// This installation's identity: key pair, device id and TLS certificate.
+pub struct Identity {
+    key_pair: Arc<Ed25519KeyPair>,
+    device_id: DeviceId,
+    certificate_der: Vec<u8>,
+}
+
+impl fmt::Debug for Identity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Identity")
+            .field("device_id", &self.device_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Identity {
+    /// Loads the identity sealed in `data_dir`, creating it on first launch.
+    ///
+    /// An existing identity file that cannot be unsealed is an error, never a
+    /// reason to generate a new key: that would silently drop this device out
+    /// of every group it belongs to.
+    pub fn load_or_create(store: &dyn KeyStore, data_dir: &Path) -> Result<Self, Error> {
+        let path = data_dir.join(IDENTITY_FILE);
+        if path.exists() {
+            let sealed = fs::read(&path)?;
+            let pkcs8 = store.unseal(&sealed).map_err(|error| {
+                tracing::error!(%error, path = %path.display(), "cannot unseal device identity");
+                Error::IdentityUnusable(path.display().to_string())
+            })?;
+            let key_pair = Ed25519KeyPair::from_pkcs8(&pkcs8)
+                .map_err(|_| Error::IdentityUnusable(path.display().to_string()))?;
+            return Self::from_key_pair(key_pair);
+        }
+
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
+            .map_err(|_| Error::KeyGeneration)?;
+        let sealed = store.seal(pkcs8.as_ref())?;
+        fs::create_dir_all(data_dir)?;
+        write_atomically(&path, &sealed)?;
+        let key_pair =
+            Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).map_err(|_| Error::KeyGeneration)?;
+        let identity = Self::from_key_pair(key_pair)?;
+        tracing::info!(device_id = %identity.device_id, "created device identity");
+        Ok(identity)
+    }
+
+    fn from_key_pair(key_pair: Ed25519KeyPair) -> Result<Self, Error> {
+        let key_pair = Arc::new(key_pair);
+        let device_id = DeviceId::from_public_key(key_pair.public_key().as_ref());
+        let signer = KeyPair::from_remote(Box::new(IdentitySigner(Arc::clone(&key_pair))))?;
+        let params = CertificateParams::new(vec![format!("orchardpane-device-{device_id}")])?;
+        let certificate_der = params.self_signed(&signer)?.der().to_vec();
+        Ok(Self {
+            key_pair,
+            device_id,
+            certificate_der,
+        })
+    }
+
+    #[must_use]
+    pub fn device_id(&self) -> DeviceId {
+        self.device_id
+    }
+
+    /// The raw 32-byte Ed25519 public key.
+    #[must_use]
+    pub fn public_key(&self) -> &[u8] {
+        self.key_pair.public_key().as_ref()
+    }
+
+    /// Signs `message` with the identity key.
+    #[must_use]
+    pub fn sign(&self, message: &[u8]) -> [u8; SIGNATURE_LEN] {
+        let mut out = [0u8; SIGNATURE_LEN];
+        out.copy_from_slice(self.key_pair.sign(message).as_ref());
+        out
+    }
+
+    /// DER of this device's TLS certificate, self-signed by the identity key.
+    /// Stable for the life of the process; peers pin the public key, not this.
+    #[must_use]
+    pub fn certificate_der(&self) -> &[u8] {
+        &self.certificate_der
+    }
+}
+
+/// Checks an Ed25519 signature made by `public_key`.
+#[must_use]
+pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    UnparsedPublicKey::new(&ED25519, public_key)
+        .verify(message, signature)
+        .is_ok()
+}
+
+fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    let temp = path.with_extension("tmp");
+    let mut file = fs::File::create(&temp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::rename(&temp, path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::testing::MemoryKeyStore;
+
+    fn fresh(dir: &Path) -> Identity {
+        Identity::load_or_create(&MemoryKeyStore::new(), dir).unwrap()
+    }
+
+    #[test]
+    fn identity_survives_reload_with_the_same_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryKeyStore::new();
+        let first = Identity::load_or_create(&store, dir.path()).unwrap();
+        let second = Identity::load_or_create(&store, dir.path()).unwrap();
+        assert_eq!(first.device_id(), second.device_id());
+        assert_eq!(first.public_key(), second.public_key());
+    }
+
+    #[test]
+    fn two_installations_get_different_ids() {
+        let a = fresh(tempfile::tempdir().unwrap().path());
+        let b = fresh(tempfile::tempdir().unwrap().path());
+        assert_ne!(a.device_id(), b.device_id());
+    }
+
+    #[test]
+    fn device_id_is_truncated_sha256_of_the_public_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = fresh(dir.path());
+        let hash = digest(&SHA256, identity.public_key());
+        assert_eq!(
+            identity.device_id().as_bytes(),
+            &hash.as_ref()[..DEVICE_ID_LEN]
+        );
+        assert_eq!(identity.public_key().len(), PUBLIC_KEY_LEN);
+    }
+
+    #[test]
+    fn sealed_file_does_not_contain_the_plain_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = fresh(dir.path());
+        let sealed = fs::read(dir.path().join(IDENTITY_FILE)).unwrap();
+        assert!(!sealed
+            .windows(PUBLIC_KEY_LEN)
+            .any(|w| w == identity.public_key()));
+    }
+
+    #[test]
+    fn unusable_identity_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        fresh(dir.path());
+        let before = fs::read(dir.path().join(IDENTITY_FILE)).unwrap();
+        // A different wrapping key, as after a keychain reset.
+        let error = Identity::load_or_create(&MemoryKeyStore::new(), dir.path()).unwrap_err();
+        assert!(matches!(error, Error::IdentityUnusable(_)));
+        assert_eq!(before, fs::read(dir.path().join(IDENTITY_FILE)).unwrap());
+    }
+
+    #[test]
+    fn tampered_identity_file_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryKeyStore::new();
+        Identity::load_or_create(&store, dir.path()).unwrap();
+        let path = dir.path().join(IDENTITY_FILE);
+        let mut sealed = fs::read(&path).unwrap();
+        let last = sealed.len() - 1;
+        sealed[last] ^= 1;
+        fs::write(&path, sealed).unwrap();
+        assert!(matches!(
+            Identity::load_or_create(&store, dir.path()),
+            Err(Error::IdentityUnusable(_))
+        ));
+    }
+
+    #[test]
+    fn signatures_verify_and_reject_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = fresh(dir.path());
+        let signature = identity.sign(b"hello");
+        assert!(verify(identity.public_key(), b"hello", &signature));
+        assert!(!verify(identity.public_key(), b"hellp", &signature));
+        let mut bad = signature;
+        bad[0] ^= 1;
+        assert!(!verify(identity.public_key(), b"hello", &bad));
+    }
+
+    #[test]
+    fn certificate_carries_the_identity_public_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = fresh(dir.path());
+        assert!(identity
+            .certificate_der()
+            .windows(PUBLIC_KEY_LEN)
+            .any(|w| w == identity.public_key()));
+    }
+}

@@ -9,6 +9,7 @@ members = [
     "crates/orchard-transport",
     "crates/stream-policy",
     "crates/pairing",
+    "crates/core",
     "crates/windows-host",
     "crates/e2e-tests",
     "src-tauri",
