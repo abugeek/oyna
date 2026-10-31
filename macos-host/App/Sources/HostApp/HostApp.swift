@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var onboardingWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        LogFile.redirect()
         if !probe.hasOnboarded {
             showOnboarding()
             return

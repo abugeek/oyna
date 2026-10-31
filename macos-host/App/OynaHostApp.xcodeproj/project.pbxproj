@@ -12,6 +12,7 @@
 		8A7C21CBDDE5E623FB20D648 /* DeviceStoreLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAA6F2D8DFE49F99DFE08369 /* DeviceStoreLock.swift */; };
 		8D42EA99C2D7CA5C553EA460 /* PermissionProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1075E702BECC7CDF36648715 /* PermissionProbe.swift */; };
 		962E809DEB0EE321EE5647F9 /* OynaHostKit in Frameworks */ = {isa = PBXBuildFile; productRef = 75B7F3499A3CF3A495D56DCC /* OynaHostKit */; };
+		9AB57F0B9FFCB57D08F8F656 /* LogFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92D0EC69AA4493728CDC1011 /* LogFile.swift */; };
 		CAD0F1C8E8B5AB515AFADEE5 /* SwiftKitEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57E976979ED0AAEF5D86138B /* SwiftKitEngine.swift */; };
 		CE1AA0759F247F9DC012744A /* MenuContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F2D206E9995F434741784A6 /* MenuContent.swift */; };
 		D8F0FEBBBE3C4246AB73C8E4 /* LoginItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 985008D7340EAE30A8D53B5F /* LoginItem.swift */; };
@@ -26,6 +27,7 @@
 		5B8FA39B1C2FFEFEECCF76EE /* HostApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostApp.swift; sourceTree = "<group>"; };
 		7F2D206E9995F434741784A6 /* MenuContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuContent.swift; sourceTree = "<group>"; };
 		8B7DA467DEE5DA315EEADB5C /* OynaHostApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OynaHostApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		92D0EC69AA4493728CDC1011 /* LogFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogFile.swift; sourceTree = "<group>"; };
 		985008D7340EAE30A8D53B5F /* LoginItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItem.swift; sourceTree = "<group>"; };
 		E7E6A2256FE1E1414830A25F /* macos-host */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "macos-host"; path = ..; sourceTree = SOURCE_ROOT; };
 		EAA6F2D8DFE49F99DFE08369 /* DeviceStoreLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceStoreLock.swift; sourceTree = "<group>"; };
@@ -56,6 +58,7 @@
 			children = (
 				EAA6F2D8DFE49F99DFE08369 /* DeviceStoreLock.swift */,
 				5B8FA39B1C2FFEFEECCF76EE /* HostApp.swift */,
+				92D0EC69AA4493728CDC1011 /* LogFile.swift */,
 				985008D7340EAE30A8D53B5F /* LoginItem.swift */,
 				7F2D206E9995F434741784A6 /* MenuContent.swift */,
 				1E7F1824191C7B731C91E54A /* OnboardingView.swift */,
@@ -162,6 +165,7 @@
 				8A7C21CBDDE5E623FB20D648 /* DeviceStoreLock.swift in Sources */,
 				F8BF58339B524A7271FF9335 /* HostApp.swift in Sources */,
 				7890E361A0CB404D56CB0AF9 /* HostEngineProtocol.swift in Sources */,
+				9AB57F0B9FFCB57D08F8F656 /* LogFile.swift in Sources */,
 				D8F0FEBBBE3C4246AB73C8E4 /* LoginItem.swift in Sources */,
 				CE1AA0759F247F9DC012744A /* MenuContent.swift in Sources */,
 				7131B5A3519378CB8664719B /* OnboardingView.swift in Sources */,

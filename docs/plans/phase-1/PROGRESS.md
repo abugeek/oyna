@@ -35,7 +35,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [x] | 01-A1 split OynaHostKit | a359504 | `OynaHostKit` library + thin `oyna-host` CLI; `--help`/`--encodetest`/`--selftest` pass |
 | [x] | 01-A2 HostPrompter seam | | `HostPrompter` + `CommandLinePrompter`; `swift test --filter HostPrompterTests` (11 tests) |
 | [x] | 01-A3 menu-bar app shell | | `xcodebuild` green; app launches, menu bar only, Start/Stop wired to the kit |
-| [ ] | 01-A4 permissions onboarding | | |
+| [x] | 01-A4 permissions onboarding | | one-time onboarding window, two preflight probes, `SMAppService` login item, `flock` on the shared identity, file log in `~/Library/Logs/Oyna Host` |
 | [ ] | 01-A5 pairing / clients / pause / stop UI | | |
 | [ ] | 01-A6 start at login | | |
 

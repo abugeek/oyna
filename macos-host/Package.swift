@@ -53,7 +53,11 @@ let package = Package(
         .testTarget(
             name: "OynaHostKitTests",
             dependencies: ["OynaHostKit"],
-            path: "Tests/OynaHostKitTests"
+            path: "Tests/OynaHostKitTests",
+            // The kit is a static library, so every product that links it has
+            // to carry the Rust archives too; the tests exercise the kit's
+            // real Rust-backed paths rather than a stub.
+            linkerSettings: hostLinkerSettings
         )
     ]
 )

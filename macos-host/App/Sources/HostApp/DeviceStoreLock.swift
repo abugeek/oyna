@@ -9,6 +9,7 @@ import Foundation
 /// preference to a pid file.
 public final class DeviceStoreLock {
     private var descriptor: Int32 = -1
+    private let directory: URL
     private let path: String
 
     public enum Failure: Error, CustomStringConvertible {
@@ -26,6 +27,7 @@ public final class DeviceStoreLock {
     }
 
     public init(deviceDirectory: URL) {
+        directory = deviceDirectory
         path = deviceDirectory.appendingPathComponent("device.lock").path
     }
 
@@ -35,6 +37,13 @@ public final class DeviceStoreLock {
 
     public func acquire() throws {
         guard descriptor < 0 else { return }
+        // The lock lives inside the identity directory and races the engine,
+        // which creates that directory itself when it first writes a key. Create
+        // it here so a first run -- or a launch at login, where nothing has run
+        // yet -- does not fail on a missing parent.
+        try? FileManager.default.createDirectory(at: directory,
+                                                 withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
         let fd = open(path, O_CREAT | O_RDWR, 0o600)
         guard fd >= 0 else { throw Failure.cannotOpen(path, errno) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
