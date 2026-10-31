@@ -55,12 +55,12 @@ fn device_name() -> String {
 impl DeviceState {
     /// Opens the identity and trust store on first use.
     pub(crate) fn runtime(&self, app: &AppHandle) -> Result<Arc<DeviceRuntime>, String> {
-        if let Some(runtime) = self
+        #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
+        let mut slot = self
             .runtime
             .lock()
-            .map_err(|_| "device state poisoned".to_string())?
-            .as_ref()
-        {
+            .map_err(|_| "device state poisoned".to_string())?;
+        if let Some(runtime) = slot.as_ref() {
             return Ok(Arc::clone(runtime));
         }
 
@@ -73,23 +73,21 @@ impl DeviceState {
             .map_err(|error| format!("create {}: {error}", directory.display()))?;
 
         #[cfg(target_os = "windows")]
-        let runtime = DeviceRuntime::open_windows(&directory, &device_name())
-            .map_err(|error| format!("device identity: {error}"))?;
+        {
+            let runtime = Arc::new(
+                DeviceRuntime::open_windows(&directory, &device_name())
+                    .map_err(|error| format!("device identity: {error}"))?,
+            );
+            *slot = Some(Arc::clone(&runtime));
+            Ok(runtime)
+        }
 
         #[cfg(not(target_os = "windows"))]
-        return Err(format!(
-            "device identities are not available on this platform yet (needs {})",
-            directory.display()
-        ));
-
-        #[cfg(target_os = "windows")]
         {
-            let runtime = Arc::new(runtime);
-            *self
-                .runtime
-                .lock()
-                .map_err(|_| "device state poisoned".to_string())? = Some(Arc::clone(&runtime));
-            Ok(runtime)
+            Err(format!(
+                "device identities are not available on this platform yet (needs {})",
+                directory.display()
+            ))
         }
     }
 }

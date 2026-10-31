@@ -228,7 +228,17 @@ impl HostManager {
             _ => None,
         };
         let pairing_code = key_path.as_deref().map(host_pairing_code).transpose()?;
-        let device = build_device_acceptor(&app, devices, &req.auth_mode, key_path.as_deref())?;
+        // Losing the device store must not take the long-code path down with
+        // it; device-only mode has no fallback, so that one still fails.
+        let device = match build_device_acceptor(&app, devices, &req.auth_mode, key_path.as_deref())
+        {
+            Ok(device) => device,
+            Err(error) if matches!(req.auth_mode, HostAuthMode::Device) => return Err(error),
+            Err(error) => {
+                tracing::warn!(%error, "device pairing unavailable; serving the long code only");
+                None
+            }
+        };
 
         let bound_port = if req.port == 0 || req.port == 5900 {
             5901

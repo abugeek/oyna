@@ -127,10 +127,7 @@ async fn start_hosting(
     #[cfg(not(target_os = "windows"))]
     let hwnd = 0isize;
 
-    state
-        .host
-        .start_hosting(app, &devices, req, hwnd)
-        .await
+    state.host.start_hosting(app, &devices, req, hwnd).await
 }
 
 const HOST_UNSUPPORTED_MESSAGE: &str =
