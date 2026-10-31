@@ -390,22 +390,13 @@ actor StreamEngine {
                 metrics: metrics, droppedDelta: UInt32(clamping: delta))
             if let decision = policy.update(measurements: measurements,
                                             nowMS: UInt64(now * 1000)) {
-                let currentWidth = Int(streamDescription?.width ?? 0)
-                let currentHeight = Int(streamDescription?.height ?? 0)
-                // A host may only offer one codec (the mock clip and the
-                // Android host are H.264-only). Asking for HEVC and
-                // reconnecting on every tick would loop forever; codec
-                // changes are a preference, not a geometry change.
-                let geometryChanged = policyActive
-                    && (decision.mode.width != currentWidth
-                        || decision.mode.height != currentHeight)
+                // The host chooses the final encoded size (the UI says so).
+                // A policy request for 1080p against a 720p host must not
+                // reconnect for a geometry change; only fps and bitrate are
+                // adjusted in-session. Codec is likewise a preference.
                 metrics.policyMode = decision.mode.summary
-                metrics.policyReason = geometryChanged
-                    ? "\(decision.reason)-reconnect" : decision.reason
+                metrics.policyReason = decision.reason
                 if policyActive {
-                    if geometryChanged {
-                        throw PolicyReconnect(mode: decision.mode)
-                    }
                     if decision.mode.fps != policyTargetFPS {
                         policyTargetFPS = decision.mode.fps
                         await applyFrameRateConstraint()

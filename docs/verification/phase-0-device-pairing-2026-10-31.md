@@ -253,15 +253,17 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
 
   The iPad paired as `ipad-abdullah.local` and opened the same trusted session.
   The first runs exposed the reconnect loop below; after the fix the retained
-  iPhone media metrics covered 1,811 frames at 60.3 fps.
+  iPhone media metrics covered 1,087 frames with `reconnectCount: 0`.
 - **iOS reconnect loop fixed.** The one-second reconnects were the adaptive
   policy, not the network. Policy asked for 1920x1080 HEVC; the mock/Android
   hosts only serve 1280x720 H.264, so the policy saw a geometry change on every
-  tick and reconnected forever. The app now accepts the host's chosen size on
-  the second identical request, and codec is a preference rather than a
-  reconnect trigger. After the fix the iPhone streamed 1,811 frames at 60.3 fps
-  with 0 dropped frames, and the iPad streamed 1,311 frames at 59.9 fps with 0
-  dropped frames; both settled after two short policy attempts.
+  tick and reconnected forever. The host chooses the final encoded size (the UI
+  says so), so the app now accepts it and only adjusts fps/bitrate in-session;
+  codec is a preference rather than a reconnect trigger. The final physical
+  iPhone run held one connection, 1,087 frames at 43.7 fps, `reconnectCount: 0`,
+  0 dropped frames and 0 dropped audio buffers. The iPad reached 1,311 frames
+  at 59.9 fps with 0 dropped frames on the previous build; the latest build is
+  installed on both.
 - **Repeated introduce prompt fixed.** Every new iOS session used to call the
   trust-record sync, which asks for the device passcode/biometrics. A cancelled
   prompt or an early disconnect then restarted the session, prompting again, so
