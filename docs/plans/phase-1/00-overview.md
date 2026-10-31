@@ -5,7 +5,9 @@ Every plan follows `AGENTS.md`. Owner decisions of 2026-10-31 are recorded in
 the design's checklist: all-Rust host engine with an interim Swift wrapper,
 login-window access blocks the phase, `CGVirtualDisplay` behind a flag,
 Velopack on Windows, files to `~/Downloads/OrchardPane/`, Mac updater decided
-at the end.
+at the end, a separate login-window helper identity, a separate WinUI identity
+(not shared with Tauri), "sharp" = SSIM ≥ 0.98, and the Mac encoder ported
+exactly before it is fixed.
 
 ## Plans
 

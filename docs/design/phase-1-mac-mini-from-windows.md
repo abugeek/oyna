@@ -124,9 +124,10 @@ Rust session pushes access units to the existing C++ presenter, moved into
 audio through WASAPI. Input goes from C# to Rust through UniFFI, with a C ABI
 fast path only if measurement needs it. No C++/WinRT. Installer and updater:
 **Velopack** (approved); MSIX later for the Store. The Windows host sidecar
-(`orchardpane-win-host.exe`) ships beside the app unchanged. Tauri and WinUI
-share one device identity under the existing app data directory, guarded by a
-store lock. Tauri keeps working and is retired only after the parity checklist
+(`orchardpane-win-host.exe`) ships beside the app unchanged. WinUI has **its
+own device identity** (owner decision) in `%LOCALAPPDATA%\OrchardPane\device`,
+separate from Tauri's, so both apps can run at once; WinUI is paired again
+with the Mac and phones. Tauri keeps working and is retired only after the parity checklist
 in plan 08.
 
 **D4. Virtual display.** There is no public macOS API that creates a display.
@@ -213,10 +214,11 @@ Answered by the owner on 2026-10-31:
 - [x] Windows installer/updater: Velopack.
 - [x] D6 destination `~/Downloads/OrchardPane/`, limits as above, no per-transfer prompt.
 - [x] Mac auto-update: decide at the end of the phase.
+- [x] D2 separate helper identity on port 5902, shown under the same Mac.
+- [x] D3 WinUI gets its own device identity (not shared with Tauri).
+- [x] D5 "sharp" = SSIM ≥ 0.98 on a text crop vs the host frame.
+- [x] Plan 09: port the Mac encoder settings exactly, fix them after parity.
 
 Still open (recommendations stand unless the owner says otherwise):
 
-- [ ] D2 separate helper identity on port 5902 (vs one shared machine identity).
-- [ ] D3 WinUI shares the device identity with Tauri.
-- [ ] D5 SSIM ≥ 0.98 on a text crop as the definition of "sharp".
 - [ ] The smaller questions at the end of each plan.

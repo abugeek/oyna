@@ -89,8 +89,8 @@ overlay on Windows; reconnect after host restart; trust list and revoke;
 4. **Tauri retirement gate** (not in Phase 1): WinUI covers everything the
    Tauri viewer does on Windows (list above) **and** hosting this PC (Phase 2
    "Cast to"), **and** a SwiftUI Mac viewer exists. Until then Tauri is
-   maintained for bug fixes, shares the device identity with WinUI under the
-   store lock, and its IPC table only changes when a plan says so.
+   maintained for bug fixes, keeps its own device identity (WinUI has a separate
+   one), and its IPC table only changes when a plan says so.
 5. **Distribution for the rig phase:** Mac app signed with the Apple Development
    identity, notarized build when Developer ID secrets exist (`docs/packaging.md`);
    WinUI unsigned with the Velopack installer; SmartScreen accepted for testing.

@@ -268,6 +268,5 @@ signatures; `check:ipc` passes.
 
 ## Open questions / decisions for the user
 
-- **Q1** Port the encoder settings exactly first and change them in 07
-  (recommended, so parity is measurable), or fix `AllowTemporalCompression`
-  during the port?
+Decided (2026-10-31): port the encoder settings exactly first, so parity is
+measured like for like; plan 07 M1 changes them afterwards.

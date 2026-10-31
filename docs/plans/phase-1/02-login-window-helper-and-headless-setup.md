@@ -208,8 +208,7 @@ toggle off (daemon removes the plist), or `sudo rm` the plist (documented).
 
 ## Open questions / decisions for the user
 
-- **Q1** Accept a separate helper identity (shown under the same Mac), rather
-  than one shared machine identity? Recommended yes for Phase 1.
+Decided (2026-10-31): separate helper identity, shown under the same Mac.
 - **Q2** Recommend RealVNC Viewer by name in the guide? (Third-party, free
   viewer; alternative is TigerVNC with the VNC password option.)
 Decided (2026-10-31): login-window access blocks Phase 1; no "stay signed in"
