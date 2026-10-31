@@ -67,10 +67,11 @@ explicitly during setup; if that fails too, follow the escalation ladder below.
   Rust engine (plan 09) like the menu-bar app: no `MenuBarExtra`,
   no local prompts; `HostPrompter` implementation that refuses local prompts and
   routes one-off requests to `ApprovalRelay` (headless approvals). Listens on
-  **5902**, advertises `_orchardpane._tcp` with TXT `role=loginwindow`,
-  `mid=<machine id>`.
-- **Machine id:** first 16 bytes of SHA-256 of `IOPlatformUUID`, hex, in the
-  TXT records of both the user host and the helper. Not a secret, not used for trust.
+  **5902**, advertises `_orchardpane._tcp` with TXT `role=loginwindow` and the Mac's rotating `rid`
+  (plan 14: the helper shares the Mac's advertising key, so trusted viewers
+  resolve both to the same Mac).
+- **Same-Mac grouping:** by the shared advertising key (`rid`, plan 14), not a
+  permanent machine id.
 - **Helper identity:** its own `CoreDevice` in
   `/Library/Application Support/OrchardPane/loginwindow/` (root, 0700), sealed
   with the existing file wrapping key fallback (no user Keychain at the login window).
@@ -89,7 +90,7 @@ explicitly during setup; if that fails too, follow the escalation ladder below.
   requiring the platform unlock like any pairing), and the helper store gets the
   app's key as paired via the daemon. From then on Phase 0 introductions carry the
   group to the helper and the helper to the group, and revocation spreads normally.
-- **Viewer side (03/Tauri):** group devices with the same `mid`; connect order:
+- **Viewer side (WinUI; Tauri gets bug fixes only):** group devices whose `rid` resolves to the same Mac; connect order:
   user host on 5901, then helper on 5902; show "at login window" when only the
   helper answers. After the person signs in, the helper exits, the viewer gets a
   close, shows "Signing in…" with the last frame dimmed, and reconnects to 5901
@@ -165,16 +166,16 @@ before doing anything else in this plan.
 | # | Change | Tests | Rig check |
 |---|---|---|---|
 | S2 | Spike as above; verification record | n/a | Steps 1–5 on the Mac mini |
-| M1 | `--login-window` mode in the app binary; refuse-local prompter (in `crates/host`); port 5902; TXT `role`, `mid`, `state` | `cargo test -p orchardpane-host-engine` prompter routing; advertiser TXT encoding | Run mode from Terminal as root on 5902, stream from Tauri |
+| M1 | `--login-window` mode in the app binary; refuse-local prompter (in `crates/host`); port 5902; TXT `role`, `rid`, `state` | `cargo test -p orchardpane-host-engine` prompter routing; advertiser TXT encoding | Run mode from Terminal as root on 5902, stream from Tauri |
 | M2 | `orchardpane-privileged` daemon (XPC, caller check), plist install/remove, helper identity creation; `add_local_sibling` in `crates/core` + `crates/host-ffi` with tests | `cargo test -p orchardpane-core` (sibling add requires unlock, refuses revoked); Swift test for XPC request encoding | Toggle on/off twice; plist present/absent; `launchctl print` |
-| M3 | Viewer: `mid` grouping, 5901→5902 fallback, "Signing in…" reconnect (`crates/viewer`, WinUI only; Tauri gets bug fixes only) | `crates/bonjour-discovery` tests for TXT parsing; reconnect backoff unit test | Sign out from Windows, sign back in through the helper; picture back ≤ 5 s after login |
+| M3 | Viewer: `rid` grouping, 5901→5902 fallback, "Signing in…" reconnect (`crates/viewer`, WinUI only; Tauri gets bug fixes only) | `crates/bonjour-discovery` tests for TXT parsing; reconnect backoff unit test | Sign out from Windows, sign back in through the helper; picture back ≤ 5 s after login |
 | M4 | "Set up a Mac" guide: `docs/setup-headless-mac.md` + WinUI page (03) + Tauri link | Doc review | A fresh user follows the guide on a wiped Mac mini |
 | M5 | FileVault and restart explanations in onboarding; `state=noaccess` UX | Unit: state mapping | Reboot with FileVault on: viewer shows "waiting for the Mac to start" |
 
 ## File map
 
 New: the two helper binaries and the sandbox profile listed in plan 13 (SEC5);
-`crates/host/src/login_window.rs`, `crates/host-macos/src/machine_id.rs`;
+`crates/host/src/login_window.rs`, 
 `macos-host/App/Sources/HostApp/LoginWindowMode.swift`; `macos-host/App/Sources/Privileged/{main.swift, Installer.swift, CallerCheck.swift}`;
 `macos-host/App/Resources/LaunchDaemons/dev.orchardpane.hostapp.privileged.plist`;
 `macos-host/App/Resources/LoginWindow/dev.orchardpane.hostapp.loginwindow.plist`;
@@ -185,7 +186,7 @@ Modified: `crates/host-macos/src/advertiser.rs` (TXT);
 `crates/host-macos/src/bin/orchardpane-host.rs` (`--print-public-key`);
 `macos-host/App/project.yml` (daemon target, embedded plists);
 `crates/core/src/trust/*` and `crates/host-ffi/src/lib.rs` (`add_local_sibling`);
-`crates/bonjour-discovery/src/lib.rs` (TXT `mid`/`role`);
+`crates/bonjour-discovery/src/lib.rs` (TXT `rid`/`role`);
 `crates/viewer` (fallback/reconnect, WinUI only).
 
 ## Test plan

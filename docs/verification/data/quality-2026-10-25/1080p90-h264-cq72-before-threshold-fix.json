@@ -168,7 +168,7 @@
   "transport_lines": [
     "10-25 16:59:01.980 I/OrchardMobile(14300): OPV2 UDP listening on 44653 session=1839008854",
     "10-25 16:59:01.980 I/OrchardMobile(14300): requesting H.264 1920x1080@90, 6000kbps, CQ72 + OPV2 UDP",
-    "10-25 16:59:02.131 I/OrchardMobile(14300): OPV2 UDP punch sent to 192.168.1.3:62414 from 44653",
+    "10-25 16:59:02.131 I/OrchardMobile(14300): OPV2 UDP punch sent to MAC_HOST_IP:62414 from 44653",
     "10-25 16:59:05.138 W/OrchardMobile(14300): UDP video loss: completed 68% of 270 frames; switching to TCP"
   ]
 }

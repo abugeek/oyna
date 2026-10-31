@@ -26,6 +26,7 @@ exactly before it is fixed.
 | 11 | [Slice pipelining, zero-copy present, VRR, encoder hints](11-pipeline-present-and-encoder-hints.md) | `crates/orchard-transport`, `crates/win-presenter`, hosts | P1–P3 |
 | 12 | [Frontier research: reprojection, beam racing, GPU text layer, super-resolution](12-frontier-research.md) | viewer and hosts | R1–R4 gates; **Phase 1 scope** |
 | 13 | [Security hardening](13-security-hardening.md) | all crates and apps | applies to every plan |
+| 14 | [Privacy](14-privacy.md) | all apps, `crates/bonjour-discovery`, `crates/core` | applies to every plan |
 
 ## Spikes (time-boxed, throwaway code, results recorded before the gated work)
 
@@ -87,7 +88,9 @@ All additions are capability-gated; existing numbers are unchanged.
 | OPV2 type | 15 | `MotionHint` | host → viewer | `motionHints` | 12 R1 |
 | OPV2 type | 16 | `Tiles` | host → viewer | `textLayer` | 12 R3 |
 | Capabilities JSON | — | `files`, `viewport` (`modes`), `ltr`, `refine`, `udpInput`, `cursor`, `slices`, `motionHints`, `textLayer`; `hevc444` as an entry in `codecs` | host → viewer | — | 05–07, 10–12 |
-| mDNS TXT | — | `mid`, `role`, `state` | host | — | 02 |
+| OPV1 type | 29 | `ADV_KEY` (trusted sessions only) | host ↔ viewer | `advKey` | 14 |
+| OPV1 type 14 flag | `0x01` | `SENSITIVE` clipboard item | host → viewer | `clipboardSensitive` | 14 |
+| mDNS TXT | — | `rid` (rotating, resolvable by trusted devices), `role`, `state`, protocol range; no name, uuid or `mid` | host | — | 02, 14 |
 
 ## New crates
 

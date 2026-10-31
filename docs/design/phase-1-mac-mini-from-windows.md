@@ -105,7 +105,7 @@ the longest path in Phase 1 (plan 09, spike S5).
 - The helper has **its own device identity**, stored root-only. The user-session
   host pairs with it over loopback when the person enables it, then introduces
   it to the group using Phase 0 records. It listens on 5902; viewers fall back to
-  it and show it under the same Mac (mDNS TXT `mid`).
+  it and show it under the same Mac (rotating `rid`, plan 14).
 - Not automated: enabling Screen Sharing, TCC grants, the Login Items approval,
   FileVault pre-boot unlock, `fdesetup authrestart`. Setup explains each.
 - **Phase 1 is blocked on this (owner decision).** If S2 fails with one
@@ -268,5 +268,11 @@ Answered by the owner on 2026-10-31:
       freedom-to-operate review happens before either leaves its flag.
 - [x] Media-path exception register gains the R3 tile-buffer read and the R4
       upscale pass.
+
+- [x] Privacy (plan 14): anonymous rotating mDNS advertising resolvable by
+      trusted devices; ask before syncing clipboard items marked sensitive;
+      private, capped, minimal logs; stale credentials deleted and "Forget
+      everything" in every app; rig data redacted (committed logs redacted
+      2026-10-31); git-history scrub decided before going public.
 
 Nothing is open. New questions found during implementation go to the owner.

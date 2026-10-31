@@ -173,9 +173,9 @@
   "audio_last": "audio played=1200 dropped=0",
   "transport_lines": [
     "10-25 17:11:43.068 I/OrchardMobile(18003): requesting H.264 2560x1440@60, 6000kbps, CQ72 + OPV2 UDP",
-    "10-25 17:11:43.337 I/OrchardMobile(18003): OPV2 UDP punch sent to 192.168.1.3:61531 from 47478",
+    "10-25 17:11:43.337 I/OrchardMobile(18003): OPV2 UDP punch sent to MAC_HOST_IP:61531 from 47478",
     "10-25 17:11:43.555 I/OrchardMobile(18003): OPV2 UDP listening on 37462 session=1014683074",
     "10-25 17:11:43.555 I/OrchardMobile(18003): requesting H.264 1920x1080@60, 6000kbps, CQ72 + OPV2 UDP",
-    "10-25 17:11:43.689 I/OrchardMobile(18003): OPV2 UDP punch sent to 192.168.1.3:49976 from 37462"
+    "10-25 17:11:43.689 I/OrchardMobile(18003): OPV2 UDP punch sent to MAC_HOST_IP:49976 from 37462"
   ]
 }

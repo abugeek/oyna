@@ -1,5 +1,5 @@
 {
   "pass": false,
   "error": "host rejected hello: 3",
-  "host": "192.168.1.3"
+  "host": "MAC_HOST_IP"
 }
