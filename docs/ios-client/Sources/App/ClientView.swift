@@ -5,7 +5,7 @@ struct ClientView: View {
     @State private var showsKeyboard = false
     @State private var showsClipboard = false
     @State private var fullScreen = false
-    @State private var showsStats = true
+    @State private var showsStats = ProcessInfo.processInfo.arguments.contains("--diagnostics")
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
@@ -29,19 +29,19 @@ struct ClientView: View {
                         Text(session.status).font(.footnote).foregroundStyle(.secondary).padding(.top)
                     }
                     if showsStats && !fullScreen && !showsKeyboard { StreamStatsView(session: session).padding(.top) }
-                    if !fullScreen && !showsKeyboard {
+                    if showsStats && !fullScreen && !showsKeyboard {
                         Text("Display \(session.stream?.displayID ?? 0) · Reconnects \(session.reconnectCount)")
                             .font(.footnote).foregroundStyle(.secondary)
                             .accessibilityIdentifier("sessionDetails")
                     }
-                    if !fullScreen {
+                    if showsStats && !fullScreen {
                         Text("Decoded \(session.decodedFrames) frames")
                         .font(.footnote.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("decodedFrames")
                         .padding(.bottom)
                     }
-                    if session.features.audio && !fullScreen && !showsKeyboard {
+                    if showsStats && session.features.audio && !fullScreen && !showsKeyboard {
                         Text("Audio \(session.metrics.audioPlayedBuffers) played · \(session.metrics.audioDroppedBuffers) dropped")
                             .font(.footnote).foregroundStyle(.secondary)
                             .accessibilityIdentifier("audioBuffers")
@@ -59,15 +59,24 @@ struct ClientView: View {
                         .accessibilityIdentifier("showControls")
                 }
             }
-            .navigationTitle("OrchardPane")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(session.isConnected ? "OrchardPane" : "Your devices")
+            .navigationBarTitleDisplayMode(session.isConnected ? .inline : .large)
             .toolbarVisibility(fullScreen && session.isConnected ? .hidden : .visible, for: .navigationBar)
             .toolbarBackground(.background, for: .navigationBar)
             .toolbarBackgroundVisibility(.visible, for: .navigationBar)
             .toolbar {
                 if session.isConnected {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button(session.trackpadMode ? "Trackpad" : "Direct touch", systemImage: session.trackpadMode ? "cursorarrow" : "hand.point.up.left") {
+                            session.releaseInput()
+                            session.trackpadMode.toggle()
+                        }
+                        .accessibilityIdentifier("pointerModeButton")
+                        .frame(minWidth: 44, minHeight: 44)
+                    }
                     ToolbarItem(placement: .primaryAction) {
                         Button("Keyboard", systemImage: "keyboard", action: toggleKeyboard)
+                            .frame(minWidth: 44, minHeight: 44)
                             .accessibilityIdentifier("keyboardButton")
                     }
                     ToolbarOverflowMenu {

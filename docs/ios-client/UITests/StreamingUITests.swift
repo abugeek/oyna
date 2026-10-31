@@ -7,12 +7,19 @@ final class StreamingUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = []
         app.launch()
-        for _ in 0..<4 { app.swipeUp() }
-        let host = app.buttons["OrchardPane Paired Mock"]
+        // Nearby devices sit below any saved ones; scroll only until the mock appears.
+        // The row reads "<name>, Found nearby", so match on the name.
+        let host = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'OrchardPane Paired Mock'")).firstMatch
+        for _ in 0..<5 where !host.waitForExistence(timeout: 2) { app.swipeUp() }
         XCTAssertTrue(host.waitForExistence(timeout: 10), app.debugDescription)
         host.tap()
-        app.swipeDown(); app.swipeDown(); app.swipeDown()
-        XCTAssertEqual(app.textFields["hostAddress"].value as? String, "OrchardPane Paired Mock")
+        // Choosing a nearby device opens "Connect by address" with it filled in.
+        let address = app.textFields["hostAddress"]
+        for _ in 0..<4 where !address.exists { app.swipeUp() }
+        XCTAssertEqual(address.value as? String, "OrchardPane Paired Mock")
+        let options = app.buttons["Connection options"]
+        if !options.isHittable { app.swipeUp() }
+        options.tap()
         XCTAssertTrue(app.buttons.containing(NSPredicate(format: "label CONTAINS 'Connection security, Paired'")).firstMatch.exists)
     }
 
