@@ -31,9 +31,10 @@ impl PairingPrompt for AutoAccept {
 
 #[tokio::main]
 async fn main() {
-    let dir = std::env::args()
-        .nth(1)
-        .map_or_else(|| std::env::temp_dir().join("orchard-pair-host"), PathBuf::from);
+    let dir = std::env::args().nth(1).map_or_else(
+        || std::env::temp_dir().join("orchard-pair-host"),
+        PathBuf::from,
+    );
     std::fs::create_dir_all(&dir).unwrap();
     let runtime = Arc::new(DeviceRuntime::open_windows(&dir, "Study PC").unwrap());
     let acceptor = Arc::new(HostAcceptor::new(runtime, None, Arc::new(AutoAccept)));

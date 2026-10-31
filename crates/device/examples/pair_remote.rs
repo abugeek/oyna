@@ -2,6 +2,8 @@
 //!
 //! `cargo run -p orchardpane-device --example pair_remote -- 192.168.1.3 5901`
 
+#![allow(clippy::unwrap_used)]
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -73,7 +75,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("paired with {}", peer.name);
 
     let (mut tls, secrets) = connect_session(TcpStream::connect(&address).await?, &runtime).await?;
-    println!("device session open, host key {} bytes", secrets.host_key.len());
+    println!(
+        "device session open, host key {} bytes",
+        secrets.host_key.len()
+    );
     tls.write_all(&hello()).await?;
 
     let mut header = [0u8; 16];
@@ -83,7 +88,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let length = u32::from_be_bytes([header[12], header[13], header[14], header[15]]) as usize;
     let mut payload = vec![0u8; length];
     tls.read_exact(&mut payload).await?;
-    println!("first packet kind={kind} len={length} status={:?}", payload.first());
+    println!(
+        "first packet kind={kind} len={length} status={:?}",
+        payload.first()
+    );
     assert_eq!(kind, 2, "expected a hello ack");
     assert_eq!(payload[0], 0, "host refused the stream");
 
