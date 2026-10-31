@@ -107,17 +107,27 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
 
     private fun loadOrCreateKey(): SecretKey {
         (keyStore.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        // Prefer the discrete secure element when the phone has one; fall back
+        // to the normal Keystore key on devices without StrongBox.
+        return try {
+            generateKey(strongBox = true)
+        } catch (error: Exception) {
+            Log.i(TAG, "StrongBox unavailable; using the normal Keystore key", error)
+            generateKey(strongBox = false)
+        }
+    }
+
+    private fun generateKey(strongBox: Boolean): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEY_STORE)
-        generator.init(
-            KeyGenParameterSpec.Builder(
-                ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build(),
+        val builder = KeyGenParameterSpec.Builder(
+            ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+        if (strongBox) builder.setIsStrongBoxBacked(true)
+        generator.init(builder.build())
         return generator.generateKey()
     }
 

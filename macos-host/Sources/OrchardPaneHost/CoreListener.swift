@@ -145,8 +145,9 @@ final class CoreListener {
                     session: session,
                     fd: fd,
                     peer: peer,
-                    control: false,
+                    control: true,
                     keys: keys,
+                    controlDelay: true,
                     timeLimit: 3_600
                 )
                 return
@@ -209,6 +210,7 @@ final class CoreListener {
         peer: String,
         control: Bool,
         keys: SessionSecrets?,
+        controlDelay: Bool = false,
         timeLimit: TimeInterval? = nil,
         onReady: ((CoreTlsChannel) -> Void)? = nil
     ) throws {
@@ -239,6 +241,7 @@ final class CoreListener {
         }
         var flags: UInt8 = control ? 1 : 0
         if keys != nil { flags |= 2 }
+        if controlDelay { flags |= 4 }
         preamble.append(flags)
         if let keys {
             preamble.append(keys.mediaSecret)

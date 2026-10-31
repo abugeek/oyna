@@ -142,6 +142,7 @@ private func peerIPv4(_ fd: Int32) -> String? {
 struct PeerOverride {
     let address: String?
     let control: Bool
+    let controlDelay: Bool
     let mediaSecret: Data?
     let mediaNonce: Data?
     let peerKey: Data?
@@ -157,7 +158,7 @@ private func readPeerOverride(_ fd: Int32) -> PeerOverride? {
     if Data(magic) == Data("OPIP".utf8) {
         guard let consumed = readExact(fd, 8), consumed.count == 8 else { return nil }
         return PeerOverride(address: addressString(consumed.subdata(in: 4..<8)),
-                            control: true, mediaSecret: nil, mediaNonce: nil, peerKey: nil)
+                            control: true, controlDelay: false, mediaSecret: nil, mediaNonce: nil, peerKey: nil)
     }
     if Data(magic) == Data("OPI2".utf8) {
         guard let consumed = readExact(fd, 89), consumed.count == 89 else { return nil }
@@ -166,6 +167,7 @@ private func readPeerOverride(_ fd: Int32) -> PeerOverride? {
         return PeerOverride(
             address: addressString(consumed.subdata(in: 4..<8)),
             control: flags & 0x01 != 0,
+            controlDelay: flags & 0x04 != 0,
             mediaSecret: keys ? consumed.subdata(in: 9..<41) : nil,
             mediaNonce: keys ? consumed.subdata(in: 41..<57) : nil,
             peerKey: consumed.subdata(in: 57..<89)
@@ -399,6 +401,11 @@ final class ClientSession {
     private var peerOverride: String?
     /// Set from `--view-only` or the consent prompt; input and clipboard are ignored.
     private var viewOnly: Bool
+    /// One-off sessions get control only after this instant.
+    private var controlAfter: Date?
+    private var canControl: Bool {
+        !viewOnly && (controlAfter.map { Date() >= $0 } ?? true)
+    }
     private var selectedDisplayID: UInt32 = 0
     /// Negotiated audio encoding; nil while the client has audio off.
     /// Guarded by writeLock.
@@ -461,6 +468,9 @@ final class ClientSession {
         self.peerKey = override?.peerKey
         self.device = device
         self.viewOnly = options.viewOnly || (override != nil && !(override?.control ?? true))
+        self.controlAfter = override?.controlDelay == true
+            ? Date().addingTimeInterval(10)
+            : nil
     }
 
     func run() {
@@ -515,6 +525,8 @@ final class ClientSession {
         }
         if viewOnly {
             log("viewer is watch-only; input and clipboard are ignored")
+        } else if let controlAfter {
+            log("one-off viewer gets control after \(Int(controlAfter.timeIntervalSinceNow.rounded())) seconds")
         }
 
         do {
@@ -783,12 +795,12 @@ final class ClientSession {
 
             switch header.type {
             case .mouse:
-                if !viewOnly, let event = MouseEvent.parse(payload) {
+                if canControl, let event = MouseEvent.parse(payload) {
                     injector?.postMouse(event)
                     if options.mockStream != nil { log("MOCK MOUSE x=\(event.x) y=\(event.y) buttons=\(event.buttons) action=\(event.action.rawValue) scroll=\(event.scrollX),\(event.scrollY)") }
                 }
             case .key:
-                if !viewOnly, let event = KeyEvent.parse(payload) {
+                if canControl, let event = KeyEvent.parse(payload) {
                     injector?.postKey(event)
                     if options.mockStream != nil { log("MOCK KEY down=\(event.down) keysym=\(event.keysym)") }
                 }
@@ -856,7 +868,7 @@ final class ClientSession {
                     }
                 }
             case .clipboard:
-                guard !viewOnly, payload.count <= 65_536, let text = String(data: payload, encoding: .utf8) else { continue }
+                guard canControl, payload.count <= 65_536, let text = String(data: payload, encoding: .utf8) else { continue }
                 if options.mockStream == nil { HostClipboard.write(text) }
                 else { log("MOCK clipboard received bytes=\(payload.count)") }
             case .trust:
@@ -923,7 +935,7 @@ final class ClientSession {
                 log("client audio: \(encoding.map { $0.capabilityName } ?? "off")\(route)")
             }
         case .clipboardRead:
-            guard !viewOnly else { return }
+            guard canControl else { return }
             let text = options.mockStream == nil ? HostClipboard.read() : "OrchardPane mock clipboard"
             sendPacket(type: .clipboard, flags: 0, payload: OPV1Packet.clipboard(text).payload)
         case .selectDisplay:

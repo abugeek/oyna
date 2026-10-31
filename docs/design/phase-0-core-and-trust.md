@@ -349,11 +349,18 @@ What changed from the plan while building it, in the order it was built.
   iOS app pairs and streams in the Simulator against the same shared core. The
   Android host pairing dialog and a large-frame TLS send bug were found and
   fixed in this pass.
-- **Still open after M9.** The one-off control upgrade after 10 seconds is not
-  implemented; one-off sessions stay view-only for their whole hour. Windows
-  uses DPAPI with a Hello presence check rather than a TPM-backed wrapping key,
-  and the macOS headless fallback is a mode-0600 file key. Android Keystore and
-  Keychain presence gates are likewise not hardware-bound to the key. Generated
-  bindings are not committed; `crates/core-ffi/README.md` says how to produce
-  them.
+- **One-off control and room admin (M10).** When the host person allows control,
+  a one-off viewer is view-only for ten seconds and then may type, click and
+  use the clipboard; choosing "watch only" keeps it view-only for the hour. The
+  Android room panel now stores a salted admin PIN and requires it before
+  clearing room pairings. Android Keystore prefers StrongBox when the phone has
+  it and falls back to the normal hardware-backed Keystore key.
+- **Still open after M10.** The optional **Remember this device** convenience
+  is not exposed: one-off sessions are never stored, which is the safe default
+  the design requires. Windows uses DPAPI with a Hello presence check rather
+  than a CNG/TPM-wrapped AES key; the macOS headless fallback is a mode-0600
+  file key. A real-UI headless approval (rather than the `approve_remote`
+  probe), a two-Mac pass, and the desktop click-through remain verification
+  work. Generated bindings are not committed; `crates/core-ffi/README.md` says
+  how to produce them.
 

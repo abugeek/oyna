@@ -334,6 +334,7 @@ class ScreenHostService : Service() {
         var mediaSecret: ByteArray? = null
         var mediaNonce: ByteArray? = null
         var oneOff = false
+        var oneOffControl = false
         var input: InputStream = socket.getInputStream()
         var output: OutputStream = socket.getOutputStream()
         val core = deviceCore
@@ -369,10 +370,12 @@ class ScreenHostService : Service() {
             Log.i(TAG, "session peer key ${key?.size ?: 0} bytes")
             if (oneOff) {
                 Log.i(TAG, "one-off access request from an unknown device at $peer")
-                if (askOwner(peer.toString()) == "refuse") {
+                val answer = askOwner(peer.toString())
+                if (answer == "refuse") {
                     Log.w(TAG, "owner refused one-off access from $peer")
                     return
                 }
+                oneOffControl = answer == "control"
             } else {
                 val trusted = key?.let { candidate ->
                     runCatching {
@@ -411,7 +414,11 @@ class ScreenHostService : Service() {
             this.tls = tls
             this.mediaSecret = mediaSecret
             this.mediaNonce = mediaNonce
-            viewOnly = oneOff || settings().getBoolean(HostActivity.KEY_VIEW_ONLY, true)
+            viewOnly = (oneOff && !oneOffControl) ||
+                settings().getBoolean(HostActivity.KEY_VIEW_ONLY, true)
+            if (oneOffControl) {
+                controlAt = SystemClock.elapsedRealtime() + 10_000
+            }
         }
         try {
             val (kind, hello) = readPacket(input)
@@ -669,7 +676,7 @@ class ScreenHostService : Service() {
     }
 
     private fun handleMouse(session: ClientSession, payload: ByteArray) {
-        if (session.viewOnly || payload.size < 12) return
+        if (!session.canControl() || payload.size < 12) return
         val service = RemoteInputService.instance ?: return
         val b = ByteBuffer.wrap(payload)
         service.pointer(
@@ -679,7 +686,7 @@ class ScreenHostService : Service() {
     }
 
     private fun handleKey(session: ClientSession, payload: ByteArray) {
-        if (session.viewOnly || payload.size < 6) return
+        if (!session.canControl() || payload.size < 6) return
         val service = RemoteInputService.instance ?: return
         service.key(payload[0].toInt() != 0, ByteBuffer.wrap(payload).getInt(2).toLong() and 0xFFFFFFFFL)
     }
@@ -845,6 +852,11 @@ class ScreenHostService : Service() {
     ) {
         @Volatile var ready = false
         @Volatile var viewOnly = false
+        /** One-off control becomes available after this uptime; 0 means now. */
+        @Volatile var controlAt = 0L
+
+        fun canControl(): Boolean =
+            !viewOnly && (controlAt == 0L || SystemClock.elapsedRealtime() >= controlAt)
         @Volatile var audioOn = false
         @Volatile var address = ""
         var sender: Opv2Sender? = null

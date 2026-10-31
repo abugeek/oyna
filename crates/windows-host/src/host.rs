@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_core::{Permissions, Platform};
@@ -253,12 +253,15 @@ impl Drop for ViewerSlot {
 #[derive(Debug, Clone, Copy)]
 struct ViewerAccess {
     view_only: bool,
+    /// Input is ignored until this instant; one-off sessions get ten seconds.
+    control_after: Instant,
 }
 
 /// Applies `--view-only` and the optional consent prompt. `None` refuses.
 async fn authorize_viewer(peer: SocketAddr, args: &HostArgs) -> Option<ViewerAccess> {
     let mut access = ViewerAccess {
         view_only: args.view_only,
+        control_after: Instant::now(),
     };
     if args.require_consent {
         let decision = tokio::task::spawn_blocking(move || consent::ask(peer))
@@ -313,6 +316,7 @@ async fn handle_connection(
                     Some(&session.media_secret),
                     Some(&session.media_nonce),
                     view_only,
+                    None,
                     Some(&trust),
                 )
                 .await
@@ -335,6 +339,7 @@ async fn handle_connection(
                     None,
                     false,
                     None,
+                    None,
                 )
                 .await
             }
@@ -344,6 +349,7 @@ async fn handle_connection(
             }
             Ok(Accepted::OneOff(one)) => {
                 tracing::info!(%peer, "one-off access request from an unknown device");
+                let mut allow_control = false;
                 let allowed = if args.headless {
                     let Some(hub) = args.approvals.clone() else {
                         return Err(
@@ -358,7 +364,14 @@ async fn handle_connection(
                     );
                     hub.wait(&request).await
                 } else {
-                    consent::ask(peer) != consent::Decision::Deny
+                    match consent::ask(peer) {
+                        consent::Decision::Deny => false,
+                        consent::Decision::ViewOnly => true,
+                        consent::Decision::Control => {
+                            allow_control = true;
+                            true
+                        }
+                    }
                 };
                 if !allowed {
                     return Err("the host person refused one-off access".to_string());
@@ -372,7 +385,8 @@ async fn handle_connection(
                         slot.is_some(),
                         Some(&one.media_secret),
                         Some(&one.media_nonce),
-                        true,
+                        !allow_control,
+                        allow_control.then_some(Duration::from_secs(10)),
                         None,
                     ),
                 )
@@ -409,10 +423,22 @@ async fn handle_connection(
             None,
             false,
             None,
+            None,
         )
         .await
     } else {
-        admit_and_serve(stream, peer, &args, slot.is_some(), None, None, false, None).await
+        admit_and_serve(
+            stream,
+            peer,
+            &args,
+            slot.is_some(),
+            None,
+            None,
+            false,
+            None,
+            None,
+        )
+        .await
     }
 }
 
@@ -427,6 +453,7 @@ async fn admit_and_serve<S>(
     media_token: Option<&[u8; 32]>,
     media_nonce: Option<&[u8; orchardpane_transport::SESSION_NONCE_LEN]>,
     force_view_only: bool,
+    control_delay: Option<Duration>,
     trust: Option<&TrustSync>,
 ) -> Result<(), String>
 where
@@ -439,6 +466,9 @@ where
         return reject_with(stream, peer, ACK_STATUS_BUSY).await;
     };
     access.view_only |= force_view_only;
+    if let Some(delay) = control_delay {
+        access.control_after = Instant::now() + delay;
+    }
     serve_client(stream, peer, args, access, media_token, media_nonce, trust).await
 }
 
@@ -909,13 +939,10 @@ where
     );
 
     let mut injector = InputInjector::new(0, 0, width, height);
-    let permission = GuestPermission {
-        allow_mouse: !access.view_only,
-        allow_keyboard: !access.view_only,
-        allow_clipboard: !access.view_only,
-    };
     if access.view_only {
         tracing::info!(%peer, "viewer is watch-only; input and clipboard are ignored");
+    } else if access.control_after > Instant::now() {
+        tracing::info!(%peer, "one-off viewer gets control after the ten-second wait");
     }
     // Opt-in input diagnostics for end-to-end tests. Mouse movement is
     // high-rate, so only every 60th move is logged; clicks, wheel, and keys
@@ -941,6 +968,12 @@ where
         let (kind, payload) = match protocol::read_packet(&mut read_half).await {
             Ok(packet) => packet,
             Err(error) => break Err(format!("read packet: {error}")),
+        };
+        let control = !access.view_only && Instant::now() >= access.control_after;
+        let permission = GuestPermission {
+            allow_mouse: control,
+            allow_keyboard: control,
+            allow_clipboard: control,
         };
         if log_input {
             tracing::debug!(%peer, kind, length = payload.len(), "input packet");
@@ -1007,7 +1040,7 @@ where
                     injector.inject_key(event.down, event.keysym, &permission);
                 }
             }
-            TYPE_GAMEPAD if !access.view_only => {
+            TYPE_GAMEPAD if control => {
                 if let Some(event) = GamepadEvent::parse(&payload) {
                     if log_input {
                         tracing::debug!(
