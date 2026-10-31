@@ -72,7 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let stream = TcpStream::connect(&address).await?;
     let peer = pair_with(stream, &runtime, &Person).await?;
-    println!("paired with {}", peer.name);
+    println!("paired with {} (platform {:?})", peer.name, peer.platform);
 
     let (mut tls, secrets) = connect_session(TcpStream::connect(&address).await?, &runtime).await?;
     println!(

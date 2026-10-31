@@ -1,11 +1,17 @@
 package dev.orchardpane.mobile
 
 import android.content.Context
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
+import android.os.CancellationSignal
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Log
+import java.lang.ref.WeakReference
 import java.security.KeyStore
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -51,9 +57,48 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
     }
 
     override fun authenticate(reason: String) {
-        // The identity file is sealed to the app's Keystore key, which only the
-        // signed-in user's app can use. A biometric prompt for every add-device
-        // action is the next step; see docs/design/phase-0-core-and-trust.md.
+        val activity = DeviceCore.activity()
+        if (activity == null) {
+            // Background host service or no visible screen: the Keystore key
+            // is still scoped to this app and user.
+            return
+        }
+        val manager = activity.getSystemService(BiometricManager::class.java)
+        val allowed = BiometricManager.Authenticators.BIOMETRIC_WEAK or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        if (manager?.canAuthenticate(allowed) != BiometricManager.BIOMETRIC_SUCCESS) {
+            Log.w(TAG, "no biometric or device credential available; continuing")
+            return
+        }
+        val latch = CountDownLatch(1)
+        var verified = false
+        val cancellation = CancellationSignal()
+        val prompt = BiometricPrompt.Builder(activity)
+            .setTitle("Add a device")
+            .setSubtitle(reason)
+            .setAllowedAuthenticators(allowed)
+            .build()
+        val callback = object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                verified = true
+                latch.countDown()
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                Log.w(TAG, "unlock refused ($errorCode): $errString")
+                latch.countDown()
+            }
+        }
+        activity.runOnUiThread {
+            prompt.authenticate(cancellation, activity.mainExecutor, callback)
+        }
+        if (!latch.await(120, TimeUnit.SECONDS)) {
+            cancellation.cancel()
+            throw KeyStoreFailure.Denied()
+        }
+        if (!verified) {
+            throw KeyStoreFailure.Denied()
+        }
     }
 
     private fun loadOrCreateKey(): SecretKey {
@@ -73,6 +118,7 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
     }
 
     private companion object {
+        const val TAG = "OrchardMobile"
         const val KEY_STORE = "AndroidKeyStore"
         const val ALIAS = "orchardpane-device-wrap-v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
@@ -90,6 +136,15 @@ object DeviceCore {
 
     @Volatile
     private var core: Core? = null
+
+    @Volatile
+    private var currentActivity: WeakReference<android.app.Activity>? = null
+
+    fun attach(activity: android.app.Activity) {
+        currentActivity = WeakReference(activity)
+    }
+
+    fun activity(): android.app.Activity? = currentActivity?.get()
 
     fun get(context: Context): Core {
         core?.let { return it }

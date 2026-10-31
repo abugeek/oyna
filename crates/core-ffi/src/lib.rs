@@ -315,6 +315,7 @@ pub struct PairedPeer {
     pub public_key: Vec<u8>,
     pub device_id: Vec<u8>,
     pub name: String,
+    pub platform: Platform,
 }
 
 impl From<oc::PairedPeer> for PairedPeer {
@@ -323,6 +324,7 @@ impl From<oc::PairedPeer> for PairedPeer {
             public_key: p.public_key.to_vec(),
             device_id: p.device_id.as_bytes().to_vec(),
             name: p.name,
+            platform: p.platform.into(),
         }
     }
 }
@@ -624,9 +626,13 @@ impl Core {
         &self,
         channel_binding: Vec<u8>,
     ) -> Result<PairingStart, CoreError> {
-        let (session, message) =
-            oc::PairingSession::initiate(&self.identity, &self.info.name, key32(&channel_binding)?)
-                .map_err(|e| CoreError::Pairing(e.to_string()))?;
+        let (session, message) = oc::PairingSession::initiate_with_platform(
+            &self.identity,
+            &self.info.name,
+            self.info.platform.into(),
+            key32(&channel_binding)?,
+        )
+        .map_err(|e| CoreError::Pairing(e.to_string()))?;
         Ok(self.start(session, &message))
     }
 
@@ -644,9 +650,10 @@ impl Core {
                 .map_err(|e| CoreError::Offer(e.to_string()))?,
         }
         let commit = oc::Message::decode(&commit).map_err(|e| CoreError::Pairing(e.to_string()))?;
-        let (session, message) = oc::PairingSession::respond(
+        let (session, message) = oc::PairingSession::respond_with_platform(
             &self.identity,
             &self.info.name,
+            self.info.platform.into(),
             key32(&channel_binding)?,
             commit,
         )

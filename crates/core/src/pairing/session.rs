@@ -9,6 +9,7 @@ use super::derive::{
 use super::message::{validate_name, Message};
 use super::PairingError;
 use crate::identity::{verify, DeviceId, Identity, PUBLIC_KEY_LEN};
+use crate::trust::Platform;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
@@ -58,6 +59,8 @@ pub struct PairedPeer {
     pub public_key: [u8; PUBLIC_KEY_LEN],
     pub device_id: DeviceId,
     pub name: String,
+    /// The peer's operating system, as announced in the pairing messages.
+    pub platform: Platform,
 }
 
 /// One pairing exchange, from either side.
@@ -68,6 +71,7 @@ pub struct PairingSession {
     own: PartyData,
     own_nonce: [u8; 32],
     peer: Option<PartyData>,
+    peer_platform: Option<Platform>,
     peer_nonce: Option<[u8; 32]>,
     peer_commitment: [u8; 32],
     channel_binding: [u8; 32],
@@ -127,6 +131,16 @@ impl PairingSession {
         name: &str,
         channel_binding: [u8; 32],
     ) -> Result<(Self, Message), PairingError> {
+        Self::initiate_with_platform(identity, name, Platform::Unknown, channel_binding)
+    }
+
+    /// Like [`initiate`](Self::initiate), announcing this device's platform.
+    pub fn initiate_with_platform(
+        identity: &Identity,
+        name: &str,
+        platform: Platform,
+        channel_binding: [u8; 32],
+    ) -> Result<(Self, Message), PairingError> {
         validate_name(name)?;
         let (private, ephemeral) = new_ephemeral()?;
         let nonce = random::<32>()?;
@@ -139,6 +153,7 @@ impl PairingSession {
             public_key: own.public_key,
             ephemeral,
             name: own.name.clone(),
+            platform: platform.as_u8(),
             commitment: commitment(&own.as_ref(), &nonce),
         };
         let session = Self {
@@ -148,6 +163,7 @@ impl PairingSession {
             own,
             own_nonce: nonce,
             peer: None,
+            peer_platform: None,
             peer_nonce: None,
             peer_commitment: [0; 32],
             channel_binding,
@@ -169,11 +185,23 @@ impl PairingSession {
         channel_binding: [u8; 32],
         commit: Message,
     ) -> Result<(Self, Message), PairingError> {
+        Self::respond_with_platform(identity, name, Platform::Unknown, channel_binding, commit)
+    }
+
+    /// Like [`respond`](Self::respond), announcing this device's platform.
+    pub fn respond_with_platform(
+        identity: &Identity,
+        name: &str,
+        platform: Platform,
+        channel_binding: [u8; 32],
+        commit: Message,
+    ) -> Result<(Self, Message), PairingError> {
         validate_name(name)?;
         let Message::Commit {
             public_key,
             ephemeral,
             name: peer_name,
+            platform: peer_platform,
             commitment: peer_commitment,
         } = commit
         else {
@@ -196,6 +224,7 @@ impl PairingSession {
             public_key: own.public_key,
             ephemeral: own_ephemeral,
             name: own.name.clone(),
+            platform: platform.as_u8(),
             nonce,
         };
         let session = Self {
@@ -209,6 +238,7 @@ impl PairingSession {
                 ephemeral,
                 name: peer_name,
             }),
+            peer_platform: Some(Platform::from_u8(peer_platform)),
             peer_nonce: None,
             peer_commitment,
             channel_binding,
@@ -253,6 +283,7 @@ impl PairingSession {
                     public_key,
                     ephemeral,
                     name,
+                    platform,
                     nonce,
                 },
             ) => {
@@ -270,6 +301,7 @@ impl PairingSession {
                     ephemeral,
                     name,
                 });
+                self.peer_platform = Some(Platform::from_u8(platform));
                 self.peer_nonce = Some(nonce);
                 self.derive()?;
                 Ok(Some(Message::Reveal {
@@ -413,7 +445,14 @@ impl PairingSession {
             public_key: peer.public_key,
             device_id: DeviceId::from_public_key(&peer.public_key),
             name: peer.name.clone(),
+            platform: self.peer_platform.unwrap_or(Platform::Unknown),
         })
+    }
+
+    /// The peer's platform, once its commit/response has arrived.
+    #[must_use]
+    pub fn peer_platform(&self) -> Option<Platform> {
+        self.peer_platform
     }
 
     fn ensure_undecided(&self) -> Result<(), PairingError> {
@@ -610,6 +649,7 @@ mod tests {
             public_key: public_key_of(&mallory.identity),
             ephemeral,
             name,
+            platform: 0,
             commitment,
         };
         let (mut responder, response) =
@@ -641,6 +681,7 @@ mod tests {
             public_key: public_key_of(&mallory.identity),
             ephemeral,
             name,
+            platform: 0,
             nonce,
         };
         let reveal = initiator.handle(&a.identity, forged).unwrap().unwrap();
@@ -745,6 +786,7 @@ mod tests {
             public_key: public_key_of(&a.identity),
             ephemeral: [0; 32],
             name: "Mac mini".into(),
+            platform: 0,
             commitment: [0; 32],
         };
         assert_eq!(
@@ -770,7 +812,7 @@ mod tests {
         trailing.push(0);
         assert!(Message::decode(&trailing).is_err());
         let mut bad_version = good.clone();
-        bad_version[0] = 2;
+        bad_version[0] = 3;
         assert!(Message::decode(&bad_version).is_err());
         let mut bad_tag = good;
         bad_tag[1] = 99;
@@ -793,5 +835,36 @@ mod tests {
         ] {
             assert_eq!(Message::decode(&message.encode()).unwrap(), message);
         }
+    }
+
+    #[test]
+    fn pairing_messages_carry_the_peer_platform() {
+        let (a, b) = (device(), device());
+        let (mut initiator, commit) = PairingSession::initiate_with_platform(
+            &a.identity,
+            "Mac mini",
+            Platform::MacOs,
+            CHANNEL,
+        )
+        .unwrap();
+        let (mut responder, response) = PairingSession::respond_with_platform(
+            &b.identity,
+            "Windows PC",
+            Platform::Windows,
+            CHANNEL,
+            commit,
+        )
+        .unwrap();
+        assert_eq!(initiator.peer_platform(), None);
+        assert_eq!(responder.peer_platform(), Some(Platform::MacOs));
+        let reveal = initiator.handle(&a.identity, response).unwrap().unwrap();
+        responder.handle(&b.identity, reveal).unwrap();
+        assert_eq!(initiator.peer_platform(), Some(Platform::Windows));
+        let confirm_a = initiator.accept(&a.identity).unwrap();
+        responder.handle(&b.identity, confirm_a).unwrap();
+        let confirm_b = responder.accept(&b.identity).unwrap();
+        initiator.handle(&a.identity, confirm_b).unwrap();
+        assert_eq!(initiator.paired_peer().unwrap().platform, Platform::Windows);
+        assert_eq!(responder.paired_peer().unwrap().platform, Platform::MacOs);
     }
 }

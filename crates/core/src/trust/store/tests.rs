@@ -45,6 +45,7 @@ impl Node {
             public_key: self.key(),
             device_id: self.identity.device_id(),
             name: name.to_owned(),
+            platform: Platform::Unknown,
         }
     }
 

@@ -8,7 +8,7 @@ use super::PairingError;
 use crate::identity::{PUBLIC_KEY_LEN, SIGNATURE_LEN};
 
 /// Pairing protocol version carried in every message.
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 /// Longest device name, in bytes.
 pub const MAX_NAME_LEN: usize = 64;
 
@@ -27,6 +27,8 @@ pub enum Message {
         public_key: [u8; PUBLIC_KEY_LEN],
         ephemeral: [u8; 32],
         name: String,
+        /// The sender's operating system, shown next to its name.
+        platform: u8,
         commitment: [u8; 32],
     },
     /// Responder to initiator: identity, ephemeral key and random value.
@@ -34,6 +36,7 @@ pub enum Message {
         public_key: [u8; PUBLIC_KEY_LEN],
         ephemeral: [u8; 32],
         name: String,
+        platform: u8,
         nonce: [u8; 32],
     },
     /// Initiator to responder: the committed random value.
@@ -78,6 +81,7 @@ impl Message {
                 public_key,
                 ephemeral,
                 name,
+                platform,
                 commitment,
             } => {
                 out.push(TAG_COMMIT);
@@ -85,11 +89,13 @@ impl Message {
                 out.extend_from_slice(ephemeral);
                 out.extend_from_slice(commitment);
                 push_name(&mut out, name);
+                out.push(*platform);
             }
             Self::Response {
                 public_key,
                 ephemeral,
                 name,
+                platform,
                 nonce,
             } => {
                 out.push(TAG_RESPONSE);
@@ -97,6 +103,7 @@ impl Message {
                 out.extend_from_slice(ephemeral);
                 out.extend_from_slice(nonce);
                 push_name(&mut out, name);
+                out.push(*platform);
             }
             Self::Reveal { nonce } => {
                 out.push(TAG_REVEAL);
@@ -123,12 +130,14 @@ impl Message {
                 ephemeral: reader.array()?,
                 commitment: reader.array()?,
                 name: reader.name()?,
+                platform: reader.byte()?,
             },
             TAG_RESPONSE => Self::Response {
                 public_key: reader.array()?,
                 ephemeral: reader.array()?,
                 nonce: reader.array()?,
                 name: reader.name()?,
+                platform: reader.byte()?,
             },
             TAG_REVEAL => Self::Reveal {
                 nonce: reader.array()?,

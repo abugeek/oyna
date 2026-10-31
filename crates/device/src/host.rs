@@ -232,9 +232,10 @@ impl HostAcceptor {
             Message::Commit { .. } => return Err(DeviceError::IdentityMismatch),
             _ => return Err(DeviceError::Protocol("expected a commit")),
         }
-        let (mut session, response) = PairingSession::respond(
+        let (mut session, response) = PairingSession::respond_with_platform(
             self.runtime.identity(),
             self.runtime.name(),
+            self.runtime.platform(),
             binding,
             commit,
         )?;

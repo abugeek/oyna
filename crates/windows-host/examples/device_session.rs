@@ -54,6 +54,7 @@ fn peer_of(runtime: &DeviceRuntime, name: &str) -> PairedPeer {
         public_key: key,
         device_id: DeviceId::from_public_key(&key),
         name: name.to_string(),
+        platform: Platform::Windows,
     }
 }
 

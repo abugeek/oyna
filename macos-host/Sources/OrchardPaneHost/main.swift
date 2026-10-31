@@ -5,6 +5,7 @@ import CoreMedia
 import CoreGraphics
 import CoreVideo
 import ScreenCaptureKit
+import OrchardStreamCore
 
 let hostVersion = "0.1.0"
 
@@ -60,6 +61,10 @@ struct HostOptions {
     var pairDevice: Bool = false
     /// Accept the next comparison without asking; for the test rig only.
     var acceptPairing: Bool = false
+    /// Print the trusted-device group and exit.
+    var listDevices: Bool = false
+    /// Revoke a trusted device by name and exit.
+    var revokeDevice: String?
     /// Simultaneous viewers. Each runs its own capture and encoder.
     var maxViewers: Int = 4
     /// Ask the person at this Mac before serving each viewer.
@@ -100,6 +105,8 @@ struct HostOptions {
                           viewers pair by comparing a code, no long code needed
       --pair-device       open a device-pairing offer at startup for two minutes
       --accept-pairing    accept the next comparison without asking (test rig only)
+      --list-devices      print the trusted-device group for --device-dir and exit
+      --revoke-device NAME  revoke a trusted device by name and exit
       --max-viewers N     simultaneous viewers, one capture+encoder each (default 4, max 8)
       --require-consent   ask at this Mac before serving each viewer
       --view-only         viewers can watch but not control
@@ -239,6 +246,10 @@ struct HostOptions {
                 options.pairDevice = true
             case "--accept-pairing":
                 options.acceptPairing = true
+            case "--list-devices":
+                options.listDevices = true
+            case "--revoke-device":
+                options.revokeDevice = try nextValue(argument)
             case "--pairing-pin":
                 throw HostError.unsupported("--pairing-pin was removed because PIN pairing was not secure; use --pairing-key-file")
             case "--max-viewers":
@@ -549,6 +560,30 @@ if options.help {
 if options.listDisplays {
     printDisplays()
     exit(0)
+}
+
+if options.listDevices || options.revokeDevice != nil {
+    do {
+        let directory = options.deviceDir.map { URL(fileURLWithPath: $0) }
+        let device = try CoreDevice(dataDir: directory)
+        if let name = options.revokeDevice {
+            guard let target = try device.core.trustedDevices().first(where: { $0.name == name }) else {
+                fputs("orchardpane-host: no trusted device named \(name)\n", stderr)
+                exit(1)
+            }
+            _ = try device.core.revoke(publicKey: target.publicKey)
+            print("revoked \(name)")
+        } else {
+            for trusted in try device.core.trustedDevices() {
+                let origin = trusted.introducedBy == nil ? "paired" : "introduced"
+                print("\(trusted.name)\t\(trusted.platform)\t\(origin)\t\(trusted.permissions)")
+            }
+        }
+        exit(0)
+    } catch {
+        fputs("orchardpane-host: device store: \(error)\n", stderr)
+        exit(1)
+    }
 }
 
 if options.selftest {

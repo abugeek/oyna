@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import Security
 
 /// Why the shared core could not be opened or asked to do something.
@@ -50,9 +51,28 @@ public final class KeychainKeyStore: PlatformKeyStore, @unchecked Sendable {
     }
 
     public func authenticate(reason: String) throws {
-        // The key is sealed to this device and this app's Keychain item. A
-        // LocalAuthentication prompt for every add-device action is the next
-        // step; see docs/design/phase-0-core-and-trust.md.
+        let context = LAContext()
+        context.localizedCancelTitle = "Do Not Add"
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            // Headless hosts and SSH sessions have no unlock UI. The Keychain
+            // item (or the file fallback) is still bound to this device.
+            FileHandle.standardError.write(
+                Data("[device] no device unlock available (\(error?.localizedDescription ?? "unknown")); continuing\n".utf8))
+            return
+        }
+        let semaphore = DispatchSemaphore(value: 0)
+        var allowed = false
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
+            allowed = success
+            semaphore.signal()
+        }
+        if semaphore.wait(timeout: .now() + 120) == .timedOut {
+            throw KeyStoreFailure.Denied
+        }
+        if !allowed {
+            throw KeyStoreFailure.Denied
+        }
     }
 
     private func wrappingKey() throws -> SymmetricKey {

@@ -94,8 +94,33 @@ impl KeyStore for DpapiKeyStore {
         Ok(take(&output))
     }
 
-    fn authenticate(&self, _reason: &str) -> Result<(), KeyStoreError> {
-        Ok(())
+    fn authenticate(&self, reason: &str) -> Result<(), KeyStoreError> {
+        use windows::core::HSTRING;
+        use windows::Security::Credentials::UI::{
+            UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
+        };
+
+        let availability = UserConsentVerifier::CheckAvailabilityAsync()
+            .and_then(|operation| operation.join())
+            .map_err(|error| KeyStoreError::Unavailable(error.to_string()))?;
+        if availability != UserConsentVerifierAvailability::Available {
+            tracing::warn!(
+                ?availability,
+                "Windows Hello is not available; adding a device without a prompt"
+            );
+            return Ok(());
+        }
+        let result = UserConsentVerifier::RequestVerificationAsync(&HSTRING::from(reason))
+            .and_then(|operation| operation.join())
+            .map_err(|error| KeyStoreError::Unavailable(error.to_string()))?;
+        match result {
+            UserConsentVerificationResult::Verified => Ok(()),
+            UserConsentVerificationResult::Canceled => Err(KeyStoreError::Denied),
+            other => {
+                tracing::warn!(?other, "Windows Hello refused the unlock");
+                Err(KeyStoreError::Denied)
+            }
+        }
     }
 }
 

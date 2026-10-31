@@ -300,6 +300,13 @@ impl TrustStore {
             return Err(TrustError::SelfReference);
         }
         self.keystore.authenticate("Add a device")?;
+        // The pairing messages announce the peer's platform; the argument is
+        // kept for callers that learn it another way (the upgrade exchange).
+        let platform = if peer.platform == Platform::Unknown {
+            platform
+        } else {
+            peer.platform
+        };
         let permissions = match kind {
             DeviceKind::Personal => Permissions::ALL_PERSONAL,
             DeviceKind::Room => Permissions::ROOM,

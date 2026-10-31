@@ -131,6 +131,7 @@ impl UpgradeHello {
                 public_key: self.public_key,
                 device_id: DeviceId::from_public_key(&self.public_key),
                 name: self.name.clone(),
+                platform: self.platform,
             },
             self.platform,
         ))

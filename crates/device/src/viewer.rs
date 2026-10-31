@@ -95,7 +95,12 @@ async fn run_pairing(
     let binding = pairing_channel_binding(&**connection)?;
 
     let identity = runtime.identity();
-    let (mut session, commit) = PairingSession::initiate(identity, runtime.name(), binding)?;
+    let (mut session, commit) = PairingSession::initiate_with_platform(
+        identity,
+        runtime.name(),
+        runtime.platform(),
+        binding,
+    )?;
     frame::write(&mut tls, &commit.encode()).await?;
 
     let response = Message::decode(&frame::read(&mut tls).await?)?;

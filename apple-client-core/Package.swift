@@ -24,6 +24,7 @@ let package = Package(
             path: "Sources/OrchardStreamCore",
             linkerSettings: [
                 .unsafeFlags([rustRelease + "/liborchardpane_core_ffi.a"]),
+                .linkedFramework("LocalAuthentication"),
                 .linkedFramework("Security")
             ]
         ),
