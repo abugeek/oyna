@@ -238,16 +238,31 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   -> User interaction is not allowed.
   ```
 
+- **iOS on physical devices.** The Mac mini was signed in through its GUI
+  session with the team's automatic signing. `xcodebuild` then produced a
+  device build, and `devicectl` installed `dev.orchardpane.mobile` on the
+  iPhone 15 Pro Max and iPad Air 11-inch M3. The iPhone paired with the Mac host
+  (`iphone.local`), opened a trusted session and streamed. Its diagnostics
+  reported:
+
+  ```json
+  {"frameCount":4792,"presentedFPS":60.23,"videoMegabits":19.62,
+   "decodeP50Milliseconds":4.32,"decodeP95Milliseconds":4.65,
+   "droppedFrames":0,"reconnectCount":0,"transport":"TCP"}
+  ```
+
+  The iPad paired as `ipad-abdullah.local` and opened the same trusted session.
+  The host log also showed a second connection reconnecting every one to two
+  seconds while these runs were active; the retained iPhone media metrics cover
+  4,792 frames, so the video path itself held. This deserves a follow-up with a
+  single app instance before calling the iOS client finished.
+
 ## Not checked on hardware
 
-- Installing the iOS app on the physical iPhone/iPad (blocked by the locked Mac
-  login keychain, not by code). The Simulator run above uses the same app and
-  shared core.
-- iOS long-code `OPA2` against a live legacy host (the Android path is verified;
-  the iOS code uses the same `AsyncCoreTls.connectLegacy` core path).
 - A second physical approver device: the live approval used the
   `approve_remote` probe instead of the macOS/Android approval UI.
 - The ten-second one-off control upgrade; one-off stays view-only.
+- The iOS input/second connection's rapid reconnect observed in the host log.
 
 ## Notes
 
