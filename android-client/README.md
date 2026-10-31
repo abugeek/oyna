@@ -74,6 +74,13 @@ would add a composition layer without helping the video/IME path.
   growth is visible without guessing.
 - Optional pinned TLS 1.3 pairing (`TLS` / `TLS ON`): certificate pin plus
   `OPA1` token, with AES-256-GCM authenticated OPV2 when the host supports it.
+- Trusted-device pairing through the shared core: the app and the host show the
+  same six digits and four-slot emblem, both people confirm, and later sessions
+  use mutual TLS with no code. The compare dialog is opened from the `TLS`
+  dialog with **Pair this device**; the host must have an offer open. Sessions
+  and their media keys come from `orchardpane-core` through UniFFI, because
+  `SSLSocket` exposes no TLS exporter. Hosts without device pairing still use
+  the long code or plain transport.
 - Host capabilities (`HostFeatures` JSON): audio, clipboard, displays, and
   adaptive frame-rate support.
 - 48 kHz mono/stereo PCM playback from OPV1 type 13 packets and a mute toggle.
@@ -92,7 +99,7 @@ Requirements:
 - Android SDK platform 37.0 (compileSdk 37; targetSdk 36)
 - Gradle 9.7.1 (the checked-in wrapper downloads it)
 - AGP 9.4.1 and Kotlin 2.4.21
-- Rust + Android NDK 28 and `cargo-ndk` for OPV2/UDP:
+- Rust + Android NDK 28 and `cargo-ndk` for OPV2/UDP and the shared core:
 
 ```bash
 cargo install cargo-ndk --locked
@@ -103,7 +110,8 @@ disabled (`android.builtInKotlin=false`) and the pre-9 DSL is enabled
 (`android.newDsl=false`) so the latest Kotlin Gradle plugin can be used until it
 supports AGP 9's new DSL.
 
-Build the native transport before the APK (the generated `jniLibs` are not
+Build the native transport, the core library and the generated UniFFI Kotlin
+bridge before the APK (the generated `jniLibs` and `uniffi/` sources are not
 checked in):
 
 ```powershell
@@ -117,6 +125,13 @@ export ANDROID_NDK_HOME="$HOME/Library/Android/sdk/ndk/28.2.13676358"
 cargo ndk -t x86_64 -t arm64-v8a \
   -o android-client/app/src/main/jniLibs \
   build -p orchardpane-transport --features android-jni --release
+cargo ndk -t x86_64 -t arm64-v8a \
+  -o android-client/app/src/main/jniLibs \
+  build -p orchardpane-core-ffi --release
+cargo build -p orchardpane-core-ffi
+cargo run -p orchardpane-core-ffi --features bindgen --bin uniffi-bindgen -- \
+  generate --library target/debug/liborchardpane_core_ffi.dylib \
+  --language kotlin --out-dir android-client/app/src/main/java
 ```
 
 Then:

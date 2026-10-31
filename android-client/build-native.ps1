@@ -1,4 +1,4 @@
-# Builds the shared Rust OPV2 receiver for Android.
+# Builds the shared Rust libraries and Kotlin bindings for Android.
 # Requires Rust, Android NDK 28, and `cargo install cargo-ndk --locked`.
 $ErrorActionPreference = "Stop"
 
@@ -16,10 +16,23 @@ if (-not $env:ANDROID_NDK_HOME) {
 $repo = Split-Path -Parent $PSScriptRoot
 Push-Location $repo
 try {
-    cargo ndk -t x86_64 -t arm64-v8a `
-        -o (Join-Path $PSScriptRoot "app\src\main\jniLibs") `
+    $jni = Join-Path $PSScriptRoot "app\src\main\jniLibs"
+    cargo ndk -t x86_64 -t arm64-v8a -o $jni `
         build -p orchardpane-transport --features android-jni --release
-    if ($LASTEXITCODE -ne 0) { throw "cargo ndk failed with $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) { throw "cargo ndk (transport) failed with $LASTEXITCODE" }
+
+    cargo ndk -t x86_64 -t arm64-v8a -o $jni `
+        build -p orchardpane-core-ffi --release
+    if ($LASTEXITCODE -ne 0) { throw "cargo ndk (core-ffi) failed with $LASTEXITCODE" }
+
+    # UniFFI generates the Kotlin bridge for the host build machine, then the
+    # Android build compiles it against the .so files above.
+    cargo build -p orchardpane-core-ffi
+    if ($LASTEXITCODE -ne 0) { throw "cargo build (core-ffi) failed with $LASTEXITCODE" }
+    cargo run -p orchardpane-core-ffi --features bindgen --bin uniffi-bindgen -- `
+        generate --library (Join-Path $repo "target\debug\orchardpane_core_ffi.dll") `
+        --language kotlin --out-dir (Join-Path $PSScriptRoot "app\src\main\java")
+    if ($LASTEXITCODE -ne 0) { throw "uniffi-bindgen failed with $LASTEXITCODE" }
 }
 finally {
     Pop-Location

@@ -10,4 +10,5 @@ __pycache__/
 *.pyc
 .tmp/
 android-client/app/src/main/jniLibs/
+android-client/app/src/main/java/uniffi/
 archive/

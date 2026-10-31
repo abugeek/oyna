@@ -1,0 +1,56 @@
+//! A Windows host that accepts the pairing comparison automatically, for
+//! trying the Android/desktop viewers without clicking the host dialog.
+//!
+//! `cargo run -p orchardpane-windows-host --example pair_host -- <device-dir>`
+
+#![cfg(target_os = "windows")]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use orchardpane_device::{DeviceRuntime, HostAcceptor, PairingPrompt, PairingRequest};
+use orchardpane_windows_host::{run_with_shutdown, HostArgs};
+
+struct AutoAccept;
+
+impl PairingPrompt for AutoAccept {
+    fn confirm<'a>(
+        &'a self,
+        request: PairingRequest,
+    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+        println!(
+            "pairing request from {}: {} (accepted automatically)",
+            request.peer_name, request.digits
+        );
+        Box::pin(async { true })
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let dir = std::env::args()
+        .nth(1)
+        .map_or_else(|| std::env::temp_dir().join("orchard-pair-host"), PathBuf::from);
+    std::fs::create_dir_all(&dir).unwrap();
+    let runtime = Arc::new(DeviceRuntime::open_windows(&dir, "Study PC").unwrap());
+    let acceptor = Arc::new(HostAcceptor::new(runtime, None, Arc::new(AutoAccept)));
+    acceptor.open_pairing_offer();
+    println!(
+        "host ready in {} on port 5901 with a pairing offer open",
+        dir.display()
+    );
+    let args = HostArgs {
+        bind: "0.0.0.0".to_string(),
+        port: 5901,
+        opus: false,
+        device: Some(acceptor),
+        ..HostArgs::default()
+    };
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    if let Err(error) = run_with_shutdown(args, rx).await {
+        eprintln!("host: {error}");
+    }
+}

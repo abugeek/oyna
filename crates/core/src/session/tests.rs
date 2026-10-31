@@ -429,6 +429,21 @@ fn stream_sessions_carry_plaintext_and_exporter_keys() {
     let record = server.send(b"pong").unwrap();
     assert_eq!(client.receive(&record).unwrap(), Vec::<u8>::new());
     assert_eq!(client.read(16), b"pong");
+
+    // A socket read is larger than rustls's deframer buffer: feeding it whole
+    // must still decode, not fail with "message buffer full".
+    let large = vec![0x5au8; 64 * 1024];
+    let record = client.send(&large).unwrap();
+    assert_eq!(server.receive(&record).unwrap(), Vec::<u8>::new());
+    let mut received = Vec::new();
+    loop {
+        let chunk = server.read(16 * 1024);
+        if chunk.is_empty() {
+            break;
+        }
+        received.extend_from_slice(&chunk);
+    }
+    assert_eq!(received, large);
 }
 
 #[test]

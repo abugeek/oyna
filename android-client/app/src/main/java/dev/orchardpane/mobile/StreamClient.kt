@@ -38,7 +38,10 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
 import kotlin.random.Random
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import uniffi.orchardpane_core_ffi.Core
+import uniffi.orchardpane_core_ffi.TlsSession
 
 /**
  * OPV1 TCP client for the OrchardStream host.
@@ -60,6 +63,8 @@ class StreamClient(
     private val requestedHeight: Int = 720,
     @Volatile private var requestedBitrateKbps: Int = 6_000,
     private val requestedQualityPercent: Int = 72,
+    /** The shared device identity and trust store; null keeps the plain/legacy path. */
+    private val deviceCore: Core? = null,
 ) {
     data class Frame(
         val data: ByteArray,
@@ -296,6 +301,18 @@ class StreamClient(
     @Volatile
     private var output: OutputStream? = null
 
+    /** The core TLS session for a trusted-device connection, or null for plain/long-code. */
+    @Volatile
+    private var tlsSession: TlsSession? = null
+
+    /** Exporter media secret for the current device session. */
+    @Volatile
+    private var coreMediaSecret: ByteArray? = null
+
+    /** Exporter media nonce for the current device session. */
+    @Volatile
+    private var coreMediaNonce: ByteArray? = null
+
     @Volatile
     private var connected = false
 
@@ -386,6 +403,32 @@ class StreamClient(
         opusDecoder?.close()
         audio.close()
     }
+
+    /**
+     * Pairs this device with the host by comparing a code. The host must have an
+     * offer open (its person pressed "Add a device"). Returns false when the
+     * person declined.
+     */
+    suspend fun pairDevice(confirm: suspend (PairingComparison) -> Boolean): Boolean =
+        withContext(Dispatchers.IO) {
+            val core = deviceCore ?: throw IOException("device identity is unavailable")
+            val target = InetSocketAddress(host, port)
+            val raw = Socket().apply {
+                tcpNoDelay = true
+                connect(target, 4_000)
+                soTimeout = 20_000
+            }
+            try {
+                val pairedNow = CoreTls.pair(core, raw, host, confirm)
+                if (pairedNow) {
+                    _status.value = "paired with $host"
+                    Log.i(TAG, "device paired with $host")
+                }
+                pairedNow
+            } finally {
+                runCatching { raw.close() }
+            }
+        }
 
     /**
      * Forces a fresh handshake after Wi-Fi/cellular or access-point changes.
@@ -626,6 +669,7 @@ class StreamClient(
         val target = InetSocketAddress(host, port)
         val candidate: Socket
         val input: DataInputStream
+        var deviceTls: TlsSession? = null
         if (pairing != null) {
             val raw = Socket().apply {
                 tcpNoDelay = true
@@ -640,22 +684,54 @@ class StreamClient(
             authenticatePairing(secure, input)
             candidate = secure
         } else {
-            candidate = Socket().apply {
-                tcpNoDelay = true
-                connect(target, 4_000)
-                soTimeout = 15_000
+            var secure: TlsSession? = null
+            if (deviceCore != null) {
+                val raw = Socket().apply {
+                    tcpNoDelay = true
+                    connect(target, 4_000)
+                    soTimeout = 15_000
+                }
+                socket = raw
+                secure = try {
+                    CoreTls.connect(deviceCore, raw, pairing = false)
+                } catch (error: Exception) {
+                    Log.i(TAG, "no trusted-device session; trying the plain protocol", error)
+                    runCatching { raw.close() }
+                    socket = null
+                    null
+                }
             }
-            socket = candidate
-            input = DataInputStream(BufferedInputStream(candidate.getInputStream()))
+            if (secure != null) {
+                val keys = secure.sessionKeys()
+                deviceTls = secure
+                coreMediaSecret = keys.mediaSecret
+                coreMediaNonce = keys.nonce
+                candidate = socket ?: throw IOException("stream closed during TLS setup")
+                input = DataInputStream(BufferedInputStream(TlsInput(candidate, secure)))
+            } else {
+                candidate = Socket().apply {
+                    tcpNoDelay = true
+                    connect(target, 4_000)
+                    soTimeout = 15_000
+                }
+                socket = candidate
+                input = DataInputStream(BufferedInputStream(candidate.getInputStream()))
+            }
         }
+        val activeTls = deviceTls
+        tlsSession = activeTls
         synchronized(lock) {
-            output = candidate.getOutputStream()
+            output = if (activeTls != null) {
+                TlsOutput(candidate, activeTls)
+            } else {
+                candidate.getOutputStream()
+            }
             connected = true
         }
-        _status.value = if (pairing != null) {
-            "connected $host:$port (pinned TLS 1.3)"
-        } else {
-            "connected $host:$port"
+        _status.value = when {
+            pairing != null -> "connected $host:$port (pinned TLS 1.3)"
+            activeTls != null -> "connected $host:$port (trusted device)"
+            else -> "connected $host:$port"
         }
         handshakeComplete = false
         waitingForKeyframe = false
@@ -719,8 +795,10 @@ class StreamClient(
         if (lastUdpTransport) {
             val datagram = udpSocket
             val receiver = udpReceiver
-            val nonce = lastSessionNonce
-            val token = pairing?.token
+            // A device session uses the TLS exporter values; a long-code session
+            // uses the token and the nonce the host chose in the ack.
+            val token = pairing?.token ?: coreMediaSecret
+            val nonce = coreMediaNonce ?: lastSessionNonce
             if (receiver != null && nonce != null && token != null) {
                 // The receiver was built before the hello; key it for this session before
                 // any datagram arrives.
@@ -1337,7 +1415,11 @@ class StreamClient(
                 // media keys (docs/design/opv2-session-keys.md).
                 writeByte(
                     (if (hasUdp) 2 else 0) or
-                        (if (hasUdp && pairing?.token != null) HELLO_SESSION_KEYS else 0),
+                        (if (hasUdp && (pairing?.token != null || coreMediaSecret != null)) {
+                            HELLO_SESSION_KEYS
+                        } else {
+                            0
+                        }),
                 )
                 writeShort(width)
                 writeShort(height)
@@ -1408,6 +1490,11 @@ class StreamClient(
         synchronized(lock) {
             output = null
         }
+        val runningTls = tlsSession
+        tlsSession = null
+        coreMediaSecret = null
+        coreMediaNonce = null
+        CoreTls.close(runningTls)
         val runningUdp = udpJob
         udpJob = null
         runningUdp?.cancel()

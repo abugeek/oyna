@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.app.AlertDialog
+import android.app.ProgressDialog
 import android.graphics.Color
 import android.graphics.SurfaceTexture
 import android.graphics.Typeface
@@ -48,11 +49,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -531,6 +535,7 @@ class MainActivity : ComponentActivity() {
             requestedHeight = quality.height,
             requestedBitrateKbps = quality.bitrateKbps,
             requestedQualityPercent = quality.qualityPercent,
+            deviceCore = runCatching { DeviceCore.get(this) }.getOrNull(),
         )
         val initialJitterMs = when {
             quality.maxJitterMs <= 80 -> 20L
@@ -1376,16 +1381,31 @@ class MainActivity : ComponentActivity() {
             textSize = 13f
             setPadding(32.dp, 12.dp, 32.dp, 12.dp)
         }
-        val dialog = AlertDialog.Builder(this)
+        var dialog: AlertDialog? = null
+        val pairButton = Button(this).apply {
+            text = "Pair this device (compare a code)"
+            setOnClickListener {
+                dialog?.dismiss()
+                pairThisDevice()
+            }
+        }
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32.dp, 12.dp, 32.dp, 12.dp)
+            addView(input)
+            addView(pairButton)
+        }
+        val created = AlertDialog.Builder(this)
             .setTitle(R.string.pairing_title)
             .setMessage(R.string.pairing_help)
-            .setView(input)
+            .setView(layout)
             .setPositiveButton(R.string.pairing_apply, null)
             .setNeutralButton(R.string.pairing_clear, null)
             .setNegativeButton(android.R.string.cancel, null)
             .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        dialog = created
+        created.setOnShowListener {
+            created.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val code = input.text.toString().trim()
                 if (PairingKey.parse(code) == null) {
                     Toast.makeText(
@@ -1397,24 +1417,119 @@ class MainActivity : ComponentActivity() {
                 }
                 pairingCode = code
                 updatePairingButton()
-                dialog.dismiss()
+                created.dismiss()
                 Log.i("OrchardMobile", "pinned TLS pairing enabled")
                 restartSession()
             }
             if (pairingCode == null) {
-                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).visibility = View.GONE
+                created.getButton(AlertDialog.BUTTON_NEUTRAL).visibility = View.GONE
             } else {
-                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                created.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                     pairingCode = null
                     updatePairingButton()
-                    dialog.dismiss()
+                    created.dismiss()
                     Log.i("OrchardMobile", "pinned TLS pairing cleared")
                     restartSession()
                 }
             }
         }
-        dialog.show()
+        created.show()
     }
+
+    /**
+     * Trusted-device pairing: the host shows the same six digits and emblem.
+     * The host must have its pairing offer open first.
+     */
+    private fun pairThisDevice() {
+        val active = client
+        if (active == null) {
+            Toast.makeText(this, "Connect to the host first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            val progress = ProgressDialog(this@MainActivity).apply {
+                setMessage("Waiting for the host to compare the code…")
+                setCancelable(false)
+                show()
+            }
+            try {
+                val paired = active.pairDevice { comparison -> askPairingComparison(comparison) }
+                if (paired) {
+                    Toast.makeText(this@MainActivity, "Paired. Connecting…", Toast.LENGTH_SHORT).show()
+                    restartSession()
+                } else {
+                    Toast.makeText(this@MainActivity, "Pairing cancelled", Toast.LENGTH_SHORT).show()
+                }
+            } catch (error: Exception) {
+                Log.e("OrchardMobile", "device pairing failed", error)
+                Toast.makeText(
+                    this@MainActivity,
+                    "Pairing failed: ${error.message ?: error.javaClass.simpleName}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            } finally {
+                runCatching { progress.dismiss() }
+            }
+        }
+    }
+
+    private suspend fun askPairingComparison(comparison: PairingComparison): Boolean =
+        withContext(Dispatchers.Main) {
+            val answer = CompletableDeferred<Boolean>()
+            val digits = if (comparison.digits.length == 6) {
+                "${comparison.digits.substring(0, 3)} ${comparison.digits.substring(3)}"
+            } else {
+                comparison.digits
+            }
+            val glyphs = listOf("●", "■", "▲", "◆", "⬟", "⬢", "★", "✚")
+            val colors = listOf(
+                "#f97316", "#eab308", "#22c55e", "#06b6d4",
+                "#3b82f6", "#a855f7", "#ec4899", "#ef4444",
+            )
+            val emblem = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                comparison.shapes.take(4).forEachIndexed { index, shape ->
+                    val colorIndex = comparison.colors.getOrElse(index) { 0 }.toInt() and 7
+                    addView(TextView(this@MainActivity).apply {
+                        text = glyphs[shape.toInt() and 7]
+                        textSize = 34f
+                        setTextColor(Color.parseColor(colors[colorIndex]))
+                        gravity = Gravity.CENTER
+                        setPadding(16.dp, 4.dp, 16.dp, 4.dp)
+                    })
+                }
+            }
+            val body = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(24.dp, 12.dp, 24.dp, 12.dp)
+                addView(TextView(this@MainActivity).apply {
+                    text = digits
+                    textSize = 34f
+                    typeface = Typeface.MONOSPACE
+                    setTextColor(Color.parseColor("#a855f7"))
+                    gravity = Gravity.CENTER
+                })
+                addView(emblem)
+            }
+            val dialog = AlertDialog.Builder(this@MainActivity)
+                .setTitle("Compare the codes")
+                .setMessage(
+                    "Check that this code and emblem match ${comparison.peerName}. " +
+                        "Only pair if they are identical.",
+                )
+                .setView(body)
+                .setPositiveButton("They match") { _, _ -> answer.complete(true) }
+                .setNegativeButton("They do not match") { _, _ -> answer.complete(false) }
+                .setCancelable(false)
+                .create()
+            dialog.setOnDismissListener {
+                if (!answer.isCompleted) answer.complete(false)
+            }
+            dialog.show()
+            answer.await()
+        }
 
     private fun handleTouch(view: View, event: MotionEvent): Boolean {
         val active = client ?: return true

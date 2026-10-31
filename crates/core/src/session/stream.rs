@@ -158,9 +158,12 @@ impl StreamSession {
             if read == 0 {
                 return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
             }
+            // Process after every read: rustls's deframer buffer holds only a
+            // few KiB, and a 16 KiB socket read would otherwise overflow it
+            // before any of it is decoded.
+            self.connection.process_new_packets()?;
+            self.drain_plaintext()?;
         }
-        self.connection.process_new_packets()?;
-        self.drain_plaintext()?;
         self.take_outgoing()
     }
 

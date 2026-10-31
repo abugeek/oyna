@@ -38,6 +38,8 @@ kotlin {
 
 dependencies {
     implementation("com.google.android.material:material:1.14.0")
+    // UniFFI's Kotlin bindings call the Rust core through JNA.
+    implementation("net.java.dev.jna:jna:5.17.0@aar")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
