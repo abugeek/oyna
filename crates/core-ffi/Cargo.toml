@@ -1,0 +1,27 @@
+[package]
+name = "orchardpane-core-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "orchardpane_core_ffi"
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# The binding generator is only needed on the build machine, not in the apps.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+orchardpane-core = { path = "../core" }
+uniffi = "0.32"
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

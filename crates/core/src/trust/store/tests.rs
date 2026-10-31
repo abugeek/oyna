@@ -781,3 +781,18 @@ fn a_revoked_device_cannot_ask_to_come_back_through_approval() {
     ));
     let _ = p;
 }
+
+#[test]
+fn approval_requests_round_trip_and_are_strict() {
+    let (mut h, _p, x) = headless();
+    let request = h
+        .store
+        .request_approval(x.key(), "Laptop", Platform::Windows, NOW)
+        .unwrap();
+    let bytes = request.encode();
+    assert_eq!(ApprovalRequest::decode(&bytes).unwrap(), request);
+    assert!(ApprovalRequest::decode(&bytes[..bytes.len() - 1]).is_err());
+    let mut extra = bytes;
+    extra.push(0);
+    assert!(ApprovalRequest::decode(&extra).is_err());
+}

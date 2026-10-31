@@ -270,3 +270,11 @@ What changed from the plan while building it, in the order it was built.
   `TrustStore::add_paired`. Hosts from before the upgrade refuse the unknown
   magic, and `open_paired_auto` then reconnects with plain `OPA1`. The desktop
   UI shows and accepts the long code until the new pairing UI lands in Phase 1.
+- **Bindings (M6).** `crates/core-ffi` exports identity, pairing, trust,
+  approvals and the upgrade through UniFFI as byte strings and plain records,
+  with `PlatformKeyStore` and `DeviceEventListener` as foreign traits. It does
+  not yet expose TLS sessions: the app still builds its own connection, and
+  passes the exporter values in. Running the rustls connection inside the core
+  (needed for Apple, which has no exporter) is a later step. Generated bindings
+  are not committed; `crates/core-ffi/README.md` says how to produce them.
+

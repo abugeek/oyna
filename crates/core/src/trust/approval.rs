@@ -6,6 +6,7 @@ use std::time::Duration;
 use super::record::Reader;
 use super::{Permissions, Platform, TrustError};
 use crate::identity::{verify, Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN};
+use crate::pairing::validate_name;
 
 /// How long a request waits for an answer.
 pub const APPROVAL_LIFETIME: Duration = Duration::from_secs(120);
@@ -23,6 +24,46 @@ pub struct ApprovalRequest {
     pub nonce: [u8; 16],
     /// Unix seconds.
     pub expires_at: u64,
+}
+
+impl ApprovalRequest {
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&self.host_key);
+        out.extend_from_slice(&self.requester_key);
+        out.extend_from_slice(&self.nonce);
+        out.extend_from_slice(&self.expires_at.to_be_bytes());
+        out.push(self.requester_platform.as_u8());
+        out.push(u8::try_from(self.requester_name.len()).unwrap_or(u8::MAX));
+        out.extend_from_slice(self.requester_name.as_bytes());
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, TrustError> {
+        let mut reader = Reader(bytes);
+        let host_key = reader.array()?;
+        let requester_key = reader.array()?;
+        let nonce = reader.array()?;
+        let expires_at = u64::from_be_bytes(reader.array()?);
+        let requester_platform = Platform::from_u8(reader.byte()?);
+        let len = usize::from(reader.byte()?);
+        let requester_name = std::str::from_utf8(reader.take(len)?)
+            .map_err(|_| TrustError::Malformed("device name"))?
+            .to_owned();
+        validate_name(&requester_name).map_err(|_| TrustError::Malformed("device name"))?;
+        if !reader.0.is_empty() {
+            return Err(TrustError::Malformed("trailing bytes"));
+        }
+        Ok(Self {
+            host_key,
+            requester_key,
+            requester_name,
+            requester_platform,
+            nonce,
+            expires_at,
+        })
+    }
 }
 
 /// "Yes, let that device in", signed by a device the host trusts.
