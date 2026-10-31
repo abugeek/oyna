@@ -238,3 +238,35 @@ family computers (several people's groups on one device), noted for later.
 6. Headless hosts join through any group device with a screen; direct requests
    are approved from the owner's other devices.
 7. Adding a device requires the confirming device's own unlock.
+
+## Implementation notes
+
+What changed from the plan while building it, in the order it was built.
+
+- **Identity key (M1).** Secure Enclave and TPM/CNG cannot hold Ed25519 keys, so
+  the core generates the Ed25519 key and the `KeyStore` only seals it under a
+  hardware-held wrapping key (`seal` / `unseal`). The plain key lives in memory
+  inside `Identity`. `KeyStore::authenticate` carries the unlock prompt.
+- **Pairing (M2).** Each side also signs the transcript with its identity key
+  when its person accepts (`Confirm`), so a device cannot claim a key it does
+  not hold. The emblem is four slots (shape and color, three bits each) read
+  from the emblem seed; native renderers decide how each looks.
+- **Trust (M3).** Counters are kept per (signer, subject) so records that
+  arrive out of order still apply. Revocation is sticky: a revoked key is
+  refused in later introductions, and only a direct re-pairing (with unlock)
+  brings it back, on that device only. Receiving records and approvals never
+  asks for an unlock; sending them does.
+- **Sessions (M4).** Both ends present identity certificates; `AnyKeyForPairing`
+  is used only for the connection that carries a pairing exchange. The TLS
+  exporter gives the pairing channel binding and a media secret plus nonce that
+  plug into the existing transport constructors in place of the pairing token
+  and host nonce. Apple's Network.framework has no exporter, so the macOS host
+  and iOS viewer have to run these rustls configurations from the core.
+- **Migration (M5).** PIN pairing is gone from the Rust crates, the Windows and
+  Tauri hosts, the desktop UI, the Android client and both Apple stacks. A
+  long-code pairing upgrades with the `OPA2` exchange: after the token check,
+  each side sends its identity key signed over the pinned certificate
+  fingerprint and a TLS exporter value, and the caller stores the peer with
+  `TrustStore::add_paired`. Hosts from before the upgrade refuse the unknown
+  magic, and `open_paired_auto` then reconnects with plain `OPA1`. The desktop
+  UI shows and accepts the long code until the new pairing UI lands in Phase 1.

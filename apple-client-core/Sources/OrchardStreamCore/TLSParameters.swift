@@ -4,18 +4,12 @@ import Network
 import Security
 
 public enum TLSParameters {
-    public static func paired(key: Data, isPin: Bool = false) -> NWParameters {
+    public static func paired(key: Data) -> NWParameters {
         precondition(key.count == 64)
         let fingerprint = Data(key.prefix(32))
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
         sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, complete in
-            if isPin {
-                // When pairing via PIN, TLS 1.3 provides the encrypted tunnel and
-                // authentication is enforced via the OPA1 token protocol.
-                complete(true)
-                return
-            }
             let trust = sec_trust_copy_ref(trust).takeRetainedValue()
             guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let certificate = chain.first else {
                 complete(false); return

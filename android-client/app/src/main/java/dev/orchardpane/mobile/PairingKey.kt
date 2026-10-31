@@ -16,13 +16,8 @@ import javax.net.ssl.X509TrustManager
 class PairingKey private constructor(
     val fingerprint: ByteArray,
     val token: ByteArray,
-    val isPin: Boolean = false,
 ) {
     fun pinMatches(encodedCertificate: ByteArray): Boolean {
-        if (isPin) {
-            // In 6-digit PIN pairing mode, TLS 1.3 encrypts and OPA1 verifies the token
-            return true
-        }
         val actual = MessageDigest.getInstance("SHA-256").digest(encodedCertificate)
         if (actual.size != fingerprint.size) {
             return false
@@ -42,14 +37,8 @@ class PairingKey private constructor(
             if (trimmed.isEmpty()) {
                 return null
             }
-            if (trimmed.length == 6 && trimmed.all { it.isDigit() }) {
-                val token = MessageDigest.getInstance("SHA-256")
-                    .digest("orchardpane-token-pin:$trimmed".toByteArray(Charsets.UTF_8))
-                return PairingKey(
-                    fingerprint = ByteArray(32),
-                    token = token,
-                    isPin = true,
-                )
+            if (isRemovedPin(trimmed)) {
+                return null
             }
             val decoded = runCatching {
                 Base64.decode(trimmed, Base64.DEFAULT)
@@ -60,9 +49,14 @@ class PairingKey private constructor(
             return PairingKey(
                 fingerprint = decoded.copyOfRange(0, 32),
                 token = decoded.copyOfRange(32, 64),
-                isPin = false,
             )
         }
+
+        /**
+         * 6-digit PIN pairing was removed: its client accepted any server certificate and its
+         * token was a fast hash of the PIN. A PIN is never a valid code.
+         */
+        fun isRemovedPin(text: String): Boolean = text.length == 6 && text.all { it.isDigit() }
     }
 }
 

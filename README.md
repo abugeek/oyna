@@ -13,9 +13,9 @@
 - **Desktop Client**: Tauri v2 + React 19 utilizing the browser's hardware-accelerated **WebCodecs** API (`VideoDecoder` & `AudioDecoder`) with jitter smoothing.
 - **Android Client**: Native Kotlin client with `MediaCodec` hardware decoding and touchscreen/gamepad input.
 
-### 2. Universal 6-Digit PIN Pairing & LAN Auto-Discovery
+### 2. Pinned Pairing & LAN Auto-Discovery
 - **mDNS Auto-Discovery**: Hosts automatically advertise `_orchardpane._tcp` over Bonjour/mDNS, populating nearby devices into an interactive dashboard on startup.
-- **Universal 6-Digit PIN**: Replaces cumbersome 64-byte base64 pairing tokens with a clean numeric PIN. Authentication derives tokens via `SHA-256("orchardpane-token-pin:$pin")` wrapped inside an encrypted **TLS 1.3** tunnel.
+- **Pairing code**: A host shows a long code (its certificate pin plus a secret token). Viewers pin the certificate and authenticate inside an encrypted **TLS 1.3** tunnel. The old 6-digit PIN mode was removed because it was not secure; the replacement (compare a 6-digit code and emblem on both screens) is being built in `crates/core`, see `docs/design/phase-0-core-and-trust.md`.
 
 ### 3. Dual Optimization Presets: Desk Mode vs. Game Mode
 - **💼 Desk Mode (60 fps)**: High-quality constant-quality encoding (high CQ target) tuned for razor-sharp text in IDEs, code editors, and spreadsheets without chroma subsampling artifacts.
@@ -43,7 +43,7 @@
 
 ### 7. Remote / WAN Direct Connect & Invite Links
 - **Tailscale & VPN Detection**: Host Control Panel enumerates all active IPv4 interfaces, highlighting Tailscale (`100.64.0.0/10`), ZeroTier, and VPN virtual adapters.
-- **1-Click Invite Link**: `[ 📋 Copy Invite Link ]` produces direct connection links (`orchardpane://<ip>:<port>?pin=<pin>`).
+- **1-Click Invite Link**: `[ 📋 Copy Invite Link ]` produces direct connection links (`orchardpane://<ip>:<port>?code=<url-encoded pairing code>`).
 - **Direct Connect Bar**: Paste any IP:Port, Tailscale IP, or `orchardpane://` invite URL to connect immediately.
 
 ### 8. Moonlight / Parsec-Style Performance HUD
@@ -111,7 +111,7 @@ orchardpane/
 │   ├── mac-input-bridge/    # Key code translation & modifier mapping
 │   ├── orchard-stream/      # OrchardStream tile codecs & settlement engine
 │   ├── orchard-transport/   # Low-latency UDP/FEC packet transport & JNI bindings
-│   ├── pairing/             # Universal 6-digit PIN pairing & TLS 1.3 identity
+│   ├── pairing/             # Pinned TLS 1.3 pairing code (PIN mode removed)
 │   ├── screen-capture/      # Windows DXGI desktop duplication
 │   ├── stream-policy/       # Dynamic resolution ladder & ABR controller
 │   └── windows-host/        # In-process Windows capture host (NVENC + WMF MFT fallback)
@@ -127,4 +127,4 @@ orchardpane/
 
 - **Windows Host**: Requires user account permissions to capture the primary display and simulate input via `SendInput`.
 - **macOS Host**: Requires **Screen Recording** and **Accessibility** permissions under *System Settings > Privacy & Security*.
-- **Mutual Authentication**: In PIN mode, the host uses an ephemeral self-signed certificate over TLS 1.3, and mutual trust is enforced using the `OPA1` challenge token derived from the 6-digit PIN.
+- **Mutual Authentication**: The host presents a persistent self-signed certificate over TLS 1.3 that the pairing code pins, and the viewer proves it holds the code's secret token with the `OPA1` challenge.

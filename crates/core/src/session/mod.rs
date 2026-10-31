@@ -35,6 +35,7 @@ pub use verify::{PeerPolicy, PeerVerification};
 pub const SERVER_NAME: &str = "orchardpane-device";
 
 const MEDIA_LABEL: &str = "orchardpane-media-v1";
+const UPGRADE_LABEL: &str = "orchardpane-upgrade-v1";
 /// Length of the per-session nonce handed to the transport.
 pub const SESSION_NONCE_LEN: usize = 16;
 
@@ -117,6 +118,14 @@ pub fn pairing_channel_binding<D: SideData>(
     connection: &ConnectionCommon<D>,
 ) -> Result<[u8; 32], SessionError> {
     export(connection, EXPORTER_LABEL)
+}
+
+/// The binding for the long-code upgrade exchange, which runs on the pinned
+/// channel of the old pairing rather than on a core-built connection.
+pub fn upgrade_channel_binding<D: SideData>(
+    connection: &ConnectionCommon<D>,
+) -> Result<[u8; 32], SessionError> {
+    export(connection, UPGRADE_LABEL)
 }
 
 /// The media secret and nonce for this connection. Call it once the handshake

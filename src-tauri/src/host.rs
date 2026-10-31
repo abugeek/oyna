@@ -9,7 +9,7 @@
 
 use orchardpane_screen_capture::{enumerate_displays, exclude_window_from_capture, DisplayInfo};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
 
@@ -17,8 +17,26 @@ use tokio::task::JoinHandle;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum HostAuthMode {
     None,
-    Pin(String),
+    /// The host's long pairing code, kept in the app data directory.
+    PairingCode,
     Password(String),
+}
+
+/// Where the host keeps its pairing identity and long code.
+fn host_pairing_key_file(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("app data directory: {error}"))?;
+    std::fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+    Ok(dir.join("host-pairing.key"))
+}
+
+/// The long pairing code for `key_file`, creating the identity on first use.
+fn host_pairing_code(key_file: &std::path::Path) -> Result<String, String> {
+    orchardpane_pairing::HostIdentity::load_or_create(key_file)
+        .map(|identity| identity.pairing_code())
+        .map_err(|error| format!("pairing identity: {error}"))
 }
 
 /// A viewer currently connected to this host.
@@ -54,6 +72,8 @@ pub(crate) struct HostStatus {
     pub(crate) display_width: u32,
     pub(crate) display_height: u32,
     pub(crate) auth_mode: HostAuthMode,
+    /// The code a viewer enters, when `auth_mode` is `PairingCode`.
+    pub(crate) pairing_code: Option<String>,
     pub(crate) guests: Vec<GuestInfo>,
 }
 
@@ -64,6 +84,7 @@ struct ActiveHostSession {
     display_width: u32,
     display_height: u32,
     auth_mode: HostAuthMode,
+    pairing_code: Option<String>,
     shutdown_tx: watch::Sender<bool>,
     task_handle: JoinHandle<()>,
 }
@@ -97,6 +118,7 @@ impl HostManager {
                 display_width: session.display_width,
                 display_height: session.display_height,
                 auth_mode: session.auth_mode.clone(),
+                pairing_code: session.pairing_code.clone(),
                 guests: Vec::new(),
             }
         } else {
@@ -107,6 +129,7 @@ impl HostManager {
                 display_width: 0,
                 display_height: 0,
                 auth_mode: HostAuthMode::None,
+                pairing_code: None,
                 guests: Vec::new(),
             }
         }
@@ -140,6 +163,12 @@ impl HostManager {
             exclude_window_from_capture(window_hwnd, false);
         }
 
+        let key_path = match req.auth_mode {
+            HostAuthMode::PairingCode => Some(host_pairing_key_file(&app)?),
+            _ => None,
+        };
+        let pairing_code = key_path.as_deref().map(host_pairing_code).transpose()?;
+
         let bound_port = if req.port == 0 || req.port == 5900 {
             5901
         } else {
@@ -154,11 +183,6 @@ impl HostManager {
                 .bitrate_kbps
                 .unwrap_or(if is_game { 80_000 } else { 50_000 });
             let encode_quality = !is_game;
-            let pairing_pin = match req.auth_mode {
-                HostAuthMode::Pin(ref p) if !p.trim().is_empty() => Some(p.trim().to_string()),
-                _ => None,
-            };
-
             let args = orchardpane_windows_host::HostArgs {
                 bind: "0.0.0.0".to_string(),
                 port: bound_port,
@@ -166,8 +190,7 @@ impl HostManager {
                 bitrate_kbps,
                 monitor: (req.display_id as usize).max(1),
                 log_input: false,
-                pairing_key_file: None,
-                pairing_pin,
+                pairing_key_file: key_path.map(|path| path.to_string_lossy().into_owned()),
                 opus: true,
                 audio_bitrate_kbps: 192,
                 audio_redundancy: 0,
@@ -194,6 +217,7 @@ impl HostManager {
                 display_width: disp_width,
                 display_height: disp_height,
                 auth_mode: req.auth_mode.clone(),
+                pairing_code: pairing_code.clone(),
                 shutdown_tx,
                 task_handle,
             });
@@ -210,7 +234,7 @@ impl HostManager {
 
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (app, req, window_hwnd);
+            let _ = (app, req, window_hwnd, key_path);
             return Err("Consolidated host is currently available on Windows".to_string());
         }
 
@@ -221,6 +245,7 @@ impl HostManager {
             display_width: disp_width,
             display_height: disp_height,
             auth_mode: req.auth_mode,
+            pairing_code,
             guests: Vec::new(),
         })
     }

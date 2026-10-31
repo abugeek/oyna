@@ -257,7 +257,7 @@ final class StreamServer {
     }
 
     func run() throws {
-        let isPaired = options.pairingKeyFile != nil || options.pairingPin != nil
+        let isPaired = options.pairingKeyFile != nil
         let listener = try makeListener(port: !isPaired ? options.port : 0,
                                         loopback: isPaired)
         var mediaToken: Data?
@@ -268,14 +268,10 @@ final class StreamServer {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &length) }
             }
             guard result == 0 else { throw HostError.network("cannot locate private listener") }
-            let secure = try PairedListener(port: options.port, backendPort: UInt16(bigEndian: address.sin_port), keyFile: options.pairingKeyFile, pin: options.pairingPin)
+            let secure = try PairedListener(port: options.port, backendPort: UInt16(bigEndian: address.sin_port), keyFile: options.pairingKeyFile)
             pairedListener = secure
             secure.start()
-            if let pin = options.pairingPin {
-                let token = Data(SHA256.hash(data: Data(("orchardpane-token-pin:" + pin).utf8)))
-                mediaToken = token
-                log("TLS 1.3 PIN pairing enabled; numeric PIN active")
-            } else if let keyFile = options.pairingKeyFile {
+            if let keyFile = options.pairingKeyFile {
                 if let code = try? String(contentsOfFile: keyFile, encoding: .utf8),
                    let credential = PairingCode.key(from: code), credential.count == 64 {
                     mediaToken = Data(credential.suffix(32))

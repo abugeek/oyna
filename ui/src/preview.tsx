@@ -3,7 +3,7 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import type { HostStatus, StartHostRequest } from './types/ipc';
 const empty = new URLSearchParams(location.search).get('state') === 'empty';
 const fail = new URLSearchParams(location.search).get('state') === 'error';
-let status: HostStatus = {is_hosting:false,bound_port:0,display_name:'',display_width:0,display_height:0,auth_mode:'None',guests:[]};
+let status: HostStatus = {is_hosting:false,bound_port:0,display_name:'',display_width:0,display_height:0,auth_mode:'None',pairing_code:null,guests:[]};
 mockWindows('main');
 mockIPC((command, args) => {
  if (command === 'list_saved_peers') return empty ? [] : [{id:'mock-mac',name:'MacBook Pro',host:'192.168.1.20',port:5901,osKind:'macos',protocol:'orchard-stream',width:1920,height:1080,rttMs:null,savedUsername:null,hasSavedPassword:false,isFavorite:false,lastConnectedAt:null}];

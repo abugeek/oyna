@@ -49,7 +49,6 @@ pub struct HostArgs {
     pub monitor: usize,
     pub log_input: bool,
     pub pairing_key_file: Option<String>,
-    pub pairing_pin: Option<String>,
     /// Offer Opus audio when the encoder is available (`--no-opus` clears it).
     pub opus: bool,
     /// Target audio bitrate in kbps (default 192).
@@ -77,7 +76,6 @@ impl Default for HostArgs {
             monitor: 1,
             log_input: false,
             pairing_key_file: None,
-            pairing_pin: None,
             opus: true,
             audio_bitrate_kbps: 192,
             audio_redundancy: 0,
@@ -120,12 +118,7 @@ pub async fn run_with_shutdown(
         .await
         .map_err(|error| format!("bind {}:{}: {error}", args.bind, args.port))?;
 
-    let pairing = if let Some(pin) = args.pairing_pin.as_deref() {
-        let identity =
-            HostIdentity::from_pin(pin).map_err(|error| format!("PIN identity: {error}"))?;
-        tracing::info!(pin, "6-digit PIN pairing enabled for OrchardStream");
-        Some(Arc::new(identity))
-    } else if let Some(path) = args.pairing_key_file.as_deref() {
+    let pairing = if let Some(path) = args.pairing_key_file.as_deref() {
         let identity = HostIdentity::load_or_create(Path::new(path))
             .map_err(|error| format!("pairing identity {path}: {error}"))?;
         tracing::info!(

@@ -7,7 +7,7 @@ struct PairingIdentity {
     let identity: SecIdentity
     let credential: Data
 
-    init(keyFile: String = "orchardpane.key", pin: String? = nil) throws {
+    init(keyFile: String = "orchardpane.key") throws {
         let directory = URL(fileURLWithPath: keyFile + ".identity", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
@@ -73,10 +73,7 @@ struct PairingIdentity {
         }
         let fingerprint = Data(SHA256.hash(data: SecCertificateCopyData(certificate) as Data))
         let credential: Data
-        if let pin {
-            let token = Data(SHA256.hash(data: Data(("orchardpane-token-pin:" + pin).utf8)))
-            credential = fingerprint + token
-        } else if FileManager.default.fileExists(atPath: keyFile) {
+        if FileManager.default.fileExists(atPath: keyFile) {
             guard let existing = PairingCode.key(from: try String(contentsOfFile: keyFile, encoding: .utf8)),
                   TLSParameters.constantTimeEqual(Data(existing.prefix(32)), fingerprint) else {
                 throw HostError.network("pairing file does not match the TLS identity; move the old pairing file aside and pair clients again")

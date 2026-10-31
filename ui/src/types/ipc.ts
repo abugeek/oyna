@@ -82,7 +82,7 @@ export interface DisplayInfo {
 
 export type HostAuthMode =
   | "None"
-  | { Pin: string }
+  | "PairingCode"
   | { Password: string };
 
 export interface StartHostRequest {
@@ -115,6 +115,8 @@ export interface HostStatus {
   display_width: number;
   display_height: number;
   auth_mode: HostAuthMode;
+  /** The code a viewer enters when `auth_mode` is `PairingCode`. */
+  pairing_code: string | null;
   guests: GuestInfo[];
 }
 

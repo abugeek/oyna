@@ -11,6 +11,7 @@ mod keystore;
 mod pairing;
 mod session;
 mod trust;
+mod upgrade;
 
 pub mod testing;
 
@@ -24,10 +25,11 @@ pub use pairing::{
 };
 pub use session::{
     client_config, pairing_channel_binding, peer_public_key, server_config, server_name,
-    session_keys, PeerPolicy, PeerVerification, SessionError, SessionKeys, SERVER_NAME,
-    SESSION_NONCE_LEN,
+    session_keys, upgrade_channel_binding, PeerPolicy, PeerVerification, SessionError, SessionKeys,
+    SERVER_NAME, SESSION_NONCE_LEN,
 };
 pub use trust::{
     Approval, ApprovalRequest, DeviceEvent, DeviceKind, Permissions, Platform, RecordBody,
     SignedRecord, StoreMode, TrustError, TrustStore, TrustedDevice, APPROVAL_LIFETIME,
 };
+pub use upgrade::{certificate_fingerprint, UpgradeChannel, UpgradeHello, UpgradeRole};

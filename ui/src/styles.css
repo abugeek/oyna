@@ -89,7 +89,7 @@ p {color:var(--text-secondary)}
 .stream-options label {display:none}
 .sharing-action {width:100%;min-height:58px;font-size:20px;margin-top:26px}
 .pairing-section {border-top:1px solid var(--border);padding-top:20px;margin-top:24px}
-.pairing-code {display:block;font-size:36px;letter-spacing:.1em;font-variant-numeric:tabular-nums;user-select:text;margin:12px 0}
+.pairing-code {display:block;font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;user-select:text;margin:12px 0}
 .pairing-actions {display:flex;gap:8px;flex-wrap:wrap}
 .workspace-footer {min-height:66px;display:flex;align-items:center;gap:24px;padding:16px 48px;border-top:1px solid var(--border);color:var(--text-secondary)}
 .inline-error {padding:12px 0;color:var(--danger);overflow-wrap:anywhere}

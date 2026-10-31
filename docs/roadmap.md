@@ -81,9 +81,9 @@ and a one-time hint to use 5 GHz.
 
 Found while verifying the iPhone home-screen redesign (2026-10-31):
 
-- `apple-client-core` test `pairingRequiresFullEntropyKey` fails: it expects a
-  6-digit PIN to be rejected, but PIN pairing now accepts it. Phase 0 replaces
-  PIN pairing, so the test is rewritten then.
+- `apple-client-core` test `pairingRequiresFullEntropyKey` failed because PIN
+  pairing accepted a 6-digit PIN. PIN pairing was removed in Phase 0 milestone 5
+  and the test passes again.
 - `testNearbyHostDiscovery` looked for a button labelled exactly with the host
   name, but the row reads "name, Found nearby"; fixed to match the start of the
   label, and it passes on the redesigned home screen.

@@ -5,6 +5,12 @@
 //! 256-bit client token. Clients pin the certificate and authenticate with
 //! `OPA1` plus the token before any OPV1 bytes are exchanged.
 //!
+//! A 6-digit PIN mode used to exist next to this code. It was removed: the PIN
+//! client accepted any server certificate and the token was a fast hash of the
+//! PIN. [`PairingKey::parse`] now refuses a PIN with [`PairingError::PinRemoved`].
+//! New pairings use `orchardpane-core`; a host and viewer paired with the long
+//! code upgrade to device identities with the `OPA2` exchange below.
+//!
 //! This mirrors `macos-host/Sources/OrchardPaneHost/PairingIdentity.swift`,
 //! `PairedListener.swift`, and `PairedBridge.swift`. It deliberately does not
 //! use the public PKI: the certificate is private to one host, and a different
@@ -17,6 +23,10 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use base64::Engine as _;
+use orchardpane_core::{
+    upgrade_channel_binding, Identity, PairedPeer, Platform, UpgradeChannel, UpgradeHello,
+    UpgradeRole,
+};
 use rand::rngs::OsRng;
 use rand::RngCore as _;
 use rcgen::generate_simple_self_signed;
@@ -43,6 +53,10 @@ pub const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 pub enum PairingError {
     #[error("pairing code must be Base64 of exactly 64 bytes")]
     InvalidCode,
+    #[error("PIN pairing was removed because it was not secure; pair the devices again")]
+    PinRemoved,
+    #[error("identity upgrade failed: {0}")]
+    Upgrade(String),
     #[error("pairing identity is incomplete; move {0} aside and pair again")]
     IncompleteIdentity(String),
     #[error("pairing code does not match this host's TLS identity")]
@@ -62,7 +76,6 @@ pub enum PairingError {
 pub struct PairingKey {
     fingerprint: [u8; 32],
     token: [u8; 32],
-    is_pin: bool,
 }
 
 impl std::fmt::Debug for PairingKey {
@@ -70,18 +83,17 @@ impl std::fmt::Debug for PairingKey {
         formatter
             .debug_struct("PairingKey")
             .field("fingerprint", &hex_prefix(&self.fingerprint))
-            .field("is_pin", &self.is_pin)
             .field("token", &"<redacted>")
             .finish()
     }
 }
 
 impl PairingKey {
-    /// Parses a Base64 pairing code or 6-digit PIN.
+    /// Parses a Base64 pairing code. A 6-digit PIN is refused.
     pub fn parse(code: &str) -> Result<Self, PairingError> {
         let trimmed = code.trim();
         if trimmed.len() == 6 && trimmed.chars().all(|c| c.is_ascii_digit()) {
-            return Ok(Self::from_pin(trimmed));
+            return Err(PairingError::PinRemoved);
         }
         let decoded = STANDARD
             .decode(trimmed)
@@ -94,42 +106,13 @@ impl PairingKey {
         let mut token = [0u8; 32];
         fingerprint.copy_from_slice(&decoded[..32]);
         token.copy_from_slice(&decoded[32..]);
-        Ok(Self {
-            fingerprint,
-            token,
-            is_pin: false,
-        })
-    }
-
-    /// Derives a deterministic pairing credential from a user 6-digit PIN.
-    #[must_use]
-    pub fn from_pin(pin: &str) -> Self {
-        let trimmed = pin.trim();
-        let mut hasher_tk = Sha256::new();
-        hasher_tk.update(b"orchardpane-token-pin:");
-        hasher_tk.update(trimmed.as_bytes());
-        let token: [u8; 32] = hasher_tk.finalize().into();
-        Self {
-            fingerprint: [0u8; 32],
-            token,
-            is_pin: true,
-        }
-    }
-
-    /// Whether this credential was derived from a numeric PIN.
-    #[must_use]
-    pub fn is_pin(&self) -> bool {
-        self.is_pin
+        Ok(Self { fingerprint, token })
     }
 
     /// Builds a key from raw parts. Used by the host identity loader and tests.
     #[must_use]
     pub fn from_parts(fingerprint: [u8; 32], token: [u8; 32]) -> Self {
-        Self {
-            fingerprint,
-            token,
-            is_pin: false,
-        }
+        Self { fingerprint, token }
     }
 
     /// SHA-256 fingerprint of the host's DER leaf certificate.
@@ -227,18 +210,6 @@ impl HostIdentity {
         })
     }
 
-    /// Creates an ephemeral host identity authenticated by a PIN.
-    pub fn from_pin(pin: &str) -> Result<Self, PairingError> {
-        let generated = generate_simple_self_signed(vec![SERVER_NAME.to_string()])?;
-        let cert_der = generated.cert.der().to_vec();
-        let key_der = generated.key_pair.serialize_der();
-        Ok(Self {
-            cert_der,
-            key_der,
-            key: PairingKey::from_pin(pin),
-        })
-    }
-
     /// The decoded pairing credential, including the client token.
     #[must_use]
     pub fn pairing_key(&self) -> &PairingKey {
@@ -281,7 +252,6 @@ pub fn client_config(key: &PairingKey) -> Result<ClientConfig, PairingError> {
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(PinnedVerifier {
             fingerprint: *key.fingerprint(),
-            is_pin: key.is_pin(),
             provider: provider(),
         }))
         .with_no_client_auth();
@@ -343,6 +313,165 @@ where
     stream.write_all(b"OPA1\x01").await?;
     stream.flush().await?;
     Ok(())
+}
+
+/// This device's side of the identity upgrade: who we are on the pinned channel.
+#[derive(Debug, Clone, Copy)]
+pub struct UpgradeIdentity<'a> {
+    pub identity: &'a Identity,
+    pub name: &'a str,
+    pub platform: Platform,
+}
+
+/// The device on the other end of a successful upgrade. Store it with
+/// `TrustStore::add_paired`, then forget the long code's token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpgradeOutcome {
+    pub peer: PairedPeer,
+    pub platform: Platform,
+}
+
+const MAGIC_UPGRADE: &[u8] = b"OPA2";
+const MAX_UPGRADE_FRAME: usize = 256;
+
+fn upgrade_error(error: impl std::fmt::Display) -> PairingError {
+    PairingError::Upgrade(error.to_string())
+}
+
+async fn write_frame<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    bytes: &[u8],
+) -> Result<(), PairingError> {
+    let len = u16::try_from(bytes.len()).map_err(upgrade_error)?;
+    stream.write_all(&len.to_be_bytes()).await?;
+    stream.write_all(bytes).await?;
+    stream.flush().await?;
+    Ok(())
+}
+
+async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Vec<u8>, PairingError> {
+    let mut len = [0u8; 2];
+    stream.read_exact(&mut len).await?;
+    let len = usize::from(u16::from_be_bytes(len));
+    if len > MAX_UPGRADE_FRAME {
+        return Err(upgrade_error("frame too large"));
+    }
+    let mut bytes = vec![0u8; len];
+    stream.read_exact(&mut bytes).await?;
+    Ok(bytes)
+}
+
+/// Client half of `OPA2`: the token check, then the identity upgrade.
+///
+/// A host from before the upgrade closes the connection on the unknown magic;
+/// the caller then connects again with [`open_paired`] (see
+/// [`open_paired_auto`]).
+pub async fn open_paired_upgrading(
+    stream: TcpStream,
+    key: &PairingKey,
+    me: &UpgradeIdentity<'_>,
+) -> Result<(TlsStream<TcpStream>, UpgradeOutcome), PairingError> {
+    let connector = TlsConnector::from(Arc::new(client_config(key)?));
+    let server_name = ServerName::try_from(SERVER_NAME).map_err(|_| PairingError::InvalidCode)?;
+    let mut tls = connector.connect(server_name, stream).await?;
+    let channel = UpgradeChannel {
+        pinned_fingerprint: *key.fingerprint(),
+        binding: upgrade_channel_binding(&**tls.get_ref().1).map_err(upgrade_error)?,
+    };
+
+    let mut message = [0u8; 36];
+    message[..4].copy_from_slice(MAGIC_UPGRADE);
+    message[4..].copy_from_slice(key.token());
+    tls.write_all(&message).await?;
+    tls.flush().await?;
+    let mut reply = [0u8; 5];
+    tls.read_exact(&mut reply).await?;
+    if &reply[..4] != MAGIC_UPGRADE || reply[4] != 1 {
+        return Err(PairingError::AuthenticationRejected);
+    }
+
+    let hello = UpgradeHello::new(
+        me.identity,
+        me.name,
+        me.platform,
+        UpgradeRole::Viewer,
+        &channel,
+    )
+    .map_err(upgrade_error)?;
+    write_frame(&mut tls, &hello.encode()).await?;
+    let host_hello = UpgradeHello::decode(&read_frame(&mut tls).await?).map_err(upgrade_error)?;
+    let (peer, platform) = host_hello
+        .verify(UpgradeRole::Host, &channel)
+        .map_err(upgrade_error)?;
+    Ok((tls, UpgradeOutcome { peer, platform }))
+}
+
+/// Connects with the identity upgrade when the host supports it and falls back
+/// to plain `OPA1` for hosts that do not. `connect` opens a fresh TCP stream
+/// each time it is called. The outcome is `None` for an old host.
+pub async fn open_paired_auto<F, Fut>(
+    mut connect: F,
+    key: &PairingKey,
+    me: Option<&UpgradeIdentity<'_>>,
+) -> Result<(TlsStream<TcpStream>, Option<UpgradeOutcome>), PairingError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<TcpStream>>,
+{
+    if let Some(me) = me {
+        match open_paired_upgrading(connect().await?, key, me).await {
+            Ok((tls, outcome)) => return Ok((tls, Some(outcome))),
+            Err(error) => {
+                tracing::info!(%error, "identity upgrade not available; using the pairing code only");
+            }
+        }
+    }
+    Ok((open_paired(connect().await?, key).await?, None))
+}
+
+/// Host half: accepts both `OPA1` (legacy) and `OPA2` (upgrade) clients. With
+/// `me` set, an `OPA2` client gets the identity exchange; without it, `OPA2` is
+/// refused like any unknown magic.
+pub async fn accept_paired_upgradable(
+    acceptor: &TlsAcceptor,
+    stream: TcpStream,
+    key: &PairingKey,
+    me: Option<&UpgradeIdentity<'_>>,
+) -> Result<(ServerTlsStream<TcpStream>, Option<UpgradeOutcome>), PairingError> {
+    let mut tls = acceptor.accept(stream).await?;
+    let mut message = [0u8; 36];
+    tls.read_exact(&mut message).await?;
+    if !constant_time_eq(&message[4..], key.token()) {
+        return Err(PairingError::AuthenticationRejected);
+    }
+    if &message[..4] == b"OPA1" {
+        tls.write_all(b"OPA1\x01").await?;
+        tls.flush().await?;
+        return Ok((tls, None));
+    }
+    let (true, Some(me)) = (message[..4] == *MAGIC_UPGRADE, me) else {
+        return Err(PairingError::AuthenticationRejected);
+    };
+    let channel = UpgradeChannel {
+        pinned_fingerprint: *key.fingerprint(),
+        binding: upgrade_channel_binding(&**tls.get_ref().1).map_err(upgrade_error)?,
+    };
+    tls.write_all(b"OPA2\x01").await?;
+    tls.flush().await?;
+    let viewer_hello = UpgradeHello::decode(&read_frame(&mut tls).await?).map_err(upgrade_error)?;
+    let (peer, platform) = viewer_hello
+        .verify(UpgradeRole::Viewer, &channel)
+        .map_err(upgrade_error)?;
+    let hello = UpgradeHello::new(
+        me.identity,
+        me.name,
+        me.platform,
+        UpgradeRole::Host,
+        &channel,
+    )
+    .map_err(upgrade_error)?;
+    write_frame(&mut tls, &hello.encode()).await?;
+    Ok((tls, Some(UpgradeOutcome { peer, platform })))
 }
 
 /// Compares two byte slices without an early exit.
@@ -407,7 +536,6 @@ fn hex_prefix(bytes: &[u8]) -> String {
 #[derive(Debug)]
 struct PinnedVerifier {
     fingerprint: [u8; 32],
-    is_pin: bool,
     provider: Arc<CryptoProvider>,
 }
 
@@ -420,9 +548,6 @@ impl ServerCertVerifier for PinnedVerifier {
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        if self.is_pin {
-            return Ok(ServerCertVerified::assertion());
-        }
         let actual: [u8; 32] = Sha256::digest(end_entity.as_ref()).into();
         if constant_time_eq(&actual, &self.fingerprint) {
             Ok(ServerCertVerified::assertion())
@@ -589,61 +714,33 @@ mod tests {
         cleanup(&second_file);
     }
 
-    #[tokio::test]
-    async fn pin_pairing_handshake_succeeds_and_wrong_pin_fails() {
-        let pin = "482190";
-        let identity = HostIdentity::from_pin(pin).expect("identity from pin");
-        let key = PairingKey::parse(pin).expect("parse pin");
-        assert!(key.is_pin());
-        assert_eq!(key.token(), identity.pairing_key().token());
-
-        let acceptor = identity.acceptor().expect("acceptor");
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let address = listener.local_addr().expect("address");
-        let server_key = identity.pairing_key().clone();
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await?;
-            let mut tls = accept_paired(&acceptor, stream, &server_key).await?;
-            let mut hello = [0u8; 4];
-            tls.read_exact(&mut hello).await?;
-            tls.write_all(b"pin!").await?;
-            Ok::<_, PairingError>(hello)
-        });
-
-        let stream = TcpStream::connect(address).await.expect("connect");
-        let mut tls = open_paired(stream, &key)
-            .await
-            .expect("paired client with pin");
-        tls.write_all(b"test").await.expect("write test");
-        let mut reply = [0u8; 4];
-        tls.read_exact(&mut reply).await.expect("reply");
-        assert_eq!(&reply, b"pin!");
-        assert_eq!(
-            &server.await.expect("server task").expect("server"),
-            b"test"
-        );
-
-        // Wrong PIN test
-        let wrong_key = PairingKey::parse("123456").expect("parse wrong pin");
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let address = listener.local_addr().expect("address");
-        let server_key2 = identity.pairing_key().clone();
-        let acceptor2 = identity.acceptor().expect("acceptor");
-        let server2 = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await?;
-            accept_paired(&acceptor2, stream, &server_key2).await
-        });
-        let stream2 = TcpStream::connect(address).await.expect("connect");
-        let client_result = open_paired(stream2, &wrong_key).await;
-        assert!(client_result.is_err());
-        assert!(server2.await.expect("server task").is_err());
+    #[test]
+    fn a_pin_is_refused_with_a_clear_error() {
+        for pin in [
+            "123456", " 482190
+", "000000",
+        ] {
+            assert!(matches!(
+                PairingKey::parse(pin),
+                Err(PairingError::PinRemoved)
+            ));
+        }
+        // Other short digit strings are just invalid codes.
+        assert!(matches!(
+            PairingKey::parse("12345"),
+            Err(PairingError::InvalidCode)
+        ));
     }
 
     #[tokio::test]
-    async fn pin_is_rejected_by_a_key_file_host() {
-        let key_file = temporary_key_file("pin-vs-key");
+    async fn a_token_derived_from_a_pin_does_not_open_a_host() {
+        // What an old PIN client sent: SHA-256("orchardpane-token-pin:" + PIN),
+        // with the host's real certificate pin.
+        let key_file = temporary_key_file("pin-token");
         let identity = HostIdentity::load_or_create(&key_file).expect("identity");
         let host_key = identity.pairing_key().clone();
+        let pin_token: [u8; 32] = Sha256::digest(b"orchardpane-token-pin:123456").into();
+        let old_client = PairingKey::from_parts(*host_key.fingerprint(), pin_token);
         let acceptor = identity.acceptor().expect("acceptor");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let address = listener.local_addr().expect("address");
@@ -652,11 +749,30 @@ mod tests {
             accept_paired(&acceptor, stream, &host_key).await
         });
 
-        let pin = PairingKey::parse("123456").expect("parse pin");
-        assert!(pin.is_pin());
         let stream = TcpStream::connect(address).await.expect("connect");
-        assert!(open_paired(stream, &pin).await.is_err());
+        assert!(open_paired(stream, &old_client).await.is_err());
         assert!(server.await.expect("server task").is_err());
+        cleanup(&key_file);
+    }
+
+    #[tokio::test]
+    async fn a_client_that_does_not_know_the_certificate_cannot_connect_at_all() {
+        // The old PIN client accepted any certificate. A pin of all zeros, as
+        // that client used, must now fail the handshake outright.
+        let key_file = temporary_key_file("zero-pin");
+        let identity = HostIdentity::load_or_create(&key_file).expect("identity");
+        let acceptor = identity.acceptor().expect("acceptor");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await?;
+            acceptor.accept(stream).await.map(|_| ())
+        });
+
+        let zero = PairingKey::from_parts([0u8; 32], [0u8; 32]);
+        let stream = TcpStream::connect(address).await.expect("connect");
+        assert!(open_paired(stream, &zero).await.is_err());
+        let _ = server.await;
         cleanup(&key_file);
     }
 
@@ -677,6 +793,153 @@ mod tests {
         let mut stream = TcpStream::connect(address).await.expect("connect");
         stream.write_all(b"OPV1 ").await.expect("write");
         assert!(server.await.expect("server task").is_err());
+        cleanup(&key_file);
+    }
+
+    // ---- identity upgrade ----
+
+    struct Device {
+        identity: Identity,
+        _dir: tempfile::TempDir,
+    }
+
+    fn device() -> Device {
+        let dir = tempfile::tempdir().expect("dir");
+        let store = orchardpane_core::testing::MemoryKeyStore::new();
+        let identity = Identity::load_or_create(&store, dir.path()).expect("identity");
+        Device {
+            identity,
+            _dir: dir,
+        }
+    }
+
+    fn me<'a>(d: &'a Device, name: &'a str) -> UpgradeIdentity<'a> {
+        UpgradeIdentity {
+            identity: &d.identity,
+            name,
+            platform: Platform::Windows,
+        }
+    }
+
+    type HostResults = Vec<Result<Option<UpgradeOutcome>, PairingError>>;
+
+    async fn upgradable_host(
+        host_dev: Device,
+        identity: HostIdentity,
+        support_upgrade: bool,
+        connections: usize,
+    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<HostResults>) {
+        let acceptor = identity.acceptor().expect("acceptor");
+        let key = identity.pairing_key().clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        let task = tokio::spawn(async move {
+            let mut results = Vec::new();
+            for _ in 0..connections {
+                let (stream, _) = listener.accept().await.expect("accept");
+                let me = UpgradeIdentity {
+                    identity: &host_dev.identity,
+                    name: "Study PC",
+                    platform: Platform::Windows,
+                };
+                let result = accept_paired_upgradable(
+                    &acceptor,
+                    stream,
+                    &key,
+                    support_upgrade.then_some(&me),
+                )
+                .await
+                .map(|(_, outcome)| outcome);
+                results.push(result);
+            }
+            results
+        });
+        (address, task)
+    }
+
+    #[tokio::test]
+    async fn long_code_pairings_upgrade_to_identities() {
+        let key_file = temporary_key_file("upgrade");
+        let host_identity = HostIdentity::load_or_create(&key_file).expect("identity");
+        let key = host_identity.pairing_key().clone();
+        let (host_dev, viewer_dev) = (device(), device());
+        let host_key = host_dev.identity.public_key().to_vec();
+        let (address, server) = upgradable_host(host_dev, host_identity, true, 1).await;
+
+        let stream = TcpStream::connect(address).await.expect("connect");
+        let (_tls, outcome) = open_paired_upgrading(stream, &key, &me(&viewer_dev, "Laptop"))
+            .await
+            .expect("upgrade");
+        assert_eq!(outcome.peer.public_key.as_slice(), host_key.as_slice());
+        assert_eq!(outcome.peer.name, "Study PC");
+
+        let results = server.await.expect("server");
+        let host_saw = results[0]
+            .as_ref()
+            .expect("accepted")
+            .as_ref()
+            .expect("outcome");
+        assert_eq!(
+            host_saw.peer.public_key.as_slice(),
+            viewer_dev.identity.public_key()
+        );
+        assert_eq!(host_saw.peer.name, "Laptop");
+        cleanup(&key_file);
+    }
+
+    #[tokio::test]
+    async fn an_upgrading_host_still_serves_legacy_clients() {
+        let key_file = temporary_key_file("legacy-ok");
+        let host_identity = HostIdentity::load_or_create(&key_file).expect("identity");
+        let key = host_identity.pairing_key().clone();
+        let (address, server) = upgradable_host(device(), host_identity, true, 1).await;
+
+        let stream = TcpStream::connect(address).await.expect("connect");
+        open_paired(stream, &key).await.expect("legacy client");
+        let results = server.await.expect("server");
+        assert!(matches!(results[0], Ok(None)));
+        cleanup(&key_file);
+    }
+
+    #[tokio::test]
+    async fn a_new_viewer_falls_back_to_an_old_host() {
+        let key_file = temporary_key_file("old-host");
+        let host_identity = HostIdentity::load_or_create(&key_file).expect("identity");
+        let key = host_identity.pairing_key().clone();
+        // The host has no upgrade support, like one from before this change.
+        let (address, server) = upgradable_host(device(), host_identity, false, 2).await;
+        let viewer = device();
+
+        let (_tls, outcome) = open_paired_auto(
+            || TcpStream::connect(address),
+            &key,
+            Some(&me(&viewer, "Laptop")),
+        )
+        .await
+        .expect("auto");
+        assert!(outcome.is_none(), "an old host cannot upgrade");
+        let results = server.await.expect("server");
+        assert!(results[0].is_err(), "first try refused the unknown magic");
+        assert!(matches!(results[1], Ok(None)));
+        cleanup(&key_file);
+    }
+
+    #[tokio::test]
+    async fn the_upgrade_needs_the_right_token() {
+        let key_file = temporary_key_file("upgrade-token");
+        let host_identity = HostIdentity::load_or_create(&key_file).expect("identity");
+        let key = host_identity.pairing_key().clone();
+        let wrong = PairingKey::from_parts(*key.fingerprint(), [0xAA; 32]);
+        let (address, server) = upgradable_host(device(), host_identity, true, 1).await;
+        let viewer = device();
+
+        let stream = TcpStream::connect(address).await.expect("connect");
+        assert!(
+            open_paired_upgrading(stream, &wrong, &me(&viewer, "Laptop"))
+                .await
+                .is_err()
+        );
+        assert!(server.await.expect("server")[0].is_err());
         cleanup(&key_file);
     }
 }

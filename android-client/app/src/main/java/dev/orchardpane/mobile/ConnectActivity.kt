@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
 
 /**
  * Launcher screen: discovers active OrchardPane hosts over mDNS, collects the host address,
- * port and 6-digit PIN or pairing code, remembers the host and port, then hands off to
+ * port and pairing code, remembers the host and port, then hands off to
  * [MainActivity].
  */
 class ConnectActivity : Activity() {
@@ -65,7 +65,7 @@ class ConnectActivity : Activity() {
                     val invite = android.net.Uri.parse(host)
                     host = invite.host.orEmpty()
                     if (invite.port != -1) port = invite.port
-                    invite.getQueryParameter("pin")?.let { code = it }
+                    invite.getQueryParameter("code")?.let { code = it }
                 }
                 when {
                     host.isEmpty() || host.any { it.isWhitespace() } -> errorView.text = getString(R.string.console_address_error)

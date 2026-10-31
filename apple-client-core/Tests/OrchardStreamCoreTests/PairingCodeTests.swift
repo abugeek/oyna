@@ -4,17 +4,13 @@ import Testing
 @testable import OrchardStreamCore
 
 struct PairingCodeTests {
-    @Test func pinDerivesExpectedTokenAndIdentifiesAsPin() {
-        let pin = "123456"
-        let parsed = PairingCode.parse(pin)
-        #expect(parsed != nil)
-        guard let parsed else { return }
-        #expect(parsed.isPin == true)
-        #expect(parsed.clientToken.count == 32)
-
-        let expectedInput = "orchardpane-token-pin:" + pin
-        let expectedToken = Data(SHA256.hash(data: Data(expectedInput.utf8)))
-        #expect(parsed.clientToken == expectedToken)
+    @Test func pinsAreNoLongerAPairingCode() {
+        // PIN pairing was removed: a 6-digit PIN must never parse into a credential,
+        // whatever token it would once have hashed to.
+        for pin in ["123456", " 482190\n", "000000"] {
+            #expect(PairingCode.parse(pin) == nil)
+            #expect(PairingCode.key(from: pin) == nil)
+        }
     }
 
     @Test func legacyBase64KeyParsesCorrectly() {
@@ -23,7 +19,6 @@ struct PairingCodeTests {
         let parsed = PairingCode.parse(base64)
         #expect(parsed != nil)
         guard let parsed else { return }
-        #expect(parsed.isPin == false)
         #expect(parsed.certificatePin == Data(dummyKey.prefix(32)))
         #expect(parsed.clientToken == Data(dummyKey.suffix(32)))
     }

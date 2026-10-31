@@ -2915,10 +2915,12 @@ name = "orchardpane-pairing"
 version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
+ "orchardpane-core",
  "rand",
  "rcgen",
  "rustls",
  "sha2",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tokio-rustls",

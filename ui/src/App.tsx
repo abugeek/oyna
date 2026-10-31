@@ -387,14 +387,14 @@ export function App() {
 
     let host = raw;
     let port = 5901;
-    let pin: string | null = null;
+    let code: string | null = null;
 
     if (raw.startsWith("orchardpane://")) {
       try {
         const url = new URL(raw);
         host = url.hostname;
         port = url.port ? Number(url.port) : 5901;
-        pin = url.searchParams.get("pin");
+        code = url.searchParams.get("code");
       } catch {
         const withoutProto = raw.replace("orchardpane://", "");
         const [hp, query] = withoutProto.split("?");
@@ -405,7 +405,7 @@ export function App() {
         }
         if (query) {
           const params = new URLSearchParams(query);
-          pin = params.get("pin");
+          code = params.get("code");
         }
       }
     } else if (raw.includes(":")) {
@@ -431,7 +431,7 @@ export function App() {
         connected: false,
         osKind: "unknown",
       },
-      pin,
+      code,
     );
   };
 
@@ -849,18 +849,18 @@ export function App() {
             <strong id="pairing-title" style={{ fontSize: 20, color: "var(--text-primary)" }}>{t.session.pairingModalTitle} {pairingPeer.name}</strong>
             <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
               {pairingPeer.pairingUnknown
-                ? "This host was found by IP, so its pairing requirement is unknown. Enter the PIN shown by the host, or continue without a PIN if the host does not use one."
+                ? "This host was found by IP, so its pairing requirement is unknown. Paste the pairing code shown by the host, or continue without one if the host does not use a code."
                 : t.session.pairingModalDesc}
             </span>
             <input
               autoFocus
               aria-label={c.code}
               type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={120}
               value={pairingInput}
-              onChange={(e) => setPairingInput(e.target.value.replace(/[^0-9]/g, ""))}
+              onChange={(e) => setPairingInput(e.target.value.replace(/\s/g, ""))}
               placeholder={t.session.pairingModalPlaceholder}
               style={{
                 padding: "10px 14px",
@@ -868,10 +868,8 @@ export function App() {
                 color: "var(--accent)",
                 border: "1px solid var(--border)",
                 borderRadius: 8,
-                fontSize: 18,
-                letterSpacing: 4,
+                fontSize: 13,
                 fontFamily: "monospace",
-                textAlign: "center",
               }}
             />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
@@ -881,7 +879,7 @@ export function App() {
                   const target = pairingPeer;
                   setPairingPeer(null);
                   startStream(target, null);
-                }}>Connect without PIN</button>
+                }}>Connect without a code</button>
               )}
               <button type="submit" className="primary">{t.devices.connect}</button>
             </div>
