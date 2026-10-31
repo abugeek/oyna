@@ -1,0 +1,372 @@
+<!doctype html>
+<!--
+  Scrolling-text workload for the 07-M0 sharpness measurement.
+
+  Open this page in the viewer, run it full-screen on the host at device pixel
+  ratio 1, start it, and let it stop on its own. The page records the stop
+  instant and exposes it (plus the crop rect of the bordered text region) on
+  window.__oyna, so the host and viewer frame dumps can be matched to the run
+  and the same pixels can be compared with scripts/text-sharpness/ssim.py.
+
+  The page is self-contained: no network, no fonts, no scripts from anywhere.
+  Everything the SSIM crop contains is plain black text on white.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oyna text sharpness workload</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #fff; color: #000; }
+  body { font-family: "Helvetica Neue", Arial, "Segoe UI", sans-serif; }
+
+  /* Top-left telemetry. It must never overlap #region: the crop is located by
+     the bordered rect, and an overlay inside it would differ between the host
+     frame and the presented frame. */
+  #hud {
+    position: fixed; left: 8px; top: 8px; width: 292px;
+    font: 13px/1.3 Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  #clock { font-size: 30px; font-weight: bold; letter-spacing: 1px; }
+  #perf, #run, #note { white-space: pre; }
+  #note { color: #000; }
+  #code { display: block; margin-top: 6px; image-rendering: pixelated; }
+
+  #controls { position: fixed; left: 8px; top: 210px; font: 14px/1.4 Arial, sans-serif; }
+  #start {
+    font: 16px/1 Arial, sans-serif; padding: 10px 22px;
+    border: 1px solid #000; background: #fff; color: #000; cursor: pointer;
+  }
+  #start[disabled] { color: #666; border-color: #666; cursor: default; }
+
+  /* The measured region. Fixed size and fixed position so the crop rect is
+     identical in every run, with a 1 px black border so a frame can be located
+     by coordinates alone. */
+  #region {
+    position: fixed; left: 320px; top: 160px;
+    width: 760px; height: 440px;
+    box-sizing: border-box; border: 1px solid #000; overflow: hidden;
+    background: #fff;
+  }
+  /* flow-root keeps the first paragraph's margin inside the scroller, so
+     scrollHeight is the real travel distance. */
+  #scroller { display: flow-root; will-change: transform; }
+  #scroller p { margin: 0 14px 10px 14px; text-align: justify; }
+  #scroller h2 { margin: 12px 14px 8px 14px; font-size: 16px; }
+  .s11 { font-size: 11px; line-height: 15px; }
+  .s13 { font-size: 13px; line-height: 18px; }
+  .s16 { font-size: 16px; line-height: 22px; }
+  .mono {
+    font-family: Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 12px; line-height: 16px; white-space: pre;
+    margin: 0 14px 10px 14px;
+  }
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <div id="clock">--:--:--.---</div>
+  <div id="perf">perf ----------</div>
+  <div id="run">run ----</div>
+  <svg id="code" width="66" height="66" viewBox="0 0 22 22" aria-label="run pattern"></svg>
+  <div id="note"></div>
+</div>
+
+<div id="controls"><button id="start" type="button">Start</button></div>
+
+<div id="region">
+  <div id="scroller">
+    <h2>Paragraphs at 11 px</h2>
+    <p class="s11">The measurement this page exists for is narrow: after the screen stops changing, how long does it take before the text a person is reading is again as sharp as the text on the host? Sharpness is not judged by eye here. A frame captured on the host at the moment the page stops is taken as the reference, and every frame the viewer presents afterwards is compared with it on a fixed crop of the region below. The score is structural similarity, and the target is a score of at least 0.98 within half a second of the stop. Anything that keeps the picture moving, or that leaves a soft frame on screen, shows up as a late crossing of that threshold.</p>
+    <p class="s11">Dense text at this size is the hardest thing a low-latency video encoder meets. Every glyph is a few pixels wide, the contrast between a stem and its background is the full range from black to white, and neighbouring letters share edges that a coarse quantiser turns into mush. A photograph can lose detail and still look like a photograph; a paragraph cannot lose detail and still be read. The three sizes on this page cover the range a desktop session actually shows: 11 px for file lists and logs, 13 px for most interface copy, and 16 px for documents and terminals at a comfortable zoom.</p>
+    <h2>Paragraphs at 13 px</h2>
+    <p class="s13">Scrolling is the part that removes the encoder's easiest escape. With a still screen the host may send nothing at all, and there is no frame to compare, so a pass would prove nothing. With a scrolling screen every frame is new, the encoder spends bits on motion instead of detail, and the picture a viewer sees during the scroll is deliberately soft. Then the page stops, the motion vanishes, and the only way to get the detail back is a refinement pass, a higher-quality frame, or a key frame. The time between the stop and the sharp frame is the number this harness measures, and it is the number the milestone is judged on.</p>
+    <p class="s13">The stop itself has to be unambiguous, which is why the page records it rather than a person watching a stopwatch. When the scroll ends, the page freezes its transform at the last computed offset, reads the monotonic clock and the wall clock in the same turn of the event loop, paints the stop time in the corner of the screen in large monospace digits, and dispatches an event. The host and the viewer both capture that painted frame, so their dumps share a clock reference and a visible stamp. A run id is drawn next to the clock as a block pattern so a frame can be tied back to the run it belongs to even if the filename was lost.</p>
+    <h2>Paragraphs at 16 px</h2>
+    <p class="s16">Readability at this size should be easy, and it is the control case: if the 16 px text is not sharp within the target, the problem is not the quantiser but something earlier in the path, such as a scaled capture, a mismatched colour space, or a viewer that is not drawing at native resolution. Compare the three sizes in the same run before drawing a conclusion, and record which one crossed the threshold last.</p>
+    <p class="s16">Keep the window full-screen and the browser zoom at 100 percent. The crop rectangle is reported in CSS pixels assuming a device pixel ratio of one; a scaled display or a zoomed page moves that rectangle away from the pixels that actually land in the frame, and the comparison then measures the wrong area. The page prints a warning in the corner when the ratio is not one.</p>
+    <h2>Monospace block</h2>
+    <div class="mono">0123456789 abcdefghijklmnopqrstuvwxyz
+ABCDEFGHIJKLMNOPQRSTUVWXYZ .,:;!?'"()[]{}/\-+=*&amp;%$#@
+0O oO 1lI iIl 5S sS 8B bB 2Z zZ 6G gG 9q gq
+| || ||| |||| +--+ |__| [==] &lt;&gt; &lt;&lt; &gt;&gt; &amp;&amp; -&gt; &lt;-
+deadbeef 0badc0de feedface 00ff00ff 7f7f7f7f
+aa55aa55 12345678 9abcdef0 0f1e2d3c 4b5a6978
+The quick brown fox jumps over the lazy dog 0123456789
+THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789
+iIl1| oO0 () [] {} &lt;&gt; /\\ '`" ,.;: -=+_ ~^</div>
+    <p class="s11">Repeat: the same block scrolls past more than once so a stop near the end of the travel still has text under every part of the crop. This paragraph is here only to add height; it carries no meaning beyond that. The region below is the crop, and the crop is the only thing scored. Edges of the region are the border, which is why the border is one pixel and black: a script can find it, and a person can see that the region did not move between the source frame and the presented frame.</p>
+    <h2>Second pass at 13 px</h2>
+    <p class="s13">A soft frame is easy to recognise and hard to describe. Vowel bowls fill in, counters close up, and a stem that should be one pixel wide becomes two grey pixels that belong to neither the letter nor the gap beside it. At 13 px the difference between a sharp and a soft frame is the difference between reading a line once and re-reading it twice, which is why the measurement uses a score rather than an opinion. The same paragraph appears again here because the scroll needs to be long enough that a stop does not always land on the same offset.</p>
+    <p class="s13">Two runs of the same build should agree to within a frame or two. A run whose time to sharp varies by more than a hundred milliseconds is not noise: something outside the encoder changed, such as the capture cadence, a display waking up, another viewer connecting, or the machine throttling. Repeat the run before writing the number down, and note both attempts.</p>
+    <div class="mono">line 001  the quick brown fox jumps over the lazy dog 0123456789
+line 002  THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789
+line 003  iIl1| oO0 () [] {} &lt;&gt; /\\ '`" ,.;: -=+_ ~^
+line 004  0123456789 abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ
+line 005  deadbeef 0badc0de feedface 00ff00ff 7f7f7f7f aa55aa55
+line 006  12345678 9abcdef0 0f1e2d3c 4b5a6978 5a6b7c8d 6c7d8e9f
+line 007  | || ||| |||| +--+ |__| [==] &lt;&gt; &lt;&lt; &gt;&gt; &amp;&amp; -&gt; &lt;-
+line 008  WAVE AVAV AVAVA TOO T00 O0O 1l1 IiI 5S5 8B8 2Z2 6G6 9q9</div>
+    <p class="s11">The monospace block is the hardest target on the page: every glyph is a rectangle of the same width, the gaps between stems are one pixel, and the encoder has no natural texture to hide quantisation in. If a report says the text is sharp, this block is the reason to believe it.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+const DEFAULT_DURATION_MS = 8000;
+const durationMs = (() => {
+  const raw = Number(new URLSearchParams(location.search).get("duration"));
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_DURATION_MS;
+})();
+
+const region = document.getElementById("region");
+const scroller = document.getElementById("scroller");
+const startButton = document.getElementById("start");
+const clockNode = document.getElementById("clock");
+const perfNode = document.getElementById("perf");
+const runNode = document.getElementById("run");
+const noteNode = document.getElementById("note");
+const codeNode = document.getElementById("code");
+
+// localStorage keeps the run id monotonic across page reloads. file:// origins
+// refuse storage in some browsers, so fall back to a clock-derived seed; within
+// one session the counter still only ever increases.
+function loadRunId() {
+  try {
+    const stored = Number(window.localStorage.getItem("oyna.textSharpness.runId"));
+    if (Number.isFinite(stored) && stored > 0) {
+      return Math.floor(stored);
+    }
+  } catch (error) {
+    console.warn("text-sharpness: localStorage unavailable", error);
+  }
+  return Math.floor(Date.now() / 1000) % 100000;
+}
+
+function storeRunId(value) {
+  try {
+    window.localStorage.setItem("oyna.textSharpness.runId", String(value));
+  } catch (error) {
+    console.warn("text-sharpness: could not persist run id", error);
+  }
+}
+
+let runId = loadRunId();
+let frameRequest = 0;
+let scrollStartPerf = 0;
+let travelPx = 0;
+
+const state = {
+  start() {
+    startRun();
+  },
+  stop() {
+    // Manual stop is for automation; the normal path is the timer below.
+    if (api.state !== "scrolling") {
+      return;
+    }
+    scroller.style.transform = "translateY(" + (-travelPx) + "px)";
+    finishRun(performance.now());
+  },
+  state: "idle",
+  stopPerfMs: null,
+  stopWallClockMs: null,
+  crop: { x: 0, y: 0, w: 0, h: 0 },
+};
+
+const api = state; // the object published below; same identity for its lifetime
+window.__oyna = api;
+
+function updateCrop() {
+  const rect = region.getBoundingClientRect();
+  api.crop = {
+    x: Math.round(rect.left),
+    y: Math.round(rect.top),
+    w: Math.round(rect.width),
+    h: Math.round(rect.height),
+  };
+  return api.crop;
+}
+
+function pad(value, width) {
+  return String(value).padStart(width, "0");
+}
+
+function wallClockText(ms) {
+  const date = new Date(ms);
+  return (
+    pad(date.getHours(), 2) + ":" +
+    pad(date.getMinutes(), 2) + ":" +
+    pad(date.getSeconds(), 2) + "." +
+    pad(date.getMilliseconds(), 3)
+  );
+}
+
+// A QR-like block: three finder squares for orientation plus a deterministic
+// noise field seeded with the run id. It is not a real QR code and is not meant
+// to be scanned by a phone; it only has to be unique per run and readable by a
+// person comparing two captures.
+function drawRunCode(id) {
+  const modules = 21;
+  let seed = (id * 2654435761 + 1013904223) >>> 0;
+  const next = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed >>> 16;
+  };
+  const grid = [];
+  for (let y = 0; y < modules; y += 1) {
+    grid.push(new Array(modules).fill(false));
+  }
+  const finder = (ox, oy) => {
+    for (let y = 0; y < 7; y += 1) {
+      for (let x = 0; x < 7; x += 1) {
+        const edge = x === 0 || y === 0 || x === 6 || y === 6;
+        const core = x >= 2 && x <= 4 && y >= 2 && y <= 4;
+        grid[oy + y][ox + x] = edge || core;
+      }
+    }
+  };
+  for (let y = 0; y < modules; y += 1) {
+    for (let x = 0; x < modules; x += 1) {
+      grid[y][x] = (next() & 1) === 1;
+    }
+  }
+  finder(0, 0);
+  finder(modules - 7, 0);
+  finder(0, modules - 7);
+  // Run id in binary along row 9, low bit at the left: legible to a script and
+  // to a person reading the capture.
+  for (let bit = 0; bit < 20; bit += 1) {
+    grid[9][bit] = ((id >>> bit) & 1) === 1;
+  }
+
+  const cells = [];
+  for (let y = 0; y < modules; y += 1) {
+    for (let x = 0; x < modules; x += 1) {
+      if (grid[y][x]) {
+        cells.push("<rect x=\"" + x + "\" y=\"" + y + "\" width=\"1\" height=\"1\" fill=\"#000\"/>");
+      }
+    }
+  }
+  // Assigned as SVG markup rather than built with createElementNS: the page must
+  // contain no URL of any kind, and the only way to name the SVG namespace is a
+  // URL. innerHTML on an <svg> element parses in the SVG namespace already.
+  codeNode.innerHTML =
+    "<rect x=\"0\" y=\"0\" width=\"" + modules + "\" height=\"" + modules + "\" fill=\"#fff\"/>" +
+    cells.join("");
+}
+
+function note(text) {
+  noteNode.textContent = text;
+}
+
+// Anything that moves the crop away from the pixels the frame actually contains
+// makes the run unusable, so it is stated in the corner where it will be in the
+// capture and not only in the console.
+function warningText(crop) {
+  const warnings = [];
+  if (window.devicePixelRatio !== 1) {
+    warnings.push("devicePixelRatio=" + window.devicePixelRatio + " (need 1)");
+  }
+  if (crop.x < 0 || crop.y < 0 || crop.x + crop.w > window.innerWidth || crop.y + crop.h > window.innerHeight) {
+    warnings.push(
+      "region clipped: window must be at least " + (crop.x + crop.w) + "x" + (crop.y + crop.h) +
+      ", is " + window.innerWidth + "x" + window.innerHeight
+    );
+  }
+  return warnings.length > 0 ? "WARNING " + warnings.join("; ") : "";
+}
+
+function startRun() {
+  if (api.state === "scrolling") {
+    return;
+  }
+  cancelAnimationFrame(frameRequest);
+  runId += 1;
+  storeRunId(runId);
+  api.state = "scrolling";
+  api.stopPerfMs = null;
+  api.stopWallClockMs = null;
+  startButton.disabled = true;
+  note("");
+  clockNode.textContent = "--:--:--.---";
+  perfNode.textContent = "perf ----------";
+  runNode.textContent = "run " + pad(runId, 4) + " hex " + runId.toString(16);
+
+  scroller.style.transform = "translateY(0px)";
+  travelPx = Math.max(0, scroller.scrollHeight - region.clientHeight);
+  updateCrop();
+  scrollStartPerf = performance.now();
+
+  const tick = (now) => {
+    const elapsed = now - scrollStartPerf;
+    if (elapsed >= durationMs) {
+      scroller.style.transform = "translateY(" + (-travelPx) + "px)";
+      finishRun(now);
+      return;
+    }
+    // Linear travel: constant on-screen velocity keeps the encoder under the
+    // same load for the whole scroll, so the stop is not the moment the
+    // bitrate happens to drop.
+    const offset = travelPx * (elapsed / durationMs);
+    scroller.style.transform = "translateY(" + (-offset) + "px)";
+    updateCrop();
+    frameRequest = requestAnimationFrame(tick);
+  };
+  frameRequest = requestAnimationFrame(tick);
+}
+
+function finishRun(perfNow) {
+  cancelAnimationFrame(frameRequest);
+  frameRequest = 0;
+  api.state = "stopped";
+  api.stopPerfMs = perfNow;
+  api.stopWallClockMs = Date.now();
+  startButton.disabled = false;
+  startButton.textContent = "Start again";
+  clockNode.textContent = wallClockText(api.stopWallClockMs);
+  perfNode.textContent = "perf " + api.stopPerfMs.toFixed(3);
+  drawRunCode(runId);
+  const crop = updateCrop();
+  note(warningText(crop));
+  document.dispatchEvent(
+    new CustomEvent("oyna-stop", {
+      detail: {
+        runId: runId,
+        stopPerfMs: api.stopPerfMs,
+        stopWallClockMs: api.stopWallClockMs,
+        durationMs: durationMs,
+        crop: { x: crop.x, y: crop.y, w: crop.w, h: crop.h },
+      },
+    })
+  );
+  console.log(
+    "oyna-stop run=" + runId +
+    " stopPerfMs=" + api.stopPerfMs.toFixed(3) +
+    " stopWallClockMs=" + api.stopWallClockMs +
+    " crop=" + crop.x + "," + crop.y + "," + crop.w + "," + crop.h
+  );
+}
+
+startButton.addEventListener("click", startRun);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    api.stop();
+  } else if (event.key === "Enter" || event.key === " ") {
+    if (api.state !== "scrolling") {
+      event.preventDefault();
+      startRun();
+    }
+  }
+});
+window.addEventListener("resize", () => note(warningText(updateCrop())));
+window.addEventListener("scroll", updateCrop, { passive: true });
+
+runNode.textContent = "run " + pad(runId, 4) + " hex " + runId.toString(16);
+drawRunCode(runId);
+note(warningText(updateCrop()));
+</script>
+</body>
+</html>
