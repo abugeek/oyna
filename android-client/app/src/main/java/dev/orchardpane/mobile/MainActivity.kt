@@ -537,6 +537,7 @@ class MainActivity : ComponentActivity() {
             requestedBitrateKbps = quality.bitrateKbps,
             requestedQualityPercent = quality.qualityPercent,
             deviceCore = runCatching { DeviceCore.get(this) }.getOrNull(),
+            oneOff = intent.getBooleanExtra("oneOff", false),
         )
         val initialJitterMs = when {
             quality.maxJitterMs <= 80 -> 20L

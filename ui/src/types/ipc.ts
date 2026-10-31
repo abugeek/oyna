@@ -250,6 +250,7 @@ export interface IpcCommands {
       matchRefresh?: boolean | null;
       transport?: string | null;
       pairingKey?: string | null;
+      oneOff?: boolean | null;
       streamId?: string | null;
       onFrame: Channel<ArrayBuffer>;
     };

@@ -41,6 +41,7 @@ import kotlin.random.Random
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import uniffi.orchardpane_core_ffi.Core
+import uniffi.orchardpane_core_ffi.Permissions
 import uniffi.orchardpane_core_ffi.TlsSession
 
 /**
@@ -54,7 +55,7 @@ class StreamClient(
     private val port: Int,
     udp: Boolean = true,
     private val preferredCodec: VideoCodec = VideoCodec.H264,
-    pairingCode: String? = null,
+    private val pairingCode: String? = null,
     @Volatile private var requestedFps: Int = 60,
     private val telemetry: StreamTelemetry? = null,
     /** Diagnostic switch: false keeps UDP even when frame completion is poor. */
@@ -65,6 +66,8 @@ class StreamClient(
     private val requestedQualityPercent: Int = 72,
     /** The shared device identity and trust store; null keeps the plain/legacy path. */
     private val deviceCore: Core? = null,
+    /** Request one-off access to an untrusted host; nothing is stored. */
+    private val oneOff: Boolean = false,
 ) {
     data class Frame(
         val data: ByteArray,
@@ -328,8 +331,9 @@ class StreamClient(
     private val pairing: PairingKey? = PairingKey.parse(pairingCode)
     private val pairingInvalid = !pairingCode.isNullOrBlank() && pairing == null
 
-    // OPV2 datagrams are encrypted when a pairing token is present.
-    private val udpPreferred = udp && Opv2Receiver.available
+    // OPV2 datagrams are encrypted when a pairing token is present. A one-off
+    // session stays on TCP so a blocked UDP path cannot end the visit.
+    private val udpPreferred = udp && Opv2Receiver.available && !oneOff
 
     @Volatile
     private var wantsUdp = udpPreferred
@@ -692,6 +696,12 @@ class StreamClient(
             if (!currentCoroutineContext().isActive) {
                 break
             }
+            if (oneOff) {
+                // A one-off request is approved once; asking again would prompt
+                // the host's person on every retry.
+                _status.value = "one-off session ended"
+                break
+            }
             delay(1_000)
         }
     }
@@ -704,19 +714,59 @@ class StreamClient(
         val candidate: Socket
         val input: DataInputStream
         var deviceTls: TlsSession? = null
-        if (pairing != null) {
+        if (oneOff) {
+            val core = deviceCore ?: throw IOException("device identity is unavailable")
             val raw = Socket().apply {
                 tcpNoDelay = true
                 connect(target, 4_000)
-                soTimeout = 15_000
+                soTimeout = 20_000
             }
             socket = raw
-            val secure = createPinnedSocket(raw)
-            secure.startHandshake()
-            socket = secure
-            input = DataInputStream(BufferedInputStream(secure.inputStream))
-            authenticatePairing(secure, input)
-            candidate = secure
+            val secure = CoreTls.connectOnce(core, raw)
+            val keys = secure.sessionKeys()
+            deviceTls = secure
+            coreMediaSecret = keys.mediaSecret
+            coreMediaNonce = keys.nonce
+            hostIdentityKey = secure.peerPublicKey()
+            candidate = raw
+            input = DataInputStream(BufferedInputStream(TlsInput(candidate, secure)))
+        } else if (pairing != null) {
+            var upgraded: TlsSession? = null
+            val core = deviceCore
+            if (core != null) {
+                val raw = Socket().apply {
+                    tcpNoDelay = true
+                    connect(target, 4_000)
+                    soTimeout = 15_000
+                }
+                socket = raw
+                upgraded = try {
+                    CoreTls.connectLegacyUpgraded(core, raw, pairingCode ?: "", pairing.token)
+                } catch (error: Exception) {
+                    Log.i(TAG, "long-code upgrade unavailable; using the pinned connection", error)
+                    runCatching { raw.close() }
+                    socket = null
+                    null
+                }
+            }
+            if (upgraded != null) {
+                deviceTls = upgraded
+                candidate = socket ?: throw IOException("stream closed during TLS setup")
+                input = DataInputStream(BufferedInputStream(TlsInput(candidate, upgraded)))
+            } else {
+                val raw = Socket().apply {
+                    tcpNoDelay = true
+                    connect(target, 4_000)
+                    soTimeout = 15_000
+                }
+                socket = raw
+                val secure = createPinnedSocket(raw)
+                secure.startHandshake()
+                socket = secure
+                input = DataInputStream(BufferedInputStream(secure.inputStream))
+                authenticatePairing(secure, input)
+                candidate = secure
+            }
         } else {
             var secure: TlsSession? = null
             if (deviceCore != null) {
@@ -764,6 +814,7 @@ class StreamClient(
             connected = true
         }
         _status.value = when {
+            oneOff -> "connected $host:$port (one-off, view only)"
             pairing != null -> "connected $host:$port (pinned TLS 1.3)"
             activeTls != null -> "connected $host:$port (trusted device)"
             else -> "connected $host:$port"
@@ -855,7 +906,9 @@ class StreamClient(
             udpPort = 0
             udpSessionId = 0
         }
-        sendTrustRecords()
+        if (!oneOff) {
+            sendTrustRecords()
+        }
         handshakeComplete = true
         requestKeyframe()
         sendControl(CONTROL_CAPABILITIES)
@@ -893,12 +946,35 @@ class StreamClient(
                 }
                 TYPE_TRUST -> {
                     val core = deviceCore
-                    if (core != null) {
+                    if (core != null && !oneOff) {
                         runCatching { core.applyRecord(packet.payload) }
                             .onSuccess { event ->
                                 if (event != null) Log.i(TAG, "applied trust record: $event")
                             }
                             .onFailure { Log.w(TAG, "refused trust record", it) }
+                    }
+                }
+                TYPE_APPROVAL_REQUEST -> {
+                    val core = deviceCore
+                    if (core != null && !oneOff) {
+                        runCatching {
+                            core.approve(
+                                packet.payload,
+                                Permissions(
+                                    view = true,
+                                    control = true,
+                                    clipboard = true,
+                                    files = true,
+                                    cast = false,
+                                    touchBack = false,
+                                ),
+                            )
+                        }
+                            .onSuccess { approval ->
+                                Log.i(TAG, "approved a one-off access request")
+                                enqueue(Packet(TYPE_APPROVAL, approval))
+                            }
+                            .onFailure { Log.w(TAG, "could not approve the request", it) }
                     }
                 }
                 TYPE_NOTICE -> {
@@ -1587,6 +1663,8 @@ class StreamClient(
         private const val TYPE_CLIPBOARD = 14
         private const val TYPE_NOTICE = 15
         private const val TYPE_TRUST = 17
+        private const val TYPE_APPROVAL_REQUEST = 18
+        private const val TYPE_APPROVAL = 19
         private const val CONTROL_REQUEST_KEYFRAME = 1
         private const val CONTROL_SET_BITRATE = 2
         private const val CONTROL_FRAME_RATE = 3

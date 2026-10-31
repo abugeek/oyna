@@ -284,6 +284,7 @@ final class StreamServer {
     private var pairedListener: PairedListener?
     private var coreListener: CoreListener?
     private var device: CoreDevice?
+    private var approvals: ApprovalRelay?
 
     init(options: HostOptions) {
         self.options = options
@@ -305,6 +306,8 @@ final class StreamServer {
             let directory = options.deviceDir.map { URL(fileURLWithPath: $0) }
             let device = try CoreDevice(dataDir: directory)
             self.device = device
+            let approvals = ApprovalRelay(core: device)
+            self.approvals = approvals
             if options.pairDevice {
                 let expiry = try device.openPairingOffer()
                 log("device pairing offer open until \(expiry)")
@@ -313,7 +316,9 @@ final class StreamServer {
                 port: options.port,
                 backendPort: UInt16(bigEndian: address.sin_port),
                 device: device,
-                autoAcceptPairing: options.acceptPairing
+                approvals: approvals,
+                autoAcceptPairing: options.acceptPairing,
+                typedPairing: options.pairTyped
             )
             coreListener = secure
             secure.start()
@@ -360,7 +365,7 @@ final class StreamServer {
                 continue
             }
 
-            let session = ClientSession(fd: clientFD, options: options, mediaToken: mediaToken, device: device)
+            let session = ClientSession(fd: clientFD, options: options, mediaToken: mediaToken, device: device, approvals: self.approvals)
             DispatchQueue.global(qos: .userInitiated).async {
                 session.run()
                 self.viewerLock.lock()
@@ -423,6 +428,7 @@ final class ClientSession {
     private let proxyMediaSecret: Data?
     private let proxyMediaNonce: Data?
     private let device: CoreDevice?
+    private let approvals: ApprovalRelay?
     private let peerKey: Data?
 
     /// An authenticated OPV2 sender reads sealed client NACKs from its UDP
@@ -441,10 +447,11 @@ final class ClientSession {
         log("OPV2 UDP uplink\(final ? " (session end)" : ""): \(accepted) NACKs accepted, \(rejected) datagrams rejected")
     }
 
-    init(fd: Int32, options: HostOptions, mediaToken: Data?, device: CoreDevice? = nil) {
+    init(fd: Int32, options: HostOptions, mediaToken: Data?, device: CoreDevice? = nil, approvals: ApprovalRelay? = nil) {
         self.fd = fd
         self.options = options
         self.mediaToken = mediaToken
+        self.approvals = approvals
         let override = readPeerOverride(fd)
         self.peerOverride = override?.address
         self.proxyControl = override?.control ?? true
@@ -860,6 +867,10 @@ final class ClientSession {
                     } catch {
                         log("refused signed trust record: \(error)")
                     }
+                }
+            case .approval:
+                if let approvals {
+                    log("approval from the trusted viewer: \(approvals.submit(payload))")
                 }
             default:
                 break

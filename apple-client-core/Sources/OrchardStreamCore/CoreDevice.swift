@@ -227,6 +227,33 @@ public final class CoreDevice: @unchecked Sendable {
         }
     }
 
+    /// Starts a one-off request to a host outside the trusted group.
+    public func startOneOff() throws -> TlsSession {
+        do {
+            return try core.startOneOffSession()
+        } catch {
+            throw CoreDeviceError.tls("\(error)")
+        }
+    }
+
+    /// Starts an old pinned-code session in the core; the caller upgrades it to
+    /// device identities with `OPA2`.
+    public func startLegacy(code: String) throws -> TlsSession {
+        do {
+            return try core.startLegacySession(code: code)
+        } catch {
+            throw CoreDeviceError.tls("\(error)")
+        }
+    }
+
+    public func legacyFingerprint(code: String) throws -> Data {
+        do {
+            return try core.legacyFingerprint(code: code)
+        } catch {
+            throw CoreDeviceError.tls("\(error)")
+        }
+    }
+
     /// Accepts a host connection from the accumulated ClientHello bytes.
     /// Returns nil until the ClientHello is complete.
     public func acceptServer(clientHello: Data) throws -> TlsSession? {

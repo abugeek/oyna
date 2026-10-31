@@ -14,6 +14,7 @@
 //! The session's media secret comes from the TLS exporter and replaces the
 //! pairing token in the transport's key derivation; see `orchardpane-core`.
 
+mod approval;
 mod frame;
 mod host;
 #[cfg(windows)]
@@ -26,11 +27,12 @@ mod tests;
 
 use orchardpane_core::{GateError, PairingError, SessionError, TrustError};
 
-pub use host::{Accepted, HostAcceptor, LegacyAccepted, SessionAccepted};
+pub use approval::{default_approval_permissions, ApprovalHub};
+pub use host::{Accepted, HostAcceptor, LegacyAccepted, OneOffAccepted, SessionAccepted};
 #[cfg(windows)]
 pub use keystore_windows::DpapiKeyStore;
 pub use runtime::{DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest};
-pub use viewer::{connect_legacy, connect_session, pair_with, SessionSecrets};
+pub use viewer::{connect_legacy, connect_once, connect_session, pair_with, SessionSecrets};
 
 /// Why a connection was refused or failed.
 #[derive(Debug, thiserror::Error)]

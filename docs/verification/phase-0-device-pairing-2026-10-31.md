@@ -144,12 +144,46 @@ applied trust record: Revoked(deviceId=54c26c9d…)
 refused trust record: trust: the device was revoked
 ```
 
+## One-off access, headless approvals, Android host and iOS
+
+- **One-off viewer (Android).** A fresh macOS host
+  (`--device-dir /tmp/orchard-once-host2 --pair-device --accept-pairing
+  --mock-stream`) logged `one-off access request from an unknown device at
+  192.168.1.10`, then `one-off session with 192.168.1.10: view only, one hour at
+  most`. The Honor app started with `--ez oneOff true` showed
+  `H.264 1280x720@60 TCP media`; nothing was added to either trust store. After
+  a first attempt stalled on UDP, one-off sessions were pinned to TCP, which
+  removed the stall.
+- **Headless approval hub.** `a_trusted_device_can_approve_one_off_access_for_a_headless_host`
+  pairs two devices, requests approval for a third, has the trusted device sign
+  the request after its unlock, submits it to the hub, and asserts the stranger
+  is now trusted. The Windows host exposes this live path with `--headless`
+  (`TYPE_APPROVAL_REQUEST` 18 / `TYPE_APPROVAL` 19); the desktop, Android,
+  macOS and iOS viewers sign the request when it arrives.
+- **Android host on the core.** The Honor screen host now takes the same core
+  mutual-TLS sessions, runs `CoreTls.pairAccept`, stores the peer in the trust
+  store and applies view/control permissions. Room mode uses a separate room
+  store and identity. This was built and installed but its screen-capture
+  handshake was not driven to completion on the phone.
+- **Long-code `OPA2`.** `legacy_client_config` and
+  `Core::startLegacySession` run the old pinned TLS in the core, so Android and
+  iOS can compute the upgrade binding. Android and iOS call it when a long code
+  is supplied; a host without `OPA2` falls back to the old pinned connection on
+  Android. A live long-code host was not available for the final pass.
+- **iOS adoption.** `docs/ios-client` now links the shared core for iOS
+  (device slice and simulator slice) and uses it for device TLS, pairing,
+  trust sync, approvals and the long-code upgrade. `xcodebuild` for
+  `generic/platform=iOS Simulator` with `CODE_SIGNING_ALLOWED=NO` succeeds.
+
 ## Not checked on hardware
 
 - The Windows desktop app's modal pairing flow by hand (the Rust probe covers
   the same session code). The new device list/revoke UI compiles and typechecks.
 - macOS host to macOS viewer on two Macs.
-- Room mode and headless approvals.
+- A full two-device headless approval (the live transport is covered by the
+  viewer packet handlers and the hub test, not by a second physical viewer).
+- The Android host's screen-capture handshake end to end.
+- A live long-code `OPA2` upgrade from Android or iOS.
 
 ## Notes
 

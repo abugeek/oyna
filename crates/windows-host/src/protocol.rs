@@ -27,6 +27,10 @@ pub const TYPE_NOTICE: u8 = 15;
 pub const TYPE_GAMEPAD: u8 = 16;
 /// One signed trust record (introduction or revocation) from the peer.
 pub const TYPE_TRUST: u8 = 17;
+/// Headless host to trusted device: "someone asks to use this host".
+pub const TYPE_APPROVAL_REQUEST: u8 = 18;
+/// Trusted device to headless host: the signed answer.
+pub const TYPE_APPROVAL: u8 = 19;
 
 pub const VIDEO_FLAG_KEYFRAME: u8 = 1;
 pub const HELLO_FLAG_UDP: u8 = 0x02;

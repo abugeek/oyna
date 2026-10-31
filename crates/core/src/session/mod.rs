@@ -17,6 +17,7 @@
 //!   recordings of old sessions stay sealed if a device is later stolen.
 
 mod der;
+mod legacy;
 mod stream;
 mod verify;
 
@@ -32,6 +33,9 @@ use crate::pairing::EXPORTER_LABEL;
 pub use stream::{SessionRole, StreamSession};
 pub use verify::{PeerPolicy, PeerVerification};
 
+/// Builds the old pinned-code client configuration, for the long-code upgrade.
+pub use legacy::{client_config as legacy_client_config, LEGACY_SERVER_NAME};
+
 /// The server name clients present for a normal session; it only satisfies the
 /// TLS API, because the identity key is what gets checked. A host also reads it
 /// from the ClientHello to tell sessions from pairings and from old pinned-code
@@ -39,6 +43,9 @@ pub use verify::{PeerPolicy, PeerVerification};
 pub const SERVER_NAME: &str = "orchardpane-device";
 /// The server name for the connection that carries a pairing exchange.
 pub const PAIRING_SERVER_NAME: &str = "orchardpane-pairing";
+/// The server name for a one-off request from a device outside the group.
+/// The host accepts any well-formed key on this name and asks its person.
+pub const ONCE_SERVER_NAME: &str = "orchardpane-once";
 
 const MEDIA_LABEL: &str = "orchardpane-media-v1";
 const UPGRADE_LABEL: &str = "orchardpane-upgrade-v1";
@@ -105,6 +112,13 @@ pub fn server_name() -> ServerName<'static> {
 #[must_use]
 pub fn pairing_server_name() -> ServerName<'static> {
     ServerName::try_from(PAIRING_SERVER_NAME)
+        .unwrap_or_else(|_| unreachable!("constant is a valid name"))
+}
+
+/// The name to connect with for a one-off access request.
+#[must_use]
+pub fn once_server_name() -> ServerName<'static> {
+    ServerName::try_from(ONCE_SERVER_NAME)
         .unwrap_or_else(|_| unreachable!("constant is a valid name"))
 }
 

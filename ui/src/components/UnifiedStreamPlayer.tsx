@@ -15,6 +15,8 @@ export interface UnifiedStreamPlayerProps {
   peer: PeerDevice;
   streamId?: string;
   pairingCode?: string;
+  /** Request one-off access to an untrusted host; nothing is stored. */
+  oneOff?: boolean;
   focused?: boolean;
   onFocus?: () => void;
   onClose?: () => void;
@@ -43,6 +45,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   peer,
   streamId: propStreamId,
   pairingCode,
+  oneOff = false,
   focused = true,
   onFocus,
   onClose,
@@ -349,6 +352,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       port: peer.port,
       streamId,
       pairingKey: pairingCode || null,
+      oneOff,
       fps: 120,
       transport: "udp",
       onFrame: frameChannel,
@@ -407,7 +411,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         .then(() => ipc("disconnect_orchard_stream", { streamId }))
         .catch(warnOnReject("disconnect"));
     };
-  }, [peer.host, peer.port, streamId, pairingCode, renderPendingFrame, attempt]);
+  }, [peer.host, peer.port, streamId, pairingCode, oneOff, renderPendingFrame, attempt]);
 
   const releaseInput = useCallback(() => {
     for (const [domCode, keyChar] of heldKeysRef.current) {

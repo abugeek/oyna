@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use orchardpane_device::{connect_legacy, connect_session, DeviceRuntime};
+use orchardpane_device::{connect_legacy, connect_once, connect_session, DeviceRuntime};
 use orchardpane_mac_input_bridge::{MacInputBridge, MacSystemGesture};
 use orchardpane_pairing::{open_paired, PairingKey};
 use orchardpane_transport::codec::{self, Codec};
@@ -51,6 +51,10 @@ const TYPE_NOTICE: u8 = 15;
 const TYPE_GAMEPAD: u8 = 16;
 /// One signed trust record (introduction or revocation) from the host.
 const TYPE_TRUST: u8 = 17;
+/// A headless host asks this device to approve a one-off request.
+const TYPE_APPROVAL_REQUEST: u8 = 18;
+/// This device's signed answer to that request.
+const TYPE_APPROVAL: u8 = 19;
 
 const CONTROL_CAPABILITIES: u8 = 20;
 const CONTROL_AUDIO: u8 = 21;
@@ -821,6 +825,8 @@ struct OpenedSession {
     udp: Option<UdpSession>,
     /// The host's identity key for a device session.
     host_key: Option<[u8; 32]>,
+    /// True for a one-off request to an untrusted host.
+    one_off: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -870,6 +876,8 @@ struct ConnectedTransport {
     media_nonce: Option<[u8; SESSION_NONCE_LEN]>,
     /// The host's identity key when the connection is a device session.
     host_key: Option<[u8; 32]>,
+    /// True for a one-off request to an untrusted host.
+    one_off: bool,
 }
 
 async fn connect_tcp(address: &str) -> Result<TcpStream, OpenFailure> {
@@ -898,6 +906,7 @@ async fn connect_device(
         media_token: Some(secrets.media_secret),
         media_nonce: Some(secrets.media_nonce),
         host_key: Some(secrets.host_key),
+        one_off: false,
     })
 }
 
@@ -910,6 +919,7 @@ async fn connect_plain(address: &str) -> Result<ConnectedTransport, OpenFailure>
         media_token: None,
         media_nonce: None,
         host_key: None,
+        one_off: false,
     })
 }
 
@@ -942,6 +952,7 @@ async fn connect_pinned(
             media_token: Some(*key.token()),
             media_nonce: None,
             host_key: None,
+            one_off: false,
         })
     } else {
         let stream = connect_tcp(address).await?;
@@ -958,6 +969,7 @@ async fn connect_pinned(
             media_token: Some(*key.token()),
             media_nonce: None,
             host_key: None,
+            one_off: false,
         })
     }
 }
@@ -969,8 +981,26 @@ async fn open_session(
     request: &StreamRequest,
     pairing_key: Option<&PairingKey>,
     device: Option<&Arc<DeviceRuntime>>,
+    one_off: bool,
 ) -> Result<OpenedSession, OpenFailure> {
-    let connected = if let Some(key) = pairing_key {
+    let connected = if one_off {
+        let runtime = device.ok_or_else(|| {
+            OpenFailure::Message("one-off access needs a device identity".to_string())
+        })?;
+        let stream = connect_tcp(address).await?;
+        let peer_ip = stream.peer_addr().ok().map(|peer| peer.ip());
+        let (tls, secrets) = connect_once(stream, runtime).await.map_err(|error| {
+            OpenFailure::Message(format!("one-off access to {address}: {error}"))
+        })?;
+        ConnectedTransport {
+            stream: Box::new(tls),
+            peer_ip,
+            media_token: Some(secrets.media_secret),
+            media_nonce: Some(secrets.media_nonce),
+            host_key: None,
+            one_off: true,
+        }
+    } else if let Some(key) = pairing_key {
         connect_pinned(address, key, device).await?
     } else if let Some(runtime) = device {
         match connect_device(address, runtime).await {
@@ -1010,6 +1040,7 @@ async fn run_handshake(
         media_token,
         media_nonce,
         host_key,
+        one_off,
     } = connected;
     let authenticated = media_token.is_some();
 
@@ -1126,6 +1157,7 @@ async fn run_handshake(
         write_half,
         udp,
         host_key,
+        one_off,
     })
 }
 
@@ -1137,10 +1169,11 @@ async fn open_with_fallback(
     request: &StreamRequest,
     pairing_key: Option<&PairingKey>,
     device: Option<&Arc<DeviceRuntime>>,
+    one_off: bool,
 ) -> Result<OpenedSession, String> {
     let mut attempt = *request;
     loop {
-        match open_session(address, &attempt, pairing_key, device).await {
+        match open_session(address, &attempt, pairing_key, device, one_off).await {
             Ok(session) => return Ok(session),
             Err(OpenFailure::Unsupported) => {
                 let offered = attempt
@@ -1290,6 +1323,23 @@ fn spawn_tcp_reader(
                         }
                         Ok(None) => tracing::debug!("trust record applied without a change"),
                         Err(error) => tracing::warn!(%error, "refused a trust record"),
+                    }
+                }
+                continue;
+            }
+            if kind == TYPE_APPROVAL_REQUEST {
+                if let Some(runtime) = device_runtime.as_ref() {
+                    let pending = runtime
+                        .approve_request(&payload, orchardpane_core::Permissions::ALL_PERSONAL);
+                    match pending {
+                        Ok(approval) => {
+                            tracing::info!("approved a one-off access request");
+                            if tx.send(packet(TYPE_APPROVAL, 0, &approval)).await.is_err() {
+                                tracing::warn!("could not send the approval");
+                                break;
+                            }
+                        }
+                        Err(error) => tracing::warn!(%error, "could not approve the request"),
                     }
                 }
                 continue;
@@ -1598,6 +1648,7 @@ pub(crate) async fn connect_orchard_stream(
     match_refresh: Option<bool>,
     transport: Option<String>,
     pairing_key: Option<String>,
+    one_off: Option<bool>,
     stream_id: Option<String>,
     on_frame: Channel<InvokeResponseBody>,
 ) -> Result<StreamInfo, String> {
@@ -1611,8 +1662,9 @@ pub(crate) async fn connect_orchard_stream(
         .map(PairingKey::parse)
         .transpose()
         .map_err(|error| format!("pairing code: {error}"))?;
+    let one_off = one_off.unwrap_or(false);
     crate::app_log::append(&format!(
-        "connect request address={address} codec={codec:?} transport={transport:?} paired={} fps={fps:?} bitrate={bitrate_kbps:?}",
+        "connect request address={address} codec={codec:?} transport={transport:?} paired={} one_off={one_off} fps={fps:?} bitrate={bitrate_kbps:?}",
         pairing_key.is_some()
     ));
     let device_runtime = match devices.runtime(&app) {
@@ -1644,11 +1696,13 @@ pub(crate) async fn connect_orchard_stream(
         mut write_half,
         udp,
         host_key,
+        one_off,
     } = open_with_fallback(
         &address,
         &request,
         pairing_key.as_ref(),
         device_runtime.as_ref(),
+        one_off,
     )
     .await
     .map_err(|error| {
@@ -1684,20 +1738,28 @@ pub(crate) async fn connect_orchard_stream(
     });
 
     // Signed introductions and revocations: send ours once the host has the
-    // hello, and let the reader apply the host's records below.
-    if let (Some(runtime), Some(host_key)) = (device_runtime.as_ref(), host_key) {
-        match runtime.records_for(&host_key) {
-            Ok(records) => {
-                tracing::info!(count = records.len(), "sending signed trust records");
-                for record in records {
-                    if tx.send(packet(TYPE_TRUST, 0, &record)).await.is_err() {
-                        break;
+    // hello, and let the reader apply the host's records below. One-off hosts
+    // are outside the group, so nothing is exchanged or stored.
+    if !one_off {
+        if let (Some(runtime), Some(host_key)) = (device_runtime.as_ref(), host_key) {
+            match runtime.records_for(&host_key) {
+                Ok(records) => {
+                    tracing::info!(count = records.len(), "sending signed trust records");
+                    for record in records {
+                        if tx.send(packet(TYPE_TRUST, 0, &record)).await.is_err() {
+                            break;
+                        }
                     }
                 }
+                Err(error) => tracing::warn!(%error, "could not build trust records"),
             }
-            Err(error) => tracing::warn!(%error, "could not build trust records"),
         }
     }
+    let trust_runtime = if one_off {
+        None
+    } else {
+        device_runtime.clone()
+    };
 
     let metrics: MetricsHandle = Arc::new(StdMutex::new(StreamMetricsState::default()));
     let audio: AudioHandle = Arc::new(StdMutex::new(AudioNegotiation::default()));
@@ -1713,7 +1775,7 @@ pub(crate) async fn connect_orchard_stream(
             tx.clone(),
             false,
             stream_id.clone(),
-            device_runtime.clone(),
+            trust_runtime.clone(),
         );
         let udp_reader = spawn_udp_reader(
             app,
@@ -1735,7 +1797,7 @@ pub(crate) async fn connect_orchard_stream(
                 tx.clone(),
                 true,
                 stream_id.clone(),
-                device_runtime,
+                trust_runtime,
             ),
             None,
         )
@@ -1920,6 +1982,8 @@ pub(crate) async fn start_orchard_windows_host(
             max_viewers: max_viewers.unwrap_or(4) as usize,
             require_consent: require_consent.unwrap_or(false),
             view_only: view_only.unwrap_or(false),
+            headless: false,
+            approvals: None,
         };
 
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);

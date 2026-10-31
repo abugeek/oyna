@@ -11,6 +11,7 @@ import uniffi.orchardpane_core_ffi.CoreException
 import uniffi.orchardpane_core_ffi.DeviceKind
 import uniffi.orchardpane_core_ffi.Platform
 import uniffi.orchardpane_core_ffi.TlsSession
+import uniffi.orchardpane_core_ffi.UpgradeRole
 
 /** What the person chose after comparing the code. */
 sealed class PairingChoice {
@@ -48,6 +49,54 @@ internal object CoreTls {
         return session
     }
 
+    /** Opens a one-off session with a host outside the trusted group. */
+    fun connectOnce(core: Core, socket: Socket): TlsSession {
+        val session = core.startOneOffSession()
+        try {
+            pump(socket, session)
+        } catch (error: Exception) {
+            throw IOException("TLS handshake: ${error.message}", error)
+        }
+        return session
+    }
+
+    /** Opens an old pinned-code connection and upgrades it to device identities. */
+    fun connectLegacyUpgraded(
+        core: Core,
+        socket: Socket,
+        code: String,
+        token: ByteArray,
+    ): TlsSession {
+        val session = core.startLegacySession(code)
+        pump(socket, session)
+        val input = TlsInput(socket, session)
+        val output = TlsOutput(socket, session)
+        val magic = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '2'.code.toByte())
+        output.write(magic + token)
+        output.flush()
+        val reply = ByteArray(5)
+        readFully(input, reply)
+        if (!reply.copyOfRange(0, 4).contentEquals(magic) || reply[4].toInt() != 1) {
+            throw IOException("the host refused the pairing token")
+        }
+        val binding = session.upgradeBinding()
+        val fingerprint = core.legacyFingerprint(code)
+        val hello = core.createUpgradeHello(UpgradeRole.VIEWER, fingerprint, binding)
+        writeFrame(output, hello)
+        val hostHello = readFrame(input)
+        core.completeUpgrade(UpgradeRole.HOST, fingerprint, binding, hostHello)
+        return session
+    }
+
+    private fun readFully(input: InputStream, buffer: ByteArray) {
+        var offset = 0
+        while (offset < buffer.size) {
+            val read = input.read(buffer, offset, buffer.size - offset)
+            if (read < 0) throw EOFException("connection closed")
+            offset += read
+        }
+    }
+
     fun accept(core: Core, socket: Socket): TlsSession {
         val input = socket.getInputStream()
         val hello = ByteArray(BUFFER)
@@ -75,7 +124,7 @@ internal object CoreTls {
         }
     }
 
-    private fun pump(socket: Socket, session: TlsSession) {
+    fun pump(socket: Socket, session: TlsSession) {
         val input = socket.getInputStream()
         val output = socket.getOutputStream()
         var pending = session.takeOutgoing()
@@ -160,6 +209,70 @@ internal object CoreTls {
             }
         }
         core.finishPairing(initiator.session, DeviceKind.PERSONAL, Platform.ANDROID)
+        return true
+    }
+
+    /**
+     * Answers a viewer's pairing request on this device's host. The caller
+     * shows [PairingComparison] and returns the person's answer.
+     */
+    suspend fun pairAccept(
+        core: Core,
+        socket: Socket,
+        session: TlsSession,
+        kind: DeviceKind = DeviceKind.PERSONAL,
+        confirm: suspend (PairingComparison) -> PairingChoice,
+    ): Boolean {
+        val input = TlsInput(socket, session)
+        val output = TlsOutput(socket, session)
+        val commit = readFrame(input)
+        val responder = core.beginPairingResponder(session.pairingBinding(), commit)
+        writeFrame(output, responder.message)
+        val reveal = readFrame(input)
+        responder.session.handleMessage(reveal)
+
+        val confirmation = responder.session.confirmation()
+            ?: throw IOException("the viewer did not reveal its pairing nonce")
+        val choice = confirm(
+            PairingComparison(
+                digits = confirmation.digits,
+                shapes = confirmation.emblemShapes,
+                colors = confirmation.emblemColors,
+                peerName = "a device",
+            ),
+        )
+        when (choice) {
+            PairingChoice.Reject -> {
+                writeFrame(output, responder.session.reject())
+                return false
+            }
+            PairingChoice.Accept -> {
+                writeFrame(output, responder.session.accept())
+                val peerConfirm = readFrame(input)
+                responder.session.handleMessage(peerConfirm)
+            }
+            is PairingChoice.EnterCode -> {
+                val accept = try {
+                    responder.session.enterCode(choice.digits)
+                } catch (error: Exception) {
+                    runCatching { responder.session.reject() }.getOrNull()?.let {
+                        writeFrame(output, it)
+                    }
+                    throw IOException("the typed code did not match", error)
+                }
+                writeFrame(output, accept)
+                val peerConfirm = readFrame(input)
+                responder.session.handleMessage(peerConfirm)
+            }
+            PairingChoice.ShowOnly -> {
+                responder.session.showOnly()?.let { writeFrame(output, it) }
+                while (responder.session.pairedPeer() == null) {
+                    val reply = readFrame(input)
+                    responder.session.handleMessage(reply)?.let { writeFrame(output, it) }
+                }
+            }
+        }
+        core.finishPairing(responder.session, kind, Platform.ANDROID)
         return true
     }
 

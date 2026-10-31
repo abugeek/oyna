@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use orchardpane_core::{
-    client_config, pairing_channel_binding, pairing_server_name, peer_public_key, server_name,
-    session_keys, DeviceKind, Message, PairedPeer, PairingSession, PeerPolicy, PeerVerification,
-    Platform, SESSION_NONCE_LEN,
+    client_config, once_server_name, pairing_channel_binding, pairing_server_name, peer_public_key,
+    server_name, session_keys, DeviceKind, Message, PairedPeer, PairingSession, PeerPolicy,
+    PeerVerification, Platform, SESSION_NONCE_LEN,
 };
 use orchardpane_pairing::{open_paired_auto, PairingKey, UpgradeIdentity};
 use tokio::net::TcpStream;
@@ -58,6 +58,34 @@ pub async fn connect_session(
     let host_key = peer_public_key(connection.peer_certificates())
         .ok_or(DeviceError::Protocol("no device certificate"))?;
     let secrets = session_keys(&**connection)?;
+    Ok((
+        tls,
+        SessionSecrets {
+            host_key,
+            media_secret: secrets.media_secret,
+            media_nonce: secrets.nonce,
+        },
+    ))
+}
+
+/// Opens a one-off session with a host outside the trust store. The caller
+/// must warn the person; nothing is stored and the host may only let it watch.
+pub async fn connect_once(
+    stream: TcpStream,
+    runtime: &DeviceRuntime,
+) -> Result<(TlsStream<TcpStream>, SessionSecrets), DeviceError> {
+    let config = client_config(runtime.identity(), PeerVerification::AnyKeyForPairing)?;
+    let tls = tokio::time::timeout(
+        HANDSHAKE_TIMEOUT,
+        TlsConnector::from(config).connect(once_server_name(), stream),
+    )
+    .await
+    .map_err(|_| DeviceError::Timeout)??;
+    let connection = tls.get_ref().1;
+    let host_key = peer_public_key(connection.peer_certificates())
+        .ok_or(DeviceError::Protocol("no device certificate"))?;
+    let secrets = session_keys(&**connection)?;
+    tracing::warn!("one-off session with an untrusted host");
     Ok((
         tls,
         SessionSecrets {

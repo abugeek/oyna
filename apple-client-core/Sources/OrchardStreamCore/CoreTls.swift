@@ -24,8 +24,11 @@ public final class CoreTlsChannel: @unchecked Sendable {
     }
 
     public func writePlaintext(_ data: Data) throws {
+        writeLock.lock()
+        defer { writeLock.unlock() }
         let records = try session.send(plaintext: data)
-        try writeEncrypted(records)
+        guard !records.isEmpty else { return }
+        try CoreTls.writeAll(fd, records)
     }
 
     public func writeEncrypted(_ data: Data) throws {
@@ -37,7 +40,7 @@ public final class CoreTlsChannel: @unchecked Sendable {
 }
 
 /// What the person chose after comparing the code.
-public enum CorePairingChoice {
+public enum CorePairingChoice: Sendable {
     case accept
     case reject
     case showOnly
@@ -150,6 +153,23 @@ public enum CoreTls {
     /// any well-formed host key for the pairing exchange.
     public static func connectClient(fd: Int32, core: CoreDevice, pairing: Bool) throws -> TlsSession {
         let session = try core.startClient(pairing: pairing)
+        var outgoing = try session.takeOutgoing()
+        while true {
+            if !outgoing.isEmpty {
+                try writeAll(fd, outgoing)
+                outgoing = Data()
+            }
+            if !session.isHandshaking() {
+                return session
+            }
+            let record = try readSome(fd, max: 16 * 1024)
+            outgoing = try session.receive(bytes: record)
+        }
+    }
+
+    /// Opens a one-off session with a host outside the trusted group.
+    public static func connectOnce(fd: Int32, core: CoreDevice) throws -> TlsSession {
+        let session = try core.startOneOff()
         var outgoing = try session.takeOutgoing()
         while true {
             if !outgoing.isEmpty {

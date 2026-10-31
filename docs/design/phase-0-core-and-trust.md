@@ -321,17 +321,32 @@ What changed from the plan while building it, in the order it was built.
   instead of Unknown. Emblem vectors are shared in
   `docs/design/emblem.md` and tested in Rust, Kotlin and Swift; the Windows
   host dialog prints the four shape/color names because it is a text dialog.
-- **Still open after M7.** The stranger one-off access flow (design section 5)
-  is not implemented: there is no "request access without pairing", host Allow
-  prompt for an unknown key, 10-second control delay, one-hour cap, or
-  Remember-this-device. Headless approvals are still library-only, with no
-  live request/response between the host and the owner's other devices. Room
-  trust is not wired into a real panel. The Android host still uses the old
-  `PairingStore` long-code path; iOS has the shared `apple-client-core` but
-  its app project is outside this repository. Long-code `OPA2` upgrade works
-  on Windows/desktop but not Android/Apple, which cannot compute the TLS
-  exporter from their platform TLS. Windows uses DPAPI with a Hello presence
-  check rather than a TPM-backed wrapping key, and the macOS headless fallback
-  is a mode-0600 file key. Generated bindings
-  are not committed; `crates/core-ffi/README.md` says how to produce them.
+- **One-off access and headless approvals (M8).** An unknown device can ask
+  the host for a session on `orchardpane-once` without pairing. The host asks
+  its person (Windows/macOS dialog, Android notification) and serves the visit
+  view-only, unremembered, and capped at one hour. With `--headless`, the
+  Windows host instead sends an `ApprovalRequest` to connected trusted devices
+  (`TYPE_APPROVAL_REQUEST`), and a trusted viewer signs an `Approval`
+  (`TYPE_APPROVAL`) after its unlock. The store accepts only a signer it
+  trusts. The desktop, Android, macOS and iOS viewers answer these requests.
+- **Android host on the core.** The Android screen host now accepts the same
+  mutual-TLS sessions as the desktop hosts, runs the pairing comparison in
+  `CoreTls.pairAccept`, stores peers in the shared trust store, and applies the
+  stored view/control permissions. Room mode uses a separate room identity and
+  store, opens an offer, and pairs room devices.
+- **Long-code `OPA2` on Android and Apple.** The core now runs the old pinned
+  TLS configuration itself (`legacy_client_config` / `startLegacySession`) so a
+  platform without a TLS exporter can still compute the upgrade binding.
+  Android and iOS upgrade a long code to device identities, then use device TLS
+  on later connections.
+- **iOS app adoption.** `docs/ios-client` now uses `apple-client-core` for
+  device TLS, pairing, trust sync, approvals and the long-code upgrade. It
+  builds for the iOS Simulator with the shared core and transport libraries.
+- **Still open after M8.** The one-off control upgrade after 10 seconds is not
+  implemented; one-off sessions stay view-only for their whole hour. Windows
+  uses DPAPI with a Hello presence check rather than a TPM-backed wrapping key,
+  and the macOS headless fallback is a mode-0600 file key. Android Keystore and
+  Keychain presence gates are likewise not hardware-bound to the key. Generated
+  bindings are not committed; `crates/core-ffi/README.md` says how to produce
+  them.
 

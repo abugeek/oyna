@@ -873,6 +873,37 @@ impl Core {
         }))
     }
 
+    /// The pinned certificate fingerprint of an old long pairing code.
+    pub fn legacy_fingerprint(&self, code: String) -> Result<Vec<u8>, CoreError> {
+        let key = orchardpane_pairing::PairingKey::parse(&code)
+            .map_err(|error| CoreError::Pairing(error.to_string()))?;
+        Ok(key.fingerprint().to_vec())
+    }
+
+    /// Starts the viewer side of an old pinned-code connection in the core, so
+    /// Android and Apple can compute the `OPA2` channel binding. The app checks
+    /// the token with `OPA2` and then runs the upgrade over this session.
+    pub fn start_legacy_session(&self, code: String) -> Result<Arc<TlsSession>, CoreError> {
+        let key = orchardpane_pairing::PairingKey::parse(&code)
+            .map_err(|error| CoreError::Pairing(error.to_string()))?;
+        let config = oc::legacy_client_config(*key.fingerprint()).map_err(session_error)?;
+        let session = oc::StreamSession::legacy_client(config).map_err(session_error)?;
+        Ok(Arc::new(TlsSession {
+            inner: Mutex::new(session),
+        }))
+    }
+
+    /// Starts a one-off session with a host outside the trust store. The
+    /// caller must warn the person and must not store the host.
+    pub fn start_one_off_session(&self) -> Result<Arc<TlsSession>, CoreError> {
+        let session =
+            oc::StreamSession::client_once(&self.identity, oc::PeerVerification::AnyKeyForPairing)
+                .map_err(session_error)?;
+        Ok(Arc::new(TlsSession {
+            inner: Mutex::new(session),
+        }))
+    }
+
     /// Starts the host side from the first ClientHello bytes. Returns
     /// [`CoreError::Incomplete`] when a TCP read split the ClientHello; read
     /// more and call again with all the bytes received so far.
@@ -949,6 +980,12 @@ impl TlsSession {
     #[must_use]
     pub fn is_pairing(&self) -> bool {
         self.inner.lock().is_ok_and(|session| session.is_pairing())
+    }
+
+    /// True when this connection is a one-off request from an unknown device.
+    #[must_use]
+    pub fn is_once(&self) -> bool {
+        self.inner.lock().is_ok_and(|session| session.is_once())
     }
 
     /// The peer's identity key, once the handshake has read its certificate.

@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use orchardpane_core::{
     pairing_channel_binding, peer_public_key, server_config, session_keys, upgrade_channel_binding,
     DeviceKind, Message, OfferGate, PairedPeer, PairingSession, PeerPolicy, PeerVerification,
-    TrustedDevice, PAIRING_SERVER_NAME, SERVER_NAME, SESSION_NONCE_LEN,
+    TrustedDevice, ONCE_SERVER_NAME, PAIRING_SERVER_NAME, PUBLIC_KEY_LEN, SERVER_NAME,
+    SESSION_NONCE_LEN,
 };
 use orchardpane_pairing::{authenticate_upgradable_server, HostIdentity, UpgradeIdentity};
 use rustls::server::Acceptor;
@@ -44,12 +45,23 @@ pub struct LegacyAccepted {
     pub upgraded: Option<PairedPeer>,
 }
 
+/// A device outside the group asked for one-off access. Its key is not stored.
+#[derive(Debug)]
+pub struct OneOffAccepted {
+    pub stream: TlsStream<TcpStream>,
+    pub peer_key: [u8; PUBLIC_KEY_LEN],
+    pub media_secret: [u8; 32],
+    pub media_nonce: [u8; SESSION_NONCE_LEN],
+}
+
 /// What an accepted connection turned out to be.
 #[derive(Debug)]
 pub enum Accepted {
     Session(SessionAccepted),
     /// A pairing completed; there is nothing more to serve on this connection.
     Paired(PairedPeer),
+    /// An unknown device asked for one-off access; the host must ask its person.
+    OneOff(OneOffAccepted),
     Legacy(LegacyAccepted),
 }
 
@@ -161,8 +173,28 @@ impl HostAcceptor {
         match name.as_deref() {
             Some(SERVER_NAME) => self.accept_session(start).await,
             Some(PAIRING_SERVER_NAME) => self.accept_pairing(start).await,
+            Some(ONCE_SERVER_NAME) => self.accept_once(start).await,
             _ => self.accept_legacy(start).await,
         }
+    }
+
+    /// Accepts an unknown device that wants one-off access. The caller asks the
+    /// host's person and serves it read-only without storing its key.
+    async fn accept_once(&self, start: StartHandshake<TcpStream>) -> Result<Accepted, DeviceError> {
+        let config = server_config(self.runtime.identity(), PeerVerification::AnyKeyForPairing)?;
+        let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, start.into_stream(config))
+            .await
+            .map_err(|_| DeviceError::Timeout)??;
+        let connection = tls.get_ref().1;
+        let peer_key = peer_public_key(connection.peer_certificates())
+            .ok_or(DeviceError::Protocol("no device certificate"))?;
+        let secrets = session_keys(&**connection)?;
+        Ok(Accepted::OneOff(OneOffAccepted {
+            stream: tls,
+            peer_key,
+            media_secret: secrets.media_secret,
+            media_nonce: secrets.nonce,
+        }))
     }
 
     async fn accept_session(

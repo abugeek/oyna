@@ -16,6 +16,7 @@
 use std::io::{Read, Write};
 
 use rustls::client::ClientConnection;
+use rustls::pki_types::ServerName;
 use rustls::server::Acceptor;
 use rustls::{ClientConfig, Connection, ServerConfig};
 use std::sync::Arc;
@@ -47,6 +48,8 @@ pub struct StreamSession {
     /// True when the connection carries a pairing exchange, which is the only
     /// one allowed to accept an unknown peer key.
     pairing: bool,
+    /// True when the connection is a one-off request from an unknown device.
+    once: bool,
     plaintext: Vec<u8>,
 }
 
@@ -70,6 +73,42 @@ impl StreamSession {
             connection: Connection::Client(connection),
             role: SessionRole::Client,
             pairing,
+            once: false,
+            plaintext: Vec::new(),
+        })
+    }
+
+    /// Starts the viewer side of an old pinned-code connection. The caller has
+    /// already checked the pairing code and built [`legacy_client_config`].
+    ///
+    /// [`legacy_client_config`]: super::legacy_client_config
+    pub fn legacy_client(config: Arc<ClientConfig>) -> Result<Self, SessionError> {
+        let name = ServerName::try_from(super::LEGACY_SERVER_NAME)
+            .map_err(|_| SessionError::Tls(rustls::Error::General("server name".into())))?;
+        let connection = ClientConnection::new(config, name)?;
+        Ok(Self {
+            connection: Connection::Client(connection),
+            role: SessionRole::Client,
+            pairing: false,
+            once: false,
+            plaintext: Vec::new(),
+        })
+    }
+
+    /// Starts the viewer side of a one-off access request. The host is not
+    /// trusted by the store; the caller must warn the person and must not
+    /// remember it.
+    pub fn client_once(
+        identity: &Arc<Identity>,
+        peers: PeerVerification,
+    ) -> Result<Self, SessionError> {
+        let config: Arc<ClientConfig> = super::client_config(identity, peers)?;
+        let connection = ClientConnection::new(config, super::once_server_name())?;
+        Ok(Self {
+            connection: Connection::Client(connection),
+            role: SessionRole::Client,
+            pairing: false,
+            once: true,
             plaintext: Vec::new(),
         })
     }
@@ -97,7 +136,8 @@ impl StreamSession {
             return Ok(None);
         };
         let pairing = accepted.client_hello().server_name() == Some(PAIRING_SERVER_NAME);
-        let peers = if pairing {
+        let once = accepted.client_hello().server_name() == Some(super::ONCE_SERVER_NAME);
+        let peers = if pairing || once {
             PeerVerification::AnyKeyForPairing
         } else {
             PeerVerification::Trusted(trusted)
@@ -114,6 +154,7 @@ impl StreamSession {
             connection: Connection::Server(connection),
             role: SessionRole::Server,
             pairing,
+            once,
             plaintext: Vec::new(),
         }))
     }
@@ -122,6 +163,12 @@ impl StreamSession {
     #[must_use]
     pub fn is_pairing(&self) -> bool {
         self.pairing
+    }
+
+    /// True when this connection is a one-off request from an unknown device.
+    #[must_use]
+    pub fn is_once(&self) -> bool {
+        self.once
     }
 
     #[must_use]

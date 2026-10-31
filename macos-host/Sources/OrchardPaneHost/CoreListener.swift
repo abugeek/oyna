@@ -12,16 +12,27 @@ final class CoreListener {
     private let port: UInt16
     private let backendPort: UInt16
     private let device: CoreDevice
+    private let approvals: ApprovalRelay
     private let autoAcceptPairing: Bool
+    private let typedPairing: Bool
     private let queue = DispatchQueue(label: "orchardpane.core.listener")
     private var listenFD: Int32 = -1
     private var running = true
 
-    init(port: UInt16, backendPort: UInt16, device: CoreDevice, autoAcceptPairing: Bool) throws {
+    init(
+        port: UInt16,
+        backendPort: UInt16,
+        device: CoreDevice,
+        approvals: ApprovalRelay,
+        autoAcceptPairing: Bool,
+        typedPairing: Bool = false
+    ) throws {
         self.port = port
         self.backendPort = backendPort
         self.device = device
+        self.approvals = approvals
         self.autoAcceptPairing = autoAcceptPairing
+        self.typedPairing = typedPairing
     }
 
     func start() {
@@ -90,9 +101,51 @@ final class CoreListener {
             if session.isPairing() {
                 log("pairing comparison from \(peer)")
                 try CoreTls.pairServer(session: session, fd: fd, core: device) { [weak self] shown in
-                    self?.askPairing(shown, peer: peer) ?? false
+                    self?.askPairing(shown, peer: peer) ?? .reject
                 }
                 log("paired with \(peer)")
+                return
+            }
+            if session.isOnce() {
+                guard let keys = try? session.sessionKeys() else {
+                    log("one-off request from \(peer) has no exporter keys")
+                    return
+                }
+                log("one-off access request from an unknown device at \(peer)")
+                guard let requester = session.peerPublicKey() else {
+                    log("one-off request from \(peer) has no identity certificate")
+                    return
+                }
+                if autoAcceptPairing {
+                    log("auto-accepting one-off access from \(peer)")
+                } else {
+                    let request: Data
+                    do {
+                        request = try approvals.request(
+                            requesterKey: requester,
+                            name: "An unpaired device",
+                            platform: .unknown
+                        )
+                    } catch {
+                        log("could not request approval: \(error)")
+                        return
+                    }
+                    log("sent the approval request to trusted devices")
+                    guard approvals.wait(request, timeout: 120) else {
+                        log("one-off access from \(peer) was not approved in time")
+                        return
+                    }
+                    log("a trusted device approved one-off access from \(peer)")
+                }
+                log("one-off session with \(peer): view only, one hour at most")
+                try bridge(
+                    session: session,
+                    fd: fd,
+                    peer: peer,
+                    control: false,
+                    keys: keys,
+                    timeLimit: 3_600
+                )
                 return
             }
             guard let key = session.peerPublicKey() else {
@@ -110,7 +163,38 @@ final class CoreListener {
             let control = device.allows(key, view: false, control: true)
             log("trusted device \(trusted.name) at \(peer) connected (control=\(control))")
             let keys = try? session.sessionKeys()
-            try bridge(session: session, fd: fd, peer: peer, control: control, keys: keys)
+            var sink: UUID?
+            try bridge(
+                session: session,
+                fd: fd,
+                peer: peer,
+                control: control,
+                keys: keys,
+                onReady: { [weak self] channel in
+                    guard self != nil else { return }
+                    sink = self?.approvals.register { request in
+                        let packet = encodePacket(
+                            type: .approvalRequest,
+                            flags: 0,
+                            seq: 0,
+                            payload: request
+                        )
+                        try? channel.writePlaintext(packet)
+                    }
+                    if let pending = self?.approvals.currentRequest() {
+                        let packet = encodePacket(
+                            type: .approvalRequest,
+                            flags: 0,
+                            seq: 0,
+                            payload: pending
+                        )
+                        try? channel.writePlaintext(packet)
+                    }
+                }
+            )
+            if let sink {
+                approvals.unregister(sink)
+            }
         } catch {
             log("device connection from \(peer): \(error)")
         }
@@ -121,7 +205,9 @@ final class CoreListener {
         fd: Int32,
         peer: String,
         control: Bool,
-        keys: SessionSecrets?
+        keys: SessionSecrets?,
+        timeLimit: TimeInterval? = nil,
+        onReady: ((CoreTlsChannel) -> Void)? = nil
     ) throws {
         let backend = socket(AF_INET, SOCK_STREAM, 0)
         guard backend >= 0 else { throw CoreDeviceError.tls("backend socket failed") }
@@ -163,7 +249,14 @@ final class CoreListener {
         try CoreTls.writeAll(backend, preamble)
 
         let channel = CoreTlsChannel(session: session, fd: fd)
+        onReady?(channel)
         let state = BridgeStop(client: fd, backend: backend)
+        if let timeLimit {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeLimit) {
+                log("one-off session with \(peer) reached its time limit")
+                state.stop()
+            }
+        }
         let group = DispatchGroup()
         group.enter()
         DispatchQueue.global(qos: .userInitiated).async {
@@ -190,10 +283,10 @@ final class CoreListener {
         group.wait()
     }
 
-    private func askPairing(_ shown: CoreConfirmation, peer: String) -> Bool {
+    private func askPairing(_ shown: CoreConfirmation, peer: String) -> CorePairingChoice {
         if autoAcceptPairing {
             log("auto-accepting pairing from \(peer)")
-            return true
+            return typedPairing ? .showOnly : .accept
         }
         print("Pair with \(peer)? code \(shown.groupedDigits)  emblem \(shown.emblemGlyphs)")
         print("Allow? [y/N] ", terminator: "")
@@ -207,10 +300,11 @@ final class CoreListener {
             semaphore.signal()
         }
         if semaphore.wait(timeout: .now() + 120) == .success {
-            return allowed
+            if !allowed { return .reject }
+            return typedPairing ? .showOnly : .accept
         }
         log("pairing prompt timed out")
-        return false
+        return .reject
     }
 
     private func peerIPv4(_ fd: Int32) -> String? {

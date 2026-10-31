@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use orchardpane_bonjour_discovery::HostAdvertiser;
-use orchardpane_core::Permissions;
-use orchardpane_device::{Accepted, DeviceRuntime, HostAcceptor};
+use orchardpane_core::{Permissions, Platform};
+use orchardpane_device::{Accepted, ApprovalHub, DeviceRuntime, HostAcceptor};
 use orchardpane_input_injector::{GuestPermission, InputInjector};
 use orchardpane_pairing::{accept_paired, HostIdentity, AUTH_TIMEOUT};
 use orchardpane_transport::codec::{self, ClientRequest, CodecSet};
@@ -37,15 +37,16 @@ use crate::protocol::AudioMode;
 use crate::protocol::{
     self, ControlEvent, FeedbackEvent, GamepadEvent, Hello, KeyEvent, MouseEvent, NackEvent,
     ACK_STATUS_BUSY, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES,
-    CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE, CONTROL_SET_FPS, TYPE_CLIPBOARD, TYPE_CONTROL,
-    TYPE_FEEDBACK, TYPE_GAMEPAD, TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING,
-    TYPE_TRUST,
+    CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE, CONTROL_SET_FPS, TYPE_APPROVAL,
+    TYPE_APPROVAL_REQUEST, TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_GAMEPAD, TYPE_HELLO,
+    TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING, TYPE_TRUST,
 };
 
 /// A trusted-device session and the store to sync signed records with.
 struct TrustSync {
     runtime: Arc<DeviceRuntime>,
     peer_key: [u8; 32],
+    approvals: Option<Arc<ApprovalHub>>,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +77,11 @@ pub struct HostArgs {
     pub require_consent: bool,
     /// Every viewer is watch-only, whatever the consent prompt says.
     pub view_only: bool,
+    /// No screen at this host: one-off requests go to the owner's other
+    /// devices for a signed approval (`--headless`).
+    pub headless: bool,
+    /// Live approval delivery for a headless host.
+    pub approvals: Option<Arc<ApprovalHub>>,
 }
 
 impl Default for HostArgs {
@@ -96,6 +102,8 @@ impl Default for HostArgs {
             max_viewers: 4,
             require_consent: false,
             view_only: false,
+            headless: false,
+            approvals: None,
         }
     }
 }
@@ -295,6 +303,7 @@ async fn handle_connection(
                 let trust = TrustSync {
                     runtime: Arc::clone(device.runtime()),
                     peer_key: session.peer.public_key,
+                    approvals: args.approvals.clone(),
                 };
                 admit_and_serve(
                     session.stream,
@@ -332,6 +341,43 @@ async fn handle_connection(
             Ok(Accepted::Paired(device)) => {
                 tracing::info!(%peer, device = %device.name, "device paired");
                 Ok(())
+            }
+            Ok(Accepted::OneOff(one)) => {
+                tracing::info!(%peer, "one-off access request from an unknown device");
+                let allowed = if args.headless {
+                    let Some(hub) = args.approvals.clone() else {
+                        return Err(
+                            "a headless host needs a device store to request approval".to_string()
+                        );
+                    };
+                    let request =
+                        hub.request(one.peer_key, "An unpaired device", Platform::Unknown)?;
+                    tracing::info!(
+                        %peer,
+                        "waiting up to two minutes for a trusted device to approve"
+                    );
+                    hub.wait(&request).await
+                } else {
+                    consent::ask(peer) != consent::Decision::Deny
+                };
+                if !allowed {
+                    return Err("the host person refused one-off access".to_string());
+                }
+                tokio::time::timeout(
+                    Duration::from_secs(3_600),
+                    admit_and_serve(
+                        one.stream,
+                        peer,
+                        &args,
+                        slot.is_some(),
+                        Some(&one.media_secret),
+                        Some(&one.media_nonce),
+                        true,
+                        None,
+                    ),
+                )
+                .await
+                .map_err(|_| "the one-off session reached its one-hour limit".to_string())?
             }
             Err(error) => Err(format!("device handshake: {error}")),
         };
@@ -762,6 +808,30 @@ where
             }
             Err(error) => tracing::warn!(%error, %peer, "could not build trust records"),
         }
+        if let Some(hub) = trust.approvals.as_ref() {
+            if let Some(pending) = hub.pending() {
+                if packet_tx
+                    .send(protocol::packet(TYPE_APPROVAL_REQUEST, 0, &pending))
+                    .await
+                    .is_err()
+                {
+                    tracing::debug!(%peer, "could not send the pending approval request");
+                }
+            }
+            let mut requests = hub.subscribe();
+            let tx = packet_tx.clone();
+            tokio::spawn(async move {
+                while let Ok(request) = requests.recv().await {
+                    if tx
+                        .send(protocol::packet(TYPE_APPROVAL_REQUEST, 0, &request))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
     }
     // The ACK is now queued ahead of every timing/video packet. Arm the gate
     // before capture starts so no early encoded frame can precede the ACK.
@@ -963,6 +1033,16 @@ where
                             tracing::debug!(%peer, "trust record applied without a change");
                         }
                         Err(error) => tracing::warn!(%error, %peer, "refused a trust record"),
+                    }
+                }
+            }
+            TYPE_APPROVAL => {
+                if let Some(hub) = trust.and_then(|trust| trust.approvals.as_ref()) {
+                    match hub.submit(&payload) {
+                        Ok(event) => {
+                            tracing::info!(?event, %peer, "a trusted device approved one-off access");
+                        }
+                        Err(error) => tracing::warn!(%error, %peer, "refused an approval"),
                     }
                 }
             }

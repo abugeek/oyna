@@ -23,7 +23,8 @@ let package = Package(
             dependencies: ["CCoreFfi"],
             path: "Sources/OrchardStreamCore",
             linkerSettings: [
-                .unsafeFlags([rustRelease + "/liborchardpane_core_ffi.a"]),
+                .unsafeFlags([rustRelease + "/liborchardpane_core_ffi.a"], .when(platforms: [.macOS])),
+                .unsafeFlags(["-lorchardpane_core_ffi"], .when(platforms: [.iOS])),
                 .linkedFramework("LocalAuthentication"),
                 .linkedFramework("Security")
             ]

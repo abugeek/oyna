@@ -30,6 +30,9 @@ typedef struct Opv2AudioStats {
 } Opv2AudioStats;
 void *opv2_receiver_new(uint32_t session_id);
 void *opv2_receiver_new_authenticated(uint32_t session_id, const uint8_t *token, size_t token_len);
+void *opv2_receiver_new_authenticated_session(uint32_t session_id, const uint8_t *token,
+                                              size_t token_len, const uint8_t *nonce,
+                                              size_t nonce_len);
 int32_t opv2_receiver_ingest(void *handle, const uint8_t *bytes, size_t len);
 int32_t opv2_receiver_pop(void *handle, Opv2ReceivedFrame *out);
 int32_t opv2_receiver_pop_audio(void *handle, Opv2ReceivedAudio *out);

@@ -54,6 +54,11 @@ class ConnectActivity : Activity() {
         val hostField = field(getString(R.string.console_address_hint), prefs.getString(KEY_HOST, "") ?: "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
         val portField = field(getString(R.string.console_port), prefs.getInt(KEY_PORT, DEFAULT_PORT).toString(), InputType.TYPE_CLASS_NUMBER)
         val pairingField = field(getString(R.string.console_pairing_hint), "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val oneOffBox = android.widget.CheckBox(this).apply {
+            text = getString(R.string.console_one_off)
+            setTextColor(ConsoleStyle.text(context))
+            contentDescription = getString(R.string.console_one_off_hint)
+        }
         val errorView = TextView(this).apply { setTextColor(getColor(android.R.color.holo_red_light)); textSize = 14f; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         val connect = Button(this).apply {
             text = getString(R.string.console_connect); ConsoleStyle.button(this, true)
@@ -74,6 +79,7 @@ class ConnectActivity : Activity() {
                         prefs.edit().putString(KEY_HOST, host).putInt(KEY_PORT, port).apply()
                         val launch = Intent(this@ConnectActivity, MainActivity::class.java).putExtra("host", host).putExtra("port", port)
                         if (code.isNotEmpty()) launch.putExtra("pairing", code)
+                        if (oneOffBox.isChecked) launch.putExtra("oneOff", true)
                         startActivity(launch)
                     }
                 }
@@ -83,6 +89,7 @@ class ConnectActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             addView(label(R.string.console_address)); addView(hostField)
             addView(label(R.string.console_pairing)); addView(pairingField)
+            addView(oneOffBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 12.dp })
             val options = LinearLayout(this@ConnectActivity).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE; addView(label(R.string.console_port)); addView(portField) }
             addView(Button(this@ConnectActivity).apply {
                 text = getString(R.string.console_options); ConsoleStyle.button(this)

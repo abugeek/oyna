@@ -130,6 +130,42 @@ impl DeviceRuntime {
         let record = orchardpane_core::SignedRecord::decode(bytes)?;
         Ok(self.lock_trust()?.apply_record(&record, now_secs())?)
     }
+
+    /// Headless host: asks the owner's devices to let an unknown device in.
+    pub fn request_approval(
+        &self,
+        requester_key: [u8; 32],
+        requester_name: &str,
+        requester_platform: Platform,
+    ) -> Result<Vec<u8>, DeviceError> {
+        let request = self.lock_trust()?.request_approval(
+            requester_key,
+            requester_name,
+            requester_platform,
+            now_secs(),
+        )?;
+        Ok(request.encode())
+    }
+
+    /// Approving device: signs a request about a host this device trusts. Asks
+    /// the person to unlock first.
+    pub fn approve_request(
+        &self,
+        request: &[u8],
+        permissions: orchardpane_core::Permissions,
+    ) -> Result<Vec<u8>, DeviceError> {
+        let request = orchardpane_core::ApprovalRequest::decode(request)?;
+        let approval =
+            self.lock_trust()?
+                .approve(&request, permissions, &self.identity, now_secs())?;
+        Ok(approval.encode())
+    }
+
+    /// Headless host: accepts an approval signed by a trusted device.
+    pub fn apply_approval(&self, bytes: &[u8]) -> Result<DeviceEvent, DeviceError> {
+        let approval = orchardpane_core::Approval::decode(bytes)?;
+        Ok(self.lock_trust()?.apply_approval(&approval, now_secs())?)
+    }
 }
 
 /// What the person is asked to compare.

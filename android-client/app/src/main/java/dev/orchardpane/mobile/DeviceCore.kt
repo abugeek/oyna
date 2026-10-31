@@ -138,6 +138,9 @@ object DeviceCore {
     private var core: Core? = null
 
     @Volatile
+    private var roomCore: Core? = null
+
+    @Volatile
     private var currentActivity: WeakReference<android.app.Activity>? = null
 
     fun attach(activity: android.app.Activity) {
@@ -158,6 +161,26 @@ object DeviceCore {
             ).also {
                 core = it
                 Log.i(TAG, "device core opened as ${it.thisDevice().name}")
+            }
+        }
+    }
+
+    /**
+     * The separate room identity a shared panel uses. Room stores accept only
+     * room devices, and a device there cannot open a session it did not receive.
+     */
+    fun getRoom(context: Context): Core {
+        roomCore?.let { return it }
+        return synchronized(this) {
+            roomCore ?: Core(
+                AndroidPlatformKeyStore(),
+                context.filesDir.resolve("room").apply { mkdirs() }.absolutePath,
+                StoreMode.ROOM,
+                Build.MODEL ?: "Android panel",
+                Platform.ANDROID,
+            ).also {
+                roomCore = it
+                Log.i(TAG, "room core opened as ${it.thisDevice().name}")
             }
         }
     }

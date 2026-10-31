@@ -71,6 +71,7 @@ private final class HostConnection {
     private let bitrate: UInt32
     private let renderer: NativeRenderer
     private let pairOnStart: Bool
+    private let oneOff: Bool
     private var framer = OPV1Framer()
     private var sentHello = false
     private var fd: Int32 = -1
@@ -78,7 +79,7 @@ private final class HostConnection {
     var onVideoSize: ((Int, Int) -> Void)?
 
     init(host: String, port: UInt16, width: UInt16, height: UInt16, fps: UInt16,
-         bitrate: UInt32, pairOnStart: Bool, renderer: NativeRenderer) {
+         bitrate: UInt32, pairOnStart: Bool, oneOff: Bool, renderer: NativeRenderer) {
         self.host = host
         self.port = port
         self.width = width
@@ -86,6 +87,7 @@ private final class HostConnection {
         self.fps = fps
         self.bitrate = bitrate
         self.pairOnStart = pairOnStart
+        self.oneOff = oneOff
         self.renderer = renderer
     }
 
@@ -97,28 +99,33 @@ private final class HostConnection {
         do {
             var socket = try connectTCP()
             let session: TlsSession
-            do {
-                session = try CoreTls.connectClient(fd: socket, core: CoreDevice.shared, pairing: false)
-            } catch {
-                closeSocket(socket)
-                guard pairOnStart else {
-                    log("device session failed: \(error)")
-                    return
-                }
-                log("host is not paired; starting the comparison")
-                let pairSocket = try connectTCP()
+            if oneOff {
+                log("requesting one-off access (view only, not remembered)")
+                session = try CoreTls.connectOnce(fd: socket, core: CoreDevice.shared)
+            } else {
                 do {
-                    try CoreTls.pairClient(fd: pairSocket, core: CoreDevice.shared) { [weak self] shown in
-                        self?.askPairing(shown) ?? false
-                    }
+                    session = try CoreTls.connectClient(fd: socket, core: CoreDevice.shared, pairing: false)
                 } catch {
-                    log("pairing failed: \(error)")
+                    closeSocket(socket)
+                    guard pairOnStart else {
+                        log("device session failed: \(error)")
+                        return
+                    }
+                    log("host is not paired; starting the comparison")
+                    let pairSocket = try connectTCP()
+                    do {
+                        try CoreTls.pairClient(fd: pairSocket, core: CoreDevice.shared) { [weak self] shown in
+                            self?.askPairing(shown) ?? .reject
+                        }
+                    } catch {
+                        log("pairing failed: \(error)")
+                        closeSocket(pairSocket)
+                        return
+                    }
                     closeSocket(pairSocket)
-                    return
+                    socket = try connectTCP()
+                    session = try CoreTls.connectClient(fd: socket, core: CoreDevice.shared, pairing: false)
                 }
-                closeSocket(pairSocket)
-                socket = try connectTCP()
-                session = try CoreTls.connectClient(fd: socket, core: CoreDevice.shared, pairing: false)
             }
             fd = socket
             CoreTls.setTimeouts(fd: socket, seconds: 600)
@@ -126,7 +133,9 @@ private final class HostConnection {
             channel = active
             log("device TLS connected")
             sendHello()
-            sendTrustRecords(session.peerPublicKey())
+            if !oneOff {
+                sendTrustRecords(session.peerPublicKey())
+            }
             readLoop(active)
         } catch {
             log("connection failed: \(error)")
@@ -204,8 +213,8 @@ private final class HostConnection {
         }
     }
 
-    private func askPairing(_ shown: CoreConfirmation) -> Bool {
-        var allowed = false
+    private func askPairing(_ shown: CoreConfirmation) -> CorePairingChoice {
+        var choice = CorePairingChoice.reject
         DispatchQueue.main.sync {
             let alert = NSAlert()
             alert.messageText = "Compare the codes"
@@ -219,9 +228,20 @@ private final class HostConnection {
             """
             alert.addButton(withTitle: "They match")
             alert.addButton(withTitle: "They do not match")
-            allowed = alert.runModal() == .alertFirstButtonReturn
+            alert.addButton(withTitle: "Type the code")
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+            field.placeholderString = "six digits shown on the host"
+            field.font = NSFont.monospacedDigitSystemFont(ofSize: 18, weight: .medium)
+            alert.accessoryView = field
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: choice = .accept
+            case .alertThirdButtonReturn:
+                let digits = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                choice = .enterCode(digits)
+            default: choice = .reject
+            }
         }
-        return allowed
+        return choice
     }
 
     private func handlePacket(kind: UInt8, payload: Data) {
@@ -248,6 +268,20 @@ private final class HostConnection {
             renderer.push(accessUnit: accessUnit, ptsUs: pts, keyframe: keyframe)
         case 11: // timing
             break
+        case 18: // a headless host asks this device to approve one-off access
+            do {
+                let approval = try CoreDevice.shared.core.approve(
+                    request: payload,
+                    permissions: Permissions(
+                        view: true, control: true, clipboard: true, files: true,
+                        cast: false, touchBack: false
+                    )
+                )
+                log("approved a one-off access request")
+                send(OPV1Packet(kind: 19, payload: approval).encoded)
+            } catch {
+                log("could not approve the request: \(error)")
+            }
         case 17: // signed introduction or revocation
             do {
                 if let event = try CoreDevice.shared.core.applyRecord(record: payload) {
@@ -667,6 +701,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             fps: fps,
             bitrate: bitrate,
             pairOnStart: args.contains("--pair"),
+            oneOff: args.contains("--one-off"),
             renderer: view.renderer
         )
         view.mouseHandler = { [weak self] x, y, buttons, action, scrollX, scrollY in
@@ -739,10 +774,10 @@ private func runSelfTest() -> Int32 {
             fd = try CoreTls.connectTCP(host: host, port: port)
             try CoreTls.pairClient(fd: fd, core: CoreDevice.shared) { shown in
                 print("code \(shown.groupedDigits) emblem \(shown.emblemGlyphs)")
-                if accept { return true }
+                if accept { return .accept }
                 print("match? [y/N] ", terminator: "")
                 fflush(stdout)
-                return (readLine() ?? "").lowercased().hasPrefix("y")
+                return (readLine() ?? "").lowercased().hasPrefix("y") ? .accept : .reject
             }
             close(fd)
             fd = try CoreTls.connectTCP(host: host, port: port)

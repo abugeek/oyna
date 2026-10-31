@@ -19,6 +19,7 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 orchardpane-core = { path = "../core" }
+orchardpane-pairing = { path = "../pairing" }
 uniffi = "0.32"
 thiserror.workspace = true
 tracing.workspace = true

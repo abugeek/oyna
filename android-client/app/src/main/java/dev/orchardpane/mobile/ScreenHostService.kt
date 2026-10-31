@@ -1,5 +1,6 @@
 package dev.orchardpane.mobile
 
+import android.app.AlertDialog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -46,6 +47,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
+import uniffi.orchardpane_core_ffi.Core
+import uniffi.orchardpane_core_ffi.TlsSession
 
 /**
  * Shares this phone's screen as an OrchardStream host: MediaProjection ->
@@ -62,7 +65,7 @@ class ScreenHostService : Service() {
     private var display: VirtualDisplay? = null
     @Volatile private var encoder: MediaCodec? = null
     private var server: ServerSocket? = null
-    private var pairing: PairingStore? = null
+    private var deviceCore: Core? = null
     private var audio: PlaybackAudioCapture? = null
     private var nsd: NsdManager? = null
     private var nsdListener: NsdManager.RegistrationListener? = null
@@ -192,17 +195,29 @@ class ScreenHostService : Service() {
         Log.i(TAG, "capturing ${width}x$height @ $FPS fps, $BITRATE bps")
 
         val requirePairing = settings().getBoolean(HostActivity.KEY_REQUIRE_PAIRING, true)
-        val store = if (requirePairing) PairingStore(this).also { pairing = it } else null
+        val roomMode = settings().getBoolean(HostActivity.KEY_ROOM_MODE, false)
+        deviceCore = if (requirePairing) {
+            runCatching {
+                if (roomMode) DeviceCore.getRoom(this) else DeviceCore.get(this)
+            }.getOrNull()
+        } else {
+            null
+        }
+        if (roomMode && deviceCore != null) {
+            runCatching { deviceCore?.openPairingOffer() }
+                .onSuccess { Log.i(TAG, "room pairing offer open until $it") }
+                .onFailure { Log.w(TAG, "could not open a room pairing offer", it) }
+        }
         // The consent intents carry an orchardpane:// data URI, so the filter must name its scheme.
         val filter = IntentFilter(ACTION_CONSENT).apply { addDataScheme("orchardpane") }
         androidx.core.content.ContextCompat.registerReceiver(this, consentReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
 
         thread(name = "orchard-encode-drain") { drainEncoder(codec) }
-        val socket = store?.serverSocket(PORT) ?: ServerSocket(PORT).apply { reuseAddress = true }
+        val socket = ServerSocket(PORT).apply { reuseAddress = true }
         server = socket
         thread(name = "orchard-accept") { acceptLoop(socket) }
-        advertise(store != null)
-        Log.i(TAG, "listening on port $PORT, ${if (store != null) "pinned TLS pairing" else "unpaired LAN mode"}")
+        advertise(deviceCore != null)
+        Log.i(TAG, "listening on port $PORT, ${if (deviceCore != null) "trusted-device TLS" else "unpaired LAN mode"}")
     }
 
     /** Capture size for the display's current rotation, scaled so the long side is at most [MAX_LONG_SIDE]. */
@@ -278,7 +293,7 @@ class ScreenHostService : Service() {
             setAttribute("codec", "h264")
             setAttribute("ver", "1")
             setAttribute("path", "orchardstream")
-            setAttribute("security", if (paired) "pinned-tls13" else "legacy")
+            setAttribute("security", if (paired) "device-tls" else "legacy")
             setAttribute("features", if (audio?.available == true) "audio,displays" else "displays")
         }
         val listener = object : NsdManager.RegistrationListener {
@@ -314,10 +329,83 @@ class ScreenHostService : Service() {
         socket.tcpNoDelay = true
         val peer = socket.remoteSocketAddress
         Log.i(TAG, "client connected: $peer")
-        val session = ClientSession(socket)
+        var trustedName: String? = null
+        var tls: TlsSession? = null
+        var mediaSecret: ByteArray? = null
+        var mediaNonce: ByteArray? = null
+        var oneOff = false
+        var input: InputStream = socket.getInputStream()
+        var output: OutputStream = socket.getOutputStream()
+        val core = deviceCore
+        if (core != null) {
+            val secure = try {
+                CoreTls.accept(core, socket)
+            } catch (error: Exception) {
+                Log.w(TAG, "TLS handshake from $peer failed: ${error.message}")
+                return
+            }
+            if (secure.isPairing()) {
+                Log.i(TAG, "pairing comparison from $peer")
+                val paired = kotlinx.coroutines.runBlocking {
+                    CoreTls.pairAccept(
+                        core,
+                        socket,
+                        secure,
+                        if (settings().getBoolean(HostActivity.KEY_ROOM_MODE, false)) {
+                            uniffi.orchardpane_core_ffi.DeviceKind.ROOM
+                        } else {
+                            uniffi.orchardpane_core_ffi.DeviceKind.PERSONAL
+                        },
+                    ) { comparison ->
+                        askPairingComparison(comparison)
+                    }
+                }
+                Log.i(TAG, if (paired) "paired with $peer" else "pairing refused")
+                return
+            }
+            oneOff = secure.isOnce()
+            val key = secure.peerPublicKey()
+            if (oneOff) {
+                Log.i(TAG, "one-off access request from an unknown device at $peer")
+                if (askOwner(peer.toString()) == "refuse") {
+                    Log.w(TAG, "owner refused one-off access from $peer")
+                    return
+                }
+            } else {
+                val trusted = key?.let { candidate ->
+                    runCatching {
+                        core.trustedDevices().firstOrNull {
+                            it.publicKey.contentEquals(candidate)
+                        }
+                    }.getOrNull()
+                }
+                if (trusted == null) {
+                    Log.w(TAG, "refusing unknown device $peer")
+                    return
+                }
+                if (!trusted.permissions.view) {
+                    Log.w(TAG, "device ${trusted.name} may not view this screen")
+                    return
+                }
+                trustedName = trusted.name
+                if (!trusted.permissions.control) {
+                    trustedName = "${trusted.name} (view only)"
+                }
+            }
+            val keys = secure.sessionKeys()
+            tls = secure
+            mediaSecret = keys.mediaSecret
+            mediaNonce = keys.nonce
+            input = TlsInput(socket, secure)
+            output = TlsOutput(socket, secure)
+        }
+        val session = ClientSession(socket, output).apply {
+            this.tls = tls
+            this.mediaSecret = mediaSecret
+            this.mediaNonce = mediaNonce
+            viewOnly = oneOff || settings().getBoolean(HostActivity.KEY_VIEW_ONLY, true)
+        }
         try {
-            (socket as? SSLSocket)?.let { pairing?.authenticate(it) }
-            val input = socket.getInputStream()
             val (kind, hello) = readPacket(input)
             if (kind != TYPE_HELLO) {
                 Log.w(TAG, "expected hello, got $kind")
@@ -337,17 +425,20 @@ class ScreenHostService : Service() {
                 Log.w(TAG, "rejected $peer: a viewer is already connected")
                 return
             }
-            session.viewOnly = settings().getBoolean(HostActivity.KEY_VIEW_ONLY, true)
-            if (settings().getBoolean(HostActivity.KEY_ASK_CONSENT, true)) {
-                val answer = approvals[address] ?: askOwner(address)
-                if (answer == "refuse") {
-                    session.send(packet(TYPE_ACK, helloAck(STATUS_BUSY, session)))
-                    socket.close()
-                    Log.w(TAG, "owner refused $peer")
-                    return
+            if (trustedName == null) {
+                if (settings().getBoolean(HostActivity.KEY_ASK_CONSENT, true) && !oneOff) {
+                    val answer = approvals[address] ?: askOwner(address)
+                    if (answer == "refuse") {
+                        session.send(packet(TYPE_ACK, helloAck(STATUS_BUSY, session)))
+                        socket.close()
+                        Log.w(TAG, "owner refused $peer")
+                        return
+                    }
+                    approvals[address] = answer
+                    if (answer == "watch") session.viewOnly = true
                 }
-                approvals[address] = answer
-                if (answer == "watch") session.viewOnly = true
+            } else {
+                Log.i(TAG, "trusted device $trustedName at $peer connected")
             }
             synchronized(clientLock) {
                 // A viewer reconnecting from the same address replaces its stale session.
@@ -360,11 +451,14 @@ class ScreenHostService : Service() {
                 session.currentBitrate = session.bitrateCap
                 // OPV2 UDP when the viewer asks for it; TCP video otherwise or on any failure.
                 if (request.udpPort != null && request.udpSession != null) {
-                    val token = mediaToken()
-                    // A paired viewer that asked for session keys gets a fresh nonce; it goes to the
-                    // viewer inside the TLS-protected ack. Older viewers keep the token-only key.
-                    val nonce = if (token != null && request.wantsSessionKeys) {
-                        ByteArray(SESSION_NONCE_LEN).also { SecureRandom().nextBytes(it) }
+                    val token = mediaToken(session)
+                    val nonce = if (token != null) {
+                        session.mediaNonce
+                            ?: if (request.wantsSessionKeys) {
+                                ByteArray(SESSION_NONCE_LEN).also { SecureRandom().nextBytes(it) }
+                            } else {
+                                null
+                            }
                     } else {
                         null
                     }
@@ -444,14 +538,75 @@ class ScreenHostService : Service() {
         true
     }
 
-    /** Pairing token for authenticated UDP; null means a plaintext LAN session. */
-    private fun mediaToken(): ByteArray? = pairing?.token
+    /** Per-session media key; null means a plaintext LAN session. */
+    private fun mediaToken(session: ClientSession): ByteArray? = session.mediaSecret
 
     /**
      * Asks the person holding the phone, through a heads-up notification with
      * three actions. No answer within 25 seconds refuses. Needs the notification
      * permission; without it the viewer is refused rather than let in unseen.
      */
+    private fun askPairingComparison(comparison: PairingComparison): PairingChoice {
+        val activity = DeviceCore.activity() ?: return PairingChoice.Reject
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var choice: PairingChoice = PairingChoice.Reject
+        activity.runOnUiThread {
+            val digits = if (comparison.digits.length == 6) {
+                "${comparison.digits.substring(0, 3)} ${comparison.digits.substring(3)}"
+            } else {
+                comparison.digits
+            }
+            val emblem = android.widget.LinearLayout(activity).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER
+                comparison.shapes.take(4).forEachIndexed { index, shape ->
+                    val color = comparison.colors.getOrElse(index) { 0 }.toInt() and 7
+                    addView(android.widget.TextView(activity).apply {
+                        text = EmblemRender.shapes[shape.toInt() and 7]
+                        textSize = 34f
+                        setTextColor(android.graphics.Color.parseColor(EmblemRender.colors[color]))
+                        gravity = android.view.Gravity.CENTER
+                        setPadding(16, 4, 16, 4)
+                    })
+                }
+            }
+            val body = android.widget.LinearLayout(activity).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER
+                setPadding(24, 12, 24, 12)
+                addView(android.widget.TextView(activity).apply {
+                    text = digits
+                    textSize = 34f
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setTextColor(android.graphics.Color.parseColor("#a855f7"))
+                    gravity = android.view.Gravity.CENTER
+                })
+                addView(emblem)
+            }
+            AlertDialog.Builder(activity)
+                .setTitle("Compare the codes")
+                .setMessage("Check that this code and emblem match the other device. Only pair if they are identical.")
+                .setView(body)
+                .setPositiveButton("They match") { _, _ ->
+                    choice = PairingChoice.Accept
+                    latch.countDown()
+                }
+                .setNegativeButton("They do not match") { _, _ ->
+                    choice = PairingChoice.Reject
+                    latch.countDown()
+                }
+                .setOnCancelListener {
+                    choice = PairingChoice.Reject
+                    latch.countDown()
+                }
+                .show()
+        }
+        if (!latch.await(120, TimeUnit.SECONDS)) {
+            return PairingChoice.Reject
+        }
+        return choice
+    }
+
     private fun askOwner(peer: String): String {
         val id = consentIds.getAndIncrement()
         val queue = SynchronousQueue<String>()
@@ -650,7 +805,7 @@ class ScreenHostService : Service() {
         ack.put(if (sender != null) 1 else 0) // transport: 1 = OPV2 UDP
         ack.put(0) // pointer coordinates are video pixels
         ack.putShort((sender?.localPort ?: 0).toShort())
-        var flags = if (sender != null && mediaToken() != null) UPLINK_NACK else 0
+        var flags = if (sender != null && mediaToken(session) != null) UPLINK_NACK else 0
         if (nonce != null) flags = flags or SESSION_KEYS
         ack.put(flags.toByte())
         if (nonce != null) ack.put(nonce)
@@ -675,18 +830,25 @@ class ScreenHostService : Service() {
         super.onDestroy()
     }
 
-    private class ClientSession(val socket: Socket) {
+    private class ClientSession(
+        val socket: Socket,
+        private val out: OutputStream,
+    ) {
         @Volatile var ready = false
         @Volatile var viewOnly = false
         @Volatile var audioOn = false
         @Volatile var address = ""
         var sender: Opv2Sender? = null
+        /** The core TLS session for a trusted or one-off connection. */
+        var tls: TlsSession? = null
+        /** Exporters for the media key of a core TLS session. */
+        var mediaSecret: ByteArray? = null
+        var mediaNonce: ByteArray? = null
 
         /** Per-session key nonce sent in the ack, or null when media uses the token-only key. */
         var sessionNonce: ByteArray? = null
         var bitrateCap = BITRATE
         var currentBitrate = BITRATE
-        private val out: OutputStream = socket.getOutputStream()
         private val writeLock = Any()
 
         fun send(bytes: ByteArray) = synchronized(writeLock) {

@@ -240,6 +240,56 @@ async fn a_revoked_device_cannot_open_a_session() {
 }
 
 #[tokio::test]
+async fn a_trusted_device_can_approve_one_off_access_for_a_headless_host() {
+    use crate::ApprovalHub;
+    use orchardpane_core::Permissions;
+
+    let (host_dev, viewer, stranger) = (dev("Study PC"), dev("Laptop"), dev("Stranger"));
+    let host = host_of(&host_dev, &Person::new(true));
+    pair(&host, &host_dev, &viewer, &Person::new(true)).await;
+
+    let hub = ApprovalHub::new(Arc::clone(host.runtime()));
+    let mut requester = [0u8; 32];
+    requester.copy_from_slice(stranger.runtime.identity().public_key());
+    let request = hub
+        .request(requester, "Stranger", Platform::Windows)
+        .unwrap();
+    let approval = viewer
+        .runtime
+        .approve_request(&request, Permissions::ALL_PERSONAL)
+        .unwrap();
+    hub.submit(&approval).unwrap();
+    assert!(hub.wait(&request).await);
+    assert!(trusts(&host_dev, &stranger));
+}
+
+#[tokio::test]
+async fn a_stranger_can_request_a_one_off_session() {
+    let (host_dev, viewer) = (dev("Study PC"), dev("Stranger"));
+    let host = host_of(&host_dev, &Person::new(false));
+    let (listener, address) = listen().await;
+    let served = accept_one(&host, listener);
+    let (mut tls, secrets) =
+        connect_once(TcpStream::connect(address).await.unwrap(), &viewer.runtime)
+            .await
+            .unwrap();
+    let Accepted::OneOff(one) = served.await.unwrap().unwrap() else {
+        panic!("expected a one-off session");
+    };
+    assert_eq!(one.peer_key, viewer.runtime.public_key());
+    assert_eq!(one.media_secret, secrets.media_secret);
+    assert_eq!(one.media_nonce, secrets.media_nonce);
+    assert!(!trusts(&host_dev, &viewer));
+    assert!(!trusts(&viewer, &host_dev));
+
+    tls.write_all(b"ping").await.unwrap();
+    let mut buffer = [0u8; 4];
+    let mut stream = one.stream;
+    stream.read_exact(&mut buffer).await.unwrap();
+    assert_eq!(&buffer, b"ping");
+}
+
+#[tokio::test]
 async fn a_viewer_refuses_a_host_it_does_not_know() {
     let (host_dev, viewer) = (dev("Study PC"), dev("Laptop"));
     let host = host_of(&host_dev, &Person::new(true));

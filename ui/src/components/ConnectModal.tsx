@@ -12,6 +12,8 @@ export interface ConnectFormValues {
   port: number;
   /** Pairing code shown by the host; empty for an open host. */
   password: string;
+  /** Request a one-off, untrusted session; the host asks its person. */
+  oneOff: boolean;
 }
 
 interface Props {
@@ -28,6 +30,7 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit, onPair }) 
   const [host, setHost] = useState(initial?.host ?? "");
   const [port, setPort] = useState(initial?.port ?? DEFAULT_STREAM_PORT);
   const [password, setPassword] = useState("");
+  const [oneOff, setOneOff] = useState(false);
   const [loading, setLoading] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,6 +40,7 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit, onPair }) 
     host: host.trim(),
     port,
     password: password.trim(),
+    oneOff,
   });
 
   const handleSubmit = async (e: FormEvent) => {
@@ -130,6 +134,19 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit, onPair }) 
             placeholder={t.modal.passwordPlaceholder}
           />
         </div>
+
+        <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, color: "var(--text-secondary)" }}>
+          <input
+            type="checkbox"
+            checked={oneOff}
+            onChange={(e) => setOneOff(e.target.checked)}
+            style={{ marginTop: 2 }}
+          />
+          <span>
+            Request one-off access without pairing. The host asks its person;
+            the session is view-only, ends after an hour, and is not remembered.
+          </span>
+        </label>
 
         {error && (
           <div role="alert" style={{ padding: 10, borderRadius: 8, background: "rgba(239,68,68,0.16)", border: "1px solid #ef4444", color: "#fca5a5", fontSize: 12 }}>

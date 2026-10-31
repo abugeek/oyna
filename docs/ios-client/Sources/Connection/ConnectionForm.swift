@@ -22,11 +22,16 @@ struct ConnectionForm: View {
                             if session.settings.host != session.settings.serviceName { session.settings.serviceName = nil }
                         }
                     if session.settings.paired {
-                        SecureField("Host pairing code", text: $session.pairingCode)
+                        Button("Pair with this host", systemImage: "person.badge.key") {
+                            session.pair()
+                        }
+                        .disabled(session.isConnecting)
+                        .accessibilityIdentifier("pairDeviceButton")
+                        TextField("Long code from an older host", text: $session.pairingCode)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .accessibilityIdentifier("pairingCode")
-                        Text("Paste the pairing code from your host. Saved keys stay in this device's Keychain.")
+                        Text("Start “Add a device” on the host, then pair. Both screens show the same code and emblem. A long code from an older host is upgraded to a device identity when you connect.")
                             .foregroundStyle(.secondary)
                     } else {
                         Text("Compatibility connections have no encryption or host authentication. Use a trusted private network.")

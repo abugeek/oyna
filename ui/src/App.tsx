@@ -46,6 +46,8 @@ export function App() {
   const [connectTarget, setConnectTarget] = useState<PeerDevice | null>(null);
   /** Pairing codes for OrchardStream hosts, kept in memory only. */
   const [streamPairing, setStreamPairing] = useState<Record<string, string>>({});
+  /** Peers opened as one-off, untrusted sessions. */
+  const [streamOneOff, setStreamOneOff] = useState<Record<string, boolean>>({});
   const [pairingPeer, setPairingPeer] = useState<PeerDevice | null>(null);
   const [pairingInput, setPairingInput] = useState<string>("");
   const [devicePairing, setDevicePairing] = useState<DevicePairingRequest | null>(null);
@@ -342,10 +344,11 @@ export function App() {
   }, []);
 
   /** Open a stream to the peer, optionally with a pairing code, and remember it. */
-  const startStream = (peer: PeerDevice, code: string | null) => {
+  const startStream = (peer: PeerDevice, code: string | null, oneOff = false) => {
     if (code) {
       setStreamPairing((prev) => ({ ...prev, [peer.id]: code }));
     }
+    setStreamOneOff((prev) => ({ ...prev, [peer.id]: oneOff }));
     setPeers((prev) =>
       prev.some((p) => p.id === peer.id)
         ? prev.map((p) => (p.id === peer.id ? { ...p, connected: true, paired: code ? true : p.paired } : p))
@@ -353,7 +356,9 @@ export function App() {
     );
     setActivePeerId(peer.id);
     setMainTab("sessions");
-    rememberPeer(peer, code);
+    if (!oneOff) {
+      rememberPeer(peer, code);
+    }
   };
 
   const handleConnectSubmit = async (values: ConnectFormValues) => {
@@ -371,6 +376,7 @@ export function App() {
         osKind: "unknown",
       },
       code || null,
+      values.oneOff,
     );
   };
 
@@ -481,6 +487,7 @@ export function App() {
         peer={peer}
         streamId={streamIdFor(peer.id)}
         pairingCode={streamPairing[peer.id]}
+        oneOff={streamOneOff[peer.id] ?? false}
         focused={peer.id === activePeerId && mainTab === "sessions"}
         onFocus={() => setActivePeerId(peer.id)}
         onClose={() => void handleDisconnectPeer(peer.id)}

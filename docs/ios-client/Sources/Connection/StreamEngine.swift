@@ -33,7 +33,7 @@ actor StreamEngine {
     private var lastPing: UInt64 = 0
     private var audioEnabled: Bool
     private var hostAudioCodecs: [String]?
-    private let mediaToken: Data?
+    private var mediaToken: Data?
     /// Second copies of the previous tick's sealed UDP NACKs. Uplink loss is
     /// bursty, so each goes out twice 5-10 ms apart; the host drops whichever
     /// copy arrives second as a replay.
@@ -45,20 +45,17 @@ actor StreamEngine {
     private var policyTargetBitrateKbps: Int
     private let policyLogger = Logger(subsystem: "dev.orchardpane.mobile", category: "policy")
 
-    init(settings: ConnectionSettings, policyCapabilities: PolicyCapabilities? = nil,
+    init(settings: ConnectionSettings, legacyCode: String? = nil,
+         policyCapabilities: PolicyCapabilities? = nil,
          policyIntent: StreamIntent = .balanced, policyActive: Bool = false,
          policyStartMode: PolicyMode? = nil) throws {
         self.settings = settings
-        transport = try HostTransport(settings: settings)
+        transport = try HostTransport(settings: settings, legacyCode: legacyCode)
         quality = QualityController(bitrate: settings.bitrate)
         audioEnabled = settings.audio
         policyTargetFPS = settings.fps
         policyTargetBitrateKbps = settings.bitrate
-        if settings.paired, let credential = PairingStore.load(id: settings.id), credential.count == 64 {
-            mediaToken = Data(credential.suffix(32))
-        } else {
-            mediaToken = nil
-        }
+        mediaToken = nil
         if let policyCapabilities,
            policyActive || ProcessInfo.processInfo.arguments.contains("--policy-shadow"),
            let bridge = StreamPolicyBridge(
@@ -77,18 +74,34 @@ actor StreamEngine {
             var udpPort: UInt16 = 0
             let sessionID = UInt32.random(in: 1...UInt32.max)
             udpSessionID = sessionID
-            // Paired UDP is authenticated with a key derived from the pairing
-            // token; legacy UDP remains explicitly unauthenticated.
+            var mediaNonce: Data?
+            if let token = await transport.legacyToken() {
+                mediaToken = token
+            } else if let secrets = await transport.sessionSecrets() {
+                mediaToken = secrets.mediaSecret
+                mediaNonce = secrets.nonce
+            }
+            // Paired UDP is authenticated with a key from the TLS exporter;
+            // legacy UDP remains explicitly unauthenticated.
             if settings.udp {
                 let udp = try UDPTransport()
                 self.udp = udp
                 udpPort = try await udp.open()
-                receiver = try OPV2Receiver(sessionID: sessionID, token: mediaToken)
+                receiver = try OPV2Receiver(
+                    sessionID: sessionID,
+                    token: mediaToken,
+                    nonce: mediaNonce
+                )
             }
             try await transport.send([.hello(codec: settings.codec, width: UInt16(settings.width),
                 height: UInt16(settings.height), fps: UInt16(settings.fps), bitrate: UInt32(settings.bitrate),
                 quality: UInt8(settings.quality), udpPort: udpPort, sessionID: sessionID,
                 codecMask: settings.codec.mask)])
+            if let peerKey = await transport.peerKey(),
+               let records = try? CoreDevice.shared.core.recordsFor(peerKey: peerKey),
+               !records.isEmpty {
+                try await transport.send(records.map { OPV1Packet(kind: 17, payload: $0) })
+            }
             let (events, continuation) = AsyncThrowingStream<IncomingEvent, Error>.makeStream(
                 bufferingPolicy: .bufferingOldest(ReceiveQueue.datagramCapacity + 64))
             let pendingTick = Mutex(false)
@@ -227,6 +240,23 @@ actor StreamEngine {
             await callbacks.onClipboard(text)
         case 15:
             await callbacks.onNotice(String(decoding: packet.payload.prefix(2048), as: UTF8.self))
+        case 17:
+            if (try? CoreDevice.shared.core.applyRecord(record: packet.payload)) != nil {
+                await callbacks.onNotice("Trust updated.")
+            }
+        case 18:
+            do {
+                let approval = try CoreDevice.shared.core.approve(
+                    request: packet.payload,
+                    permissions: Permissions(
+                        view: true, control: true, clipboard: true, files: true,
+                        cast: false, touchBack: false
+                    )
+                )
+                try await transport.send([OPV1Packet(kind: 19, payload: approval)])
+            } catch {
+                await callbacks.onNotice("Could not approve one-off access.")
+            }
         default: break
         }
     }

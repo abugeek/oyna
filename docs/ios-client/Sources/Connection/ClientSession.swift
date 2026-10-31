@@ -63,14 +63,6 @@ final class ClientSession {
     func connect() {
         disconnect()
         guard settings.isValid else { errorMessage = "Enter a valid host, port, and stream size."; return }
-        if settings.paired {
-            if !pairingCode.isEmpty {
-                guard let key = PairingCode.key(from: pairingCode) else { errorMessage = "Paste the complete pairing code provided by the host."; return }
-                do { try PairingStore.save(key, id: settings.id); pairingCode = "" }
-                catch { errorMessage = error.localizedDescription; return }
-            }
-            guard PairingStore.load(id: settings.id) != nil else { errorMessage = ClientError.pairing.localizedDescription; return }
-        }
         wantsConnection = true
         reconnectCount = 0
         isConnecting = true
@@ -109,6 +101,7 @@ final class ClientSession {
                         attempt = settings
                     }
                     let engine = try StreamEngine(settings: attempt,
+                                                  legacyCode: pairingCode,
                                                   policyCapabilities: policyCapabilities,
                                                   policyIntent: settings.intent,
                                                   policyActive: automatic,
@@ -287,6 +280,84 @@ final class ClientSession {
         audio.stop()
         presenter.reset()
         UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    /// Pairs this phone with the host that just opened an offer. The host and
+    /// this screen show the same code and emblem; the person confirms both.
+    func pair() {
+        disconnect()
+        guard settings.isValid, settings.paired else {
+            errorMessage = "Choose a paired connection first."
+            return
+        }
+        isConnecting = true
+        status = "Pairing…"
+        errorMessage = nil
+        connectionTask = Task {
+            do {
+                let transport = try HostTransport(settings: settings)
+                defer { Task { await transport.close() } }
+                try await transport.pair { [weak self] shown in
+                    await self?.askPairing(shown) ?? .reject
+                }
+                isConnecting = false
+                status = "Paired"
+                connect()
+            } catch {
+                isConnecting = false
+                status = "Disconnected"
+                errorMessage = "Pairing failed. Start “Add a device” on the host and try again."
+            }
+        }
+    }
+
+    private func askPairing(_ shown: CoreConfirmation) async -> CorePairingChoice {
+        guard let presenter = Self.topViewController() else { return .reject }
+        return await withCheckedContinuation { continuation in
+            let digits = shown.digits.count == 6
+                ? "\(shown.digits.prefix(3)) \(shown.digits.suffix(3))"
+                : shown.digits
+            let glyphs = shown.shapes.enumerated().map { index, shape in
+                EmblemRender.glyphs[Int(shape) & 7]
+            }.joined(separator: " ")
+            let alert = UIAlertController(
+                title: "Compare the codes",
+                message: "Check that this code and emblem match the host.\n\n\(digits)\n\(glyphs)\n\nOnly pair if they are identical.",
+                preferredStyle: .alert
+            )
+            var answered = false
+            alert.addAction(UIAlertAction(title: "They match", style: .default) { _ in
+                answered = true
+                continuation.resume(returning: .accept)
+            })
+            alert.addAction(UIAlertAction(title: "They do not match", style: .cancel) { _ in
+                answered = true
+                continuation.resume(returning: .reject)
+            })
+            alert.addAction(UIAlertAction(title: "Host shows, I type", style: .default) { _ in
+                answered = true
+                continuation.resume(returning: .showOnly)
+            })
+            presenter.present(alert, animated: true)
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(120))
+                if !answered {
+                    answered = true
+                    continuation.resume(returning: .reject)
+                }
+            }
+        }
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        var controller = scene?.windows.first { $0.isKeyWindow }?.rootViewController
+        while let presented = controller?.presentedViewController {
+            controller = presented
+        }
+        return controller
     }
 
     func disconnect() {

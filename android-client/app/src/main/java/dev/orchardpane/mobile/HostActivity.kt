@@ -92,6 +92,7 @@ class HostActivity : Activity() {
             addView(requirePairing)
             addView(option(getString(R.string.console_consent), KEY_ASK_CONSENT, true))
             addView(option(getString(R.string.console_view_only), KEY_VIEW_ONLY, true))
+            addView(option("Room mode: a shared panel with its own trust list", KEY_ROOM_MODE, false))
             pairingGroup = LinearLayout(this@HostActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 visibility = android.view.View.GONE
@@ -101,7 +102,22 @@ class HostActivity : Activity() {
             }
             addView(pairingGroup)
             rotateCode = button(getString(R.string.console_new_code)) {
-                PairingStore(this@HostActivity).rotateToken()
+                if (preferences.getBoolean(KEY_REQUIRE_PAIRING, true)) {
+                    val core = runCatching {
+                        if (preferences.getBoolean(KEY_ROOM_MODE, false)) {
+                            DeviceCore.getRoom(this@HostActivity)
+                        } else {
+                            DeviceCore.get(this@HostActivity)
+                        }
+                    }.getOrNull()
+                    if (core != null) {
+                        runCatching { core.openPairingOffer() }
+                            .onSuccess { status.text = "Pairing offer open until $it" }
+                            .onFailure { status.text = "Could not open an offer: $it" }
+                    }
+                } else {
+                    PairingStore(this@HostActivity).rotateToken()
+                }
                 refreshCode()
             }
             addView(rotateCode)
@@ -144,7 +160,11 @@ class HostActivity : Activity() {
     ).apply { this.topMargin = topMargin }
 
     private fun refreshCode() {
-        codeView.text = if (preferences.getBoolean(KEY_REQUIRE_PAIRING, true)) PairingStore(this).pairingCode else "Pairing is off."
+        codeView.text = if (preferences.getBoolean(KEY_REQUIRE_PAIRING, true)) {
+            "Pairing uses a code both screens compare. Press \"New pairing offer\" before adding a device."
+        } else {
+            "Pairing is off."
+        }
     }
 
     private fun copyCode() {
@@ -196,6 +216,7 @@ class HostActivity : Activity() {
         const val KEY_REQUIRE_PAIRING = "requirePairing"
         const val KEY_ASK_CONSENT = "askConsent"
         const val KEY_VIEW_ONLY = "viewOnly"
+        const val KEY_ROOM_MODE = "roomMode"
         private const val REQUEST_CAPTURE = 7
     }
 }
