@@ -258,3 +258,9 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   OPV2 stays per-session encrypted and record sync has a peer key.
 - Android now translates core TLS alerts into `IOException`, so a revoked
   device reconnects instead of crashing the app.
+- The physical Android-host runs used a debuggable build with
+  `--ez skipUnlock true` after the phone was unlocked by hand; the flag is
+  ignored in non-debuggable builds. Its purpose is to keep a long automated run
+  from depending on the phone's screen-lock timer.
+- `crates/device/examples/approve_remote.rs` is the rig's trusted approver. It
+  pairs once, then signs one `TYPE_APPROVAL` request for a headless host.
