@@ -2,6 +2,12 @@ import Darwin
 import Foundation
 import OynaStreamCore
 
+/// Answers one pairing confirmation through the prompter seam. The pairing
+/// call site does nothing else, so the seam can be tested without TLS.
+func pairingChoice(_ prompter: HostPrompter, _ shown: CoreConfirmation, peer: String) -> CorePairingChoice {
+    prompter.pairRequest(shown, peer: peer)
+}
+
 /// Terminates the core's mutual TLS on the public port and proxies plaintext to
 /// the loopback backend, exactly like the old pinned-code listener did.
 ///
@@ -13,9 +19,8 @@ final class CoreListener {
     private let backendPort: UInt16
     private let device: CoreDevice
     private let approvals: ApprovalRelay
-    private let autoAcceptPairing: Bool
     private let acceptOneOff: Bool
-    private let typedPairing: Bool
+    private let prompter: HostPrompter
     private let queue = DispatchQueue(label: "oyna.core.listener")
     private var listenFD: Int32 = -1
     private var running = true
@@ -27,15 +32,19 @@ final class CoreListener {
         approvals: ApprovalRelay,
         autoAcceptPairing: Bool,
         acceptOneOff: Bool = false,
-        typedPairing: Bool = false
+        typedPairing: Bool = false,
+        prompter: HostPrompter? = nil
     ) throws {
         self.port = port
         self.backendPort = backendPort
         self.device = device
         self.approvals = approvals
-        self.autoAcceptPairing = autoAcceptPairing
         self.acceptOneOff = acceptOneOff
-        self.typedPairing = typedPairing
+        self.prompter = prompter ?? CommandLinePrompter(
+            autoAcceptPairing: autoAcceptPairing,
+            typedPairing: typedPairing,
+            autoAcceptOneOff: acceptOneOff
+        )
     }
 
     func start() {
@@ -103,8 +112,8 @@ final class CoreListener {
             CoreTls.setTimeouts(fd: fd, seconds: 600)
             if session.isPairing() {
                 log("pairing comparison from \(peer)")
-                try CoreTls.pairServer(session: session, fd: fd, core: device) { [weak self] shown in
-                    self?.askPairing(shown, peer: peer) ?? .reject
+                try CoreTls.pairServer(session: session, fd: fd, core: device) { shown in
+                    pairingChoice(prompter, shown, peer: peer)
                 }
                 log("paired with \(peer)")
                 return
@@ -121,8 +130,14 @@ final class CoreListener {
                 }
                 let mayControl: Bool
                 if acceptOneOff {
-                    log("auto-accepting one-off access from \(peer)")
-                    mayControl = true
+                    // --accept-one-off keeps the rig flag at the prompter, so
+                    // the app and the CLI answer one-off requests the same way.
+                    let decision = prompter.viewerRequest(peer: peer)
+                    guard decision != .refuse else {
+                        log("one-off access from \(peer) was refused at this Mac")
+                        return
+                    }
+                    mayControl = decision == .control
                 } else {
                     let request: Data
                     do {
@@ -292,30 +307,6 @@ final class CoreListener {
         }
         state.stop()
         group.wait()
-    }
-
-    private func askPairing(_ shown: CoreConfirmation, peer: String) -> CorePairingChoice {
-        if autoAcceptPairing {
-            log("auto-accepting pairing from \(peer)")
-            return typedPairing ? .showOnly : .accept
-        }
-        print("Pair with \(peer)? code \(shown.groupedDigits)  emblem \(shown.emblemGlyphs)")
-        print("Allow? [y/N] ", terminator: "")
-        fflush(stdout)
-        let semaphore = DispatchSemaphore(value: 0)
-        var allowed = false
-        DispatchQueue.global().async {
-            if let line = readLine(strippingNewline: true) {
-                allowed = line.lowercased().hasPrefix("y")
-            }
-            semaphore.signal()
-        }
-        if semaphore.wait(timeout: .now() + 120) == .success {
-            if !allowed { return .reject }
-            return typedPairing ? .showOnly : .accept
-        }
-        log("pairing prompt timed out")
-        return .reject
     }
 
     private func peerIPv4(_ fd: Int32) -> String? {

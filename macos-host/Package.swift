@@ -49,6 +49,11 @@ let package = Package(
             name: "OynaHost",
             dependencies: ["OynaHostKit"],
             path: "Sources/OynaHost"
+        ),
+        .testTarget(
+            name: "OynaHostKitTests",
+            dependencies: ["OynaHostKit"],
+            path: "Tests/OynaHostKitTests"
         )
     ]
 )

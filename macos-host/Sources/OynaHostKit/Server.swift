@@ -225,12 +225,6 @@ private func writeAll(_ fd: Int32, _ data: Data) -> Bool {
     }
 }
 
-enum ViewerDecision {
-    case control
-    case watchOnly
-    case refuse
-}
-
 /// Remote address of a directly connected client, for the consent prompt.
 private func peerAddress(_ fd: Int32) -> String {
     var address = sockaddr_in()
@@ -247,40 +241,9 @@ private func peerAddress(_ fd: Int32) -> String {
     return String(cString: buffer)
 }
 
-/// Shows a dialog on this Mac and blocks until it is answered. No answer in
-/// 25 seconds counts as a refusal. Uses `osascript` so the command-line host
-/// needs no AppKit run loop.
-private func askHostUser(peer: String) -> ViewerDecision {
-    // Only characters an IP address can contain reach the AppleScript source.
-    let safePeer = String(peer.filter { $0.isHexDigit || $0 == "." || $0 == ":" })
-    let label = safePeer.isEmpty ? "A device" : safePeer
-    let script = "display dialog \"\(label) wants to view this screen.\" "
-        + "with title \"Oyna connection request\" "
-        + "buttons {\"Refuse\", \"Watch only\", \"Allow control\"} "
-        + "default button \"Refuse\" cancel button \"Refuse\" giving up after 25"
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-    process.arguments = ["-e", script]
-    let output = Pipe()
-    process.standardOutput = output
-    process.standardError = FileHandle.nullDevice
-    do {
-        try process.run()
-    } catch {
-        log("consent prompt unavailable (\(error)); refusing viewer")
-        return .refuse
-    }
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    let answer = String(data: data, encoding: .utf8) ?? ""
-    if answer.contains("gave up:true") { return .refuse }
-    if answer.contains("button returned:Allow control") { return .control }
-    if answer.contains("button returned:Watch only") { return .watchOnly }
-    return .refuse
-}
-
 public final class StreamServer {
     private let options: HostOptions
+    private let prompter: HostPrompter
     private let viewerLock = NSLock()
     private var activeViewers = 0
     private var pairedListener: PairedListener?
@@ -288,8 +251,11 @@ public final class StreamServer {
     private var device: CoreDevice?
     private var approvals: ApprovalRelay?
 
-    public init(options: HostOptions) {
+    /// - Parameter prompter: answers pairing and viewer questions; defaults to
+    ///   the terminal prompts built from `options`, which is what the CLI uses.
+    public init(options: HostOptions, prompter: HostPrompter? = nil) {
         self.options = options
+        self.prompter = prompter ?? CommandLinePrompter(options: options)
     }
 
     public func run() throws {
@@ -321,7 +287,8 @@ public final class StreamServer {
                 approvals: approvals,
                 autoAcceptPairing: options.acceptPairing,
                 acceptOneOff: options.acceptOneOff,
-                typedPairing: options.pairTyped
+                typedPairing: options.pairTyped,
+                prompter: prompter
             )
             coreListener = secure
             secure.start()
@@ -368,7 +335,7 @@ public final class StreamServer {
                 continue
             }
 
-            let session = ClientSession(fd: clientFD, options: options, mediaToken: mediaToken, device: device, approvals: self.approvals)
+            let session = ClientSession(fd: clientFD, options: options, mediaToken: mediaToken, device: device, approvals: self.approvals, prompter: prompter)
             DispatchQueue.global(qos: .userInitiated).async {
                 session.run()
                 self.viewerLock.lock()
@@ -438,6 +405,7 @@ final class ClientSession {
     private let device: CoreDevice?
     private let approvals: ApprovalRelay?
     private let peerKey: Data?
+    private let prompter: HostPrompter
 
     /// An authenticated OYN2 sender reads sealed client NACKs from its UDP
     /// socket, so the client can skip the TCP control stream for repairs.
@@ -455,11 +423,12 @@ final class ClientSession {
         log("OYN2 UDP uplink\(final ? " (session end)" : ""): \(accepted) NACKs accepted, \(rejected) datagrams rejected")
     }
 
-    init(fd: Int32, options: HostOptions, mediaToken: Data?, device: CoreDevice? = nil, approvals: ApprovalRelay? = nil) {
+    init(fd: Int32, options: HostOptions, mediaToken: Data?, device: CoreDevice? = nil, approvals: ApprovalRelay? = nil, prompter: HostPrompter? = nil) {
         self.fd = fd
         self.options = options
         self.mediaToken = mediaToken
         self.approvals = approvals
+        self.prompter = prompter ?? CommandLinePrompter(options: options)
         let override = readPeerOverride(fd)
         self.peerOverride = override?.address
         self.proxyControl = override?.control ?? true
@@ -510,7 +479,7 @@ final class ClientSession {
 
         if options.requireConsent {
             let peer = peerOverride ?? peerAddress(fd)
-            switch askHostUser(peer: peer) {
+            switch prompter.viewerRequest(peer: peer) {
             case .refuse:
                 log("host user refused the viewer \(peer)")
                 let ack = encodeHelloAck(status: .busy, codec: hello.codec, width: 0, height: 0,

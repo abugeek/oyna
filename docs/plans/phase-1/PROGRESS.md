@@ -33,7 +33,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Milestone | Commit | Note |
 |---|---|---|---|
 | [x] | 01-A1 split OynaHostKit | 38a9c4e | `OynaHostKit` library + thin `oyna-host` CLI; `--help`/`--encodetest`/`--selftest` pass |
-| [ ] | 01-A2 HostPrompter seam | | |
+| [x] | 01-A2 HostPrompter seam | | `HostPrompter` + `CommandLinePrompter`; `swift test --filter HostPrompterTests` (11 tests) |
 | [ ] | 01-A3 menu-bar app shell | | |
 | [ ] | 01-A4 permissions onboarding | | |
 | [ ] | 01-A5 pairing / clients / pause / stop UI | | |
