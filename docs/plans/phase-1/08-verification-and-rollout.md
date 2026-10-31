@@ -132,6 +132,5 @@ a host feature means turning its flag off.
 
 ## Open questions / decisions for the user
 
-- **Q1** Head-to-head with Parsec/RustDesk in Phase 1, or only Screen Sharing?
-  Recommended: all three, one session each on the same workload.
-- **Q2** Who signs off the daily-use week (owner only)?
+Decided (2026-10-31): head-to-head against macOS Screen Sharing, Parsec and
+RustDesk on the same workload; the owner alone signs off the daily-use week.

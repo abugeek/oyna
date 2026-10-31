@@ -107,10 +107,11 @@ system domain
    General > Sharing > Screen Sharing on, or over SSH
    `sudo launchctl enable system/com.apple.screensharing` and
    `sudo launchctl kickstart -k system/com.apple.screensharing`.
-2. On Windows: a VNC viewer that supports Apple's authentication (RealVNC
-   Viewer) or, with "VNC viewers may control screen with password" set, any VNC
-   viewer. The WinUI app's "Set up a Mac" page lists the Mac (found over mDNS),
-   explains this, and offers to copy `vnc://<address>`.
+2. On Windows: any VNC viewer (the guide names none, owner decision). It
+   explains the two ways to log in: viewers that support Apple's Screen Sharing
+   authentication use the Mac account; others need "VNC viewers may control
+   screen with password" turned on. The WinUI app's "Set up a Mac" page lists
+   the Mac (found over mDNS), explains this, and offers to copy `vnc://<address>`.
 3. In the Screen Sharing session: install the host app, open it, follow
    onboarding (Screen Recording, Accessibility, Local Network), approve the
    Login Items entry, enable "Allow access at the login window" (admin password).
@@ -209,7 +210,6 @@ toggle off (daemon removes the plist), or `sudo rm` the plist (documented).
 ## Open questions / decisions for the user
 
 Decided (2026-10-31): separate helper identity, shown under the same Mac.
-- **Q2** Recommend RealVNC Viewer by name in the guide? (Third-party, free
-  viewer; alternative is TigerVNC with the VNC password option.)
+Decided (2026-10-31): the guide names no specific VNC viewer.
 Decided (2026-10-31): login-window access blocks Phase 1; no "stay signed in"
 fallback.

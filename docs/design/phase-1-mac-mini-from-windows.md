@@ -156,7 +156,8 @@ breaks the < 100 kbps idle target). ABR ignores idle intervals. "Sharp within
 packet types 20–25 (offer, reply, data, credit, cancel, done), sent only when
 the host advertises `"files": {"version": 1, ...}` in its capabilities JSON.
 The sans-IO state machine and all file I/O are in Rust. Only for mutually
-authenticated device sessions with the `files` permission; never for one-off or
+authenticated device sessions with the `files` permission, and for one-off
+visitors allowed control with a prompt on the Mac for every transfer; never for
 legacy sessions. 16 KiB chunks, a 1 MiB credit window, input always written
 first, cancellation from either side, size and free-space limits,
 basename-only names with strict validation, `O_NOFOLLOW` partial files renamed on
@@ -218,7 +219,11 @@ Answered by the owner on 2026-10-31:
 - [x] D3 WinUI gets its own device identity (not shared with Tauri).
 - [x] D5 "sharp" = SSIM ≥ 0.98 on a text crop vs the host frame.
 - [x] Plan 09: port the Mac encoder settings exactly, fix them after parity.
+- [x] Minor questions: app `OrchardPane Host` / `dev.orchardpane.hostapp`;
+      start with the Mac after first pairing; guide names no VNC viewer and no
+      dummy plug; newest supported LTS .NET; desk mode drops late frames;
+      mirror and extend both supported (mirror default, live switch); one-off
+      visitors may send files after a per-transfer prompt; codec default from
+      measurements; compare with Screen Sharing, Parsec and RustDesk; owner signs off.
 
-Still open (recommendations stand unless the owner says otherwise):
-
-- [ ] The smaller questions at the end of each plan.
+Nothing is open. New questions found during implementation go to the owner.

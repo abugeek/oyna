@@ -207,6 +207,6 @@ Rollback: flags off; M1 can be reverted alone.
 
 ## Open questions / decisions for the user
 
-- **Q1** Prefer H.264 + LTR (better recovery) or HEVC (fewer bits) as the
-  default Windows ← Mac codec if LTR is H.264-only? Recommended: decide from M5 numbers.
+Decided (2026-10-31): the default Windows ← Mac codec (H.264 + LTR vs HEVC) is
+chosen from the M5 measurements.
 Decided (2026-10-31): "sharp" = SSIM ≥ 0.98 on a text crop against the host frame.

@@ -196,6 +196,6 @@ every switch.
 
 ## Open questions / decisions for the user
 
-- **Q1** App name and bundle id before the rename: `OrchardPane Host`,
-  `dev.orchardpane.hostapp`? (Recommended; changing later costs one TCC re-grant.)
-- **Q2** Start with this Mac on by default after first pairing? Recommended yes (vision).
+Decided (2026-10-31): app name `OrchardPane Host`, bundle id
+`dev.orchardpane.hostapp` until the Oyna rename; "Start with this Mac" turns on
+automatically after the first pairing.

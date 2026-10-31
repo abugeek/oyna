@@ -158,5 +158,5 @@ from its old path if M1 is reverted.
 
 ## Open questions / decisions for the user
 
-- **Q1** Desk mode drops late frames to keep latency (recommended) — or prefer
-  smoothness with a one-frame queue? Recommended: drop, revisit in game mode.
+Decided (2026-10-31): desk mode drops late frames and shows the newest;
+revisit in game mode.

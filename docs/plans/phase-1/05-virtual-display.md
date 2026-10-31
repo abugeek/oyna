@@ -13,7 +13,7 @@ text is 1:1 and nothing is scaled.
 **User-visible outcome:** resize the Windows session window and, about a
 second later, the Mac desktop re-flows to the new size at Retina sharpness.
 
-**Non-goals:** several virtual displays / multi-monitor mirroring (later);
+**Non-goals:** several virtual displays / several host monitors onto several viewer monitors (later);
 HDR; arranging virtual displays relative to physical ones beyond "main" vs
 "extended"; Mac App Store; virtual display at the login window unless S1 shows
 it works for free.
@@ -77,9 +77,21 @@ Pass = 1–6 and 8. Record in `docs/verification/phase-1-spike-virtual-display.m
 - Lifecycle: created when a session that negotiated `viewport` starts and no
   other session uses it; destroyed 10 s after the last session ends (avoids
   churn on reconnect); destroyed on app quit and on `SIGTERM`.
-- Placement: if no physical display is online, it becomes main; with a
-  physical display, mirror the physical display to it (setting, default
-  "mirror" so the Mac's own screen keeps working).
+- **Placement, both modes supported (owner decision):** with no physical
+  display online, the virtual display is the main display. With a physical
+  display attached:
+  - **Mirror (default):** the physical display mirrors the virtual one
+    (`CGConfigureDisplayMirrorOfDisplay`), so the Mac's own monitor shows the
+    same desktop at the viewer's size.
+  - **Extend:** the virtual display is an extra screen placed to the right of
+    the main display (`CGConfigureDisplayOrigin`); the session shows only it.
+    The Mac's menu bar stays on its main display.
+  - Switched live from the session pill ("Mirror / Extend"); the host applies it
+    in one `CGBeginDisplayConfiguration` transaction, sends a keyframe and a
+    capabilities update. The last choice is remembered per viewer device
+    (by public key) in the host's settings.
+  - The original arrangement and mirroring state are saved before the first
+    change and restored when the virtual display is destroyed.
 - Capture switches to the virtual display's `SCDisplay`; input maps to its
   global origin (already handled per selected display).
 - Resize: debounce 300 ms after the last viewport message, clamp to
@@ -91,9 +103,11 @@ Pass = 1–6 and 8. Record in `docs/verification/phase-1-spike-virtual-display.m
 
 - Capability: host adds `"viewport": {"version": 1, "min": [1024, 640], "max": [3840, 2160]}`
   to the capabilities JSON only when the feature is on.
+- Capability object also lists `"modes": ["mirror", "extend"]` when a
+  physical display is online.
 - New OPV1 packet type **26 `VIEWPORT`** (viewer → host), defined in
   `crates/protocol`: `width_px u16, height_px u16, scale_percent u16, flags u8`
-  (bit 0 = final after resize, bit 1 = full screen). Sent only after the
+  (bit 0 = final after resize, bit 1 = full screen, bit 2 = extend instead of mirror). Sent only after the
   capability; at most 4 per second; hosts without the capability never see it.
 - Parsed in `crates/protocol::viewport` and handled by the Rust engine
   (`crates/host`), which calls the `VirtualDisplay` backend. The Swift host
@@ -131,8 +145,8 @@ the host captures whatever framebuffer macOS provides and the viewer scales.
 | S1 | Spike and record | n/a | Steps 1–8 |
 | M1 | `virtual_display.rs` behind `--virtual-display`; create/destroy with session; capture + input on it | `cargo test`: debounce and clamp logic (platform-neutral) | Tauri session (fixed size) shows the virtual display at 2560×1440@2x |
 | M2 | `VIEWPORT` (26) + `viewport` capability in `crates/protocol` and `crates/host`; resize path | `cargo test -p orchardpane-protocol` (encode/decode, bounds, rate limit helper); Swift test via generated bindings | Scripted viewport messages from a new `scripts/viewport-probe.py` (device session via a Rust example client) resize the display |
-| M3 | Viewer: `set_viewport` in `crates/viewer`; WinUI sends on resize/DPI | Unit: debounce/final flag | Resize WinUI window: new size on screen ≤ 1 s p95; text 1:1 |
-| M4 | Fallback `--fit-mode` with mode restore | Unit: nearest-mode picker | Dummy plug: window 1920×1080 → host mode 1920×1080 HiDPI |
+| M3 | Viewer: `set_viewport` in `crates/viewer`; WinUI sends on resize/DPI; "Mirror / Extend" in the session pill when the capability lists both | Unit: debounce/final flag | Resize WinUI window: new size on screen ≤ 1 s p95; text 1:1 |
+| M4 | Mirror/extend switch with layout save/restore; fallback `--fit-mode` with mode restore | Unit: nearest-mode picker | Dummy plug: window 1920×1080 → host mode 1920×1080 HiDPI |
 | M5 (stretch) | Login-window virtual display (if S1 step 7 passed) | n/a | Login window at the viewer's size |
 
 ## File map
@@ -167,10 +181,11 @@ flag off; the fallback mode switch remains.
   default, fallback path; record the macOS version tested.
 - Retina virtual displays double the capture size → capture at the logical size
   ×2 only when the viewer's scale ≥ 150%; otherwise 1×.
-- Mirroring with a physical display changes the user's layout → default to mirror,
+- Mirror/extend changes the user's layout → default to mirror, save and
   restore on exit, never change arrangement silently.
 
 ## Open questions / decisions for the user
 
-- **Q2** With a physical monitor attached: mirror (recommended) or extend?
-- **Q3** Recommend an HDMI dummy plug in the headless guide as the fallback?
+Decided (2026-10-31): mirror and extend both supported, mirror by default,
+switched live from the session pill; the headless guide does not mention a
+dummy plug (rig tests may still use one).

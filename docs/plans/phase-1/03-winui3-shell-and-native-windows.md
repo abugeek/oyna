@@ -213,6 +213,6 @@ Each extraction commit can be reverted alone.
 
 Decided (2026-10-31): installer and updater is **Velopack**; MSIX later for the Store.
 
-- **Q1** .NET 8 LTS or .NET 10 (if released and supported by Windows App SDK at
-  implementation time)? Recommended: newest LTS that the Windows App SDK supports with Native AOT.
+Decided (2026-10-31): the newest LTS .NET that the Windows App SDK supports
+with Native AOT at implementation time.
 Decided (2026-10-31): WinUI has its own device identity, separate from Tauri.

@@ -76,8 +76,9 @@ changes; host → viewer transfers.
 Gate: host adds to its capabilities JSON
 `"files": {"version": 1, "maxFileBytes": 4294967296, "maxTransferBytes": 17179869184, "maxFiles": 256, "chunk": 16384, "window": 1048576}`
 only for **mutually authenticated device sessions whose device has the `files`
-permission**. Never for one-off, legacy `OPA1`, or plain sessions. The viewer
-sends file packets only after seeing it.
+permission**, and for **one-off visitors once they are allowed control** (after
+the 10 s delay, never in watch-only). Never for legacy `OPA1` or plain sessions.
+The viewer sends file packets only after seeing it.
 
 All integers big-endian, in the standard 16-byte OPV1 header. Defined and
 parsed only in `crates/protocol::files`.
@@ -113,7 +114,13 @@ Rules (enforced by the sans-IO `FileReceiver` / `FileSender` state machines):
 - **Limits:** per file `maxFileBytes`; per transfer `maxTransferBytes`; reject
   if free space after the transfer would drop below 2 GiB.
 - **Consent:** own devices with `files` → no prompt, a banner "Receiving 3
-  files from ABUPC" with Cancel. One-off visitors cannot send files in Phase 1.
+  files from ABUPC" with Cancel. **One-off visitors (owner decision): every
+  transfer asks the person at the Mac** through `HostPrompter`
+  ("<visitor> wants to send 2 files (14 MB): report.pdf, notes.txt. Only accept
+  files you expect." Accept / Decline; no answer in 25 s = declined, status 1).
+  Visitor transfers count against the one-hour cap, end with the session, and
+  use the same names, limits, quarantine and no-auto-open rules. A headless host
+  routes the prompt to trusted devices like other approvals.
 - **Backpressure:** initial credit = window (1 MiB); the host grants credit
   after bytes are written; the sender never has more than the window in flight.
 - **Fairness on the single TCP connection:** the viewer's writer keeps two
@@ -152,7 +159,7 @@ Rules (enforced by the sans-IO `FileReceiver` / `FileSender` state machines):
 |---|---|---|---|
 | M1 | Ctrl/Cmd mapping + keyboard hook in `crates/viewer`; WinUI key handling; release-all on focus loss | Unit: mapping table (Ctrl+C → Cmd+C, right Ctrl stays Ctrl), stuck-key release | Copy/paste/Cmd-Tab/Spotlight on the Mac from Windows; no stuck modifiers after Alt-Tab away |
 | M2 | Automatic text clipboard in WinUI both ways, permission-gated | Unit: change detection, truncation at 64 KB on char boundary | Copy 10 KB of Cyrillic text both ways |
-| M3 | `crates/protocol::files` codecs, validation, `FileReceiver`/`FileSender` state machines; fuzz target | Unit: every status, ordering violations, credit overrun, name table (traversal, NUL, RTL override, NFC/NFD, 255-byte limit); `fuzz/fuzz_targets/files.rs` | n/a |
+| M3 | `crates/protocol::files` codecs, validation, `FileReceiver`/`FileSender` state machines; fuzz target | Unit: every status, one-off prompt decline/timeout, ordering violations, credit overrun, name table (traversal, NUL, RTL override, NFC/NFD, 255-byte limit); `fuzz/fuzz_targets/files.rs` | n/a |
 | M4 | Unix fs sink; `crates/host` handles 20/22/24 and advertises `files` for permitted device sessions; Mac banner + notification through `HostObserver` | `cargo test` with tempdir: symlink in destination refused, partial deleted on cancel, quarantine xattr set, collision naming; engine test with a fake viewer | A Rust test client sends 1 GB to the Mac; checksum matches; Finder shows quarantine |
 | M5 | Viewer `send_files` with pacing and priority writer; WinUI drop UI, progress, cancel | Unit: writer prioritisation (input never waits behind > 1 chunk), pacing math | Drop 3 files (1 KB, 200 MB, 2 GB) over 5 GHz and throttled 2.4 GHz; measure input latency during transfer |
 | M6 | Windows host file sink with Mark of the Web (the engine logic is shared, so this is only the sink) | Unit: Windows sink | Honor/Mac viewer later; Phase 1 checks with a test client |
@@ -205,4 +212,5 @@ host stops advertising `files`.
 Decided (2026-10-31): `~/Downloads/OrchardPane/`; 4 GiB per file, 16 GiB and
 256 files per transfer; own devices get a banner with Cancel, no prompt.
 
-- **Q1** Allow one-off visitors to send files after the host person accepts? Recommended: not in Phase 1.
+Decided (2026-10-31): one-off visitors may send files after the person at the
+Mac accepts each transfer.
