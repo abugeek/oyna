@@ -15,7 +15,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "912A7CCB97C27431AA85AD2B"
+               BlueprintIdentifier = "8BD0C0DCD2F4CE12DABB9A5F"
                BuildableName = "OynaMobile.app"
                BlueprintName = "OynaMobile"
                ReferencedContainer = "container:OynaMobile.xcodeproj">
@@ -32,7 +32,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "912A7CCB97C27431AA85AD2B"
+            BlueprintIdentifier = "8BD0C0DCD2F4CE12DABB9A5F"
             BuildableName = "OynaMobile.app"
             BlueprintName = "OynaMobile"
             ReferencedContainer = "container:OynaMobile.xcodeproj">
@@ -44,7 +44,7 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "880F896C67C965C94A4A1AB9"
+               BlueprintIdentifier = "4B9FC94D4CA006A39931BD9D"
                BuildableName = "OynaMobileUITests.xctest"
                BlueprintName = "OynaMobileUITests"
                ReferencedContainer = "container:OynaMobile.xcodeproj">
@@ -68,7 +68,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "912A7CCB97C27431AA85AD2B"
+            BlueprintIdentifier = "8BD0C0DCD2F4CE12DABB9A5F"
             BuildableName = "OynaMobile.app"
             BlueprintName = "OynaMobile"
             ReferencedContainer = "container:OynaMobile.xcodeproj">
@@ -85,7 +85,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "912A7CCB97C27431AA85AD2B"
+            BlueprintIdentifier = "8BD0C0DCD2F4CE12DABB9A5F"
             BuildableName = "OynaMobile.app"
             BlueprintName = "OynaMobile"
             ReferencedContainer = "container:OynaMobile.xcodeproj">

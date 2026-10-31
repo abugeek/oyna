@@ -1,5 +1,9 @@
-module COPV2Receiver {
-    header "opv2_receiver.h"
+// Clang modules the iOS transport code imports. The names have to match the
+// Swift imports (COYN2Receiver, CPolicy) and the header files in this folder;
+// after the Oyna rename the first module still said COPV2Receiver, so every
+// build failed with "Unable to resolve module dependency".
+module COYN2Receiver {
+    header "oyn2_receiver.h"
     export *
 }
 
