@@ -353,9 +353,7 @@ What changed from the plan while building it, in the order it was built.
   implemented; one-off sessions stay view-only for their whole hour. Windows
   uses DPAPI with a Hello presence check rather than a TPM-backed wrapping key,
   and the macOS headless fallback is a mode-0600 file key. Android Keystore and
-  Keychain presence gates are likewise not hardware-bound to the key. The iOS
-  app is installed and streams on the physical iPhone and iPad, but the host log
-  showed a second connection reconnecting every one to two seconds during the
-  run; that needs a single-instance follow-up. Generated bindings are not
-  committed; `crates/core-ffi/README.md` says how to produce them.
+  Keychain presence gates are likewise not hardware-bound to the key. Generated
+  bindings are not committed; `crates/core-ffi/README.md` says how to produce
+  them.
 

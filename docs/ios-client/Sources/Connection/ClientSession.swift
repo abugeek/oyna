@@ -63,6 +63,7 @@ final class ClientSession {
     func connect() {
         disconnect()
         guard settings.isValid else { errorMessage = "Enter a valid host, port, and stream size."; return }
+        DebugLog.write("connect start host=\(settings.host) port=\(settings.port) paired=\(settings.paired) tls=\(settings.paired)")
         wantsConnection = true
         reconnectCount = 0
         isConnecting = true
@@ -74,6 +75,7 @@ final class ClientSession {
             var retries = 0
             var usedFallback = false
             var policyStartMode: PolicyMode?
+            var policyEnabled = true
             while !Task.isCancelled && generation == id && wantsConnection {
                 attemptID = UUID()
                 let sessionAttempt = attemptID
@@ -82,7 +84,7 @@ final class ClientSession {
                     attempt.audio = settings.audio
                     status = retries == 0 ? "Connecting…" : "Reconnecting…"
                     let arguments = ProcessInfo.processInfo.arguments
-                    let automatic = settings.automaticQuality
+                    let automatic = settings.automaticQuality && policyEnabled
                     let policyRequested = automatic || arguments.contains("--policy-shadow")
                     let policyCapabilities = policyRequested ? PolicyCapabilities.current() : nil
                     if automatic, let policyCapabilities,
@@ -97,7 +99,6 @@ final class ClientSession {
                         settings.fps = mode.fps
                         settings.bitrate = mode.bitrateCapBPS / 1_000
                         settings.quality = mode.cq
-                        settings.codec = mode.videoCodec
                         attempt = settings
                     }
                     let engine = try StreamEngine(settings: attempt,
@@ -111,14 +112,28 @@ final class ClientSession {
                     throw ClientError.message("The stream ended.")
                 } catch let reconnect as PolicyReconnect {
                     guard generation == id, !Task.isCancelled else { return }
+                    let hostStream = stream
                     endAttempt()
-                    settings.width = reconnect.mode.width
-                    settings.height = reconnect.mode.height
-                    settings.fps = reconnect.mode.fps
-                    settings.bitrate = reconnect.mode.bitrateCapBPS / 1_000
-                    settings.quality = reconnect.mode.cq
-                    settings.codec = reconnect.mode.videoCodec
-                    policyStartMode = reconnect.mode
+                    if policyStartMode == reconnect.mode {
+                        // The host chose a different size, frame rate or codec
+                        // and ignored this request once already. Accept the
+                        // stream it actually sends instead of reconnecting.
+                        if let hostStream {
+                            settings.width = Int(hostStream.width)
+                            settings.height = Int(hostStream.height)
+                            settings.fps = Int(hostStream.fps)
+                        }
+                        policyEnabled = false
+                        policyStartMode = nil
+                        notice = "The host chose its own stream settings."
+                    } else {
+                        settings.width = reconnect.mode.width
+                        settings.height = reconnect.mode.height
+                        settings.fps = reconnect.mode.fps
+                        settings.bitrate = reconnect.mode.bitrateCapBPS / 1_000
+                        settings.quality = reconnect.mode.cq
+                        policyStartMode = reconnect.mode
+                    }
                     attempt = settings
                     isConnecting = true
                     status = "Applying \(reconnect.mode.summary)…"
@@ -149,6 +164,7 @@ final class ClientSession {
                     default: permanent = false
                     }
                     logger.error("Stream attempt ended: \(error.localizedDescription)")
+                    DebugLog.write("attempt ended: \(error) permanent=\(permanent) retries=\(retries)")
                     saveErrorDiagnostics(error)
                     if permanent || !settings.automaticReconnect || !wantsConnection {
                         disconnect()

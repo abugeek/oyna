@@ -252,25 +252,28 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   ```
 
   The iPad paired as `ipad-abdullah.local` and opened the same trusted session.
-  The host log also showed a second connection reconnecting every one to two
-  seconds while these runs were active; the retained iPhone media metrics cover
-  4,792 frames, so the video path itself held. This deserves a follow-up with a
-  single app instance before calling the iOS client finished.
+  The first runs exposed the reconnect loop below; after the fix the retained
+  iPhone media metrics covered 1,811 frames at 60.3 fps.
+- **iOS reconnect loop fixed.** The one-second reconnects were the adaptive
+  policy, not the network. Policy asked for 1920x1080 HEVC; the mock/Android
+  hosts only serve 1280x720 H.264, so the policy saw a geometry change on every
+  tick and reconnected forever. The app now accepts the host's chosen size on
+  the second identical request, and codec is a preference rather than a
+  reconnect trigger. After the fix the iPhone streamed 1,811 frames at 60.3 fps
+  with 0 dropped frames, and the iPad streamed 1,311 frames at 59.9 fps with 0
+  dropped frames; both settled after two short policy attempts.
 - **Repeated introduce prompt fixed.** Every new iOS session used to call the
   trust-record sync, which asks for the device passcode/biometrics. A cancelled
   prompt or an early disconnect then restarted the session, prompting again, so
   the person saw an endless "Introduce your devices" loop. The app now asks at
   most once per app run per host, skips the prompt entirely when there is
-  nothing to introduce, and runs the sync off the media read path. The existing
-  reconnect observation above is a separate issue and still needs a
-  single-instance follow-up.
+  nothing to introduce, and runs the sync off the media read path.
 
 ## Not checked on hardware
 
 - A second physical approver device: the live approval used the
   `approve_remote` probe instead of the macOS/Android approval UI.
 - The ten-second one-off control upgrade; one-off stays view-only.
-- The iOS input/second connection's rapid reconnect observed in the host log.
 
 ## Notes
 

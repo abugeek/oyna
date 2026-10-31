@@ -46,6 +46,7 @@
 		D317498E78A14C3BB81A5F8D /* ClientRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53EE706F76FA9C84F2144BAA /* ClientRootView.swift */; };
 		D38665F061BA5987435E509E /* OrchardStreamCore in Frameworks */ = {isa = PBXBuildFile; productRef = 49317E7AF3102DE8B12B4B50 /* OrchardStreamCore */; };
 		D4250A0895F0C7899870D15F /* RemoteKeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B244FCCD9914BC411DDA9939 /* RemoteKeyboardView.swift */; };
+		DAD1EA5306416C3E5FA47338 /* DebugLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B22FDB3674FD3DC2240FC3B /* DebugLog.swift */; };
 		E41EF08D7A45A4D1C17F560E /* DecodedFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBB0098A5511CCAAF5F426E1 /* DecodedFrame.swift */; };
 		EB08B04C6AD58AC8282E2CF3 /* VideoSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 963531B270ABA0F8A7DBE377 /* VideoSurface.swift */; };
 		F0F27A4D1BF83460C65C8AE0 /* RemoteInteraction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25F2AB904C86B9554044508F /* RemoteInteraction.swift */; };
@@ -69,6 +70,7 @@
 		057AC937324AA4AAB81F5800 /* HostLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostLibraryView.swift; sourceTree = "<group>"; };
 		12E436BCBECE9381F53EBAC5 /* OPV2Receiver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPV2Receiver.swift; sourceTree = "<group>"; };
 		25F2AB904C86B9554044508F /* RemoteInteraction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteInteraction.swift; sourceTree = "<group>"; };
+		2B22FDB3674FD3DC2240FC3B /* DebugLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLog.swift; sourceTree = "<group>"; };
 		3107C0C36343EEEC97B44B17 /* VideoDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoDecoder.swift; sourceTree = "<group>"; };
 		3847D70256252208F8EBABEC /* OrchardMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrchardMobileApp.swift; sourceTree = "<group>"; };
 		3C94E63150749C98D20BA352 /* PlaybackClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackClock.swift; sourceTree = "<group>"; };
@@ -218,6 +220,7 @@
 				EE0B552796B325A8F5D35ED6 /* ClientSession.swift */,
 				E43EA54EB92ED4F9ABCEBE08 /* ConnectionForm.swift */,
 				9C73158C1E95066478BC9048 /* ConnectionSettings.swift */,
+				2B22FDB3674FD3DC2240FC3B /* DebugLog.swift */,
 				72027560B071CE6750133F3B /* HostLibrary.swift */,
 				057AC937324AA4AAB81F5800 /* HostLibraryView.swift */,
 				ACF171758EF70AEEE857BE1D /* HostTransport.swift */,
@@ -413,6 +416,7 @@
 				03155866226116AC935D3A32 /* ClipboardView.swift in Sources */,
 				4EE5FBAB3EDAB94D75A1B98B /* ConnectionForm.swift in Sources */,
 				5676B9F9CF1DE402422BAD83 /* ConnectionSettings.swift in Sources */,
+				DAD1EA5306416C3E5FA47338 /* DebugLog.swift in Sources */,
 				E41EF08D7A45A4D1C17F560E /* DecodedFrame.swift in Sources */,
 				5F3E34864BA2AD02E050733D /* DecodedImage.swift in Sources */,
 				2EE9682F2AC4238A4A5DD22A /* DiscoveredHost.swift in Sources */,

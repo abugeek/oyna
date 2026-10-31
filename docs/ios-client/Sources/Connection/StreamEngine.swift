@@ -69,8 +69,10 @@ actor StreamEngine {
     }
 
     func run(callbacks: StreamCallbacks) async throws {
+        DebugLog.write("engine run start")
         do {
             try await transport.open()
+            DebugLog.write("engine transport open")
             var udpPort: UInt16 = 0
             let sessionID = UInt32.random(in: 1...UInt32.max)
             udpSessionID = sessionID
@@ -97,6 +99,7 @@ actor StreamEngine {
                 height: UInt16(settings.height), fps: UInt16(settings.fps), bitrate: UInt32(settings.bitrate),
                 quality: UInt8(settings.quality), udpPort: udpPort, sessionID: sessionID,
                 codecMask: settings.codec.mask)])
+            DebugLog.write("hello sent \(settings.width)x\(settings.height)@\(settings.fps)")
             let peerKey = await transport.peerKey()
             let (events, continuation) = AsyncThrowingStream<IncomingEvent, Error>.makeStream(
                 bufferingPolicy: .bufferingOldest(ReceiveQueue.datagramCapacity + 64))
@@ -153,9 +156,16 @@ actor StreamEngine {
                         guard !closed else { throw CancellationError() }
                         switch event {
                         case .tcp(let data):
+                            if metrics.receivedBytes == 0 {
+                                DebugLog.write("first TCP data len=\(data.count)")
+                            }
                             lastPacket = ProcessInfo.processInfo.systemUptime
                             metrics.receivedBytes += UInt64(data.count)
-                            for packet in try framer.append(data) { try await handle(packet, callbacks: callbacks) }
+                            let packets = try framer.append(data)
+                            if !packets.isEmpty, metrics.frameCount == 0 {
+                                DebugLog.write("first packets kinds=\(packets.map(\.kind))")
+                            }
+                            for packet in packets { try await handle(packet, callbacks: callbacks) }
                         case .udp(let data):
                             guard streamDescription?.transport == 1 else { continue }
                             lastPacket = ProcessInfo.processInfo.systemUptime
@@ -178,6 +188,7 @@ actor StreamEngine {
                 group.cancelAll()
             }
         } catch {
+            DebugLog.write("engine error: \(error)")
             await close()
             throw error
         }
@@ -186,6 +197,7 @@ actor StreamEngine {
     private func handle(_ packet: OPV1Packet, callbacks: StreamCallbacks) async throws {
         switch packet.kind {
         case 2:
+            DebugLog.write("hello ack received len=\(packet.payload.count)")
             guard decoder == nil || allowsReconfigure else { throw WireError.malformed("unexpected helloAck") }
             let reconfiguring = allowsReconfigure
             allowsReconfigure = false
@@ -380,10 +392,13 @@ actor StreamEngine {
                                             nowMS: UInt64(now * 1000)) {
                 let currentWidth = Int(streamDescription?.width ?? 0)
                 let currentHeight = Int(streamDescription?.height ?? 0)
+                // A host may only offer one codec (the mock clip and the
+                // Android host are H.264-only). Asking for HEVC and
+                // reconnecting on every tick would loop forever; codec
+                // changes are a preference, not a geometry change.
                 let geometryChanged = policyActive
                     && (decision.mode.width != currentWidth
-                        || decision.mode.height != currentHeight
-                        || decision.mode.videoCodec != streamDescription?.codec)
+                        || decision.mode.height != currentHeight)
                 metrics.policyMode = decision.mode.summary
                 metrics.policyReason = geometryChanged
                     ? "\(decision.reason)-reconnect" : decision.reason

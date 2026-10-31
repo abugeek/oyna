@@ -33,6 +33,7 @@ actor HostTransport {
     }
 
     func open() async throws {
+        DebugLog.write("transport open host=\(legacyCode == nil ? "device" : "legacy")")
         try await waitReady()
         if paired {
             do {
@@ -63,9 +64,11 @@ actor HostTransport {
                     )
                 }
             } catch {
+                DebugLog.write("transport TLS failed: \(error)")
                 throw ClientError.authentication
             }
         }
+        DebugLog.write("transport ready")
     }
 
     /// Runs the pairing comparison after the host opens an offer.
