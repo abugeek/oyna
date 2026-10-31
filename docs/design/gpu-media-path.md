@@ -103,6 +103,8 @@ Audio follows the same idea with each OS's lowest-latency path: WASAPI
 | Viewer receive | One CPU write of each datagram into its place in the frame | Decryption writes | ≤ 1 × encoded size per frame |
 | Viewer, Windows D3D11VA | One more CPU write of the frame into the driver's bitstream buffer | `GetDecoderBuffer` memory is only valid between `DecoderBeginFrame` and `DecoderEndFrame` on the decode thread | ≤ 1 × encoded size per frame (a few hundred KB at most; ~0.05 ms) |
 | Loss recovery | FEC reconstructs missing shards into the frame buffer | Parity math writes the recovered bytes | only for lost shards |
+| Text layer (plan 12 R3), host | The packetizer reads the GPU-encoded tile buffer once (mapped readback of the compressed tiles, not pixels) | Datagrams are built on the CPU; this is the tile path's single bitstream write | ≤ compressed tile bytes per frame; only when the text layer is on |
+| Super-resolution (plan 12 R4), viewer | One video-processor (or shader) pass to upscale the decoded frame | The upscale itself is the work; it replaces the plain scaling pass | one GPU pass per frame, only while SR is on |
 | Hybrid GPU host without an encoder on the output's adapter | Cross-adapter texture copy | Hardware topology | one GPU copy per frame; logged once |
 | Desktop Duplication | Encode must finish before `ReleaseFrame`, or one GPU copy into a ring if the encoder is slower than a frame | Duplication owns the texture | GPU copy only when encode time > frame interval |
 | Software codec fallback | CPU pixels | No hardware codec for the negotiated format | shown in the UI; never chosen while a hardware codec exists |

@@ -268,4 +268,9 @@ Answered by the owner on 2026-10-31:
       self-hosted rig run with hardware tests, a hard 5% performance gate,
       fuzzing and `cargo-deny`; compatibility checked manually before each release.
 
+- [x] Frontier patents: R1 and R2 keep prototyping; a patent lawyer's
+      freedom-to-operate review happens before either leaves its flag.
+- [x] Media-path exception register gains the R3 tile-buffer read and the R4
+      upscale pass.
+
 Nothing is open. New questions found during implementation go to the owner.
