@@ -91,8 +91,36 @@ OPV2 UDP sender ready for 192.168.1.10:39351 local:63496 (AES-GCM)
   exporter-key sender creation; the physical Windows-host UDP path is the one
   with confirmed datagrams.
 
-### Introductions and revocation over sessions
+## Unlock, typed pairing, platforms and emblems
 
+- **Windows Hello** on this PC reports `Available`
+  (`crates/device/examples/hello_probe.rs`) and
+  `DpapiKeyStore::authenticate` returned `unlock: verified` through
+  `UserConsentVerifier` (`hello_auth_probe.rs`). Adding a device now goes through
+  that prompt.
+- **Android biometric**: pairing with a fresh macOS host showed the system
+  "Add a device" prompt (fingerprint or PIN). Back/cancel produced
+  `unlock refused (10)` and the pairing failed with `Denied`; the app stayed
+  alive. This is a presence gate; the AES wrapping key is not yet auth-bound.
+- **Apple LocalAuthentication**: the shared Keychain store now calls
+  `LAContext.evaluatePolicy(.deviceOwnerAuthentication)`; headless/SSH runs log
+  that no unlock UI is available and continue, while a GUI app prompts.
+- **Typed fallback**: macOS host `--pair-typed --accept-pairing` chose
+  `show_only`; `pair_remote` with `ORCHARD_TYPE_CODE=1` returned
+  `enter_code`. They paired (`789873`), opened a device session and received 10
+  video packets. A device test (`a_shown_code_can_be_typed_on_the_other_device`)
+  covers the same flow over loopback.
+- **Platforms**: pairing messages are protocol version 2 and carry the sender's
+  platform. `pair_remote` printed `paired with abdullahs-mac-mini.local
+  (platform MacOs)` and the Mac host's `--list-devices` printed
+  `Windows Probe  windows  paired`. The earlier unconditional `Platform.ANDROID`
+  label on the Android side is gone.
+- **Emblems**: `docs/design/emblem.md` and `emblem-vectors.json` define the
+  four slots. The Rust `shared_emblem_test_vector`, Kotlin
+  `EmblemRenderTest` and Swift `sharedEmblemVector` all pass with seed
+  `1f2e…0718` -> shapes `[7,6,5,4]`, colors `[3,5,7,1]`.
+
+### Introductions and revocation over sessions
 - After the phone and emulator both paired with the Windows host, the next phone
   session applied an introduction for the emulator:
 

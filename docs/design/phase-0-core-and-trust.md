@@ -309,13 +309,29 @@ What changed from the plan while building it, in the order it was built.
   revocation, and a stale introduction for a revoked key was refused. Android
   and the desktop host have a trusted-device list with Revoke; introductions
   show as "added by a device".
-- **Still open after M7.** Room trust and headless approvals are still
-  library-only: no room-mode host and no live approval request/response between
-  devices. Windows still uses DPAPI without Windows Hello, the macOS headless
-  fallback is a mode-0600 file key, peer platform is stored as unknown for
-  comparison pairings, the host-side Windows dialog shows digits without the
-  emblem, and the macOS viewer/iOS app lack the full added-by/Undo UI. The
-  physical Honor and Mac mini paired/session paths pass; a two-Mac and
-  room/headless rig pass remains. Generated bindings
+- **Unlock, typed pairing and platform (M7 continued).** Adding a device now
+  asks for the platform unlock where it exists: Windows Hello through
+  `UserConsentVerifier`, Android's biometric/device-credential prompt, and
+  Apple `LocalAuthentication`; headless macOS falls back to the device-bound
+  key with a log. The pairing prompt can show the code and have the other
+  person type it (`show_only` / `enter_code`); the desktop, Android and macOS
+  viewer dialogs offer the typed path, and the Windows/macOS hosts have
+  `--pair-typed`. Pairing messages now carry the sender's platform (protocol
+  version 2), so a comparison-paired device is stored as Windows/macOS/Android
+  instead of Unknown. Emblem vectors are shared in
+  `docs/design/emblem.md` and tested in Rust, Kotlin and Swift; the Windows
+  host dialog prints the four shape/color names because it is a text dialog.
+- **Still open after M7.** The stranger one-off access flow (design section 5)
+  is not implemented: there is no "request access without pairing", host Allow
+  prompt for an unknown key, 10-second control delay, one-hour cap, or
+  Remember-this-device. Headless approvals are still library-only, with no
+  live request/response between the host and the owner's other devices. Room
+  trust is not wired into a real panel. The Android host still uses the old
+  `PairingStore` long-code path; iOS has the shared `apple-client-core` but
+  its app project is outside this repository. Long-code `OPA2` upgrade works
+  on Windows/desktop but not Android/Apple, which cannot compute the TLS
+  exporter from their platform TLS. Windows uses DPAPI with a Hello presence
+  check rather than a TPM-backed wrapping key, and the macOS headless fallback
+  is a mode-0600 file key. Generated bindings
   are not committed; `crates/core-ffi/README.md` says how to produce them.
 
