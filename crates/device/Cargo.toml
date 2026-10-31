@@ -24,3 +24,30 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true
+
+# Four examples are Windows-only probes (keystore, TPM, hello/trust dumps) and
+# open with #![cfg(target_os = "windows")]; on any other host their crate body
+# is empty and the build fails with E0601. Declaring them with a feature that is
+# off by default keeps `cargo test --workspace` green on macOS.
+[[example]]
+name = "dump_trust"
+path = "examples/dump_trust.rs"
+required-features = ["windows-only-example"]
+
+[[example]]
+name = "hello_auth_probe"
+path = "examples/hello_auth_probe.rs"
+required-features = ["windows-only-example"]
+
+[[example]]
+name = "hello_probe"
+path = "examples/hello_probe.rs"
+required-features = ["windows-only-example"]
+
+[[example]]
+name = "keystore_probe"
+path = "examples/keystore_probe.rs"
+required-features = ["windows-only-example"]
+
+[features]
+windows-only-example = []

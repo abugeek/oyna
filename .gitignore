@@ -14,3 +14,10 @@ android-client/app/src/main/java/uniffi/
 archive/
 .claude/worktrees/
 .claude/settings.local.json
+
+# Per-platform schemas Tauri regenerates on every build.
+src-tauri/gen/schemas/macOS-schema.json
+src-tauri/gen/schemas/windows-schema.json
+
+# Kotlin daemon session markers.
+android-client/.kotlin/
