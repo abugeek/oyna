@@ -12,3 +12,5 @@ __pycache__/
 android-client/app/src/main/jniLibs/
 android-client/app/src/main/java/uniffi/
 archive/
+.claude/worktrees/
+.claude/settings.local.json
