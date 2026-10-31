@@ -89,7 +89,11 @@ export class TileOpusPlayer {
           this.decoder = null;
         },
       });
-      this.decoder.configure({ codec: "opus", sampleRate: frame.sampleRate, numberOfChannels: frame.channels });
+      this.decoder.configure({
+        codec: "opus",
+        sampleRate: frame.sampleRate,
+        numberOfChannels: frame.channels,
+      });
       this.decoderKey = key;
     }
     try {
@@ -113,7 +117,11 @@ export class TileOpusPlayer {
       if (!context || data.numberOfFrames === 0) {
         return;
       }
-      const buffer = context.createBuffer(data.numberOfChannels, data.numberOfFrames, data.sampleRate);
+      const buffer = context.createBuffer(
+        data.numberOfChannels,
+        data.numberOfFrames,
+        data.sampleRate,
+      );
       for (let channel = 0; channel < data.numberOfChannels; channel += 1) {
         data.copyTo(buffer.getChannelData(channel), { planeIndex: channel, format: "f32-planar" });
       }

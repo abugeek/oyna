@@ -36,7 +36,10 @@ export function ipc<K extends keyof IpcCommands>(
   command: K,
   ...args: CommandArgs<K> extends null ? [] : OptionalOrRequired<CommandArgs<K>>
 ): Promise<IpcCommands[K]["result"]> {
-  return invoke<IpcCommands[K]["result"]>(command, (args[0] ?? undefined) as Record<string, unknown> | undefined);
+  return invoke<IpcCommands[K]["result"]>(
+    command,
+    (args[0] ?? undefined) as Record<string, unknown> | undefined,
+  );
 }
 
 /** Subscribes to a Rust-emitted event with a checked name and payload type. */

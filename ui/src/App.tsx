@@ -13,7 +13,13 @@ import { NavigationRail } from "./components/NavigationRail";
 import { SettingsView } from "./components/SettingsView";
 import { tokens } from "./design/tokens";
 import { useI18n } from "./design/i18n";
-import type { MacSystemGesture, PeerDevice, PeerOsKind, SavedPeerProfile, DevicePairingRequest } from "./types/ipc";
+import type {
+  MacSystemGesture,
+  PeerDevice,
+  PeerOsKind,
+  SavedPeerProfile,
+  DevicePairingRequest,
+} from "./types/ipc";
 import { ipc, onIpcEvent, warnOnReject } from "./lib/ipc";
 
 const peerIdFor = (host: string, port: number) => `orchard-${host}:${port}`;
@@ -81,7 +87,9 @@ export function App() {
 
   const answerDevicePairing = useCallback((choice: string, digits?: string) => {
     setDevicePairing(null);
-    void ipc("answer_device_pairing", { choice, digits: digits ?? null }).catch(warnOnReject("answer_device_pairing"));
+    void ipc("answer_device_pairing", { choice, digits: digits ?? null }).catch(
+      warnOnReject("answer_device_pairing"),
+    );
   }, []);
   const [scanning, setScanning] = useState<boolean>(false);
   const [layoutMode, setLayoutMode] = useState<"1x1" | "1x2" | "2x2" | "pip">("1x1");
@@ -92,7 +100,9 @@ export function App() {
 
   const peersRef = useRef(peers);
   const inputAllowed = useRef(false);
-  useEffect(() => { inputAllowed.current = mainTab === "sessions"; }, [mainTab]);
+  useEffect(() => {
+    inputAllowed.current = mainTab === "sessions";
+  }, [mainTab]);
   const activePeerIdRef = useRef(activePeerId);
 
   useEffect(() => {
@@ -132,13 +142,19 @@ export function App() {
       const orchardHosts = await ipc("discover_orchard_hosts", { timeoutMs: 3500 });
       {
         setPeers((prev) => {
-          const nextList = prev.map(p => ({ ...p, discovered: false }));
+          const nextList = prev.map((p) => ({ ...p, discovered: false }));
           for (const h of orchardHosts) {
             const id = peerIdFor(h.ip, h.port);
             const idx = nextList.findIndex((p) => p.id === id);
             const existing = idx >= 0 ? nextList[idx] : undefined;
             if (existing) {
-              nextList[idx] = { ...existing, name: h.name || existing.name, discovered: true, paired: h.paired ?? false, pairingUnknown: h.security === "unknown" };
+              nextList[idx] = {
+                ...existing,
+                name: h.name || existing.name,
+                discovered: true,
+                paired: h.paired ?? false,
+                pairingUnknown: h.security === "unknown",
+              };
             } else {
               nextList.push({
                 id,
@@ -191,7 +207,10 @@ export function App() {
               hasSavedCode: p.hasSavedPassword,
               paired: p.hasSavedPassword,
             }));
-          setPeers((prev) => [...remembered.filter((r) => !prev.some((p) => p.id === r.id)), ...prev]);
+          setPeers((prev) => [
+            ...remembered.filter((r) => !prev.some((p) => p.id === r.id)),
+            ...prev,
+          ]);
         })
         .catch(warnOnReject("list_saved_peers"))
         .finally(() => {
@@ -219,7 +238,11 @@ export function App() {
           if (payload.gesture === "AppSwitcherNext") mappedGesture = "WinTaskView";
         }
         triggerGesture(mappedGesture);
-      } else if (payload.type === "key" && payload.dom_code !== undefined && payload.down !== undefined) {
+      } else if (
+        payload.type === "key" &&
+        payload.dom_code !== undefined &&
+        payload.down !== undefined
+      ) {
         ipc("send_orchard_key", {
           domCode: payload.dom_code,
           keyChar: null,
@@ -230,19 +253,29 @@ export function App() {
     });
 
     return () => {
-      unlistenHook.then((fn) => fn()).catch((err: unknown) => {
-        console.warn("Failed to unlisten from hook-key-event:", err);
-      });
+      unlistenHook
+        .then((fn) => fn())
+        .catch((err: unknown) => {
+          console.warn("Failed to unlisten from hook-key-event:", err);
+        });
     };
   }, [triggerGesture]);
 
-  const activePeer = peers.find((p) => p.id === activePeerId && p.connected) ?? peers.find(p => p.connected) ?? peers[0] ?? null;
+  const activePeer =
+    peers.find((p) => p.id === activePeerId && p.connected) ??
+    peers.find((p) => p.connected) ??
+    peers[0] ??
+    null;
   const isWindowsOrLinux = activePeer?.osKind === "windows" || activePeer?.osKind === "linux";
-  const terminalPassthrough = activePeer ? (manualPassthroughMap[activePeer.id] ?? isWindowsOrLinux) : false;
+  const terminalPassthrough = activePeer
+    ? (manualPassthroughMap[activePeer.id] ?? isWindowsOrLinux)
+    : false;
 
   // Auto-sync terminal passthrough (Ctrl vs Cmd swap) to native backend
   useEffect(() => {
-    ipc("set_terminal_passthrough", { enabled: terminalPassthrough }).catch(warnOnReject("set_terminal_passthrough"));
+    ipc("set_terminal_passthrough", { enabled: terminalPassthrough }).catch(
+      warnOnReject("set_terminal_passthrough"),
+    );
   }, [terminalPassthrough]);
 
   // Sync local clipboard to remote peer on window focus
@@ -272,7 +305,7 @@ export function App() {
       if (e.ctrlKey && e.code === "Backquote") {
         e.preventDefault();
         const currentActive = activePeerIdRef.current;
-        const currentPeers = peersRef.current.filter(peer => peer.connected);
+        const currentPeers = peersRef.current.filter((peer) => peer.connected);
         if (currentPeers.length > 0) {
           const idx = currentPeers.findIndex((p) => p.id === currentActive);
           const next = currentPeers[(idx + 1) % currentPeers.length];
@@ -290,7 +323,6 @@ export function App() {
       } else if (e.key === "F11") {
         e.preventDefault();
         void toggleFullscreen();
-
       } else if (e.altKey && e.key === "1") {
         e.preventDefault();
         setLayoutMode("1x1");
@@ -303,7 +335,12 @@ export function App() {
       } else if (e.altKey && (e.key === "4" || e.key.toLowerCase() === "p")) {
         e.preventDefault();
         setLayoutMode("pip");
-      } else if ((e.ctrlKey || e.metaKey) && ["1", "2", "3", "4"].includes(e.key) && !e.shiftKey && !e.altKey) {
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        ["1", "2", "3", "4"].includes(e.key) &&
+        !e.shiftKey &&
+        !e.altKey
+      ) {
         const targetIdx = parseInt(e.key, 10) - 1;
         const connectedPeers = peersRef.current.filter((p) => p.connected);
         if (connectedPeers[targetIdx]) {
@@ -337,7 +374,9 @@ export function App() {
     ipc("upsert_saved_peer", { profile, password: code })
       .then(() => {
         setPeers((prev) =>
-          prev.map((p) => (p.id === peer.id ? { ...p, saved: true, hasSavedCode: profile.hasSavedPassword } : p)),
+          prev.map((p) =>
+            p.id === peer.id ? { ...p, saved: true, hasSavedCode: profile.hasSavedPassword } : p,
+          ),
         );
       })
       .catch(warnOnReject("upsert_saved_peer"));
@@ -351,7 +390,9 @@ export function App() {
     setStreamOneOff((prev) => ({ ...prev, [peer.id]: oneOff }));
     setPeers((prev) =>
       prev.some((p) => p.id === peer.id)
-        ? prev.map((p) => (p.id === peer.id ? { ...p, connected: true, paired: code ? true : p.paired } : p))
+        ? prev.map((p) =>
+            p.id === peer.id ? { ...p, connected: true, paired: code ? true : p.paired } : p,
+          )
         : [{ ...peer, connected: true, paired: code ? true : peer.paired }, ...prev],
     );
     setActivePeerId(peer.id);
@@ -519,15 +560,32 @@ export function App() {
   };
 
   return (
-    <div style={{ display: "flex", height: "100vh", width: "100vw", background: tokens.colors.bgCanvas, overflow: "hidden", flexDirection: "column" }}>
+    <div
+      style={{
+        display: "flex",
+        height: "100vh",
+        width: "100vw",
+        background: tokens.colors.bgCanvas,
+        overflow: "hidden",
+        flexDirection: "column",
+      }}
+    >
       <NavigationRail
         currentTab={mainTab === "viewer" ? "devices" : mainTab}
-        onSelectTab={tab => setMainTab(tab === "devices" ? "viewer" : tab)}
-        onlineCount={peers.filter(p => p.connected).length}
+        onSelectTab={(tab) => setMainTab(tab === "devices" ? "viewer" : tab)}
+        onlineCount={peers.filter((p) => p.connected).length}
         hidden={isFullscreen}
       />
 
-      <main style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", position: "relative" }}>
+      <main
+        style={{
+          flex: 1,
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+          position: "relative",
+        }}
+      >
         {connectionError && (
           <div
             style={{
@@ -562,278 +620,425 @@ export function App() {
             </button>
           </div>
         )}
-        <div className="app-surface" style={{ display: mainTab === "viewer" ? "flex" : "none" }}><ConnectionWorkspace peers={peers} scanning={scanning} scanError={scanError ? c.scanError : null} onScan={() => void handleScanLan()} onConnect={openPeer} onDirectConnect={handleQuickConnect} onRemove={handleRemovePeer} onSessions={() => setMainTab("sessions")} /></div>
-        <div className="app-surface" style={{ display: mainTab === "settings" ? "flex" : "none" }}><SettingsView /></div>
-        <div className="app-surface session-surface" style={{ display: mainTab === "sessions" ? "flex" : "none" }}>
+        <div className="app-surface" style={{ display: mainTab === "viewer" ? "flex" : "none" }}>
+          <ConnectionWorkspace
+            peers={peers}
+            scanning={scanning}
+            scanError={scanError ? c.scanError : null}
+            onScan={() => void handleScanLan()}
+            onConnect={openPeer}
+            onDirectConnect={handleQuickConnect}
+            onRemove={handleRemovePeer}
+            onSessions={() => setMainTab("sessions")}
+          />
+        </div>
+        <div className="app-surface" style={{ display: mainTab === "settings" ? "flex" : "none" }}>
+          <SettingsView />
+        </div>
+        <div
+          className="app-surface session-surface"
+          style={{ display: mainTab === "sessions" ? "flex" : "none" }}
+        >
           {activePeer && activePeer.connected ? (
-          <>
-            <header
-              style={{
-                height: 50,
-                borderBottom: "1px solid var(--border)",
-                background: "var(--bg-sidebar)",
-                display: isFullscreen ? "none" : "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                padding: "0 14px",
-                gap: 8,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <button
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setShowCommandPalette(true)}
-                  style={{
-                    background: "#182133",
-                    border: "1px solid #2a354d",
-                    color: "#93c5fd",
-                    padding: "4px 10px",
-                    borderRadius: 6,
-                    cursor: "pointer",
-                    fontSize: 12,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                  }}
-                  title={t.commands.title}
-                >
-                  <span></span>
-                  <span>{t.session.commandsButton}</span>
-                  <kbd style={{ fontSize: 10, background: "#253147", padding: "1px 5px", borderRadius: 4 }}>Ctrl+K</kbd>
-                </button>
-                <div style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 6, marginLeft: 6 }}>
-                  <span>{getOsBadge(activePeer.osKind)}</span>
-                  <strong>{activePeer.name}</strong>
-                  <span style={{ color: "var(--text-muted)", fontSize: 11 }}>({activePeer.host}:{activePeer.port})</span>
-                </div>
-              </div>
-
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                {/* Multi-layout switcher */}
-                <div style={{ display: "flex", background: "#151d2e", borderRadius: 6, padding: 2, border: "1px solid #243048" }}>
-                  {(["1x1", "1x2", "2x2", "pip"] as const).map((l) => (
-                    <button
-                      key={l}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => setLayoutMode(l)}
+            <>
+              <header
+                style={{
+                  height: 50,
+                  borderBottom: "1px solid var(--border)",
+                  background: "var(--bg-sidebar)",
+                  display: isFullscreen ? "none" : "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "0 14px",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setShowCommandPalette(true)}
+                    style={{
+                      background: "#182133",
+                      border: "1px solid #2a354d",
+                      color: "#93c5fd",
+                      padding: "4px 10px",
+                      borderRadius: 6,
+                      cursor: "pointer",
+                      fontSize: 12,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                    }}
+                    title={t.commands.title}
+                  >
+                    <span></span>
+                    <span>{t.session.commandsButton}</span>
+                    <kbd
                       style={{
-                        background: layoutMode === l ? "var(--accent)" : "transparent",
-                        color: layoutMode === l ? "#ffffff" : "var(--text-muted)",
-                        border: "none",
+                        fontSize: 10,
+                        background: "#253147",
+                        padding: "1px 5px",
                         borderRadius: 4,
-                        padding: "3px 8px",
-                        fontSize: 11,
-                        fontWeight: 600,
-                        cursor: "pointer",
                       }}
-                      title={l === "pip" ? t.hud.pip : `${t.commands.layoutCategory}: ${l}`}
                     >
-                      {l === "pip" ? t.hud.pip : l}
-                    </button>
-                  ))}
+                      Ctrl+K
+                    </kbd>
+                  </button>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      marginLeft: 6,
+                    }}
+                  >
+                    <span>{getOsBadge(activePeer.osKind)}</span>
+                    <strong>{activePeer.name}</strong>
+                    <span style={{ color: "var(--text-muted)", fontSize: 11 }}>
+                      ({activePeer.host}:{activePeer.port})
+                    </span>
+                  </div>
                 </div>
 
-                <button onMouseDown={(e) => e.preventDefault()} onClick={toggleTerminalMode}>
-                  {terminalPassthrough ? t.session.ctrlPassthrough : t.session.ctrlCmdSwap}
-                </button>
-                <button onMouseDown={(e) => e.preventDefault()} onClick={() => setEdgePortal(!edgePortal)}>
-                  {edgePortal ? t.session.edgePortalOn : t.session.edgePortalOff}
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  {/* Multi-layout switcher */}
+                  <div
+                    style={{
+                      display: "flex",
+                      background: "#151d2e",
+                      borderRadius: 6,
+                      padding: 2,
+                      border: "1px solid #243048",
+                    }}
+                  >
+                    {(["1x1", "1x2", "2x2", "pip"] as const).map((l) => (
+                      <button
+                        key={l}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => setLayoutMode(l)}
+                        style={{
+                          background: layoutMode === l ? "var(--accent)" : "transparent",
+                          color: layoutMode === l ? "#ffffff" : "var(--text-muted)",
+                          border: "none",
+                          borderRadius: 4,
+                          padding: "3px 8px",
+                          fontSize: 11,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                        title={l === "pip" ? t.hud.pip : `${t.commands.layoutCategory}: ${l}`}
+                      >
+                        {l === "pip" ? t.hud.pip : l}
+                      </button>
+                    ))}
+                  </div>
 
-                {activePeer.osKind === "macos" ? (
-                  <>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("MissionControl")} title="Mission Control (⌃↑)">⌃↑</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("AppExpose")} title="App Exposé (⌃↓)">⌃↓</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("Spotlight")} title="Spotlight (⌘Space)">⌘Space</button>
-                  </>
-                ) : (
-                  <>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("WinTaskView")} title="Task View (Win+Tab)">{t.hud.taskView}</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("WinShowDesktop")} title="Show Desktop (Win+D)">{t.hud.desktop}</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("WinLock")} title="Lock Screen (Win+L)">{t.hud.lock}</button>
-                    <button onMouseDown={(e) => e.preventDefault()} onClick={() => triggerGesture("CtrlAltDel")} title="Security Screen (Ctrl+Alt+Del)">{t.hud.securityScreen}</button>
-                  </>
-                )}
+                  <button onMouseDown={(e) => e.preventDefault()} onClick={toggleTerminalMode}>
+                    {terminalPassthrough ? t.session.ctrlPassthrough : t.session.ctrlCmdSwap}
+                  </button>
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setEdgePortal(!edgePortal)}
+                  >
+                    {edgePortal ? t.session.edgePortalOn : t.session.edgePortalOff}
+                  </button>
 
-                <button
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={toggleFullscreen}
-                  style={{
-                    background: "#1e293b",
-                    border: "1px solid var(--border)",
-                    color: "#cbd5e1",
-                    padding: "4px 8px",
-                    borderRadius: 6,
-                    cursor: "pointer",
-                    fontSize: 12,
-                  }}
-                  aria-label={isFullscreen ? t.hud.exitFullscreen : t.hud.toggleFullscreen} title={isFullscreen ? t.hud.exitFullscreen : t.hud.toggleFullscreen}
-                >
-                  <FullscreenIcon />
-                </button>
-              </div>
-            </header>
+                  {activePeer.osKind === "macos" ? (
+                    <>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => triggerGesture("MissionControl")}
+                        title="Mission Control (⌃↑)"
+                      >
+                        ⌃↑
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => triggerGesture("AppExpose")}
+                        title="App Exposé (⌃↓)"
+                      >
+                        ⌃↓
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => triggerGesture("Spotlight")}
+                        title="Spotlight (⌘Space)"
+                      >
+                        ⌘Space
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => triggerGesture("WinTaskView")}
+                        title="Task View (Win+Tab)"
+                      >
+                        {t.hud.taskView}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => triggerGesture("WinShowDesktop")}
+                        title="Show Desktop (Win+D)"
+                      >
+                        {t.hud.desktop}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => triggerGesture("WinLock")}
+                        title="Lock Screen (Win+L)"
+                      >
+                        {t.hud.lock}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => triggerGesture("CtrlAltDel")}
+                        title="Security Screen (Ctrl+Alt+Del)"
+                      >
+                        {t.hud.securityScreen}
+                      </button>
+                    </>
+                  )}
 
-            {/* One stable grid for every layout. OrchardStream tiles stay mounted
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={toggleFullscreen}
+                    style={{
+                      background: "#1e293b",
+                      border: "1px solid var(--border)",
+                      color: "#cbd5e1",
+                      padding: "4px 8px",
+                      borderRadius: 6,
+                      cursor: "pointer",
+                      fontSize: 12,
+                    }}
+                    aria-label={isFullscreen ? t.hud.exitFullscreen : t.hud.toggleFullscreen}
+                    title={isFullscreen ? t.hud.exitFullscreen : t.hud.toggleFullscreen}
+                  >
+                    <FullscreenIcon />
+                  </button>
+                </div>
+              </header>
+
+              {/* One stable grid for every layout. OrchardStream tiles stay mounted
                 (hidden with display:none) when a layout does not show them, so
                 switching between 1x1, 1x2 and 2x2 never drops a live stream. */}
-            {(() => {
-              const isPip = layoutMode === "pip";
-              const slots = layoutMode === "1x1" ? 1 : layoutMode === "1x2" ? 2 : layoutMode === "2x2" ? 4 : 2;
-              const otherConnected = peers.filter((p) => p.id !== activePeer.id && p.connected);
-              const visible = [activePeer, ...otherConnected].slice(0, slots);
-              const visibleIds = new Set(visible.map((p) => p.id));
-              const secondaryPeer = isPip ? otherConnected[0] ?? null : null;
-              const mounted = peers.filter(
-                (p) => visibleIds.has(p.id) || p.connected,
-              );
-              const edgePortalTrigger = edgePortal
-                ? () => {
-                    const idx = peers.findIndex((p) => p.id === activePeer.id);
-                    const next = peers[(idx + 1) % peers.length];
-                    if (next) setActivePeerId(next.id);
-                  }
-                : undefined;
+              {(() => {
+                const isPip = layoutMode === "pip";
+                const slots =
+                  layoutMode === "1x1"
+                    ? 1
+                    : layoutMode === "1x2"
+                      ? 2
+                      : layoutMode === "2x2"
+                        ? 4
+                        : 2;
+                const otherConnected = peers.filter((p) => p.id !== activePeer.id && p.connected);
+                const visible = [activePeer, ...otherConnected].slice(0, slots);
+                const visibleIds = new Set(visible.map((p) => p.id));
+                const secondaryPeer = isPip ? (otherConnected[0] ?? null) : null;
+                const mounted = peers.filter((p) => visibleIds.has(p.id) || p.connected);
+                const edgePortalTrigger = edgePortal
+                  ? () => {
+                      const idx = peers.findIndex((p) => p.id === activePeer.id);
+                      const next = peers[(idx + 1) % peers.length];
+                      if (next) setActivePeerId(next.id);
+                    }
+                  : undefined;
 
-              if (isPip) {
-                return (
-                  <div style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden", display: "flex", flexDirection: "column" }}>
-                    {/* Primary Active Stream */}
-                    <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-                      {renderViewport(activePeer, edgePortalTrigger)}
-                    </div>
-
-                    {/* Floating Picture-in-Picture Secondary Stream */}
-                    {secondaryPeer && (
-                      <div
-                        style={{
-                          position: "absolute",
-                          bottom: 24,
-                          right: 24,
-                          width: 360,
-                          height: 225,
-                          zIndex: 100,
-                          borderRadius: 12,
-                          overflow: "hidden",
-                          boxShadow: "0 12px 36px rgba(0,0,0,0.85), 0 0 0 2px var(--accent)",
-                          background: "var(--bg-surface)",
-                          display: "flex",
-                          flexDirection: "column",
-                        }}
-                      >
-                        <div
-                          style={{
-                            height: 28,
-                            background: "rgba(15, 23, 42, 0.95)",
-                            backdropFilter: "blur(8px)",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            padding: "0 10px",
-                            fontSize: 11,
-                            borderBottom: "1px solid #1e293b",
-                            userSelect: "none",
-                          }}
-                        >
-                          <span style={{ fontWeight: 600, color: "var(--text-primary)", display: "flex", alignItems: "center", gap: 6 }}>
-                            <span>{getOsBadge(secondaryPeer.osKind)}</span>
-                            <span>{secondaryPeer.name}</span>
-                          </span>
-                          <div style={{ display: "flex", gap: 4 }}>
-                            <button
-                              onClick={() => setActivePeerId(secondaryPeer.id)}
-                              style={{
-                                background: "var(--accent)",
-                                border: "none",
-                                borderRadius: 4,
-                                color: "#fff",
-                                fontSize: 10,
-                                fontWeight: 700,
-                                padding: "2px 6px",
-                                cursor: "pointer",
-                              }}
-                              title={t.session.swapToPrimary}
-                            >
-                              ⇄ {t.hud.swap}
-                            </button>
-                            <button
-                              onClick={() => {
-                                setActivePeerId(secondaryPeer.id);
-                                setLayoutMode("1x1");
-                              }}
-                              style={{
-                                background: "#1e293b",
-                                border: "1px solid var(--border)",
-                                borderRadius: 4,
-                                color: "var(--text-secondary)",
-                                fontSize: 10,
-                                padding: "2px 6px",
-                                cursor: "pointer",
-                              }}
-                              aria-label={t.commands.layoutSingle} title={t.commands.layoutSingle}
-                            >
-                              <FullscreenIcon />
-                            </button>
-                          </div>
-                        </div>
-                        <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
-                          {renderViewport(secondaryPeer)}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              }
-
-              return (
-                <div
-                  style={{
-                    flex: 1,
-                    minHeight: 0,
-                    display: "grid",
-                    gridTemplateColumns: layoutMode === "1x1" ? "1fr" : "1fr 1fr",
-                    gridTemplateRows: layoutMode === "2x2" ? "1fr 1fr" : "1fr",
-                    gap: layoutMode === "1x1" ? 0 : 6,
-                    padding: layoutMode === "1x1" ? 0 : 6,
-                    background: layoutMode === "1x1" ? undefined : "var(--bg-canvas)",
-                  }}
-                >
-                  {mounted.map((peer) => (
+                if (isPip) {
+                  return (
                     <div
-                      key={peer.id}
-                      onClick={() => setActivePeerId(peer.id)}
                       style={{
-                        display: visibleIds.has(peer.id) ? "flex" : "none",
-                        flexDirection: "column",
+                        flex: 1,
                         minHeight: 0,
-                        border:
-                          layoutMode === "1x1"
-                            ? "none"
-                            : peer.id === activePeer.id
-                              ? "2px solid var(--accent)"
-                              : "1px solid var(--border)",
-                        borderRadius: layoutMode === "1x1" ? 0 : 8,
-                        overflow: "hidden",
                         position: "relative",
-                        background: "var(--bg-canvas)",
+                        overflow: "hidden",
+                        display: "flex",
+                        flexDirection: "column",
                       }}
                     >
-                      {layoutMode !== "1x1" && (
-                        <div style={{ height: 26, background: "var(--bg-sidebar)", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 10px", fontSize: 11, borderBottom: "1px solid var(--border)" }}>
-                          <span>{getOsBadge(peer.osKind)} <strong>{peer.name}</strong></span>
-                          <span style={{ color: "var(--text-muted)" }}>{peer.width}×{peer.height}</span>
+                      {/* Primary Active Stream */}
+                      <div
+                        style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
+                      >
+                        {renderViewport(activePeer, edgePortalTrigger)}
+                      </div>
+
+                      {/* Floating Picture-in-Picture Secondary Stream */}
+                      {secondaryPeer && (
+                        <div
+                          style={{
+                            position: "absolute",
+                            bottom: 24,
+                            right: 24,
+                            width: 360,
+                            height: 225,
+                            zIndex: 100,
+                            borderRadius: 12,
+                            overflow: "hidden",
+                            boxShadow: "0 12px 36px rgba(0,0,0,0.85), 0 0 0 2px var(--accent)",
+                            background: "var(--bg-surface)",
+                            display: "flex",
+                            flexDirection: "column",
+                          }}
+                        >
+                          <div
+                            style={{
+                              height: 28,
+                              background: "rgba(15, 23, 42, 0.95)",
+                              backdropFilter: "blur(8px)",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              padding: "0 10px",
+                              fontSize: 11,
+                              borderBottom: "1px solid #1e293b",
+                              userSelect: "none",
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontWeight: 600,
+                                color: "var(--text-primary)",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 6,
+                              }}
+                            >
+                              <span>{getOsBadge(secondaryPeer.osKind)}</span>
+                              <span>{secondaryPeer.name}</span>
+                            </span>
+                            <div style={{ display: "flex", gap: 4 }}>
+                              <button
+                                onClick={() => setActivePeerId(secondaryPeer.id)}
+                                style={{
+                                  background: "var(--accent)",
+                                  border: "none",
+                                  borderRadius: 4,
+                                  color: "#fff",
+                                  fontSize: 10,
+                                  fontWeight: 700,
+                                  padding: "2px 6px",
+                                  cursor: "pointer",
+                                }}
+                                title={t.session.swapToPrimary}
+                              >
+                                ⇄ {t.hud.swap}
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setActivePeerId(secondaryPeer.id);
+                                  setLayoutMode("1x1");
+                                }}
+                                style={{
+                                  background: "#1e293b",
+                                  border: "1px solid var(--border)",
+                                  borderRadius: 4,
+                                  color: "var(--text-secondary)",
+                                  fontSize: 10,
+                                  padding: "2px 6px",
+                                  cursor: "pointer",
+                                }}
+                                aria-label={t.commands.layoutSingle}
+                                title={t.commands.layoutSingle}
+                              >
+                                <FullscreenIcon />
+                              </button>
+                            </div>
+                          </div>
+                          <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
+                            {renderViewport(secondaryPeer)}
+                          </div>
                         </div>
                       )}
-                      <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-                        {renderViewport(peer, layoutMode === "1x1" ? edgePortalTrigger : undefined)}
-                      </div>
                     </div>
-                  ))}
-                </div>
-              );
-            })()}
-          </>
-          ) : <div className="session-empty"><h1>{c.noSessionTitle}</h1><p>{c.sessionsHint}</p><button className="primary" onClick={() => setMainTab("viewer")}>{c.connect}</button></div>}
+                  );
+                }
+
+                return (
+                  <div
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      display: "grid",
+                      gridTemplateColumns: layoutMode === "1x1" ? "1fr" : "1fr 1fr",
+                      gridTemplateRows: layoutMode === "2x2" ? "1fr 1fr" : "1fr",
+                      gap: layoutMode === "1x1" ? 0 : 6,
+                      padding: layoutMode === "1x1" ? 0 : 6,
+                      background: layoutMode === "1x1" ? undefined : "var(--bg-canvas)",
+                    }}
+                  >
+                    {mounted.map((peer) => (
+                      <div
+                        key={peer.id}
+                        onClick={() => setActivePeerId(peer.id)}
+                        style={{
+                          display: visibleIds.has(peer.id) ? "flex" : "none",
+                          flexDirection: "column",
+                          minHeight: 0,
+                          border:
+                            layoutMode === "1x1"
+                              ? "none"
+                              : peer.id === activePeer.id
+                                ? "2px solid var(--accent)"
+                                : "1px solid var(--border)",
+                          borderRadius: layoutMode === "1x1" ? 0 : 8,
+                          overflow: "hidden",
+                          position: "relative",
+                          background: "var(--bg-canvas)",
+                        }}
+                      >
+                        {layoutMode !== "1x1" && (
+                          <div
+                            style={{
+                              height: 26,
+                              background: "var(--bg-sidebar)",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              padding: "0 10px",
+                              fontSize: 11,
+                              borderBottom: "1px solid var(--border)",
+                            }}
+                          >
+                            <span>
+                              {getOsBadge(peer.osKind)} <strong>{peer.name}</strong>
+                            </span>
+                            <span style={{ color: "var(--text-muted)" }}>
+                              {peer.width}×{peer.height}
+                            </span>
+                          </div>
+                        )}
+                        <div
+                          style={{
+                            flex: 1,
+                            minHeight: 0,
+                            display: "flex",
+                            flexDirection: "column",
+                          }}
+                        >
+                          {renderViewport(
+                            peer,
+                            layoutMode === "1x1" ? edgePortalTrigger : undefined,
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </>
+          ) : (
+            <div className="session-empty">
+              <h1>{c.noSessionTitle}</h1>
+              <p>{c.sessionsHint}</p>
+              <button className="primary" onClick={() => setMainTab("viewer")}>
+                {c.connect}
+              </button>
+            </div>
+          )}
         </div>
       </main>
 
@@ -843,7 +1048,10 @@ export function App() {
         peers={peers.filter((p) => p.connected)}
         activePeer={activePeer}
         layoutMode={layoutMode}
-        onSelectPeer={(id) => { setActivePeerId(id); setMainTab("sessions"); }}
+        onSelectPeer={(id) => {
+          setActivePeerId(id);
+          setMainTab("sessions");
+        }}
         onSelectLayout={(l) => setLayoutMode(l)}
         onTriggerGesture={(g) => triggerGesture(g)}
         onExitFullscreen={toggleFullscreen}
@@ -853,10 +1061,13 @@ export function App() {
       {/* Quick Command Palette (Ctrl+K) */}
       <CommandPalette
         open={showCommandPalette}
-        peers={peers.filter(peer => peer.connected)}
+        peers={peers.filter((peer) => peer.connected)}
         activePeerId={activePeerId}
         onClose={() => setShowCommandPalette(false)}
-        onSelectPeer={(id) => { setActivePeerId(id); setMainTab("sessions"); }}
+        onSelectPeer={(id) => {
+          setActivePeerId(id);
+          setMainTab("sessions");
+        }}
         onTriggerGesture={(g) => triggerGesture(g)}
         onToggleLayout={(l) => setLayoutMode(l)}
         onToggleFullscreen={toggleFullscreen}
@@ -890,9 +1101,20 @@ export function App() {
               setPairingPeer(null);
               startStream(target, code);
             }}
-            style={{ background: "var(--bg-surface)", border: "1px solid var(--border)", borderRadius: 12, padding: 20, width: 340, display: "flex", flexDirection: "column", gap: 12 }}
+            style={{
+              background: "var(--bg-surface)",
+              border: "1px solid var(--border)",
+              borderRadius: 12,
+              padding: 20,
+              width: 340,
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+            }}
           >
-            <strong id="pairing-title" style={{ fontSize: 20, color: "var(--text-primary)" }}>{t.session.pairingModalTitle} {pairingPeer.name}</strong>
+            <strong id="pairing-title" style={{ fontSize: 20, color: "var(--text-primary)" }}>
+              {t.session.pairingModalTitle} {pairingPeer.name}
+            </strong>
             <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
               {pairingPeer.pairingUnknown
                 ? "This host was found by IP, so its pairing requirement is unknown. Paste the pairing code shown by the host, or continue without one if the host does not use a code."
@@ -919,15 +1141,24 @@ export function App() {
               }}
             />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button type="button" onClick={() => setPairingPeer(null)}>{t.common.cancel}</button>
+              <button type="button" onClick={() => setPairingPeer(null)}>
+                {t.common.cancel}
+              </button>
               {(pairingPeer.pairingUnknown || pairingPeer.paired) && (
-                <button type="button" onClick={() => {
-                  const target = pairingPeer;
-                  setPairingPeer(null);
-                  startStream(target, null);
-                }}>Connect without a code</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = pairingPeer;
+                    setPairingPeer(null);
+                    startStream(target, null);
+                  }}
+                >
+                  Connect without a code
+                </button>
               )}
-              <button type="submit" className="primary">{t.devices.connect}</button>
+              <button type="submit" className="primary">
+                {t.devices.connect}
+              </button>
             </div>
           </form>
         </Modal>

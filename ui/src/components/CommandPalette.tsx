@@ -174,9 +174,10 @@ export const CommandPalette: FC<Props> = ({
       : []),
   ];
 
-  const filtered = commands.filter((cmd) =>
-    cmd.title.toLowerCase().includes(query.toLowerCase()) ||
-    cmd.category.toLowerCase().includes(query.toLowerCase())
+  const filtered = commands.filter(
+    (cmd) =>
+      cmd.title.toLowerCase().includes(query.toLowerCase()) ||
+      cmd.category.toLowerCase().includes(query.toLowerCase()),
   );
 
   const handleClose = () => {
@@ -235,7 +236,14 @@ export const CommandPalette: FC<Props> = ({
           overflow: "hidden",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", padding: "12px 16px", borderBottom: "1px solid #1e2638" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            padding: "12px 16px",
+            borderBottom: "1px solid #1e2638",
+          }}
+        >
           <span style={{ fontSize: 16, marginRight: 10, color: "var(--accent)" }}></span>
           <input
             autoFocus
@@ -253,14 +261,24 @@ export const CommandPalette: FC<Props> = ({
               fontSize: 14,
             }}
           />
-          <span style={{ fontSize: 11, color: "var(--text-muted)", background: "#1a2233", padding: "2px 6px", borderRadius: 4 }}>
+          <span
+            style={{
+              fontSize: 11,
+              color: "var(--text-muted)",
+              background: "#1a2233",
+              padding: "2px 6px",
+              borderRadius: 4,
+            }}
+          >
             {t.commands.escToClose}
           </span>
         </div>
 
         <div style={{ flex: 1, overflowY: "auto", padding: 8 }}>
           {filtered.length === 0 ? (
-            <div style={{ padding: 24, textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>
+            <div
+              style={{ padding: 24, textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}
+            >
               {t.commands.noCommandsFound}
             </div>
           ) : (
@@ -304,7 +322,13 @@ export const CommandPalette: FC<Props> = ({
                     <span style={{ fontSize: 13, fontWeight: 500 }}>{cmd.title}</span>
                   </div>
                   {cmd.shortcut && (
-                    <span style={{ fontSize: 11, color: isSelected ? "#93c5fd" : "var(--text-muted)", fontFamily: "monospace" }}>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        color: isSelected ? "#93c5fd" : "var(--text-muted)",
+                        fontFamily: "monospace",
+                      }}
+                    >
                       {cmd.shortcut}
                     </span>
                   )}

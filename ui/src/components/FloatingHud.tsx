@@ -104,7 +104,9 @@ export const FloatingHud: FC<Props> = ({
       }}
     >
       {/* Machine switcher pills */}
-      <div style={{ display: "flex", gap: 4, borderRight: "1px solid var(--border)", paddingRight: 8 }}>
+      <div
+        style={{ display: "flex", gap: 4, borderRight: "1px solid var(--border)", paddingRight: 8 }}
+      >
         {peers.map((peer) => {
           const isActive = peer.id === activePeer?.id;
           return (
@@ -130,7 +132,9 @@ export const FloatingHud: FC<Props> = ({
       </div>
 
       {/* Layout selector */}
-      <div style={{ display: "flex", gap: 3, borderRight: "1px solid var(--border)", paddingRight: 8 }}>
+      <div
+        style={{ display: "flex", gap: 3, borderRight: "1px solid var(--border)", paddingRight: 8 }}
+      >
         {(["1x1", "1x2", "2x2", "pip"] as const).map((l) => (
           <button
             key={l}
@@ -221,7 +225,7 @@ export const FloatingHud: FC<Props> = ({
           }}
           title={t.hud.snapshot}
         >
-           {t.hud.snapshot}
+          {t.hud.snapshot}
         </button>
       )}
 

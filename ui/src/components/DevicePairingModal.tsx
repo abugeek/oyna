@@ -97,18 +97,13 @@ export const DevicePairingModal: FC<Props> = ({ request, onAnswer }) => {
           gap: 14,
         }}
       >
-        <strong
-          id="device-pairing-title"
-          style={{ fontSize: 20, color: "var(--text-primary)" }}
-        >
+        <strong id="device-pairing-title" style={{ fontSize: 20, color: "var(--text-primary)" }}>
           {t.modal.pairCompareTitle}
         </strong>
         <span style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.45 }}>
           {t.modal.pairCompareDesc}
         </span>
-        <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-          {request.peerName}
-        </span>
+        <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>{request.peerName}</span>
         <output
           aria-label={t.modal.pairCompareTitle}
           style={{
@@ -125,7 +120,10 @@ export const DevicePairingModal: FC<Props> = ({ request, onAnswer }) => {
         <Emblem shapes={request.shapes} colors={request.colors} />
         {typing ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <label htmlFor="device-pairing-code" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+            <label
+              htmlFor="device-pairing-code"
+              style={{ fontSize: 12, color: "var(--text-secondary)" }}
+            >
               Type the code shown on the other device
             </label>
             <input
@@ -135,7 +133,12 @@ export const DevicePairingModal: FC<Props> = ({ request, onAnswer }) => {
               maxLength={6}
               value={code}
               onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-              style={{ fontFamily: "monospace", fontSize: 22, letterSpacing: 8, textAlign: "center" }}
+              style={{
+                fontFamily: "monospace",
+                fontSize: 22,
+                letterSpacing: 8,
+                textAlign: "center",
+              }}
             />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button type="button" onClick={() => setTyping(false)}>

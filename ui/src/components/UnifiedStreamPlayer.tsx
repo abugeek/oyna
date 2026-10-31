@@ -1,5 +1,14 @@
 import { AudioIcon, FullscreenIcon } from "../design/icons";
-import { useCallback, useEffect, useRef, useState, type FC, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FC,
+  type MouseEvent as ReactMouseEvent,
+  type WheelEvent as ReactWheelEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { toLengthPrefixed } from "../lib/hevc";
 import { TileOpusPlayer } from "../lib/tileAudio";
@@ -60,7 +69,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
 
   // Stream Player State
   const [mode, setMode] = useState<StreamMode>("desk");
-  const [status, setStatus] = useState<"connecting" | "live" | "reconnecting" | "error">("connecting");
+  const [status, setStatus] = useState<"connecting" | "live" | "reconnecting" | "error">(
+    "connecting",
+  );
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [attempt, setAttempt] = useState(0);
   const [streamInfo, setStreamInfo] = useState<OrchardStreamInfo | null>(null);
@@ -85,10 +96,12 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   // OrchardStream Decoding Refs
   const decoderRef = useRef<VideoDecoder | null>(null);
   const decoderReadyRef = useRef(false);
-  const pendingEncodedRef = useRef<Array<{ timestamp: number; keyframe: boolean; data: Uint8Array }>>([]);
+  const pendingEncodedRef = useRef<
+    Array<{ timestamp: number; keyframe: boolean; data: Uint8Array }>
+  >([]);
   const heldKeysRef = useRef(new Map<string, string | null>());
   const buttonsRef = useRef(0);
-  const lastPointerRef = useRef({x: 0, y: 0});
+  const lastPointerRef = useRef({ x: 0, y: 0 });
   const streamInfoRef = useRef<OrchardStreamInfo | null>(null);
   const pendingFrameRef = useRef<VideoFrame | null>(null);
   const rafScheduledRef = useRef(false);
@@ -126,7 +139,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
     setMode((prev) => {
       const next = prev === "desk" ? "game" : "desk";
       const targetBitrate = next === "game" ? 80_000 : 50_000;
-      void ipc("set_orchard_bitrate", { bitrateKbps: targetBitrate, streamId }).catch(warnOnReject("set_bitrate"));
+      void ipc("set_orchard_bitrate", { bitrateKbps: targetBitrate, streamId }).catch(
+        warnOnReject("set_bitrate"),
+      );
       return next;
     });
   }, [streamId]);
@@ -151,14 +166,18 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       setAudioEnabled(false);
       audioPlayerRef.current?.close();
       audioPlayerRef.current = null;
-      void ipc("set_orchard_audio", { enabled: false, opus: true, streamId }).catch(warnOnReject("audio_off"));
+      void ipc("set_orchard_audio", { enabled: false, opus: true, streamId }).catch(
+        warnOnReject("audio_off"),
+      );
     } else {
       const player = new TileOpusPlayer();
       player.start();
       audioPlayerRef.current = player;
       audioEnabledRef.current = true;
       setAudioEnabled(true);
-      void ipc("set_orchard_audio", { enabled: true, opus: true, streamId }).catch(warnOnReject("audio_on"));
+      void ipc("set_orchard_audio", { enabled: true, opus: true, streamId }).catch(
+        warnOnReject("audio_on"),
+      );
     }
   }, [streamId]);
 
@@ -298,17 +317,21 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         decodeStartTimeRef.current = performance.now();
         if (streamInfoRef.current?.codec === "hevc") {
           const prefixed = toLengthPrefixed(payload, false);
-          decoder.decode(new EncodedVideoChunk({
-            type: keyframe ? "key" : "delta",
-            timestamp: ptsUs,
-            data: prefixed,
-          }));
+          decoder.decode(
+            new EncodedVideoChunk({
+              type: keyframe ? "key" : "delta",
+              timestamp: ptsUs,
+              data: prefixed,
+            }),
+          );
         } else {
-          decoder.decode(new EncodedVideoChunk({
-            type: keyframe ? "key" : "delta",
-            timestamp: ptsUs,
-            data: payload,
-          }));
+          decoder.decode(
+            new EncodedVideoChunk({
+              type: keyframe ? "key" : "delta",
+              timestamp: ptsUs,
+              data: payload,
+            }),
+          );
         }
       } catch (err) {
         console.warn("Decode error:", err);
@@ -348,14 +371,14 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
     const connection = connectionChainRef.current.then(() => {
       if (cancelled) return;
       return ipc("connect_orchard_stream", {
-      host: peer.host,
-      port: peer.port,
-      streamId,
-      pairingKey: pairingCode || null,
-      oneOff,
-      fps: 120,
-      transport: "udp",
-      onFrame: frameChannel,
+        host: peer.host,
+        port: peer.port,
+        streamId,
+        pairingKey: pairingCode || null,
+        oneOff,
+        fps: 120,
+        transport: "udp",
+        onFrame: frameChannel,
       });
     });
     connectionChainRef.current = connection.catch(warnOnReject("connect_orchard_stream"));
@@ -415,22 +438,38 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
 
   const releaseInput = useCallback(() => {
     for (const [domCode, keyChar] of heldKeysRef.current) {
-      void ipc("send_orchard_key", {domCode, keyChar, down:false, streamId}).catch(warnOnReject("release_key"));
+      void ipc("send_orchard_key", { domCode, keyChar, down: false, streamId }).catch(
+        warnOnReject("release_key"),
+      );
     }
     heldKeysRef.current.clear();
     if (buttonsRef.current) {
       buttonsRef.current = 0;
-      void ipc("send_orchard_pointer", {...lastPointerRef.current,buttons:0,action:2,scrollX:0,scrollY:0,streamId}).catch(warnOnReject("release_pointer"));
+      void ipc("send_orchard_pointer", {
+        ...lastPointerRef.current,
+        buttons: 0,
+        action: 2,
+        scrollX: 0,
+        scrollY: 0,
+        streamId,
+      }).catch(warnOnReject("release_pointer"));
     }
     if (document.pointerLockElement === canvasRef.current) {
       document.exitPointerLock();
-      void ipc("set_viewport_capture_active", {active:false}).catch(warnOnReject("release_capture"));
+      void ipc("set_viewport_capture_active", { active: false }).catch(
+        warnOnReject("release_capture"),
+      );
     }
   }, [streamId]);
-  useEffect(() => { if (!focused) releaseInput(); }, [focused, releaseInput]);
+  useEffect(() => {
+    if (!focused) releaseInput();
+  }, [focused, releaseInput]);
   useEffect(() => {
     window.addEventListener("blur", releaseInput);
-    return () => { window.removeEventListener("blur", releaseInput); releaseInput(); };
+    return () => {
+      window.removeEventListener("blur", releaseInput);
+      releaseInput();
+    };
   }, [releaseInput]);
 
   // Input Handling: Pointer
@@ -480,14 +519,18 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
     const width = info?.pointerInPoints ? info.pointWidth : canvas.width;
     const height = info?.pointerInPoints ? info.pointHeight : canvas.height;
     return {
-      x: clampU16(Math.min(1, Math.max(0, (clientX - left) / (canvas.width * scale))) * (width - 1)),
-      y: clampU16(Math.min(1, Math.max(0, (clientY - top) / (canvas.height * scale))) * (height - 1)),
+      x: clampU16(
+        Math.min(1, Math.max(0, (clientX - left) / (canvas.width * scale))) * (width - 1),
+      ),
+      y: clampU16(
+        Math.min(1, Math.max(0, (clientY - top) / (canvas.height * scale))) * (height - 1),
+      ),
     };
   };
 
   const sendPointer = (e: ReactMouseEvent<HTMLCanvasElement>, action: number) => {
     const { x, y } = pointerPosition(e.clientX, e.clientY);
-    lastPointerRef.current = {x, y};
+    lastPointerRef.current = { x, y };
 
     void ipc("send_orchard_pointer", {
       x,
@@ -502,7 +545,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
 
   const handleWheel = (e: ReactWheelEvent<HTMLCanvasElement>) => {
     const { x, y } = pointerPosition(e.clientX, e.clientY);
-    lastPointerRef.current = {x, y};
+    lastPointerRef.current = { x, y };
 
     void ipc("send_orchard_pointer", {
       x,
@@ -523,7 +566,12 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       return;
     }
     if (mode === "game" && isPointerLocked) {
-      if (e.code === "Tab" || e.code === "AltLeft" || e.code === "AltRight" || e.code === "ContextMenu") {
+      if (
+        e.code === "Tab" ||
+        e.code === "AltLeft" ||
+        e.code === "AltRight" ||
+        e.code === "ContextMenu"
+      ) {
         e.preventDefault();
       }
     }
@@ -554,7 +602,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       onFocus={onFocus}
       onKeyDown={handleKeyDown}
       onKeyUp={handleKeyUp}
-      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) releaseInput(); }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) releaseInput();
+      }}
       style={{
         position: "relative",
         width: "100%",
@@ -591,7 +641,6 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               color: "#e2e8f0",
               fontSize: 12,
               fontWeight: 600,
-
             }}
           >
             {peer.osKind === "macos" ? "" : peer.osKind === "windows" ? "" : ""} {peer.name}
@@ -632,7 +681,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               fontFamily: "monospace",
             }}
           >
-            {streamInfo ? `${streamInfo.width}×${streamInfo.height} · ${streamInfo.codec.toUpperCase()}` : `${peer.width}×${peer.height}`}
+            {streamInfo
+              ? `${streamInfo.width}×${streamInfo.height} · ${streamInfo.codec.toUpperCase()}`
+              : `${peer.width}×${peer.height}`}
             {rttMsVal > 0 ? ` · ${rttMsVal}ms` : ""}
             {fpsVal > 0 ? ` · ${fpsVal} received frames/s` : ""}
           </span>
@@ -657,7 +708,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               }}
               title={`${t.hud.activeController}: ${activeGamepadName}`}
             >
-               {t.hud.activeController}
+              {t.hud.activeController}
             </span>
           )}
 
@@ -673,9 +724,10 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                 color: audioEnabled ? "#34d399" : "var(--text-secondary)",
                 fontSize: 12,
                 cursor: "pointer",
-
               }}
-              aria-label={t.hud.audio} aria-pressed={audioEnabled} title={t.hud.audio}
+              aria-label={t.hud.audio}
+              aria-pressed={audioEnabled}
+              title={t.hud.audio}
             >
               <AudioIcon muted={!audioEnabled} />
             </button>
@@ -692,11 +744,10 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               color: showHud ? "#93c5fd" : "var(--text-secondary)",
               fontSize: 11,
               cursor: "pointer",
-
             }}
             title={t.hud.stats}
           >
-             {t.hud.stats}
+            {t.hud.stats}
           </button>
 
           {/* Fullscreen Button */}
@@ -711,9 +762,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                 color: "#e2e8f0",
                 fontSize: 12,
                 cursor: "pointer",
-
               }}
-              aria-label={isFullscreen ? t.hud.exitFullscreen : t.hud.toggleFullscreen} title={isFullscreen ? t.hud.exitFullscreen : t.hud.toggleFullscreen}
+              aria-label={isFullscreen ? t.hud.exitFullscreen : t.hud.toggleFullscreen}
+              title={isFullscreen ? t.hud.exitFullscreen : t.hud.toggleFullscreen}
             >
               <FullscreenIcon />
             </button>
@@ -731,7 +782,6 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                 color: "#fca5a5",
                 fontSize: 12,
                 cursor: "pointer",
-
               }}
               title={t.session.closeStream}
             >
@@ -767,48 +817,60 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         />
 
         {status !== "live" && (
-          <div style={{ color: "var(--text-secondary)", fontSize: 13, display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+          <div
+            style={{
+              color: "var(--text-secondary)",
+              fontSize: 13,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 10,
+            }}
+          >
             {status === "connecting" && (
               <>
                 <div style={{ fontSize: 24 }}>⏳</div>
                 <div>{t.devices.connecting}</div>
               </>
             )}
-            {status === "error" && (() => {
-              const friendly = explainConnectError(statusMessage, peer.host);
-              return (
-                <>
-                  <div style={{ fontSize: 24 }}></div>
-                  <div style={{ color: "#f87171", fontWeight: 600 }}>{friendly.title}</div>
-                  <div style={{ maxWidth: 360, textAlign: "center", lineHeight: 1.5 }}>{friendly.hint}</div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button
-                      onClick={() => {
-                        setStatus("connecting");
-                        setStatusMessage("");
-                        setAttempt((n) => n + 1);
-                      }}
-                      className="primary"
-                    >
-                      {t.session.tryAgain}
-                    </button>
-                    <button
-                      onClick={() => onClose?.()}
-                      style={{
-                        padding: "6px 14px",
-                        background: "#1e293b",
-                        color: "#fff",
-                        border: "1px solid var(--border)",
-                        borderRadius: 6,
-                        cursor: "pointer",
-                      }}
-                    >
-                      {t.common.close}
-                    </button>
-                  </div>
-                </>
-              );
-            })()}
+            {status === "error" &&
+              (() => {
+                const friendly = explainConnectError(statusMessage, peer.host);
+                return (
+                  <>
+                    <div style={{ fontSize: 24 }}></div>
+                    <div style={{ color: "#f87171", fontWeight: 600 }}>{friendly.title}</div>
+                    <div style={{ maxWidth: 360, textAlign: "center", lineHeight: 1.5 }}>
+                      {friendly.hint}
+                    </div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        onClick={() => {
+                          setStatus("connecting");
+                          setStatusMessage("");
+                          setAttempt((n) => n + 1);
+                        }}
+                        className="primary"
+                      >
+                        {t.session.tryAgain}
+                      </button>
+                      <button
+                        onClick={() => onClose?.()}
+                        style={{
+                          padding: "6px 14px",
+                          background: "#1e293b",
+                          color: "#fff",
+                          border: "1px solid var(--border)",
+                          borderRadius: 6,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {t.common.close}
+                      </button>
+                    </div>
+                  </>
+                );
+              })()}
           </div>
         )}
 
@@ -825,10 +887,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               color: "var(--accent)",
               fontSize: 12,
               pointerEvents: "none",
-
             }}
           >
-             Click canvas to capture mouse for gaming. Press Esc to release.
+            Click canvas to capture mouse for gaming. Press Esc to release.
           </div>
         )}
 
@@ -857,8 +918,25 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
             }}
           >
             {/* Header */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid #1e293b", paddingBottom: 8 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 12, color: "var(--accent)" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                borderBottom: "1px solid #1e293b",
+                paddingBottom: 8,
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontWeight: 700,
+                  fontSize: 12,
+                  color: "var(--accent)",
+                }}
+              >
                 <span></span>
                 <span>PERFORMANCE PROFILER</span>
               </div>
@@ -868,49 +946,144 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
             {/* Estimated Glass-to-Glass Metric Card */}
             {(() => {
               const hostMs = streamMetrics ? Math.round(streamMetrics.encodeMs * 10) / 10 : null;
-              const netMs = streamMetrics?.rttMs ? Math.round((streamMetrics.rttMs / 2) * 10) / 10 : Math.round((rttMsVal / 2) * 10) / 10;
+              const netMs = streamMetrics?.rttMs
+                ? Math.round((streamMetrics.rttMs / 2) * 10) / 10
+                : Math.round((rttMsVal / 2) * 10) / 10;
               const decodeMs = decodeLatencyMs;
-              const totalMs = hostMs !== null && decodeMs !== null
-                ? Math.round((hostMs + netMs + decodeMs) * 10) / 10 : null;
-              const gradeColor = totalMs === null ? "var(--text-secondary)" : totalMs < 16 ? "var(--accent)" : totalMs < 30 ? "var(--accent)" : "#f59e0b";
+              const totalMs =
+                hostMs !== null && decodeMs !== null
+                  ? Math.round((hostMs + netMs + decodeMs) * 10) / 10
+                  : null;
+              const gradeColor =
+                totalMs === null
+                  ? "var(--text-secondary)"
+                  : totalMs < 16
+                    ? "var(--accent)"
+                    : totalMs < 30
+                      ? "var(--accent)"
+                      : "#f59e0b";
               return (
-                <div style={{ background: "#040711", padding: 10, borderRadius: 8, border: `1px solid ${gradeColor}40` }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6 }}>
-                    <span style={{ color: "var(--text-secondary)", fontSize: 10, textTransform: "uppercase" }}>Estimated encode + network + decode</span>
-                    <span style={{ color: gradeColor, fontWeight: 800, fontSize: 16 }}>{totalMs === null ? "—" : `${totalMs} ms`}</span>
+                <div
+                  style={{
+                    background: "#040711",
+                    padding: 10,
+                    borderRadius: 8,
+                    border: `1px solid ${gradeColor}40`,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "baseline",
+                      marginBottom: 6,
+                    }}
+                  >
+                    <span
+                      style={{
+                        color: "var(--text-secondary)",
+                        fontSize: 10,
+                        textTransform: "uppercase",
+                      }}
+                    >
+                      Estimated encode + network + decode
+                    </span>
+                    <span style={{ color: gradeColor, fontWeight: 800, fontSize: 16 }}>
+                      {totalMs === null ? "—" : `${totalMs} ms`}
+                    </span>
                   </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 8px", fontSize: 10, color: "var(--text-secondary)" }}>
-                    <div> Host Encode: <strong style={{ color: "var(--text-primary)" }}>{hostMs === null ? "—" : `${hostMs}ms`}</strong></div>
-                    <div> Network RTT: <strong style={{ color: "var(--text-primary)" }}>{rttMsVal > 0 ? `${rttMsVal}ms` : "Unmeasured"}</strong></div>
-                    <div> Client Decode: <strong style={{ color: "var(--text-primary)" }}>{decodeMs === null ? "—" : `${decodeMs}ms`}</strong></div>
-                    <div> Display latency: <strong style={{ color: "var(--text-primary)" }}>Unmeasured</strong></div>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr",
+                      gap: "4px 8px",
+                      fontSize: 10,
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <div>
+                      {" "}
+                      Host Encode:{" "}
+                      <strong style={{ color: "var(--text-primary)" }}>
+                        {hostMs === null ? "—" : `${hostMs}ms`}
+                      </strong>
+                    </div>
+                    <div>
+                      {" "}
+                      Network RTT:{" "}
+                      <strong style={{ color: "var(--text-primary)" }}>
+                        {rttMsVal > 0 ? `${rttMsVal}ms` : "Unmeasured"}
+                      </strong>
+                    </div>
+                    <div>
+                      {" "}
+                      Client Decode:{" "}
+                      <strong style={{ color: "var(--text-primary)" }}>
+                        {decodeMs === null ? "—" : `${decodeMs}ms`}
+                      </strong>
+                    </div>
+                    <div>
+                      {" "}
+                      Display latency:{" "}
+                      <strong style={{ color: "var(--text-primary)" }}>Unmeasured</strong>
+                    </div>
                   </div>
                 </div>
               );
             })()}
 
             {/* Technical Parameters */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 10, color: "var(--text-secondary)" }}>
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 4,
+                fontSize: 10,
+                color: "var(--text-secondary)",
+              }}
+            >
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Received frames / sec:</span>
-                <strong style={{ color: "var(--text-primary)" }}>{fpsVal} · {streamInfo ? `${streamInfo.width}×${streamInfo.height}` : `${peer.width}×${peer.height}`}</strong>
+                <strong style={{ color: "var(--text-primary)" }}>
+                  {fpsVal} ·{" "}
+                  {streamInfo
+                    ? `${streamInfo.width}×${streamInfo.height}`
+                    : `${peer.width}×${peer.height}`}
+                </strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Codec & Protocol:</span>
-                <strong style={{ color: "var(--text-primary)" }}>{`${streamInfo?.codec?.toUpperCase() || "Unknown"} · ${streamInfo?.transport?.toUpperCase() || "Unknown"}`}</strong>
+                <strong
+                  style={{ color: "var(--text-primary)" }}
+                >{`${streamInfo?.codec?.toUpperCase() || "Unknown"} · ${streamInfo?.transport?.toUpperCase() || "Unknown"}`}</strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Active Mode:</span>
-                <strong style={{ color: mode === "game" ? "var(--accent)" : "var(--accent)" }}>{mode.toUpperCase()} PRESET</strong>
+                <strong style={{ color: mode === "game" ? "var(--accent)" : "var(--accent)" }}>
+                  {mode.toUpperCase()} PRESET
+                </strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Gamepad Forwarding:</span>
-                <strong style={{ color: activeGamepadName ? "#c084fc" : "var(--text-muted)" }}>{activeGamepadName ? "Active" : "None"}</strong>
+                <strong style={{ color: activeGamepadName ? "#c084fc" : "var(--text-muted)" }}>
+                  {activeGamepadName ? "Active" : "None"}
+                </strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Packet Loss:</span>
-                <strong style={{ color: streamMetrics?.packetLossPct == null ? "var(--text-secondary)" : streamMetrics.packetLossPct > 1 ? "#ef4444" : "var(--accent)" }}>
-                  {streamMetrics?.packetLossPct != null ? `${streamMetrics.packetLossPct.toFixed(1)}%` : "Unmeasured"}
+                <strong
+                  style={{
+                    color:
+                      streamMetrics?.packetLossPct == null
+                        ? "var(--text-secondary)"
+                        : streamMetrics.packetLossPct > 1
+                          ? "#ef4444"
+                          : "var(--accent)",
+                  }}
+                >
+                  {streamMetrics?.packetLossPct != null
+                    ? `${streamMetrics.packetLossPct.toFixed(1)}%`
+                    : "Unmeasured"}
                 </strong>
               </div>
             </div>

@@ -184,8 +184,7 @@ export function buildHevcDescription(nals: HevcNalUnit[]): Uint8Array | null {
   offset += 1;
   view.setUint16(offset, 0); // avgFrameRate
   offset += 2;
-  out[offset] =
-    (((info.numTemporalLayers & 7) << 3) | (1 << 2) | 3) & 0xff; // constantFrameRate=0, nested=1, 4-byte lengths
+  out[offset] = (((info.numTemporalLayers & 7) << 3) | (1 << 2) | 3) & 0xff; // constantFrameRate=0, nested=1, 4-byte lengths
   offset += 1;
   out[offset] = arrays.length;
   offset += 1;
@@ -213,16 +212,11 @@ export function hevcCodecFromSps(sps: Uint8Array): string | null {
   return `hvc1.1.6.L${info.levelIdc}.B0`;
 }
 
-export function toLengthPrefixed(
-  data: Uint8Array,
-  stripParameterSets: boolean,
-): Uint8Array {
+export function toLengthPrefixed(data: Uint8Array, stripParameterSets: boolean): Uint8Array {
   // When a description carries VPS/SPS/PPS, keep only VCL NAL units
   // (types 0-31). Non-VCL NALs such as SEI (39) before the IDR make some
   // WebCodecs builds reject an otherwise valid keyframe.
-  const units = splitAnnexB(data).filter(
-    (unit) => !stripParameterSets || unit.type < 32,
-  );
+  const units = splitAnnexB(data).filter((unit) => !stripParameterSets || unit.type < 32);
   let size = 0;
   for (const unit of units) {
     size += 4 + unit.data.length;

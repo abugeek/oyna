@@ -194,7 +194,16 @@ function savedFps(): number {
   return FPS_OPTIONS.find((option) => option === SAVED.fps) ?? 60;
 }
 
-const MODIFIER_CODES = new Set(["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"]);
+const MODIFIER_CODES = new Set([
+  "ControlLeft",
+  "ControlRight",
+  "ShiftLeft",
+  "ShiftRight",
+  "AltLeft",
+  "AltRight",
+  "MetaLeft",
+  "MetaRight",
+]);
 
 function modifierDomCode(flag: "ctrlKey" | "shiftKey" | "altKey" | "metaKey"): string {
   switch (flag) {
@@ -218,7 +227,10 @@ function clampI16(value: number): number {
 }
 
 function isLoopbackHost(value: string): boolean {
-  const host = value.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const host = value
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
   return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0";
 }
 
@@ -226,8 +238,7 @@ function avcCodec(width: number, height: number, fps: number): string {
   // H.264 levels are limited by macroblocks per second, not just frame size.
   // Counting the rate matters at 90-144 fps: 1440p60 needs High 5.1, while
   // 1440p120 needs High 5.2 and 4K120 needs High 6.0.
-  const macroblocksPerSecond =
-    Math.ceil(width / 16) * Math.ceil(height / 16) * fps;
+  const macroblocksPerSecond = Math.ceil(width / 16) * Math.ceil(height / 16) * fps;
   if (macroblocksPerSecond > 4_177_920) {
     return "avc1.64003d"; // High 6.1
   }
@@ -264,7 +275,8 @@ function av1Codec(width: number, height: number, fps: number): string {
   const picture = width * height;
   const rate = picture * fps;
   const level =
-    AV1_LEVELS.find(([, maxPicture, maxRate]) => picture <= maxPicture && rate <= maxRate)?.[0] ?? 16;
+    AV1_LEVELS.find(([, maxPicture, maxRate]) => picture <= maxPicture && rate <= maxRate)?.[0] ??
+    16;
   return `av01.0.${String(level).padStart(2, "0")}M.08`;
 }
 
@@ -519,9 +531,10 @@ export function StreamView({
     void probeOpusDecoder().then((supported) => {
       if (active) {
         opusSupportedRef.current = supported;
-        void ipc("ui_trace", { event: "opus-decoder-probe", detail: `supported=${supported}` }).catch((error: unknown) =>
-          console.warn("ui_trace failed", error),
-        );
+        void ipc("ui_trace", {
+          event: "opus-decoder-probe",
+          detail: `supported=${supported}`,
+        }).catch((error: unknown) => console.warn("ui_trace failed", error));
       }
     });
     return () => {
@@ -545,45 +558,46 @@ export function StreamView({
   }, []);
 
   // Decoded Opus joins the PCM queue, so scheduling and A/V sync are shared.
-  const queueDecodedAudio = useCallback(
-    (data: AudioData) => {
-      try {
-        const context = audioContextRef.current;
-        if (!context || !audioEnabledRef.current || data.numberOfFrames === 0) {
-          return;
-        }
-        const buffer = context.createBuffer(data.numberOfChannels, data.numberOfFrames, data.sampleRate);
-        for (let channel = 0; channel < data.numberOfChannels; channel += 1) {
-          data.copyTo(buffer.getChannelData(channel), { planeIndex: channel, format: "f32-planar" });
-        }
-        opusOutputsRef.current += 1;
-        if (opusOutputsRef.current === 1 || opusOutputsRef.current % 3_000 === 0) {
-          void ipc("ui_trace", {
-            event: "opus-decoded",
-            detail: `outputs=${opusOutputsRef.current} frames=${data.numberOfFrames} rate=${data.sampleRate} channels=${data.numberOfChannels} format=${data.format ?? "none"} dropped=${audioDroppedRef.current} played=${audioPlayedRef.current}`,
-          }).catch((error: unknown) => console.warn("ui_trace failed", error));
-        }
-        const queue = audioQueueRef.current;
-        const inputPts = opusPtsRef.current.shift() ?? data.timestamp;
-        queue.push({
-          ptsUs: Math.max(0, inputPts - OPUS_LOOKAHEAD_US),
-          buffer,
-          arrivalAt: performance.now(),
-        });
-        while (queue.length > AUDIO_QUEUE_LIMIT) {
-          queue.shift();
-          audioDroppedRef.current += 1;
-          audioOverflowRef.current += 1;
-        }
-      } catch (error) {
-        audioDroppedRef.current += 1;
-        console.warn("Opus output conversion failed", error);
-      } finally {
-        data.close();
+  const queueDecodedAudio = useCallback((data: AudioData) => {
+    try {
+      const context = audioContextRef.current;
+      if (!context || !audioEnabledRef.current || data.numberOfFrames === 0) {
+        return;
       }
-    },
-    [],
-  );
+      const buffer = context.createBuffer(
+        data.numberOfChannels,
+        data.numberOfFrames,
+        data.sampleRate,
+      );
+      for (let channel = 0; channel < data.numberOfChannels; channel += 1) {
+        data.copyTo(buffer.getChannelData(channel), { planeIndex: channel, format: "f32-planar" });
+      }
+      opusOutputsRef.current += 1;
+      if (opusOutputsRef.current === 1 || opusOutputsRef.current % 3_000 === 0) {
+        void ipc("ui_trace", {
+          event: "opus-decoded",
+          detail: `outputs=${opusOutputsRef.current} frames=${data.numberOfFrames} rate=${data.sampleRate} channels=${data.numberOfChannels} format=${data.format ?? "none"} dropped=${audioDroppedRef.current} played=${audioPlayedRef.current}`,
+        }).catch((error: unknown) => console.warn("ui_trace failed", error));
+      }
+      const queue = audioQueueRef.current;
+      const inputPts = opusPtsRef.current.shift() ?? data.timestamp;
+      queue.push({
+        ptsUs: Math.max(0, inputPts - OPUS_LOOKAHEAD_US),
+        buffer,
+        arrivalAt: performance.now(),
+      });
+      while (queue.length > AUDIO_QUEUE_LIMIT) {
+        queue.shift();
+        audioDroppedRef.current += 1;
+        audioOverflowRef.current += 1;
+      }
+    } catch (error) {
+      audioDroppedRef.current += 1;
+      console.warn("Opus output conversion failed", error);
+    } finally {
+      data.close();
+    }
+  }, []);
 
   const decodeOpusFrame = useCallback(
     (frame: OpusFrame) => {
@@ -714,11 +728,7 @@ export function StreamView({
       } catch {
         return;
       }
-      const pcm = new DataView(
-        bytes.buffer,
-        bytes.byteOffset + 20,
-        frames * frameBytes,
-      );
+      const pcm = new DataView(bytes.buffer, bytes.byteOffset + 20, frames * frameBytes);
       for (let channel = 0; channel < channels; channel += 1) {
         const output = buffer.getChannelData(channel);
         let source = channel * 2;
@@ -925,7 +935,22 @@ export function StreamView({
     } catch {
       // Storage can be unavailable in hardened webviews; settings are a nicety.
     }
-  }, [host, port, bitrateKbps, resolution.width, resolution.height, fps, codecMode, transportMode, latencyMode, quality, autoConnect, matchRefresh, relativeMouse, nativeWanted]);
+  }, [
+    host,
+    port,
+    bitrateKbps,
+    resolution.width,
+    resolution.height,
+    fps,
+    codecMode,
+    transportMode,
+    latencyMode,
+    quality,
+    autoConnect,
+    matchRefresh,
+    relativeMouse,
+    nativeWanted,
+  ]);
 
   const saveDebugFrame = useCallback(async () => {
     const canvas = canvasRef.current;
@@ -1052,8 +1077,7 @@ export function StreamView({
             const frameInterval = Math.max(1, frameIntervalMsRef.current);
             const deadlineOf = (pending: PendingFrame) => {
               const steps = Math.round(
-                (pending.ptsUs - playoutBasePtsRef.current) /
-                  (frameInterval * 1000),
+                (pending.ptsUs - playoutBasePtsRef.current) / (frameInterval * 1000),
               );
               return playoutBaseAtRef.current + steps * frameInterval;
             };
@@ -1147,9 +1171,7 @@ export function StreamView({
         if (intervals.length <= 8) return 0;
         const sorted = [...intervals].sort((a, b) => a - b);
         const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
-        const deviations = intervals
-          .map((value) => Math.abs(value - median))
-          .sort((a, b) => a - b);
+        const deviations = intervals.map((value) => Math.abs(value - median)).sort((a, b) => a - b);
         return deviations[Math.floor(deviations.length * 0.95)] ?? 0;
       };
       const percentileOf = (values: number[], fraction: number) => {
@@ -1243,10 +1265,7 @@ export function StreamView({
             ) {
               setNativeStalled(true);
             }
-            if (
-              native.needsKeyframe &&
-              performance.now() - nativeKeyframeAtRef.current > 250
-            ) {
+            if (native.needsKeyframe && performance.now() - nativeKeyframeAtRef.current > 250) {
               nativeKeyframeAtRef.current = performance.now();
               void ipc("request_orchard_keyframe").catch(warnOnReject("request_orchard_keyframe"));
             }
@@ -1279,470 +1298,477 @@ export function StreamView({
     };
   }, [clearPendingFrames, stopAudioSources]);
 
-  const connect = useCallback(async (transportOverride?: TransportMode) => {
-    void ipc("ui_trace", {
-      event: "connect",
-      detail: `host=${host} port=${port} codecMode=${codecMode} native=${nativeWanted}`,
-    }).catch(warnOnReject("ui_trace"));
-    if (!supported && !(NATIVE_SUPPORTED && nativeWanted)) {
-      setStatus("error");
-      setMessage("This WebView2 build does not expose WebCodecs.");
-      return;
-    }
-    if (status === "connecting" || status === "live") {
-      return;
-    }
-    if (!host.trim()) {
-      setStatus("error");
-      setMessage("Enter the host address or press Scan.");
-      return;
-    }
-    const paired = pairingCode.trim().length > 0;
-    const activeTransport: TransportMode = transportOverride ?? transportMode;
-    if (transportOverride === undefined) {
-      setFallbackNotice("");
-    }
-
-    // Clear any stale Rust/TCP session left by a decoder failure before
-    // opening a new one. Without this the single-client host is still serving
-    // the old connection and the new connect appears to hang.
-    await ipc("disable_native_video").catch(warnOnReject("disable_native_video"));
-    nativeActiveRef.current = false;
-    setNativeActive(false);
-    setNativeStats(null);
-    await ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
-    setStatus("connecting");
-    setMessage("");
-    setInfo(null);
-    clearPendingFrames();
-    frameCountRef.current = 0;
-    presentedCountRef.current = 0;
-    rafCountRef.current = 0;
-    skippedFramesRef.current = 0;
-    outputDropsRef.current = 0;
-    drawDropsRef.current = 0;
-    lastPresentedAtRef.current = 0;
-    presentationIntervalsRef.current = [];
-    arrivalIntervalsRef.current = [];
-    clientLagRef.current = [];
-    setFrameRate(0);
-    setPresentRate(0);
-    setDisplayRate(0);
-    setFrameJitter(0);
-    setArrivalJitter(0);
-    setClientLag(0);
-    setClientLag50(0);
-    setQueueDepth(0);
-    setSkippedFrames(0);
-    setOutputDrops(0);
-    setDrawDrops(0);
-    setDrawError("");
-    drawErrorRef.current = "";
-
-    // Probe before opening the socket: HEVC is the better codec, but it needs
-    // the Windows HEVC extension and hardware decode. Falling back here keeps
-    // the host from producing a stream this machine cannot display.
-    const nativeRequested = NATIVE_SUPPORTED && nativeWanted && !nativeFailedRef.current;
-    // The hello lists every codec this machine can hardware-decode; the host
-    // picks the best one it can also hardware-encode. Auto prefers HEVC then
-    // H.264; AV1 stays a manual choice until its rate control is tuned. The
-    // Windows presenter decodes AV1 through Media Foundation; on macOS
-    // VideoToolbox AV1 needs M3/A17 Pro or newer, so the native layer is
-    // probed before AV1 is offered.
-    let canDecodeHevc = nativeRequested;
-    let canDecodeAv1: boolean;
-    if (nativeRequested) {
-      canDecodeAv1 =
-        codecMode === "av1" &&
-        (IS_WINDOWS ||
-          (await ipc("native_video_supports_codec", { codec: 3 }).catch(
-            () => false,
-          )));
-    } else {
-      canDecodeHevc =
-        codecMode !== "h264" &&
-        (await canHardwareDecode(
-          hevcCodec(resolution.width, resolution.height, fps),
-          resolution.width,
-          resolution.height,
-        ));
-      canDecodeAv1 =
-        codecMode === "av1" &&
-        (await canHardwareDecode(
-          av1Codec(resolution.width, resolution.height, fps),
-          resolution.width,
-          resolution.height,
-        ));
-    }
-    if (codecMode === "av1" && !canDecodeAv1) {
-      setStatus("error");
-      setMessage(
-        nativeRequested
-          ? "The native presenter on this Mac cannot decode AV1 (VideoToolbox needs an M3/A17 Pro or newer). Turn it off or choose another codec."
-          : "This WebView2 build has no hardware AV1 decoder. Install the AV1 Video Extension or choose another codec.",
-      );
-      return;
-    }
-    if (codecMode === "hevc" && !canDecodeHevc) {
-      setStatus("error");
-      setMessage(
-        "This WebView2 build cannot decode HEVC. Install the HEVC Video Extensions or choose H.264.",
-      );
-      return;
-    }
-    let decodableMask: number = CODEC_MASK.h264;
-    if (canDecodeHevc) decodableMask |= CODEC_MASK.hevc;
-    if (canDecodeAv1) decodableMask |= CODEC_MASK.av1;
-    if (codecMode !== "auto") {
-      decodableMask = CODEC_MASK[codecMode];
-    }
-    const requestedCodec =
-      (decodableMask & CODEC_MASK.av1) !== 0
-        ? CODEC_WIRE.av1
-        : (decodableMask & CODEC_MASK.hevc) !== 0
-          ? CODEC_WIRE.hevc
-          : CODEC_WIRE.h264;
-
-    decoderKindRef.current =
-      requestedCodec === CODEC_WIRE.av1 ? "av1" : requestedCodec === CODEC_WIRE.hevc ? "hevc" : "h264";
-    decoderReadyRef.current = false;
-
-    let firstFrameLogged = false;
-    const decoder: VideoDecoder | null =
-      typeof VideoDecoder === "undefined"
-        ? null
-        : new VideoDecoder({
-        output: (frame) => {
-          if (!firstFrameLogged) {
-            firstFrameLogged = true;
-            void ipc("ui_trace", { event: "webcodecs-first-frame" }).catch(warnOnReject("ui_trace"));
-          }
-          frameCountRef.current += 1;
-        const now = performance.now();
-        const ptsUs = Number(frame.timestamp);
-        const arrivalAt = arrivalByPtsRef.current.get(ptsUs) ?? now;
-        arrivalByPtsRef.current.delete(ptsUs);
-
-        const queue = pendingFramesRef.current;
-        // The decoder is allowed to recycle an output VideoFrame once its
-        // callback returns. Keep an owned clone in the playout queue and hand
-        // the decoder's frame back immediately; otherwise a hardware decoder
-        // can invalidate a queued frame while the compositor is still holding
-        // it (`drawImage: The VideoFrame has been closed`).
-        let owned = frame;
-        try {
-          owned = frame.clone();
-          frame.close();
-        } catch {
-          // If cloning is unavailable, keep the original and close it after
-          // presentation. This path is only a fallback.
-        }
-
-        while (queue.length >= playoutProfileRef.current.maxPending) {
-          queue.shift()?.frame.close();
-          skippedFramesRef.current += 1;
-          outputDropsRef.current += 1;
-        }
-        queue.push({ frame: owned, ptsUs, arrivalAt });
-      },
-      error: (error) => {
-        try {
-          decoderRef.current?.close();
-        } catch {
-          // The decoder is already failed; close is best-effort.
-        }
-        decoderRef.current = null;
-        clearPendingFrames();
-        void ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
-        if (activeTransport === "udp") {
-          // HEVC's WebCodecs decoder treats one unrecoverable UDP frame as
-          // fatal. Keep the selected codec/quality and move the session to
-          // TCP rather than leaving the user on the error screen.
-          setTransportMode("tcp");
-          setStatus("idle");
-          setMessage("UDP video failed to decode; reconnecting over TCP…");
-          setFallbackNotice("UDP decode failed — switched to TCP; quality preserved.");
-          autoConnectTriedRef.current = true;
-          window.setTimeout(() => setFallbackPending(true), 250);
-        } else {
-          setStatus("error");
-          setMessage(`decoder: ${error.message}`);
-        }
-      },
-    });
-    decoderRef.current = decoder;
-
-    const decodeChunk = (chunk: PendingEncodedChunk) => {
-      const current = decoderRef.current;
-      if (!current || current.state !== "configured") {
-        return;
-      }
-      const data =
-        decoderKindRef.current === "hevc"
-          ? toLengthPrefixed(chunk.data, true)
-          : chunk.data;
-      try {
-        current.decode(
-          new EncodedVideoChunk({
-            type: chunk.keyframe ? "key" : "delta",
-            timestamp: chunk.timestamp,
-            data,
-          }),
-        );
-      } catch {
-        // A frame that arrives just as the decoder resets is safe to drop.
-      }
-    };
-
-    // WebKit's in-band Annex-B HEVC path is unreliable at high frame rates.
-    // Build an hvcC description from the first keyframe and feed WebCodecs
-    // length-prefixed NAL units instead. H.264 keeps using Annex B.
-    const configureHevc = (): boolean => {
-      if (!decoder || decoderKindRef.current !== "hevc" || decoderReadyRef.current) {
-        return decoderReadyRef.current;
-      }
-      const pending = pendingEncodedRef.current;
-      const keyIndex = pending.findIndex(
-        (chunk) => chunk.keyframe && hasHevcParameterSets(splitAnnexB(chunk.data)),
-      );
-      if (keyIndex < 0) {
-        return false;
-      }
-      const key = pending[keyIndex];
-      if (!key) {
-        return false;
-      }
-      const nals = splitAnnexB(key.data);
-      const description = buildHevcDescription(nals);
-      const sps = nals.find((nal) => nal.type === 33)?.data;
-      const codec = sps ? hevcCodecFromSps(sps) : null;
-      if (!description || !codec) {
+  const connect = useCallback(
+    async (transportOverride?: TransportMode) => {
+      void ipc("ui_trace", {
+        event: "connect",
+        detail: `host=${host} port=${port} codecMode=${codecMode} native=${nativeWanted}`,
+      }).catch(warnOnReject("ui_trace"));
+      if (!supported && !(NATIVE_SUPPORTED && nativeWanted)) {
         setStatus("error");
-        setMessage("HEVC keyframe did not contain usable VPS/SPS/PPS");
-        void ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
-        return false;
+        setMessage("This WebView2 build does not expose WebCodecs.");
+        return;
       }
-      try {
-        decoder.configure({
-          codec,
-          description,
-          optimizeForLatency: true,
-          hardwareAcceleration: "prefer-hardware",
-        });
-      } catch (error) {
+      if (status === "connecting" || status === "live") {
+        return;
+      }
+      if (!host.trim()) {
         setStatus("error");
-        setMessage(`HEVC decoder setup failed: ${String(error)}`);
-        void ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
-        return false;
-      }
-      decoderReadyRef.current = true;
-      const ready = pending.splice(keyIndex);
-      for (const chunk of ready) {
-        decodeChunk(chunk);
-      }
-      return true;
-    };
-    configureHevcRef.current = configureHevc;
-
-    const channel = new Channel<ArrayBuffer>();
-    channel.onmessage = (buffer: ArrayBuffer) => {
-      const bytes = new Uint8Array(buffer);
-      const messageKind = bytes[0];
-      if (messageKind === AUDIO_MESSAGE_KIND) {
-        enqueueAudioMessage(bytes);
+        setMessage("Enter the host address or press Scan.");
         return;
       }
-      if (messageKind === OPUS_FRAME_MESSAGE_KIND) {
-        const frame = parseUdpOpus(bytes);
-        if (frame) {
-          decodeOpusFrame(frame);
-        } else {
-          audioDroppedRef.current += 1;
-        }
-        return;
-      }
-      if (messageKind === CLIPBOARD_MESSAGE_KIND) {
-        const text = new TextDecoder().decode(bytes.subarray(4));
-        setClipboardText(text);
-        setClipboardStatus(
-          `Host clipboard received (${text.length.toLocaleString()} characters).`,
-        );
-        return;
-      }
-      if (messageKind === NOTICE_MESSAGE_KIND) {
-        const text = new TextDecoder().decode(bytes.subarray(4));
-        setHostNotice(text);
-        window.clearTimeout(noticeTimerRef.current);
-        noticeTimerRef.current = window.setTimeout(() => setHostNotice(""), 12_000);
-        return;
-      }
-      if (messageKind === CAPABILITIES_MESSAGE_KIND) {
-        try {
-          const capabilities = JSON.parse(
-            new TextDecoder().decode(bytes.subarray(4)),
-          ) as HostCapabilities;
-          setHostCapabilities(capabilities);
-          setAudioAvailable(capabilities.audio !== false);
-          setClipboardAvailable(capabilities.clipboard !== false);
-        } catch {
-          // Older hosts may send a capability shape this client does not know.
-        }
-        return;
-      }
-      if (nativeActiveRef.current) {
-        // Rust routes frames directly to the native layer while native video is
-        // active; anything still arriving here is a stale in-flight frame.
-        return;
-      }
-      const current = decoderRef.current;
-      if (!current) {
-        return;
-      }
-      if (bytes.length < 13 || messageKind !== VIDEO_MESSAGE_KIND) {
-        return;
-      }
-      const view = new DataView(buffer);
-      const timestamp = Number(view.getBigUint64(4, false));
-      const now = performance.now();
-      if (lastChunkAtRef.current > 0) {
-        const gap = now - lastChunkAtRef.current;
-        const intervals = arrivalIntervalsRef.current;
-        intervals.push(gap);
-        if (intervals.length > 300) intervals.shift();
-      }
-      lastChunkAtRef.current = now;
-      arrivalByPtsRef.current.set(timestamp, now);
-      while (arrivalByPtsRef.current.size > 240) {
-        const oldest = arrivalByPtsRef.current.keys().next().value;
-        if (oldest === undefined) break;
-        arrivalByPtsRef.current.delete(oldest);
-      }
-      const keyframe = ((bytes[1] ?? 0) & 1) !== 0;
-      const data = bytes.subarray(12);
-
-      if (decoderKindRef.current === "hevc" && !decoderReadyRef.current) {
-        const pending = pendingEncodedRef.current;
-        pending.push({
-          timestamp,
-          keyframe,
-          data: data.slice(),
-          arrivalAt: now,
-        });
-        if (pending.length > 240) {
-          pending.shift();
-        }
-        if (keyframe && hasHevcParameterSets(splitAnnexB(data))) {
-          configureHevcRef.current();
-        }
-        return;
+      const paired = pairingCode.trim().length > 0;
+      const activeTransport: TransportMode = transportOverride ?? transportMode;
+      if (transportOverride === undefined) {
+        setFallbackNotice("");
       }
 
-      decodeChunk({ timestamp, keyframe, data, arrivalAt: now });
-    };
+      // Clear any stale Rust/TCP session left by a decoder failure before
+      // opening a new one. Without this the single-client host is still serving
+      // the old connection and the new connect appears to hang.
+      await ipc("disable_native_video").catch(warnOnReject("disable_native_video"));
+      nativeActiveRef.current = false;
+      setNativeActive(false);
+      setNativeStats(null);
+      await ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
+      setStatus("connecting");
+      setMessage("");
+      setInfo(null);
+      clearPendingFrames();
+      frameCountRef.current = 0;
+      presentedCountRef.current = 0;
+      rafCountRef.current = 0;
+      skippedFramesRef.current = 0;
+      outputDropsRef.current = 0;
+      drawDropsRef.current = 0;
+      lastPresentedAtRef.current = 0;
+      presentationIntervalsRef.current = [];
+      arrivalIntervalsRef.current = [];
+      clientLagRef.current = [];
+      setFrameRate(0);
+      setPresentRate(0);
+      setDisplayRate(0);
+      setFrameJitter(0);
+      setArrivalJitter(0);
+      setClientLag(0);
+      setClientLag50(0);
+      setQueueDepth(0);
+      setSkippedFrames(0);
+      setOutputDrops(0);
+      setDrawDrops(0);
+      setDrawError("");
+      drawErrorRef.current = "";
 
-    try {
-      const result = await ipc("connect_orchard_stream", {
-        host: host.trim(),
-        port: Number(port),
-        width: resolution.width,
-        height: resolution.height,
-        fps,
-        bitrateKbps,
-        codec: requestedCodec,
-        codecMask: decodableMask,
-        quality,
-        matchRefresh,
-        transport: activeTransport,
-        pairingKey: paired ? pairingCode.trim() : null,
-        onFrame: channel,
-      });
-      // Configure after the handshake so the level matches the real frame size
-      // (a 4K stream needs a higher level than 1080p, and the host may have
-      // clamped the request to the Mac's actual display).
-      decoderKindRef.current =
-        result.codec === "av1" ? "av1" : result.codec === "hevc" ? "hevc" : "h264";
-      const nativePath = NATIVE_SUPPORTED && nativeWanted;
-      let configured = false;
-      if (nativePath) {
-        // Frames are routed to AVSampleBufferDisplayLayer in Rust; there is
-        // nothing to configure in WebCodecs.
-        configured = true;
-      } else if (result.codec === "hevc") {
-        configured = configureHevcRef.current();
-        if (!configured) {
-          // The first keyframe may still be in flight; buffer it and ask the
-          // host for a fresh one instead of dropping the session.
-          void ipc("request_orchard_keyframe").catch(warnOnReject("request_orchard_keyframe"));
-        }
+      // Probe before opening the socket: HEVC is the better codec, but it needs
+      // the Windows HEVC extension and hardware decode. Falling back here keeps
+      // the host from producing a stream this machine cannot display.
+      const nativeRequested = NATIVE_SUPPORTED && nativeWanted && !nativeFailedRef.current;
+      // The hello lists every codec this machine can hardware-decode; the host
+      // picks the best one it can also hardware-encode. Auto prefers HEVC then
+      // H.264; AV1 stays a manual choice until its rate control is tuned. The
+      // Windows presenter decodes AV1 through Media Foundation; on macOS
+      // VideoToolbox AV1 needs M3/A17 Pro or newer, so the native layer is
+      // probed before AV1 is offered.
+      let canDecodeHevc = nativeRequested;
+      let canDecodeAv1: boolean;
+      if (nativeRequested) {
+        canDecodeAv1 =
+          codecMode === "av1" &&
+          (IS_WINDOWS ||
+            (await ipc("native_video_supports_codec", { codec: 3 }).catch(() => false)));
       } else {
+        canDecodeHevc =
+          codecMode !== "h264" &&
+          (await canHardwareDecode(
+            hevcCodec(resolution.width, resolution.height, fps),
+            resolution.width,
+            resolution.height,
+          ));
+        canDecodeAv1 =
+          codecMode === "av1" &&
+          (await canHardwareDecode(
+            av1Codec(resolution.width, resolution.height, fps),
+            resolution.width,
+            resolution.height,
+          ));
+      }
+      if (codecMode === "av1" && !canDecodeAv1) {
+        setStatus("error");
+        setMessage(
+          nativeRequested
+            ? "The native presenter on this Mac cannot decode AV1 (VideoToolbox needs an M3/A17 Pro or newer). Turn it off or choose another codec."
+            : "This WebView2 build has no hardware AV1 decoder. Install the AV1 Video Extension or choose another codec.",
+        );
+        return;
+      }
+      if (codecMode === "hevc" && !canDecodeHevc) {
+        setStatus("error");
+        setMessage(
+          "This WebView2 build cannot decode HEVC. Install the HEVC Video Extensions or choose H.264.",
+        );
+        return;
+      }
+      let decodableMask: number = CODEC_MASK.h264;
+      if (canDecodeHevc) decodableMask |= CODEC_MASK.hevc;
+      if (canDecodeAv1) decodableMask |= CODEC_MASK.av1;
+      if (codecMode !== "auto") {
+        decodableMask = CODEC_MASK[codecMode];
+      }
+      const requestedCodec =
+        (decodableMask & CODEC_MASK.av1) !== 0
+          ? CODEC_WIRE.av1
+          : (decodableMask & CODEC_MASK.hevc) !== 0
+            ? CODEC_WIRE.hevc
+            : CODEC_WIRE.h264;
+
+      decoderKindRef.current =
+        requestedCodec === CODEC_WIRE.av1
+          ? "av1"
+          : requestedCodec === CODEC_WIRE.hevc
+            ? "hevc"
+            : "h264";
+      decoderReadyRef.current = false;
+
+      let firstFrameLogged = false;
+      const decoder: VideoDecoder | null =
+        typeof VideoDecoder === "undefined"
+          ? null
+          : new VideoDecoder({
+              output: (frame) => {
+                if (!firstFrameLogged) {
+                  firstFrameLogged = true;
+                  void ipc("ui_trace", { event: "webcodecs-first-frame" }).catch(
+                    warnOnReject("ui_trace"),
+                  );
+                }
+                frameCountRef.current += 1;
+                const now = performance.now();
+                const ptsUs = Number(frame.timestamp);
+                const arrivalAt = arrivalByPtsRef.current.get(ptsUs) ?? now;
+                arrivalByPtsRef.current.delete(ptsUs);
+
+                const queue = pendingFramesRef.current;
+                // The decoder is allowed to recycle an output VideoFrame once its
+                // callback returns. Keep an owned clone in the playout queue and hand
+                // the decoder's frame back immediately; otherwise a hardware decoder
+                // can invalidate a queued frame while the compositor is still holding
+                // it (`drawImage: The VideoFrame has been closed`).
+                let owned = frame;
+                try {
+                  owned = frame.clone();
+                  frame.close();
+                } catch {
+                  // If cloning is unavailable, keep the original and close it after
+                  // presentation. This path is only a fallback.
+                }
+
+                while (queue.length >= playoutProfileRef.current.maxPending) {
+                  queue.shift()?.frame.close();
+                  skippedFramesRef.current += 1;
+                  outputDropsRef.current += 1;
+                }
+                queue.push({ frame: owned, ptsUs, arrivalAt });
+              },
+              error: (error) => {
+                try {
+                  decoderRef.current?.close();
+                } catch {
+                  // The decoder is already failed; close is best-effort.
+                }
+                decoderRef.current = null;
+                clearPendingFrames();
+                void ipc("disconnect_orchard_stream").catch(
+                  warnOnReject("disconnect_orchard_stream"),
+                );
+                if (activeTransport === "udp") {
+                  // HEVC's WebCodecs decoder treats one unrecoverable UDP frame as
+                  // fatal. Keep the selected codec/quality and move the session to
+                  // TCP rather than leaving the user on the error screen.
+                  setTransportMode("tcp");
+                  setStatus("idle");
+                  setMessage("UDP video failed to decode; reconnecting over TCP…");
+                  setFallbackNotice("UDP decode failed — switched to TCP; quality preserved.");
+                  autoConnectTriedRef.current = true;
+                  window.setTimeout(() => setFallbackPending(true), 250);
+                } else {
+                  setStatus("error");
+                  setMessage(`decoder: ${error.message}`);
+                }
+              },
+            });
+      decoderRef.current = decoder;
+
+      const decodeChunk = (chunk: PendingEncodedChunk) => {
+        const current = decoderRef.current;
+        if (!current || current.state !== "configured") {
+          return;
+        }
+        const data =
+          decoderKindRef.current === "hevc" ? toLengthPrefixed(chunk.data, true) : chunk.data;
         try {
-          if (!decoder) {
-            throw new Error("WebCodecs VideoDecoder is unavailable");
-          }
+          current.decode(
+            new EncodedVideoChunk({
+              type: chunk.keyframe ? "key" : "delta",
+              timestamp: chunk.timestamp,
+              data,
+            }),
+          );
+        } catch {
+          // A frame that arrives just as the decoder resets is safe to drop.
+        }
+      };
+
+      // WebKit's in-band Annex-B HEVC path is unreliable at high frame rates.
+      // Build an hvcC description from the first keyframe and feed WebCodecs
+      // length-prefixed NAL units instead. H.264 keeps using Annex B.
+      const configureHevc = (): boolean => {
+        if (!decoder || decoderKindRef.current !== "hevc" || decoderReadyRef.current) {
+          return decoderReadyRef.current;
+        }
+        const pending = pendingEncodedRef.current;
+        const keyIndex = pending.findIndex(
+          (chunk) => chunk.keyframe && hasHevcParameterSets(splitAnnexB(chunk.data)),
+        );
+        if (keyIndex < 0) {
+          return false;
+        }
+        const key = pending[keyIndex];
+        if (!key) {
+          return false;
+        }
+        const nals = splitAnnexB(key.data);
+        const description = buildHevcDescription(nals);
+        const sps = nals.find((nal) => nal.type === 33)?.data;
+        const codec = sps ? hevcCodecFromSps(sps) : null;
+        if (!description || !codec) {
+          setStatus("error");
+          setMessage("HEVC keyframe did not contain usable VPS/SPS/PPS");
+          void ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
+          return false;
+        }
+        try {
           decoder.configure({
-            codec:
-              result.codec === "av1"
-                ? av1Codec(result.width, result.height, result.fps)
-                : avcCodec(result.width, result.height, result.fps),
+            codec,
+            description,
             optimizeForLatency: true,
             hardwareAcceleration: "prefer-hardware",
           });
-          decoderReadyRef.current = true;
-          configured = true;
-          const pending = pendingEncodedRef.current.splice(0);
-          for (const chunk of pending) {
-            decodeChunk(chunk);
-          }
         } catch (error) {
-          await ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
-          decoder?.close();
-          decoderRef.current = null;
           setStatus("error");
-          setMessage(`This WebView2 cannot decode ${codecLabel(result.codec)}: ${String(error)}`);
+          setMessage(`HEVC decoder setup failed: ${String(error)}`);
+          void ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
+          return false;
+        }
+        decoderReadyRef.current = true;
+        const ready = pending.splice(keyIndex);
+        for (const chunk of ready) {
+          decodeChunk(chunk);
+        }
+        return true;
+      };
+      configureHevcRef.current = configureHevc;
+
+      const channel = new Channel<ArrayBuffer>();
+      channel.onmessage = (buffer: ArrayBuffer) => {
+        const bytes = new Uint8Array(buffer);
+        const messageKind = bytes[0];
+        if (messageKind === AUDIO_MESSAGE_KIND) {
+          enqueueAudioMessage(bytes);
           return;
         }
+        if (messageKind === OPUS_FRAME_MESSAGE_KIND) {
+          const frame = parseUdpOpus(bytes);
+          if (frame) {
+            decodeOpusFrame(frame);
+          } else {
+            audioDroppedRef.current += 1;
+          }
+          return;
+        }
+        if (messageKind === CLIPBOARD_MESSAGE_KIND) {
+          const text = new TextDecoder().decode(bytes.subarray(4));
+          setClipboardText(text);
+          setClipboardStatus(
+            `Host clipboard received (${text.length.toLocaleString()} characters).`,
+          );
+          return;
+        }
+        if (messageKind === NOTICE_MESSAGE_KIND) {
+          const text = new TextDecoder().decode(bytes.subarray(4));
+          setHostNotice(text);
+          window.clearTimeout(noticeTimerRef.current);
+          noticeTimerRef.current = window.setTimeout(() => setHostNotice(""), 12_000);
+          return;
+        }
+        if (messageKind === CAPABILITIES_MESSAGE_KIND) {
+          try {
+            const capabilities = JSON.parse(
+              new TextDecoder().decode(bytes.subarray(4)),
+            ) as HostCapabilities;
+            setHostCapabilities(capabilities);
+            setAudioAvailable(capabilities.audio !== false);
+            setClipboardAvailable(capabilities.clipboard !== false);
+          } catch {
+            // Older hosts may send a capability shape this client does not know.
+          }
+          return;
+        }
+        if (nativeActiveRef.current) {
+          // Rust routes frames directly to the native layer while native video is
+          // active; anything still arriving here is a stale in-flight frame.
+          return;
+        }
+        const current = decoderRef.current;
+        if (!current) {
+          return;
+        }
+        if (bytes.length < 13 || messageKind !== VIDEO_MESSAGE_KIND) {
+          return;
+        }
+        const view = new DataView(buffer);
+        const timestamp = Number(view.getBigUint64(4, false));
+        const now = performance.now();
+        if (lastChunkAtRef.current > 0) {
+          const gap = now - lastChunkAtRef.current;
+          const intervals = arrivalIntervalsRef.current;
+          intervals.push(gap);
+          if (intervals.length > 300) intervals.shift();
+        }
+        lastChunkAtRef.current = now;
+        arrivalByPtsRef.current.set(timestamp, now);
+        while (arrivalByPtsRef.current.size > 240) {
+          const oldest = arrivalByPtsRef.current.keys().next().value;
+          if (oldest === undefined) break;
+          arrivalByPtsRef.current.delete(oldest);
+        }
+        const keyframe = ((bytes[1] ?? 0) & 1) !== 0;
+        const data = bytes.subarray(12);
+
+        if (decoderKindRef.current === "hevc" && !decoderReadyRef.current) {
+          const pending = pendingEncodedRef.current;
+          pending.push({
+            timestamp,
+            keyframe,
+            data: data.slice(),
+            arrivalAt: now,
+          });
+          if (pending.length > 240) {
+            pending.shift();
+          }
+          if (keyframe && hasHevcParameterSets(splitAnnexB(data))) {
+            configureHevcRef.current();
+          }
+          return;
+        }
+
+        decodeChunk({ timestamp, keyframe, data, arrivalAt: now });
+      };
+
+      try {
+        const result = await ipc("connect_orchard_stream", {
+          host: host.trim(),
+          port: Number(port),
+          width: resolution.width,
+          height: resolution.height,
+          fps,
+          bitrateKbps,
+          codec: requestedCodec,
+          codecMask: decodableMask,
+          quality,
+          matchRefresh,
+          transport: activeTransport,
+          pairingKey: paired ? pairingCode.trim() : null,
+          onFrame: channel,
+        });
+        // Configure after the handshake so the level matches the real frame size
+        // (a 4K stream needs a higher level than 1080p, and the host may have
+        // clamped the request to the Mac's actual display).
+        decoderKindRef.current =
+          result.codec === "av1" ? "av1" : result.codec === "hevc" ? "hevc" : "h264";
+        const nativePath = NATIVE_SUPPORTED && nativeWanted;
+        let configured = false;
+        if (nativePath) {
+          // Frames are routed to AVSampleBufferDisplayLayer in Rust; there is
+          // nothing to configure in WebCodecs.
+          configured = true;
+        } else if (result.codec === "hevc") {
+          configured = configureHevcRef.current();
+          if (!configured) {
+            // The first keyframe may still be in flight; buffer it and ask the
+            // host for a fresh one instead of dropping the session.
+            void ipc("request_orchard_keyframe").catch(warnOnReject("request_orchard_keyframe"));
+          }
+        } else {
+          try {
+            if (!decoder) {
+              throw new Error("WebCodecs VideoDecoder is unavailable");
+            }
+            decoder.configure({
+              codec:
+                result.codec === "av1"
+                  ? av1Codec(result.width, result.height, result.fps)
+                  : avcCodec(result.width, result.height, result.fps),
+              optimizeForLatency: true,
+              hardwareAcceleration: "prefer-hardware",
+            });
+            decoderReadyRef.current = true;
+            configured = true;
+            const pending = pendingEncodedRef.current.splice(0);
+            for (const chunk of pending) {
+              decodeChunk(chunk);
+            }
+          } catch (error) {
+            await ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
+            decoder?.close();
+            decoderRef.current = null;
+            setStatus("error");
+            setMessage(`This WebView2 cannot decode ${codecLabel(result.codec)}: ${String(error)}`);
+            return;
+          }
+        }
+        sizeRef.current = result.pointerInPoints
+          ? { width: result.pointWidth, height: result.pointHeight }
+          : { width: result.width, height: result.height };
+        frameIntervalMsRef.current = 1000 / Math.max(1, result.fps);
+        setInfo(result);
+        setStatus("live");
+        setMessage(configured ? "" : "Waiting for an HEVC keyframe…");
+        if (audioEnabledRef.current) {
+          ensureAudioContext();
+        }
+        void ipc("set_orchard_audio", audioArgs(audioEnabledRef.current)).catch((error: unknown) =>
+          console.warn("set_orchard_audio failed", error),
+        );
+        window.setTimeout(() => canvasRef.current?.focus(), 0);
+      } catch (error) {
+        decoder?.close();
+        decoderRef.current = null;
+        setStatus("error");
+        setMessage(String(error));
       }
-      sizeRef.current = result.pointerInPoints
-        ? { width: result.pointWidth, height: result.pointHeight }
-        : { width: result.width, height: result.height };
-      frameIntervalMsRef.current = 1000 / Math.max(1, result.fps);
-      setInfo(result);
-      setStatus("live");
-      setMessage(configured ? "" : "Waiting for an HEVC keyframe…");
-      if (audioEnabledRef.current) {
-        ensureAudioContext();
-      }
-      void ipc("set_orchard_audio", audioArgs(audioEnabledRef.current)).catch((error: unknown) =>
-        console.warn("set_orchard_audio failed", error),
-      );
-      window.setTimeout(() => canvasRef.current?.focus(), 0);
-    } catch (error) {
-      decoder?.close();
-      decoderRef.current = null;
-      setStatus("error");
-      setMessage(String(error));
-    }
-  }, [
-    host,
-    port,
-    bitrateKbps,
-    quality,
-    resolution.width,
-    resolution.height,
-    fps,
-    codecMode,
-    transportMode,
-    matchRefresh,
-    status,
-    supported,
-    nativeWanted,
-    clearPendingFrames,
-    pairingCode,
-    ensureAudioContext,
-    enqueueAudioMessage,
-    decodeOpusFrame,
-    audioArgs,
-  ]);
+    },
+    [
+      host,
+      port,
+      bitrateKbps,
+      quality,
+      resolution.width,
+      resolution.height,
+      fps,
+      codecMode,
+      transportMode,
+      matchRefresh,
+      status,
+      supported,
+      nativeWanted,
+      clearPendingFrames,
+      pairingCode,
+      ensureAudioContext,
+      enqueueAudioMessage,
+      decodeOpusFrame,
+      audioArgs,
+    ],
+  );
 
   // Keep a reference to the newest connect callback. The fallback effect is
   // triggered while status is still "live"; calling the captured callback
@@ -2017,7 +2043,9 @@ export function StreamView({
     const enabled = relativeMouse && relativeMouseAvailable;
     void ipc("set_native_relative", { enabled }).catch(warnOnReject("set_native_relative"));
     return () => {
-      void ipc("set_native_relative", { enabled: false }).catch(warnOnReject("set_native_relative"));
+      void ipc("set_native_relative", { enabled: false }).catch(
+        warnOnReject("set_native_relative"),
+      );
     };
   }, [nativeActive, relativeMouse, relativeMouseAvailable]);
 
@@ -2111,9 +2139,7 @@ export function StreamView({
       event.preventDefault();
       canvas.focus();
       if (relativeMouse && relativeMouseAvailable && !pointerLocked() && event.isTrusted) {
-        void Promise.resolve(
-          canvas.requestPointerLock({ unadjustedMovement: true }),
-        ).catch(() => {
+        void Promise.resolve(canvas.requestPointerLock({ unadjustedMovement: true })).catch(() => {
           try {
             canvas.requestPointerLock();
           } catch {
@@ -2157,17 +2183,33 @@ export function StreamView({
       event.preventDefault();
       const scale = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1;
       if (relativeActive()) {
-        send(0, 0, buttonsRef.current, 4, clampI16(-event.deltaX * scale), clampI16(-event.deltaY * scale));
+        send(
+          0,
+          0,
+          buttonsRef.current,
+          4,
+          clampI16(-event.deltaX * scale),
+          clampI16(-event.deltaY * scale),
+        );
         return;
       }
       const { x, y } = toFramebuffer(event);
-      send(x, y, buttonsRef.current, 3, clampI16(-event.deltaX * scale), clampI16(-event.deltaY * scale));
+      send(
+        x,
+        y,
+        buttonsRef.current,
+        3,
+        clampI16(-event.deltaX * scale),
+        clampI16(-event.deltaY * scale),
+      );
     };
 
     const onContextMenu = (event: MouseEvent) => event.preventDefault();
 
     const sendKey = (domCode: string, keyChar: string | null, down: boolean) => {
-      void ipc("send_orchard_key", { domCode, keyChar, down }).catch(warnOnReject("send_orchard_key"));
+      void ipc("send_orchard_key", { domCode, keyChar, down }).catch(
+        warnOnReject("send_orchard_key"),
+      );
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2283,9 +2325,7 @@ export function StreamView({
   }, [status, relativeMouse, relativeMouseAvailable]);
 
   const live = status === "live";
-  const p95PipeMs = streamMetrics
-    ? streamMetrics.captureAgeP95Ms + clientLag
-    : 0;
+  const p95PipeMs = streamMetrics ? streamMetrics.captureAgeP95Ms + clientLag : 0;
   const p95LossPct = streamMetrics ? streamMetrics.packetLossP95Pct : 0;
   const aggregateLossPct = streamMetrics ? streamMetrics.packetLossPct : 0;
   const selectedHostValue = hosts.some(
@@ -2429,7 +2469,11 @@ export function StreamView({
                 fontSize: 12,
                 whiteSpace: "nowrap",
               }}
-              title={relativeMouseAvailable ? "Captures the pointer and sends relative deltas for FPS games. With Native video the overlay hides and recenters the cursor; press Esc to release. Disabled for loopback connections to avoid feedback." : "Relative mouse is disabled for a local loopback connection; injected movement would feed back into the viewer. Connect from another device to test game input."}
+              title={
+                relativeMouseAvailable
+                  ? "Captures the pointer and sends relative deltas for FPS games. With Native video the overlay hides and recenters the cursor; press Esc to release. Disabled for loopback connections to avoid feedback."
+                  : "Relative mouse is disabled for a local loopback connection; injected movement would feed back into the viewer. Connect from another device to test game input."
+              }
             >
               <input
                 type="checkbox"
@@ -2500,7 +2544,11 @@ export function StreamView({
                 fontSize: 12,
                 whiteSpace: "nowrap",
               }}
-              title={audioAvailable ? "Play host audio with the video PTS playout clock" : "The host reported that audio capture is unavailable"}
+              title={
+                audioAvailable
+                  ? "Play host audio with the video PTS playout clock"
+                  : "The host reported that audio capture is unavailable"
+              }
             >
               <input
                 type="checkbox"
@@ -2535,7 +2583,13 @@ export function StreamView({
               Send clipboard
             </button>
             <span
-              style={{ ...labelStyle, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              style={{
+                ...labelStyle,
+                minWidth: 0,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
               title={clipboardText ? clipboardText.slice(0, 2_000) : undefined}
             >
               {clipboardStatus ||
@@ -2584,7 +2638,9 @@ export function StreamView({
                 const next = Number(event.target.value);
                 setBitrateKbps(next);
                 if (live) {
-                  void ipc("set_orchard_bitrate", { bitrateKbps: next }).catch(warnOnReject("set_orchard_bitrate"));
+                  void ipc("set_orchard_bitrate", { bitrateKbps: next }).catch(
+                    warnOnReject("set_orchard_bitrate"),
+                  );
                 }
               }}
               disabled={status === "connecting"}
@@ -2654,9 +2710,9 @@ export function StreamView({
               title="decoded = WebCodecs output; shown = frames actually drawn; rAF = WebView animation-callback rate (not necessarily the panel refresh rate); Â± = p95 cadence jitter; lag = p50/p95 receive-to-draw; net Â± = p95 packet-arrival jitter; q = playout queue depth; drop = encoder/decoder drops"
             >
               {live && info
-                ? `${info.width}×${info.height} @ ${info.fps} · ${
-                    codecLabel(info.codec)
-                  } · ${pipelineStatus}${streamMetrics ? ` | rtt ${streamMetrics.rttMs.toFixed(0)} ms | enc ${streamMetrics.encodeMs.toFixed(0)} ms | xfer ${streamMetrics.transitMs.toFixed(0)} ms${nativeActive ? "" : ` | pipe ${(streamMetrics.captureAgeMs + clientLag50).toFixed(0)} ms`}` : ""}${
+                ? `${info.width}×${info.height} @ ${info.fps} · ${codecLabel(
+                    info.codec,
+                  )} · ${pipelineStatus}${streamMetrics ? ` | rtt ${streamMetrics.rttMs.toFixed(0)} ms | enc ${streamMetrics.encodeMs.toFixed(0)} ms | xfer ${streamMetrics.transitMs.toFixed(0)} ms${nativeActive ? "" : ` | pipe ${(streamMetrics.captureAgeMs + clientLag50).toFixed(0)} ms`}` : ""}${
                     skippedFrames > 0 ? ` · ${skippedFrames} skip` : ""
                   }${drawError ? ` · ERR ${drawError}` : ""}`
                 : status === "connecting"
@@ -2734,12 +2790,14 @@ export function StreamView({
               }}
               title="p95 figures use the last 256 timing samples and the last 64 receiver reports. pipe = host capture to client draw; it excludes display scanout."
             >
-              <div style={{ color: "#93a0ba", marginBottom: 2 }}>
-                p95 latency / loss
-              </div>
+              <div style={{ color: "#93a0ba", marginBottom: 2 }}>p95 latency / loss</div>
               <div>
                 pipe{" "}
-                <strong style={{ color: p95PipeMs < 50 ? "#4ade80" : p95PipeMs < 90 ? "#facc15" : "#f87171" }}>
+                <strong
+                  style={{
+                    color: p95PipeMs < 50 ? "#4ade80" : p95PipeMs < 90 ? "#facc15" : "#f87171",
+                  }}
+                >
                   {p95PipeMs.toFixed(1)} ms
                 </strong>
                 {" · "}draw {clientLag.toFixed(1)} ms
@@ -2796,7 +2854,8 @@ export function StreamView({
                 pointerEvents: "none",
               }}
             >
-              Relative mouse is off for local loopback. Connect from another device to test game input.
+              Relative mouse is off for local loopback. Connect from another device to test game
+              input.
             </div>
           )}
           {live && !nativeActive && statsVisible && info && (
@@ -2819,26 +2878,32 @@ export function StreamView({
               }}
             >
               <div style={{ color: "#93a0ba", marginBottom: 3 }}>
-                {info.width}?{info.height} @ {info.fps} ? {codecLabel(info.codec)} ? {(info.transport ?? transportMode).toUpperCase()}
+                {info.width}?{info.height} @ {info.fps} ? {codecLabel(info.codec)} ?{" "}
+                {(info.transport ?? transportMode).toUpperCase()}
               </div>
               <div>
                 dec {frameRate} ? shown {presentRate} ? rAF {displayRate} Hz
               </div>
               <div>
-                cadence ?{frameJitter.toFixed(1)} ms ? lag {clientLag50.toFixed(0)}/{clientLag.toFixed(0)} ms
+                cadence ?{frameJitter.toFixed(1)} ms ? lag {clientLag50.toFixed(0)}/
+                {clientLag.toFixed(0)} ms
               </div>
               <div>
-                net ?{arrivalJitter.toFixed(1)} ms ? queue {queueDepth} ? drop {outputDrops}/{drawDrops}
+                net ?{arrivalJitter.toFixed(1)} ms ? queue {queueDepth} ? drop {outputDrops}/
+                {drawDrops}
               </div>
               {streamMetrics ? (
                 <div>
-                  rtt {streamMetrics.rttMs.toFixed(0)} ms ? enc {streamMetrics.encodeMs.toFixed(0)} ms ? xfer {streamMetrics.transitMs.toFixed(0)} ms ? pipe {(streamMetrics.captureAgeMs + clientLag50).toFixed(0)} ms
+                  rtt {streamMetrics.rttMs.toFixed(0)} ms ? enc {streamMetrics.encodeMs.toFixed(0)}{" "}
+                  ms ? xfer {streamMetrics.transitMs.toFixed(0)} ms ? pipe{" "}
+                  {(streamMetrics.captureAgeMs + clientLag50).toFixed(0)} ms
                 </div>
               ) : (
                 <div style={{ color: "#8b93a7" }}>host timing: waiting</div>
               )}
               <div style={{ color: "#8b93a7", marginTop: 3 }}>
-                {latencyMode} ? {relativeLocked ? "pointer locked" : "pointer free"} ? skip {skippedFrames}
+                {latencyMode} ? {relativeLocked ? "pointer locked" : "pointer free"} ? skip{" "}
+                {skippedFrames}
                 {drawError ? ` ? ${drawError}` : ""}
               </div>
               <div style={{ color: "#8b93a7" }}>

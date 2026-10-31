@@ -79,10 +79,7 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit, onPair }) 
 
   return (
     <Modal titleId="connection-dialog-title" onClose={onClose}>
-      <form
-        onSubmit={handleSubmit}
-        className="connection-dialog"
-      >
+      <form onSubmit={handleSubmit} className="connection-dialog">
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <OrchardMark size={26} />
           <h2 id="connection-dialog-title" style={{ fontSize: 22, fontWeight: 600 }}>
@@ -94,9 +91,20 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit, onPair }) 
         </div>
 
         <div>
-          <label style={{ fontSize: 14, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>{t.modal.deviceLabel}</label>
+          <label
+            style={{
+              fontSize: 14,
+              color: "var(--text-secondary)",
+              display: "block",
+              marginBottom: 4,
+            }}
+          >
+            {t.modal.deviceLabel}
+          </label>
           <input
-            id="connect-name" aria-label={t.modal.deviceLabel} value={name}
+            id="connect-name"
+            aria-label={t.modal.deviceLabel}
+            value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder={t.modal.deviceLabelPlaceholder}
           />
@@ -104,19 +112,41 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit, onPair }) 
 
         <div style={{ display: "flex", gap: 10 }}>
           <div style={{ flex: 1 }}>
-            <label style={{ fontSize: 14, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>{t.modal.hostnameOrIp}</label>
+            <label
+              style={{
+                fontSize: 14,
+                color: "var(--text-secondary)",
+                display: "block",
+                marginBottom: 4,
+              }}
+            >
+              {t.modal.hostnameOrIp}
+            </label>
             <input
-              id="connect-host" aria-label={t.modal.hostnameOrIp} value={host}
+              id="connect-host"
+              aria-label={t.modal.hostnameOrIp}
+              value={host}
               onChange={(e) => setHost(e.target.value)}
               placeholder={t.modal.hostnamePlaceholder}
               required
             />
           </div>
           <div style={{ width: 90 }}>
-            <label style={{ fontSize: 14, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>{t.modal.port}</label>
+            <label
+              style={{
+                fontSize: 14,
+                color: "var(--text-secondary)",
+                display: "block",
+                marginBottom: 4,
+              }}
+            >
+              {t.modal.port}
+            </label>
             <input
               type="number"
-              id="connect-port" aria-label={t.modal.port} value={port}
+              id="connect-port"
+              aria-label={t.modal.port}
+              value={port}
               onChange={(e) => setPort(Number(e.target.value))}
               required
             />
@@ -124,18 +154,35 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit, onPair }) 
         </div>
 
         <div>
-          <label style={{ fontSize: 14, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>
+          <label
+            style={{
+              fontSize: 14,
+              color: "var(--text-secondary)",
+              display: "block",
+              marginBottom: 4,
+            }}
+          >
             {t.modal.pairingCode}
           </label>
           <input
             type="password"
-            id="connect-password" aria-label={t.modal.pairingCode} value={password}
+            id="connect-password"
+            aria-label={t.modal.pairingCode}
+            value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder={t.modal.passwordPlaceholder}
           />
         </div>
 
-        <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, color: "var(--text-secondary)" }}>
+        <label
+          style={{
+            display: "flex",
+            alignItems: "flex-start",
+            gap: 8,
+            fontSize: 12,
+            color: "var(--text-secondary)",
+          }}
+        >
           <input
             type="checkbox"
             checked={oneOff}
@@ -143,20 +190,32 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit, onPair }) 
             style={{ marginTop: 2 }}
           />
           <span>
-            Request one-off access without pairing. The host person decides
-            whether you can control; control starts after 10 seconds. The
-            session ends after an hour. The host may remember this device.
+            Request one-off access without pairing. The host person decides whether you can control;
+            control starts after 10 seconds. The session ends after an hour. The host may remember
+            this device.
           </span>
         </label>
 
         {error && (
-          <div role="alert" style={{ padding: 10, borderRadius: 8, background: "rgba(239,68,68,0.16)", border: "1px solid #ef4444", color: "#fca5a5", fontSize: 12 }}>
+          <div
+            role="alert"
+            style={{
+              padding: 10,
+              borderRadius: 8,
+              background: "rgba(239,68,68,0.16)",
+              border: "1px solid #ef4444",
+              color: "#fca5a5",
+              fontSize: 12,
+            }}
+          >
             {error}
           </div>
         )}
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
-          <button type="button" onClick={onClose}>{t.common.cancel}</button>
+          <button type="button" onClick={onClose}>
+            {t.common.cancel}
+          </button>
           {onPair && (
             <button type="button" onClick={() => void handlePair()} disabled={loading || pairing}>
               {pairing ? t.modal.connectingProgress : t.modal.pairDevice}

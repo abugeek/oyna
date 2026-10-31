@@ -164,25 +164,28 @@ export const StreamTile: FC<StreamTileProps> = ({
     }
   }, []);
 
-  const scheduleReconnect = useCallback((reason: string) => {
-    if (!aliveRef.current) {
-      return;
-    }
-    if (reconnectsRef.current >= MAX_RECONNECTS) {
-      setStatus("error");
-      setMessage(`${reason}. Gave up after ${MAX_RECONNECTS} attempts.`);
-      return;
-    }
-    reconnectsRef.current += 1;
-    const delayMs = Math.min(10_000, 500 * 2 ** (reconnectsRef.current - 1));
-    setAttempt(reconnectsRef.current);
-    setStatus("reconnecting");
-    setMessage(`${reason}. Reconnecting (${reconnectsRef.current}/${MAX_RECONNECTS})…`);
-    window.clearTimeout(reconnectTimerRef.current);
-    reconnectTimerRef.current = window.setTimeout(() => {
-      runSerial(() => connectRef.current());
-    }, delayMs);
-  }, [runSerial]);
+  const scheduleReconnect = useCallback(
+    (reason: string) => {
+      if (!aliveRef.current) {
+        return;
+      }
+      if (reconnectsRef.current >= MAX_RECONNECTS) {
+        setStatus("error");
+        setMessage(`${reason}. Gave up after ${MAX_RECONNECTS} attempts.`);
+        return;
+      }
+      reconnectsRef.current += 1;
+      const delayMs = Math.min(10_000, 500 * 2 ** (reconnectsRef.current - 1));
+      setAttempt(reconnectsRef.current);
+      setStatus("reconnecting");
+      setMessage(`${reason}. Reconnecting (${reconnectsRef.current}/${MAX_RECONNECTS})…`);
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = window.setTimeout(() => {
+        runSerial(() => connectRef.current());
+      }, delayMs);
+    },
+    [runSerial],
+  );
 
   const connect = useCallback(async () => {
     if (!aliveRef.current) {
@@ -208,7 +211,9 @@ export const StreamTile: FC<StreamTileProps> = ({
       },
       error: (error) => {
         console.warn(`stream ${streamId} decoder error`, error);
-        void ipc("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
+        void ipc("request_orchard_keyframe", { streamId }).catch(
+          warnOnReject("request_orchard_keyframe"),
+        );
       },
     });
     decoderRef.current = decoder;
@@ -244,7 +249,9 @@ export const StreamTile: FC<StreamTileProps> = ({
       } catch (error: unknown) {
         console.warn(`stream ${streamId} decode failed`, error);
         needKeyframe = true;
-        void ipc("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
+        void ipc("request_orchard_keyframe", { streamId }).catch(
+          warnOnReject("request_orchard_keyframe"),
+        );
       }
     };
 
@@ -284,7 +291,9 @@ export const StreamTile: FC<StreamTileProps> = ({
       setInfo(result);
       setStatus("live");
       setMessage("");
-      void ipc("request_orchard_keyframe", { streamId }).catch(warnOnReject("request_orchard_keyframe"));
+      void ipc("request_orchard_keyframe", { streamId }).catch(
+        warnOnReject("request_orchard_keyframe"),
+      );
       if (audioOnRef.current) {
         requestAudio(true);
       }
@@ -297,14 +306,26 @@ export const StreamTile: FC<StreamTileProps> = ({
       // A busy host (which is also how a refused viewer is reported) or a bad
       // pairing code will not change in a few seconds. Network errors such as
       // "connection refused" while a host restarts are retried.
-      if (reconnectsRef.current > 0 && !/already streaming|rejected the request|pairing/i.test(reason)) {
+      if (
+        reconnectsRef.current > 0 &&
+        !/already streaming|rejected the request|pairing/i.test(reason)
+      ) {
         scheduleReconnect(reason);
         return;
       }
       setStatus("error");
       setMessage(reason);
     }
-  }, [closeDecoder, drawLatest, host, pairingCode, port, requestAudio, scheduleReconnect, streamId]);
+  }, [
+    closeDecoder,
+    drawLatest,
+    host,
+    pairingCode,
+    port,
+    requestAudio,
+    scheduleReconnect,
+    streamId,
+  ]);
 
   useEffect(() => {
     connectRef.current = connect;
@@ -371,11 +392,16 @@ export const StreamTile: FC<StreamTileProps> = ({
     const toFramebuffer = (event: { clientX: number; clientY: number }) => {
       const rect = canvas.getBoundingClientRect();
       return {
-        x: clampU16(((event.clientX - rect.left) / Math.max(1, rect.width)) * sizeRef.current.width),
-        y: clampU16(((event.clientY - rect.top) / Math.max(1, rect.height)) * sizeRef.current.height),
+        x: clampU16(
+          ((event.clientX - rect.left) / Math.max(1, rect.width)) * sizeRef.current.width,
+        ),
+        y: clampU16(
+          ((event.clientY - rect.top) / Math.max(1, rect.height)) * sizeRef.current.height,
+        ),
       };
     };
-    const buttonBit = (button: number) => (button === 0 ? 1 : button === 2 ? 2 : button === 1 ? 4 : 0);
+    const buttonBit = (button: number) =>
+      button === 0 ? 1 : button === 2 ? 2 : button === 1 ? 4 : 0;
 
     const onMove = (event: PointerEvent) => {
       const { x, y } = toFramebuffer(event);
@@ -409,7 +435,9 @@ export const StreamTile: FC<StreamTileProps> = ({
     const onContextMenu = (event: MouseEvent) => event.preventDefault();
     const held = heldKeysRef.current;
     const sendKey = (domCode: string, keyChar: string | null, down: boolean) => {
-      void ipc("send_orchard_key", { domCode, keyChar, down, streamId }).catch(warnOnReject("send_orchard_key"));
+      void ipc("send_orchard_key", { domCode, keyChar, down, streamId }).catch(
+        warnOnReject("send_orchard_key"),
+      );
     };
     const releaseAllKeys = () => {
       for (const [domCode, keyChar] of held) {
@@ -537,24 +565,24 @@ export const StreamTile: FC<StreamTileProps> = ({
               {audioOn ? "🔊" : "🔇"}
             </button>
           )}
-        <button
-          onClick={(event) => {
-            event.stopPropagation();
-            onClose();
-          }}
-          style={{
-            pointerEvents: "auto",
-            background: "rgba(0,0,0,0.45)",
-            color: "#e5e7eb",
-            border: "none",
-            borderRadius: 4,
-            cursor: "pointer",
-            padding: "1px 7px",
-          }}
-          title={t.session.closeStream}
-        >
-          ×
-        </button>
+          <button
+            onClick={(event) => {
+              event.stopPropagation();
+              onClose();
+            }}
+            style={{
+              pointerEvents: "auto",
+              background: "rgba(0,0,0,0.45)",
+              color: "#e5e7eb",
+              border: "none",
+              borderRadius: 4,
+              cursor: "pointer",
+              padding: "1px 7px",
+            }}
+            title={t.session.closeStream}
+          >
+            ×
+          </button>
         </span>
       </div>
       {status !== "live" && (
@@ -579,7 +607,9 @@ export const StreamTile: FC<StreamTileProps> = ({
             {status === "reconnecting" && `${t.session.reconnectingAttempt} ${attempt})`}
             {status === "error" && t.session.failedToStream}
           </div>
-          {message && <div style={{ fontSize: 11, color: "#9ca3af", maxWidth: 360 }}>{message}</div>}
+          {message && (
+            <div style={{ fontSize: 11, color: "#9ca3af", maxWidth: 360 }}>{message}</div>
+          )}
           {status === "error" && (
             <button
               onClick={retry}

@@ -12,7 +12,10 @@ export interface FriendlyConnectError {
 export function explainConnectError(raw: string, host: string): FriendlyConnectError {
   const text = raw.toLowerCase();
 
-  if (text.includes("pairing") && (text.includes("tls") || text.includes("code") || text.includes("rejected"))) {
+  if (
+    text.includes("pairing") &&
+    (text.includes("tls") || text.includes("code") || text.includes("rejected"))
+  ) {
     return {
       title: "The pairing code was not accepted.",
       hint: `Check the code shown on ${host} (Host tab) and try again. Codes change when the host restarts.`,
@@ -30,7 +33,11 @@ export function explainConnectError(raw: string, host: string): FriendlyConnectE
       hint: "Open OrchardPane on that computer and start hosting, then try again. The default port is 5901.",
     };
   }
-  if (text.includes("timed out") || text.includes("did not answer") || text.includes("unreachable")) {
+  if (
+    text.includes("timed out") ||
+    text.includes("did not answer") ||
+    text.includes("unreachable")
+  ) {
     return {
       title: `${host} did not respond.`,
       hint: "Make sure both devices are on the same network, the host is awake, and your firewall allows OrchardPane.",

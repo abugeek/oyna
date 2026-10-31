@@ -5,7 +5,12 @@ import type { Channel } from "@tauri-apps/api/core";
  */
 
 export type PeerOsKind = "macos" | "windows" | "linux" | "unknown";
-export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
+export type ConnectionStatus =
+  | "disconnected"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "error";
 
 export interface SavedPeerProfile {
   id: string;
@@ -80,11 +85,7 @@ export interface DisplayInfo {
   scale_factor: number;
 }
 
-export type HostAuthMode =
-  | "None"
-  | "PairingCode"
-  | "Device"
-  | { Password: string };
+export type HostAuthMode = "None" | "PairingCode" | "Device" | { Password: string };
 
 export interface StartHostRequest {
   display_id: number;
@@ -231,7 +232,10 @@ export interface IpcCommands {
   set_viewport_capture_active: { args: { active: boolean }; result: void };
   // Saved peers
   list_saved_peers: { args: null; result: SavedPeerProfile[] };
-  upsert_saved_peer: { args: { profile: SavedPeerProfile; password: string | null }; result: SavedPeerProfile };
+  upsert_saved_peer: {
+    args: { profile: SavedPeerProfile; password: string | null };
+    result: SavedPeerProfile;
+  };
   remove_saved_peer: { args: { peerId: string }; result: void };
   get_saved_password: { args: { peerId: string }; result: string | null };
   // OrchardStream client
@@ -259,7 +263,10 @@ export interface IpcCommands {
   disconnect_orchard_stream: { args: { streamId?: string | null }; result: void };
   request_orchard_keyframe: { args: { streamId?: string | null }; result: void };
   request_orchard_clipboard: { args: { streamId?: string | null }; result: void };
-  send_orchard_clipboard: { args: { text?: string | null; streamId?: string | null }; result: number };
+  send_orchard_clipboard: {
+    args: { text?: string | null; streamId?: string | null };
+    result: number;
+  };
   send_orchard_pointer: {
     args: {
       x: number;
@@ -276,8 +283,14 @@ export interface IpcCommands {
     args: { domCode: string; keyChar: string | null; down: boolean; streamId?: string | null };
     result: void;
   };
-  send_orchard_keysym: { args: { down: boolean; keysym: number; streamId?: string | null }; result: void };
-  send_orchard_gesture: { args: { gesture: MacSystemGesture; streamId?: string | null }; result: void };
+  send_orchard_keysym: {
+    args: { down: boolean; keysym: number; streamId?: string | null };
+    result: void;
+  };
+  send_orchard_gesture: {
+    args: { gesture: MacSystemGesture; streamId?: string | null };
+    result: void;
+  };
   send_orchard_gamepad: {
     args: {
       id: number;
@@ -292,7 +305,10 @@ export interface IpcCommands {
     };
     result: void;
   };
-  set_orchard_audio: { args: { enabled: boolean; opus: boolean; streamId?: string | null }; result: void };
+  set_orchard_audio: {
+    args: { enabled: boolean; opus: boolean; streamId?: string | null };
+    result: void;
+  };
   set_orchard_bitrate: { args: { bitrateKbps: number; streamId?: string | null }; result: void };
   get_orchard_stream_metrics: { args: { streamId?: string | null }; result: StreamMetrics };
   // Hosting from this PC
@@ -336,13 +352,19 @@ export interface IpcCommands {
     result: NativeVideoStats;
   };
   disable_native_video: { args: null; result: void };
-  set_native_video_frame: { args: { x: number; y: number; width: number; height: number }; result: void };
+  set_native_video_frame: {
+    args: { x: number; y: number; width: number; height: number };
+    result: void;
+  };
   set_native_relative: { args: { enabled: boolean }; result: void };
   native_video_stats: { args: null; result: NativeVideoStats };
   native_video_supports_codec: { args: { codec: number }; result: boolean };
   // Misc
   write_local_clipboard: { args: { text: string }; result: void };
-  save_debug_frame: { args: { width: number; height: number; rgba: number[] | Uint8Array }; result: string };
+  save_debug_frame: {
+    args: { width: number; height: number; rgba: number[] | Uint8Array };
+    result: string;
+  };
   stream_test_config: { args: null; result: StreamTestConfig };
   ui_trace: { args: { event: string; detail?: string | null }; result: void };
 }

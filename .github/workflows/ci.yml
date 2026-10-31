@@ -45,6 +45,8 @@ jobs:
         run: npm run typecheck
       - name: Lint Frontend
         run: npm run lint
+      - name: Check Frontend Formatting
+        run: npm run format:check
       - name: Build UI Production Bundle
         run: npm run build
       # The UI's command table must match the #[tauri::command] signatures.
