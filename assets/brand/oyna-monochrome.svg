@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="Oyna">
+  <title>Oyna monochrome glyph (menu bar, tray, themed icons)</title>
+  <path d="M18 88 V50 Q18 28 48 10 Q78 28 78 50 V88 Z" fill="none" stroke="currentColor" stroke-width="9" stroke-linejoin="round"/>
+  <path d="M18 88 V50 Q18 28 48 10 V88 Z" fill="currentColor"/>
+</svg>
