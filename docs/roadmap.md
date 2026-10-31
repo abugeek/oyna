@@ -1,0 +1,94 @@
+# Roadmap
+
+Status: agreed 2026-10-31. There is no fixed release date: each phase ships when
+it meets its targets, not before.
+
+## How every phase runs
+
+1. A short design doc in `docs/design/`, approved before any code.
+2. Small, reviewed commits; formatting, lints, tests and `npm run check:ipc` pass.
+3. Measured on the real-device rig; the numbers go into the phase report.
+4. A week of daily use. Classroom builds go to the teacher only once polished.
+5. Ship, then the next phase.
+
+## Phase 0 — shared core and trust
+
+The foundation every app builds on.
+
+- A shared Rust core crate with a UniFFI API for the native apps.
+- Device identity keys in hardware-backed storage.
+- Pairing by comparing a code and emblem (typing as fallback); attempt limits;
+  expiry.
+- Device group: introductions, per-device permissions, revocation from any device.
+- Mutually authenticated sessions with per-session keys.
+- Removes the unsafe PIN mode (see the design doc).
+
+Design: [design/phase-0-core-and-trust.md](design/phase-0-core-and-trust.md).
+
+## Phase 1 — the Mac mini from Windows
+
+- Mac host as a menu-bar app plus a login-window helper; starts with the Mac.
+- Headless first setup through macOS Screen Sharing.
+- WinUI 3 Windows app: tray, native session windows, D3D11 renderer.
+- Virtual display that follows the window; Ctrl/Cmd mapping; clipboard and file
+  drop; sharp text when the screen is still; intra-refresh.
+
+## Phase 2 — classroom casting
+
+- Android Room mode on the panel; Windows "Cast to" with one-click recast.
+- Touch from the panel controls the laptop; laptop audio on the panel; Pause.
+- 2.4 GHz hardening: delay-based congestion control, tuned FEC, UDP broadcast
+  discovery, TCP fallback for networks that block UDP.
+
+## Phase 3 — game mode
+
+- 120 fps, controllers with rumble, relative mouse, on-screen gamepad.
+- Native renderers on Mac, iPad and Android; HDR.
+
+## Phase 4 — beyond the local network
+
+- Rendezvous and relay server, self-hostable plus a public one.
+- Linux host and viewer (GTK4 on the shared core).
+
+Later features, in no fixed order: second monitor, shared mouse and keyboard,
+universal clipboard and file drop, handoff, Wake-on-LAN, drawing on the panel,
+phone as slide clicker, command palette, microphone passthrough (needs a signed
+audio driver).
+
+## Quality targets
+
+A phase passes only when it meets these on the rig.
+
+| What | Target |
+|---|---|
+| Trusted device to first frame | ≤ 1 s on LAN |
+| Latency, desk mode, good Wi-Fi | ≤ 35 ms glass to glass |
+| Latency, game mode, wired or 5 GHz, 120 fps | ≤ 20 ms |
+| Latency on bad 2.4 GHz (p95) | ≤ 60 ms |
+| Freezes at 3% random loss | none longer than 200 ms |
+| Recovery after a 1 s Wi-Fi drop | picture back ≤ 300 ms after the network returns |
+| Text after the screen goes still | sharp within 0.5 s |
+| Traffic with no change on screen | < 100 kbps |
+| Host CPU (Mac mini, 1440p60) | < 5% |
+| Phone battery, 1 h viewing | ≤ 15% |
+| App launch / tray open / idle memory | < 300 ms / < 50 ms / < 100 MB |
+
+Bluetooth coexistence on the Honor phone (about 200 ms Wi-Fi gaps every 0.6 s)
+cannot be hidden by FEC; its target is no visible freeze, a gentle quality drop,
+and a one-time hint to use 5 GHz.
+
+## Known issues carried in
+
+Found while verifying the iPhone home-screen redesign (2026-10-31):
+
+- `apple-client-core` test `pairingRequiresFullEntropyKey` fails: it expects a
+  6-digit PIN to be rejected, but PIN pairing now accepts it. Phase 0 replaces
+  PIN pairing, so the test is rewritten then.
+- `testNearbyHostDiscovery` looked for a button labelled exactly with the host
+  name, but the row reads "name, Found nearby"; fixed to match the start of the
+  label, and it passes on the redesigned home screen.
+- Six iOS UI video tests failed on the redesign run. They wait for the
+  `decodedFrames` label, which only appears with `--diagnostics`, a flag the
+  tests do not pass. A comparison run on the code before the redesign hung in
+  the simulator, so "they failed before too" is likely but not yet confirmed.
+- Xcode on the Mac mini needed a component update before simulators would run.

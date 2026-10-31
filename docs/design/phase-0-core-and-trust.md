@@ -1,0 +1,240 @@
+# Phase 0: shared core and trust
+
+Status: **proposal, waiting for approval.** No code until it is approved.
+Context: [../vision.md](../vision.md), [../architecture.md](../architecture.md).
+
+## Goal
+
+One Rust core that every native app uses to answer three questions the same
+way: *who is this device*, *do I trust it*, and *what may it do*. Pairing must
+be safe with a 6-digit code, done once per device, and checkable by eye.
+
+## What is there today
+
+- **Long-code pairing** (`crates/pairing`): Base64 of the host certificate's
+  SHA-256 plus a 32-byte client token. The client pins the certificate, then
+  sends `OPA1` + token inside TLS 1.3. Sound, but the code is long and has to be
+  copied by hand.
+- **PIN pairing**, added for convenience, is unsafe in two ways:
+  1. **The client accepts any server certificate in PIN mode.**
+     `PinnedVerifier::verify_server_cert` returns success when `is_pin` is set
+     (`crates/pairing/src/lib.rs`, around line 423), and the PIN identity's pin
+     is all zeros. Anyone on the same network who answers first, for example by
+     advertising the same mDNS name, receives the client's token.
+  2. **The token is `SHA-256("orchardpane-token-pin:" + PIN)`.** With one
+     million possible PINs it is reversed in under a second, and the token alone
+     lets the attacker connect to the real host.
+  PIN derivation is duplicated in five places: `crates/pairing`,
+  `crates/windows-host/src/host.rs`, `android-client/.../PairingKey.kt`,
+  `macos-host/.../PairingIdentity.swift` and `Server.swift`, and
+  `apple-client-core/.../PairingCode.swift`.
+- **Media keys** are already per session for the Windows host, the Android host
+  and the desktop viewer ([opv2-session-keys.md](opv2-session-keys.md)); the
+  macOS host and the mobile viewers still use the token-only key.
+- **Pairing is one-directional**: a client trusts a host. Hosts do not know
+  which device connected; there is no device list, no permissions, no
+  revocation except deleting the host's key file.
+
+## Design
+
+### 1. Device identity
+
+- Every installation creates one **Ed25519 identity key** on first launch.
+- The private key lives in platform storage: Keychain (Secure Enclave where
+  possible) on Apple, Android Keystore (StrongBox where present), Windows CNG
+  with TPM when available, else DPAPI. The core reaches it through a
+  `KeyStore` foreign trait the native app implements; the core never writes key
+  material to disk itself.
+- **Device id** = first 16 bytes of SHA-256 of the public key, shown to users
+  only as part of the emblem, never as hex.
+- The device's TLS certificate is self-signed by its identity key, so pinning a
+  device means pinning its public key.
+
+### 2. Pairing (first meeting of two devices)
+
+Runs over the first TLS connection, where neither side yet trusts the other's
+certificate. It is the "numeric comparison" method used by Bluetooth LE Secure
+Connections and ZRTP, built only on primitives we already ship in `ring`
+(X25519, SHA-256, HKDF).
+
+1. **Commit.** The initiator picks a random 32-byte value and sends only its
+   hash, together with its identity public key and an ephemeral X25519 key.
+2. **Respond.** The responder sends its identity public key, ephemeral key and
+   random value.
+3. **Reveal.** The initiator reveals its random value; the responder checks it
+   against the commitment. Because the initiator committed first, a
+   man-in-the-middle cannot search for values that make the two codes match.
+4. Both sides compute the X25519 secret and hash the whole transcript
+   (both identity keys, both ephemeral keys, both random values, and the TLS
+   exporter value) into a **6-digit code and an emblem seed**.
+5. **Confirm**, in one of two ways:
+   - **Compare** (default): both screens show the code and emblem; the person
+     taps Yes on both.
+   - **Type** (fallback, when one screen is out of sight, such as a panel
+     across the room or a headless Mac): one device shows the code and the
+     person types it on the other, which compares it automatically.
+   A man-in-the-middle succeeds with a chance of one in a million per attempt.
+6. Each side stores the other's identity public key, name and permissions. The
+   code is never needed again.
+7. A pairing offer expires after 2 minutes. The host refuses new pairing
+   attempts for 30 seconds after 5 rejected ones. Rejections are logged with
+   `tracing::warn!`.
+
+No PAKE is used. The two Rust PAKE crates we looked at (RustCrypto `spake2`,
+`pake-cpace`) are unaudited, and numeric comparison needs no shared secret
+typed in advance. A PAKE would only be needed if users had to type a code
+before the devices connected, which no flow here requires.
+
+Room mode adds an admin PIN that guards settings only; it is never used for
+pairing keys.
+
+### 3. Trust store and device group
+
+- A `TrustStore` in the core holds paired devices: public key, name, platform,
+  permissions, paired date, and who introduced it.
+- **Introductions:** when device A pairs with B, A sends B a record of A's
+  other trusted devices, each signed by A. B accepts records signed by a device
+  it trusts and marks them "introduced by A". The other devices learn about B
+  the same way the next time they talk to A or B.
+- **Revocation** is a signed record too, and it spreads the same way. A revoked
+  key is refused even if an old introduction arrives later (records carry a
+  monotonic counter per signer).
+- Stored as a small JSON file sealed with a key from `KeyStore`.
+- **Adding a device needs the person's presence.** Confirming a pairing, and
+  sending an introduction, first asks for the device's own unlock (system
+  passcode, Touch ID / Face ID, Windows Hello, Android screen lock). A stolen
+  but locked device cannot add anyone, and the "added by…" notice with Undo
+  covers the rest.
+
+#### Devices without a screen (headless hosts)
+
+Nobody can tap Yes on a headless Mac mini, so:
+
+- A new device pairs with **any group device that has a screen** (the Windows
+  PC, the phone). The headless host learns about it through an introduction and
+  never needs a second direct pairing.
+- The headless host's **first** pairing uses the typed code, read from its
+  screen during the one-time macOS Screen Sharing setup.
+- A device that asks a headless host for access directly gets a request on the
+  owner's other devices: "Someone wants to use Mac mini. Allow?" The answer is
+  signed by the approving device and accepted by the host because it trusts
+  that device.
+
+#### Room trust (classroom panels)
+
+A panel in Room mode is shared by many people and must never join anyone's
+personal group.
+
+- Room pairings are **one to one**: a teacher's laptop and the panel trust each
+  other, and nothing else. Room devices never send or accept introductions, so
+  a panel cannot add a teacher's devices to each other or to itself.
+- The permissions are fixed and narrow: the panel may **receive** the laptop's
+  screen and audio and **send touch and pen input back** to that laptop during
+  a cast the laptop started. It can never view or control the laptop on its own,
+  or reach any other device.
+- Each teacher's pairing is independent; the room admin (admin PIN) can list and
+  clear them all. Recasting from a remembered laptop is one click.
+
+### 4. Sessions
+
+- Every connection is **mutually authenticated TLS 1.3**: both sides present
+  their identity certificate and check it against the trust store. There is no
+  token anymore.
+- Per-session media keys come from the TLS exporter
+  (`export_keying_material`), so every session has fresh keys and old recordings
+  stay sealed if a device is later stolen. This replaces the token-plus-nonce
+  derivation on every platform at once, because they all move to the core.
+- Capabilities and the protocol version are exchanged in the first control
+  message (see compatibility below).
+
+### 5. Permissions and strangers
+
+- Per device: `view`, `control`, `clipboard`, `files`. Own devices default to
+  all four. An introduced device gets the same permissions as the device that
+  introduced it, and each of your other devices shows a one-time notice
+  ("iPad was added by Mac mini") with **Undo**, which revokes it everywhere.
+- A device outside the group can still connect for a one-off session after the
+  host's Allow prompt: view-only by default, control after a 10-second wait, a
+  one-hour cap, and a warning about callers asking for access. Nothing is
+  stored unless the person chooses "Remember this device".
+
+### 6. Core API (UniFFI)
+
+A first sketch; names will change in review.
+
+```text
+Core::new(keystore: KeyStore, data_dir) -> Core
+Core::this_device() -> DeviceInfo
+Core::trusted_devices() -> Vec<TrustedDevice>
+Core::start_pairing_as_host() -> PairingOffer { code, expires_at }
+Core::pair_with(peer: PeerAddress, code) -> PairingSession
+PairingSession::confirmation() -> Confirmation { digits, emblem_seed }
+PairingSession::accept() / reject()
+Core::set_permissions(device_id, Permissions)
+Core::revoke(device_id)
+Core::events() -> stream of DeviceEvent (paired, introduced, revoked, request)
+```
+
+The emblem is drawn by each native app from `emblem_seed` with the same
+algorithm, specified in this crate's docs and covered by test vectors so the two
+screens always match.
+
+### 7. Where the code lives
+
+- New crate `crates/core` (package `orchardpane-core` until the rename), with
+  `identity`, `pairing`, `trust`, `session` modules, and a UniFFI layer.
+- `crates/pairing` is folded into it; the long-code path stays readable only for
+  migration.
+- Swift, Kotlin and the Windows host stop deriving tokens and call the core.
+
+## Migration
+
+- **PIN pairing is removed outright**, not deprecated, because it is unsafe
+  today. Builds that only know PIN pairing must pair again.
+- Devices paired with the long code **upgrade automatically**: on the first
+  connection after the update, the client runs the identity exchange inside the
+  existing pinned channel (the pin already authenticates the host, so no code
+  is shown), both sides store each other's identity key, and the token is
+  forgotten. The upgrade path stays for the 12-month compatibility window, so a
+  rarely updated classroom panel is still covered.
+- The 12-month compatibility promise starts with the first release that ships
+  this design; older OrchardPane builds are not covered.
+
+## Tests
+
+- Unit: matching codes on both sides, a wrong typed code, a reveal that does
+  not match its commitment, offer expiry, the attempt limit, and transcript
+  binding (a relayed exchange with swapped certificates gives different codes).
+- Trust: introductions accepted only from trusted signers; revocation beats a
+  late introduction; counter rollback refused.
+- Room trust: a room device's introductions are refused and it is never
+  introduced; a room device cannot open a session it did not receive; clearing
+  room pairings removes every teacher.
+- Headless approval: a host accepts an approval signed by a trusted device and
+  refuses one signed by an untrusted or revoked device.
+- Sessions: mutual TLS refuses an unknown key; media keys differ per session and
+  match on both sides.
+- Emblem test vectors shared by the Rust, Swift, Kotlin and C# renderers.
+- `apple-client-core`'s `pairingRequiresFullEntropyKey` and the PIN tests are
+  rewritten against the new API.
+- End to end on the rig: Windows PC ↔ Mac mini, Windows PC ↔ Honor phone.
+
+## Out of scope for Phase 0
+
+QUIC (Phase 2 measurement first), the relay, the new UI (it consumes this API
+in Phase 1), store or signing work (deferred until near release), and shared
+family computers (several people's groups on one device), noted for later.
+
+## Decisions (2026-10-31)
+
+1. Pairing confirms by comparing the code and emblem by default, with typing
+   the code as the fallback.
+2. Introduced devices get the introducer's permissions, with a notice and Undo.
+3. Long-code pairings upgrade automatically within the compatibility window.
+4. No PAKE: commitment-based numeric comparison on `ring` primitives, because
+   the available PAKE crates are unaudited and no flow needs a pre-shared code.
+5. Classroom panels use room trust (one to one, no introductions, receive and
+   touch-back only), never the personal group.
+6. Headless hosts join through any group device with a screen; direct requests
+   are approved from the owner's other devices.
+7. Adding a device requires the confirming device's own unlock.
