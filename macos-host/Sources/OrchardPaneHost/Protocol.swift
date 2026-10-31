@@ -36,6 +36,7 @@ enum PacketType: UInt8 {
     case audio = 13
     case clipboard = 14
     case notice = 15
+    case trust = 17
 }
 
 enum VideoFlags: UInt8 {

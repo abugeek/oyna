@@ -126,6 +126,7 @@ private final class HostConnection {
             channel = active
             log("device TLS connected")
             sendHello()
+            sendTrustRecords(session.peerPublicKey())
             readLoop(active)
         } catch {
             log("connection failed: \(error)")
@@ -160,6 +161,16 @@ private final class HostConnection {
         send(OPV1Packet.hello(codec: .hevc, width: width, height: height,
                               fps: fps, bitrate: bitrate).encoded)
         log("hello sent \(width)x\(height)@\(fps) \(bitrate) kbps")
+    }
+
+    private func sendTrustRecords(_ peerKey: Data?) {
+        guard let peerKey, peerKey.count == 32 else { return }
+        guard let records = try? CoreDevice.shared.core.recordsFor(peerKey: peerKey),
+              !records.isEmpty else { return }
+        log("sending \(records.count) signed trust record(s)")
+        for record in records {
+            send(OPV1Packet(kind: 17, payload: record).encoded)
+        }
     }
 
     func sendKey(down: Bool, keysym: UInt32) {
@@ -237,6 +248,14 @@ private final class HostConnection {
             renderer.push(accessUnit: accessUnit, ptsUs: pts, keyframe: keyframe)
         case 11: // timing
             break
+        case 17: // signed introduction or revocation
+            do {
+                if let event = try CoreDevice.shared.core.applyRecord(record: payload) {
+                    log("applied signed trust record: \(event)")
+                }
+            } catch {
+                log("refused signed trust record: \(error)")
+            }
         default:
             break
         }
@@ -733,15 +752,30 @@ private func runSelfTest() -> Int32 {
         try channel.writePlaintext(
             OPV1Packet.hello(codec: .hevc, width: 1280, height: 720, fps: 30, bitrate: 8_000).encoded
         )
+        if let key = session.peerPublicKey(),
+           let records = try? CoreDevice.shared.core.recordsFor(peerKey: key) {
+            for record in records {
+                try channel.writePlaintext(OPV1Packet(kind: 17, payload: record).encoded)
+            }
+        }
         var framer = OPV1Framer()
         var video = 0
         var bytes = 0
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline && video < 10 {
             let data = try channel.readPlaintext()
-            for packet in try framer.append(data) where packet.kind == 3 {
-                video += 1
-                bytes += packet.payload.count
+            for packet in try framer.append(data) {
+                if packet.kind == 3 {
+                    video += 1
+                    bytes += packet.payload.count
+                } else if packet.kind == 17 {
+                    print("selftest: trust packet \(packet.payload.count) bytes")
+                    if let event = try? CoreDevice.shared.core.applyRecord(record: packet.payload) {
+                        print("selftest: applied trust record \(String(describing: event))")
+                    }
+                } else {
+                    print("selftest: packet kind \(packet.kind) len \(packet.payload.count)")
+                }
             }
         }
         print("selftest: \(video) video packets, \(bytes) bytes")
@@ -754,6 +788,18 @@ private func runSelfTest() -> Int32 {
 
 if CommandLine.arguments.contains("--selftest") {
     exit(runSelfTest())
+}
+
+if CommandLine.arguments.contains("--devices") {
+    do {
+        for device in try CoreDevice.shared.core.trustedDevices() {
+            print("\(device.name) \(device.platform) \(device.permissions)")
+        }
+    } catch {
+        print("devices: \(error)")
+        exit(1)
+    }
+    exit(0)
 }
 
 private let app = NSApplication.shared

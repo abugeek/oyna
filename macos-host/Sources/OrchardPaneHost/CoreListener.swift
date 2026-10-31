@@ -155,6 +155,11 @@ final class CoreListener {
             preamble.append(keys.mediaSecret)
             preamble.append(keys.nonce)
         }
+        if let peerKey = session.peerPublicKey() {
+            preamble.append(peerKey)
+        } else {
+            preamble.append(Data(repeating: 0, count: 32))
+        }
         try CoreTls.writeAll(backend, preamble)
 
         let channel = CoreTlsChannel(session: session, fd: fd)

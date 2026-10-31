@@ -144,6 +144,7 @@ struct PeerOverride {
     let control: Bool
     let mediaSecret: Data?
     let mediaNonce: Data?
+    let peerKey: Data?
 }
 
 private func readPeerOverride(_ fd: Int32) -> PeerOverride? {
@@ -156,17 +157,18 @@ private func readPeerOverride(_ fd: Int32) -> PeerOverride? {
     if Data(magic) == Data("OPIP".utf8) {
         guard let consumed = readExact(fd, 8), consumed.count == 8 else { return nil }
         return PeerOverride(address: addressString(consumed.subdata(in: 4..<8)),
-                            control: true, mediaSecret: nil, mediaNonce: nil)
+                            control: true, mediaSecret: nil, mediaNonce: nil, peerKey: nil)
     }
     if Data(magic) == Data("OPI2".utf8) {
-        guard let consumed = readExact(fd, 57), consumed.count == 57 else { return nil }
+        guard let consumed = readExact(fd, 89), consumed.count == 89 else { return nil }
         let flags = consumed[8]
         let keys = flags & 0x02 != 0
         return PeerOverride(
             address: addressString(consumed.subdata(in: 4..<8)),
             control: flags & 0x01 != 0,
             mediaSecret: keys ? consumed.subdata(in: 9..<41) : nil,
-            mediaNonce: keys ? consumed.subdata(in: 41..<57) : nil
+            mediaNonce: keys ? consumed.subdata(in: 41..<57) : nil,
+            peerKey: consumed.subdata(in: 57..<89)
         )
     }
     return nil
@@ -281,6 +283,7 @@ final class StreamServer {
     private var activeViewers = 0
     private var pairedListener: PairedListener?
     private var coreListener: CoreListener?
+    private var device: CoreDevice?
 
     init(options: HostOptions) {
         self.options = options
@@ -301,6 +304,7 @@ final class StreamServer {
             guard result == 0 else { throw HostError.network("cannot locate private listener") }
             let directory = options.deviceDir.map { URL(fileURLWithPath: $0) }
             let device = try CoreDevice(dataDir: directory)
+            self.device = device
             if options.pairDevice {
                 let expiry = try device.openPairingOffer()
                 log("device pairing offer open until \(expiry)")
@@ -356,7 +360,7 @@ final class StreamServer {
                 continue
             }
 
-            let session = ClientSession(fd: clientFD, options: options, mediaToken: mediaToken)
+            let session = ClientSession(fd: clientFD, options: options, mediaToken: mediaToken, device: device)
             DispatchQueue.global(qos: .userInitiated).async {
                 session.run()
                 self.viewerLock.lock()
@@ -418,6 +422,8 @@ final class ClientSession {
     private let proxyControl: Bool
     private let proxyMediaSecret: Data?
     private let proxyMediaNonce: Data?
+    private let device: CoreDevice?
+    private let peerKey: Data?
 
     /// An authenticated OPV2 sender reads sealed client NACKs from its UDP
     /// socket, so the client can skip the TCP control stream for repairs.
@@ -435,7 +441,7 @@ final class ClientSession {
         log("OPV2 UDP uplink\(final ? " (session end)" : ""): \(accepted) NACKs accepted, \(rejected) datagrams rejected")
     }
 
-    init(fd: Int32, options: HostOptions, mediaToken: Data?) {
+    init(fd: Int32, options: HostOptions, mediaToken: Data?, device: CoreDevice? = nil) {
         self.fd = fd
         self.options = options
         self.mediaToken = mediaToken
@@ -444,6 +450,8 @@ final class ClientSession {
         self.proxyControl = override?.control ?? true
         self.proxyMediaSecret = override?.mediaSecret
         self.proxyMediaNonce = override?.mediaNonce
+        self.peerKey = override?.peerKey
+        self.device = device
         self.viewOnly = options.viewOnly || (override != nil && !(override?.control ?? true))
     }
 
@@ -726,8 +734,29 @@ final class ClientSession {
             }
         }
         writeLock.unlock()
+        sendTrustRecords()
 
         log("streaming \(width)x\(height) \(codec.label) @ \(fps) fps, \(bitrate) kbps, display \(display.displayID), \(options.rateControl.rawValue), \(udpActive ? "UDP/OPV2" : "TCP/OPV1")")
+    }
+
+    /// Sends signed introductions and revocations after the hello ack. The
+    /// device store asks for the unlock before signing them.
+    private func sendTrustRecords() {
+        guard let device, let peerKey, peerKey.count == 32 else { return }
+        guard let records = try? device.core.recordsFor(peerKey: peerKey), !records.isEmpty else {
+            return
+        }
+        log("sending \(records.count) signed trust record(s)")
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        for record in records {
+            guard !closed else { return }
+            seq &+= 1
+            if !writeAll(fd, encodePacket(type: .trust, flags: 0, seq: seq, payload: record)) {
+                closed = true
+                return
+            }
+        }
     }
 
     private func readLoop() {
@@ -822,6 +851,16 @@ final class ClientSession {
                 guard !viewOnly, payload.count <= 65_536, let text = String(data: payload, encoding: .utf8) else { continue }
                 if options.mockStream == nil { HostClipboard.write(text) }
                 else { log("MOCK clipboard received bytes=\(payload.count)") }
+            case .trust:
+                if let device {
+                    do {
+                        if let event = try device.core.applyRecord(record: payload) {
+                            log("applied signed trust record: \(event)")
+                        }
+                    } catch {
+                        log("refused signed trust record: \(error)")
+                    }
+                }
             default:
                 break
             }
