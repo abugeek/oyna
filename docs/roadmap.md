@@ -5,7 +5,8 @@ it meets its targets, not before.
 
 ## How every phase runs
 
-1. A short design doc in `docs/design/`, approved before any code.
+1. A short design doc in `docs/design/`, approved before any code. Media work
+   follows [design/gpu-media-path.md](design/gpu-media-path.md).
 2. Small, reviewed commits; formatting, lints, tests and `npm run check:ipc` pass.
 3. Measured on the real-device rig; the numbers go into the phase report.
 4. A week of daily use. Classroom builds go to the teacher only once polished.

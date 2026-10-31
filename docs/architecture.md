@@ -46,6 +46,12 @@ The "Today" notes say where it is now.
     away (decided 2026-10-31; after Phase 1).
 - **The streaming path has a budget.** Dedicated real-time threads, no
   allocation per frame, buffer pools reused.
+- **Frames stay on the GPU.** Capture → hardware encoder and hardware decoder →
+  screen with no CPU pixels and no GPU copies, hardware codecs called at the
+  lowest public level, the bitstream written once per side, each frame shown
+  the moment it is decoded. The binding rules, the per-platform and per-GPU
+  matrix, the exception register and the counters are in
+  [design/gpu-media-path.md](design/gpu-media-path.md).
 - Crates under `crates/*` never depend on Tauri. The Tauri/React desktop app
   stays until the WinUI 3 and SwiftUI desktop apps can do everything it does,
   then it is retired.

@@ -110,7 +110,20 @@ working path and the fallback.
   pooled buffer (no per-frame heap allocation; pool of 8 × max AU size, grown on demand).
 - **Pacing:** wait on the frame-latency waitable object (max latency 1), present
   the newest decoded frame, drop older ones (desk mode favours latency over
-  smoothness). `Present(0, 0)` with `DXGI_PRESENT_ALLOW_TEARING` off in windowed mode.
+  smoothness). `Present(0, 0)` with `DXGI_PRESENT_ALLOW_TEARING` off in windowed mode;
+  in full screen the "lowest latency" setting presents with tearing allowed.
+  Present happens on the decode thread the moment `DecoderEndFrame` work is
+  complete (GPU event query, no CPU wait), per R6 of
+  [gpu-media-path.md](../../design/gpu-media-path.md).
+- **Hardware overlay (MPO):** when `IDXGIOutput3::CheckOverlaySupport` reports
+  NV12 overlay support for the output, use an NV12 swap chain and hand the
+  decoded surface to the display's overlay plane (no colour conversion or
+  composition pass); otherwise the `ID3D11VideoProcessor` YUV→RGB blit into the
+  BGRA back buffer. Both are GPU-only.
+- **Reassembly buffers:** `crates/viewer` decrypts each datagram straight into
+  its slot in a pooled frame buffer; the presenter copies that buffer once into
+  the D3D11VA bitstream buffer (registered exception) or, on the Media
+  Foundation fallback, wraps it in an `IMFMediaBuffer` without another copy.
 - **Present callback** (`set_present_callback`, PTS) feeds the viewer metrics
   (present latency p50/p95) as today.
 
@@ -157,7 +170,7 @@ working path and the fallback.
 | M4 | WASAPI player + Opus decode + jitter buffer in `crates/viewer` | Unit: jitter buffer, drift correction, decode benchmark (`cargo bench` or `#[test] #[ignore]` timing) | Music from the Mac plays without clicks for 10 min; A/V offset ≤ 40 ms |
 | M5 | `crates/bitstream`: H.264 then HEVC then AV1 header parsers and DPB logic | Unit + golden streams from VideoToolbox, NVENC and MF encoders; `fuzz/fuzz_targets/bitstream_{h264,hevc,av1}.rs` | n/a |
 | M6 | D3D11VA decoder for H.264 and HEVC with MF fallback rules; AV1 after | Unit: DXVA parameter filling against recorded reference dumps (MF/DXVA trace from the same stream via `dxcap`); fallback switch test with an injected failure | Decode-to-present p95 lower than the MF path on the same stream; no visual corruption over 30 min of scrolling and 3% loss |
-| M7 | Metrics: decode time, present latency, dropped frames, audio underruns in `StreamMetricsSnapshot`; session pill "stats" view | Unit: metric windows | Numbers recorded in the phase report |
+| M7 | `MediaPathStats` counters (CPU pixel bytes, GPU copies, blocking waits, bitstream writes, allocations, frames waiting for present) + metrics: decode time, present latency, dropped frames, audio underruns in `StreamMetricsSnapshot`; session pill "stats" view | Unit: metric windows | Numbers recorded in the phase report |
 
 ## File map
 

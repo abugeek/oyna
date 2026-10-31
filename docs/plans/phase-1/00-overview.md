@@ -72,7 +72,7 @@ Rough order, not commitments; the owner chose the longer, cleaner path.
 | 6 | 01-B1, 09-M6, 09-M7 (Swift host deleted); 07-M1 in Rust | 06-M3, 03-M8 (Velopack) |
 | 7 | 02 (S2 result or escalation ladder); 05-M1, 05-M2 | 06-M4, 06-M5, 06-M6; 05-M3 |
 | 8 | 07-M2, 07-M3, 05-M4 | 07-M4; 04-M5, 04-M6 (`crates/bitstream`, direct D3D11VA) |
-| 8b | | 09-M8 (AMF and oneVPL encoders), 04-M7 |
+| 8b | | 09-M9 (Windows host zero-copy), 09-M8 (AMF and oneVPL encoders), 04-M7 (counters) |
 | 9 | 08: rig matrix, phase report, daily-use week | |
 
 Why this order:
@@ -148,6 +148,14 @@ Rig (from `architecture.md`): Windows PC (Ryzen 7 9800X3D, RTX 5070), Mac mini
 M4 macOS 27.2 at 2560×1440, Honor phone, iPhone, iPad; a throttled 2.4 GHz
 profile (`clumsy` on Windows or `tc netem` on a Linux bridge). Targets and how
 each is measured: plan 08.
+
+## Media-path rules for every plan
+
+All capture, encode, decode and present work follows
+[../../design/gpu-media-path.md](../../design/gpu-media-path.md): frames stay
+on the GPU, no GPU copies outside the exception register, hardware codecs at the
+lowest public level, the bitstream written once per side, present on arrival,
+no allocation per frame, and the `MediaPathStats` counters prove it.
 
 ## Compatibility rules for every plan
 

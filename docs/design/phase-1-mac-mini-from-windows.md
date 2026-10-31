@@ -166,6 +166,16 @@ completion, quarantine attribute set, never opened. Destination
 transfer; own devices get a banner with Cancel, no prompt (approved). OPV2 and
 existing types are untouched.
 
+**D8. Media path (owner decision).** Every capture, encode, decode and
+present path follows [gpu-media-path.md](gpu-media-path.md): pixels never leave
+the GPU, no GPU copies outside a short exception register, hardware codecs at
+the lowest public level per platform and GPU vendor, the bitstream written once
+per side (plus D3D11VA's mandatory copy), and each frame presented the moment
+it is decoded. Today's violations (Windows host readback, per-frame CPU waits
+and copies, the capture worker process, the Mac host's proxy and staging
+copies) are fixed in plan 09 M2 and M8–M9; Phase 1 does not close with a
+counter above target.
+
 **D7. Sequence.** The interim menu-bar wrapper goes first: today's Tauri
 viewer already streams from the Mac, so a host that starts with the Mac is the
 first daily-use win. In parallel, `crates/protocol` and the viewer extraction

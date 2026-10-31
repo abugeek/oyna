@@ -28,6 +28,14 @@ Terminal window.
   `--encodetest`, `--selftest`), `release.yml`.
 - No idle-traffic or text-sharpness measurement exists (07-M0 adds them).
 
+## Media-path counters (every rig run)
+
+Every run records the `MediaPathStats` counters from
+[gpu-media-path.md](../../design/gpu-media-path.md) for host and viewer, and
+the phase report includes one GPU trace per platform (PIX/GPUView on Windows,
+Instruments Metal System Trace on the Mac). Phase 1 does not close with a
+counter above its target outside the exception register.
+
 ## Quality targets and how Phase 1 measures them
 
 | Target (roadmap) | Phase 1 measurement | Tool | Plan |

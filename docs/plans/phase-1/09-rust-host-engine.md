@@ -95,13 +95,16 @@ crates/host-ffi        UniFFI control API for the SwiftUI menu-bar app (and late
   Missing declarations are written by hand in `sys.rs`. `unsafe` is allowed only
   in `sys.rs` and the `ffi_*` modules (`#![allow(unsafe_code)]` there), every
   block with a `// SAFETY:` comment.
-- **Capture + encode (zero copy):** `SCStream` delivers IOSurface-backed
-  `CVPixelBuffer`s on a dedicated serial dispatch queue; the same callback
-  hands the buffer to `VTCompressionSessionEncodeFrame`; the VideoToolbox output
-  callback walks the `CMBlockBuffer` (contiguous in practice; copied into a
-  pooled buffer only when it is not), converts AVCC length prefixes to Annex-B
-  in place in a reused buffer, and calls `FrameSink::on_encoded` with a borrow.
-  The pooled buffer is the only per-frame write; no allocation per frame.
+- **Capture + encode (zero copy, [gpu-media-path.md](../../design/gpu-media-path.md)):**
+  `SCStream` is configured for IOSurface-backed NV12 (`420v`) output with
+  `queueDepth` 3, so the display pipeline converts colour in hardware and the
+  encoder needs no conversion; buffers arrive on a dedicated serial dispatch
+  queue and the same callback hands them to `VTCompressionSessionEncodeFrame`.
+  The VideoToolbox output callback passes the `CMBlockBuffer`'s memory (a list
+  of contiguous ranges) to `FrameSink::on_encoded` as a borrowed AVCC view with
+  the parameter sets; the packetizer writes Annex-B start codes while it copies
+  and encrypts into datagrams, so that pass is the only CPU write of the
+  bitstream. No allocation per frame.
   Ports the Swift encoder settings exactly first (CQ 0.72 with
   `DataRateLimits`, VBR fallback, low-latency spec retry, keyframe interval),
   including the current `AllowTemporalCompression` value, so parity is measured
@@ -195,6 +198,7 @@ compiled by `cc` in `crates/host-macos/native/` (still no Swift on the hot path)
 | M5 | Parity pass: every row of the parity list below, side by side with the Swift host | Compat matrix in plan 08 | Rig numbers: first frame, latency, CPU, idle traffic equal or better |
 | M6 | `crates/host-ffi`; menu-bar app (01 Part B) switches to the Rust engine; a week of daily use | Swift app tests against the generated bindings | Daily use on Rust engine |
 | M8 | Windows encoder backends for AMD and Intel called directly: **AMF** (AMD) and **oneVPL** (Intel) from Rust, input = the captured D3D11 texture (no copy), H.264/HEVC/AV1 where the GPU supports them, low-latency presets, intra-refresh and reference-frame invalidation exposed through the same `CaptureHandle` API as NVENC; Media Foundation (`wmf.rs`) stays as the fallback for anything else | Unit: config builders, capability probe parsing; `#[ignore]` hardware tests per vendor | AMD and Intel machines (borrowed if needed): codec list, encode latency, 3% loss behaviour equal to NVENC |
+| M9 | Windows host zero-copy pass (audit W2–W6 in `gpu-media-path.md`): Desktop Duplication in-process as the primary capture (dirty/move rects exposed for still detection), WGC in-process where duplication is unavailable (worker process and loopback removed); NVENC reads the captured texture directly (registered resource, encode before `ReleaseFrame`, GPU ring only per the register); GPU fences/queries instead of the 1×1 staging `Map`; packetize from the locked bitstream (no `to_vec()`); transport sender borrowed path everywhere with pooled datagram buffers | Counting-allocator steady-state test for the sender; `MediaPathStats` counters asserted in `#[ignore]` hardware tests (0 CPU pixel bytes, 0 GPU copies, 0 blocking waits) | GPUView/PIX trace shows no copy or CPU wait per frame; host encode-to-send p95 lower than before |
 | M7 | Delete the Swift host (`macos-host/Sources/OrchardPaneHost`, `COPV2`), update CI, README, packaging; keep `apple-client-core` (viewers use it) | CI green | Fresh install from the new bundle |
 
 ### Parity list (M5 gate)
