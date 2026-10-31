@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { HostControlPanel } from "./HostControlPanel";
-import { MonitorIcon, ScanIcon } from "../design/icons";
+import { DeviceCard } from "./DeviceCard";
+import { DeviceTableRow } from "./DeviceTableRow";
+import { DeviceToolbar, type DeviceFilter, type ViewMode } from "./DeviceToolbar";
+import { MonitorIcon } from "../design/icons";
 import { useConsoleCopy } from "../design/consoleCopy";
 import type { PeerDevice } from "../types/ipc";
 interface Props {
@@ -26,9 +29,15 @@ export function ConnectionWorkspace({
   const c = useConsoleCopy();
   const [address, setAddress] = useState("");
   const [filter, setFilter] = useState("");
-  const found = peers.filter((p) =>
-    (p.name + " " + p.host).toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()),
-  );
+  const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>("all");
+  const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const found = peers.filter((p) => {
+    if (deviceFilter === "macos" && p.osKind !== "macos") return false;
+    if (deviceFilter === "windows" && p.osKind !== "windows") return false;
+    if (deviceFilter === "saved" && !p.saved) return false;
+    return (p.name + " " + p.host).toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase());
+  });
+  const handleConnect = (peer: PeerDevice) => (peer.connected ? onSessions() : onConnect(peer));
   const count = peers.filter((p) => p.connected).length;
   return (
     <div className="connection-page">
@@ -60,77 +69,55 @@ export function ConnectionWorkspace({
           </form>
           <div className="device-section-heading">
             <h2>{c.devices}</h2>
-            <button className="quiet" disabled={scanning} onClick={onScan}>
-              <ScanIcon size={20} className={scanning ? "is-scanning" : ""} />
-              {scanning ? c.refreshing : c.refresh}
-            </button>
           </div>
-          {(peers.length > 4 || filter) && (
-            <input
-              className="device-filter"
-              aria-label={c.filter}
-              placeholder={c.filterHint}
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-          )}
+          <DeviceToolbar
+            searchQuery={filter}
+            onSearchChange={setFilter}
+            filter={deviceFilter}
+            onFilterChange={setDeviceFilter}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            scanning={scanning}
+            onScan={onScan}
+            onAddDevice={() => document.getElementById("remote-address")?.focus()}
+            onDirectConnectSubmit={onDirectConnect}
+          />
           {scanError && (
             <p className="inline-error" role="alert">
               {scanError}
             </p>
           )}
           <div className="device-list" aria-busy={scanning}>
-            {found.map((peer) => (
-              <article className="device-row" key={peer.id}>
-                <MonitorIcon size={38} aria-hidden="true" />
-                <div className="device-identity">
-                  <h3>{peer.name}</h3>
-                  <p>
-                    {peer.osKind && peer.osKind !== "unknown"
-                      ? (peer.osKind === "macos"
-                          ? "macOS"
-                          : peer.osKind === "windows"
-                            ? "Windows"
-                            : "Linux") + " · "
-                      : ""}
-                    {peer.host}:{peer.port}
-                  </p>
-                </div>
-                <span
-                  className={
-                    "device-status " + (peer.connected || peer.discovered ? "available" : "")
-                  }
-                >
-                  <i />
-                  {peer.connected ? c.connected : peer.discovered ? c.nearby : c.remembered}
-                </span>
-                <button
-                  className="quiet device-connect"
-                  onClick={() => (peer.connected ? onSessions() : onConnect(peer))}
-                >
-                  {peer.connected ? c.openSessions : c.connect}
-                </button>
-                {peer.saved && (
-                  <details className="device-menu">
-                    <summary aria-label={c.settings + ": " + peer.name}>···</summary>
-                    <button
-                      onClick={() => {
-                        if (window.confirm(c.removeConfirm)) onRemove(peer.id);
-                      }}
-                    >
-                      {c.forget}
-                    </button>
-                  </details>
-                )}
-              </article>
-            ))}
+            {found.map((peer) =>
+              viewMode === "list" ? (
+                <DeviceTableRow
+                  key={peer.id}
+                  device={peer}
+                  onConnect={handleConnect}
+                  onRemove={onRemove}
+                />
+              ) : (
+                <DeviceCard
+                  key={peer.id}
+                  device={peer}
+                  onConnect={handleConnect}
+                  onRemove={onRemove}
+                />
+              ),
+            )}
             {found.length === 0 && (
               <div className="device-empty">
                 <MonitorIcon size={38} />
-                <h3>{filter ? c.noMatch : c.empty}</h3>
-                <p>{filter ? c.filterHint : c.emptyHint}</p>
-                {filter && (
-                  <button className="quiet" onClick={() => setFilter("")}>
+                <h3>{filter || deviceFilter !== "all" ? c.noMatch : c.empty}</h3>
+                <p>{filter || deviceFilter !== "all" ? c.filterHint : c.emptyHint}</p>
+                {(filter || deviceFilter !== "all") && (
+                  <button
+                    className="quiet"
+                    onClick={() => {
+                      setFilter("");
+                      setDeviceFilter("all");
+                    }}
+                  >
                     {c.clear}
                   </button>
                 )}
