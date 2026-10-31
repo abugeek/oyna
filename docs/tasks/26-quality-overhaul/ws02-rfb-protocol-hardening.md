@@ -28,7 +28,7 @@ Create `crates/rfb-protocol/src/limits.rs` with named constants and one doc line
 pub const MAX_CUT_TEXT_LEN: u32 = 1 << 20;          // 1 MiB
 /// Largest single file-transfer chunk (bytes).
 pub const MAX_FILE_CHUNK_LEN: u32 = 4 << 20;        // 4 MiB
-/// Largest OrchardWireControl (msg 252) payload.
+/// Largest OynaWireControl (msg 252) payload.
 pub const MAX_WIRE_CONTROL_LEN: u32 = 64 << 10;     // 64 KiB
 /// Largest server reason / desktop-name string.
 pub const MAX_REASON_LEN: u32 = 4096;
@@ -56,7 +56,7 @@ async fn read_bounded<R: AsyncRead + Unpin>(
 }
 ```
 
-- `ClientCutText` (msg 6), `FileChunk` (251) and `OrchardWireControl` (252): an oversized
+- `ClientCutText` (msg 6), `FileChunk` (251) and `OynaWireControl` (252): an oversized
   message **ends the session** with a `tracing::warn!` that includes the peer and the
   length. Don't clamp and continue.
 - Client side (`lib.rs` reason and name reads): there the excess bytes are discarded
@@ -69,7 +69,7 @@ async fn read_bounded<R: AsyncRead + Unpin>(
   payload of a rejected message, so the stream stays in sync.
 
 ### 3. Bounds-checked rect math (RUST-07)
-- `encode_orchard_xor_rect`, `FrameDecoder::extract_rect` and any `blit`: validate
+- `encode_oyna_xor_rect`, `FrameDecoder::extract_rect` and any `blit`: validate
   `x + w <= fb_w && y + h <= fb_h` with `checked_add`, and that
   `offset + row_bytes <= buf.len()`, before slicing. Use `.get(a..b)` and return
   `RfbError::RectOutOfBounds`.

@@ -58,9 +58,9 @@ private struct LeadDeviceCard: View {
         VStack(alignment: .leading, spacing: 0) {
             Image(systemName: "desktopcomputer")
                 .font(.system(size: 72, weight: .light))
-                .foregroundStyle(Color.orchardAccent)
+                .foregroundStyle(Color.oynaAccent)
                 .frame(maxWidth: .infinity, minHeight: 150)
-                .background(Color.orchardAccent.opacity(0.08), in: .rect(cornerRadius: 14))
+                .background(Color.oynaAccent.opacity(0.08), in: .rect(cornerRadius: 14))
                 .accessibilityHidden(true)
             Text(host.name)
                 .font(.title2.bold())
@@ -76,7 +76,7 @@ private struct LeadDeviceCard: View {
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
-            .tint(.orchardAccent)
+            .tint(.oynaAccent)
             .disabled(session.isConnecting)
             .accessibilityIdentifier("connectButton")
             .padding(.top, 18)
@@ -105,7 +105,7 @@ private struct DeviceRow: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
         } icon: {
-            Image(systemName: "desktopcomputer").foregroundStyle(Color.orchardAccent)
+            Image(systemName: "desktopcomputer").foregroundStyle(Color.oynaAccent)
         }
         .frame(minHeight: 44)
     }

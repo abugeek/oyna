@@ -86,7 +86,7 @@ unsafe extern "C" {
 }
 
 fn log_path() -> std::path::PathBuf {
-    std::env::temp_dir().join("orchard-native-windows.log")
+    std::env::temp_dir().join("oyna-native-windows.log")
 }
 
 fn append_log(line: &str) {

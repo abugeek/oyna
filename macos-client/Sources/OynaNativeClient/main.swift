@@ -5,8 +5,8 @@ import Darwin
 import VideoToolbox
 import OynaStreamCore
 
-private let logQueue = DispatchQueue(label: "orchard.native.log")
-private let logPath = "/tmp/orchard-native.log"
+private let logQueue = DispatchQueue(label: "oyna.native.log")
+private let logPath = "/tmp/oyna-native.log"
 func log(_ text: String) {
     let line = Data(("[native] " + text + "\n").utf8)
     logQueue.async {
@@ -298,7 +298,7 @@ private final class HostConnection {
 
 private final class NativeRenderer {
     private let displayLayer = AVSampleBufferDisplayLayer()
-    private let queue = DispatchQueue(label: "orchard.native.video")
+    private let queue = DispatchQueue(label: "oyna.native.video")
     private var formatDescription: CMVideoFormatDescription?
     private var fps: Int = 120
     private var frames: UInt64 = 0

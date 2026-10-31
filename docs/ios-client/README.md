@@ -111,10 +111,10 @@ For a manual enhanced mock (1280×720 encodetest clips only):
 
 ```sh
 macos-host/.build/release/oyna-host --encodetest --codec h264 \
-  --seconds 3 --fps 30 --out /tmp/orchard-test.h264
-macos-host/.build/release/oyna-host --mock-stream /tmp/orchard-test.h264 \
+  --seconds 3 --fps 30 --out /tmp/oyna-test.h264
+macos-host/.build/release/oyna-host --mock-stream /tmp/oyna-test.h264 \
   --codec h264 --fps 30 --port 15903 --name 'Oyna Mock' \
-  --device-dir /tmp/orchard-device --pair-device
+  --device-dir /tmp/oyna-device --pair-device
 ```
 
 The enhanced mock emits a quiet stereo tone, two mock displays, and deterministic
@@ -161,7 +161,7 @@ writes non-secret metrics to
 `Documents/stream-error.txt`. `--policy-shadow` logs the shared policy's
 decisions without applying them; `--policy-active` applies the policy-chosen
 initial mode and keeps shadow decisions visible. The helper accepts
-`ORCHARD_POLICY=shadow|active` for the same flags. Desktop Swift integration
+`OYNA_POLICY=shadow|active` for the same flags. Desktop Swift integration
 tests use `OYNA_PAIRED_TEST=1` and `OYNA_PAIRING_FILE`.
 
 ## Measurement and current limits

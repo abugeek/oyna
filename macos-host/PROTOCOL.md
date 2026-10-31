@@ -357,7 +357,7 @@ refuses at the `--require-consent` prompt gets the same busy status.
 | TXT `path` | `oynastream` |
 
 The service is advertised by the Swift host via `NetService` and browsed by
-the Windows app's `discover_orchard_hosts` command. It is independent of
+the Windows app's `discover_oyna_hosts` command. It is independent of
 macOS Screen Sharing's `_rfb._tcp`; both can run at the same time.
 
 ## Paired transport (optional)

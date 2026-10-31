@@ -57,7 +57,7 @@ pub(crate) struct StreamTestConfig {
 
 #[tauri::command]
 pub(crate) fn stream_test_config() -> StreamTestConfig {
-    let marker = std::env::temp_dir().join("orchard-auto-stream");
+    let marker = std::env::temp_dir().join("oyna-auto-stream");
     StreamTestConfig {
         host: override_value("OYNA_STREAM_HOST", "/tmp/oyna-stream-host"),
         transport: override_value("OYNA_STREAM_TRANSPORT", "/tmp/oyna-stream-transport"),
@@ -71,7 +71,7 @@ pub(crate) fn stream_test_config() -> StreamTestConfig {
         pairing_key: override_value("OYNA_STREAM_PAIRING_KEY", "/tmp/oyna-stream-pairing-key"),
         auto_open: std::env::var("OYNA_AUTO_STREAM").is_ok_and(|value| value == "1")
             || marker.exists()
-            || std::path::Path::new("/tmp/orchard-auto-stream").exists(),
+            || std::path::Path::new("/tmp/oyna-auto-stream").exists(),
     }
 }
 

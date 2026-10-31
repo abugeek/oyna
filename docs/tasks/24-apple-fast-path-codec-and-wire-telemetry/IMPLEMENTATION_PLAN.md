@@ -22,7 +22,7 @@ two separate problems behind the "130+ Mbps and still laggy" report:
 - Apple servers are now advertised `[0x3ea, Zlib, CopyRect, Raw]` plus the pseudo
   encodings. ZRLE is deliberately **omitted**: with ZRLE in the list the server always
   chooses it, and its encoder is the bottleneck. (Oyna hosts still get
-  `OrchardXorZstd` + ZRLE; generic VNC servers keep the RFC 6143 list.)
+  `OynaXorZstd` + ZRLE; generic VNC servers keep the RFC 6143 list.)
 - `decoder.rs` decodes `0x3ea` over the same persistent zlib stream Apple shares with
   `0x06`/`0x3e8`/`0x3e9` (u32 length prefix + deflate, 2 bytes per pixel). Framing is
   strict: a rectangle that does not decode to exactly `w × h × 2` bytes is rejected.

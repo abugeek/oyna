@@ -26,7 +26,7 @@ primary host.
 - **Windows viewer:** only inside Tauri. The OYN1/OYN2 session engine is
   `src-tauri/src/stream_client.rs` (2,678 lines, bound to `tauri::ipc::Channel`).
   A D3D11 + Media Foundation presenter with a C ABI already exists in
-  `src-tauri/native-video-windows/OrchardNativeVideoWindows.cpp` (flip-model
+  `src-tauri/native-video-windows/OynaNativeVideoWindows.cpp` (flip-model
   swap chain on a popup HWND). Audio is decoded by WebCodecs in the webview
   (`ui/src/lib/opusAudio.ts`). There is no WinUI 3 project and no C# bindings.
 - **Protocol duplication:** OYN1 constants and codecs live in

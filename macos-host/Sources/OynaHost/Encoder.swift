@@ -62,7 +62,7 @@ enum RateControl: String {
     case quality
 }
 
-private func orchardEncoderOutputCallback(
+private func oynaEncoderOutputCallback(
     refcon: UnsafeMutableRawPointer?,
     sourceFrameRefcon: UnsafeMutableRawPointer?,
     status: OSStatus,
@@ -142,7 +142,7 @@ final class VideoEncoder {
                 encoderSpecification: specification,
                 imageBufferAttributes: nil,
                 compressedDataAllocator: nil,
-                outputCallback: orchardEncoderOutputCallback,
+                outputCallback: oynaEncoderOutputCallback,
                 refcon: Unmanaged.passUnretained(self).toOpaque(),
                 compressionSessionOut: &out
             )

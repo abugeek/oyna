@@ -36,7 +36,7 @@ fi
 echo "TCP listener reachable."
 
 echo "Building, installing, and launching the app..."
-ORCHARD_DIAGNOSTICS=1 ORCHARD_UDP="${UDP:-1}" bash "$ROOT/docs/ios-client/run-device.sh" \
+OYNA_DIAGNOSTICS=1 OYNA_UDP="${UDP:-1}" bash "$ROOT/docs/ios-client/run-device.sh" \
   "$DEVICE_ID" "$HOST" "$PORT" "$CODEC"
 
 echo "Waiting ${DURATION}s for stream metrics..."

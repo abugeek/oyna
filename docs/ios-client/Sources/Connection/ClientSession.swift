@@ -274,7 +274,7 @@ final class ClientSession {
         metrics.videoPtsUs = videoPts
         metrics.audioOutputLatencyMilliseconds = sample.outputLatencySeconds * 1000
         metrics.audioQueuedMilliseconds = sample.queuedMilliseconds
-        print("OrchardAvSync offset_ms=\(String(format: "%.1f", offset)) "
+        print("OynaAvSync offset_ms=\(String(format: "%.1f", offset)) "
             + "audio_pts=\(sample.ptsMicroseconds) video_pts=\(videoPts) "
             + "output_latency_ms=\(String(format: "%.1f", sample.outputLatencySeconds * 1000)) "
             + "io_buffer_ms=\(String(format: "%.1f", sample.ioBufferSeconds * 1000)) "

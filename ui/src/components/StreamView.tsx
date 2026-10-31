@@ -63,7 +63,7 @@ type StreamMetrics = {
   packetLossP95Pct: number;
 };
 
-type OrchardHost = {
+type OynaHost = {
   name: string;
   ip: string;
   port: number;
@@ -384,7 +384,7 @@ export function StreamView({
   const [transportMode, setTransportMode] = useState<TransportMode>(SAVED.transportMode ?? "tcp");
   const [latencyMode, setLatencyMode] = useState<LatencyMode>(SAVED.latencyMode ?? "smooth");
   const playoutProfileRef = useRef(PLAYOUT_PROFILES[latencyMode]);
-  const [hosts, setHosts] = useState<OrchardHost[]>([]);
+  const [hosts, setHosts] = useState<OynaHost[]>([]);
   const [scanning, setScanning] = useState(false);
   const autoConnectTriedRef = useRef(false);
   const [status, setStatus] = useState<Status>("idle");
@@ -2388,7 +2388,7 @@ export function StreamView({
               style={buttonStyle}
               onClick={() => void saveDebugFrame()}
               disabled={!live || nativeActive}
-              title="Capture a 256x256 sample of the rendered canvas to /tmp/orchard-mac-frame.bmp (unavailable while native video is active)"
+              title="Capture a 256x256 sample of the rendered canvas to /tmp/oyna-mac-frame.bmp (unavailable while native video is active)"
             >
               Save frame
             </button>

@@ -22,7 +22,7 @@ impl std::fmt::Debug for HostAdvertiser {
 
 impl HostAdvertiser {
     /// Advertise an OynaStream host (OYN1/OYN2 over TCP/UDP).
-    pub fn register_orchard(
+    pub fn register_oyna(
         instance_name: &str,
         port: u16,
         host_uuid: &str,

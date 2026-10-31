@@ -354,7 +354,7 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
     the earlier HEVC and synthetic-latency runs to 1080p30, which showed the
     live fps and geometry paths working.
 - A/V sync, Honor TFY-LX1 with a Windows host, 1080p60 H.264 over Wi-Fi:
-  - Android logs `OrchardAvSync` once per second. It maps AudioTrack's
+  - Android logs `OynaAvSync` once per second. It maps AudioTrack's
     hardware timestamp back through the written packet ranges to the host PTS
     that is audible at that instant, and compares it with two video
     references: the frame whose submitted render timestamp covers the sample
@@ -383,7 +383,7 @@ and control. The HUD shows both, so Android and Apple numbers are comparable.
     53-81 ms now) and the write time (-67 ms late then, +17 ms ahead now).
 - A/V sync, iPad Air 11-inch (M3), iPadOS 27.0.1, same Windows host, H.264
   1080p60 8 Mbps, Opus/UDP, two-minute run:
-  - `OrchardAvSync` maps the `AVAudioPlayerNode` render position back through
+  - `OynaAvSync` maps the `AVAudioPlayerNode` render position back through
     the scheduled buffers to the host PTS audible at the hardware output (the
     player node's presentation latency plus the session output latency), and
     compares it with the frame the

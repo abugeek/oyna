@@ -14,7 +14,7 @@ param(
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
-public static class OrchardCursor {
+public static class OynaCursor {
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     public struct POINT { public int X; public int Y; }
@@ -22,13 +22,13 @@ public static class OrchardCursor {
 "@
 
 if ($X -ne [int]::MinValue -and $Y -ne [int]::MinValue) {
-    if (-not [OrchardCursor]::SetCursorPos($X, $Y)) {
+    if (-not [OynaCursor]::SetCursorPos($X, $Y)) {
         throw "SetCursorPos failed (error $([System.Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
     }
 }
 
-$point = New-Object OrchardCursor+POINT
-if (-not [OrchardCursor]::GetCursorPos([ref]$point)) {
+$point = New-Object OynaCursor+POINT
+if (-not [OynaCursor]::GetCursorPos([ref]$point)) {
     throw "GetCursorPos failed (error $([System.Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
 }
 Write-Output "$($point.X),$($point.Y)"

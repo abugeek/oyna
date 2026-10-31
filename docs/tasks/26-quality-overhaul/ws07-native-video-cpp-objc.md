@@ -25,7 +25,7 @@ CPP-01, CPP-02, CPP-03, CPP-04, TOOL-04, and the native-video part of RUST-14.
 ## Steps
 
 ### 1. Map the threads first (write it at the top of each source file)
-For `OrchardNativeVideoWindows.cpp` and `OrchardNativeVideo.mm`, write a comment block
+For `OynaNativeVideoWindows.cpp` and `OynaNativeVideo.mm`, write a comment block
 listing:
 - each thread or queue (IPC/Tauri thread, decode thread, render loop, window proc,
   main queue, `handle->queue`)
@@ -85,7 +85,7 @@ In `src-tauri/build.rs`:
 - MSVC: `/W4 /WX /permissive- /std:c++20`. Clang (macOS): `-Wall -Wextra -Werror
   -std=c++20 -fobjc-arc`. Fix the warnings. Suppress a third-party header warning only
   locally, with a pragma and a reason.
-- An opt-in `ORCHARD_NATIVE_SANITIZE=address|thread|undefined` env var adds the
+- An opt-in `OYNA_NATIVE_SANITIZE=address|thread|undefined` env var adds the
   matching `-fsanitize=` flags (Clang), or `/fsanitize=address` (MSVC). Document it in
   the file header.
 - `.clang-tidy`: enable the `bugprone-*`, `cert-*`, `cppcoreguidelines-*` (minus noisy
@@ -103,7 +103,7 @@ The standard gates, plus:
 - Windows: `npm run tauri:dev`. Stream from the Windows host and the Android host,
   resize the window rapidly, and switch codec presets for 5 minutes. No crash, no
   handle growth.
-- macOS: the same, with `ORCHARD_NATIVE_SANITIZE=thread` and then `=address`. Attach the
+- macOS: the same, with `OYNA_NATIVE_SANITIZE=thread` and then `=address`. Attach the
   TSan/ASan output (it should be clean) to the PR.
 
 ## Done when

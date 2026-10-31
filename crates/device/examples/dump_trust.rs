@@ -11,7 +11,7 @@ use oyna_device::DeviceRuntime;
 
 fn main() {
     let dir = std::env::args().nth(1).map_or_else(
-        || std::env::temp_dir().join("orchard-pair-host"),
+        || std::env::temp_dir().join("oyna-pair-host"),
         PathBuf::from,
     );
     let runtime = DeviceRuntime::open_windows(&dir, "Study PC").unwrap();

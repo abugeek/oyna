@@ -171,7 +171,7 @@ pub async fn run_with_shutdown(
 
     let instance_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_string());
     let host_uuid = format!("windows-{}", instance_name.to_ascii_lowercase());
-    let _advertiser = match HostAdvertiser::register_orchard(
+    let _advertiser = match HostAdvertiser::register_oyna(
         &instance_name,
         args.port,
         &host_uuid,

@@ -47,5 +47,5 @@ with real input. The RFB host keeps its fixed notch (the VNC protocol has no mag
 ## Still open
 
 - If the anomaly you saw was larger than one pixel, it has another cause (for example DPI
-  virtualisation of `GetSystemMetrics`); reproduce it with `send_orchard_pointer` on a
+  virtualisation of `GetSystemMetrics`); reproduce it with `send_oyna_pointer` on a
   spare machine or a virtual desktop.

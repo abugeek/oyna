@@ -200,7 +200,7 @@ This pass closed the Windows-only gaps that did not need physical hardware:
   unchanged.
 - Bonjour TXT records now carry `security=pinned-tls13|legacy`, `paired`,
   `features=audio,clipboard,displays`, `path`, and `transport=tcp|udp`;
-  `OrchardHost` parses them for discovery.
+  `OynaHost` parses them for discovery.
 - The Windows viewer gained a pairing field (in-memory only), TLS transport
   labels, host capability parsing, explicit clipboard fetch/copy/send buttons,
   and Web Audio playback scheduled against the video PTS playout clock. Late
@@ -485,7 +485,7 @@ cargo fmt --all -- --check
 
 # Pinned TLS host: first run creates the identity beside the key file and
 # prints the Base64 code. Paste that code into the viewer Pairing field.
-$key = "$env:TEMP\orchard-pairing.key"
+$key = "$env:TEMP\oyna-pairing.key"
 .\target\debug\oyna-win-host.exe --port 5901 --pairing-key-file $key
 Get-Content $key
 

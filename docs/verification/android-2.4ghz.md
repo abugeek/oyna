@@ -27,7 +27,7 @@ python3 scripts/android-stream-probe.py --seconds 40 --label run1 \
   --launch "--ez latencyProbe true" --json /tmp/run1.json --log-out /tmp/run1.log
 ```
 
-- `OrchardStats` (logged every second by the app) separates the pipeline stages:
+- `OynaStats` (logged every second by the app) separates the pipeline stages:
   arrivals and arrival gaps, network queueing delay (one-way delay above the
   best recent frame), host PTS cadence (`hskip`), drops by reason, decoder
   latency (`dlat`), applied jitter buffer (`jb`), and presented frames
@@ -140,7 +140,7 @@ Android client:
   are detected (names Bluetooth when it is on).
 
 macOS host: audio PTS rebased onto the video timeline; `build.sh` signs with
-`ORCHARD_CODESIGN_IDENTITY` so Screen Recording/Accessibility grants survive
+`OYNA_CODESIGN_IDENTITY` so Screen Recording/Accessibility grants survive
 rebuilds.
 
 ## Transport and profile decision
@@ -178,7 +178,7 @@ client's loss heuristic cannot switch a run to TCP), 40 s per run, one APK for
 all runs. TCP-NACK runs use the previous host build, which does not advertise
 the flag; that also checks the fallback on real hardware (`unack=0`).
 `rrtt` = the receiver's smoothed NACK→repair RTT, sampled once a second (new
-`OrchardStats` field, `repair_rtt_ms` in the probe JSON).
+`OynaStats` field, `repair_rtt_ms` in the probe JSON).
 
 | Run | NACKs (UDP) | repair RTT p50 / p95 | queue delay p95 (median of per-second) / p95 | presented fps | stutters/s | probe p50 / p95 |
 | --- | --- | --- | --- | --- | --- | --- |

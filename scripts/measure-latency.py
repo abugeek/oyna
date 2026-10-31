@@ -99,7 +99,7 @@ def rising_edges(
 def extract_audio(path: Path) -> tuple[np.ndarray, int] | None:
     if shutil.which("ffmpeg") is None:
         return None
-    with tempfile.TemporaryDirectory(prefix="orchard-latency-") as directory:
+    with tempfile.TemporaryDirectory(prefix="oyna-latency-") as directory:
         wav_path = Path(directory) / "audio.wav"
         result = subprocess.run(
             [

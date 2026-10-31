@@ -22,7 +22,7 @@ import type {
 } from "./types/ipc";
 import { ipc, onIpcEvent, warnOnReject } from "./lib/ipc";
 
-const peerIdFor = (host: string, port: number) => `orchard-${host}:${port}`;
+const peerIdFor = (host: string, port: number) => `oyna-${host}:${port}`;
 /** Stream id the viewer tile registers with the Rust stream manager. */
 const streamIdFor = (peerId: string) => `tile-${peerId}`;
 

@@ -74,8 +74,8 @@ def summary(values: list[float]) -> dict[str, float]:
     }
 
 
-STAT_RE = re.compile(r"(?:OynaStats|OrchardStats)[^:]*: (.*)$")
-PROBE_RE = re.compile(r"(?:OynaProbe|OrchardProbe)[^:]*: wallMs=(\d+) host32=(\d+)")
+STAT_RE = re.compile(r"OynaStats[^:]*: (.*)$")
+PROBE_RE = re.compile(r"OynaProbe[^:]*: wallMs=(\d+) host32=(\d+)")
 AUDIO_RE = re.compile(r"audio played=(\d+) dropped=(\d+)")
 
 
@@ -213,7 +213,7 @@ def main() -> None:
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
     time.sleep(args.seconds)
     log = subprocess.run(
-        ["adb", "logcat", "-d", "-v", "time", "OynaStats:I", "OynaProbe:I", "OynaMobile:I", "OrchardStats:I", "OrchardProbe:I", "OrchardMobile:I", "*:S"],
+        ["adb", "logcat", "-d", "-v", "time", "OynaStats:I", "OynaProbe:I", "OynaMobile:I", "*:S"],
         check=True, capture_output=True, text=True,
     ).stdout.splitlines()
     if args.log_out:

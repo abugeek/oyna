@@ -161,8 +161,8 @@ mod tests {
 
         // Name cleaning
         assert_eq!(
-            clean_service_fullname("Studio-Orchard._oyna._tcp.local."),
-            "Studio-Orchard"
+            clean_service_fullname("Studio-Oyna._oyna._tcp.local."),
+            "Studio-Oyna"
         );
 
         Ok(())

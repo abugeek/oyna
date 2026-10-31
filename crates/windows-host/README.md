@@ -42,7 +42,7 @@ host was started with `--pairing-key-file`.
 ## Pairing (opt-in)
 
 ```powershell
-$key = "$env:TEMP\orchard-pairing.key"
+$key = "$env:TEMP\oyna-pairing.key"
 .\target\release\oyna-win-host.exe --port 5901 --pairing-key-file $key
 Get-Content $key
 ```

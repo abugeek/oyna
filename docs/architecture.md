@@ -11,7 +11,7 @@ The "Today" notes say where it is now.
                               │  UniFFI: control API (devices, pairing,
                               │  sessions, permissions, settings, events)
    ┌──────────────────────────┴──────────────────────────────────┐
-   │ orchard core (Rust, one codebase for every platform)         │
+   │ oyna core (Rust, one codebase for every platform)         │
    │  identity + trust · discovery · sessions · protocol ·         │
    │  congestion control · FEC / NACK · pacing · crypto            │
    └──────────────────────────┬──────────────────────────────────┘

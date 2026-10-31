@@ -19,7 +19,7 @@ last, area by area, keeps the cost near zero.
 | `crates/windows-host/src/capture.rs` | 2,188 | `dxgi_loop`, `wgc`, `pipeline`, `encoder_select`, `convert` (D3D11 converter) |
 | `crates/rfb-protocol/src/server.rs` | 1,755 | `handshake`, `client_messages`, `encoders/{zrle,xor}`, `session` |
 | `crates/oyna-transport/src/sender.rs` | 1,573 | `pacing`, `fec_send`, `socket` |
-| `src-tauri/native-video/OrchardNativeVideo.mm` | 1,483 | decoder, presenter, FFI shim |
+| `src-tauri/native-video/OynaNativeVideo.mm` | 1,483 | decoder, presenter, FFI shim |
 | `ui/src/components/MacViewport.tsx` | 1,384 | `useWebGpuRenderer`, `useRfbInput`, file drop |
 
 Rules:

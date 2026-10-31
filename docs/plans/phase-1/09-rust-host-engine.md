@@ -281,7 +281,7 @@ No wire change; viewers cannot tell the hosts apart except by the `notice`
 version string. The identity directory format is unchanged, so pairings carry
 over. Until M7 the Swift host stays buildable and the menu-bar app can choose
 either engine (setting "Engine: Swift / Rust", debug only). Tauri's Windows host
-commands (`start_hosting`, `start_orchard_windows_host`) keep their IPC
+commands (`start_hosting`, `start_oyna_windows_host`) keep their IPC
 signatures; `check:ipc` passes.
 
 ## Risks

@@ -19,7 +19,7 @@ in Tauri.
 
 ## Current state (verified)
 
-- `src-tauri/native-video-windows/OrchardNativeVideoWindows.cpp` (1,342 lines),
+- `src-tauri/native-video-windows/OynaNativeVideoWindows.cpp` (1,342 lines),
   compiled by `src-tauri/build.rs` with `cc` and linked to `mfplat mf mfuuid d3d11 d3d10 dxgi ole32 user32 gdi32`.
   - Decoder MFT for H.264 ES, HEVC ES (Annex B) and AV1 (`FCC('AV01')`), with an
     `IMFDXGIDeviceManager` (`MF_SA_D3D11_AWARE`), NV12 output.
@@ -27,7 +27,7 @@ in Tauri.
   - Device `D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT` (line ~470).
   - **Swap chain:** `CreateSwapChainForHwnd` (line ~552) on an owned
     `WS_POPUP` window (line ~1164) floated over the webview.
-  - C ABI (lines 1089–1284): `orchard_native_video_win_{set_log_fn,
+  - C ABI (lines 1089–1284): `oyna_native_video_win_{set_log_fn,
     set_input_callback, set_key_callback, set_relative_callback,
     set_present_callback, set_relative, create, destroy, set_frame,
     set_visible, configure, reset, push, stats}`.
@@ -50,17 +50,17 @@ in Tauri.
   global statics move into the Tauri adapter that keeps today's single-window behaviour.
 - **Two surface modes:**
   - `SurfaceTarget::PopupOver(HWND)`: today's path, used by Tauri.
-  - `SurfaceTarget::Composition`: new `orchard_native_video_win_create_composition(...)`
+  - `SurfaceTarget::Composition`: new `oyna_native_video_win_create_composition(...)`
     uses `IDXGIFactory2::CreateSwapChainForComposition` (flip-sequential,
     BGRA8, 2 buffers, `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT`),
     returns the `IDXGISwapChain1*` for `ISwapChainPanelNative::SetSwapChain`.
     No HWND, no input hooks (WinUI handles input).
-- New C ABI: `orchard_native_video_win_create_composition`,
-  `orchard_native_video_win_swap_chain` (AddRef'd pointer),
-  `orchard_native_video_win_resize(w, h, dpi_scale)` (calls `ResizeBuffers`
+- New C ABI: `oyna_native_video_win_create_composition`,
+  `oyna_native_video_win_swap_chain` (AddRef'd pointer),
+  `oyna_native_video_win_resize(w, h, dpi_scale)` (calls `ResizeBuffers`
   on the render thread; panel composition scale applied with
   `IDXGISwapChain2::SetMatrixTransform` for exact 1:1 pixels),
-  `orchard_native_video_win_device_lost` (query).
+  `oyna_native_video_win_device_lost` (query).
 
 ### Direct D3D11 video decoding (owner decision: lowest level)
 
@@ -179,7 +179,7 @@ src/hevc.rs, src/av1.rs, src/dpb.rs, tests/golden/*}`;
 `crates/win-presenter/src/d3d11va/{mod.rs, ffi.rs, h264.rs, hevc.rs, av1.rs, surfaces.rs}`;
 `fuzz/fuzz_targets/bitstream_{h264,hevc,av1}.rs`;
 `crates/win-presenter/{Cargo.toml, build.rs, src/lib.rs, src/ffi.rs,
-src/presenter.rs, native/OrchardNativeVideoWindows.cpp, examples/composition.rs}`;
+src/presenter.rs, native/OynaNativeVideoWindows.cpp, examples/composition.rs}`;
 `crates/viewer/src/audio_windows.rs`, `crates/viewer/src/jitter.rs`,
 `crates/viewer/src/video_target.rs`.
 
@@ -189,7 +189,7 @@ Windows); `src-tauri/src/native_video_windows.rs` (adapter over the crate);
 `crates/viewer/Cargo.toml` (Windows deps: `windows` features for
 `Win32_Media_Audio`, `Win32_System_Threading`, `opus-decoder`).
 
-Moved: `src-tauri/native-video-windows/OrchardNativeVideoWindows.cpp` →
+Moved: `src-tauri/native-video-windows/OynaNativeVideoWindows.cpp` →
 `crates/win-presenter/native/` (git mv, then edits in M2).
 
 ## Test plan

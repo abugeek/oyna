@@ -116,7 +116,7 @@ fn create_probe_window() -> Result<HWND, String> {
         if instance.is_null() {
             return Err("GetModuleHandleW failed".to_string());
         }
-        let class_name = wide("OrchardKeyboardProbe");
+        let class_name = wide("OynaKeyboardProbe");
         let class = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(window_proc),

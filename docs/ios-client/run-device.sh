@@ -25,20 +25,20 @@ elif [[ "${PAIR_DEVICE:-0}" == "1" ]]; then
 fi
 APP_ARGS=(--host "$HOST_ADDRESS" --port "$HOST_PORT" \
   --codec "$HOST_CODEC" "${CONNECTION_ARGS[@]}" --autoconnect)
-if [[ "${ORCHARD_UDP:-0}" == "1" ]]; then
+if [[ "${OYNA_UDP:-0}" == "1" ]]; then
   APP_ARGS+=(--udp)
 fi
-if [[ -n "${ORCHARD_INTENT:-}" ]]; then
-  APP_ARGS+=(--intent "$ORCHARD_INTENT")
+if [[ -n "${OYNA_INTENT:-}" ]]; then
+  APP_ARGS+=(--intent "$OYNA_INTENT")
 fi
-if [[ "${ORCHARD_LEGACY_QUALITY:-0}" == "1" ]]; then
+if [[ "${OYNA_LEGACY_QUALITY:-0}" == "1" ]]; then
   APP_ARGS+=(--legacy-quality)
 fi
-case "${ORCHARD_POLICY:-}" in
+case "${OYNA_POLICY:-}" in
   shadow) APP_ARGS+=(--policy-shadow) ;;
   active) APP_ARGS+=(--policy-active --policy-shadow) ;;
 esac
-if [[ "${ORCHARD_DIAGNOSTICS:-0}" == "1" ]]; then
+if [[ "${OYNA_DIAGNOSTICS:-0}" == "1" ]]; then
   APP_ARGS+=(--diagnostics)
 fi
 xcrun devicectl device process launch --device "$DEVICE_ID" --terminate-existing \

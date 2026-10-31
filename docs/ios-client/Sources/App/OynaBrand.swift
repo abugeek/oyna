@@ -2,21 +2,21 @@ import SwiftUI
 import UIKit
 
 public extension Color {
-    static let orchardAccent = Color(uiColor: UIColor { traits in
+    static let oynaAccent = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.663, green: 0.725, blue: 0.596, alpha: 1)
             : UIColor(red: 0.286, green: 0.384, blue: 0.220, alpha: 1)
     })
-    static let orchardEmerald = orchardAccent
-    static let orchardMint = orchardAccent
-    static let orchardCyan = orchardAccent
-    static let orchardObsidian = Color(uiColor: .systemBackground)
-    static let orchardSurface = Color(uiColor: .secondarySystemBackground)
+    static let oynaEmerald = oynaAccent
+    static let oynaMint = oynaAccent
+    static let oynaCyan = oynaAccent
+    static let oynaObsidian = Color(uiColor: .systemBackground)
+    static let oynaSurface = Color(uiColor: .secondarySystemBackground)
 }
 /// Oyna "Twin Shutters" mark, small-size cut (assets/brand/oyna/oyna-symbol-small.svg):
 /// two mirror-image halves of a square window frame, each holding half of a centre O.
 /// Drawn in a 256-unit square with a 16-unit inset on every side.
-public struct OrchardMarkShape: Shape {
+public struct OynaMarkShape: Shape {
     public func path(in rect: CGRect) -> Path {
         let unit = min(rect.width, rect.height) / 288
         let origin = CGPoint(x: rect.midX - 128 * unit, y: rect.midY - 128 * unit)
@@ -44,20 +44,20 @@ public struct OrchardMarkShape: Shape {
         return path
     }
 }
-public struct OrchardMarkView: View {
+public struct OynaMarkView: View {
     public var size: CGFloat = 36
     public init(size: CGFloat = 36) { self.size = size }
     public var body: some View {
-        OrchardMarkShape().fill(Color.orchardAccent).frame(width: size, height: size).accessibilityHidden(true)
+        OynaMarkShape().fill(Color.oynaAccent).frame(width: size, height: size).accessibilityHidden(true)
     }
 }
-public struct OrchardLogoView: View {
+public struct OynaLogoView: View {
     public var size: CGFloat = 32
     public var showSubtitle: Bool = false
     public init(size: CGFloat = 32, showSubtitle: Bool = false) { self.size = size; self.showSubtitle = showSubtitle }
     public var body: some View {
         HStack(spacing: 12) {
-            OrchardMarkView(size: size)
+            OynaMarkView(size: size)
             Text("Oyna").font(.title2.weight(.semibold)).foregroundStyle(.primary)
         }.accessibilityElement(children: .combine)
     }

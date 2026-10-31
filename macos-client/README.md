@@ -42,7 +42,7 @@ CODE_SIGN_IDENTITY="Apple Development: ..." bash build.sh
 - Tauri embedding and control/stats UI.
 - Windows D3D11/DXVA and mobile presenters.
 
-The render layer logs received/decode cadence to `/tmp/orchard-native.log`.
+The render layer logs received/decode cadence to `/tmp/oyna-native.log`.
 
 OYN1 framing/input packets and Annex-B splitting are shared with the new
 [iOS SwiftUI client](../docs/ios-client/README.md) through `apple-client-core`.

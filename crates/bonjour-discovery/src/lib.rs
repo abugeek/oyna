@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use serde::{Deserialize, Serialize};
 
-pub const ORCHARD_MDNS_SERVICE: &str = "_oyna._tcp.local.";
+pub const OYNA_MDNS_SERVICE: &str = "_oyna._tcp.local.";
 
 /// Stop a daemon and wait for its shutdown acknowledgement.
 ///
@@ -169,7 +169,7 @@ pub fn pick_primary_ip(addrs: &[IpAddr]) -> Option<IpAddr> {
 
 /// A Mac running the OynaStream host, as advertised over Bonjour.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OrchardHost {
+pub struct OynaHost {
     pub name: String,
     pub ip: String,
     pub port: u16,
@@ -187,14 +187,14 @@ pub struct OrchardHost {
 }
 
 /// Browses `_oyna._tcp`, the service OynaStream hosts advertise.
-pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
+pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
     let local_ips = get_local_ip_set();
-    let mut hosts: Vec<OrchardHost> = Vec::new();
+    let mut hosts: Vec<OynaHost> = Vec::new();
 
     let Ok(mdns) = ServiceDaemon::new() else {
         return hosts;
     };
-    let Ok(receiver) = mdns.browse(ORCHARD_MDNS_SERVICE) else {
+    let Ok(receiver) = mdns.browse(OYNA_MDNS_SERVICE) else {
         shutdown_mdns(&mdns);
         return hosts;
     };
@@ -253,7 +253,7 @@ pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
                 })
                 .unwrap_or_default();
 
-            hosts.push(OrchardHost {
+            hosts.push(OynaHost {
                 name,
                 ip,
                 port,
@@ -270,12 +270,12 @@ pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
     // Some APs deliver multicast in one direction only (or block wired-to-
     // wireless mDNS). A short TCP sweep for the default OynaStream port
     // gives the viewer a fallback that does not depend on multicast.
-    hosts.extend(probe_orchard_ports(&local_ips, &hosts));
+    hosts.extend(probe_oyna_ports(&local_ips, &hosts));
     hosts.sort_by(|a, b| a.ip.cmp(&b.ip));
     hosts
 }
 
-fn probe_orchard_ports(local_ips: &HashSet<IpAddr>, existing: &[OrchardHost]) -> Vec<OrchardHost> {
+fn probe_oyna_ports(local_ips: &HashSet<IpAddr>, existing: &[OynaHost]) -> Vec<OynaHost> {
     let Some(prefix) = detect_local_ipv4_prefix() else {
         return Vec::new();
     };
@@ -292,7 +292,7 @@ fn probe_orchard_ports(local_ips: &HashSet<IpAddr>, existing: &[OrchardHost]) ->
             .collect(),
     );
     let next = Arc::new(AtomicUsize::new(0));
-    let found = Arc::new(Mutex::new(Vec::<OrchardHost>::new()));
+    let found = Arc::new(Mutex::new(Vec::<OynaHost>::new()));
     let workers = 48.min(ips.len().max(1));
 
     thread::scope(|scope| {
@@ -320,7 +320,7 @@ fn probe_orchard_ports(local_ips: &HashSet<IpAddr>, existing: &[OrchardHost]) ->
                     if StdTcpStream::connect_timeout(&addr, Duration::from_millis(220)).is_ok()
                         && let Ok(mut guard) = found.lock()
                     {
-                        guard.push(OrchardHost {
+                        guard.push(OynaHost {
                             name: format!("OynaStream Host ({ip})"),
                             ip: ip.clone(),
                             port: 5901,

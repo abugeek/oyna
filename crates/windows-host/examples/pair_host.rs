@@ -43,7 +43,7 @@ impl PairingPrompt for AutoAccept {
 #[tokio::main]
 async fn main() {
     let dir = std::env::args().nth(1).map_or_else(
-        || std::env::temp_dir().join("orchard-pair-host"),
+        || std::env::temp_dir().join("oyna-pair-host"),
         PathBuf::from,
     );
     std::fs::create_dir_all(&dir).unwrap();

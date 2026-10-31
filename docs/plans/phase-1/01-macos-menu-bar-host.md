@@ -34,7 +34,7 @@ auto-update (decided at phase end, owner decision).
   `../apple-client-core` (`OynaStreamCore`).
 - `macos-host/build.sh` builds both Rust libraries, generates UniFFI Swift into
   `apple-client-core/Sources/OynaStreamCore/Generated` (not committed), runs
-  `swift build -c release`, and optionally signs with `ORCHARD_CODESIGN_IDENTITY`
+  `swift build -c release`, and optionally signs with `OYNA_CODESIGN_IDENTITY`
   and identifier `dev.oyna.host`.
 - `main.swift` (640 lines): hand-rolled flag parser (`--port` 5901,
   `--device-dir`, `--pair-device`, `--pair-typed`, `--accept-pairing`,
@@ -56,14 +56,14 @@ auto-update (decided at phase end, owner decision).
 
 ```
 macos-host/
-  Package.swift              Part A: OrchardHostKit (library) + oyna-host (CLI)
-  Sources/OrchardHostKit/    Part A: current Swift host files + two seams (deleted in 09-M7)
+  Package.swift              Part A: OynaHostKit (library) + oyna-host (CLI)
+  Sources/OynaHostKit/    Part A: current Swift host files + two seams (deleted in 09-M7)
   Sources/OynaHost/   Part A: main.swift (CLI only; deleted in 09-M7)
   App/                       XcodeGen project for "Oyna Host.app" (kept)
     project.yml
     Sources/HostApp/         SwiftUI MenuBarExtra, onboarding, prompts, banner
       Engine/HostEngineProtocol.swift   the only thing the UI talks to
-      Engine/SwiftKitEngine.swift       Part A adapter over OrchardHostKit
+      Engine/SwiftKitEngine.swift       Part A adapter over OynaHostKit
       Engine/RustEngine.swift           Part B adapter over crates/host-ffi
     Resources/Info.plist, HostApp.entitlements
 ```
@@ -134,7 +134,7 @@ Part A (interim, daily use):
 
 | # | Change | Tests | Rig check |
 |---|---|---|---|
-| A1 | Split `OrchardHostKit` library + CLI `main.swift`; no behaviour change | `build.sh`; `--help`, `--encodetest`, `--selftest` locally | Tauri viewer streams from the CLI host; `--pair-device` pairs |
+| A1 | Split `OynaHostKit` library + CLI `main.swift`; no behaviour change | `build.sh`; `--help`, `--encodetest`, `--selftest` locally | Tauri viewer streams from the CLI host; `--pair-device` pairs |
 | A2 | `HostPrompter` + session callbacks in the kit; CLI implementations are the moved original code | `swift test`: fake prompter accept/reject, one-off timeout | Phase 0 typed pairing and one-off flows unchanged |
 | A3 | `App/` XcodeGen project, `HostEngineProtocol` + `SwiftKitEngine`, menu bar with Start/Stop/status; `App/build.sh` | `xcodebuild build` | App launches < 300 ms, menu opens < 50 ms, streams to Tauri |
 | A4 | Onboarding with live grant detection; "Start with this Mac" via `SMAppService.mainApp`; `device.lock` | Unit: permission state machine with injected probes | Reboot, sign in: host running without opening it |
@@ -158,7 +158,7 @@ LoginItem.swift, DeviceStoreLock.swift}`,
 `macos-host/App/Sources/HostApp/Engine/{HostEngineProtocol.swift,
 SwiftKitEngine.swift, RustEngine.swift}`,
 `macos-host/App/Resources/{Info.plist, HostApp.entitlements, Assets.xcassets}`,
-`macos-host/App/Tests/*`; `macos-host/Sources/OrchardHostKit/{HostPrompter.swift,
+`macos-host/App/Tests/*`; `macos-host/Sources/OynaHostKit/{HostPrompter.swift,
 HostCallbacks.swift}` (Part A only); `scripts/notarize-mac-host.sh`.
 
 Modified (Part A): `macos-host/Package.swift`; `Sources/OynaHost/main.swift`;
@@ -167,9 +167,9 @@ Modified (Part A): `macos-host/Package.swift`; `Sources/OynaHost/main.swift`;
 `docs/packaging.md`.
 
 Moved (A1, no content change): `macos-host/Sources/OynaHost/*.swift`
-except `main.swift` → `macos-host/Sources/OrchardHostKit/`.
+except `main.swift` → `macos-host/Sources/OynaHostKit/`.
 
-Deleted (B2): `SwiftKitEngine.swift`, `macos-host/Sources/OrchardHostKit/`,
+Deleted (B2): `SwiftKitEngine.swift`, `macos-host/Sources/OynaHostKit/`,
 `macos-host/Sources/OynaHost/` (with plan 09 M7).
 
 ## Test plan

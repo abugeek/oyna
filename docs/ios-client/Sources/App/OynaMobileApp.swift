@@ -6,7 +6,7 @@ struct OynaMobileApp: App {
     var body: some Scene {
         WindowGroup {
             ClientRootView()
-                .tint(Color.orchardAccent)
+                .tint(Color.oynaAccent)
         }
     }
 }

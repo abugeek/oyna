@@ -159,7 +159,7 @@ Enforcement:
 | M2 | `macos-host/.../CoreListener.swift` loopback proxy (`OYI2`) | Every TCP byte copied through a second socket | Engine serves TLS directly | 09 M1–M5 |
 | V1 | `src-tauri/src/stream_client.rs` → webview (WebCodecs) | Frames cross IPC into JavaScript | WinUI native path | 03, 04 |
 | V2 | `src-tauri/native-video-windows/*.cpp` Media Foundation decoder | OS framework layer that can queue (R3, R6) | D3D11VA direct | 04 M5–M6 |
-| V3 | `macos-client/.../main.swift`, `docs/ios-client/Sources/Video/VideoPresenter.swift`, `src-tauri/native-video/OrchardNativeVideo.mm`: `AVSampleBufferDisplayLayer` | Timestamp-scheduled queue before display (R6) | VideoToolbox → Metal direct present | Phase 3 native renderers |
+| V3 | `macos-client/.../main.swift`, `docs/ios-client/Sources/Video/VideoPresenter.swift`, `src-tauri/native-video/OynaNativeVideo.mm`: `AVSampleBufferDisplayLayer` | Timestamp-scheduled queue before display (R6) | VideoToolbox → Metal direct present | Phase 3 native renderers |
 | A1 | `android-client/.../ScreenHostService.kt:767` `ByteArray(info.size)` per frame | Encoder output copied into the Java heap, then JNI (R4, R7) | NDK `AMediaCodec` in Rust | after Phase 1 |
 | A2 | `android-client/.../VideoDecoder.kt:248` concatenates arrays per frame | Copy + allocation per frame (R4, R7) | NDK `AMediaCodec` in Rust | after Phase 1 |
 

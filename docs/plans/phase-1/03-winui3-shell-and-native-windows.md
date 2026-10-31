@@ -37,7 +37,7 @@ docking; command palette; store packaging; retiring Tauri.
   Ctrl/Cmd mapping.
 - Discovery: `crates/bonjour-discovery` (Tauri-free).
 - Windows host sidecar: `oyna-win-host.exe` built by
-  `scripts/prepare-win-host.js`, started by `start_orchard_windows_host`.
+  `scripts/prepare-win-host.js`, started by `start_oyna_windows_host`.
 - UniFFI: `crates/core-ffi` uses `uniffi = "0.32"`; bindings generated for Swift
   and Kotlin only. No C# anywhere, no `windows-app/`.
 
@@ -125,7 +125,7 @@ C# pointer/key ─► viewer-ffi (UniFFI) ─► mac-input-bridge mapping ─►
 - The `u64` swap-chain pointer is AddRef'd by Rust for C#; C# releases it after
   `SetSwapChain`; the presenter keeps its own reference.
 - Input events: UniFFI call per event (expected < 10 µs). If 08 measures input
-  added latency > 1 ms p95, add a C ABI `orchard_viewer_input(session, *const InputEvent)`
+  added latency > 1 ms p95, add a C ABI `oyna_viewer_input(session, *const InputEvent)`
   behind `OYNA_WINUI_FASTINPUT`.
 - Errors: `ViewerError` enum with user-facing kinds that map to the friendly
   messages already in `ui/src/lib/connectError.ts`.

@@ -20,7 +20,7 @@ Close the two actionable follow-ups from Task 24 and settle the third:
 - `FrameDecoder` records the last non-pseudo rectangle encoding (`last_frame_encoding`);
   cursor/size pseudo-rectangles do not overwrite it.
 - `encoding_label()` maps wire ids to display names (`Raw`, `CopyRect`,
-  `Zlib (lossless)`, `ZRLE`, `Apple 0x3ea (RGB565)`, `OrchardXorZstd`).
+  `Zlib (lossless)`, `ZRLE`, `Apple 0x3ea (RGB565)`, `OynaXorZstd`).
 - `StreamingMetrics.active_encoding` is updated by the session reader on each frame, and
   `SessionHandle::spawn` now sets `StreamingMetrics.transport` from the actual peer
   (`Apple Screen Sharing (RFB 3.889)`, `OynaStream (QUIC)`, or `RFB`).

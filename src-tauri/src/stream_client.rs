@@ -2085,9 +2085,9 @@ pub(crate) fn save_debug_frame(width: u32, height: u32, rgba: Vec<u8>) -> Result
         }
     }
     #[cfg(target_os = "macos")]
-    let path = std::path::PathBuf::from("/tmp/orchard-mac-frame.bmp");
+    let path = std::path::PathBuf::from("/tmp/oyna-mac-frame.bmp");
     #[cfg(not(target_os = "macos"))]
-    let path = std::env::temp_dir().join("orchard-mac-frame.bmp");
+    let path = std::env::temp_dir().join("oyna-mac-frame.bmp");
     std::fs::write(&path, &bmp).map_err(|error| format!("write {}: {error}", path.display()))?;
     Ok(path.display().to_string())
 }

@@ -70,7 +70,7 @@ pub(crate) fn append_file_log(line: &str) {
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open("/tmp/orchard-native.log")
+        .open("/tmp/oyna-native.log")
     {
         if let Err(error) = writeln!(file, "{line}") {
             tracing::warn!(?error, "writeln! failed");

@@ -333,7 +333,7 @@ cargo run -p oyna-policy --example replay -- \
 ```
 
 The traces live under `crates/stream-policy/traces/`. `scripts/android-policy-trace.py`
-turns an `adb logcat -v time -s OrchardStats OynaMobile` capture into the
+turns an `adb logcat -v time -s OynaStats OynaMobile` capture into the
 same JSON format, so a new loss run can be replayed without hand editing.
 
 The 2.4 GHz loss trace starts at 1080p60, steps to 1080p30 within the first

@@ -13,7 +13,7 @@ use tokio::sync::Mutex;
 
 use device::DeviceState;
 use host::{HostManager, HostStatus, StartHostRequest};
-use oyna_bonjour_discovery::{OrchardHost, scan_orchard_hosts};
+use oyna_bonjour_discovery::{OynaHost, scan_oyna_hosts};
 use oyna_mac_input_bridge::{MacInputBridge, MacInputConfig};
 use oyna_screen_capture::{DisplayInfo, exclude_window_from_capture};
 use tauri::Manager;
@@ -27,10 +27,10 @@ struct AppState {
 /// Finds Macs advertising the OynaStream host (`_oyna._tcp`), so the
 /// beta overlay can offer a one-click connection instead of an IP address.
 #[tauri::command]
-async fn discover_oyna_hosts(timeout_ms: Option<u64>) -> Result<Vec<OrchardHost>, String> {
+async fn discover_oyna_hosts(timeout_ms: Option<u64>) -> Result<Vec<OynaHost>, String> {
     let timeout = timeout_ms.unwrap_or(1500);
     // mDNS browsing uses a blocking receive loop; keep it off the async worker.
-    let results = tauri::async_runtime::spawn_blocking(move || scan_orchard_hosts(timeout))
+    let results = tauri::async_runtime::spawn_blocking(move || scan_oyna_hosts(timeout))
         .await
         .map_err(|error| format!("discovery scan failed: {error}"))?;
     tracing::info!(count = results.len(), "OynaStream discovery scan completed");
@@ -214,10 +214,10 @@ fn main() {
             }
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             {
-                let marker = std::env::temp_dir().join("orchard-auto-stream");
+                let marker = std::env::temp_dir().join("oyna-auto-stream");
                 let auto_stream = std::env::var("OYNA_AUTO_STREAM").is_ok_and(|value| value == "1")
                     || marker.exists()
-                    || std::path::Path::new("/tmp/orchard-auto-stream").exists();
+                    || std::path::Path::new("/tmp/oyna-auto-stream").exists();
                 app_log::append(&format!("setup auto_stream={auto_stream}"));
                 if auto_stream {
                     if let Some(window) = app.get_webview_window("main") {

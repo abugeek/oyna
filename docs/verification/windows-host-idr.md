@@ -25,7 +25,7 @@ workspace uses it through `[patch.crates-io]`.
 
 Method: view-only Windows host on this PC (`--port 5951 --view-only`), a tile in the
 Tauri app on H.264, a hook on `EncodedVideoChunk` that parses the Annex-B NAL types,
-and three `request_orchard_keyframe` calls two seconds apart over about 17 s.
+and three `request_oyna_keyframe` calls two seconds apart over about 17 s.
 
 | Build | Chunks flagged keyframe | Of those, real IDR (NAL 5) |
 | --- | --- | --- |

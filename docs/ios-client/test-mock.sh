@@ -13,7 +13,7 @@ for port in (15901, 15902, 15903, 15904, 15905, 15907, 15908, 15909):
 PY
 bash docs/ios-client/build.sh
 bash macos-host/build.sh
-FIXTURE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/orchard-mobile-tests.XXXXXX")
+FIXTURE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/oyna-mobile-tests.XXXXXX")
 FIXTURE_PIDS=()
 cleanup() {
   for fixture_pid in ${FIXTURE_PIDS[@]+"${FIXTURE_PIDS[@]}"}; do kill "$fixture_pid" 2>/dev/null || true; done

@@ -56,7 +56,7 @@ udp dgram=1035 nack=0 unack=0
 ### Windows PC ↔ macOS host (Mac mini, real hardware)
 
 - macOS host built with generated UniFFI Swift bindings, started with
-  `--device-dir /tmp/orchard-device --pair-device --accept-pairing --mock-stream`.
+  `--device-dir /tmp/oyna-device --pair-device --accept-pairing --mock-stream`.
 - The headless Keychain was unavailable over SSH, so the core used the mode-0600
   `wrapping.key` fallback.
 - Windows probe `pair_remote.rs` paired (`578122`) and received video over
@@ -149,7 +149,7 @@ refused trust record: trust: the device was revoked
 ## One-off access, headless approvals, Android host and iOS
 
 - **One-off viewer (Android).** A fresh macOS host
-  (`--device-dir /tmp/orchard-once-host2 --pair-device --accept-pairing
+  (`--device-dir /tmp/oyna-once-host2 --pair-device --accept-pairing
   --mock-stream`) logged `one-off access request from an unknown device at
   192.168.1.10`, then `one-off session with 192.168.1.10: view only, one hour at
   most`. The Honor app started with `--ez oneOff true` showed
@@ -229,7 +229,7 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   The Honor then showed `H.264 1280x720@60 TCP media`.
 - **iOS adoption (simulator).** The `docs/ios-client` app against the Mac host
   paired by comparison, opened device TLS, synchronised trust and streamed:
-  `OrchardAvSync` lines reported audio/video offsets within about 6 ms and no
+  `OynaAvSync` lines reported audio/video offsets within about 6 ms and no
   dropped frames. The same app and `apple-client-core` code builds for the iOS
   device destination; installing on the physical iPhone/iPad needs the Mac's
   login keychain unlocked:
@@ -282,7 +282,7 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   `a trusted device approved one-off access`, and the Honor showed
   `H.264 1280x720@60 TCP media`.
 - **Desktop GUI click-through.** The Tauri app was rebuilt (the first release
-  binary was stale and reported `Command pair_orchard_device not found`). In
+  binary was stale and reported `Command pair_oyna_device not found`). In
   the rebuilt app, Command Palette -> Add Remote Device -> Pair this device
   showed the compare modal (`573 726`), matched, and connected after the Windows
   Hello PIN. The session panel showed `1280×720 · H264 · 4ms`, and the Mac host
@@ -293,7 +293,7 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   Android's one-off socket timeout was raised to match.
 - **Room admin PIN.** The Android host stores a salted SHA-256 PIN and requires
   it before clearing room pairings. The PIN-set dialog was exercised on the
-  emulator (`roomPinSalt`/`roomPinHash` appeared in `orchard_host` preferences).
+  emulator (`roomPinSalt`/`roomPinHash` appeared in `oyna_host` preferences).
   The clear flow was then driven by hand: a wrong PIN showed "Wrong room admin
   PIN." and left the room store untouched; the right PIN showed
   "Cleared 0 room pairing(s)." and created `files/room/identity.sealed` and

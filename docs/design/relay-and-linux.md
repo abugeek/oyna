@@ -51,7 +51,7 @@ port forwarding, and run hosts/viewers on Linux.
     client, so it is design work, not a patch.
   - **Open:** the same token is shared by all viewers of a host, so a relay cannot
     tell viewers apart cryptographically. Per-viewer tokens would fix this.
-- Crate `orchard-rendezvous` (server) and client module in `oyna-transport`.
+- Crate `oyna-rendezvous` (server) and client module in `oyna-transport`.
 - Abuse limits: per-account rate limits, relay bandwidth quotas, host consent
   still enforced host-side (`--require-consent`).
 - Hosting: one small VM is enough for rendezvous; relay scales with traffic.

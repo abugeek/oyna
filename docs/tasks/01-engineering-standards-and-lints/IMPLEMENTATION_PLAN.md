@@ -31,7 +31,7 @@ To support both **Client (Viewer)** and **Host (Server)** modes across **Windows
 flowchart TD
     UI["ui/ (React 19 + TypeScript Strict + WebGPU)"]
     TAURI["src-tauri/ (Application Shell, IPC Commands, OS Window Lifecycle)"]
-    CORE_TYPES["crates/orchard-core (Shared Domain Models, Peer Identity, Telemetry, Config)"]
+    CORE_TYPES["crates/core (Shared Domain Models, Peer Identity, Telemetry, Config)"]
     DISCOVERY["crates/bonjour-discovery (mDNS + Subnet Prober + Interface Filter)"]
     INPUT["crates/mac-input-bridge -> crates/input-bridge (Cross-OS Keymap, Hooks, Injector)"]
     RFB["crates/rfb-protocol (RFB 3.8 Client & Server, ARD Auth, Encoders & Decoders)"]

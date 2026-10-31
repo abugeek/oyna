@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Convert Android `OrchardStats` logcat lines into a stream-policy trace.
+"""Convert Android `OynaStats` logcat lines into a stream-policy trace.
 
 Example:
-  adb logcat -v time -s OrchardStats OrchardMobile > android.log
+  adb logcat -v time -s OynaStats OynaMobile > android.log
   python scripts/android-policy-trace.py --input android.log \
     --output crates/stream-policy/traces/android-2.4ghz-loss.json \
     --name "Honor TFY-LX1 · 2.4 GHz channel 11 · concurrent download"
@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 LINE = re.compile(
-    r"^(?P<date>\d{2}-\d{2}) (?P<time>\d{2}:\d{2}:\d{2}\.\d{3}) .*OrchardStats.*?: (?P<body>.*)$"
+    r"^(?P<date>\d{2}-\d{2}) (?P<time>\d{2}:\d{2}:\d{2}\.\d{3}) .*OynaStats.*?: (?P<body>.*)$"
 )
 FIELD = re.compile(r"(\w+)=([^\s]+)")
 

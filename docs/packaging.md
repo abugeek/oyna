@@ -31,7 +31,7 @@ Notes:
 - Screen Recording and Accessibility are granted by the user per binary path and
   signature. A stable signature keeps those grants across updates, which is the
   main reason to sign the bundled host.
-- To sign the host locally for testing, set `ORCHARD_CODESIGN_IDENTITY` before
+- To sign the host locally for testing, set `OYNA_CODESIGN_IDENTITY` before
   `macos-host/build.sh`.
 
 ## Windows (no certificate yet)

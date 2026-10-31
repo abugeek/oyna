@@ -11,7 +11,7 @@ enum DebugLog {
         let line = "\(Date().timeIntervalSince1970) \(message)\n"
         lock.lock()
         defer { lock.unlock() }
-        let url = URL.documentsDirectory.appending(path: "orchard-debug.log")
+        let url = URL.documentsDirectory.appending(path: "oyna-debug.log")
         if let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }
             _ = try? handle.seekToEnd()

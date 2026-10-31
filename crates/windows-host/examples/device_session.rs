@@ -84,7 +84,7 @@ fn hello(udp_port: u16, session: u32) -> Vec<u8> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let base = std::env::temp_dir().join(format!("orchard-device-probe-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("oyna-device-probe-{}", std::process::id()));
     let host = runtime(&base.join("host"), "Probe Host");
     let viewer = runtime(&base.join("viewer"), "Probe Viewer");
     {

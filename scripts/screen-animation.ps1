@@ -8,7 +8,7 @@
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-$logPath = Join-Path $env:TEMP 'orchard-motion.log'
+$logPath = Join-Path $env:TEMP 'oyna-motion.log'
 "starting" | Set-Content $logPath
 
 try {

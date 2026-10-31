@@ -19,7 +19,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 if (-not $LogPath) {
-    $LogPath = Join-Path $env:TEMP "orchard-latency-flash.csv"
+    $LogPath = Join-Path $env:TEMP "oyna-latency-flash.csv"
 }
 
 # Build a short, faded 1 kHz click in memory. It is only used as an onset

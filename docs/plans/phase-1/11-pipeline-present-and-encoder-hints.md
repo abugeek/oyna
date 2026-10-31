@@ -27,7 +27,7 @@ Windows virtual display through IddCx (Phase 2, owner decision).
 - Encoders return whole frames (NVENC `try_lock` of the full bitstream in
   `capture.rs`; VideoToolbox output callback per frame).
 - The Windows presenter blits through `ID3D11VideoProcessor` into a BGRA
-  swap chain (`OrchardNativeVideoWindows.cpp`); plan 04 keeps that path as the
+  swap chain (`OynaNativeVideoWindows.cpp`); plan 04 keeps that path as the
   baseline.
 - Rate control: VideoToolbox `DataRateLimits` over a 1 s window
   (`Encoder.swift` `dataRateLimits`); NVENC preset defaults in `capture.rs`.

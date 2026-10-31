@@ -184,8 +184,8 @@ line; their records land as docs. The first three production commits:
    runs. Check: script self-tests on recorded fixtures; baseline numbers for
    today's Tauri viewer and Swift/Windows hosts recorded in
    `docs/verification/data/phase-1/baseline/`.
-2. **`macos-host: split OrchardHostKit library from the CLI`** (01-A1). Move
-   every file except `main.swift` into `Sources/OrchardHostKit`, make the types
+2. **`macos-host: split OynaHostKit library from the CLI`** (01-A1). Move
+   every file except `main.swift` into `Sources/OynaHostKit`, make the types
    the CLI uses `public`, leave `main.swift` as the CLI. No behaviour change.
    Check (local): `macos-host/build.sh`, then `--help`, `--encodetest`, `--selftest`;
    on the rig, the Tauri viewer streams from the CLI host as before.

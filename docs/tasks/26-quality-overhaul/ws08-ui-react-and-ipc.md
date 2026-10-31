@@ -97,7 +97,7 @@ In `MacViewport.tsx`:
   `warnOnReject`. Don't blanket-change them.
 - Mojibake (`â€¦`, `Ã—`, `Â±`): restore the intended characters (`…`, `×`, `±`), and make
   sure the file is saved as UTF-8. Search all of `ui/src`.
-- Duplicate IPC types in `StreamView.tsx` (`StreamInfo`, `StreamMetrics`, `OrchardHost`):
+- Duplicate IPC types in `StreamView.tsx` (`StreamInfo`, `StreamMetrics`, `OynaHost`):
   import them from `types/ipc.ts`.
 
 ### 5. Ratchet the lint and compiler settings (TOOL-02), in green steps

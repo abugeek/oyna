@@ -6,7 +6,7 @@ import Testing
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["OYNA_PAIRED_TEST"] == "1"))
 struct PairedIntegrationTests: Sendable {
     @Test func validKeyDecryptsVideoAndWrongKeyIsRejected() async throws {
-        let path = ProcessInfo.processInfo.environment["OYNA_PAIRING_FILE"] ?? "/tmp/orchard-pairing.key"
+        let path = ProcessInfo.processInfo.environment["OYNA_PAIRING_FILE"] ?? "/tmp/oyna-pairing.key"
         let code = try String(contentsOfFile: path, encoding: .utf8)
         let key = try #require(PairingCode.key(from: code))
         let data = try await probe(key: key)
@@ -51,7 +51,7 @@ struct PairedIntegrationTests: Sendable {
             catch { return }
         }
         defer { timer.cancel(); connection.cancel() }
-        connection.start(queue: DispatchQueue(label: "orchard.paired.integration"))
+        connection.start(queue: DispatchQueue(label: "oyna.paired.integration"))
         for try await response in responses { return response }
         throw CocoaError(.fileReadUnknown)
     }

@@ -76,7 +76,7 @@ export function OynaMark({ size = 28, glow = true, className = "", ...props }: B
           opacity={0.32}
         />
 
-        {/* The Orchard Leaf Core Outline */}
+        {/* The Oyna Leaf Core Outline */}
         <path
           d="M 124 388 C 134 264, 248 132, 388 124 C 378 248, 264 380, 124 388 Z"
           fill="none"
@@ -177,7 +177,7 @@ export function OynaLogo({
               color: "#f8fafc",
             }}
           >
-            Orchard<span style={{ color: "#10b981", fontWeight: 600 }}>Pane</span>
+            Oyna
           </span>
           {badge && (
             <span
@@ -215,6 +215,3 @@ export function OynaLogo({
     </div>
   );
 }
-
-export const OrchardLogo = OynaLogo;
-export const OrchardMark = OynaMark;

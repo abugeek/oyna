@@ -2,7 +2,7 @@
 
 ## 1. Crate Dependency Rules & Layering Boundaries
 1. **Hexagonal Architecture**:
-   - `crates/orchard-core` / domain crates MUST NOT depend on `tauri` or UI libraries.
+   - `crates/core` / domain crates MUST NOT depend on `tauri` or UI libraries.
    - All networking, decoding, input conversion, and discovery logic must be testable via standard `cargo test` without a windowing runtime.
 2. **IPC Typing**:
    - Every Tauri command and event payload must have matching TypeScript contracts defined in `ui/src/types/ipc.ts`.

@@ -39,7 +39,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         started = Date()
         do {
             let v = try NWListener(using: .tcp, on: 5905)
-            v.service = NWListener.Service(name: "OrchardSpike", type: "_oynaspike._tcp")
+            v.service = NWListener.Service(name: "OynaSpike", type: "_oynaspike._tcp")
             v.newConnectionHandler = { [weak self] connection in
                 guard let self else { return }
                 connection.start(queue: self.queue)

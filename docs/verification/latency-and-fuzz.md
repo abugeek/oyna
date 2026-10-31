@@ -22,7 +22,7 @@ time, plus the client speaker for A/V skew.
 On the Windows host:
 
 ```powershell
-.\scripts\latency-flash.ps1 -IntervalMs 500 -Beep -LogPath "$env:TEMP\orchard-flash.csv"
+.\scripts\latency-flash.ps1 -IntervalMs 500 -Beep -LogPath "$env:TEMP\oyna-flash.csv"
 ```
 
 Connect the viewer over the transport under test and start recording before the
@@ -34,7 +34,7 @@ first flash. Stop after at least 30 host/client flash pairs.
 python -m pip install numpy opencv-python
 python scripts\measure-latency.py capture.mp4 --fps 240 `
   --host-roi 0,0,960,540 --client-roi 960,0,960,540 `
-  --json "$env:TEMP\orchard-latency.json"
+  --json "$env:TEMP\oyna-latency.json"
 ```
 
 `--host-roi` and `--client-roi` are `x,y,width,height` in camera pixels. If they

@@ -47,7 +47,7 @@ Auto can select AV1.
 The Mac mini test used a loopback TCP proxy because a locked SSH GUI session
 could not grant Local Network permission to the development bundle. The native
 presenter was still the real VideoToolbox path; the opt-in probe decoded the
-same samples a second time and wrote `/tmp/orchard-native-probe.bmp`.
+same samples a second time and wrote `/tmp/oyna-native-probe.bmp`.
 
 An early 1280x720@60 UDP session lost one sender-side frame and AV1 concealed
 the broken reference chain, leaving corrupt deltas without a decoder error.

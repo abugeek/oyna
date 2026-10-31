@@ -23,13 +23,13 @@ Because release builds configure `panic = "abort"` (`Cargo.toml`), any panicking
 
 A hostile or compromised viewer (authenticated or unauthenticated) can attempt to crash the host, exhaust memory/slots, or escape permission boundaries:
 
-- **Allocation bombs:** Sending a multi-gigabyte `u32` length prefix in RFB `ClientCutText` (msg 6), `FileChunk` (msg 251), `OrchardWireControl` (msg 252), `SetEncodings` (msg 2), or an `OYN1` packet header.
+- **Allocation bombs:** Sending a multi-gigabyte `u32` length prefix in RFB `ClientCutText` (msg 6), `FileChunk` (msg 251), `OynaWireControl` (msg 252), `SetEncodings` (msg 2), or an `OYN1` packet header.
   - *Mitigation:* `read_bounded` in `crates/rfb-protocol/src/server.rs` checks every wire length against `MAX_CUT_TEXT_LEN` (1 MiB), `MAX_FILE_CHUNK_LEN` (4 MiB), and `MAX_WIRE_CONTROL_LEN` (64 KiB) in `crates/rfb-protocol/src/limits.rs` **before** allocating, and returns `RfbError::MessageTooLarge` to close the session. `SetEncodings` uses `checked_mul(4)`. `OYN1` `read_packet` in `crates/windows-host/src/protocol.rs` caps payloads at 16 MiB and clipboard writes at `CLIPBOARD_LIMIT` (64 KiB).
-- **Stream desynchronization (clamping attack):** Sending an `OrchardWireControl` (msg 252) payload larger than 64 KiB so a server that clamps the read length parses the leftover tail bytes as new `KeyEvent`/`PointerEvent` messages (RUST-08).
+- **Stream desynchronization (clamping attack):** Sending an `OynaWireControl` (msg 252) payload larger than 64 KiB so a server that clamps the read length parses the leftover tail bytes as new `KeyEvent`/`PointerEvent` messages (RUST-08).
   - *Mitigation:* `crates/rfb-protocol/src/server.rs` never clamps client messages; `read_bounded` rejects oversized lengths and closes the socket.
 - **Slot starvation (slowloris):** Opening `--max-viewers` (default 4) idle TCP connections and never sending a handshake or hello (RUST-10).
   - *Mitigation:* `crates/rfb-protocol/src/server.rs` wraps `server_handshake` in `HANDSHAKE_TIMEOUT` (10 s) and client reads in `DEFAULT_IDLE_TIMEOUT` (60 s, `crates/rfb-protocol/src/limits.rs`). `crates/windows-host/src/host.rs` guards slot ownership with the RAII `ViewerSlot` guard, bounds TLS pairing with `AUTH_TIMEOUT` (10 s), bounds the initial hello with `HELLO_TIMEOUT` (10 s), bounds busy rejections to 5 s, and enforces `IDLE_TIMEOUT` (15 s) once keepalives (`TYPE_PING` or `TYPE_FEEDBACK`) are observed.
-- **Control channel flooding:** Flooding `OrchardWireControl::Ping` to block the reader loop.
+- **Control channel flooding:** Flooding `OynaWireControl::Ping` to block the reader loop.
   - *Mitigation:* `crates/rfb-protocol/src/server.rs` enqueues pong replies over a bounded 16-slot channel via `pong_tx.try_send`, dropping excess probes without stalling the reader.
 
 ---
@@ -71,7 +71,7 @@ Once paired, a `PairingKey` (`crates/pairing/src/lib.rs`) stores the 32-byte `SH
 
 ## 5. What View-Only Guarantees
 
-- **RFB Server (`crates/rfb-protocol/src/server.rs`):** Every client message is fully read and length-checked by `read_client_message` *before* checking `GuestInfo::view_only` (`handle_client_session`). When `is_view_only && message.requires_control()` holds, the server drops `Key` (4), `Pointer` (5), `CutText` (6), `FileChunk` (251), and `OrchardWireControl::{SetQualityMode, SwitchDisplay}` (252). A view-only guest may only send stream-local messages (`SetPixelFormat`, `SetEncodings`, `FramebufferUpdateRequest`, `EnableContinuousUpdates`, and `OrchardWireControl::Ping`).
+- **RFB Server (`crates/rfb-protocol/src/server.rs`):** Every client message is fully read and length-checked by `read_client_message` *before* checking `GuestInfo::view_only` (`handle_client_session`). When `is_view_only && message.requires_control()` holds, the server drops `Key` (4), `Pointer` (5), `CutText` (6), `FileChunk` (251), and `OynaWireControl::{SetQualityMode, SwitchDisplay}` (252). A view-only guest may only send stream-local messages (`SetPixelFormat`, `SetEncodings`, `FramebufferUpdateRequest`, `EnableContinuousUpdates`, and `OynaWireControl::Ping`).
 - **Windows Host (`crates/windows-host/src/host.rs`, `crates/input-injector/src/lib.rs`):** `authorize_viewer` combines `--view-only` and the local operator's consent prompt (`crates/windows-host/src/consent.rs`) into `GuestPermission { allow_mouse, allow_keyboard, allow_clipboard }`. `InputInjector` refuses pointer, relative-mouse, scroll, and keyboard synthesis when the corresponding flag is `false`, and `serve_client` blocks `TYPE_GAMEPAD`, `TYPE_CLIPBOARD`, and `CONTROL_CLIPBOARD_READ`. *(RUST-15, fixed in WS-05b: a view-only `OYN1` guest may send only `CONTROL_REQUEST_KEYFRAME` and `CONTROL_REQUEST_CAPABILITIES`. `CONTROL_SET_BITRATE`, `CONTROL_SET_FPS`, `CONTROL_AUDIO` and `CONTROL_CLIPBOARD_READ` are dropped by `view_only_control_allowed` in `crates/windows-host/src/protocol.rs`, enforced in `handle_control` and `handle_audio_control`.)*
 
 ---

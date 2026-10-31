@@ -31,8 +31,8 @@ changes; host → viewer transfers.
 - **Win/Alt-Tab capture:** `src-tauri/src/win_keyboard_hook.rs` (low-level hook).
 - **Clipboard:** OYN1 type 14 UTF-8 text, `CLIPBOARD_LIMIT` 65,536
   (`crates/windows-host/src/protocol.rs:47`); viewer asks with control 23
-  `clipboardRead`; Tauri commands `request_orchard_clipboard`,
-  `send_orchard_clipboard`, `write_local_clipboard` (manual, not automatic).
+  `clipboardRead`; Tauri commands `request_oyna_clipboard`,
+  `send_oyna_clipboard`, `write_local_clipboard` (manual, not automatic).
   Mac side `HostClipboard.swift` (14 lines). Permission `clipboard` exists in Phase 0.
 - **File transfer:** none on the wire. `ui/src/components/FileDropOverlay.tsx`
   is UI only; `FileChunk` in `crates/oyna-stream/src/protocol.rs:143` is not
@@ -129,7 +129,7 @@ Rules (enforced by the sans-IO `FileReceiver` / `FileSender` state machines):
   UTF-8; normalise to NFC; on the Mac, also refuse names that collide
   case-insensitively within one offer. The viewer pre-checks to give a nice error.
 - **Writing (host):** destination `~/Downloads/Oyna/` (created 0700).
-  Partial file `.<name>.orchardpart-<id>` opened with
+  Partial file `.<name>.oynapart-<id>` opened with
   `open(O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW|O_CLOEXEC, 0600)` relative to the
   destination directory fd (`openat`), so a symlinked component cannot redirect
   it. On completion `fsync`, set `com.apple.quarantine` (agent name
