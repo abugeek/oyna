@@ -10,7 +10,7 @@
 
 use std::fs;
 
-use orchardpane_policy::{
+use oyna_policy::{
     Capabilities, Codec, CodecCapability, Intent, Measurements, Mode, Policy, Reason, Thermal,
 };
 use serde::Deserialize;

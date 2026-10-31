@@ -1,5 +1,5 @@
 [package]
-name = "orchardpane-input-injector"
+name = "oyna-input-injector"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

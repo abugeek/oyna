@@ -13,10 +13,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use orchardpane_core::{Emblem, Permissions, Platform, StoreMode};
+use oyna_core::{Emblem, Permissions, Platform, StoreMode};
 #[cfg(windows)]
-use orchardpane_device::DpapiKeyStore;
-use orchardpane_device::{
+use oyna_device::DpapiKeyStore;
+use oyna_device::{
     DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest, connect_session, pair_with,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,16 +27,16 @@ use tokio::net::TcpStream;
 struct NoPromptKeyStore(DpapiKeyStore);
 
 #[cfg(windows)]
-impl orchardpane_core::KeyStore for NoPromptKeyStore {
-    fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, orchardpane_core::KeyStoreError> {
+impl oyna_core::KeyStore for NoPromptKeyStore {
+    fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, oyna_core::KeyStoreError> {
         self.0.seal(plaintext)
     }
 
-    fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, orchardpane_core::KeyStoreError> {
+    fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, oyna_core::KeyStoreError> {
         self.0.unseal(sealed)
     }
 
-    fn authenticate(&self, _reason: &str) -> Result<(), orchardpane_core::KeyStoreError> {
+    fn authenticate(&self, _reason: &str) -> Result<(), oyna_core::KeyStoreError> {
         // Rig probe: a person approved the comparison when pairing.
         Ok(())
     }
@@ -60,7 +60,7 @@ impl PairingPrompt for Accept {
 
 fn packet(kind: u8, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(16 + payload.len());
-    out.extend_from_slice(b"OPV1");
+    out.extend_from_slice(b"OYN1");
     out.push(kind);
     out.push(0);
     out.extend_from_slice(&[0, 0]);
@@ -103,7 +103,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(windows))]
     let runtime = Arc::new(DeviceRuntime::open(
         &dir,
-        Arc::new(orchardpane_core::testing::MemoryKeyStore::new()),
+        Arc::new(oyna_core::testing::MemoryKeyStore::new()),
         StoreMode::Personal,
         "Approver",
         Platform::Windows,

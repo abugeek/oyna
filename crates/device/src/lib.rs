@@ -25,7 +25,7 @@ mod viewer;
 #[cfg(test)]
 mod tests;
 
-use orchardpane_core::{GateError, PairingError, SessionError, TrustError};
+use oyna_core::{GateError, PairingError, SessionError, TrustError};
 
 pub use approval::{ApprovalHub, default_approval_permissions};
 pub use host::{Accepted, HostAcceptor, LegacyAccepted, OneOffAccepted, SessionAccepted};
@@ -42,7 +42,7 @@ pub enum DeviceError {
     #[error("TLS: {0}")]
     Tls(#[from] rustls::Error),
     #[error("device identity: {0}")]
-    Identity(#[from] orchardpane_core::Error),
+    Identity(#[from] oyna_core::Error),
     #[error("pairing: {0}")]
     Pairing(#[from] PairingError),
     #[error("trust: {0}")]
@@ -52,7 +52,7 @@ pub enum DeviceError {
     #[error("pairing offer: {0}")]
     Offer(#[from] GateError),
     #[error("pinned-code handshake: {0}")]
-    Legacy(#[from] orchardpane_pairing::PairingError),
+    Legacy(#[from] oyna_pairing::PairingError),
     #[error("no pairing offer is open on this device")]
     NoOffer,
     #[error("the pairing was declined")]

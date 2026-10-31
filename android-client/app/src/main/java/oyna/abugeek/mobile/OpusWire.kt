@@ -10,7 +10,7 @@ import java.nio.ByteOrder
 object OpusWire {
     const val ENCODING_OPUS = 2
     const val MAX_PACKET_BYTES = 1275
-    /** Prefix of a frame popped from the Rust receiver, see [Opv2Receiver.popAudio]. */
+    /** Prefix of a frame popped from the Rust receiver, see [Oyn2Receiver.popAudio]. */
     const val OPV2_AUDIO_PREFIX = 24
 
     class TcpPacket(
@@ -78,7 +78,7 @@ object OpusWire {
         )
     }
 
-    /** Parses a frame from [Opv2Receiver.popAudio]. */
+    /** Parses a frame from [Oyn2Receiver.popAudio]. */
     fun parseOpv2(raw: ByteArray): Opv2Frame? {
         if (raw.size <= OPV2_AUDIO_PREFIX || (raw[21].toInt() and 0xFF) != ENCODING_OPUS) {
             return null

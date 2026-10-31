@@ -1,23 +1,23 @@
 //! Consolidated Low-Latency Windows Host Session Manager for OrchardPane
 //!
-//! Powered directly by `orchardpane_windows_host`:
+//! Powered directly by `oyna_windows_host`:
 //! - ScreenCaptureKit / DXGI + Hardware NVENC (H.264/HEVC/AV1)
 //! - OPV2 (UDP + FEC + pacing) and OPV1 (TCP)
 //! - WASAPI loopback audio + Opus
-//! - mDNS Bonjour auto-advertisement (`_orchardpane._tcp`)
+//! - mDNS Bonjour auto-advertisement (`_oyna._tcp`)
 //! - In-process Tokio task execution (no external .exe required)
 
 use std::sync::Arc;
 
-use orchardpane_screen_capture::{DisplayInfo, enumerate_displays, exclude_window_from_capture};
+use oyna_screen_capture::{DisplayInfo, enumerate_displays, exclude_window_from_capture};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
 use crate::device::DeviceState;
-use orchardpane_device::HostAcceptor;
-use orchardpane_pairing::HostIdentity;
+use oyna_device::HostAcceptor;
+use oyna_pairing::HostIdentity;
 
 /// How a viewer proves it may connect to this host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,7 +42,7 @@ fn host_pairing_key_file(app: &AppHandle) -> Result<std::path::PathBuf, String> 
 
 /// The long pairing code for `key_file`, creating the identity on first use.
 fn host_pairing_code(key_file: &std::path::Path) -> Result<String, String> {
-    orchardpane_pairing::HostIdentity::load_or_create(key_file)
+    oyna_pairing::HostIdentity::load_or_create(key_file)
         .map(|identity| identity.pairing_code())
         .map_err(|error| format!("pairing identity: {error}"))
 }
@@ -71,7 +71,7 @@ fn build_device_acceptor(
         Ok(Some(Arc::new(HostAcceptor::new(
             runtime,
             legacy,
-            Arc::new(orchardpane_windows_host::device::WindowsPairingPrompt { show_only: false }),
+            Arc::new(oyna_windows_host::device::WindowsPairingPrompt { show_only: false }),
         ))))
     }
 
@@ -254,7 +254,7 @@ impl HostManager {
                 .bitrate_kbps
                 .unwrap_or(if is_game { 80_000 } else { 50_000 });
             let encode_quality = !is_game;
-            let args = orchardpane_windows_host::HostArgs {
+            let args = oyna_windows_host::HostArgs {
                 bind: "0.0.0.0".to_string(),
                 port: bound_port,
                 fps,
@@ -278,8 +278,7 @@ impl HostManager {
             let app_clone = app.clone();
             let task_handle = tokio::spawn(async move {
                 tracing::info!(bound_port, "Consolidated Windows Host task started");
-                if let Err(e) = orchardpane_windows_host::run_with_shutdown(args, shutdown_rx).await
-                {
+                if let Err(e) = oyna_windows_host::run_with_shutdown(args, shutdown_rx).await {
                     tracing::error!(error = %e, "Windows Host ended with error");
                 }
                 let _ = app_clone.emit("host-stopped", ());

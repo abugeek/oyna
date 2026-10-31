@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use serde::{Deserialize, Serialize};
 
-pub const ORCHARD_MDNS_SERVICE: &str = "_orchardpane._tcp.local.";
+pub const ORCHARD_MDNS_SERVICE: &str = "_oyna._tcp.local.";
 
 /// Stop a daemon and wait for its shutdown acknowledgement.
 ///
@@ -128,7 +128,7 @@ pub fn get_host_addresses() -> Vec<HostAddressInfo> {
 pub fn clean_service_fullname(fullname: &str) -> String {
     let clean = fullname
         .trim_end_matches('.')
-        .trim_end_matches("._orchardpane._tcp.local")
+        .trim_end_matches("._oyna._tcp.local")
         .trim_end_matches('.');
     if clean.is_empty() {
         fullname.to_string()
@@ -186,7 +186,7 @@ pub struct OrchardHost {
     pub features: Vec<String>,
 }
 
-/// Browses `_orchardpane._tcp`, the service OrchardStream hosts advertise.
+/// Browses `_oyna._tcp`, the service OrchardStream hosts advertise.
 pub fn scan_orchard_hosts(timeout_ms: u64) -> Vec<OrchardHost> {
     let local_ips = get_local_ip_set();
     let mut hosts: Vec<OrchardHost> = Vec::new();
@@ -380,7 +380,7 @@ mod tests {
     #[test]
     fn test_clean_service_fullname() {
         assert_eq!(
-            clean_service_fullname("Studio-PC._orchardpane._tcp.local."),
+            clean_service_fullname("Studio-PC._oyna._tcp.local."),
             "Studio-PC"
         );
     }

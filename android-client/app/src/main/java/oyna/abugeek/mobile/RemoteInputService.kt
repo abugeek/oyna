@@ -99,7 +99,7 @@ class RemoteInputService : AccessibilityService() {
 
     companion object {
         @Volatile var instance: RemoteInputService? = null
-        private const val TAG = "OrchardInput"
+        private const val TAG = "OynaInput"
         private const val ACTION_MOVE = 0
         private const val ACTION_DOWN = 1
         private const val ACTION_UP = 2

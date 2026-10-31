@@ -3,13 +3,13 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orchardpane_core::{
+use oyna_core::{
     DeviceKind, Message, ONCE_SERVER_NAME, OfferGate, PAIRING_SERVER_NAME, PUBLIC_KEY_LEN,
     PairedPeer, PairingSession, PeerPolicy, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN,
     TrustedDevice, pairing_channel_binding, peer_public_key, server_config, session_keys,
     upgrade_channel_binding,
 };
-use orchardpane_pairing::{HostIdentity, UpgradeIdentity, authenticate_upgradable_server};
+use oyna_pairing::{HostIdentity, UpgradeIdentity, authenticate_upgradable_server};
 use rustls::server::Acceptor;
 use tokio::net::TcpStream;
 use tokio_rustls::server::TlsStream;
@@ -276,11 +276,8 @@ impl HostAcceptor {
         session.handle(self.runtime.identity(), reveal)?;
 
         let peer = confirm_and_finish(&mut tls, &mut session, &self.runtime, &*self.prompt).await?;
-        self.runtime.add_peer(
-            &peer,
-            orchardpane_core::Platform::Unknown,
-            DeviceKind::Personal,
-        )?;
+        self.runtime
+            .add_peer(&peer, oyna_core::Platform::Unknown, DeviceKind::Personal)?;
         Ok(peer)
     }
 

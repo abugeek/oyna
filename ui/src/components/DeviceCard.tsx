@@ -56,7 +56,7 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
   };
 
   const isOnline = device.connected || device.rttMs !== null;
-  const isStream = device.protocol === "orchard-stream";
+  const isStream = device.protocol === "oyna-stream";
 
   return (
     <div

@@ -5,7 +5,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use orchardpane_core::{
+use oyna_core::{
     DeviceEvent, DeviceId, DeviceKind, EMBLEM_SEED_LEN, Identity, KeyStore, Message, PairedPeer,
     PairingSession, Platform, StoreMode, TrustStore,
 };
@@ -148,14 +148,14 @@ impl DeviceRuntime {
         let records = trust.records_for(peer_key, &self.identity, now_secs())?;
         Ok(records
             .iter()
-            .map(orchardpane_core::SignedRecord::encode)
+            .map(oyna_core::SignedRecord::encode)
             .collect())
     }
 
     /// Applies one record received from a session. Receiving never asks for an
     /// unlock; the signature and the signer's trust are checked by the store.
     pub fn apply_record(&self, bytes: &[u8]) -> Result<Option<DeviceEvent>, DeviceError> {
-        let record = orchardpane_core::SignedRecord::decode(bytes)?;
+        let record = oyna_core::SignedRecord::decode(bytes)?;
         Ok(self.lock_trust()?.apply_record(&record, now_secs())?)
     }
 
@@ -180,9 +180,9 @@ impl DeviceRuntime {
     pub fn approve_request(
         &self,
         request: &[u8],
-        permissions: orchardpane_core::Permissions,
+        permissions: oyna_core::Permissions,
     ) -> Result<Vec<u8>, DeviceError> {
-        let request = orchardpane_core::ApprovalRequest::decode(request)?;
+        let request = oyna_core::ApprovalRequest::decode(request)?;
         let approval =
             self.lock_trust()?
                 .approve(&request, permissions, &self.identity, now_secs())?;
@@ -191,7 +191,7 @@ impl DeviceRuntime {
 
     /// Headless host: accepts an approval signed by a trusted device.
     pub fn apply_approval(&self, bytes: &[u8]) -> Result<DeviceEvent, DeviceError> {
-        let approval = orchardpane_core::Approval::decode(bytes)?;
+        let approval = oyna_core::Approval::decode(bytes)?;
         Ok(self.lock_trust()?.apply_approval(&approval, now_secs())?)
     }
 }
@@ -202,7 +202,7 @@ pub struct PairingRequest {
     pub peer_name: String,
     /// Six digits, the same on both screens.
     pub digits: String,
-    /// Seed of the emblem, drawn with `orchardpane_core::Emblem::from_seed`.
+    /// Seed of the emblem, drawn with `oyna_core::Emblem::from_seed`.
     pub emblem_seed: [u8; EMBLEM_SEED_LEN],
 }
 

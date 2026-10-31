@@ -7,7 +7,7 @@ export function SettingsView() {
   const c = useConsoleCopy();
   const [appearance, setAppearance] = useState<Appearance>(() => {
     try {
-      const value = localStorage.getItem("orchardpane_appearance");
+      const value = localStorage.getItem("oyna_appearance");
       return value === "light" || value === "system" ? value : "dark";
     } catch (error: unknown) {
       console.warn("Could not read appearance", error);
@@ -23,7 +23,7 @@ export function SettingsView() {
     apply();
     media.addEventListener("change", apply);
     try {
-      localStorage.setItem("orchardpane_appearance", appearance);
+      localStorage.setItem("oyna_appearance", appearance);
     } catch (error: unknown) {
       console.warn("Could not save appearance", error);
     }

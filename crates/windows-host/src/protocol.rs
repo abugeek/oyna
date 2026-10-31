@@ -6,7 +6,7 @@
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-pub const MAGIC: [u8; 4] = *b"OPV1";
+pub const MAGIC: [u8; 4] = *b"OYN1";
 pub const HEADER_SIZE: usize = 16;
 
 pub const TYPE_HELLO: u8 = 1;
@@ -56,7 +56,7 @@ pub struct Hello {
     pub fps: u16,
     pub bitrate_kbps: u32,
     pub quality: u8,
-    /// Codecs the client can hardware-decode (`orchardpane_transport::codec`
+    /// Codecs the client can hardware-decode (`oyna_transport::codec`
     /// mask). `None` for a client that predates AV1 negotiation.
     pub codec_mask: Option<u8>,
     pub udp_port: Option<u16>,
@@ -86,7 +86,7 @@ impl Hello {
             }
         }
         let codec_mask =
-            orchardpane_transport::codec::mask_from_hello(payload, flags & HELLO_FLAG_UDP != 0);
+            oyna_transport::codec::mask_from_hello(payload, flags & HELLO_FLAG_UDP != 0);
         Some(Self {
             version,
             codec,
@@ -104,7 +104,7 @@ impl Hello {
 
     /// The client asked for per-session media keys (reserved hello flag bit 2).
     pub fn wants_session_keys(self) -> bool {
-        self.flags & orchardpane_transport::HELLO_SESSION_KEYS != 0
+        self.flags & oyna_transport::HELLO_SESSION_KEYS != 0
     }
 
     pub fn use_udp(self) -> bool {
@@ -158,7 +158,7 @@ pub fn hello_ack_with_nonce(
     transport: u8,
     udp_source_port: u16,
     uplink_flags: u8,
-    session_nonce: Option<&[u8; orchardpane_transport::SESSION_NONCE_LEN]>,
+    session_nonce: Option<&[u8; oyna_transport::SESSION_NONCE_LEN]>,
 ) -> Vec<u8> {
     let mut payload = Vec::with_capacity(41);
     payload.push(status);
@@ -173,7 +173,7 @@ pub fn hello_ack_with_nonce(
     // Windows accepts absolute pointer events in desktop point space.
     payload.push(1);
     payload.extend_from_slice(&udp_source_port.to_be_bytes());
-    // Byte 24: UDP uplink capabilities (orchardpane_transport::UPLINK_NACK).
+    // Byte 24: UDP uplink capabilities (oyna_transport::UPLINK_NACK).
     // Older clients read at most 24 bytes and ignore it.
     payload.push(uplink_flags);
     if let Some(nonce) = session_nonce {

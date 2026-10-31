@@ -29,7 +29,7 @@ import javax.security.auth.x500.X500Principal
  * also keys the OPV2 UDP datagrams.
  */
 class PairingStore(context: Context) {
-    private val preferences = context.getSharedPreferences("orchard_pairing", Context.MODE_PRIVATE)
+    private val preferences = context.getSharedPreferences("oyna_pairing", Context.MODE_PRIVATE)
     private val keyStore: KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     init {
@@ -113,8 +113,8 @@ class PairingStore(context: Context) {
     }
 
     private companion object {
-        const val ALIAS = "orchardpane-host-identity-v2"
-        const val OLD_ALIAS = "orchardpane-host-identity"
+        const val ALIAS = "oyna-host-identity-v2"
+        const val OLD_ALIAS = "oyna-host-identity"
         const val KEY_TOKEN = "token"
         const val AUTH_TIMEOUT_MS = 10_000
         val MAGIC = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte())

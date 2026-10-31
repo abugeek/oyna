@@ -238,7 +238,7 @@ const en: Translations = {
   },
   devices: {
     title: "Discovered Devices",
-    subtitle: "Screen-sharing hosts and low-latency OrchardStream servers on your network.",
+    subtitle: "Screen-sharing hosts and low-latency OynaStream servers on your network.",
     searchPlaceholder: "Search devices, paste IP:port or Tailscale address…",
     filterAll: "All",
     filterMac: "macOS",
@@ -255,14 +255,14 @@ const en: Translations = {
     addManualSubtitle: "Connect directly to any IP address or hostname",
     noDevicesFound: "No devices found on this network",
     noDevicesHint:
-      "Install OrchardPane on the computer you want to control and start hosting. It will appear here on its own.",
+      "Install Oyna on the computer you want to control and start hosting. It will appear here on its own.",
     getStartedTitle: "Get started in three steps",
     getStartedHost:
-      "On the computer you want to control: open OrchardPane, go to Host, and press Start hosting.",
+      "On the computer you want to control: open Oyna, go to Host, and press Start hosting.",
     getStartedViewer:
       "On this device: wait a few seconds. The host shows up in the list. Click it to connect.",
     getStartedManual:
-      "Not showing up? Use the search box above to type its IP address, or an orchardpane:// link.",
+      "Not showing up? Use the search box above to type its IP address, or an oyna:// link.",
     rescan: "Scan Network",
     latency: "Latency",
     removeDevice: "Remove",
@@ -307,7 +307,7 @@ const en: Translations = {
     languageDesc: "Choose your interface language.",
     antiMirrorTitle: "Anti-Mirror Screen Protection",
     antiMirrorDesc:
-      "Hides the OrchardPane window from screen recordings and screenshots to avoid feedback loops.",
+      "Hides the Oyna window from screen recordings and screenshots to avoid feedback loops.",
     antiMirrorEnabled: "Enabled (Excluded from capture)",
     antiMirrorDisabled: "Disabled (Visible to screenshots)",
     audioCodec: "Audio Codec",
@@ -325,7 +325,7 @@ const en: Translations = {
     connectTitle: "Connect to Remote Device",
     connectToPeer: "Connect to",
     connectDesc:
-      "Connect to a computer running OrchardPane. Enter its address and, if the host shows one, the pairing code.",
+      "Connect to a computer running Oyna. Enter its address and, if the host shows one, the pairing code.",
     deviceLabel: "Device Label",
     deviceLabelPlaceholder: "e.g. Studio Workstation, Living Room PC, Mac Mini",
     hostnameOrIp: "Hostname or IP",
@@ -371,7 +371,7 @@ const en: Translations = {
     transferring: "Transferring to Remote Desktop",
     complete: "Complete",
     dropToTransfer: "Drop files to transfer to Remote Desktop",
-    highSpeedHint: "Direct high-speed transfer into remote Downloads folder via OrchardStream",
+    highSpeedHint: "Direct high-speed transfer into remote Downloads folder via OynaStream",
     filePayload: "File payload",
   },
   telemetry: {
@@ -471,7 +471,7 @@ const ru: Translations = {
   },
   devices: {
     title: "Найденные устройства",
-    subtitle: "Серверы удаленного доступа и OrchardStream в вашей локальной сети.",
+    subtitle: "Серверы удаленного доступа и OynaStream в вашей локальной сети.",
     searchPlaceholder: "Поиск устройств, IP:порт или адрес Tailscale…",
     filterAll: "Все",
     filterMac: "macOS",
@@ -488,14 +488,13 @@ const ru: Translations = {
     addManualSubtitle: "Подключение напрямую к любому IP-адресу или имени хоста",
     noDevicesFound: "Устройства в сети не найдены",
     noDevicesHint:
-      "Установите OrchardPane на компьютер, которым хотите управлять, и запустите хостинг. Он появится здесь сам.",
+      "Установите Oyna на компьютер, которым хотите управлять, и запустите хостинг. Он появится здесь сам.",
     getStartedTitle: "Начните за три шага",
     getStartedHost:
-      "На управляемом компьютере откройте OrchardPane, перейдите в «Хост» и нажмите «Запустить».",
+      "На управляемом компьютере откройте Oyna, перейдите в «Хост» и нажмите «Запустить».",
     getStartedViewer:
       "На этом устройстве подождите несколько секунд. Хост появится в списке. Нажмите на него.",
-    getStartedManual:
-      "Не появился? Введите его IP-адрес или ссылку orchardpane:// в поле поиска выше.",
+    getStartedManual: "Не появился? Введите его IP-адрес или ссылку oyna:// в поле поиска выше.",
     rescan: "Сканировать сеть",
     latency: "Задержка",
     removeDevice: "Удалить",
@@ -539,7 +538,7 @@ const ru: Translations = {
     languageDesc: "Выберите язык интерфейса.",
     antiMirrorTitle: "Защита от рекурсивного захвата экрана",
     antiMirrorDesc:
-      "Скрывает окно OrchardPane при записи и создании скриншотов во избежание зеркального эффекта.",
+      "Скрывает окно Oyna при записи и создании скриншотов во избежание зеркального эффекта.",
     antiMirrorEnabled: "Включено (скрыто на скриншотах)",
     antiMirrorDisabled: "Выключено (отображается на скриншотах)",
     audioCodec: "Аудиокодек",
@@ -557,7 +556,7 @@ const ru: Translations = {
     connectTitle: "Подключение к удаленному устройству",
     connectToPeer: "Подключение к",
     connectDesc:
-      "Подключитесь к компьютеру с OrchardPane. Введите его адрес и, если хост показывает код сопряжения, введите и его.",
+      "Подключитесь к компьютеру с Oyna. Введите его адрес и, если хост показывает код сопряжения, введите и его.",
     deviceLabel: "Имя устройства",
     deviceLabelPlaceholder: "например, Рабочая станция, ПК в гостиной, Mac Mini",
     hostnameOrIp: "Имя хоста или IP",
@@ -603,7 +602,7 @@ const ru: Translations = {
     transferring: "Передача на удаленный рабочий стол",
     complete: "Завершено",
     dropToTransfer: "Перетащите файлы для отправки на удаленный ПК",
-    highSpeedHint: "Прямая передача на высокой скорости в папку «Загрузки» через OrchardStream",
+    highSpeedHint: "Прямая передача на высокой скорости в папку «Загрузки» через OynaStream",
     filePayload: "Файловый пакет",
   },
   telemetry: {
@@ -703,7 +702,7 @@ const uz: Translations = {
   },
   devices: {
     title: "Aniqlangan qurilmalar",
-    subtitle: "Tarmoqdagi ekran ulashish xostlari va past kechikishli OrchardStream serverlari.",
+    subtitle: "Tarmoqdagi ekran ulashish xostlari va past kechikishli OynaStream serverlari.",
     searchPlaceholder: "Qurilmalarni qidirish, IP:port yoki Tailscale manzilini kiriting…",
     filterAll: "Barchasi",
     filterMac: "macOS",
@@ -720,14 +719,14 @@ const uz: Translations = {
     addManualSubtitle: "Istalgan IP-manzil yoki xost nomiga to‘g‘ridan-to‘g‘ri ulanish",
     noDevicesFound: "Bu tarmoqda qurilma topilmadi",
     noDevicesHint:
-      "Boshqarmoqchi bo‘lgan kompyuteringizga OrchardPane o‘rnating va hostingni yoqing. U bu yerda o‘zi paydo bo‘ladi.",
+      "Boshqarmoqchi bo‘lgan kompyuteringizga Oyna o‘rnating va hostingni yoqing. U bu yerda o‘zi paydo bo‘ladi.",
     getStartedTitle: "Uch qadamda boshlang",
     getStartedHost:
-      "Boshqariladigan kompyuterda OrchardPane’ni oching, Host bo‘limiga o‘ting va Start hosting tugmasini bosing.",
+      "Boshqariladigan kompyuterda Oyna’ni oching, Host bo‘limiga o‘ting va Start hosting tugmasini bosing.",
     getStartedViewer:
       "Bu qurilmada bir necha soniya kuting. Host ro‘yxatda paydo bo‘ladi. Unga bosing.",
     getStartedManual:
-      "Ko‘rinmayaptimi? Yuqoridagi qidiruv maydoniga IP manzil yoki orchardpane:// havolasini kiriting.",
+      "Ko‘rinmayaptimi? Yuqoridagi qidiruv maydoniga IP manzil yoki oyna:// havolasini kiriting.",
     rescan: "Tarmoqni yangilash",
     latency: "Kechikish",
     removeDevice: "O‘chirish",
@@ -789,7 +788,7 @@ const uz: Translations = {
     connectTitle: "Masofaviy qurilmaga ulanish",
     connectToPeer: "Ulanish:",
     connectDesc:
-      "OrchardPane o‘rnatilgan kompyuterga ulaning. Manzilini va, agar host ko‘rsatsa, juftlash kodini kiriting.",
+      "Oyna o‘rnatilgan kompyuterga ulaning. Manzilini va, agar host ko‘rsatsa, juftlash kodini kiriting.",
     deviceLabel: "Qurilma nomi",
     deviceLabelPlaceholder: "masalan, Studiya kompyuteri, Uy kompyuteri, Mac Mini",
     hostnameOrIp: "Xost nomi yoki IP-manzil",
@@ -836,7 +835,7 @@ const uz: Translations = {
     complete: "Bajarildi",
     dropToTransfer: "Fayllarni masofaviy kompyuterga tashlang",
     highSpeedHint:
-      "OrchardStream orqali masofaviy «Yuklab olinganlar» jildiga yuqori tezlikda uzatish",
+      "OynaStream orqali masofaviy «Yuklab olinganlar» jildiga yuqori tezlikda uzatish",
     filePayload: "Fayl paketi",
   },
   telemetry: {
@@ -953,13 +952,13 @@ const es: Translations = {
     addManualSubtitle: "Conecte directamente a cualquier dirección IP o nombre de host",
     noDevicesFound: "No se encontraron dispositivos en esta red",
     noDevicesHint:
-      "Instale OrchardPane en el equipo que quiere controlar e inicie el alojamiento. Aparecerá aquí solo.",
+      "Instale Oyna en el equipo que quiere controlar e inicie el alojamiento. Aparecerá aquí solo.",
     getStartedTitle: "Empiece en tres pasos",
-    getStartedHost: "En el equipo a controlar: abra OrchardPane, vaya a Anfitrión y pulse Iniciar.",
+    getStartedHost: "En el equipo a controlar: abra Oyna, vaya a Anfitrión y pulse Iniciar.",
     getStartedViewer:
       "En este dispositivo: espere unos segundos. El anfitrión aparece en la lista. Haga clic en él.",
     getStartedManual:
-      "¿No aparece? Escriba su dirección IP o un enlace orchardpane:// en el buscador de arriba.",
+      "¿No aparece? Escriba su dirección IP o un enlace oyna:// en el buscador de arriba.",
     rescan: "Escanear Red",
     latency: "Latencia",
     removeDevice: "Eliminar",
@@ -1021,7 +1020,7 @@ const es: Translations = {
     connectTitle: "Conectar a Dispositivo Remoto",
     connectToPeer: "Conectar a",
     connectDesc:
-      "Conéctese a un equipo con OrchardPane. Ingrese su dirección y, si el anfitrión muestra uno, el código de emparejamiento.",
+      "Conéctese a un equipo con Oyna. Ingrese su dirección y, si el anfitrión muestra uno, el código de emparejamiento.",
     deviceLabel: "Etiqueta del Dispositivo",
     deviceLabelPlaceholder: "p. ej. Estación de Trabajo, PC de Sala, Mac Mini",
     hostnameOrIp: "Nombre de Host o IP",
@@ -1068,7 +1067,7 @@ const es: Translations = {
     complete: "Completado",
     dropToTransfer: "Suelte archivos para enviar al Escritorio Remoto",
     highSpeedHint:
-      "Transferencia directa de alta velocidad a la carpeta Descargas mediante OrchardStream",
+      "Transferencia directa de alta velocidad a la carpeta Descargas mediante OynaStream",
     filePayload: "Carga de archivo",
   },
   telemetry: {
@@ -1187,7 +1186,7 @@ const I18nContext = createContext<I18nContextValue>({
 export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [locale, setLocaleState] = useState<SupportedLocale>(() => {
     try {
-      const saved = localStorage.getItem("orchardpane_locale");
+      const saved = localStorage.getItem("oyna_locale");
       if (saved && saved in dictionaries) return saved as SupportedLocale;
       const navLang = navigator.language?.slice(0, 2).toLowerCase();
       if (navLang && navLang in dictionaries) return navLang as SupportedLocale;
@@ -1200,7 +1199,7 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const setLocale = (loc: SupportedLocale) => {
     setLocaleState(loc);
     try {
-      localStorage.setItem("orchardpane_locale", loc);
+      localStorage.setItem("oyna_locale", loc);
     } catch {
       // ignore
     }

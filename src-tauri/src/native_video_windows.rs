@@ -1,6 +1,6 @@
 //! Windows native video presenter.
 //!
-//! The C++ layer in `native-video-windows/OrchardNativeVideoWindows.cpp` owns an
+//! The C++ layer in `native-video-windows/OynaNativeVideoWindows.cpp` owns an
 //! owned popup HWND with a DXGI flip-model swapchain, a Media Foundation decoder
 //! MFT, and an `ID3D11VideoProcessor` NV12 -> BGRA conversion. Mouse input is
 //! captured by the overlay and emitted as a Tauri event; the React canvas
@@ -32,8 +32,8 @@ static EVENT_ID: AtomicU64 = AtomicU64::new(1);
 static FIRST_INPUT_LOGGED: Once = Once::new();
 
 unsafe extern "C" {
-    fn orchard_native_video_win_set_log_fn(function: Option<extern "C" fn(*const c_char)>);
-    fn orchard_native_video_win_create(
+    fn oyna_native_video_win_set_log_fn(function: Option<extern "C" fn(*const c_char)>);
+    fn oyna_native_video_win_create(
         parent: *mut c_void,
         x: i32,
         y: i32,
@@ -44,30 +44,30 @@ unsafe extern "C" {
         stream_height: i32,
         fps: i32,
     ) -> *mut c_void;
-    fn orchard_native_video_win_set_frame(
+    fn oyna_native_video_win_set_frame(
         handle: *mut c_void,
         x: i32,
         y: i32,
         width: i32,
         height: i32,
     );
-    fn orchard_native_video_win_set_visible(handle: *mut c_void, visible: i32);
-    fn orchard_native_video_win_configure(
+    fn oyna_native_video_win_set_visible(handle: *mut c_void, visible: i32);
+    fn oyna_native_video_win_configure(
         handle: *mut c_void,
         codec: i32,
         stream_width: i32,
         stream_height: i32,
         fps: i32,
     );
-    fn orchard_native_video_win_reset(handle: *mut c_void);
-    fn orchard_native_video_win_push(
+    fn oyna_native_video_win_reset(handle: *mut c_void);
+    fn oyna_native_video_win_push(
         handle: *mut c_void,
         bytes: *const u8,
         length: usize,
         pts_us: u64,
         keyframe: i32,
     );
-    fn orchard_native_video_win_stats(
+    fn oyna_native_video_win_stats(
         handle: *mut c_void,
         frames: *mut u64,
         decoded: *mut u64,
@@ -76,13 +76,13 @@ unsafe extern "C" {
         status: *mut i32,
         needs_keyframe: *mut i32,
     );
-    fn orchard_native_video_win_set_input_callback(
+    fn oyna_native_video_win_set_input_callback(
         callback: Option<extern "C" fn(i32, i32, i32, i32, i32)>,
     );
-    fn orchard_native_video_win_set_key_callback(callback: Option<extern "C" fn(i32, u32)>);
-    fn orchard_native_video_win_set_relative_callback(callback: Option<extern "C" fn()>);
-    fn orchard_native_video_win_set_present_callback(callback: Option<extern "C" fn(u64)>);
-    fn orchard_native_video_win_set_relative(handle: *mut c_void, enabled: i32);
+    fn oyna_native_video_win_set_key_callback(callback: Option<extern "C" fn(i32, u32)>);
+    fn oyna_native_video_win_set_relative_callback(callback: Option<extern "C" fn()>);
+    fn oyna_native_video_win_set_present_callback(callback: Option<extern "C" fn(u64)>);
+    fn oyna_native_video_win_set_relative(handle: *mut c_void, enabled: i32);
 }
 
 fn log_path() -> std::path::PathBuf {
@@ -112,11 +112,11 @@ extern "C" fn native_log(message: *const c_char) {
 
 fn ensure_log_hook() {
     LOG_INIT.call_once(|| unsafe {
-        orchard_native_video_win_set_log_fn(Some(native_log));
-        orchard_native_video_win_set_input_callback(Some(native_input));
-        orchard_native_video_win_set_key_callback(Some(native_key));
-        orchard_native_video_win_set_relative_callback(Some(native_relative_released));
-        orchard_native_video_win_set_present_callback(Some(native_present));
+        oyna_native_video_win_set_log_fn(Some(native_log));
+        oyna_native_video_win_set_input_callback(Some(native_input));
+        oyna_native_video_win_set_key_callback(Some(native_key));
+        oyna_native_video_win_set_relative_callback(Some(native_relative_released));
+        oyna_native_video_win_set_present_callback(Some(native_present));
     });
 }
 
@@ -185,7 +185,7 @@ pub(crate) fn set_relative(enabled: bool) {
         return;
     }
     unsafe {
-        orchard_native_video_win_set_relative(handle as *mut c_void, i32::from(enabled));
+        oyna_native_video_win_set_relative(handle as *mut c_void, i32::from(enabled));
     }
 }
 
@@ -251,16 +251,16 @@ pub(crate) fn enable(
     if HANDLE.load(Ordering::Relaxed) != 0 {
         let handle = HANDLE.load(Ordering::Relaxed) as *mut c_void;
         unsafe {
-            orchard_native_video_win_configure(
+            oyna_native_video_win_configure(
                 handle,
                 i32::from(codec),
                 i32::from(stream_width),
                 i32::from(stream_height),
                 i32::from(fps),
             );
-            orchard_native_video_win_set_frame(handle, x, y, width, height);
-            orchard_native_video_win_set_visible(handle, 1);
-            orchard_native_video_win_reset(handle);
+            oyna_native_video_win_set_frame(handle, x, y, width, height);
+            oyna_native_video_win_set_visible(handle, 1);
+            oyna_native_video_win_reset(handle);
         }
         ACTIVE.store(true, Ordering::Relaxed);
         return Ok(());
@@ -274,7 +274,7 @@ pub(crate) fn enable(
                 |error| Err(format!("hwnd: {error}")),
                 |hwnd| {
                     let handle = unsafe {
-                        orchard_native_video_win_create(
+                        oyna_native_video_win_create(
                             hwnd.0 as isize as *mut c_void,
                             x,
                             y,
@@ -316,7 +316,7 @@ pub(crate) fn set_frame(rect: VideoRect) {
     }
     let scale = scale_factor();
     unsafe {
-        orchard_native_video_win_set_frame(
+        oyna_native_video_win_set_frame(
             handle as *mut c_void,
             physical(rect.x, scale),
             physical(rect.y, scale),
@@ -345,7 +345,7 @@ pub(crate) fn disable() {
         return;
     }
     unsafe {
-        orchard_native_video_win_set_visible(handle as *mut c_void, 0);
+        oyna_native_video_win_set_visible(handle as *mut c_void, 0);
     }
 }
 
@@ -355,7 +355,7 @@ pub(crate) fn reset_stream() {
         return;
     }
     unsafe {
-        orchard_native_video_win_reset(handle as *mut c_void);
+        oyna_native_video_win_reset(handle as *mut c_void);
     }
 }
 
@@ -374,7 +374,7 @@ pub(crate) fn push_frame(data: &[u8], pts_us: u64, keyframe: bool) -> bool {
         receipts.insert(pts_us, Instant::now());
     }
     unsafe {
-        orchard_native_video_win_push(
+        oyna_native_video_win_push(
             handle as *mut c_void,
             data.as_ptr(),
             data.len(),
@@ -397,7 +397,7 @@ pub(crate) fn stats() -> NativeVideoStats {
     let mut status = 0i32;
     let mut needs_keyframe = 0i32;
     unsafe {
-        orchard_native_video_win_stats(
+        oyna_native_video_win_stats(
             handle as *mut c_void,
             &raw mut frames,
             &raw mut decoded,

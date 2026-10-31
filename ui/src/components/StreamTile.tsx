@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FC } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { probeOpusDecoder } from "../lib/opusAudio";
 import { TileOpusPlayer } from "../lib/tileAudio";
-import type { OrchardStreamInfo, SetOrchardAudioArgs } from "../types/ipc";
+import type { OynaStreamInfo, SetOynaAudioArgs } from "../types/ipc";
 import { ipc, onIpcEvent, warnOnReject } from "../lib/ipc";
 import { useI18n } from "../design/i18n";
 
@@ -63,7 +63,7 @@ export const StreamTile: FC<StreamTileProps> = ({
   const heldKeysRef = useRef(new Map<string, string | null>());
   const [status, setStatus] = useState<TileStatus>("connecting");
   const [message, setMessage] = useState<string>("");
-  const [info, setInfo] = useState<OrchardStreamInfo | null>(null);
+  const [info, setInfo] = useState<OynaStreamInfo | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [audioOn, setAudioOn] = useState(false);
   const [audioAvailable, setAudioAvailable] = useState(false);
@@ -89,8 +89,8 @@ export const StreamTile: FC<StreamTileProps> = ({
 
   const requestAudio = useCallback(
     (enabled: boolean) => {
-      const args: SetOrchardAudioArgs = { enabled, opus: true };
-      void ipc("set_orchard_audio", { ...args, streamId }).catch((error: unknown) => {
+      const args: SetOynaAudioArgs = { enabled, opus: true };
+      void ipc("set_oyna_audio", { ...args, streamId }).catch((error: unknown) => {
         console.warn(`stream ${streamId} audio request failed`, error);
       });
     },
@@ -211,8 +211,8 @@ export const StreamTile: FC<StreamTileProps> = ({
       },
       error: (error) => {
         console.warn(`stream ${streamId} decoder error`, error);
-        void ipc("request_orchard_keyframe", { streamId }).catch(
-          warnOnReject("request_orchard_keyframe"),
+        void ipc("request_oyna_keyframe", { streamId }).catch(
+          warnOnReject("request_oyna_keyframe"),
         );
       },
     });
@@ -249,14 +249,14 @@ export const StreamTile: FC<StreamTileProps> = ({
       } catch (error: unknown) {
         console.warn(`stream ${streamId} decode failed`, error);
         needKeyframe = true;
-        void ipc("request_orchard_keyframe", { streamId }).catch(
-          warnOnReject("request_orchard_keyframe"),
+        void ipc("request_oyna_keyframe", { streamId }).catch(
+          warnOnReject("request_oyna_keyframe"),
         );
       }
     };
 
     try {
-      const result = await ipc("connect_orchard_stream", {
+      const result = await ipc("connect_oyna_stream", {
         host,
         port,
         width: 1280,
@@ -291,9 +291,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       setInfo(result);
       setStatus("live");
       setMessage("");
-      void ipc("request_orchard_keyframe", { streamId }).catch(
-        warnOnReject("request_orchard_keyframe"),
-      );
+      void ipc("request_oyna_keyframe", { streamId }).catch(warnOnReject("request_oyna_keyframe"));
       if (audioOnRef.current) {
         requestAudio(true);
       }
@@ -340,7 +338,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       aliveRef.current = false;
       window.clearTimeout(reconnectTimerRef.current);
       closeDecoder();
-      runSerial(() => ipc("disconnect_orchard_stream", { streamId }));
+      runSerial(() => ipc("disconnect_oyna_stream", { streamId }));
     };
   }, [closeDecoder, runSerial, streamId]);
 
@@ -348,7 +346,7 @@ export const StreamTile: FC<StreamTileProps> = ({
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let disposed = false;
-    onIpcEvent("orchard-stream-closed", (event) => {
+    onIpcEvent("oyna-stream-closed", (event) => {
       if (event.payload !== streamId || !aliveRef.current) {
         return;
       }
@@ -379,7 +377,7 @@ export const StreamTile: FC<StreamTileProps> = ({
       return;
     }
     const send = (x: number, y: number, buttons: number, action: number, sy = 0) => {
-      void ipc("send_orchard_pointer", {
+      void ipc("send_oyna_pointer", {
         x,
         y,
         buttons,
@@ -387,7 +385,7 @@ export const StreamTile: FC<StreamTileProps> = ({
         scrollX: 0,
         scrollY: sy,
         streamId,
-      }).catch(warnOnReject("send_orchard_pointer"));
+      }).catch(warnOnReject("send_oyna_pointer"));
     };
     const toFramebuffer = (event: { clientX: number; clientY: number }) => {
       const rect = canvas.getBoundingClientRect();
@@ -435,8 +433,8 @@ export const StreamTile: FC<StreamTileProps> = ({
     const onContextMenu = (event: MouseEvent) => event.preventDefault();
     const held = heldKeysRef.current;
     const sendKey = (domCode: string, keyChar: string | null, down: boolean) => {
-      void ipc("send_orchard_key", { domCode, keyChar, down, streamId }).catch(
-        warnOnReject("send_orchard_key"),
+      void ipc("send_oyna_key", { domCode, keyChar, down, streamId }).catch(
+        warnOnReject("send_oyna_key"),
       );
     };
     const releaseAllKeys = () => {

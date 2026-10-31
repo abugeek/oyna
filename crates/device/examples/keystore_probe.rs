@@ -4,10 +4,10 @@
 
 #![cfg(target_os = "windows")]
 
-use orchardpane_core::KeyStore;
+use oyna_core::KeyStore;
 
 fn main() {
-    let store = orchardpane_device::DpapiKeyStore;
+    let store = oyna_device::DpapiKeyStore;
     match store.seal_with_tpm(b"orchardpane keystore probe") {
         Ok(sealed) => println!("TPM path sealed {} bytes", sealed.len()),
         Err(error) => println!("TPM path unavailable: {error}"),

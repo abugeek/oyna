@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use super::SessionError;
 
 /// The TLS server name an old pinned-code host presents.
-pub const LEGACY_SERVER_NAME: &str = "orchardpane-paired-host";
+pub const LEGACY_SERVER_NAME: &str = "oyna-paired-host";
 
 /// Builds a TLS 1.3-only client pinned to one certificate fingerprint.
 pub fn client_config(fingerprint: [u8; 32]) -> Result<Arc<ClientConfig>, SessionError> {

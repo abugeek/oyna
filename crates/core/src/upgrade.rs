@@ -21,7 +21,7 @@ use crate::identity::{Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN, verify};
 use crate::pairing::{PairedPeer, validate_name};
 use crate::trust::{Platform, TrustError};
 
-const LABEL: &[u8] = b"orchardpane-upgrade-v1";
+const LABEL: &[u8] = b"oyna-upgrade-v1";
 const VERSION: u8 = 1;
 
 /// Which end of the pinned connection is speaking.

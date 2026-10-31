@@ -16,11 +16,11 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import uniffi.orchardpane_core_ffi.Core
-import uniffi.orchardpane_core_ffi.KeyStoreFailure
-import uniffi.orchardpane_core_ffi.Platform
-import uniffi.orchardpane_core_ffi.PlatformKeyStore
-import uniffi.orchardpane_core_ffi.StoreMode
+import uniffi.oyna_core_ffi.Core
+import uniffi.oyna_core_ffi.KeyStoreFailure
+import uniffi.oyna_core_ffi.Platform
+import uniffi.oyna_core_ffi.PlatformKeyStore
+import uniffi.oyna_core_ffi.StoreMode
 
 /**
  * The core's wrapping key in Android Keystore.
@@ -132,9 +132,9 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
     }
 
     private companion object {
-        const val TAG = "OrchardMobile"
+        const val TAG = "OynaMobile"
         const val KEY_STORE = "AndroidKeyStore"
-        const val ALIAS = "orchardpane-device-wrap-v1"
+        const val ALIAS = "oyna-device-wrap-v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_LENGTH = 12
         const val TAG_BITS = 128
@@ -146,7 +146,7 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
  * the Android screen host.
  */
 object DeviceCore {
-    private const val TAG = "OrchardMobile"
+    private const val TAG = "OynaMobile"
 
     @Volatile
     private var core: Core? = null

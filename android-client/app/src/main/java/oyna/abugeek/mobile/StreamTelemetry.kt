@@ -17,7 +17,7 @@ import java.util.Locale
  * jitter, which is exactly what makes a stream feel laggy.
  */
 class StreamTelemetry(
-    private val tag: String = "OrchardStats",
+    private val tag: String = "OynaStats",
 ) {
     data class Report(
         val maxGapMs: Int,

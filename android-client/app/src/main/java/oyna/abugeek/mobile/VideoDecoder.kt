@@ -187,7 +187,7 @@ class VideoDecoder(
             decoder.configure(format, surface, null, 0)
             if (reportRenders) {
                 val thread = HandlerThread(
-                    "orchard-render",
+                    "oyna-render",
                     android.os.Process.THREAD_PRIORITY_DISPLAY,
                 ).also { it.start() }
                 renderThread = thread
@@ -278,7 +278,7 @@ class VideoDecoder(
     }
 
     private fun startOutput(decoder: MediaCodec) {
-        val thread = Thread({ drainLoop(decoder) }, "orchard-decode-out").apply {
+        val thread = Thread({ drainLoop(decoder) }, "oyna-decode-out").apply {
             priority = Thread.MAX_PRIORITY
             isDaemon = true
         }
@@ -392,7 +392,7 @@ class VideoDecoder(
     }
 
     companion object {
-        private const val TAG = "OrchardMobile"
+        private const val TAG = "OynaMobile"
         /** Long enough to ride out a decoder hiccup, short enough to resync quickly. */
         private const val INPUT_TIMEOUT_US = 150_000L
         private const val OUTPUT_TIMEOUT_US = 20_000L

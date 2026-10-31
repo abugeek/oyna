@@ -209,7 +209,7 @@ class OpusAudioDecoder(
     }
 
     companion object {
-        private const val TAG = "OrchardMobile"
+        private const val TAG = "OynaMobile"
         private const val INPUT_TIMEOUT_US = 10_000L
         private const val OUTPUT_TIMEOUT_US = 2_000L
         private const val MAX_PENDING_META = 64

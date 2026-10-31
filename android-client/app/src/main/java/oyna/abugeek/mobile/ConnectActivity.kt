@@ -66,7 +66,7 @@ class ConnectActivity : Activity() {
                 var host = hostField.text.toString().trim()
                 var port = portField.text.toString().trim().toIntOrNull()
                 var code = pairingField.text.toString().trim()
-                if (host.startsWith("orchardpane://")) {
+                if (host.startsWith("oyna://")) {
                     val invite = android.net.Uri.parse(host)
                     host = invite.host.orEmpty()
                     if (invite.port != -1) port = invite.port
@@ -130,7 +130,7 @@ class ConnectActivity : Activity() {
             addView(LinearLayout(this@ConnectActivity).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(ImageView(this@ConnectActivity).apply { setImageResource(R.drawable.ic_console_mark); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(32.dp,32.dp))
-                addView(TextView(this@ConnectActivity).apply { text = "OrchardPane"; textSize = 22f; setTextColor(ConsoleStyle.text(context)); setPadding(12.dp,0,0,0) })
+                addView(TextView(this@ConnectActivity).apply { text = "Oyna"; textSize = 22f; setTextColor(ConsoleStyle.text(context)); setPadding(12.dp,0,0,0) })
             })
             addView(label(R.string.console_title, 28f))
             addView(TextView(this@ConnectActivity).apply { text = getString(R.string.console_subtitle); textSize = 16f; setTextColor(ConsoleStyle.muted(context)) })
@@ -162,7 +162,7 @@ class ConnectActivity : Activity() {
                     override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                         val hostAddress = serviceInfo.host?.hostAddress ?: return
                         val port = serviceInfo.port
-                        val name = serviceInfo.serviceName ?: "OrchardPane Host"
+                        val name = serviceInfo.serviceName ?: "Oyna Host"
                         val key = "$hostAddress:$port"
                         val discovered = DiscoveredHost(name, hostAddress, port)
 
@@ -196,7 +196,7 @@ class ConnectActivity : Activity() {
 
         discoveryListener = listener
         try {
-            manager.discoverServices("_orchardpane._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+            manager.discoverServices("_oyna._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
         } catch (e: Exception) {
             Log.w(TAG, "Failed to initiate mDNS discovery", e)
             searchingNotice?.text = getString(R.string.console_discovery_error)
@@ -245,8 +245,8 @@ class ConnectActivity : Activity() {
     }
 
     private companion object {
-        const val TAG = "OrchardConnect"
-        const val PREFS = "orchard_connect"
+        const val TAG = "OynaConnect"
+        const val PREFS = "oyna_connect"
         const val KEY_HOST = "host"
         const val KEY_PORT = "port"
         const val DEFAULT_PORT = 5901

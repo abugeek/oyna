@@ -287,7 +287,7 @@ class HostActivity : Activity() {
     }
 
     companion object {
-        const val PREFS = "orchard_host"
+        const val PREFS = "oyna_host"
         const val KEY_REQUIRE_PAIRING = "requirePairing"
         const val KEY_ASK_CONSENT = "askConsent"
         const val KEY_VIEW_ONLY = "viewOnly"

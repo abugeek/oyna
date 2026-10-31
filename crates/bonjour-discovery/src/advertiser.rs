@@ -1,7 +1,7 @@
 //! mDNS Host Advertiser
 //!
 //! Announces this machine on the local network as an OrchardPane Host
-//! (`_orchardpane._tcp.local.`) with metadata TXT records.
+//! (`_oyna._tcp.local.`) with metadata TXT records.
 
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use std::collections::HashMap;
@@ -41,7 +41,7 @@ impl HostAdvertiser {
         props.insert("ver".to_string(), "1.0".to_string());
         props.insert("codec".to_string(), codecs.to_string());
         props.insert("fps".to_string(), fps.to_string());
-        props.insert("path".to_string(), "orchardstream".to_string());
+        props.insert("path".to_string(), "oynastream".to_string());
         props.insert(
             "security".to_string(),
             if paired { "pinned-tls13" } else { "legacy" }.to_string(),
@@ -57,7 +57,7 @@ impl HostAdvertiser {
         );
 
         let service = ServiceInfo::new(
-            "_orchardpane._tcp.local.",
+            "_oyna._tcp.local.",
             instance_name,
             &host_name,
             "",
@@ -107,7 +107,7 @@ fn sanitize_host_label(name: &str) -> String {
     }
     let label = label.trim_matches('-').to_string();
     if label.is_empty() {
-        "orchardpane-host".to_string()
+        "oyna-host".to_string()
     } else {
         label
     }

@@ -47,8 +47,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
-import uniffi.orchardpane_core_ffi.Core
-import uniffi.orchardpane_core_ffi.TlsSession
+import uniffi.oyna_core_ffi.Core
+import uniffi.oyna_core_ffi.TlsSession
 
 /**
  * Shares this phone's screen as an OrchardStream host: MediaProjection ->
@@ -180,7 +180,7 @@ class ScreenHostService : Service() {
         val (codec, surface) = createEncoder(width, height)
         encoder = codec
         display = projection.createVirtualDisplay(
-            "orchardpane-host", width, height, densityDpi,
+            "oyna-host", width, height, densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null,
         )
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
@@ -212,10 +212,10 @@ class ScreenHostService : Service() {
         val filter = IntentFilter(ACTION_CONSENT).apply { addDataScheme("orchardpane") }
         androidx.core.content.ContextCompat.registerReceiver(this, consentReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
 
-        thread(name = "orchard-encode-drain") { drainEncoder(codec) }
+        thread(name = "oyna-encode-drain") { drainEncoder(codec) }
         val socket = ServerSocket(PORT).apply { reuseAddress = true }
         server = socket
-        thread(name = "orchard-accept") { acceptLoop(socket) }
+        thread(name = "oyna-accept") { acceptLoop(socket) }
         advertise(deviceCore != null)
         Log.i(TAG, "listening on port $PORT, ${if (deviceCore != null) "trusted-device TLS" else "unpaired LAN mode"}")
     }
@@ -276,7 +276,7 @@ class ScreenHostService : Service() {
             }
             display?.resize(newWidth, newHeight, densityDpi)
             display?.surface = surface
-            thread(name = "orchard-encode-drain") { drainEncoder(codec) }
+            thread(name = "oyna-encode-drain") { drainEncoder(codec) }
             runCatching { previous?.stop() }
             runCatching { previous?.release() }
         }
@@ -287,12 +287,12 @@ class ScreenHostService : Service() {
         val name = (Build.MODEL ?: "Android phone")
         val info = NsdServiceInfo().apply {
             serviceName = name
-            serviceType = "_orchardpane._tcp"
+            serviceType = "_oyna._tcp"
             port = PORT
             setAttribute("name", name)
             setAttribute("codec", "h264")
             setAttribute("ver", "1")
-            setAttribute("path", "orchardstream")
+            setAttribute("path", "oynastream")
             setAttribute("security", if (paired) "device-tls" else "legacy")
             setAttribute("features", if (audio?.available == true) "audio,displays" else "displays")
         }
@@ -321,7 +321,7 @@ class ScreenHostService : Service() {
                 if (running.get()) Log.w(TAG, "accept failed", error)
                 return
             }
-            thread(name = "orchard-client") { serve(accepted) }
+            thread(name = "oyna-client") { serve(accepted) }
         }
     }
 
@@ -355,9 +355,9 @@ class ScreenHostService : Service() {
                         socket,
                         secure,
                         if (settings().getBoolean(HostActivity.KEY_ROOM_MODE, false)) {
-                            uniffi.orchardpane_core_ffi.DeviceKind.ROOM
+                            uniffi.oyna_core_ffi.DeviceKind.ROOM
                         } else {
-                            uniffi.orchardpane_core_ffi.DeviceKind.PERSONAL
+                            uniffi.oyna_core_ffi.DeviceKind.PERSONAL
                         },
                     ) { comparison ->
                         askPairingComparison(comparison)
@@ -385,7 +385,7 @@ class ScreenHostService : Service() {
                             core.rememberOneOff(
                                 requester,
                                 "Guest at $peer",
-                                uniffi.orchardpane_core_ffi.Platform.UNKNOWN,
+                                uniffi.oyna_core_ffi.Platform.UNKNOWN,
                             )
                         }.onFailure { Log.w(TAG, "could not remember one-off visitor", it) }
                     }
@@ -492,7 +492,7 @@ class ScreenHostService : Service() {
                     } else {
                         null
                     }
-                    val sender = Opv2Sender(
+                    val sender = Oyn2Sender(
                         request.udpSession, socket.inetAddress.hostAddress ?: "", request.udpPort,
                         session.bitrateCap, DATA_SHARDS, PARITY_SHARDS, QUEUE_FRAMES, token, nonce,
                     )
@@ -874,7 +874,7 @@ class ScreenHostService : Service() {
             !viewOnly && (controlAt == 0L || SystemClock.elapsedRealtime() >= controlAt)
         @Volatile var audioOn = false
         @Volatile var address = ""
-        var sender: Opv2Sender? = null
+        var sender: Oyn2Sender? = null
         /** The core TLS session for a trusted or one-off connection. */
         var tls: TlsSession? = null
         /** Exporters for the media key of a core TLS session. */
@@ -961,7 +961,7 @@ class ScreenHostService : Service() {
         private const val ACTION_CONSENT = "oyna.abugeek.mobile.CONSENT"
         private const val EXTRA_CONSENT_ID = "consentId"
         private const val EXTRA_CONSENT_ANSWER = "consentAnswer"
-        private const val TAG = "OrchardHost"
+        private const val TAG = "OynaHost"
         private const val CHANNEL = "screen-host"
         private const val CONSENT_CHANNEL = "viewer-requests"
         private const val NOTIFICATION_ID = 41
@@ -972,7 +972,7 @@ class ScreenHostService : Service() {
         private const val MAX_LONG_SIDE = 1280
         private const val MAX_PAYLOAD = 1 shl 20
         private const val MAX_GOP_FRAMES = 150
-        private val MAGIC = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
+        private val MAGIC = byteArrayOf('O'.code.toByte(), 'Y'.code.toByte(), 'N'.code.toByte(), '1'.code.toByte())
         private const val TYPE_HELLO = 1
         private const val TYPE_ACK = 2
         private const val TYPE_VIDEO = 3

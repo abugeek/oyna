@@ -1,6 +1,6 @@
 import Foundation
 import Network
-import OrchardStreamCore
+import OynaStreamCore
 
 /// One actor owns packet parsing and ordered writes. Network's callback queue is
 /// only the required NWConnection adapter; callbacks never mutate actor state.
@@ -26,7 +26,7 @@ actor HostTransport {
         tcp.noDelay = true
         let parameters = NWParameters(tls: nil, tcp: tcp)
         if let name = settings.serviceName {
-            connection = NWConnection(to: .service(name: name, type: "_orchardpane._tcp", domain: settings.serviceDomain ?? "local.", interface: nil), using: parameters)
+            connection = NWConnection(to: .service(name: name, type: "_oyna._tcp", domain: settings.serviceDomain ?? "local.", interface: nil), using: parameters)
         } else {
             connection = NWConnection(host: NWEndpoint.Host(settings.host.trimmingCharacters(in: .whitespacesAndNewlines)), port: port, using: parameters)
         }
@@ -109,7 +109,7 @@ actor HostTransport {
             default: break
             }
         }
-        connection.start(queue: DispatchQueue(label: "dev.orchardpane.ios.tcp"))
+        connection.start(queue: DispatchQueue(label: "oyna.abugeek.ios.tcp"))
         for try await _ in states {
             return
         }
@@ -135,10 +135,10 @@ actor HostTransport {
         }
     }
 
-    func send(_ packets: [OPV1Packet]) async throws {
+    func send(_ packets: [OYN1Packet]) async throws {
         var data = Data()
         for packet in packets {
-            data.append(OPV1Packet(kind: packet.kind, flags: packet.flags,
+            data.append(OYN1Packet(kind: packet.kind, flags: packet.flags,
                                    sequence: sequence, payload: packet.payload).encoded)
             sequence &+= 1
         }

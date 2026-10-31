@@ -5,9 +5,9 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use orchardpane_core::testing::MemoryKeyStore;
-use orchardpane_core::{LOCKOUT, MAX_REJECTIONS, Permissions, Platform, StoreMode};
-use orchardpane_pairing::HostIdentity;
+use oyna_core::testing::MemoryKeyStore;
+use oyna_core::{LOCKOUT, MAX_REJECTIONS, Permissions, Platform, StoreMode};
+use oyna_pairing::HostIdentity;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -242,7 +242,7 @@ async fn a_revoked_device_cannot_open_a_session() {
 #[tokio::test]
 async fn a_trusted_device_can_approve_one_off_access_for_a_headless_host() {
     use crate::ApprovalHub;
-    use orchardpane_core::Permissions;
+    use oyna_core::Permissions;
 
     let (host_dev, viewer, stranger) = (dev("Study PC"), dev("Laptop"), dev("Stranger"));
     let host = host_of(&host_dev, &Person::new(true));
@@ -414,7 +414,7 @@ async fn five_declined_attempts_lock_pairing_out() {
 struct LegacyHost {
     dev: Dev,
     acceptor: Arc<HostAcceptor>,
-    key: orchardpane_pairing::PairingKey,
+    key: oyna_pairing::PairingKey,
     _key_dir: tempfile::TempDir,
 }
 
@@ -473,7 +473,7 @@ async fn an_old_viewer_without_identities_still_connects() {
     let host = legacy_host();
     let (listener, address) = listen().await;
     let served = accept_one(&host.acceptor, listener);
-    orchardpane_pairing::open_paired(TcpStream::connect(address).await.unwrap(), &host.key)
+    oyna_pairing::open_paired(TcpStream::connect(address).await.unwrap(), &host.key)
         .await
         .unwrap();
     let Accepted::Legacy(legacy) = served.await.unwrap().unwrap() else {

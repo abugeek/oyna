@@ -12,7 +12,7 @@
 
 #![allow(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
-use orchardpane_core::{KeyStore, KeyStoreError};
+use oyna_core::{KeyStore, KeyStoreError};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
 use windows_sys::Win32::Foundation::{HLOCAL, LocalFree};
@@ -25,10 +25,10 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 
 /// Distinguishes this application's blobs from other DPAPI users on the account.
-const ENTROPY: &[u8] = b"orchardpane-device-keystore-v1";
+const ENTROPY: &[u8] = b"oyna-device-keystore-v1";
 /// Hybrid blobs start with this marker; old blobs are plain DPAPI.
 const TPM_MAGIC: &[u8; 4] = b"OPT1";
-const TPM_KEY_NAME: &str = "orchardpane-device-wrap-v1";
+const TPM_KEY_NAME: &str = "oyna-device-wrap-v1";
 const TPM_PROVIDER: &str = "Microsoft Platform Crypto Provider";
 
 /// DPAPI-backed [`KeyStore`] for the current Windows user.

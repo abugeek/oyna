@@ -27,7 +27,7 @@ use tokio::sync::mpsc as tokio_mpsc;
 use crate::capture::{host_monotonic_us, qpc_us};
 use crate::opus::{self, OpusFrameEncoder};
 use crate::protocol::AudioMode;
-use orchardpane_transport::{AudioFormat, ThreadedSender};
+use oyna_transport::{AudioFormat, ThreadedSender};
 
 use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, IAudioCaptureClient, IAudioClient,
@@ -154,7 +154,7 @@ impl AudioCapture {
         let (ready_tx, ready_rx) = mpsc::channel();
         let thread_stop = Arc::clone(&stop);
         let join = thread::Builder::new()
-            .name("orchardpane-audio".to_string())
+            .name("oyna-audio".to_string())
             .spawn(move || {
                 capture_thread(output, mode, thread_stop, epoch_us, bitrate_bps, ready_tx);
             })

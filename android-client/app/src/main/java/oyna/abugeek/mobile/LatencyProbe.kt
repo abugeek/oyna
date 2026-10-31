@@ -138,7 +138,7 @@ class LatencyProbe(private val view: View) {
     }
 
     private companion object {
-        const val TAG = "OrchardProbe"
+        const val TAG = "OynaProbe"
         const val WIDTH = 640
         const val HEIGHT = 360
     }

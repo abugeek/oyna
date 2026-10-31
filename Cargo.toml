@@ -5,8 +5,8 @@ members = [
     "crates/bonjour-discovery",
     "crates/screen-capture",
     "crates/input-injector",
-    "crates/orchard-stream",
-    "crates/orchard-transport",
+    "crates/oyna-stream",
+    "crates/oyna-transport",
     "crates/stream-policy",
     "crates/pairing",
     "crates/core",
@@ -24,7 +24,7 @@ version = "1.0.0"
 edition = "2024"
 rust-version = "1.99.1"
 license = "MIT OR Apache-2.0"
-authors = ["OrchardPane Contributors"]
+authors = ["Oyna Contributors"]
 
 [workspace.dependencies]
 tokio = { version = "1.40", features = ["full"] }

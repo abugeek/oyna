@@ -16,7 +16,7 @@ import {
   probeOpusDecoder,
   type OpusFrame,
 } from "../lib/opusAudio";
-import type { SetOrchardAudioArgs } from "../types/ipc";
+import type { SetOynaAudioArgs } from "../types/ipc";
 import { ipc, onIpcEvent, warnOnReject } from "../lib/ipc";
 
 type StreamInfo = {
@@ -132,7 +132,7 @@ const OPUS_FRAME_MESSAGE_KIND = 6;
 const AUDIO_QUEUE_LIMIT = 48;
 const AUDIO_LOOKAHEAD_MS = 120;
 const AUDIO_LATE_MS = 80;
-const SETTINGS_KEY = "orchardstream.settings.v1";
+const SETTINGS_KEY = "oynastream.settings.v1";
 
 // Decoded frames are held in a short PTS-based jitter buffer instead of being
 // drawn the instant WebCodecs emits them. TCP and the hardware decoder both
@@ -543,7 +543,7 @@ export function StreamView({
   }, []);
 
   const audioArgs = useCallback(
-    (enabled: boolean): SetOrchardAudioArgs => ({ enabled, opus: opusSupportedRef.current }),
+    (enabled: boolean): SetOynaAudioArgs => ({ enabled, opus: opusSupportedRef.current }),
     [],
   );
 
@@ -864,8 +864,8 @@ export function StreamView({
         ensureAudioContext();
       }
       if (status === "live") {
-        await ipc("set_orchard_audio", audioArgs(enabled)).catch((error: unknown) =>
-          console.warn("set_orchard_audio failed", error),
+        await ipc("set_oyna_audio", audioArgs(enabled)).catch((error: unknown) =>
+          console.warn("set_oyna_audio failed", error),
         );
       }
     },
@@ -876,7 +876,7 @@ export function StreamView({
     if (status !== "live") return;
     setClipboardStatus("Requesting the host clipboard…");
     try {
-      await ipc("request_orchard_clipboard");
+      await ipc("request_oyna_clipboard");
     } catch (error) {
       setClipboardStatus(`Clipboard request failed: ${String(error)}`);
     }
@@ -896,7 +896,7 @@ export function StreamView({
     if (status !== "live") return;
     setClipboardStatus("Sending this PC's clipboard…");
     try {
-      const bytes = await ipc("send_orchard_clipboard", { text: null });
+      const bytes = await ipc("send_oyna_clipboard", { text: null });
       setClipboardStatus(`Sent ${bytes.toLocaleString()} bytes to the host.`);
     } catch (error) {
       setClipboardStatus(`Clipboard send failed: ${String(error)}`);
@@ -985,7 +985,7 @@ export function StreamView({
 
   const startWindowsHost = useCallback(async () => {
     try {
-      await ipc("start_orchard_windows_host", {
+      await ipc("start_oyna_windows_host", {
         port: 5901,
         fps: 120,
         bitrateKbps: 80_000,
@@ -1004,7 +1004,7 @@ export function StreamView({
   const scan = useCallback(async () => {
     setScanning(true);
     try {
-      const found = await ipc("discover_orchard_hosts", { timeoutMs: 1800 });
+      const found = await ipc("discover_oyna_hosts", { timeoutMs: 1800 });
       setHosts(found);
       // One Mac on the LAN? Use it immediately. Several? Let the user choose.
       const [only] = found;
@@ -1193,7 +1193,7 @@ export function StreamView({
     nativeActiveRef.current = false;
     setNativeActive(false);
     setNativeStats(null);
-    await ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
+    await ipc("disconnect_oyna_stream").catch(warnOnReject("disconnect_oyna_stream"));
     decoderRef.current?.close();
     decoderRef.current = null;
     clearPendingFrames();
@@ -1210,7 +1210,7 @@ export function StreamView({
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
-    onIpcEvent("orchard-stream-closed", (event) => {
+    onIpcEvent("oyna-stream-closed", (event) => {
       // Tiles in the main grid use other stream ids; this overlay owns "default".
       if (event.payload !== "default") {
         return;
@@ -1245,7 +1245,7 @@ export function StreamView({
     let cancelled = false;
     const poll = async () => {
       try {
-        const metrics = await ipc("get_orchard_stream_metrics");
+        const metrics = await ipc("get_oyna_stream_metrics");
         if (!cancelled) setStreamMetrics(metrics);
         if (nativeActiveRef.current) {
           const native = await ipc("native_video_stats");
@@ -1267,7 +1267,7 @@ export function StreamView({
             }
             if (native.needsKeyframe && performance.now() - nativeKeyframeAtRef.current > 250) {
               nativeKeyframeAtRef.current = performance.now();
-              void ipc("request_orchard_keyframe").catch(warnOnReject("request_orchard_keyframe"));
+              void ipc("request_oyna_keyframe").catch(warnOnReject("request_oyna_keyframe"));
             }
           }
         }
@@ -1287,12 +1287,12 @@ export function StreamView({
     return () => {
       releaseInputRef.current();
       void ipc("disable_native_video").catch(warnOnReject("disable_native_video"));
-      void ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
+      void ipc("disconnect_oyna_stream").catch(warnOnReject("disconnect_oyna_stream"));
       decoderRef.current?.close();
       decoderRef.current = null;
       clearPendingFrames();
       stopAudioSources();
-      void audioContextRef.current?.close().catch(warnOnReject("disconnect_orchard_stream"));
+      void audioContextRef.current?.close().catch(warnOnReject("disconnect_oyna_stream"));
       audioContextRef.current = null;
       audioGainRef.current = null;
     };
@@ -1330,7 +1330,7 @@ export function StreamView({
       nativeActiveRef.current = false;
       setNativeActive(false);
       setNativeStats(null);
-      await ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
+      await ipc("disconnect_oyna_stream").catch(warnOnReject("disconnect_oyna_stream"));
       setStatus("connecting");
       setMessage("");
       setInfo(null);
@@ -1477,9 +1477,7 @@ export function StreamView({
                 }
                 decoderRef.current = null;
                 clearPendingFrames();
-                void ipc("disconnect_orchard_stream").catch(
-                  warnOnReject("disconnect_orchard_stream"),
-                );
+                void ipc("disconnect_oyna_stream").catch(warnOnReject("disconnect_oyna_stream"));
                 if (activeTransport === "udp") {
                   // HEVC's WebCodecs decoder treats one unrecoverable UDP frame as
                   // fatal. Keep the selected codec/quality and move the session to
@@ -1543,7 +1541,7 @@ export function StreamView({
         if (!description || !codec) {
           setStatus("error");
           setMessage("HEVC keyframe did not contain usable VPS/SPS/PPS");
-          void ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
+          void ipc("disconnect_oyna_stream").catch(warnOnReject("disconnect_oyna_stream"));
           return false;
         }
         try {
@@ -1556,7 +1554,7 @@ export function StreamView({
         } catch (error) {
           setStatus("error");
           setMessage(`HEVC decoder setup failed: ${String(error)}`);
-          void ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
+          void ipc("disconnect_oyna_stream").catch(warnOnReject("disconnect_oyna_stream"));
           return false;
         }
         decoderReadyRef.current = true;
@@ -1665,7 +1663,7 @@ export function StreamView({
       };
 
       try {
-        const result = await ipc("connect_orchard_stream", {
+        const result = await ipc("connect_oyna_stream", {
           host: host.trim(),
           port: Number(port),
           width: resolution.width,
@@ -1696,7 +1694,7 @@ export function StreamView({
           if (!configured) {
             // The first keyframe may still be in flight; buffer it and ask the
             // host for a fresh one instead of dropping the session.
-            void ipc("request_orchard_keyframe").catch(warnOnReject("request_orchard_keyframe"));
+            void ipc("request_oyna_keyframe").catch(warnOnReject("request_oyna_keyframe"));
           }
         } else {
           try {
@@ -1718,7 +1716,7 @@ export function StreamView({
               decodeChunk(chunk);
             }
           } catch (error) {
-            await ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
+            await ipc("disconnect_oyna_stream").catch(warnOnReject("disconnect_oyna_stream"));
             decoder?.close();
             decoderRef.current = null;
             setStatus("error");
@@ -1736,8 +1734,8 @@ export function StreamView({
         if (audioEnabledRef.current) {
           ensureAudioContext();
         }
-        void ipc("set_orchard_audio", audioArgs(audioEnabledRef.current)).catch((error: unknown) =>
-          console.warn("set_orchard_audio failed", error),
+        void ipc("set_oyna_audio", audioArgs(audioEnabledRef.current)).catch((error: unknown) =>
+          console.warn("set_oyna_audio failed", error),
         );
         window.setTimeout(() => canvasRef.current?.focus(), 0);
       } catch (error) {
@@ -1796,7 +1794,7 @@ export function StreamView({
     void ipc("ui_trace", { event: "native-fallback" }).catch(warnOnReject("ui_trace"));
     void (async () => {
       await ipc("disable_native_video").catch(warnOnReject("disable_native_video"));
-      await ipc("disconnect_orchard_stream").catch(warnOnReject("disconnect_orchard_stream"));
+      await ipc("disconnect_oyna_stream").catch(warnOnReject("disconnect_oyna_stream"));
       decoderRef.current?.close();
       decoderRef.current = null;
       clearPendingFrames();
@@ -1869,7 +1867,7 @@ export function StreamView({
         clearPendingFrames();
         // The renderer reset its format description; ask for a fresh IDR so
         // AVSampleBufferDisplayLayer starts on a decodable frame.
-        await ipc("request_orchard_keyframe").catch(warnOnReject("request_orchard_keyframe"));
+        await ipc("request_oyna_keyframe").catch(warnOnReject("request_oyna_keyframe"));
         window.setTimeout(() => canvasRef.current?.focus(), 0);
       } catch (error) {
         nativeActiveRef.current = false;
@@ -1895,7 +1893,7 @@ export function StreamView({
         // WebCodecs was not configured for a native session. Ask for a fresh
         // IDR so the buffered HEVC path configures immediately instead of
         // waiting for the next two-second GOP.
-        void ipc("request_orchard_keyframe").catch(warnOnReject("request_orchard_keyframe"));
+        void ipc("request_oyna_keyframe").catch(warnOnReject("request_oyna_keyframe"));
       }
     })();
 
@@ -1985,14 +1983,14 @@ export function StreamView({
               : -120
             : 0;
       const toU16 = (value: number) => (value < 0 ? value + 0x10000 : value) & 0xffff;
-      void ipc("send_orchard_pointer", {
+      void ipc("send_oyna_pointer", {
         x: toU16(payload.x),
         y: toU16(payload.y),
         buttons: payload.buttons,
         action: payload.action,
         scrollX: 0,
         scrollY,
-      }).catch(warnOnReject("send_orchard_pointer"));
+      }).catch(warnOnReject("send_oyna_pointer"));
     })
       .then((fn) => {
         if (disposed) {
@@ -2001,7 +1999,7 @@ export function StreamView({
           unlisten = fn;
         }
       })
-      .catch(warnOnReject("send_orchard_pointer"));
+      .catch(warnOnReject("send_oyna_pointer"));
     return () => {
       disposed = true;
       unlisten?.();
@@ -2015,10 +2013,10 @@ export function StreamView({
       if (disposed) {
         return;
       }
-      void ipc("send_orchard_keysym", {
+      void ipc("send_oyna_keysym", {
         down: event.payload.down,
         keysym: event.payload.keysym,
-      }).catch(warnOnReject("send_orchard_keysym"));
+      }).catch(warnOnReject("send_oyna_keysym"));
     })
       .then((fn) => {
         if (disposed) {
@@ -2027,7 +2025,7 @@ export function StreamView({
           unlisten = fn;
         }
       })
-      .catch(warnOnReject("send_orchard_keysym"));
+      .catch(warnOnReject("send_oyna_keysym"));
     return () => {
       disposed = true;
       unlisten?.();
@@ -2089,14 +2087,14 @@ export function StreamView({
     };
 
     const send = (x: number, y: number, buttons: number, action: number, sx = 0, sy = 0) => {
-      void ipc("send_orchard_pointer", {
+      void ipc("send_oyna_pointer", {
         x,
         y,
         buttons,
         action,
         scrollX: sx,
         scrollY: sy,
-      }).catch(warnOnReject("send_orchard_pointer"));
+      }).catch(warnOnReject("send_oyna_pointer"));
     };
 
     const pointerLocked = () => document.pointerLockElement === canvas;
@@ -2207,9 +2205,7 @@ export function StreamView({
     const onContextMenu = (event: MouseEvent) => event.preventDefault();
 
     const sendKey = (domCode: string, keyChar: string | null, down: boolean) => {
-      void ipc("send_orchard_key", { domCode, keyChar, down }).catch(
-        warnOnReject("send_orchard_key"),
-      );
+      void ipc("send_oyna_key", { domCode, keyChar, down }).catch(warnOnReject("send_oyna_key"));
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2282,14 +2278,14 @@ export function StreamView({
       syntheticModifiersRef.current.clear();
       if (buttonsRef.current !== 0) {
         buttonsRef.current = 0;
-        void ipc("send_orchard_pointer", {
+        void ipc("send_oyna_pointer", {
           x: 0,
           y: 0,
           buttons: 0,
           action: relativeActive() ? 4 : 2,
           scrollX: 0,
           scrollY: 0,
-        }).catch(warnOnReject("send_orchard_pointer"));
+        }).catch(warnOnReject("send_oyna_pointer"));
       }
     };
     releaseInputRef.current = releaseAll;
@@ -2638,8 +2634,8 @@ export function StreamView({
                 const next = Number(event.target.value);
                 setBitrateKbps(next);
                 if (live) {
-                  void ipc("set_orchard_bitrate", { bitrateKbps: next }).catch(
-                    warnOnReject("set_orchard_bitrate"),
+                  void ipc("set_oyna_bitrate", { bitrateKbps: next }).catch(
+                    warnOnReject("set_oyna_bitrate"),
                   );
                 }
               }}

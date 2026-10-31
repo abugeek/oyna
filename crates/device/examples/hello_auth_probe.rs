@@ -4,10 +4,10 @@
 
 #![cfg(target_os = "windows")]
 
-use orchardpane_core::KeyStore;
+use oyna_core::KeyStore;
 
 fn main() {
-    match orchardpane_device::DpapiKeyStore.authenticate("OrchardPane test") {
+    match oyna_device::DpapiKeyStore.authenticate("OrchardPane test") {
         Ok(()) => println!("unlock: verified"),
         Err(error) => println!("unlock: {error}"),
     }

@@ -28,7 +28,7 @@ mockIPC(
               host: "192.168.1.20",
               port: 5901,
               osKind: "macos",
-              protocol: "orchard-stream",
+              protocol: "oyna-stream",
               width: 1920,
               height: 1080,
               rttMs: null,
@@ -38,7 +38,7 @@ mockIPC(
               lastConnectedAt: null,
             },
           ];
-    if (command === "discover_orchard_hosts") {
+    if (command === "discover_oyna_hosts") {
       if (fail) throw new Error("Discovery test failure");
       return empty
         ? []
@@ -53,7 +53,7 @@ mockIPC(
             },
           ];
     }
-    if (command === "connect_orchard_stream")
+    if (command === "connect_oyna_stream")
       return {
         width: 1920,
         height: 1080,

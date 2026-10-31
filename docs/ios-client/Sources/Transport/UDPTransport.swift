@@ -1,7 +1,7 @@
 import Foundation
 import Network
 import os
-import OrchardStreamCore
+import OynaStreamCore
 import Synchronization
 
 /// Counts datagrams discarded because a bounded receive queue was full.
@@ -37,7 +37,7 @@ actor UDPTransport {
         listener.newConnectionHandler = { [weak self] connection in
             Task { await self?.accept(connection, continuation: continuation) }
         }
-        listener.start(queue: DispatchQueue(label: "dev.orchardpane.udp.listener"))
+        listener.start(queue: DispatchQueue(label: "oyna.abugeek.udp.listener"))
         for try await port in ready { return port }
         throw CancellationError()
     }
@@ -45,7 +45,7 @@ actor UDPTransport {
     private func accept(_ connection: NWConnection, continuation: AsyncStream<Data>.Continuation) {
         guard connections.count < 8 else { connection.cancel(); return }
         connections.append(connection)
-        connection.start(queue: DispatchQueue(label: "dev.orchardpane.udp.receive"))
+        connection.start(queue: DispatchQueue(label: "oyna.abugeek.udp.receive"))
         Self.receive(connection, continuation: continuation, drops: drops)
     }
 
@@ -75,7 +75,7 @@ actor UDPTransport {
         }
     }
 
-    private static let logger = Logger(subsystem: "dev.orchardpane.mobile", category: "udp")
+    private static let logger = Logger(subsystem: "oyna.abugeek.mobile", category: "udp")
 
     func close() {
         listener.cancel()

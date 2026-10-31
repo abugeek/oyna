@@ -61,7 +61,7 @@ export const OPUS_FRAME_MESSAGE_KIND = 6;
 export const AUDIO_QUEUE_LIMIT = 48;
 export const AUDIO_LOOKAHEAD_MS = 120;
 export const AUDIO_LATE_MS = 80;
-export const SETTINGS_KEY = "orchardstream.settings.v1";
+export const SETTINGS_KEY = "oynastream.settings.v1";
 
 // Decoded frames are held in a short PTS-based jitter buffer instead of being
 // drawn the instant WebCodecs emits them. TCP and the hardware decoder both

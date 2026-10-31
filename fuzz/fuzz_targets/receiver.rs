@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use orchardpane_transport::{NackPolicy, Receiver};
+use oyna_transport::{NackPolicy, Receiver};
 use std::time::{Duration, Instant};
 
 fuzz_target!(|data: &[u8]| {

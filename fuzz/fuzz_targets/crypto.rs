@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use orchardpane_transport::{MediaCipher, ReplayWindow};
+use oyna_transport::{MediaCipher, ReplayWindow};
 use std::sync::OnceLock;
 
 static CIPHER: OnceLock<MediaCipher> = OnceLock::new();

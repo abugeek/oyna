@@ -40,9 +40,9 @@ import javax.net.ssl.TrustManager
 import kotlin.random.Random
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import uniffi.orchardpane_core_ffi.Core
-import uniffi.orchardpane_core_ffi.Permissions
-import uniffi.orchardpane_core_ffi.TlsSession
+import uniffi.oyna_core_ffi.Core
+import uniffi.oyna_core_ffi.Permissions
+import uniffi.oyna_core_ffi.TlsSession
 
 /**
  * OPV1 TCP client for the OrchardStream host.
@@ -333,7 +333,7 @@ class StreamClient(
 
     // OPV2 datagrams are encrypted when a pairing token is present. A one-off
     // session stays on TCP so a blocked UDP path cannot end the visit.
-    private val udpPreferred = udp && Opv2Receiver.available && !oneOff
+    private val udpPreferred = udp && Oyn2Receiver.available && !oneOff
 
     @Volatile
     private var wantsUdp = udpPreferred
@@ -349,7 +349,7 @@ class StreamClient(
     private var udpSocket: DatagramSocket? = null
 
     @Volatile
-    private var udpReceiver: Opv2Receiver? = null
+    private var udpReceiver: Oyn2Receiver? = null
 
     private var udpJob: Job? = null
     private var udpPort = 0
@@ -835,7 +835,7 @@ class StreamClient(
                     runCatching { trafficClass = 0xB8 }
                 }
                 val session = Random.nextInt(1, Int.MAX_VALUE)
-                val receiver = Opv2Receiver(session, pairing?.token)
+                val receiver = Oyn2Receiver(session, pairing?.token)
                 udpSocket = datagram
                 udpReceiver = receiver
                 udpPort = datagram.localPort
@@ -1179,7 +1179,7 @@ class StreamClient(
     }
 
     /** Moves Opus frames released by the Rust jitter buffer to the decoder. */
-    private fun drainUdpAudio(receiver: Opv2Receiver) {
+    private fun drainUdpAudio(receiver: Oyn2Receiver) {
         val decoder = opusDecoder ?: return
         repeat(64) {
             val raw = receiver.popAudio() ?: return
@@ -1193,7 +1193,7 @@ class StreamClient(
         }
     }
 
-    private fun logUdpAudio(receiver: Opv2Receiver) {
+    private fun logUdpAudio(receiver: Oyn2Receiver) {
         val stats = receiver.audioStats() ?: return
         if (stats.size < 7 || stats[0] == 0L) {
             return
@@ -1207,7 +1207,7 @@ class StreamClient(
         )
     }
 
-    private suspend fun udpLoop(socket: DatagramSocket, receiver: Opv2Receiver) {
+    private suspend fun udpLoop(socket: DatagramSocket, receiver: Oyn2Receiver) {
         val buffer = ByteArray(MAX_DATAGRAM_SIZE)
         val datagram = DatagramPacket(buffer, buffer.size)
         var lastPoll = 0L
@@ -1476,7 +1476,7 @@ class StreamClient(
         requestKeyframe()
     }
 
-    private fun drainUdpFrames(receiver: Opv2Receiver): Int {
+    private fun drainUdpFrames(receiver: Oyn2Receiver): Int {
         var received = 0
         repeat(32) {
             val raw = receiver.pop() ?: return received
@@ -1596,11 +1596,11 @@ class StreamClient(
         val header = ByteArray(HEADER_SIZE)
         input.readFully(header)
         if (!header.copyOfRange(0, 4).contentEquals(MAGIC)) {
-            throw IOException("bad OPV1 magic")
+            throw IOException("bad OYN1 magic")
         }
         val length = ByteBuffer.wrap(header, 12, 4).order(ByteOrder.BIG_ENDIAN).int
         if (length < 0 || length > 16 * 1024 * 1024) {
-            throw IOException("bad OPV1 length $length")
+            throw IOException("bad OYN1 length $length")
         }
         val payload = ByteArray(length)
         input.readFully(payload)
@@ -1640,8 +1640,8 @@ class StreamClient(
         ((bytes[offset].toInt() and 0xFF) shl 8) or (bytes[offset + 1].toInt() and 0xFF)
 
     companion object {
-        private const val TAG = "OrchardMobile"
-        private val MAGIC = byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
+        private const val TAG = "OynaMobile"
+        private val MAGIC = byteArrayOf('O'.code.toByte(), 'Y'.code.toByte(), 'N'.code.toByte(), '1'.code.toByte())
         private val MAGIC_OPA1 =
             byteArrayOf('O'.code.toByte(), 'P'.code.toByte(), 'A'.code.toByte(), '1'.code.toByte())
         private const val HEADER_SIZE = 16

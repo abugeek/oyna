@@ -131,7 +131,7 @@ impl Identity {
         let key_pair = Arc::new(key_pair);
         let device_id = DeviceId::from_public_key(key_pair.public_key().as_ref());
         let signer = KeyPair::from_remote(Box::new(IdentitySigner(Arc::clone(&key_pair))))?;
-        let params = CertificateParams::new(vec![format!("orchardpane-device-{device_id}")])?;
+        let params = CertificateParams::new(vec![format!("oyna-device-{device_id}")])?;
         let certificate_der = params.self_signed(&signer)?.der().to_vec();
         Ok(Self {
             key_pair,

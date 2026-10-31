@@ -30,7 +30,7 @@ export interface SavedPeerProfile {
 
 export interface PeerDevice {
   /** Stream protocol of the device; absent for devices found without a protocol hint. */
-  protocol?: "orchard-stream" | "rfb";
+  protocol?: "oyna-stream" | "rfb";
   /** Found during the most recent successful discovery scan. */
   discovered?: boolean;
   id: string;
@@ -52,8 +52,8 @@ export interface PeerDevice {
   hasSavedCode?: boolean;
 }
 
-/** Handshake result of `connect_orchard_stream` (camelCase on the wire). */
-export interface OrchardStreamInfo {
+/** Handshake result of `connect_oyna_stream` (camelCase on the wire). */
+export interface OynaStreamInfo {
   width: number;
   height: number;
   fps: number;
@@ -66,7 +66,7 @@ export interface OrchardStreamInfo {
   transport: string;
 }
 
-export interface OrchardHostInfo {
+export interface OynaHostInfo {
   name: string;
   ip: string;
   port: number;
@@ -156,14 +156,14 @@ export interface TrustedDeviceInfo {
   introduced: boolean;
 }
 
-/** Arguments of the `set_orchard_audio` command. */
-export type SetOrchardAudioArgs = {
+/** Arguments of the `set_oyna_audio` command. */
+export type SetOynaAudioArgs = {
   enabled: boolean;
   /** WebCodecs can decode Opus here; the host is asked for Opus only if it lists it too. */
   opus: boolean;
 };
 
-/** Per-stream latency and loss figures from `get_orchard_stream_metrics` (camelCase on the wire). */
+/** Per-stream latency and loss figures from `get_oyna_stream_metrics` (camelCase on the wire). */
 export interface StreamMetrics {
   rttMs: number;
   encodeMs: number;
@@ -241,8 +241,8 @@ export interface IpcCommands {
   remove_saved_peer: { args: { peerId: string }; result: void };
   get_saved_password: { args: { peerId: string }; result: string | null };
   // OrchardStream client
-  discover_orchard_hosts: { args: { timeoutMs?: number | null }; result: OrchardHostInfo[] };
-  connect_orchard_stream: {
+  discover_oyna_hosts: { args: { timeoutMs?: number | null }; result: OynaHostInfo[] };
+  connect_oyna_stream: {
     args: {
       host: string;
       port: number;
@@ -260,16 +260,16 @@ export interface IpcCommands {
       streamId?: string | null;
       onFrame: Channel<ArrayBuffer>;
     };
-    result: OrchardStreamInfo;
+    result: OynaStreamInfo;
   };
-  disconnect_orchard_stream: { args: { streamId?: string | null }; result: void };
-  request_orchard_keyframe: { args: { streamId?: string | null }; result: void };
-  request_orchard_clipboard: { args: { streamId?: string | null }; result: void };
-  send_orchard_clipboard: {
+  disconnect_oyna_stream: { args: { streamId?: string | null }; result: void };
+  request_oyna_keyframe: { args: { streamId?: string | null }; result: void };
+  request_oyna_clipboard: { args: { streamId?: string | null }; result: void };
+  send_oyna_clipboard: {
     args: { text?: string | null; streamId?: string | null };
     result: number;
   };
-  send_orchard_pointer: {
+  send_oyna_pointer: {
     args: {
       x: number;
       y: number;
@@ -281,19 +281,19 @@ export interface IpcCommands {
     };
     result: void;
   };
-  send_orchard_key: {
+  send_oyna_key: {
     args: { domCode: string; keyChar: string | null; down: boolean; streamId?: string | null };
     result: void;
   };
-  send_orchard_keysym: {
+  send_oyna_keysym: {
     args: { down: boolean; keysym: number; streamId?: string | null };
     result: void;
   };
-  send_orchard_gesture: {
+  send_oyna_gesture: {
     args: { gesture: MacSystemGesture; streamId?: string | null };
     result: void;
   };
-  send_orchard_gamepad: {
+  send_oyna_gamepad: {
     args: {
       id: number;
       buttons: number;
@@ -307,12 +307,12 @@ export interface IpcCommands {
     };
     result: void;
   };
-  set_orchard_audio: {
+  set_oyna_audio: {
     args: { enabled: boolean; opus: boolean; streamId?: string | null };
     result: void;
   };
-  set_orchard_bitrate: { args: { bitrateKbps: number; streamId?: string | null }; result: void };
-  get_orchard_stream_metrics: { args: { streamId?: string | null }; result: StreamMetrics };
+  set_oyna_bitrate: { args: { bitrateKbps: number; streamId?: string | null }; result: void };
+  get_oyna_stream_metrics: { args: { streamId?: string | null }; result: StreamMetrics };
   // Hosting from this PC
   is_host_supported: { args: null; result: boolean };
   list_local_displays: { args: null; result: DisplayInfo[] };
@@ -322,11 +322,11 @@ export interface IpcCommands {
   get_host_addresses: { args: null; result: HostAddressInfo[] };
   start_hosting: { args: { req: StartHostRequest }; result: HostStatus };
   stop_hosting: { args: null; result: void };
-  pair_orchard_device: { args: { host: string; port: number }; result: PairedDeviceInfo };
+  pair_oyna_device: { args: { host: string; port: number }; result: PairedDeviceInfo };
   answer_device_pairing: { args: { choice: string; digits?: string | null }; result: void };
   list_device_trust: { args: null; result: TrustedDeviceInfo[] };
   revoke_device: { args: { publicKey: number[] }; result: void };
-  start_orchard_windows_host: {
+  start_oyna_windows_host: {
     args: {
       port?: number | null;
       fps?: number | null;
@@ -337,8 +337,8 @@ export interface IpcCommands {
     };
     result: void;
   };
-  stop_orchard_windows_host: { args: null; result: void };
-  orchard_windows_host_running: { args: null; result: boolean };
+  stop_oyna_windows_host: { args: null; result: void };
+  oyna_windows_host_running: { args: null; result: boolean };
   // Native video layer
   enable_native_video: {
     args: {
@@ -403,8 +403,8 @@ export interface IpcEvents {
   "host-started": { port: number; display: string };
   "host-stopped": null;
   "hook-key-event": HookKeyPayload;
-  "orchard-stream-closed": string;
-  "orchard-open-stream": null;
+  "oyna-stream-closed": string;
+  "oyna-open-stream": null;
   "native-pointer": NativePointerPayload;
   "native-key": NativeKeyPayload;
   "native-relative-released": null;

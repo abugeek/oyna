@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use orchardpane_transport::PacketHeader;
+use oyna_transport::PacketHeader;
 
 fuzz_target!(|data: &[u8]| {
     // Parsing must never panic on hostile length fields, FEC shapes, or magic.

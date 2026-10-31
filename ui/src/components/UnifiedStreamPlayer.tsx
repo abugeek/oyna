@@ -13,7 +13,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { toLengthPrefixed } from "../lib/hevc";
 import { TileOpusPlayer } from "../lib/tileAudio";
 import { probeOpusDecoder } from "../lib/opusAudio";
-import type { PeerDevice, OrchardStreamInfo, StreamMetrics } from "../types/ipc";
+import type { PeerDevice, OynaStreamInfo, StreamMetrics } from "../types/ipc";
 import { ipc, warnOnReject } from "../lib/ipc";
 import { explainConnectError } from "../lib/connectError";
 import { useI18n } from "../design/i18n";
@@ -74,7 +74,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   );
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [attempt, setAttempt] = useState(0);
-  const [streamInfo, setStreamInfo] = useState<OrchardStreamInfo | null>(null);
+  const [streamInfo, setStreamInfo] = useState<OynaStreamInfo | null>(null);
   const [showHud, setShowHud] = useState(false);
   const [isPointerLocked, setIsPointerLocked] = useState(false);
 
@@ -102,7 +102,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const heldKeysRef = useRef(new Map<string, string | null>());
   const buttonsRef = useRef(0);
   const lastPointerRef = useRef({ x: 0, y: 0 });
-  const streamInfoRef = useRef<OrchardStreamInfo | null>(null);
+  const streamInfoRef = useRef<OynaStreamInfo | null>(null);
   const pendingFrameRef = useRef<VideoFrame | null>(null);
   const rafScheduledRef = useRef(false);
   // Preserve connection/teardown order across effect restarts and StrictMode.
@@ -139,7 +139,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
     setMode((prev) => {
       const next = prev === "desk" ? "game" : "desk";
       const targetBitrate = next === "game" ? 80_000 : 50_000;
-      void ipc("set_orchard_bitrate", { bitrateKbps: targetBitrate, streamId }).catch(
+      void ipc("set_oyna_bitrate", { bitrateKbps: targetBitrate, streamId }).catch(
         warnOnReject("set_bitrate"),
       );
       return next;
@@ -166,7 +166,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       setAudioEnabled(false);
       audioPlayerRef.current?.close();
       audioPlayerRef.current = null;
-      void ipc("set_orchard_audio", { enabled: false, opus: true, streamId }).catch(
+      void ipc("set_oyna_audio", { enabled: false, opus: true, streamId }).catch(
         warnOnReject("audio_off"),
       );
     } else {
@@ -175,7 +175,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       audioPlayerRef.current = player;
       audioEnabledRef.current = true;
       setAudioEnabled(true);
-      void ipc("set_orchard_audio", { enabled: true, opus: true, streamId }).catch(
+      void ipc("set_oyna_audio", { enabled: true, opus: true, streamId }).catch(
         warnOnReject("audio_on"),
       );
     }
@@ -240,7 +240,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         if (stateKey !== lastGamepadStateRef.current || now - lastGamepadSendRef.current > 200) {
           lastGamepadStateRef.current = stateKey;
           lastGamepadSendRef.current = now;
-          void ipc("send_orchard_gamepad", {
+          void ipc("send_oyna_gamepad", {
             id: found.index,
             buttons: buttonsMask,
             leftTrigger,
@@ -250,7 +250,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
             rightStickX,
             rightStickY,
             streamId,
-          }).catch(warnOnReject("orchard_gamepad"));
+          }).catch(warnOnReject("oyna_gamepad"));
         }
       } else if (activeGamepadName) {
         setActiveGamepadName(null);
@@ -274,14 +274,14 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         frameCountRef.current = 0;
         lastFpsTimeRef.current = now;
       }
-      ipc("get_orchard_stream_metrics", { streamId })
+      ipc("get_oyna_stream_metrics", { streamId })
         .then((m) => {
           if (m) {
             setStreamMetrics(m);
             if (m.rttMs) setRttMsVal(Math.round(m.rttMs));
           }
         })
-        .catch(warnOnReject("get_orchard_stream_metrics"));
+        .catch(warnOnReject("get_oyna_stream_metrics"));
     }, 1000);
     return () => window.clearInterval(timer);
   }, [streamId]);
@@ -335,7 +335,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         }
       } catch (err) {
         console.warn("Decode error:", err);
-        void ipc("request_orchard_keyframe", { streamId }).catch(warnOnReject("keyframe"));
+        void ipc("request_oyna_keyframe", { streamId }).catch(warnOnReject("keyframe"));
       }
     };
 
@@ -362,7 +362,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         },
         error: (err) => {
           console.warn("VideoDecoder error:", err);
-          void ipc("request_orchard_keyframe", { streamId }).catch(warnOnReject("keyframe"));
+          void ipc("request_oyna_keyframe", { streamId }).catch(warnOnReject("keyframe"));
         },
       });
     }
@@ -370,7 +370,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
     // Initiate Connection
     const connection = connectionChainRef.current.then(() => {
       if (cancelled) return;
-      return ipc("connect_orchard_stream", {
+      return ipc("connect_oyna_stream", {
         host: peer.host,
         port: peer.port,
         streamId,
@@ -381,7 +381,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         onFrame: frameChannel,
       });
     });
-    connectionChainRef.current = connection.catch(warnOnReject("connect_orchard_stream"));
+    connectionChainRef.current = connection.catch(warnOnReject("connect_oyna_stream"));
     void connection
       .then((info) => {
         if (cancelled || !info) return;
@@ -431,21 +431,21 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       }
       decoderRef.current = null;
       connectionChainRef.current = connectionChainRef.current
-        .then(() => ipc("disconnect_orchard_stream", { streamId }))
+        .then(() => ipc("disconnect_oyna_stream", { streamId }))
         .catch(warnOnReject("disconnect"));
     };
   }, [peer.host, peer.port, streamId, pairingCode, oneOff, renderPendingFrame, attempt]);
 
   const releaseInput = useCallback(() => {
     for (const [domCode, keyChar] of heldKeysRef.current) {
-      void ipc("send_orchard_key", { domCode, keyChar, down: false, streamId }).catch(
+      void ipc("send_oyna_key", { domCode, keyChar, down: false, streamId }).catch(
         warnOnReject("release_key"),
       );
     }
     heldKeysRef.current.clear();
     if (buttonsRef.current) {
       buttonsRef.current = 0;
-      void ipc("send_orchard_pointer", {
+      void ipc("send_oyna_pointer", {
         ...lastPointerRef.current,
         buttons: 0,
         action: 2,
@@ -492,7 +492,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const handlePointerMove = (e: ReactMouseEvent<HTMLCanvasElement>) => {
     if (mode === "game" && isPointerLocked) {
       // Relative movement for gaming (action 4 in OrchardStream protocol)
-      void ipc("send_orchard_pointer", {
+      void ipc("send_oyna_pointer", {
         x: e.movementX & 0xffff,
         y: e.movementY & 0xffff,
         buttons: buttonsRef.current,
@@ -500,7 +500,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         scrollX: 0,
         scrollY: 0,
         streamId,
-      }).catch(warnOnReject("orchard_pointer_rel"));
+      }).catch(warnOnReject("oyna_pointer_rel"));
       return;
     }
 
@@ -532,7 +532,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
     const { x, y } = pointerPosition(e.clientX, e.clientY);
     lastPointerRef.current = { x, y };
 
-    void ipc("send_orchard_pointer", {
+    void ipc("send_oyna_pointer", {
       x,
       y,
       buttons: buttonsRef.current,
@@ -540,14 +540,14 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       scrollX: 0,
       scrollY: 0,
       streamId,
-    }).catch(warnOnReject("orchard_pointer"));
+    }).catch(warnOnReject("oyna_pointer"));
   };
 
   const handleWheel = (e: ReactWheelEvent<HTMLCanvasElement>) => {
     const { x, y } = pointerPosition(e.clientX, e.clientY);
     lastPointerRef.current = { x, y };
 
-    void ipc("send_orchard_pointer", {
+    void ipc("send_oyna_pointer", {
       x,
       y,
       buttons: buttonsRef.current,
@@ -555,7 +555,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       scrollX: e.deltaX,
       scrollY: -e.deltaY,
       streamId,
-    }).catch(warnOnReject("orchard_wheel"));
+    }).catch(warnOnReject("oyna_wheel"));
   };
 
   // Keyboard Handling
@@ -576,23 +576,23 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       }
     }
     heldKeysRef.current.set(e.code, e.key.length === 1 ? e.key : null);
-    void ipc("send_orchard_key", {
+    void ipc("send_oyna_key", {
       domCode: e.code,
       keyChar: e.key.length === 1 ? e.key : null,
       down: true,
       streamId,
-    }).catch(warnOnReject("orchard_key_down"));
+    }).catch(warnOnReject("oyna_key_down"));
   };
 
   const handleKeyUp = (e: ReactKeyboardEvent) => {
     const prevChar = heldKeysRef.current.get(e.code) ?? (e.key.length === 1 ? e.key : null);
     heldKeysRef.current.delete(e.code);
-    void ipc("send_orchard_key", {
+    void ipc("send_oyna_key", {
       domCode: e.code,
       keyChar: prevChar,
       down: false,
       streamId,
-    }).catch(warnOnReject("orchard_key_up"));
+    }).catch(warnOnReject("oyna_key_up"));
   };
 
   return (

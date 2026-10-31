@@ -9,9 +9,9 @@ let repositoryRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let rustRelease = repositoryRoot.appendingPathComponent("target/release").path
 
 let package = Package(
-    name: "OrchardStreamCore",
+    name: "OynaStreamCore",
     platforms: [.macOS(.v13), .iOS("27.0")],
-    products: [.library(name: "OrchardStreamCore", targets: ["OrchardStreamCore"])],
+    products: [.library(name: "OynaStreamCore", targets: ["OynaStreamCore"])],
     targets: [
         .target(
             name: "CCoreFfi",
@@ -19,17 +19,17 @@ let package = Package(
             publicHeadersPath: "include"
         ),
         .target(
-            name: "OrchardStreamCore",
+            name: "OynaStreamCore",
             dependencies: ["CCoreFfi"],
-            path: "Sources/OrchardStreamCore",
+            path: "Sources/OynaStreamCore",
             linkerSettings: [
-                .unsafeFlags([rustRelease + "/liborchardpane_core_ffi.a"], .when(platforms: [.macOS])),
-                .unsafeFlags(["-lorchardpane_core_ffi"], .when(platforms: [.iOS])),
+                .unsafeFlags([rustRelease + "/liboyna_core_ffi.a"], .when(platforms: [.macOS])),
+                .unsafeFlags(["-loyna_core_ffi"], .when(platforms: [.iOS])),
                 .linkedFramework("LocalAuthentication"),
                 .linkedFramework("Security")
             ]
         ),
-        .testTarget(name: "OrchardStreamCoreTests", dependencies: ["OrchardStreamCore"])
+        .testTarget(name: "OynaStreamCoreTests", dependencies: ["OynaStreamCore"])
     ],
     swiftLanguageModes: [.v6]
 )

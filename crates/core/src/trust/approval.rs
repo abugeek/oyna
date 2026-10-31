@@ -11,7 +11,7 @@ use crate::pairing::validate_name;
 /// How long a request waits for an answer.
 pub const APPROVAL_LIFETIME: Duration = Duration::from_secs(120);
 
-const LABEL: &[u8] = b"orchardpane-approval-v1";
+const LABEL: &[u8] = b"oyna-approval-v1";
 
 /// "Someone wants to use this host." Sent by the host to the owner's devices.
 #[derive(Clone, Debug, PartialEq, Eq)]

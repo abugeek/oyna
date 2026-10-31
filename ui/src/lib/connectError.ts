@@ -6,7 +6,7 @@ export interface FriendlyConnectError {
 }
 
 /**
- * Turns the raw error string from `connect_orchard_stream` into something a
+ * Turns the raw error string from `connect_oyna_stream` into something a
  * first-time user can act on. Unknown errors keep their original text.
  */
 export function explainConnectError(raw: string, host: string): FriendlyConnectError {

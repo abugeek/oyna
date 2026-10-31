@@ -1,6 +1,6 @@
 import AVFAudio
 import AudioToolbox
-import OrchardStreamCore
+import OynaStreamCore
 
 /// Whether AudioToolbox on this device can decode 48 kHz stereo Opus. The
 /// client asks the host for Opus (control 21 value 2) only when this is true.

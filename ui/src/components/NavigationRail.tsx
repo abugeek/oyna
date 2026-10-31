@@ -1,5 +1,5 @@
 import type { FC } from "react";
-import { OrchardLogo } from "../design/BrandLogo";
+import { OynaLogo } from "../design/BrandLogo";
 import { SettingsIcon } from "../design/icons";
 import { useConsoleCopy } from "../design/consoleCopy";
 export type MainNavTab = "devices" | "sessions" | "settings";
@@ -14,7 +14,7 @@ export const NavigationRail: FC<Props> = ({ currentTab, onSelectTab, onlineCount
   if (hidden) return null;
   return (
     <header className="app-bar">
-      <OrchardLogo size={30} />
+      <OynaLogo size={30} />
       <nav aria-label={c.navigation}>
         <button
           aria-current={currentTab === "devices" ? "page" : undefined}

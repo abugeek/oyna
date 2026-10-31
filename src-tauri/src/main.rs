@@ -13,9 +13,9 @@ use tokio::sync::Mutex;
 
 use device::DeviceState;
 use host::{HostManager, HostStatus, StartHostRequest};
-use orchardpane_bonjour_discovery::{OrchardHost, scan_orchard_hosts};
-use orchardpane_mac_input_bridge::{MacInputBridge, MacInputConfig};
-use orchardpane_screen_capture::{DisplayInfo, exclude_window_from_capture};
+use oyna_bonjour_discovery::{OrchardHost, scan_orchard_hosts};
+use oyna_mac_input_bridge::{MacInputBridge, MacInputConfig};
+use oyna_screen_capture::{DisplayInfo, exclude_window_from_capture};
 use tauri::Manager;
 
 #[derive(Debug)]
@@ -24,10 +24,10 @@ struct AppState {
     host: HostManager,
 }
 
-/// Finds Macs advertising the OrchardStream host (`_orchardpane._tcp`), so the
+/// Finds Macs advertising the OrchardStream host (`_oyna._tcp`), so the
 /// beta overlay can offer a one-click connection instead of an IP address.
 #[tauri::command]
-async fn discover_orchard_hosts(timeout_ms: Option<u64>) -> Result<Vec<OrchardHost>, String> {
+async fn discover_oyna_hosts(timeout_ms: Option<u64>) -> Result<Vec<OrchardHost>, String> {
     let timeout = timeout_ms.unwrap_or(1500);
     // mDNS browsing uses a blocking receive loop; keep it off the async worker.
     let results = tauri::async_runtime::spawn_blocking(move || scan_orchard_hosts(timeout))
@@ -131,7 +131,7 @@ async fn start_hosting(
 }
 
 const HOST_UNSUPPORTED_MESSAGE: &str = "Screen sharing from this app is only available on Windows for now. \
-On macOS, run the orchardpane-host CLI (macos-host/) and connect to it from here.";
+On macOS, run the oyna-host CLI (macos-host/) and connect to it from here.";
 
 /// Only Windows has a real capture backend; elsewhere `screen-capture` returns synthetic frames.
 fn host_supported() -> bool {
@@ -169,14 +169,14 @@ async fn close_host_device_pairing(
 }
 
 #[tauri::command]
-fn get_host_addresses() -> Vec<orchardpane_bonjour_discovery::HostAddressInfo> {
-    orchardpane_bonjour_discovery::get_host_addresses()
+fn get_host_addresses() -> Vec<oyna_bonjour_discovery::HostAddressInfo> {
+    oyna_bonjour_discovery::get_host_addresses()
 }
 
 fn main() {
     #[cfg(target_os = "windows")]
-    if let Some(args) = orchardpane_windows_host::parse_wgc_worker_args() {
-        if let Err(e) = orchardpane_windows_host::capture::run_wgc_worker(
+    if let Some(args) = oyna_windows_host::parse_wgc_worker_args() {
+        if let Err(e) = oyna_windows_host::capture::run_wgc_worker(
             args.monitor,
             args.fps,
             args.codec,
@@ -230,7 +230,7 @@ fn main() {
                             crate::app_log::append("auto-stream: dispatching DOM event");
                             for _ in 0..3 {
                                 if let Err(error) = window.eval(
-                                    "window.dispatchEvent(new CustomEvent('orchard-open-stream'))",
+                                    "window.dispatchEvent(new CustomEvent('oyna-open-stream'))",
                                 ) {
                                     tracing::debug!(?error, "window.eval failed");
                                 }
@@ -300,29 +300,29 @@ fn main() {
             open_host_device_pairing,
             close_host_device_pairing,
             get_host_addresses,
-            discover_orchard_hosts,
-            device::pair_orchard_device,
+            discover_oyna_hosts,
+            device::pair_oyna_device,
             device::answer_device_pairing,
             device::list_device_trust,
             device::revoke_device,
-            stream_client::connect_orchard_stream,
-            stream_client::disconnect_orchard_stream,
-            stream_client::set_orchard_audio,
-            stream_client::request_orchard_clipboard,
-            stream_client::send_orchard_clipboard,
+            stream_client::connect_oyna_stream,
+            stream_client::disconnect_oyna_stream,
+            stream_client::set_oyna_audio,
+            stream_client::request_oyna_clipboard,
+            stream_client::send_oyna_clipboard,
             stream_client::write_local_clipboard,
-            stream_client::get_orchard_stream_metrics,
+            stream_client::get_oyna_stream_metrics,
             stream_client::save_debug_frame,
-            stream_client::start_orchard_windows_host,
-            stream_client::stop_orchard_windows_host,
-            stream_client::orchard_windows_host_running,
-            stream_client::send_orchard_pointer,
-            stream_client::send_orchard_key,
-            stream_client::send_orchard_keysym,
-            stream_client::send_orchard_gesture,
-            stream_client::send_orchard_gamepad,
-            stream_client::request_orchard_keyframe,
-            stream_client::set_orchard_bitrate,
+            stream_client::start_oyna_windows_host,
+            stream_client::stop_oyna_windows_host,
+            stream_client::oyna_windows_host_running,
+            stream_client::send_oyna_pointer,
+            stream_client::send_oyna_key,
+            stream_client::send_oyna_keysym,
+            stream_client::send_oyna_gesture,
+            stream_client::send_oyna_gamepad,
+            stream_client::request_oyna_keyframe,
+            stream_client::set_oyna_bitrate,
             native_video::enable_native_video,
             native_video::set_native_video_frame,
             native_video::disable_native_video,

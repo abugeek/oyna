@@ -3101,7 +3101,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d9d1d772e17346cc5d8cf4b2cc088ec26c9708227db4e6f80e1104cd0040052c"
 
 [[package]]
-name = "orchardpane-bonjour-discovery"
+name = "ordered-stream"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
+dependencies = [
+ "futures-core",
+ "pin-project-lite",
+]
+
+[[package]]
+name = "oyna-bonjour-discovery"
 version = "1.0.0"
 dependencies = [
  "if-addrs",
@@ -3112,11 +3122,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "orchardpane-core"
+name = "oyna-core"
 version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
- "orchardpane-transport",
+ "oyna-transport",
  "rcgen",
  "ring",
  "rustls",
@@ -3129,11 +3139,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "orchardpane-core-ffi"
+name = "oyna-core-ffi"
 version = "1.0.0"
 dependencies = [
- "orchardpane-core",
- "orchardpane-pairing",
+ "oyna-core",
+ "oyna-pairing",
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
@@ -3141,11 +3151,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "orchardpane-device"
+name = "oyna-device"
 version = "1.0.0"
 dependencies = [
- "orchardpane-core",
- "orchardpane-pairing",
+ "oyna-core",
+ "oyna-pairing",
  "ring",
  "rustls",
  "tempfile",
@@ -3158,15 +3168,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "orchardpane-e2e-tests"
+name = "oyna-e2e-tests"
 version = "1.0.0"
 dependencies = [
  "bytes",
- "orchardpane-bonjour-discovery",
- "orchardpane-input-injector",
- "orchardpane-mac-input-bridge",
- "orchardpane-orchard-stream",
- "orchardpane-screen-capture",
+ "oyna-bonjour-discovery",
+ "oyna-input-injector",
+ "oyna-mac-input-bridge",
+ "oyna-screen-capture",
+ "oyna-stream",
  "rand",
  "serde",
  "serde_json",
@@ -3176,7 +3186,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "orchardpane-input-injector"
+name = "oyna-input-injector"
 version = "1.0.0"
 dependencies = [
  "serde",
@@ -3184,14 +3194,49 @@ dependencies = [
 ]
 
 [[package]]
-name = "orchardpane-mac-input-bridge"
+name = "oyna-mac-input-bridge"
 version = "1.0.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
-name = "orchardpane-orchard-stream"
+name = "oyna-pairing"
+version = "1.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "oyna-core",
+ "rand",
+ "rcgen",
+ "rustls",
+ "sha2",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
+name = "oyna-policy"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "oyna-screen-capture"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "thiserror 1.0.69",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "oyna-stream"
 version = "1.0.0"
 dependencies = [
  "bytes",
@@ -3207,42 +3252,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "orchardpane-pairing"
-version = "1.0.0"
-dependencies = [
- "base64 0.22.1",
- "orchardpane-core",
- "rand",
- "rcgen",
- "rustls",
- "sha2",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-rustls",
- "tracing",
-]
-
-[[package]]
-name = "orchardpane-policy"
-version = "1.0.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 1.0.69",
-]
-
-[[package]]
-name = "orchardpane-screen-capture"
-version = "1.0.0"
-dependencies = [
- "serde",
- "thiserror 1.0.69",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "orchardpane-tauri"
+name = "oyna-tauri"
 version = "1.0.0"
 dependencies = [
  "arboard",
@@ -3250,16 +3260,16 @@ dependencies = [
  "cc",
  "dirs 5.0.1",
  "keyring",
- "orchardpane-bonjour-discovery",
- "orchardpane-core",
- "orchardpane-device",
- "orchardpane-input-injector",
- "orchardpane-mac-input-bridge",
- "orchardpane-orchard-stream",
- "orchardpane-pairing",
- "orchardpane-screen-capture",
- "orchardpane-transport",
- "orchardpane-windows-host",
+ "oyna-bonjour-discovery",
+ "oyna-core",
+ "oyna-device",
+ "oyna-input-injector",
+ "oyna-mac-input-bridge",
+ "oyna-pairing",
+ "oyna-screen-capture",
+ "oyna-stream",
+ "oyna-transport",
+ "oyna-windows-host",
  "serde",
  "serde_json",
  "tauri",
@@ -3272,12 +3282,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "orchardpane-transport"
+name = "oyna-transport"
 version = "1.0.0"
 dependencies = [
  "criterion",
  "jni",
- "orchardpane-policy",
+ "oyna-policy",
  "reed-solomon-erasure",
  "ring",
  "serde_json",
@@ -3286,18 +3296,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "orchardpane-windows-host"
+name = "oyna-windows-host"
 version = "1.0.0"
 dependencies = [
  "nvenc",
  "opus-decoder",
  "opus-rs",
- "orchardpane-bonjour-discovery",
- "orchardpane-core",
- "orchardpane-device",
- "orchardpane-input-injector",
- "orchardpane-pairing",
- "orchardpane-transport",
+ "oyna-bonjour-discovery",
+ "oyna-core",
+ "oyna-device",
+ "oyna-input-injector",
+ "oyna-pairing",
+ "oyna-transport",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
@@ -3307,16 +3317,6 @@ dependencies = [
  "windows",
  "windows-capture",
  "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "ordered-stream"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
-dependencies = [
- "futures-core",
- "pin-project-lite",
 ]
 
 [[package]]

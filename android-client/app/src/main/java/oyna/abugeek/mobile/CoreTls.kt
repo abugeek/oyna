@@ -5,13 +5,13 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Socket
-import uniffi.orchardpane_core_ffi.Confirmation
-import uniffi.orchardpane_core_ffi.Core
-import uniffi.orchardpane_core_ffi.CoreException
-import uniffi.orchardpane_core_ffi.DeviceKind
-import uniffi.orchardpane_core_ffi.Platform
-import uniffi.orchardpane_core_ffi.TlsSession
-import uniffi.orchardpane_core_ffi.UpgradeRole
+import uniffi.oyna_core_ffi.Confirmation
+import uniffi.oyna_core_ffi.Core
+import uniffi.oyna_core_ffi.CoreException
+import uniffi.oyna_core_ffi.DeviceKind
+import uniffi.oyna_core_ffi.Platform
+import uniffi.oyna_core_ffi.TlsSession
+import uniffi.oyna_core_ffi.UpgradeRole
 
 /** What the person chose after comparing the code. */
 sealed class PairingChoice {

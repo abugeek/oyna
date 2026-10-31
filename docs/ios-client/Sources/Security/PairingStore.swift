@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 enum PairingStore {
-    private static let service = "dev.orchardpane.mobile.pairing"
+    private static let service = "oyna.abugeek.mobile.pairing"
 
     static func load(id: UUID) -> Data? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,

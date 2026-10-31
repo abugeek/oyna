@@ -11,11 +11,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[cfg(not(windows))]
-use orchardpane_core::testing::MemoryKeyStore;
-use orchardpane_core::{Emblem, Platform, StoreMode};
+use oyna_core::testing::MemoryKeyStore;
+use oyna_core::{Emblem, Platform, StoreMode};
 #[cfg(windows)]
-use orchardpane_device::DpapiKeyStore;
-use orchardpane_device::{
+use oyna_device::DpapiKeyStore;
+use oyna_device::{
     DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest, connect_session, pair_with,
 };
 
@@ -24,16 +24,16 @@ use orchardpane_device::{
 struct NoPromptKeyStore(DpapiKeyStore);
 
 #[cfg(windows)]
-impl orchardpane_core::KeyStore for NoPromptKeyStore {
-    fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, orchardpane_core::KeyStoreError> {
+impl oyna_core::KeyStore for NoPromptKeyStore {
+    fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, oyna_core::KeyStoreError> {
         self.0.seal(plaintext)
     }
 
-    fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, orchardpane_core::KeyStoreError> {
+    fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, oyna_core::KeyStoreError> {
         self.0.unseal(sealed)
     }
 
-    fn authenticate(&self, _reason: &str) -> Result<(), orchardpane_core::KeyStoreError> {
+    fn authenticate(&self, _reason: &str) -> Result<(), oyna_core::KeyStoreError> {
         // Rig probe: the person already approved the pairing comparison.
         Ok(())
     }
@@ -76,7 +76,7 @@ fn hello() -> Vec<u8> {
     payload.extend_from_slice(&8_000u32.to_be_bytes());
     payload.push(72);
     let mut out = Vec::with_capacity(16 + payload.len());
-    out.extend_from_slice(b"OPV1");
+    out.extend_from_slice(b"OYN1");
     out.push(1);
     out.push(0);
     out.extend_from_slice(&0u16.to_be_bytes());
@@ -130,7 +130,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut header = [0u8; 16];
     tls.read_exact(&mut header).await?;
-    assert_eq!(&header[..4], b"OPV1");
+    assert_eq!(&header[..4], b"OYN1");
     let kind = header[4];
     let length = u32::from_be_bytes([header[12], header[13], header[14], header[15]]) as usize;
     let mut payload = vec![0u8; length];

@@ -70,8 +70,8 @@ class PlaybackAudioCapture(
             record = recorder
             encoder = opus
             running.set(true)
-            thread(name = "orchard-audio-in") { pump(recorder, opus) }
-            thread(name = "orchard-audio-out") { drain(opus) }
+            thread(name = "oyna-audio-in") { pump(recorder, opus) }
+            thread(name = "oyna-audio-out") { drain(opus) }
             Log.i(TAG, "playback audio capture started")
             return true
         } catch (error: Exception) {
@@ -135,6 +135,6 @@ class PlaybackAudioCapture(
         const val FRAME_US = 20_000
         private const val FRAME_BYTES = SAMPLE_RATE / 50 * 2 * 2 // 20 ms, stereo, 16-bit
         private const val BITRATE = 128_000
-        private const val TAG = "OrchardAudio"
+        private const val TAG = "OynaAudio"
     }
 }

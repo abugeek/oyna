@@ -1,5 +1,5 @@
 import Foundation
-import OrchardStreamCore
+import OynaStreamCore
 
 struct ConnectionSettings: Sendable, Codable, Equatable {
     var id = UUID()
@@ -136,7 +136,7 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
             return URL.documentsDirectory.appending(path: name)
         }
         if let code = document?.path ?? value("--pairing-file"), let data = FileManager.default.contents(atPath: code),
-           let text = String(data: data, encoding: .utf8), OrchardStreamCore.PairingCode.key(from: text) != nil {
+           let text = String(data: data, encoding: .utf8), OynaStreamCore.PairingCode.key(from: text) != nil {
             // Test harness and the device helper supply a file, never a key in
             // command-line arguments. Keep the code (not just the pin) so the
             // next connection can run the OPA2 upgrade; after that succeeds the

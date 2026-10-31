@@ -105,7 +105,7 @@ export function HostControlPanel() {
       await navigator.clipboard.writeText(
         kind === "code"
           ? code
-          : "orchardpane://" +
+          : "oyna://" +
               address +
               ":" +
               (status?.bound_port || 5901) +

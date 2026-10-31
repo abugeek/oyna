@@ -3,17 +3,17 @@
 //! One [`DeviceRuntime`] is shared by the host acceptor and the viewer, so a
 //! device paired while hosting is the same device that later opens sessions.
 //! The private key and trust store live under the app data directory and are
-//! sealed by [`orchardpane_device::DpapiKeyStore`] on Windows.
+//! sealed by [`oyna_device::DpapiKeyStore`] on Windows.
 //!
-//! Pairing from the viewer is a two-step UI flow: [`pair_orchard_device`]
+//! Pairing from the viewer is a two-step UI flow: [`pair_oyna_device`]
 //! emits `device-pairing-request` with the code and emblem, and the person
 //! answers with [`answer_device_pairing`].
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use orchardpane_core::Emblem;
-use orchardpane_device::{DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest, pair_with};
+use oyna_core::Emblem;
+use oyna_device::{DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest, pair_with};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
@@ -166,7 +166,7 @@ impl PairingPrompt for ViewerPairingPrompt {
 /// Pairs this desktop with a host that has an offer open. The person compares
 /// the code in the app with the one on the host's screen.
 #[tauri::command]
-pub(crate) async fn pair_orchard_device(
+pub(crate) async fn pair_oyna_device(
     app: AppHandle,
     state: tauri::State<'_, DeviceState>,
     host: String,
@@ -244,18 +244,12 @@ pub(crate) fn list_device_trust(
             public_key: device.public_key.to_vec(),
             name: device.name,
             platform: format!("{:?}", device.platform),
-            view: device
-                .permissions
-                .contains(orchardpane_core::Permissions::VIEW),
-            control: device
-                .permissions
-                .contains(orchardpane_core::Permissions::CONTROL),
+            view: device.permissions.contains(oyna_core::Permissions::VIEW),
+            control: device.permissions.contains(oyna_core::Permissions::CONTROL),
             clipboard: device
                 .permissions
-                .contains(orchardpane_core::Permissions::CLIPBOARD),
-            files: device
-                .permissions
-                .contains(orchardpane_core::Permissions::FILES),
+                .contains(oyna_core::Permissions::CLIPBOARD),
+            files: device.permissions.contains(oyna_core::Permissions::FILES),
             introduced: device.introduced_by.is_some(),
         })
         .collect())

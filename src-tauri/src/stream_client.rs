@@ -10,11 +10,11 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use orchardpane_device::{DeviceRuntime, connect_legacy, connect_once, connect_session};
-use orchardpane_mac_input_bridge::{MacInputBridge, MacSystemGesture};
-use orchardpane_pairing::{PairingKey, open_paired};
-use orchardpane_transport::codec::{self, Codec};
-use orchardpane_transport::{
+use oyna_device::{DeviceRuntime, connect_legacy, connect_once, connect_session};
+use oyna_mac_input_bridge::{MacInputBridge, MacSystemGesture};
+use oyna_pairing::{PairingKey, open_paired};
+use oyna_transport::codec::{self, Codec};
+use oyna_transport::{
     AUDIO_ENCODING_OPUS, AudioDatagram, AudioJitter, CompletedFrame, FrameReorderer,
     HELLO_ACK_UPLINK_OFFSET, HELLO_SESSION_KEYS, NackPolicy, Receiver, ReleasedAudio, SESSION_KEYS,
     SESSION_NONCE_LEN, UPLINK_NACK, encode_feedback, encode_nack,
@@ -30,7 +30,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::device::DeviceState;
 
-const MAGIC: &[u8; 4] = b"OPV1";
+const MAGIC: &[u8; 4] = b"OYN1";
 const HEADER_SIZE: usize = 16;
 
 const TYPE_HELLO: u8 = 1;
@@ -495,7 +495,7 @@ fn hello_packet(
         payload.extend_from_slice(&port.to_be_bytes());
         payload.extend_from_slice(&udp_session.to_be_bytes());
     }
-    // Optional trailing codec mask (see `orchardpane_transport::codec`). Older
+    // Optional trailing codec mask (see `oyna_transport::codec`). Older
     // hosts ignore it and honour the desired-codec byte.
     if let Some(mask) = codec_mask {
         payload.push(mask);
@@ -1272,7 +1272,7 @@ fn note_capabilities(audio: &AudioHandle, tx: &mpsc::Sender<Vec<u8>>, payload: &
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.host_opus = host_opus;
         // Only renegotiate once the webview has chosen; its first
-        // set_orchard_audio call sends the initial value.
+        // set_oyna_audio call sends the initial value.
         if state.sent.is_some() {
             state.pending()
         } else {
@@ -1335,8 +1335,8 @@ fn spawn_tcp_reader(
             }
             if kind == TYPE_APPROVAL_REQUEST {
                 if let Some(runtime) = device_runtime.as_ref() {
-                    let pending = runtime
-                        .approve_request(&payload, orchardpane_core::Permissions::ALL_PERSONAL);
+                    let pending =
+                        runtime.approve_request(&payload, oyna_core::Permissions::ALL_PERSONAL);
                     match pending {
                         Ok(approval) => {
                             tracing::info!("approved a one-off access request");
@@ -1418,7 +1418,7 @@ fn spawn_tcp_reader(
                 break;
             }
         }
-        if let Err(error) = app.emit("orchard-stream-closed", stream_id.as_str()) {
+        if let Err(error) = app.emit("oyna-stream-closed", stream_id.as_str()) {
             tracing::debug!(?error, "app.emit failed");
         }
     })
@@ -1605,7 +1605,7 @@ fn spawn_udp_reader(
                 }
             }
         }
-        if let Err(error) = app.emit("orchard-stream-closed", stream_id.as_str()) {
+        if let Err(error) = app.emit("oyna-stream-closed", stream_id.as_str()) {
             tracing::debug!(?error, "app.emit failed");
         }
     })
@@ -1637,7 +1637,7 @@ fn spawn_clock(tx: mpsc::Sender<Vec<u8>>) -> JoinHandle<()> {
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn connect_orchard_stream(
+pub(crate) async fn connect_oyna_stream(
     app: AppHandle,
     state: tauri::State<'_, StreamManager>,
     devices: tauri::State<'_, DeviceState>,
@@ -1835,7 +1835,7 @@ pub(crate) async fn connect_orchard_stream(
 }
 
 #[tauri::command]
-pub(crate) async fn disconnect_orchard_stream(
+pub(crate) async fn disconnect_oyna_stream(
     state: tauri::State<'_, StreamManager>,
     stream_id: Option<String>,
 ) -> Result<(), String> {
@@ -1855,7 +1855,7 @@ pub(crate) async fn disconnect_orchard_stream(
 }
 
 #[tauri::command]
-pub(crate) async fn set_orchard_audio(
+pub(crate) async fn set_oyna_audio(
     state: tauri::State<'_, StreamManager>,
     enabled: bool,
     opus: Option<bool>,
@@ -1883,7 +1883,7 @@ pub(crate) async fn set_orchard_audio(
 }
 
 #[tauri::command]
-pub(crate) async fn request_orchard_clipboard(
+pub(crate) async fn request_oyna_clipboard(
     state: tauri::State<'_, StreamManager>,
     stream_id: Option<String>,
 ) -> Result<(), String> {
@@ -1892,7 +1892,7 @@ pub(crate) async fn request_orchard_clipboard(
 }
 
 #[tauri::command]
-pub(crate) async fn send_orchard_clipboard(
+pub(crate) async fn send_oyna_clipboard(
     state: tauri::State<'_, StreamManager>,
     text: Option<String>,
     stream_id: Option<String>,
@@ -1932,7 +1932,7 @@ fn local_clipboard_text() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub(crate) async fn start_orchard_windows_host(
+pub(crate) async fn start_oyna_windows_host(
     state: tauri::State<'_, StreamManager>,
     port: Option<u16>,
     fps: Option<u32>,
@@ -1969,7 +1969,7 @@ pub(crate) async fn start_orchard_windows_host(
         }
 
         let bound_port = port.unwrap_or(5901);
-        let args = orchardpane_windows_host::HostArgs {
+        let args = oyna_windows_host::HostArgs {
             bind: "0.0.0.0".to_string(),
             port: bound_port,
             fps: fps.unwrap_or(120),
@@ -1992,8 +1992,7 @@ pub(crate) async fn start_orchard_windows_host(
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(async move {
             tracing::info!(bound_port, "OrchardStream in-process Windows host starting");
-            if let Err(error) = orchardpane_windows_host::run_with_shutdown(args, shutdown_rx).await
-            {
+            if let Err(error) = oyna_windows_host::run_with_shutdown(args, shutdown_rx).await {
                 tracing::error!(%error, "Windows host task ended with error");
             }
         });
@@ -2005,7 +2004,7 @@ pub(crate) async fn start_orchard_windows_host(
 }
 
 #[tauri::command]
-pub(crate) async fn orchard_windows_host_running(
+pub(crate) async fn oyna_windows_host_running(
     state: tauri::State<'_, StreamManager>,
 ) -> Result<bool, String> {
     let guard = state
@@ -2016,7 +2015,7 @@ pub(crate) async fn orchard_windows_host_running(
 }
 
 #[tauri::command]
-pub(crate) async fn stop_orchard_windows_host(
+pub(crate) async fn stop_oyna_windows_host(
     state: tauri::State<'_, StreamManager>,
 ) -> Result<(), String> {
     let mut guard = state
@@ -2094,7 +2093,7 @@ pub(crate) fn save_debug_frame(width: u32, height: u32, rgba: Vec<u8>) -> Result
 }
 
 #[tauri::command]
-pub(crate) async fn get_orchard_stream_metrics(
+pub(crate) async fn get_oyna_stream_metrics(
     state: tauri::State<'_, StreamManager>,
     stream_id: Option<String>,
 ) -> Result<StreamMetricsSnapshot, String> {
@@ -2113,7 +2112,7 @@ pub(crate) async fn get_orchard_stream_metrics(
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn send_orchard_pointer(
+pub(crate) async fn send_oyna_pointer(
     state: tauri::State<'_, StreamManager>,
     x: u16,
     y: u16,
@@ -2133,7 +2132,7 @@ pub(crate) async fn send_orchard_pointer(
 }
 
 #[tauri::command]
-pub(crate) async fn send_orchard_key(
+pub(crate) async fn send_oyna_key(
     state: tauri::State<'_, StreamManager>,
     app_state: tauri::State<'_, crate::AppState>,
     dom_code: String,
@@ -2154,7 +2153,7 @@ pub(crate) async fn send_orchard_key(
 }
 
 #[tauri::command]
-pub(crate) async fn send_orchard_keysym(
+pub(crate) async fn send_oyna_keysym(
     state: tauri::State<'_, StreamManager>,
     down: bool,
     keysym: u32,
@@ -2166,7 +2165,7 @@ pub(crate) async fn send_orchard_keysym(
 
 /// Plays a system shortcut (Mission Control, Task View, ...) as a timed key chord.
 #[tauri::command]
-pub(crate) async fn send_orchard_gesture(
+pub(crate) async fn send_oyna_gesture(
     state: tauri::State<'_, StreamManager>,
     gesture: MacSystemGesture,
     stream_id: Option<String>,
@@ -2186,7 +2185,7 @@ pub(crate) async fn send_orchard_gesture(
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn send_orchard_gamepad(
+pub(crate) async fn send_oyna_gamepad(
     state: tauri::State<'_, StreamManager>,
     id: u8,
     buttons: u16,
@@ -2217,7 +2216,7 @@ pub(crate) async fn send_orchard_gamepad(
 }
 
 #[tauri::command]
-pub(crate) async fn request_orchard_keyframe(
+pub(crate) async fn request_oyna_keyframe(
     state: tauri::State<'_, StreamManager>,
     stream_id: Option<String>,
 ) -> Result<(), String> {
@@ -2226,7 +2225,7 @@ pub(crate) async fn request_orchard_keyframe(
 }
 
 #[tauri::command]
-pub(crate) async fn set_orchard_bitrate(
+pub(crate) async fn set_oyna_bitrate(
     state: tauri::State<'_, StreamManager>,
     bitrate_kbps: u32,
     stream_id: Option<String>,
@@ -2239,7 +2238,7 @@ pub(crate) async fn set_orchard_bitrate(
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
-    use orchardpane_transport::AudioFrame;
+    use oyna_transport::AudioFrame;
 
     #[test]
     fn opus_is_requested_only_when_both_sides_support_it() {
@@ -2535,7 +2534,7 @@ mod tests {
         let media = UdpSocket::bind(("127.0.0.1", 0)).await.expect("media");
         let mut receiver = Receiver::with_token(21, &token).expect("receiver");
         let mut uplink = UplinkNacks::new(host.local_addr().expect("host address"));
-        let request = orchardpane_transport::NackRequest::whole_frame(5, 0);
+        let request = oyna_transport::NackRequest::whole_frame(5, 0);
         let encoded = encode_nack(&request).expect("encode");
 
         let start = Instant::now();
@@ -2545,8 +2544,7 @@ mod tests {
         uplink.flush(&media, start + UPLINK_RESEND_DELAY).await;
         assert!(uplink.resends.is_empty());
 
-        let mut opener =
-            orchardpane_transport::UplinkOpener::from_token(21, &token).expect("opener");
+        let mut opener = oyna_transport::UplinkOpener::from_token(21, &token).expect("opener");
         let media_port = media.local_addr().expect("media address").port();
         let mut buffer = [0u8; UDP_RECEIVE_BUFFER];
         let mut copies = Vec::new();

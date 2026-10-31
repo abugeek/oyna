@@ -18,7 +18,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use orchardpane_core as oc;
+use oyna_core as oc;
 
 uniffi::setup_scaffolding!();
 
@@ -900,7 +900,7 @@ impl Core {
 
     /// The pinned certificate fingerprint of an old long pairing code.
     pub fn legacy_fingerprint(&self, code: String) -> Result<Vec<u8>, CoreError> {
-        let key = orchardpane_pairing::PairingKey::parse(&code)
+        let key = oyna_pairing::PairingKey::parse(&code)
             .map_err(|error| CoreError::Pairing(error.to_string()))?;
         Ok(key.fingerprint().to_vec())
     }
@@ -909,7 +909,7 @@ impl Core {
     /// Android and Apple can compute the `OPA2` channel binding. The app checks
     /// the token with `OPA2` and then runs the upgrade over this session.
     pub fn start_legacy_session(&self, code: String) -> Result<Arc<TlsSession>, CoreError> {
-        let key = orchardpane_pairing::PairingKey::parse(&code)
+        let key = oyna_pairing::PairingKey::parse(&code)
             .map_err(|error| CoreError::Pairing(error.to_string()))?;
         let config = oc::legacy_client_config(*key.fingerprint()).map_err(session_error)?;
         let session = oc::StreamSession::legacy_client(config).map_err(session_error)?;

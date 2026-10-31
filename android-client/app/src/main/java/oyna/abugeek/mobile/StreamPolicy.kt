@@ -197,7 +197,7 @@ class StreamPolicy private constructor(
 
         private val available: Boolean by lazy {
             runCatching {
-                System.loadLibrary("orchardpane_transport")
+                System.loadLibrary("oyna_transport")
                 true
             }.getOrElse { false }
         }

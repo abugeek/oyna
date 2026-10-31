@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
-use orchardpane_core::{
+use oyna_core::{
     Identity, PairedPeer, Platform, UpgradeChannel, UpgradeHello, UpgradeRole,
     upgrade_channel_binding,
 };
@@ -43,7 +43,7 @@ use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 /// The TLS server name used only to satisfy the client connector. The custom
 /// verifier replaces hostname validation with the certificate pin.
-pub const SERVER_NAME: &str = "orchardpane-paired-host";
+pub const SERVER_NAME: &str = "oyna-paired-host";
 /// Length of the decoded pairing code.
 pub const PAIRING_KEY_LEN: usize = 64;
 /// Maximum time a client gets to finish TLS and send the `OPA1` token.
@@ -363,7 +363,7 @@ async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Vec<u8>, Pai
 
 /// Client half of `OPA2` on an established pinned TLS stream: the token check,
 /// then the identity upgrade. `binding` is the TLS exporter value from
-/// `orchardpane_core::upgrade_channel_binding`.
+/// `oyna_core::upgrade_channel_binding`.
 pub async fn authenticate_upgrading_client<S>(
     tls: &mut S,
     key: &PairingKey,
@@ -765,12 +765,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_token_derived_from_a_pin_does_not_open_a_host() {
-        // What an old PIN client sent: SHA-256("orchardpane-token-pin:" + PIN),
+        // What an old PIN client sent: SHA-256("oyna-token-pin:" + PIN),
         // with the host's real certificate pin.
         let key_file = temporary_key_file("pin-token");
         let identity = HostIdentity::load_or_create(&key_file).expect("identity");
         let host_key = identity.pairing_key().clone();
-        let pin_token: [u8; 32] = Sha256::digest(b"orchardpane-token-pin:123456").into();
+        let pin_token: [u8; 32] = Sha256::digest(b"oyna-token-pin:123456").into();
         let old_client = PairingKey::from_parts(*host_key.fingerprint(), pin_token);
         let acceptor = identity.acceptor().expect("acceptor");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -836,7 +836,7 @@ mod tests {
 
     fn device() -> Device {
         let dir = tempfile::tempdir().expect("dir");
-        let store = orchardpane_core::testing::MemoryKeyStore::new();
+        let store = oyna_core::testing::MemoryKeyStore::new();
         let identity = Identity::load_or_create(&store, dir.path()).expect("identity");
         Device {
             identity,

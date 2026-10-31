@@ -128,8 +128,8 @@ export function App() {
   const triggerGesture = useCallback((gesture: MacSystemGesture) => {
     const currentActive = activePeerIdRef.current;
     if (!currentActive) return;
-    ipc("send_orchard_gesture", { gesture, streamId: streamIdFor(currentActive) }).catch(
-      warnOnReject("send_orchard_gesture"),
+    ipc("send_oyna_gesture", { gesture, streamId: streamIdFor(currentActive) }).catch(
+      warnOnReject("send_oyna_gesture"),
     );
   }, []);
 
@@ -139,11 +139,11 @@ export function App() {
     setScanning(true);
     setScanError(null);
     try {
-      const orchardHosts = await ipc("discover_orchard_hosts", { timeoutMs: 3500 });
+      const oynaHosts = await ipc("discover_oyna_hosts", { timeoutMs: 3500 });
       {
         setPeers((prev) => {
           const nextList = prev.map((p) => ({ ...p, discovered: false }));
-          for (const h of orchardHosts) {
+          for (const h of oynaHosts) {
             const id = peerIdFor(h.ip, h.port);
             const idx = nextList.findIndex((p) => p.id === id);
             const existing = idx >= 0 ? nextList[idx] : undefined;
@@ -192,7 +192,7 @@ export function App() {
         .then((saved) => {
           if (cancelled) return;
           const remembered = saved
-            .filter((p) => p.protocol === "orchard-stream")
+            .filter((p) => p.protocol === "oyna-stream")
             .map<PeerDevice>((p) => ({
               id: peerIdFor(p.host, p.port),
               name: p.name,
@@ -243,12 +243,12 @@ export function App() {
         payload.dom_code !== undefined &&
         payload.down !== undefined
       ) {
-        ipc("send_orchard_key", {
+        ipc("send_oyna_key", {
           domCode: payload.dom_code,
           keyChar: null,
           down: payload.down,
           streamId: streamIdFor(currentActive),
-        }).catch(warnOnReject("send_orchard_key"));
+        }).catch(warnOnReject("send_oyna_key"));
       }
     });
 
@@ -286,8 +286,8 @@ export function App() {
         const text = await navigator.clipboard.readText();
         if (text && text !== lastCopiedTextRef.current) {
           lastCopiedTextRef.current = text;
-          ipc("send_orchard_clipboard", { text, streamId: streamIdFor(activePeer.id) }).catch(
-            warnOnReject("send_orchard_clipboard"),
+          ipc("send_oyna_clipboard", { text, streamId: streamIdFor(activePeer.id) }).catch(
+            warnOnReject("send_oyna_clipboard"),
           );
         }
       } catch (error: unknown) {
@@ -362,7 +362,7 @@ export function App() {
       host: peer.host,
       port: peer.port,
       osKind: peer.osKind ?? "unknown",
-      protocol: "orchard-stream",
+      protocol: "oyna-stream",
       width: peer.width,
       height: peer.height,
       rttMs: peer.rttMs,
@@ -423,7 +423,7 @@ export function App() {
 
   /** Pair as a trusted device; the compare modal is shown while this waits. */
   const handlePairDevice = async (values: ConnectFormValues) => {
-    const paired = await ipc("pair_orchard_device", {
+    const paired = await ipc("pair_oyna_device", {
       host: values.host,
       port: values.port,
     });
@@ -436,7 +436,7 @@ export function App() {
   };
 
   const triggerSnapshot = () => {
-    window.dispatchEvent(new CustomEvent("orchard-snapshot"));
+    window.dispatchEvent(new CustomEvent("oyna-snapshot"));
   };
 
   /** One entry point for every device. Remembered pairing codes are used silently; otherwise ask for one only when the host needs it. */
@@ -475,14 +475,14 @@ export function App() {
     let port = 5901;
     let code: string | null = null;
 
-    if (raw.startsWith("orchardpane://")) {
+    if (raw.startsWith("oyna://")) {
       try {
         const url = new URL(raw);
         host = url.hostname;
         port = url.port ? Number(url.port) : 5901;
         code = url.searchParams.get("code");
       } catch {
-        const withoutProto = raw.replace("orchardpane://", "");
+        const withoutProto = raw.replace("oyna://", "");
         const [hp, query] = withoutProto.split("?");
         if (hp) {
           const parts = hp.split(":");

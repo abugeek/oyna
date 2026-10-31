@@ -1,5 +1,5 @@
 [package]
-name = "orchardpane-fuzz"
+name = "oyna-fuzz"
 version = "0.1.0"
 edition = "2021"
 publish = false
@@ -9,10 +9,10 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-orchardpane-transport = { path = "../crates/orchard-transport" }
+oyna-transport = { path = "../crates/oyna-transport" }
 tokio = { version = "1.40", features = ["full"] }
-orchardpane-orchard-stream = { path = "../crates/orchard-stream" }
-orchardpane-pairing = { path = "../crates/pairing" }
+oyna-stream = { path = "../crates/oyna-stream" }
+oyna-pairing = { path = "../crates/pairing" }
 
 [[bin]]
 name = "packet"

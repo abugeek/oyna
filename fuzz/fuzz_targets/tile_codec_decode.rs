@@ -1,8 +1,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use orchardpane_orchard_stream::tile_codec::MAX_TILE_BYTES;
-use orchardpane_orchard_stream::ZstdDeltaTileDecoder;
+use oyna_stream::tile_codec::MAX_TILE_BYTES;
+use oyna_stream::ZstdDeltaTileDecoder;
 
 fuzz_target!(|data: &[u8]| {
     let decoder = ZstdDeltaTileDecoder::new();

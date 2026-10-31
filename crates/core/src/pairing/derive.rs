@@ -6,10 +6,10 @@
 //! Every field below is hashed with a 2-byte big-endian length prefix.
 //!
 //! ```text
-//! commitment = SHA-256("orchardpane-pairing-commit-v1"
+//! commitment = SHA-256("oyna-pairing-commit-v1"
 //!                      | initiator public key | initiator ephemeral | initiator name
 //!                      | initiator nonce)
-//! transcript = SHA-256("orchardpane-pairing-transcript-v1" | channel binding
+//! transcript = SHA-256("oyna-pairing-transcript-v1" | channel binding
 //!                      | initiator public key | ephemeral | name
 //!                      | responder public key | ephemeral | name
 //!                      | initiator nonce | responder nonce)
@@ -33,15 +33,15 @@ use super::PairingError;
 use crate::identity::PUBLIC_KEY_LEN;
 
 /// TLS exporter label both sides use to obtain the channel binding.
-pub const EXPORTER_LABEL: &str = "orchardpane-pairing-v1";
+pub const EXPORTER_LABEL: &str = "oyna-pairing-v1";
 /// Length of the emblem seed in bytes.
 pub const EMBLEM_SEED_LEN: usize = 16;
 /// Number of digits in the code.
 pub const CODE_DIGITS: usize = 6;
 
-const COMMIT_LABEL: &[u8] = b"orchardpane-pairing-commit-v1";
-const TRANSCRIPT_LABEL: &[u8] = b"orchardpane-pairing-transcript-v1";
-const CONFIRM_LABEL: &[u8] = b"orchardpane-pairing-confirm-v1";
+const COMMIT_LABEL: &[u8] = b"oyna-pairing-commit-v1";
+const TRANSCRIPT_LABEL: &[u8] = b"oyna-pairing-transcript-v1";
+const CONFIRM_LABEL: &[u8] = b"oyna-pairing-confirm-v1";
 
 /// What both screens show.
 #[derive(Clone, PartialEq, Eq)]
@@ -242,9 +242,9 @@ mod tests {
     }
 
     const EXPECTED_COMMITMENT: &str =
-        "9cc7e4fdefb04b582a06cbfe33ba8c84b583d55cf8518841d405e5fafb9038db";
+        "c2630c1c1f22160717efc21014b282ac02af7efb0ba054a52bf53c28e9056296";
     const EXPECTED_TRANSCRIPT: &str =
-        "3e9957fd0ffc91cf5fba4d5f155e2460a75489ef47e7543fb82a682189f88e51";
-    const EXPECTED_DIGITS: &str = "949810";
-    const EXPECTED_EMBLEM_SEED: &str = "eed5b4814733e22c0bdcd36a153dbf2d";
+        "eb40e5f960705982949ebe8e8a103da4b7b7afcb419b0b58b1078a2b2abcacf3";
+    const EXPECTED_DIGITS: &str = "643827";
+    const EXPECTED_EMBLEM_SEED: &str = "1c94d2f136ee81320f48b27499530f2e";
 }

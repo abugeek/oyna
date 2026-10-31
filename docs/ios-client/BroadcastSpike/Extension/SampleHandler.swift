@@ -4,7 +4,7 @@ import ReplayKit
 import VideoToolbox
 import os
 
-private let log = Logger(subsystem: "dev.orchardpane.spike", category: "broadcast")
+private let log = Logger(subsystem: "oyna.abugeek.spike", category: "broadcast")
 
 /// Spike: can a Broadcast Upload Extension hold a VideoToolbox H.264 session and
 /// a TCP listener within the extension memory ceiling? Port 5906 answers each

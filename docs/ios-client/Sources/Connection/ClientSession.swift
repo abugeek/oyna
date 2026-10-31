@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import OrchardStreamCore
+import OynaStreamCore
 import OSLog
 import QuartzCore
 import UIKit
@@ -46,7 +46,7 @@ final class ClientSession {
     @ObservationIgnored private var resumeRequested = false
     @ObservationIgnored private var didAutoConnect = false
     @ObservationIgnored private var initialDisplayApplied = false
-    @ObservationIgnored private let logger = Logger(subsystem: "dev.orchardpane.mobile", category: "stream")
+    @ObservationIgnored private let logger = Logger(subsystem: "oyna.abugeek.mobile", category: "stream")
 
     init() {
         let clock = PlaybackClock()
@@ -575,7 +575,7 @@ final class ClientSession {
     func sendText(_ text: String, modifiers: [UInt32] = []) { sendKeys(KeySym.text(text), modifiers: modifiers) }
 
     func sendKeys(_ keys: [UInt32], modifiers: [UInt32] = []) {
-        var packets = modifiers.map { OPV1Packet.key(down: true, keysym: $0) }
+        var packets = modifiers.map { OYN1Packet.key(down: true, keysym: $0) }
         for key in keys { packets += [.key(down: true, keysym: key), .key(down: false, keysym: key)] }
         packets += modifiers.reversed().map { .key(down: false, keysym: $0) }
         enqueue(packets)
@@ -606,7 +606,7 @@ final class ClientSession {
         }
     }
 
-    private func enqueue(_ packets: [OPV1Packet]) {
+    private func enqueue(_ packets: [OYN1Packet]) {
         guard isConnected, !packets.isEmpty else { return }
         let before = inputCoalescer.droppedPackets
         inputCoalescer.append(contentsOf: packets)

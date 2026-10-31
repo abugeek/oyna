@@ -6,11 +6,9 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use orchardpane_core::Emblem;
-use orchardpane_device::{
-    DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest,
-};
-use orchardpane_pairing::HostIdentity;
+use oyna_core::Emblem;
+use oyna_device::{DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest};
+use oyna_pairing::HostIdentity;
 
 use crate::consent;
 

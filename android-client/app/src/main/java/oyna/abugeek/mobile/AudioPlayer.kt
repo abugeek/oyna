@@ -46,7 +46,7 @@ class AudioPlayer(
         Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
             runnable.run()
-        }, "orchard-audio").apply { isDaemon = true }
+        }, "oyna-audio").apply { isDaemon = true }
     }
     private val scope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
     private var job: Job? = null
@@ -459,7 +459,7 @@ class AudioPlayer(
     }
 
     companion object {
-        private const val TAG = "OrchardMobile"
+        private const val TAG = "OynaMobile"
         private const val NANOS_PER_SECOND = 1_000_000_000L
         private const val NANOS_PER_MILLI = 1_000_000L
         /** A target this far from now is a new/corrupt timeline, not jitter. */

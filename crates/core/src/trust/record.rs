@@ -4,7 +4,7 @@ use super::{Platform, TrustError};
 use crate::identity::{Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN, verify};
 use crate::pairing::validate_name;
 
-const LABEL: &[u8] = b"orchardpane-record-v1";
+const LABEL: &[u8] = b"oyna-record-v1";
 const KIND_INTRODUCTION: u8 = 1;
 const KIND_REVOCATION: u8 = 2;
 

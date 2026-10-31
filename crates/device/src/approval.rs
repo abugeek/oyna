@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use orchardpane_core::{ApprovalRequest, DeviceEvent, Permissions, Platform};
+use oyna_core::{ApprovalRequest, DeviceEvent, Permissions, Platform};
 use tokio::sync::broadcast;
 
 use crate::DeviceRuntime;
@@ -81,7 +81,7 @@ impl ApprovalHub {
 
     /// Accepts an approval received on a trusted session.
     pub fn submit(&self, bytes: &[u8]) -> Result<DeviceEvent, String> {
-        let approval = orchardpane_core::Approval::decode(bytes).map_err(|e| e.to_string())?;
+        let approval = oyna_core::Approval::decode(bytes).map_err(|e| e.to_string())?;
         let event = self
             .runtime
             .apply_approval(bytes)

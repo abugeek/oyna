@@ -1,6 +1,6 @@
 //! OrchardPane Windows NVENC game host.
 //!
-//! Run `orchardpane-win-host --port 5901 --fps 120 --bitrate 80000`, then
+//! Run `oyna-win-host --port 5901 --fps 120 --bitrate 80000`, then
 //! connect from the OrchardPane viewer with `Transport: UDP OPV2`.
 
 #![allow(unreachable_pub)]
@@ -10,13 +10,13 @@ use std::env;
 use std::error::Error;
 
 #[cfg(target_os = "windows")]
-use orchardpane_windows_host::{HostArgs, capture, host, parse_wgc_worker_args};
+use oyna_windows_host::{HostArgs, capture, host, parse_wgc_worker_args};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     #[cfg(not(target_os = "windows"))]
     {
-        eprintln!("orchardpane-win-host is Windows-only");
+        eprintln!("oyna-win-host is Windows-only");
         return Ok(());
     }
 
@@ -129,7 +129,7 @@ fn parse_args() -> HostArgs {
             }
             "--help" | "-h" => {
                 println!(
-                    "orchardpane-win-host\n  --port <port>       default 5901\n  --fps <fps>         default 120\n  --bitrate <kbps>    default 80000\n  --monitor <index>   default 1 (primary)\n  --bind <addr>       default 0.0.0.0\n  --pairing-key-file <path>\n                      enable pinned TLS 1.3 + OPA1 pairing;\n                      create the private identity beside this file if absent\n  --device-dir <path> keep this host's device identity and trusted devices here;\n                      viewers pair by comparing a code, no pairing code needed\n  --allow-pairing     let a new device pair for the first two minutes (needs --device-dir)\n  --pair-typed        show the code and wait for the other device to type it\n  --headless          no screen at this PC: send one-off requests to the owner's\n                      trusted devices for a signed approval\n  --no-opus           offer only PCM audio\n  --audio-bitrate <kbps>\n                      Opus bitrate in kbps (default 192)\n  --audio-redundancy <count>\n                      copies of previous frames per audio datagram (default 0)\n  --max-viewers <n>   simultaneous viewers, one NVENC session each (default 4, max 8)\n  --require-consent   ask at this PC before serving each viewer\n  --view-only         viewers can watch but not control\n  --log-input         log injected input for diagnostics\n  --encode-quality    P6 + high-quality tuning, VBR (better text detail)"
+                    "oyna-win-host\n  --port <port>       default 5901\n  --fps <fps>         default 120\n  --bitrate <kbps>    default 80000\n  --monitor <index>   default 1 (primary)\n  --bind <addr>       default 0.0.0.0\n  --pairing-key-file <path>\n                      enable pinned TLS 1.3 + OPA1 pairing;\n                      create the private identity beside this file if absent\n  --device-dir <path> keep this host's device identity and trusted devices here;\n                      viewers pair by comparing a code, no pairing code needed\n  --allow-pairing     let a new device pair for the first two minutes (needs --device-dir)\n  --pair-typed        show the code and wait for the other device to type it\n  --headless          no screen at this PC: send one-off requests to the owner's\n                      trusted devices for a signed approval\n  --no-opus           offer only PCM audio\n  --audio-bitrate <kbps>\n                      Opus bitrate in kbps (default 192)\n  --audio-redundancy <count>\n                      copies of previous frames per audio datagram (default 0)\n  --max-viewers <n>   simultaneous viewers, one NVENC session each (default 4, max 8)\n  --require-consent   ask at this PC before serving each viewer\n  --view-only         viewers can watch but not control\n  --log-input         log injected input for diagnostics\n  --encode-quality    P6 + high-quality tuning, VBR (better text detail)"
                 );
                 std::process::exit(0);
             }
@@ -138,7 +138,7 @@ fn parse_args() -> HostArgs {
     }
     if let Some(dir) = device_dir {
         let name = env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_string());
-        match orchardpane_windows_host::device::build_acceptor(
+        match oyna_windows_host::device::build_acceptor(
             std::path::Path::new(&dir),
             args.pairing_key_file.as_deref().map(std::path::Path::new),
             &name,
@@ -148,7 +148,7 @@ fn parse_args() -> HostArgs {
                 if allow_pairing {
                     acceptor.open_pairing_offer();
                 }
-                args.approvals = Some(std::sync::Arc::new(orchardpane_device::ApprovalHub::new(
+                args.approvals = Some(std::sync::Arc::new(oyna_device::ApprovalHub::new(
                     std::sync::Arc::clone(acceptor.runtime()),
                 )));
                 args.device = Some(acceptor);

@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use orchardpane_orchard_stream::{FecChunkHeader, FecDecoder, MulticastPacket};
+use oyna_stream::{FecChunkHeader, FecDecoder, MulticastPacket};
 
 fuzz_target!(|data: &[u8]| {
     let mut decoder = FecDecoder::new();

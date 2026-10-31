@@ -1,6 +1,6 @@
 //! End-to-end keyboard injection probe.
 //!
-//! This test starts the real `orchardpane-win-host` binary, connects to it as an
+//! This test starts the real `oyna-win-host` binary, connects to it as an
 //! OPV1 client, and sends key packets. It then verifies delivery through two
 //! independent Windows mechanisms:
 //!
@@ -39,7 +39,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_VISIBLE,
 };
 
-const MAGIC: &[u8; 4] = b"OPV1";
+const MAGIC: &[u8; 4] = b"OYN1";
 const TYPE_HELLO: u8 = 1;
 const TYPE_ACK: u8 = 2;
 const TYPE_KEY: u8 = 5;
@@ -217,7 +217,7 @@ fn wait_for_port(port: u16, timeout: Duration) -> Result<(), String> {
 #[ignore = "requires an interactive Windows desktop and the real capture host"]
 fn keyboard_packets_reach_a_focused_window() -> Result<(), String> {
     let port = free_port();
-    let mut host = std::process::Command::new(env!("CARGO_BIN_EXE_orchardpane-win-host"))
+    let mut host = std::process::Command::new(env!("CARGO_BIN_EXE_oyna-win-host"))
         .args([
             "--bind",
             "127.0.0.1",

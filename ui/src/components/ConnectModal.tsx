@@ -1,7 +1,7 @@
 import { useState, type FC, type FormEvent } from "react";
 import { useI18n } from "../design/i18n";
 import { Modal } from "./Modal";
-import { OrchardMark } from "../design/BrandLogo";
+import { OynaMark } from "../design/BrandLogo";
 
 /** Port an OrchardStream host listens on unless told otherwise. */
 export const DEFAULT_STREAM_PORT = 5901;
@@ -81,7 +81,7 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit, onPair }) 
     <Modal titleId="connection-dialog-title" onClose={onClose}>
       <form onSubmit={handleSubmit} className="connection-dialog">
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <OrchardMark size={26} />
+          <OynaMark size={26} />
           <h2 id="connection-dialog-title" style={{ fontSize: 22, fontWeight: 600 }}>
             {isReconnecting ? `${t.modal.connectToPeer} ${initial?.name}` : t.modal.connectTitle}
           </h2>

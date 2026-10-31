@@ -1,4 +1,4 @@
-import OrchardStreamCore
+import OynaStreamCore
 
 struct StreamCallbacks: Sendable {
     let onStream: @MainActor @Sendable (StreamDescription) -> Void

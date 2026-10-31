@@ -30,7 +30,7 @@ use nvenc::sys::guids::{
     NV_ENC_PRESET_P6_GUID,
 };
 use nvenc::sys::structs::{Guid, NVencRcParams};
-use orchardpane_transport::codec::{Codec, CodecSet, WIRE_AV1, WIRE_HEVC};
+use oyna_transport::codec::{Codec, CodecSet, WIRE_AV1, WIRE_HEVC};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{

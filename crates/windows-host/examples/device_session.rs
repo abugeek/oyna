@@ -13,13 +13,13 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orchardpane_core::testing::MemoryKeyStore;
-use orchardpane_core::{DeviceId, DeviceKind, PairedPeer, Platform, StoreMode};
-use orchardpane_device::{
+use oyna_core::testing::MemoryKeyStore;
+use oyna_core::{DeviceId, DeviceKind, PairedPeer, Platform, StoreMode};
+use oyna_device::{
     DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest, connect_session,
 };
-use orchardpane_transport::{HELLO_SESSION_KEYS, Receiver};
-use orchardpane_windows_host::{HostArgs, run_with_shutdown};
+use oyna_transport::{HELLO_SESSION_KEYS, Receiver};
+use oyna_windows_host::{HostArgs, run_with_shutdown};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 
@@ -72,7 +72,7 @@ fn hello(udp_port: u16, session: u32) -> Vec<u8> {
     payload.extend_from_slice(&session.to_be_bytes());
 
     let mut out = Vec::with_capacity(16 + payload.len());
-    out.extend_from_slice(b"OPV1");
+    out.extend_from_slice(b"OYN1");
     out.push(1); // TYPE_HELLO
     out.push(0);
     out.extend_from_slice(&0u16.to_be_bytes());
@@ -145,7 +145,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut header = [0u8; 16];
     tls.read_exact(&mut header).await?;
-    assert_eq!(&header[..4], b"OPV1");
+    assert_eq!(&header[..4], b"OYN1");
     assert_eq!(header[4], 2, "expected a hello ack");
     let length = u32::from_be_bytes([header[12], header[13], header[14], header[15]]) as usize;
     let mut payload = vec![0u8; length];

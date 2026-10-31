@@ -1,11 +1,11 @@
 [package]
-name = "orchardpane-pairing"
+name = "oyna-pairing"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-orchardpane-core = { path = "../core" }
+oyna-core = { path = "../core" }
 tracing = { workspace = true }
 thiserror.workspace = true
 tokio.workspace = true

@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use orchardpane_device::DeviceRuntime;
+use oyna_device::DeviceRuntime;
 
 fn main() {
     let dir = std::env::args().nth(1).map_or_else(

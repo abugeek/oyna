@@ -14,7 +14,7 @@ struct SpikeApp: App {
 final class PickerHolder {
     let picker: RPSystemBroadcastPickerView = {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-        picker.preferredExtension = "dev.orchardpane.spike.broadcast"
+        picker.preferredExtension = "oyna.abugeek.spike.broadcast"
         picker.showsMicrophoneButton = false
         return picker
     }()

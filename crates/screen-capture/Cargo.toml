@@ -1,5 +1,5 @@
 [package]
-name = "orchardpane-screen-capture"
+name = "oyna-screen-capture"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

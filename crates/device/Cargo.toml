@@ -1,12 +1,12 @@
 [package]
-name = "orchardpane-device"
+name = "oyna-device"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-orchardpane-core = { path = "../core" }
-orchardpane-pairing = { path = "../pairing" }
+oyna-core = { path = "../core" }
+oyna-pairing = { path = "../pairing" }
 tokio.workspace = true
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }

@@ -20,15 +20,13 @@
 mod tests {
     use std::net::IpAddr;
 
-    use orchardpane_bonjour_discovery::{
-        clean_service_fullname, is_local_address, pick_primary_ip,
-    };
-    use orchardpane_input_injector::GuestPermission;
-    use orchardpane_input_injector::keysym::keysym_to_win_vk;
-    use orchardpane_mac_input_bridge::{MacInputBridge, MacInputConfig};
-    use orchardpane_orchard_stream::multicast::{FecDecoder, FecEncoder};
-    use orchardpane_orchard_stream::protocol::ControlMessage;
-    use orchardpane_orchard_stream::{StreamEngine, StreamingQualityMode};
+    use oyna_bonjour_discovery::{clean_service_fullname, is_local_address, pick_primary_ip};
+    use oyna_input_injector::GuestPermission;
+    use oyna_input_injector::keysym::keysym_to_win_vk;
+    use oyna_mac_input_bridge::{MacInputBridge, MacInputConfig};
+    use oyna_stream::multicast::{FecDecoder, FecEncoder};
+    use oyna_stream::protocol::ControlMessage;
+    use oyna_stream::{StreamEngine, StreamingQualityMode};
 
     /// E2E TEST 3: OrchardStream Engine Processing, SIMD XOR Delta,
     /// and Adaptive QoS.
@@ -163,7 +161,7 @@ mod tests {
 
         // Name cleaning
         assert_eq!(
-            clean_service_fullname("Studio-Orchard._orchardpane._tcp.local."),
+            clean_service_fullname("Studio-Orchard._oyna._tcp.local."),
             "Studio-Orchard"
         );
 

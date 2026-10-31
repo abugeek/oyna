@@ -1,6 +1,6 @@
 //! Native macOS video presentation inside the Tauri window.
 //!
-//! The Objective-C++ layer in `native-video/OrchardNativeVideo.mm` owns an
+//! The Objective-C++ layer in `native-video/OynaNativeVideo.mm` owns an
 //! `AVSampleBufferDisplayLayer` added above the WKWebView. It returns `nil`
 //! from `-hitTest:`, so pointer, wheel, and keyboard events still reach the
 //! React UI and the existing input path is unchanged.
@@ -109,38 +109,38 @@ mod imp {
     use std::time::Duration;
 
     unsafe extern "C" {
-        fn orchard_native_video_set_log_fn(function: Option<extern "C" fn(*const c_char)>);
-        fn orchard_native_video_create(
+        fn oyna_native_video_set_log_fn(function: Option<extern "C" fn(*const c_char)>);
+        fn oyna_native_video_create(
             window: *mut c_void,
             x: f64,
             y: f64,
             width: f64,
             height: f64,
         ) -> *mut c_void;
-        fn orchard_native_video_set_frame(
+        fn oyna_native_video_set_frame(
             handle: *mut c_void,
             x: f64,
             y: f64,
             width: f64,
             height: f64,
         );
-        fn orchard_native_video_set_visible(handle: *mut c_void, visible: i32);
-        fn orchard_native_video_configure(
+        fn oyna_native_video_set_visible(handle: *mut c_void, visible: i32);
+        fn oyna_native_video_configure(
             handle: *mut c_void,
             codec: i32,
             width: i32,
             height: i32,
             fps: i32,
         );
-        fn orchard_native_video_reset(handle: *mut c_void);
-        fn orchard_native_video_push(
+        fn oyna_native_video_reset(handle: *mut c_void);
+        fn oyna_native_video_push(
             handle: *mut c_void,
             bytes: *const u8,
             length: usize,
             pts_us: u64,
             keyframe: i32,
         );
-        fn orchard_native_video_stats(
+        fn oyna_native_video_stats(
             handle: *mut c_void,
             frames: *mut u64,
             keyframes: *mut u64,
@@ -148,8 +148,8 @@ mod imp {
             status: *mut i32,
             ready: *mut i32,
         );
-        fn orchard_native_video_supports_codec(codec: i32) -> i32;
-        fn orchard_native_video_post_test_input(window: *mut c_void, x: f64, y: f64);
+        fn oyna_native_video_supports_codec(codec: i32) -> i32;
+        fn oyna_native_video_post_test_input(window: *mut c_void, x: f64, y: f64);
     }
 
     extern "C" fn native_log(message: *const c_char) {
@@ -163,7 +163,7 @@ mod imp {
 
     fn ensure_log_hook() {
         LOG_INIT.call_once(|| unsafe {
-            orchard_native_video_set_log_fn(Some(native_log));
+            oyna_native_video_set_log_fn(Some(native_log));
         });
     }
 
@@ -189,16 +189,16 @@ mod imp {
         if HANDLE.load(Ordering::Relaxed) != 0 {
             let handle = HANDLE.load(Ordering::Relaxed) as *mut c_void;
             unsafe {
-                orchard_native_video_configure(
+                oyna_native_video_configure(
                     handle,
                     i32::from(codec),
                     i32::from(stream_width),
                     i32::from(stream_height),
                     i32::from(fps),
                 );
-                orchard_native_video_set_frame(handle, rect.x, rect.y, rect.width, rect.height);
-                orchard_native_video_set_visible(handle, 1);
-                orchard_native_video_reset(handle);
+                oyna_native_video_set_frame(handle, rect.x, rect.y, rect.width, rect.height);
+                oyna_native_video_set_visible(handle, 1);
+                oyna_native_video_reset(handle);
             }
             ACTIVE.store(true, Ordering::Relaxed);
             tracing::info!(
@@ -219,7 +219,7 @@ mod imp {
                     window_for_thread.ns_window().map_or_else(
                         |error| Err(format!("ns_window: {error}")),
                         |pointer| {
-                            let handle = orchard_native_video_create(
+                            let handle = oyna_native_video_create(
                                 pointer,
                                 rect.x,
                                 rect.y,
@@ -229,7 +229,7 @@ mod imp {
                             if handle.is_null() {
                                 Err("native video view creation returned null".to_string())
                             } else {
-                                orchard_native_video_configure(
+                                oyna_native_video_configure(
                                     handle,
                                     i32::from(codec),
                                     i32::from(stream_width),
@@ -252,7 +252,7 @@ mod imp {
         HANDLE.store(handle, Ordering::Relaxed);
         ACTIVE.store(true, Ordering::Relaxed);
         unsafe {
-            orchard_native_video_reset(handle as *mut c_void);
+            oyna_native_video_reset(handle as *mut c_void);
         }
         tracing::info!(
             target: "orchardpane::native_video",
@@ -273,7 +273,7 @@ mod imp {
             return;
         }
         unsafe {
-            orchard_native_video_set_frame(
+            oyna_native_video_set_frame(
                 handle as *mut c_void,
                 rect.x,
                 rect.y,
@@ -291,7 +291,7 @@ mod imp {
         }
         super::append_file_log("disable request");
         unsafe {
-            orchard_native_video_set_visible(handle as *mut c_void, 0);
+            oyna_native_video_set_visible(handle as *mut c_void, 0);
         }
     }
 
@@ -302,7 +302,7 @@ mod imp {
         }
         FIRST_PUSH.store(true, Ordering::Relaxed);
         unsafe {
-            orchard_native_video_reset(handle as *mut c_void);
+            oyna_native_video_reset(handle as *mut c_void);
         }
     }
 
@@ -321,7 +321,7 @@ mod imp {
             ));
         }
         unsafe {
-            orchard_native_video_push(
+            oyna_native_video_push(
                 handle as *mut c_void,
                 data.as_ptr(),
                 data.len(),
@@ -347,7 +347,7 @@ mod imp {
         let result = window.run_on_main_thread(move || {
             if let Ok(pointer) = window_for_thread.ns_window() {
                 unsafe {
-                    orchard_native_video_post_test_input(pointer, x, y);
+                    oyna_native_video_post_test_input(pointer, x, y);
                 }
             }
         });
@@ -360,7 +360,7 @@ mod imp {
         if codec == 0 || codec > 3 {
             return false;
         }
-        unsafe { orchard_native_video_supports_codec(i32::from(codec)) != 0 }
+        unsafe { oyna_native_video_supports_codec(i32::from(codec)) != 0 }
     }
 
     pub(crate) fn stats() -> NativeVideoStats {
@@ -374,7 +374,7 @@ mod imp {
         let mut status = 0i32;
         let mut ready = 0i32;
         unsafe {
-            orchard_native_video_stats(
+            oyna_native_video_stats(
                 handle as *mut c_void,
                 &mut frames,
                 &mut keyframes,

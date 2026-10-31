@@ -5,7 +5,7 @@ export interface BrandProps extends React.SVGProps<SVGSVGElement> {
   glow?: boolean;
 }
 
-export function OrchardMark({ size = 28, glow = true, className = "", ...props }: BrandProps) {
+export function OynaMark({ size = 28, glow = true, className = "", ...props }: BrandProps) {
   const filterId = React.useId();
 
   return (
@@ -143,19 +143,19 @@ export function OrchardMark({ size = 28, glow = true, className = "", ...props }
   );
 }
 
-export interface OrchardLogoProps {
+export interface OynaLogoProps {
   size?: number;
   showSubtitle?: boolean;
   className?: string;
   badge?: string;
 }
 
-export function OrchardLogo({
+export function OynaLogo({
   size = 28,
   showSubtitle = false,
   className = "",
   badge,
-}: OrchardLogoProps) {
+}: OynaLogoProps) {
   return (
     <div
       className={className}
@@ -166,7 +166,7 @@ export function OrchardLogo({
         userSelect: "none",
       }}
     >
-      <OrchardMark size={size} glow={true} />
+      <OynaMark size={size} glow={true} />
       <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.1 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <span
@@ -215,3 +215,6 @@ export function OrchardLogo({
     </div>
   );
 }
+
+export const OrchardLogo = OynaLogo;
+export const OrchardMark = OynaMark;

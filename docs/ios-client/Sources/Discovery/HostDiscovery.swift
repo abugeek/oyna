@@ -10,7 +10,7 @@ final class HostDiscovery {
 
     func start() {
         guard browser == nil else { return }
-        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_orchardpane._tcp", domain: "local."), using: .tcp)
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_oyna._tcp", domain: "local."), using: .tcp)
         self.browser = browser
         browser.stateUpdateHandler = { [weak self] state in
             let message: String
@@ -30,7 +30,7 @@ final class HostDiscovery {
             }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             Task { @MainActor in self?.hosts = hosts }
         }
-        browser.start(queue: DispatchQueue(label: "dev.orchardpane.discovery"))
+        browser.start(queue: DispatchQueue(label: "oyna.abugeek.discovery"))
     }
 
     func stop() { browser?.cancel(); browser = nil }

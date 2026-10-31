@@ -24,7 +24,7 @@ import android.view.Choreographer
  */
 class VsyncAligner(refreshRateHz: Float) {
     private val thread = HandlerThread(
-        "orchard-vsync",
+        "oyna-vsync",
         android.os.Process.THREAD_PRIORITY_DISPLAY,
     ).also { it.start() }
 

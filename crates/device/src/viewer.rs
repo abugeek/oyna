@@ -4,12 +4,12 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use orchardpane_core::{
+use oyna_core::{
     DeviceKind, Message, PairedPeer, PairingSession, PeerPolicy, PeerVerification, Platform,
     SESSION_NONCE_LEN, client_config, once_server_name, pairing_channel_binding,
     pairing_server_name, peer_public_key, server_name, session_keys,
 };
-use orchardpane_pairing::{PairingKey, UpgradeIdentity, open_paired_auto};
+use oyna_pairing::{PairingKey, UpgradeIdentity, open_paired_auto};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;

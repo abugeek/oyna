@@ -7,7 +7,7 @@
 //! too, so the whole run is bounded by a timer.
 
 use libfuzzer_sys::fuzz_target;
-use orchardpane_pairing::{pair_v2_server, PinPolicy, PinTracker};
+use oyna_pairing::{pair_v2_server, PinPolicy, PinTracker};
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 

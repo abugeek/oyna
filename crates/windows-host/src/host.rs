@@ -13,13 +13,13 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use orchardpane_bonjour_discovery::HostAdvertiser;
-use orchardpane_core::{Permissions, Platform};
-use orchardpane_device::{Accepted, ApprovalHub, DeviceRuntime, HostAcceptor};
-use orchardpane_input_injector::{GuestPermission, InputInjector};
-use orchardpane_pairing::{AUTH_TIMEOUT, HostIdentity, accept_paired};
-use orchardpane_transport::codec::{self, ClientRequest, CodecSet};
-use orchardpane_transport::{
+use oyna_bonjour_discovery::HostAdvertiser;
+use oyna_core::{Permissions, Platform};
+use oyna_device::{Accepted, ApprovalHub, DeviceRuntime, HostAcceptor};
+use oyna_input_injector::{GuestPermission, InputInjector};
+use oyna_pairing::{AUTH_TIMEOUT, HostIdentity, accept_paired};
+use oyna_transport::codec::{self, ClientRequest, CodecSet};
+use oyna_transport::{
     MAX_DATAGRAM_SIZE, NackRequest, ReceiverReport, SenderConfig, ThreadedSender, UPLINK_NACK,
 };
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
@@ -181,7 +181,7 @@ pub async fn run_with_shutdown(
         pairing.is_some() || args.device.is_some(),
     ) {
         Ok(advertiser) => {
-            tracing::info!(%instance_name, port = args.port, "advertising _orchardpane._tcp over mDNS");
+            tracing::info!(%instance_name, port = args.port, "advertising _oyna._tcp over mDNS");
             Some(advertiser)
         }
         Err(error) => {
@@ -480,7 +480,7 @@ async fn admit_and_serve<S>(
     args: &HostArgs,
     has_slot: bool,
     media_token: Option<&[u8; 32]>,
-    media_nonce: Option<&[u8; orchardpane_transport::SESSION_NONCE_LEN]>,
+    media_nonce: Option<&[u8; oyna_transport::SESSION_NONCE_LEN]>,
     force_view_only: bool,
     control_delay: Option<Duration>,
     trust: Option<&TrustSync>,
@@ -636,14 +636,14 @@ async fn serve_client<S>(
     args: &HostArgs,
     access: ViewerAccess,
     media_token: Option<&[u8; 32]>,
-    media_nonce: Option<&[u8; orchardpane_transport::SESSION_NONCE_LEN]>,
+    media_nonce: Option<&[u8; oyna_transport::SESSION_NONCE_LEN]>,
     trust: Option<&TrustSync>,
 ) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let local_client = peer.ip().is_loopback()
-        || orchardpane_bonjour_discovery::get_local_ip_set().contains(&peer.ip());
+    let local_client =
+        peer.ip().is_loopback() || oyna_bonjour_discovery::get_local_ip_set().contains(&peer.ip());
     if local_client {
         tracing::warn!(
             %peer,
@@ -751,7 +751,7 @@ where
     let session_nonce = if media_token.is_some() && hello.use_udp() && hello.wants_session_keys() {
         match media_nonce {
             Some(nonce) => Some(*nonce),
-            None => match orchardpane_transport::new_session_nonce() {
+            None => match oyna_transport::new_session_nonce() {
                 Ok(nonce) => Some(nonce),
                 Err(error) => {
                     tracing::warn!(
@@ -809,7 +809,7 @@ where
     let uplink_flags = if sender.is_some() && media_token.is_some() {
         UPLINK_NACK
             | if session_nonce.is_some() {
-                orchardpane_transport::SESSION_KEYS
+                oyna_transport::SESSION_KEYS
             } else {
                 0
             }
@@ -1414,7 +1414,7 @@ async fn send_ack_with_nonce(
     transport: u8,
     udp_source_port: u16,
     uplink_flags: u8,
-    session_nonce: Option<&[u8; orchardpane_transport::SESSION_NONCE_LEN]>,
+    session_nonce: Option<&[u8; oyna_transport::SESSION_NONCE_LEN]>,
 ) {
     let packet = protocol::hello_ack_with_nonce(
         status,

@@ -1,19 +1,19 @@
 [package]
-name = "orchardpane-tauri"
+name = "oyna-tauri"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-orchardpane-mac-input-bridge = { path = "../crates/mac-input-bridge" }
-orchardpane-bonjour-discovery = { path = "../crates/bonjour-discovery" }
-orchardpane-screen-capture = { path = "../crates/screen-capture" }
-orchardpane-input-injector = { path = "../crates/input-injector" }
-orchardpane-orchard-stream = { path = "../crates/orchard-stream" }
-orchardpane-transport = { path = "../crates/orchard-transport" }
-orchardpane-pairing = { path = "../crates/pairing" }
-orchardpane-core = { path = "../crates/core" }
-orchardpane-device = { path = "../crates/device" }
+oyna-mac-input-bridge = { path = "../crates/mac-input-bridge" }
+oyna-bonjour-discovery = { path = "../crates/bonjour-discovery" }
+oyna-screen-capture = { path = "../crates/screen-capture" }
+oyna-input-injector = { path = "../crates/input-injector" }
+oyna-stream = { path = "../crates/oyna-stream" }
+oyna-transport = { path = "../crates/oyna-transport" }
+oyna-pairing = { path = "../crates/pairing" }
+oyna-core = { path = "../crates/core" }
+oyna-device = { path = "../crates/device" }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,7 +26,7 @@ tauri-plugin-macos-fps = "0.1"
 arboard = "3.7.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-orchardpane-windows-host = { path = "../crates/windows-host" }
+oyna-windows-host = { path = "../crates/windows-host" }
 windows-sys = { version = "0.59", features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Input_KeyboardAndMouse",

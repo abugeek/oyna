@@ -7,16 +7,16 @@ let repositoryRoot = packageDirectory.deletingLastPathComponent()
 let rustLibraryDirectory = repositoryRoot.appendingPathComponent("target/release").path
 
 let package = Package(
-    name: "OrchardNativeClient",
+    name: "OynaNativeClient",
     platforms: [.macOS(.v13)],
     dependencies: [.package(path: "../apple-client-core")],
     targets: [
         .executableTarget(
-            name: "OrchardNativeClient",
-            dependencies: [.product(name: "OrchardStreamCore", package: "apple-client-core")],
-            path: "Sources/OrchardNativeClient",
+            name: "OynaNativeClient",
+            dependencies: [.product(name: "OynaStreamCore", package: "apple-client-core")],
+            path: "Sources/OynaNativeClient",
             linkerSettings: [
-                .unsafeFlags([rustLibraryDirectory + "/liborchardpane_core_ffi.a"]),
+                .unsafeFlags([rustLibraryDirectory + "/liboyna_core_ffi.a"]),
                 .linkedFramework("AppKit"),
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("CoreMedia"),

@@ -48,7 +48,7 @@ pub const PAIRING_SERVER_NAME: &str = "orchardpane-pairing";
 pub const ONCE_SERVER_NAME: &str = "orchardpane-once";
 
 const MEDIA_LABEL: &str = "orchardpane-media-v1";
-const UPGRADE_LABEL: &str = "orchardpane-upgrade-v1";
+const UPGRADE_LABEL: &str = "oyna-upgrade-v1";
 /// Length of the per-session nonce handed to the transport.
 pub const SESSION_NONCE_LEN: usize = 16;
 

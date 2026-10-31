@@ -1,15 +1,15 @@
 [package]
-name = "orchardpane-windows-host"
+name = "oyna-windows-host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "orchardpane_windows_host"
+name = "oyna_windows_host"
 path = "src/lib.rs"
 
 [[bin]]
-name = "orchardpane-win-host"
+name = "oyna-win-host"
 path = "src/main.rs"
 
 [dependencies]
@@ -19,12 +19,12 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-orchardpane-transport = { path = "../orchard-transport" }
-orchardpane-input-injector = { path = "../input-injector" }
-orchardpane-bonjour-discovery = { path = "../bonjour-discovery" }
-orchardpane-pairing = { path = "../pairing" }
-orchardpane-core = { path = "../core" }
-orchardpane-device = { path = "../device" }
+oyna-transport = { path = "../oyna-transport" }
+oyna-input-injector = { path = "../input-injector" }
+oyna-bonjour-discovery = { path = "../bonjour-discovery" }
+oyna-pairing = { path = "../pairing" }
+oyna-core = { path = "../core" }
+oyna-device = { path = "../device" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # Pure-Rust libopus port: no cmake or C toolchain, so `cargo test --workspace`
