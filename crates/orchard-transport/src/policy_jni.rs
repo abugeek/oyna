@@ -3,16 +3,20 @@
 //! Kotlin owns one handle per session and calls every method from the stream
 //! coordinator thread. The adapter is a thin conversion layer over the C ABI in
 //! `policy_ffi`; no decision logic lives here.
-#![allow(unsafe_code, clippy::missing_safety_doc, unreachable_pub)]
+#![expect(
+    unsafe_code,
+    unreachable_pub,
+    reason = "this module implements the platform FFI boundary"
+)]
 
+use jni::JNIEnv;
 use jni::objects::JObject;
 use jni::sys::{jboolean, jint, jlong, jlongArray};
-use jni::JNIEnv;
 
 use crate::policy_ffi::{
+    OpPolicyCapabilities, OpPolicyCapability, OpPolicyDecision, OpPolicyMeasurements, OpPolicyMode,
     op_policy_free, op_policy_mode, op_policy_new, op_policy_new_at, op_policy_set_intent,
-    op_policy_update, OpPolicyCapabilities, OpPolicyCapability, OpPolicyDecision,
-    OpPolicyMeasurements, OpPolicyMode,
+    op_policy_update,
 };
 
 const DECISION_FIELDS: usize = 8;
@@ -40,7 +44,10 @@ fn capability(available: jboolean, width: jint, height: jint, fps: jint) -> OpPo
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the function mirrors a fixed wire or FFI signature"
+)]
 fn capabilities(
     display_hz: jint,
     h264_available: jboolean,
@@ -114,8 +121,7 @@ fn long_array(env: &JNIEnv<'_>, values: &[i64]) -> jlongArray {
     array.into_raw()
 }
 
-#[no_mangle]
-#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeNew(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -156,8 +162,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeNew(
     handle as jlong
 }
 
-#[no_mangle]
-#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeNewAt(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -214,8 +219,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeNewAt(
     handle as jlong
 }
 
-#[no_mangle]
-#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeUpdate(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -269,7 +273,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeUpdate(
     long_array(&env, &decision_values(decision))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeMode(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -283,7 +287,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeMode(
     long_array(&env, &mode_values(mode))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeSetIntent(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -308,7 +312,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeSetIntent(
     long_array(&env, &decision_values(decision))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_StreamPolicy_nativeFree(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,

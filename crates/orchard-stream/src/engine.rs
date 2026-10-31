@@ -120,6 +120,10 @@ pub struct StreamEngine {
     decoded_frames_since_last_update: u32,
     /// Instant of the most recent decoded frame, for `frame_time_ms`.
     last_decoded_frame_at: Option<Instant>,
+    /// Reused current-tile buffer; only filled when a dirty tile needs encoding.
+    scratch_curr: Vec<u8>,
+    /// Reused previous-tile buffer for XOR deltas.
+    scratch_prev: Vec<u8>,
 }
 
 impl StreamEngine {
@@ -160,6 +164,8 @@ impl StreamEngine {
             network_bytes_since_last_update: 0,
             decoded_frames_since_last_update: 0,
             last_decoded_frame_at: None,
+            scratch_curr: Vec::new(),
+            scratch_prev: Vec::new(),
         }
     }
 
@@ -186,11 +192,12 @@ impl StreamEngine {
 
     /// Process a captured BGRA frame against the previous frame, applying content-adaptive
     /// classification (video motion vs stationary 120ms lossless text refinement).
-    #[allow(
+    #[expect(
         clippy::manual_is_multiple_of,
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
+        clippy::cast_sign_loss,
+        reason = "metrics intentionally convert integers to floating point"
     )]
     pub fn process_frame(
         &mut self,
@@ -208,7 +215,40 @@ impl StreamEngine {
 
         let tiles_x = (self.width as usize).div_ceil(self.tile_size);
         let tiles_y = (self.height as usize).div_ceil(self.tile_size);
-        let stride = self.width as usize * 4;
+        let stride = (self.width as usize).checked_mul(4).ok_or(
+            crate::tile_codec::TileCodecError::FrameSizeMismatch {
+                len: curr_bgra.len(),
+                required: usize::MAX,
+            },
+        )?;
+        let required = stride.checked_mul(self.height as usize).ok_or(
+            crate::tile_codec::TileCodecError::FrameSizeMismatch {
+                len: curr_bgra.len(),
+                required: usize::MAX,
+            },
+        )?;
+
+        // Validate both frames once, here. Every tile then indexes within
+        // `required`, because x/tile_w are bounded by width and y/tile_h by
+        // height, so the inner row slices below are provably in range.
+        if curr_bgra.len() < required {
+            return Err(crate::tile_codec::TileCodecError::FrameSizeMismatch {
+                len: curr_bgra.len(),
+                required,
+            });
+        }
+        // An empty previous frame means "first frame": compare against zero.
+        let prev_frame = if prev_bgra.is_empty() {
+            None
+        } else {
+            if prev_bgra.len() < required {
+                return Err(crate::tile_codec::TileCodecError::FrameSizeMismatch {
+                    len: prev_bgra.len(),
+                    required,
+                });
+            }
+            Some(prev_bgra)
+        };
 
         let mut dirty_tiles = 0;
         let mut refined_tiles = 0;
@@ -222,26 +262,14 @@ impl StreamEngine {
                 let tile_h =
                     ((self.height as usize - ty * self.tile_size).min(self.tile_size)) as u16;
 
-                // Extract tile pixels
-                let tile_curr = extract_subrect(
-                    curr_bgra,
-                    stride,
-                    x as usize,
-                    y as usize,
-                    tile_w as usize,
-                    tile_h as usize,
-                );
-                let tile_prev = extract_subrect(
-                    prev_bgra,
-                    stride,
-                    x as usize,
-                    y as usize,
-                    tile_w as usize,
-                    tile_h as usize,
-                );
+                let x = x as usize;
+                let y = y as usize;
+                let tile_w = tile_w as usize;
+                let tile_h = tile_h as usize;
+                let key = (x as u16, y as u16);
 
-                let is_dirty = tile_curr != tile_prev;
-                let key = (x, y);
+                // Steady-state path: compare borrowed rows, no tile allocation.
+                let is_dirty = tile_changed(curr_bgra, prev_frame, stride, x, y, tile_w, tile_h);
 
                 if is_dirty {
                     dirty_tiles += 1;
@@ -255,42 +283,73 @@ impl StreamEngine {
 
                     // In UltraText mode, encode every dirty tile immediately as lossless delta
                     if self.quality_mode == StreamingQualityMode::UltraText {
+                        fill_tile(
+                            &mut self.scratch_curr,
+                            curr_bgra,
+                            stride,
+                            x,
+                            y,
+                            tile_w,
+                            tile_h,
+                        );
+                        if let Some(prev) = prev_frame {
+                            fill_tile(&mut self.scratch_prev, prev, stride, x, y, tile_w, tile_h);
+                        } else {
+                            self.scratch_prev.clear();
+                            self.scratch_prev.resize(tile_w * tile_h * 4, 0);
+                        }
                         let compressed = self.tile_encoder.encode_tile(
-                            &tile_curr,
-                            &tile_prev,
+                            &self.scratch_curr,
+                            &self.scratch_prev,
                             self.compression_codec,
                         )?;
                         output.total_encoded_bytes += compressed.len();
                         output.refinement_tiles.push(LosslessTilePacket {
                             frame_id,
-                            x,
-                            y,
-                            width: tile_w,
-                            height: tile_h,
+                            x: x as u16,
+                            y: y as u16,
+                            width: tile_w as u16,
+                            height: tile_h as u16,
                             compressed_tile: compressed,
                         });
                     }
-                } else if let Some(state) = self.tile_states.get_mut(&key) {
+                } else {
                     // Tile is not dirty this frame: check if it has settled for >= 120ms
                     // and requires lossless text refinement!
-                    let elapsed = now.duration_since(state.last_modified);
-                    if !state.refined && elapsed >= Duration::from_millis(TEXT_REFINEMENT_SETTLE_MS)
-                    {
-                        state.refined = true;
+                    let mut should_refine = false;
+                    if let Some(state) = self.tile_states.get_mut(&key) {
+                        let elapsed = now.duration_since(state.last_modified);
+                        if !state.refined
+                            && elapsed >= Duration::from_millis(TEXT_REFINEMENT_SETTLE_MS)
+                        {
+                            state.refined = true;
+                            should_refine = true;
+                        }
+                    }
+                    if should_refine {
                         refined_tiles += 1;
-
+                        fill_tile(
+                            &mut self.scratch_curr,
+                            curr_bgra,
+                            stride,
+                            x,
+                            y,
+                            tile_w,
+                            tile_h,
+                        );
+                        // Not dirty, so the previous tile is identical to this one.
                         let compressed = self.tile_encoder.encode_tile(
-                            &tile_curr,
-                            &tile_prev,
+                            &self.scratch_curr,
+                            &self.scratch_curr,
                             self.compression_codec,
                         )?;
                         output.total_encoded_bytes += compressed.len();
                         output.refinement_tiles.push(LosslessTilePacket {
                             frame_id,
-                            x,
-                            y,
-                            width: tile_w,
-                            height: tile_h,
+                            x: x as u16,
+                            y: y as u16,
+                            width: tile_w as u16,
+                            height: tile_h as u16,
                             compressed_tile: compressed,
                         });
                     }
@@ -373,11 +432,6 @@ impl StreamEngine {
 
     /// Ingests incoming network frame telemetry from client reader loop,
     /// updating real-time bandwidth kbps, FPS, decode duration, and tile counts.
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-    )]
     /// Records one decoded frame.
     ///
     /// `lossless_tiles` must be the number of bit-exact refinement tiles the
@@ -419,10 +473,11 @@ impl StreamEngine {
     /// arrivals and raw socket reads drive this, so throughput is attributed
     /// even when the server sends non-frame traffic, and the idle tick lets
     /// FPS/bandwidth decay to zero once the remote screen goes quiet.
-    #[allow(
+    #[expect(
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
+        clippy::cast_sign_loss,
+        reason = "metrics intentionally convert integers to floating point"
     )]
     fn flush_metrics_if_due(&mut self, now: Instant) {
         if now.duration_since(self.last_stats_update) < Duration::from_millis(500) {
@@ -500,27 +555,54 @@ impl StreamEngine {
     }
 }
 
-/// Helper function to extract a rectangular subregion of BGRA pixels from a full framebuffer.
-fn extract_subrect(src: &[u8], stride: usize, x: usize, y: usize, w: usize, h: usize) -> Vec<u8> {
-    let mut out = vec![0u8; w * h * 4];
-    for row in 0..h {
-        let src_offset = (y + row) * stride + (x * 4);
-        let dst_offset = row * (w * 4);
-        let row_bytes = w * 4;
-
-        if src_offset + row_bytes <= src.len() && dst_offset + row_bytes <= out.len() {
-            out[dst_offset..dst_offset + row_bytes]
-                .copy_from_slice(&src[src_offset..src_offset + row_bytes]);
+/// Compares one tile row by row on borrowed slices.
+///
+/// `process_frame` validates both frames against the full stride and height
+/// once, so every `off..off + row_bytes` slice here is in range. `None` means
+/// the previous frame is the all-zero first frame.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "process_frame validates both frames against the full stride and height before calling this helper"
+)]
+fn tile_changed(
+    curr: &[u8],
+    prev: Option<&[u8]>,
+    stride: usize,
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+) -> bool {
+    let row_bytes = w * 4;
+    (0..h).any(|row| {
+        let off = (y + row) * stride + x * 4;
+        match prev {
+            Some(prev) => curr[off..off + row_bytes] != prev[off..off + row_bytes],
+            None => curr[off..off + row_bytes].iter().any(|&byte| byte != 0),
         }
+    })
+}
+
+/// Copies one tile into a reusable buffer. Only called for dirty tiles that
+/// actually need a contiguous slice for the tile encoder.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "the tile coordinates come from the same validated frame dimensions as tile_changed"
+)]
+fn fill_tile(dst: &mut Vec<u8>, src: &[u8], stride: usize, x: usize, y: usize, w: usize, h: usize) {
+    let row_bytes = w * 4;
+    dst.clear();
+    dst.reserve(w * h * 4);
+    for row in 0..h {
+        let off = (y + row) * stride + x * 4;
+        dst.extend_from_slice(&src[off..off + row_bytes]);
     }
-    out
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::unchecked_time_subtraction
+#[expect(
+    clippy::indexing_slicing,
+    reason = "tests index fixed-size frame fixtures"
 )]
 mod tests {
     use super::*;
@@ -598,6 +680,52 @@ mod tests {
             "every recorded frame must be counted, got {}",
             metrics.total_video_frames
         );
+    }
+
+    #[test]
+    fn process_frame_unchanged_frame_reports_no_dirty_tiles() {
+        let mut engine = StreamEngine::new(128, 128, StreamingQualityMode::BalancedAdaptive);
+        let frame = vec![17u8; 128 * 128 * 4];
+
+        let output = engine.process_frame(&frame, &frame).expect("process frame");
+
+        assert_eq!(output.dirty_tile_count, 0);
+        assert_eq!(output.refined_tile_count, 0);
+        assert_eq!(output.video_frames.len(), 0);
+        assert_eq!(output.refinement_tiles.len(), 0);
+        assert_eq!(output.total_encoded_bytes, 0);
+    }
+
+    #[test]
+    fn process_frame_single_pixel_change_marks_one_tile() {
+        let mut engine = StreamEngine::new(128, 128, StreamingQualityMode::BalancedAdaptive);
+        let prev = vec![0u8; 128 * 128 * 4];
+        let mut curr = prev.clone();
+        let index = (10 * 128 + 10) * 4;
+        curr[index] = 255;
+        curr[index + 1] = 255;
+        curr[index + 2] = 255;
+
+        let output = engine.process_frame(&curr, &prev).expect("process frame");
+
+        assert_eq!(output.dirty_tile_count, 1);
+        assert_eq!(output.video_frames.len(), 1);
+        assert_eq!(output.refinement_tiles.len(), 0);
+    }
+
+    #[test]
+    fn process_frame_rejects_short_frame() {
+        let mut engine = StreamEngine::new(128, 128, StreamingQualityMode::BalancedAdaptive);
+        assert!(matches!(
+            engine.process_frame(&[0u8; 16], &[]),
+            Err(crate::tile_codec::TileCodecError::FrameSizeMismatch { .. })
+        ));
+
+        let full = vec![0u8; 128 * 128 * 4];
+        assert!(matches!(
+            engine.process_frame(&full, &[0u8; 16]),
+            Err(crate::tile_codec::TileCodecError::FrameSizeMismatch { .. })
+        ));
     }
 
     #[test]

@@ -5,9 +5,9 @@ pub mod keymap;
 use std::collections::HashMap;
 
 use keymap::{
-    map_physical_dom_code, map_special_dom_code, CONTROL_L, CONTROL_R, DELETE, DOWN, ESCAPE, F11,
-    LEFT, MAC_COMMAND_L, MAC_COMMAND_R, MAC_OPTION_L, MAC_OPTION_R, RIGHT, SHIFT_L, SPACE, SUPER_L,
-    TAB, UP,
+    CONTROL_L, CONTROL_R, DELETE, DOWN, ESCAPE, F11, LEFT, MAC_COMMAND_L, MAC_COMMAND_R,
+    MAC_OPTION_L, MAC_OPTION_R, RIGHT, SHIFT_L, SPACE, SUPER_L, TAB, UP, map_physical_dom_code,
+    map_special_dom_code,
 };
 use serde::{Deserialize, Serialize};
 

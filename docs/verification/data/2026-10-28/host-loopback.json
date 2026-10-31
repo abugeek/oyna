@@ -1,0 +1,41 @@
+{
+  "video_packets": 1405,
+  "timing_packets": 49,
+  "pongs": 120,
+  "best_rtt_us": 55,
+  "host_window": {
+    "capture": [
+      1279,
+      3839,
+      6143
+    ],
+    "encode": [
+      87,
+      111,
+      111
+    ],
+    "send": [
+      35,
+      51,
+      63
+    ],
+    "samples": 57
+  },
+  "recv_us": {
+    "p50": 39,
+    "p95": 110,
+    "p99": 154,
+    "samples": 1405
+  },
+  "transit_us": {
+    "p50": 208,
+    "p95": 372,
+    "p99": 5472,
+    "samples": 49
+  },
+  "unmeasured": [
+    "reassemble_us",
+    "decode_us",
+    "present_us"
+  ]
+}

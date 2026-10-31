@@ -61,7 +61,10 @@ pub fn decode_nack(payload: &[u8]) -> Result<NackRequest, ControlError> {
     }
     let frame_id = read_u32(payload, 0)?;
     let fec_group_id = read_u16(payload, 4)?;
-    let count = usize::from(payload[6]);
+    let count = usize::from(*payload.get(6).ok_or(ControlError::InvalidLength {
+        expected: NACK_PREFIX_SIZE,
+        actual: payload.len(),
+    })?);
     if count == 0 {
         return Err(ControlError::EmptyNack);
     }
@@ -76,7 +79,7 @@ pub fn decode_nack(payload: &[u8]) -> Result<NackRequest, ControlError> {
         frame_id,
         pts_us: 0,
         fec_group_id,
-        indices: payload[NACK_PREFIX_SIZE..].to_vec(),
+        indices: payload.get(NACK_PREFIX_SIZE..).unwrap_or_default().to_vec(),
     })
 }
 
@@ -169,7 +172,6 @@ pub enum ControlError {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -207,12 +209,14 @@ mod tests {
     fn rejects_truncated_and_empty_messages() {
         assert!(decode_nack(&[0, 0]).is_err());
         assert!(decode_feedback(&[0; 12]).is_err());
-        assert!(encode_nack(&NackRequest {
-            frame_id: 1,
-            pts_us: 0,
-            fec_group_id: 0,
-            indices: vec![],
-        })
-        .is_err());
+        assert!(
+            encode_nack(&NackRequest {
+                frame_id: 1,
+                pts_us: 0,
+                fec_group_id: 0,
+                indices: vec![],
+            })
+            .is_err()
+        );
     }
 }

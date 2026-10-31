@@ -10,6 +10,9 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 orchardpane-transport = { path = "../crates/orchard-transport" }
+tokio = { version = "1.40", features = ["full"] }
+orchardpane-orchard-stream = { path = "../crates/orchard-stream" }
+orchardpane-pairing = { path = "../crates/pairing" }
 
 [[bin]]
 name = "packet"
@@ -28,6 +31,34 @@ bench = false
 [[bin]]
 name = "receiver"
 path = "fuzz_targets/receiver.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tile_codec_decode"
+path = "fuzz_targets/tile_codec_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fec_multicast_ingest"
+path = "fuzz_targets/fec_multicast_ingest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pairing_v2_server"
+path = "fuzz_targets/pairing_v2_server.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "opv1_parse"
+path = "fuzz_targets/opv1_parse.rs"
 test = false
 doc = false
 bench = false

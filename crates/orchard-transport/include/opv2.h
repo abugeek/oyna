@@ -1,6 +1,11 @@
 #ifndef ORCHARDPANE_OPV2_H
 #define ORCHARDPANE_OPV2_H
 
+/* Canonical OPV2 C ABI header. macos-host/Sources/COPV2/include/opv2.h is a
+ * byte-for-byte copy, checked by the native_video header-sync test in
+ * src-tauri. Generate or update both together. */
+
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -49,11 +54,40 @@ Opv2SenderHandle opv2_sender_new_authenticated(uint32_t session_id,
                                                const uint8_t *token,
                                                size_t token_len);
 
+/* Like opv2_sender_new_authenticated, but the media and uplink keys also
+ * depend on the host's 16-byte per-session nonce (hello-ack SESSION_KEYS). */
+Opv2SenderHandle opv2_sender_new_authenticated_session(uint32_t session_id,
+                                                       const char *peer_ip,
+                                                       uint16_t peer_port,
+                                                       uint32_t bitrate_bps,
+                                                       uint8_t data_shards,
+                                                       uint8_t parity_shards,
+                                                       uint32_t queue_frames,
+                                                       const uint8_t *token,
+                                                       size_t token_len,
+                                                       const uint8_t *nonce,
+                                                       size_t nonce_len);
+
+/* Fills out[0..len) with a fresh random per-session nonce for the hello ack.
+ * len must be 16. Returns true on success. */
+bool opv2_new_session_nonce(uint8_t *out, size_t len);
+
 int32_t opv2_sender_send_frame(Opv2SenderHandle sender,
                                const uint8_t *data,
                                size_t len,
                                uint32_t pts_us,
                                uint8_t keyframe);
+
+/* Retained-buffer handoff: Rust calls release(context) exactly once after the
+ * frame is sent, evicted, or the queue closes. The bytes must stay readable
+ * until that callback runs. */
+int32_t opv2_sender_send_frame_borrowed(Opv2SenderHandle sender,
+                                        const uint8_t *data,
+                                        size_t len,
+                                        uint32_t pts_us,
+                                        uint8_t keyframe,
+                                        void *context,
+                                        void (*release)(void *context));
 
 int32_t opv2_sender_nack(Opv2SenderHandle sender,
                          uint32_t frame_id,

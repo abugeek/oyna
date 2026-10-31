@@ -16,7 +16,21 @@ pub enum TileCodecError {
     Compress(String),
     #[error("Invalid tile header: {0}")]
     InvalidHeader(String),
+    #[error("tile payload is {len} bytes, shorter than the {min}-byte minimum")]
+    PayloadTooShort { len: usize, min: usize },
+    #[error("uncompressed tile length {len} exceeds the maximum {max}")]
+    TooLarge { len: usize, max: usize },
+    #[error("tile length mismatch: expected {expected}, got {actual}")]
+    LengthMismatch { expected: usize, actual: usize },
+    #[error("frame length {len} is shorter than the {required} bytes required")]
+    FrameSizeMismatch { len: usize, required: usize },
 }
+
+/// Largest tile this codec will decode without an explicit size override.
+///
+/// The streaming engine's default tile is 64x64 RGBA. Callers that negotiate
+/// a different tile geometry use [`ZstdDeltaTileDecoder::decode_tile_with_max`].
+pub const MAX_TILE_BYTES: usize = 64 * 64 * 4;
 
 /// Compression algorithm selector for screen tiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,13 +56,21 @@ impl ZstdDeltaTileEncoder {
     }
 
     /// Encodes a 64x64 tile into an optimized compressed delta payload.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "off is a multiple of 8 below len/8*8 and all three buffers have the same length checked above"
+    )]
     pub fn encode_tile(
         &self,
         curr_rgba: &[u8],
         prev_rgba: &[u8],
         codec: TileCompression,
     ) -> Result<Vec<u8>, TileCodecError> {
-        let uncompressed_len = curr_rgba.len() as u32;
+        let uncompressed_len =
+            u32::try_from(curr_rgba.len()).map_err(|_| TileCodecError::TooLarge {
+                len: curr_rgba.len(),
+                max: u32::MAX as usize,
+            })?;
         let mut flags = 0u8;
 
         if codec == TileCompression::Lz4 {
@@ -110,66 +132,170 @@ impl ZstdDeltaTileDecoder {
     }
 
     /// Decodes a compressed tile payload and reconstructs the bit-exact RGBA pixel buffer.
+    ///
+    /// The uncompressed size is capped at [`MAX_TILE_BYTES`]. Use
+    /// [`Self::decode_tile_with_max`] when the negotiated tile is larger.
+    ///
+    /// # Errors
+    ///
+    /// Returns a structured [`TileCodecError`] when the wire length exceeds the
+    /// cap, the compressed stream lies about its size, or an XOR delta does not
+    /// match the previous tile.
     pub fn decode_tile(&self, payload: &[u8], prev_rgba: &[u8]) -> Result<Vec<u8>, TileCodecError> {
+        self.decode_tile_with_max(payload, prev_rgba, MAX_TILE_BYTES)
+    }
+
+    /// Decodes a tile whose uncompressed size must not exceed `max_tile_bytes`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a structured [`TileCodecError`] when the wire length exceeds
+    /// `max_tile_bytes`, the compressed stream lies about its size, or an XOR
+    /// delta does not match the previous tile.
+    pub fn decode_tile_with_max(
+        &self,
+        payload: &[u8],
+        prev_rgba: &[u8],
+        max_tile_bytes: usize,
+    ) -> Result<Vec<u8>, TileCodecError> {
         if payload.len() < 5 {
-            return Err(TileCodecError::InvalidHeader(
-                "Payload smaller than 5-byte header".to_string(),
-            ));
+            return Err(TileCodecError::PayloadTooShort {
+                len: payload.len(),
+                min: 5,
+            });
         }
 
-        let flags = payload[0];
+        let flags = *payload.first().ok_or(TileCodecError::PayloadTooShort {
+            len: payload.len(),
+            min: 5,
+        })?;
+        // Every length below is validated against the caller's cap before any
+        // allocation or decompression.
         let uncompressed_len = u32::from_le_bytes(
-            payload[1..5]
+            payload
+                .get(1..5)
+                .ok_or(TileCodecError::PayloadTooShort {
+                    len: payload.len(),
+                    min: 5,
+                })?
                 .try_into()
-                .map_err(|_| TileCodecError::InvalidHeader("Invalid length slice".to_string()))?,
-        ) as usize;
+                .map_err(|_| TileCodecError::PayloadTooShort {
+                    len: payload.len(),
+                    min: 5,
+                })?,
+        );
+        let uncompressed_len = usize::try_from(uncompressed_len).unwrap_or(usize::MAX);
+        if uncompressed_len > max_tile_bytes {
+            return Err(TileCodecError::TooLarge {
+                len: uncompressed_len,
+                max: max_tile_bytes,
+            });
+        }
 
-        let compressed = &payload[5..];
+        let compressed = payload.get(5..).unwrap_or_default();
         let is_xor = (flags & FLAG_IS_XOR_DELTA) != 0;
         let is_lz4 = (flags & FLAG_IS_LZ4) != 0;
 
-        // 1. Decompress
-        let decompressed = if is_lz4 {
-            lz4_flex::decompress_size_prepended(compressed)
-                .map_err(|e| TileCodecError::Decompress(e.to_string()))?
+        // An XOR delta is only meaningful against a previous tile of exactly
+        // the same size, and that size is what we validate before allocating.
+        let expected_len = if is_xor {
+            if prev_rgba.len() > max_tile_bytes {
+                return Err(TileCodecError::TooLarge {
+                    len: prev_rgba.len(),
+                    max: max_tile_bytes,
+                });
+            }
+            if prev_rgba.len() != uncompressed_len {
+                return Err(TileCodecError::LengthMismatch {
+                    expected: prev_rgba.len(),
+                    actual: uncompressed_len,
+                });
+            }
+            uncompressed_len
         } else {
-            zstd::bulk::decompress(compressed, uncompressed_len)
-                .map_err(|e| TileCodecError::Decompress(e.to_string()))?
+            uncompressed_len
         };
 
-        // 2. Apply XOR reverse if delta was used
+        // 1. Decompress into a buffer bounded by the validated length.
+        let decompressed = if is_lz4 {
+            let mut out = vec![0u8; expected_len];
+            Self::decompress_lz4(compressed, uncompressed_len, max_tile_bytes, &mut out)?;
+            out
+        } else {
+            let out = zstd::bulk::decompress(compressed, expected_len)
+                .map_err(|e| TileCodecError::Decompress(e.to_string()))?;
+            if out.len() != expected_len {
+                return Err(TileCodecError::LengthMismatch {
+                    expected: expected_len,
+                    actual: out.len(),
+                });
+            }
+            out
+        };
+
+        // 2. Apply XOR reverse if delta was used. Both slices are the same
+        // length at this point, so the in-place loop cannot go out of bounds.
         if is_xor {
-            if prev_rgba.len() != decompressed.len() {
-                return Err(TileCodecError::Decompress(
-                    "Previous frame size mismatch for XOR delta reconstruction".to_string(),
-                ));
+            let mut out = decompressed;
+            for (byte, previous) in out.iter_mut().zip(prev_rgba) {
+                *byte ^= *previous;
             }
-
-            let mut out = vec![0u8; decompressed.len()];
-            let u64_chunks = decompressed.len() / 8;
-
-            for i in 0..u64_chunks {
-                let off = i * 8;
-                let d_val =
-                    u64::from_ne_bytes(decompressed[off..off + 8].try_into().unwrap_or_default());
-                let p_val =
-                    u64::from_ne_bytes(prev_rgba[off..off + 8].try_into().unwrap_or_default());
-                out[off..off + 8].copy_from_slice(&(d_val ^ p_val).to_ne_bytes());
-            }
-
-            for i in (u64_chunks * 8)..decompressed.len() {
-                out[i] = decompressed[i] ^ prev_rgba[i];
-            }
-
             Ok(out)
         } else {
             Ok(decompressed)
         }
     }
+
+    /// Decompresses an LZ4 block whose 4-byte size prefix is advisory only.
+    ///
+    /// `lz4_flex`'s prepended-size helper allocates whatever the payload claims;
+    /// we skip the prefix, validate it against the header and the cap, and
+    /// decode into a buffer of the already-validated length.
+    fn decompress_lz4(
+        compressed: &[u8],
+        header_len: usize,
+        max_tile_bytes: usize,
+        out: &mut [u8],
+    ) -> Result<(), TileCodecError> {
+        let (size_bytes, block) =
+            compressed
+                .split_first_chunk::<4>()
+                .ok_or(TileCodecError::PayloadTooShort {
+                    len: compressed.len(),
+                    min: 4,
+                })?;
+        let embedded_len = u32::from_le_bytes(*size_bytes) as usize;
+        if embedded_len > max_tile_bytes {
+            return Err(TileCodecError::TooLarge {
+                len: embedded_len,
+                max: max_tile_bytes,
+            });
+        }
+        if embedded_len != header_len {
+            return Err(TileCodecError::LengthMismatch {
+                expected: header_len,
+                actual: embedded_len,
+            });
+        }
+        let produced = lz4_flex::block::decompress_into(block, out)
+            .map_err(|e| TileCodecError::Decompress(e.to_string()))?;
+        if produced != header_len {
+            return Err(TileCodecError::LengthMismatch {
+                expected: header_len,
+                actual: produced,
+            });
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::similar_names)]
+#[expect(clippy::similar_names, reason = "test code may use unwrap")]
+#[expect(
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    reason = "tests index fixed-size 64x64 fixtures and use small literal casts"
+)]
 mod tests {
     use super::*;
 
@@ -227,6 +353,113 @@ mod tests {
             .expect("encode");
         let decoded = decoder.decode_tile(&encoded, &[]).expect("decode");
 
+        assert_eq!(decoded, original);
+    }
+
+    #[test]
+    fn decode_tile_rejects_oversized_len() {
+        let decoder = ZstdDeltaTileDecoder::new();
+        let body = zstd::bulk::compress(b"abcd", 1).expect("compress");
+        let mut payload = vec![0u8];
+        payload.extend_from_slice(&u32::try_from(MAX_TILE_BYTES + 1).unwrap().to_le_bytes());
+        payload.extend_from_slice(&body);
+
+        assert!(matches!(
+            decoder.decode_tile_with_max(&payload, &[], MAX_TILE_BYTES),
+            Err(TileCodecError::TooLarge {
+                len,
+                max
+            }) if len == MAX_TILE_BYTES + 1 && max == MAX_TILE_BYTES
+        ));
+    }
+
+    #[test]
+    fn decode_tile_rejects_lz4_size_lie() {
+        let decoder = ZstdDeltaTileDecoder::new();
+        let data = vec![7u8; 8];
+        let block = lz4_flex::block::compress(&data);
+        let declared = 64u32;
+        let mut payload = vec![FLAG_IS_LZ4];
+        payload.extend_from_slice(&declared.to_le_bytes());
+        payload.extend_from_slice(&8u32.to_le_bytes());
+        payload.extend_from_slice(&block);
+
+        assert!(matches!(
+            decoder.decode_tile(&payload, &[]),
+            Err(TileCodecError::LengthMismatch {
+                expected: 64,
+                actual: 8
+            })
+        ));
+    }
+
+    #[test]
+    fn decode_tile_rejects_lz4_embedded_size_over_max() {
+        let decoder = ZstdDeltaTileDecoder::new();
+        let data = vec![9u8; 8];
+        let block = lz4_flex::block::compress(&data);
+        let mut payload = vec![FLAG_IS_LZ4];
+        payload.extend_from_slice(&(8u32).to_le_bytes());
+        payload.extend_from_slice(&u32::try_from(MAX_TILE_BYTES + 1).unwrap().to_le_bytes());
+        payload.extend_from_slice(&block);
+
+        assert!(matches!(
+            decoder.decode_tile(&payload, &[]),
+            Err(TileCodecError::TooLarge {
+                len,
+                max
+            }) if len == MAX_TILE_BYTES + 1 && max == MAX_TILE_BYTES
+        ));
+    }
+
+    #[test]
+    fn decode_tile_rejects_zstd_length_lie() {
+        let decoder = ZstdDeltaTileDecoder::new();
+        let body = zstd::bulk::compress(b"abcd", 1).expect("compress");
+        let mut payload = vec![0u8];
+        payload.extend_from_slice(&64u32.to_le_bytes());
+        payload.extend_from_slice(&body);
+
+        assert!(matches!(
+            decoder.decode_tile(&payload, &[]),
+            Err(TileCodecError::LengthMismatch {
+                expected: 64,
+                actual: 4
+            })
+        ));
+    }
+
+    #[test]
+    fn decode_tile_xor_len_mismatch_errors() {
+        let decoder = ZstdDeltaTileDecoder::new();
+        let delta = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let body = zstd::bulk::compress(&delta, 1).expect("compress");
+        let mut payload = vec![FLAG_IS_XOR_DELTA];
+        payload.extend_from_slice(&(delta.len() as u32).to_le_bytes());
+        payload.extend_from_slice(&body);
+
+        assert!(matches!(
+            decoder.decode_tile(&payload, &[0u8; 16]),
+            Err(TileCodecError::LengthMismatch {
+                expected: 16,
+                actual: 8
+            })
+        ));
+    }
+
+    #[test]
+    fn decode_tile_with_max_accepts_a_larger_negotiated_tile() {
+        let encoder = ZstdDeltaTileEncoder::new(1);
+        let decoder = ZstdDeltaTileDecoder::new();
+        let original = vec![42u8; 128 * 128 * 4];
+        let encoded = encoder
+            .encode_tile(&original, &[], TileCompression::Zstd)
+            .expect("encode");
+
+        assert!(decoder.decode_tile(&encoded, &[]).is_err());
+        let decoded = decoder
+            .decode_tile_with_max(&encoded, &[], 128 * 128 * 4)
+            .expect("decode");
         assert_eq!(decoded, original);
     }
 }

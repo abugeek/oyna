@@ -2,33 +2,37 @@
 //!
 //! The Android client owns one handle per connection and calls every method
 //! from a single UDP coroutine, matching the iOS adapter's confinement rules.
-#![allow(unsafe_code, clippy::missing_safety_doc, unreachable_pub)]
+#![expect(
+    unsafe_code,
+    unreachable_pub,
+    reason = "this module implements the platform FFI boundary"
+)]
 
 use std::ffi::c_void;
 use std::slice;
 
+use jni::JNIEnv;
 use jni::objects::{JByteArray, JObject, ReleaseMode};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jlongArray};
-use jni::JNIEnv;
 
 use crate::receiver_ffi::{
-    opv2_receiver_audio_stats, opv2_receiver_control, opv2_receiver_free, opv2_receiver_ingest,
-    opv2_receiver_new, opv2_receiver_new_authenticated, opv2_receiver_new_authenticated_session,
-    opv2_receiver_poll, opv2_receiver_pop, opv2_receiver_pop_audio, opv2_receiver_repair_rtt_us,
-    opv2_receiver_report, opv2_receiver_seal_nack, Opv2AudioStats, Opv2ReceivedAudio,
-    Opv2ReceivedFrame,
+    Opv2AudioStats, Opv2ReceivedAudio, Opv2ReceivedFrame, opv2_receiver_audio_stats,
+    opv2_receiver_control, opv2_receiver_free, opv2_receiver_ingest, opv2_receiver_new,
+    opv2_receiver_new_authenticated, opv2_receiver_new_authenticated_session, opv2_receiver_poll,
+    opv2_receiver_pop, opv2_receiver_pop_audio, opv2_receiver_repair_rtt_us, opv2_receiver_report,
+    opv2_receiver_seal_nack,
 };
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNew(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
     session_id: jint,
 ) -> jlong {
-    opv2_receiver_new(session_id as u32) as jlong
+    opv2_receiver_new(session_id.cast_unsigned()) as jlong
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNewAuthenticated(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -44,11 +48,12 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNewAuthent
     // SAFETY: `bytes` is alive for the duration of the call and the length was
     // checked to be exactly one pairing token.
     unsafe {
-        opv2_receiver_new_authenticated(session_id as u32, bytes.as_ptr(), bytes.len()) as jlong
+        opv2_receiver_new_authenticated(session_id.cast_unsigned(), bytes.as_ptr(), bytes.len())
+            as jlong
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNewAuthenticatedSession(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -66,7 +71,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNewAuthent
     // SAFETY: `token` and `nonce` are alive for the call and their lengths were checked.
     unsafe {
         opv2_receiver_new_authenticated_session(
-            session_id as u32,
+            session_id.cast_unsigned(),
             token.as_ptr(),
             token.len(),
             nonce.as_ptr(),
@@ -75,7 +80,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeNewAuthent
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeIngest(
     mut env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -95,13 +100,14 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeIngest(
     // SAFETY: The Kotlin caller passes a live handle and a readable array. The
     // JNI array elements are pinned/copied by the VM only for this call; the
     // receiver copies the bytes it needs before returning.
-    let elements = match unsafe { env.get_array_elements(&data, ReleaseMode::NoCopyBack) } {
-        Ok(elements) => elements,
-        Err(_) => return -1,
+    let Ok(elements) = (unsafe { env.get_array_elements(&data, ReleaseMode::NoCopyBack) }) else {
+        return -1;
     };
     if length > elements.len() {
         return -1;
     }
+    // SAFETY: `elements` is the pinned JNI array for `length` readable bytes and
+    // the receiver copies what it needs before returning.
     unsafe {
         opv2_receiver_ingest(
             handle as *mut c_void,
@@ -111,7 +117,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeIngest(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePop(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -143,7 +149,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePop(
 /// Next audio frame in sequence order as
 /// `[u64 pts][u32 sequence][u32 lost_before][u32 sample_rate][u8 channels]
 /// [u8 encoding][2 reserved][Opus packet]`, or null.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePopAudio(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -177,7 +183,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePopAudio(
 }
 
 /// Audio counters: received, duplicates, late, recovered, lost, nacks, malformed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeAudioStats(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -210,7 +216,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeAudioStats
     array.into_raw()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePoll(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -223,7 +229,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativePoll(
     u8::from(unsafe { opv2_receiver_poll(handle as *mut c_void) } != 0)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeControl(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -250,7 +256,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeControl(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeRepairRttUs(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -266,7 +272,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeRepairRttU
 
 /// Returns the sealed UDP datagram for one encoded NACK, or null when the
 /// NACK must be sent over TCP.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeSealNack(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -297,13 +303,13 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeSealNack(
     if length == 0 {
         return std::ptr::null_mut();
     }
-    match env.byte_array_from_slice(&sealed[..length]) {
+    match env.byte_array_from_slice(sealed.get(..length).unwrap_or_default()) {
         Ok(array) => array.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeReport(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -321,8 +327,8 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeReport(
         opv2_receiver_report(
             handle as *mut c_void,
             report.as_mut_ptr(),
-            rtt_ms.max(0) as u32,
-            frame_interval_ms.max(0) as u32,
+            rtt_ms.max(0).cast_unsigned(),
+            frame_interval_ms.max(0).cast_unsigned(),
         )
     };
     if status != 0 {
@@ -334,7 +340,7 @@ pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeReport(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_orchardpane_mobile_Opv2Receiver_nativeFree(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
