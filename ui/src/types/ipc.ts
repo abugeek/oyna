@@ -408,3 +408,22 @@ export interface IpcEvents {
   "native-relative-released": null;
   "device-pairing-request": DevicePairingRequest;
 }
+
+/** One stage of the capture-to-present path. Names are stable across platforms. */
+export interface StageMetrics {
+  stage:
+    | "capture_us"
+    | "encode_us"
+    | "send_us"
+    | "recv_us"
+    | "reassemble_us"
+    | "decode_us"
+    | "present_us";
+  p50Us: number;
+  p95Us: number;
+  p99Us: number;
+  samples: number;
+  /** True when the stage was measured in another clock domain. */
+  estimated: boolean;
+  source: "host" | "viewer";
+}
