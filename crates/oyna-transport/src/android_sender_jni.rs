@@ -1,6 +1,6 @@
 //! JNI bridge for the OYN2 UDP sender, used by the Android screen host.
 //!
-//! The Kotlin class `dev.oyna.mobile.Opv2Sender` owns one handle per
+//! The Kotlin class `oyna.abugeek.mobile.Oyn2Sender` owns one handle per
 //! viewer. The sender runs its own worker thread (FEC, pacing, retransmit
 //! cache), so Kotlin only hands over encoded access units and control reports.
 #![expect(
@@ -28,7 +28,7 @@ use crate::ffi::{
 const INVALID: jint = -1;
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeNew(
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeNew(
     mut env: JNIEnv<'_>,
     _this: JObject<'_>,
     session_id: jint,
@@ -116,7 +116,7 @@ pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeNew(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeSendFrame(
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeSendFrame(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
     handle: jlong,
@@ -146,7 +146,7 @@ pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeSendFrame(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeSendAudio(
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeSendAudio(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
     handle: jlong,
@@ -186,7 +186,7 @@ pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeSendAudio(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeNack(
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeNack(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
     handle: jlong,
@@ -215,7 +215,7 @@ pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeNack(
 /// Applies a receiver report. `out` receives four ints: target bitrate (bps),
 /// FEC parity shards, `changed | reason << 8`, and resolution percent.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeFeedback(
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeFeedback(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
     handle: jlong,
@@ -263,7 +263,7 @@ pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeFeedback(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeSetBitrate(
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeSetBitrate(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
     handle: jlong,
@@ -277,7 +277,7 @@ pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeSetBitrate(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeLocalPort(
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeLocalPort(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
     handle: jlong,
@@ -292,7 +292,7 @@ pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeLocalPort(
 /// Fills `out` with: frames sent, packets sent, bytes sent, dropped frames,
 /// dropped packets, retransmits, send errors.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeStats(
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeStats(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
     handle: jlong,
@@ -319,7 +319,7 @@ pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeStats(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_oyna_mobile_Opv2Sender_nativeFree(
+pub extern "system" fn Java_oyna_abugeek_mobile_Oyn2Sender_nativeFree(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
     handle: jlong,
