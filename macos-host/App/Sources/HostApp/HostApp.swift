@@ -6,16 +6,68 @@ import ApplicationServices
 
 @main
 struct HostApp: App {
-    @StateObject private var model = HostModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(model: model)
+            MenuContent(model: delegate.model, delegate: delegate)
         } label: {
-            Image(systemName: model.statusSymbol)
-                .accessibilityLabel("Oyna Host, \(model.status.label)")
+            Image(systemName: delegate.model.statusSymbol)
+                .accessibilityLabel("Oyna Host, \(delegate.model.status.label)")
         }
         .menuBarExtraStyle(.menu)
+    }
+}
+
+/// Owns the one window the app ever shows. AppKit rather than a SwiftUI
+/// `Window` scene because the window must appear exactly once, on first launch,
+/// and never again after the person finishes onboarding.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
+    let probe = PermissionProbe()
+    let loginItem = LoginItem()
+    let model = HostModel()
+    private var onboardingWindow: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if !probe.hasOnboarded {
+            showOnboarding()
+            return
+        }
+        // Owner decision (01-A4): after setup the host runs whenever the
+        // person is signed in, without them opening anything.
+        if PermissionState.probe().isReady {
+            model.start()
+        }
+    }
+
+    func showOnboarding() {
+        probe.refresh()
+        probe.startPolling()
+        loginItem.refresh()
+
+        if let window = onboardingWindow {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let view = OnboardingView(probe: probe, loginItem: loginItem) { [weak self] in
+            self?.closeOnboarding()
+        }
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.title = "Welcome to Oyna Host"
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        window.center()
+        onboardingWindow = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func closeOnboarding() {
+        probe.stopPolling()
+        onboardingWindow?.close()
+        onboardingWindow = nil
     }
 }
 
@@ -33,8 +85,10 @@ final class HostModel: ObservableObject {
 
     private let engine: HostEngine = SwiftKitEngine()
     private var configuration = EngineConfiguration(deviceDirectory: HostIdentity.defaultDeviceDirectory())
+    private let storeLock: DeviceStoreLock
 
     init() {
+        storeLock = DeviceStoreLock(deviceDirectory: HostIdentity.defaultDeviceDirectory())
         engine.onChange = { [weak self] status in
             guard let self else { return }
             self.status = status
@@ -69,15 +123,21 @@ final class HostModel: ObservableObject {
     func start() {
         refreshPermissions()
         configuration.port = UInt16(port) ?? 5901
+        log("app: starting host on port \(configuration.port)")
         do {
+            try storeLock.acquire()
             try engine.start(configuration)
         } catch {
+            storeLock.release()
+            log("app: start failed: \(error)")
             status = .failed(error.localizedDescription)
         }
     }
 
     func stop() {
+        log("app: stopping host")
         engine.stop()
+        storeLock.release()
         status = .stopped
     }
 

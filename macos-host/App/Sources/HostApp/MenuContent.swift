@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MenuContent: View {
     @ObservedObject var model: HostModel
+    @ObservedObject var delegate: AppDelegate
 
     var body: some View {
         Text(model.status.label)
@@ -29,10 +30,14 @@ struct MenuContent: View {
 
         Divider()
 
+        Toggle("Start when I sign in", isOn: Binding(
+            get: { delegate.loginItem.enabled },
+            set: { delegate.loginItem.setEnabled($0) }
+        ))
+        Button("Setup…") { delegate.showOnboarding() }
         Button("Open Identity Folder") {
             NSWorkspace.shared.activateFileViewerSelecting([HostIdentity.defaultDeviceDirectory()])
         }
-        Button("Refresh Permissions") { model.refreshPermissions() }
 
         Divider()
 
