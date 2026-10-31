@@ -9,6 +9,7 @@ mod error;
 mod identity;
 mod keystore;
 mod pairing;
+mod session;
 mod trust;
 
 pub mod testing;
@@ -20,6 +21,11 @@ pub use pairing::{
     Confirmation, Emblem, GateError, Message, OfferGate, PairedPeer, PairingError, PairingSession,
     CODE_DIGITS, EMBLEM_SEED_LEN, EXPORTER_LABEL, LOCKOUT, MAX_NAME_LEN, MAX_REJECTIONS,
     OFFER_LIFETIME,
+};
+pub use session::{
+    client_config, pairing_channel_binding, peer_public_key, server_config, server_name,
+    session_keys, PeerPolicy, PeerVerification, SessionError, SessionKeys, SERVER_NAME,
+    SESSION_NONCE_LEN,
 };
 pub use trust::{
     Approval, ApprovalRequest, DeviceEvent, DeviceKind, Permissions, Platform, RecordBody,

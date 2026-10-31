@@ -2849,8 +2849,13 @@ dependencies = [
 name = "orchardpane-core"
 version = "1.0.0"
 dependencies = [
+ "base64 0.22.1",
+ "orchardpane-transport",
  "rcgen",
  "ring",
+ "rustls",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
