@@ -28,7 +28,7 @@ python build_platform_assets.py .. --install
 `--install` copies the icons into the app projects:
 - `src-tauri/icons/icon.ico`, `icon.icns` and `AppIcon.icon`
 - `docs/ios-client/Sources/Resources/AppIcon.icon`
-- `android-client/.../drawable/ic_stat_orchardpane.xml`
+- `android-client/.../drawable/ic_stat_oyna.xml`
 
 Then rebuild the Tauri PNG set and the Android launcher vectors. `src-tauri/icons/PROVENANCE.md` has the commands.
 

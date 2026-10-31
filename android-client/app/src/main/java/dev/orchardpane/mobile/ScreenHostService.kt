@@ -132,7 +132,7 @@ class ScreenHostService : Service() {
         val notification = Notification.Builder(this, CHANNEL)
             .setContentTitle("OrchardPane is sharing this screen")
             .setContentText("Viewers on your network can ask to watch. Stop sharing to end.")
-            .setSmallIcon(R.drawable.ic_stat_orchardpane)
+            .setSmallIcon(R.drawable.ic_stat_oyna)
             .setOngoing(true)
             .build()
         // Android 14+ requires the mediaProjection type before the projection is created.
@@ -656,7 +656,7 @@ class ScreenHostService : Service() {
         val notification = Notification.Builder(this, CONSENT_CHANNEL)
             .setContentTitle("$peer wants to view this screen")
             .setContentText("Allow control (from 10 seconds), watch only, remember, or refuse. Refuses in 25 seconds.")
-            .setSmallIcon(R.drawable.ic_stat_orchardpane)
+            .setSmallIcon(R.drawable.ic_stat_oyna)
             .setTimeoutAfter(26_000)
             .setCategory(Notification.CATEGORY_CALL)
             .addAction(action("Allow control", "control"))

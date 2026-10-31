@@ -84,7 +84,7 @@ On photos, use the one-colour white or black version on a calm area.
 | macOS 13–15 | `platforms/apple/AppIcon.icns`, rendered by `actool` from the same `.icon` | Fallback in the macOS client and Tauri bundle | Compiled |
 | Android 8+ | Adaptive launcher icon (turquoise background, ivory foreground inside the 66 dp safe circle) | `android-client` launcher | `aapt2` compile |
 | Android 13+ | Monochrome layer for themed icons | Same | `aapt2` compile |
-| Android notifications | `ic_stat_orchardpane.xml`: white, alpha-only, 24-px grid cut | Screen-sharing service notification | `aapt2` compile |
+| Android notifications | `ic_stat_oyna.xml`: white, alpha-only, 24-px grid cut | Screen-sharing service notification | `aapt2` compile |
 | Android 12+ splash | System splash uses the adaptive icon | Automatic | — |
 | Google Play | `play-store-icon-512.png` (full square; Play applies the mask) and `feature-graphic-1024x500.png` | Store listing | Size and format |
 | Windows 10/11 | `icon.ico`: 16, 24 and 32 px are tile-less pixel-grid cuts in Firuza mid; 48, 64 and 256 px are the tile | Taskbar, Start, installer, Explorer | Tauri NSIS bundle |

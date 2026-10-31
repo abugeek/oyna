@@ -243,7 +243,7 @@ def android_assets():
                 f'<g transform="translate({f(tx)} {f(ty)}) scale({f(k)})">{lock}</g>', 1024, 500)
     write(out("platforms", "android", "feature-graphic.svg"), fg)
     png(fg, out("platforms", "android", "feature-graphic-1024x500.png"), 1024, 500)
-    write(out("platforms", "android", "ic_stat_orchardpane.xml"), android_notification())
+    write(out("platforms", "android", "ic_stat_oyna.xml"), android_notification())
 
 
 # ---------------------------------------------------------------- Windows (MSIX / Store)
@@ -350,8 +350,8 @@ def install():
          os.path.join(REPO, "src-tauri", "icons", "icon.ico")),
         (apple, os.path.join(REPO, "docs", "ios-client", "Sources", "Resources", "AppIcon.icon")),
         (apple, os.path.join(REPO, "src-tauri", "icons", "AppIcon.icon")),
-        (os.path.join(BRAND, "platforms", "android", "ic_stat_orchardpane.xml"),
-         os.path.join(REPO, "android-client", "app", "src", "main", "res", "drawable", "ic_stat_orchardpane.xml")),
+        (os.path.join(BRAND, "platforms", "android", "ic_stat_oyna.xml"),
+         os.path.join(REPO, "android-client", "app", "src", "main", "res", "drawable", "ic_stat_oyna.xml")),
     ]
     icns = os.path.join(BRAND, "platforms", "apple", "AppIcon.icns")  # built on a Mac, see README
     if os.path.isfile(icns):
