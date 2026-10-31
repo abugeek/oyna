@@ -1,0 +1,134 @@
+# 08 — Verification and rollout
+
+Dependencies: every other plan. Runs continuously from 07-M0 and closes the phase.
+
+## Goal
+
+Prove Phase 1 on the real rig against the roadmap targets, decide which flags
+turn on by default, define when the Tauri app may be retired, and close the
+phase with a report and a week of daily use.
+
+**User-visible outcome:** the owner uses the Mac mini from the Windows PC
+through the WinUI app every day for a week without reaching for Tauri, VNC or a
+Terminal window.
+
+**Non-goals:** store submissions; Windows code signing (still unresolved in
+`docs/packaging.md`); the two-Mac pass deferred from Phase 0; Phase 2 network work.
+
+## Current state (verified)
+
+- Rig and records: `docs/verification/` (Phase 0 record, latency and fuzz,
+  quality matrix, RFB comparison which is explicitly incomplete).
+- Scripts: `scripts/latency-flash.ps1`, `scripts/measure-latency.py`,
+  `scripts/latency-probe.html`, `scripts/desktop-connection-audit.py`,
+  `scripts/smoke-real-device.ps1`, `scripts/mock-opv1-host.py`,
+  `scripts/keep-awake.ps1`, `scripts/capture-orchardpane.ps1`.
+- CI: `.github/workflows/ci.yml` (Windows: fmt, clippy, tests; Ubuntu: UI
+  typecheck/lint/build, `check-ipc.mjs`), `macos-host.yml` (build, `--help`,
+  `--encodetest`, `--selftest`), `release.yml`.
+- No idle-traffic or text-sharpness measurement exists (07-M0 adds them).
+
+## Quality targets and how Phase 1 measures them
+
+| Target (roadmap) | Phase 1 measurement | Tool | Plan |
+|---|---|---|---|
+| Trusted device to first frame ≤ 1 s on LAN | Click in WinUI flyout → first present callback; 20 runs, p95 | viewer metrics log | 03, 04 |
+| Latency, desk mode ≤ 35 ms glass to glass | Flashing square on the Mac, photodiode or 240 fps camera on the Windows monitor; 100 samples | `latency-flash.ps1`, `measure-latency.py` | 03, 04 |
+| Latency on bad 2.4 GHz p95 ≤ 60 ms | Same, with the throttled profile | `clumsy` profile file in `scripts/` | 07 |
+| Freezes at 3% random loss: none > 200 ms | Presented-frame gaps over 5 min of scrolling | viewer present log | 07 |
+| Recovery after a 1 s drop ≤ 300 ms | Drop all packets 1 s, time to next distinct frame | `clumsy` + present log | 07 |
+| Text sharp within 0.5 s | SSIM ≥ 0.98 on text crop vs host frame | `scripts/text-sharpness/` | 07 |
+| Traffic with no change < 100 kbps | 50 s still, audio on, all ports | `scripts/idle-traffic.ps1` | 07 |
+| Host CPU (Mac mini, 1440p60) < 5% | `top -l` / Activity Monitor average over 60 s of scrolling, app vs CLI | `scripts/mac-host-cpu.sh` (new) | 01, 05, 07 |
+| App launch / tray open / idle memory < 300 ms / < 50 ms / < 100 MB | WinUI cold start to first paint (ETW `Microsoft-Windows-XAML`), tray click to flyout paint, private bytes after 10 min idle; Mac app launch and menu open | WPR/WPA, Instruments | 01, 03 |
+| Phone battery | not in Phase 1 scope (phones unchanged) | — | — |
+
+Extra Phase 1 numbers recorded but without a roadmap target: resize to new
+frame (05, ≤ 1 s p95), login window to first frame and sign-in handoff (02),
+file throughput and input latency during a transfer (06).
+
+## Test matrix
+
+| Area | Ethernet | 5 GHz | Throttled 2.4 GHz | Notes |
+|---|---|---|---|---|
+| WinUI → Mac mini, H.264 / HEVC, 1440p60 | ✓ | ✓ | ✓ | primary |
+| Tauri → Mac mini (regression after 03-M2/M3, 04-M1) | ✓ | ✓ | | reference viewer |
+| Tauri → Windows host, Android/iOS → Mac host (compat) | | ✓ | | wire unchanged |
+| Login window helper (02) | ✓ | | | sign-out/in ×10, reboot FileVault off/on |
+| Virtual display resize (05) | ✓ | ✓ | | headless, dummy plug, monitor |
+| File drop (06) | ✓ | ✓ | ✓ | 1 KB / 200 MB / 2 GB, cancel mid-way, disk nearly full |
+| Clipboard + Ctrl/Cmd (06) | ✓ | | | scripted key list |
+| Old-peer compatibility | ✓ | | | newest WinUI ↔ host from the Phase 0 close commit (`dfd7e92`), and the reverse |
+
+Compatibility checks per new feature: the feature's packets never appear on
+the wire when the peer lacks the capability (capture with `pktmon`/`tcpdump`
+and the debug log line "capability absent, not sending …").
+
+## Tauri regression list (run after 03-M2, 03-M3, 04-M1)
+
+Connect by discovery and by address; device session, one-off, long-code
+`OPA2` upgrade; OPV2 UDP and OPV1 TCP fallback; H.264/HEVC/AV1; audio PCM and
+Opus; clipboard both ways; display selection; Ctrl/Cmd swap; native video
+overlay on Windows; reconnect after host restart; trust list and revoke;
+`npm run check:ipc`.
+
+## Rollout
+
+1. **Flags off by default** until their rig row passes: `--virtual-display`,
+   `--ltr`, `--intra-refresh`. `--refine` and the login-window helper turn on
+   when their rows pass.
+2. **Daily-use week** with: Mac app + login-window helper (if S2 passed) + WinUI
+   viewer; Tauri installed but closed. Every annoyance goes into the phase report.
+3. **Phase report** `docs/verification/phase-1-mac-mini-from-windows-<date>.md`
+   with the target table filled, raw data in `docs/verification/data/phase-1/`,
+   head-to-head notes against Parsec, RustDesk and macOS Screen Sharing on the
+   same workload (`architecture.md` quality gates).
+4. **Tauri retirement gate** (not in Phase 1): WinUI covers everything the
+   Tauri viewer does on Windows (list above) **and** hosting this PC (Phase 2
+   "Cast to"), **and** a SwiftUI Mac viewer exists. Until then Tauri is
+   maintained for bug fixes, shares the device identity with WinUI under the
+   store lock, and its IPC table only changes when a plan says so.
+5. **Distribution for the rig phase:** Mac app signed with the Apple Development
+   identity, notarized build when Developer ID secrets exist (`docs/packaging.md`);
+   WinUI unsigned with the chosen installer (03 Q1); SmartScreen accepted for testing.
+
+## Milestones
+
+| # | Change | Tests | Rig check |
+|---|---|---|---|
+| M1 | Rig profiles: `scripts/clumsy-2g4.txt` (documented settings), `scripts/mac-host-cpu.sh`, WPR profile for WinUI launch | Script dry-runs | Baseline numbers for Tauri + CLI host recorded before Phase 1 changes |
+| M2 | CI additions: macOS app build, WinUI build + bindings generation, protocol vectors job, fuzz targets in nightly | CI green | n/a |
+| M3 | Per-milestone rig runs logged in a running sheet `docs/verification/data/phase-1/runs.csv` | n/a | ongoing |
+| M4 | Daily-use week and phase report; `docs/roadmap.md` Phase 1 status; `docs/architecture.md` "Today" notes | Doc review | Owner sign-off |
+
+## File map
+
+New: `docs/verification/phase-1-mac-mini-from-windows-<date>.md`,
+`docs/verification/data/phase-1/*`, `docs/verification/phase-1-spike-*.md`
+(written by S1–S4), `scripts/clumsy-2g4.txt`, `scripts/mac-host-cpu.sh`,
+`scripts/wpr/winui-launch.wprp`.
+
+Modified: `.github/workflows/{ci.yml, macos-host.yml}`, `NIGHTLY_INTEGRATION.md`,
+`docs/roadmap.md`, `docs/architecture.md`, `AGENTS.md` (new commands: Mac app
+build, `dotnet build`, bindings generation).
+
+## Compatibility and rollback
+
+Every feature has an off switch (flag or capability not advertised). Old peers
+are tested explicitly. Rolling back a viewer means opening Tauri; rolling back
+a host feature means turning its flag off.
+
+## Risks
+
+- The rig has one Mac: virtual display and login-window tests cannot run in
+  parallel with daily use → schedule spike days.
+- Throttled 2.4 GHz via `clumsy` is not real Wi-Fi → also run the Honor's real
+  2.4 GHz network for the bad-Wi-Fi rows where possible.
+- Measurements drift between builds → record commit hashes in every run row
+  (the 2026-10-29 RFB record shows why).
+
+## Open questions / decisions for the user
+
+- **Q1** Head-to-head with Parsec/RustDesk in Phase 1, or only Screen Sharing?
+  Recommended: all three, one session each on the same workload.
+- **Q2** Who signs off the daily-use week (owner only)?

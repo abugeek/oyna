@@ -1,0 +1,207 @@
+# 06 — Input, clipboard and file drop
+
+Decision: D6 (file drop) in the [design](../../design/phase-1-mac-mini-from-windows.md).
+Dependencies: 03-M1 (protocol), 03-M3 (viewer), 03-M7 (session window), 01-M1 (kit).
+
+## Goal
+
+Typing on Windows does what a Mac user expects, text copied on one side pastes
+on the other, and files dragged from Explorer onto the session window arrive in
+the Mac's Downloads folder safely.
+
+**User-visible outcome:** Ctrl+C / Ctrl+V / Ctrl+Tab work as Cmd shortcuts;
+copy on the Mac, paste on Windows; drop three files on the window, see progress,
+find them in Downloads → OrchardPane.
+
+**Non-goals:** Mac → Windows file drag-out; folders (offered as "zip it first");
+resumable transfers; rich clipboard (images, RTF, files on the clipboard);
+universal clipboard across devices without a session; game-mode relative mouse
+changes; host → viewer transfers.
+
+## Current state (verified)
+
+- **Key mapping:** `crates/mac-input-bridge` (`MacInputConfig { swap_ctrl_and_cmd,
+  right_ctrl_is_terminal_ctrl, scroll_friction }`, `MacSystemGesture`), used by
+  `src-tauri/src/stream_client.rs` (~line 2147: "Honour the same Ctrl/Cmd swap
+  setting"). Keys travel as X11 keysyms (OPV1 type 5); the Mac maps keysyms to
+  virtual key codes (`Input.swift`, `KeyMapping`, Control 0xFFE3/E4 → 59/62,
+  Command 0xFFE7/E8 → 55/54).
+- **Win/Alt-Tab capture:** `src-tauri/src/win_keyboard_hook.rs` (low-level hook).
+- **Clipboard:** OPV1 type 14 UTF-8 text, `CLIPBOARD_LIMIT` 65,536
+  (`crates/windows-host/src/protocol.rs:47`); viewer asks with control 23
+  `clipboardRead`; Tauri commands `request_orchard_clipboard`,
+  `send_orchard_clipboard`, `write_local_clipboard` (manual, not automatic).
+  Mac side `HostClipboard.swift` (14 lines). Permission `clipboard` exists in Phase 0.
+- **File transfer:** none on the wire. `ui/src/components/FileDropOverlay.tsx`
+  is UI only; `FileChunk` in `crates/orchard-stream/src/protocol.rs:143` is not
+  used by any shipping path. Permission `files` exists in the trust store.
+- **Framing limits:** Rust reader rejects payloads > 16 MiB
+  (`protocol.rs:351`); Swift > 8 MiB (`Server.swift:788`). Swift disconnects on
+  unknown packet types (`Protocol.swift:195`).
+
+## Design
+
+### A. Ctrl/Cmd mapping (WinUI)
+
+- Reuse `MacInputBridge` inside `crates/viewer` (`input.rs`); the WinUI pill's
+  "Keys" menu sets `swap_ctrl_and_cmd` (default on when the host platform is
+  macOS, from the trust store) and `right_ctrl_is_terminal_ctrl` (default on).
+- Move `win_keyboard_hook.rs` into `crates/viewer` (Windows module), installed
+  only while a session window is focused, so Win, Alt+Tab, Ctrl+Esc reach the
+  Mac (as Cmd-Tab etc. via `MacSystemGesture`). Released on focus loss, and all
+  held keys are released on the host (existing `releaseAll` on stream end, plus a
+  new "release all" on focus loss: send key-ups for every key down).
+- C# sends the scan code + extended flag (+ `VirtualKey` for logging). Rust
+  maps scan code → DOM `code` string (new table in `crates/viewer/src/input.rs`,
+  the standard USB-HID/Windows set-1 mapping) and then reuses
+  `mac_input_bridge::keymap::map_physical_dom_code` / `map_special_dom_code`,
+  which the Tauri path already feeds with DOM codes. Only
+  `keysym_to_win_vk` (the reverse direction) exists in `crates/input-injector` today.
+
+### B. Clipboard sync
+
+- Automatic, text only, both directions, only with the `clipboard` permission:
+  - Windows → Mac: on session window focus-in and on `Clipboard.ContentChanged`
+    while focused, send type 14 if the text changed (hash compare).
+  - Mac → Windows: the host already pushes type 14 on change when the viewer
+    asked once (control 23); WinUI asks at session start and writes incoming
+    text to the Windows clipboard only while the window is focused, else on next focus-in.
+- Limit stays 64 KB (truncated on a character boundary, as today). A pill
+  toggle turns sync off per session. No wire change.
+
+### C. File transfer protocol (OPV1 additions, version 1)
+
+Gate: host adds to its capabilities JSON
+`"files": {"version": 1, "maxFileBytes": 4294967296, "maxTransferBytes": 17179869184, "maxFiles": 256, "chunk": 16384, "window": 1048576}`
+only for **mutually authenticated device sessions whose device has the `files`
+permission**. Never for one-off, legacy `OPA1`, or plain sessions. The viewer
+sends file packets only after seeing it.
+
+All integers big-endian, in the standard 16-byte OPV1 header. Defined and
+parsed only in `crates/protocol::files`.
+
+| Type | Name | Direction | Payload |
+|---|---|---|---|
+| 20 | `FILE_OFFER` | viewer → host | `transfer_id u32, file_count u16, total_bytes u64`, then per file `size u64, name_len u16, name[name_len] (UTF-8)` |
+| 21 | `FILE_REPLY` | host → viewer | `transfer_id u32, status u8, credit u32` (status 0 accepted, 1 declined, 2 no permission, 3 too large, 4 no space, 5 bad name, 6 busy) |
+| 22 | `FILE_DATA` | viewer → host | `transfer_id u32, file_index u16, offset u64, bytes[≤ chunk]` |
+| 23 | `FILE_CREDIT` | host → viewer | `transfer_id u32, credit u32` (bytes written to disk since last credit) |
+| 24 | `FILE_CANCEL` | either | `transfer_id u32, reason u8` (0 user, 1 error, 2 disconnect) |
+| 25 | `FILE_DONE` | host → viewer | `transfer_id u32, status u8, saved_count u16` (0 ok, 1 partial, 2 failed) |
+
+Rules (enforced by the sans-IO `FileReceiver` / `FileSender` state machines):
+
+- One active transfer per session in Phase 1 (`busy` otherwise).
+- `FILE_DATA` must be in order per file (`offset` == bytes received), files in
+  index order, never beyond the declared size or outstanding credit; any
+  violation → `FILE_CANCEL(error)` and partial files deleted.
+- A file is complete when `offset + len == size` (zero-length files complete on offer).
+- **Names:** basename only; reject empty, `.` / `..`, any `/`, `\`, `:`, NUL or
+  control character, leading `.`, longer than 255 UTF-8 bytes, or not valid
+  UTF-8; normalise to NFC; on the Mac, also refuse names that collide
+  case-insensitively within one offer. The viewer pre-checks to give a nice error.
+- **Writing (host):** destination `~/Downloads/OrchardPane/` (created 0700).
+  Partial file `.<name>.orchardpart-<id>` opened with
+  `open(O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW|O_CLOEXEC, 0600)` relative to the
+  destination directory fd (`openat`), so a symlinked component cannot redirect
+  it. On completion `fsync`, set `com.apple.quarantine` (agent name
+  "OrchardPane"), `renameat` to a free final name (`name (2).ext`, ...). Never
+  opened, executed or revealed automatically; the host shows a notification
+  with "Show in Finder".
+- **Limits:** per file `maxFileBytes`; per transfer `maxTransferBytes`; reject
+  if free space after the transfer would drop below 2 GiB.
+- **Consent:** own devices with `files` → no prompt, a banner "Receiving 3
+  files from ABUPC" with Cancel. One-off visitors cannot send files in Phase 1.
+- **Backpressure:** initial credit = window (1 MiB); the host grants credit
+  after bytes are written; the sender never has more than the window in flight.
+- **Fairness on the single TCP connection:** the viewer's writer keeps two
+  queues: control/input (mouse, key, NACK, feedback, clipboard, viewport) is
+  always drained first; `FILE_DATA` is written only when the control queue is
+  empty, one 16 KiB chunk at a time. File data is paced to
+  `max(1 Mbps, 0.5 × (ABR link estimate − current video bitrate))`, so video
+  and input keep their share on 2.4 GHz. (One 16 KiB chunk at 20 Mbps is about
+  6.5 ms of head-of-line delay.)
+- **Cancellation:** either side sends `FILE_CANCEL`; the host deletes partial
+  files of the transfer; session close = cancel with reason 2.
+- **Integrity:** TLS already authenticates every byte; no extra hash in v1.
+
+### Where the code runs
+
+- `crates/protocol::files` — codecs + `FileReceiver` (sans-IO: `on_packet(type,
+  payload, &mut dyn FileSink) -> Vec<OutPacket>`) + `FileSender` (offer
+  building, chunking, credit, pacing decisions) + name validation.
+- `crates/protocol::files::fs_sink` (`cfg(unix)`) — the `openat`/`O_NOFOLLOW`
+  file sink, quarantine xattr via `libc`, free-space check via `statvfs`.
+- **Mac host:** `crates/core-ffi` exposes `FileReceiverHandle` (UniFFI;
+  per-chunk copy of ≤ 16 KiB is fine). Swift's read loop forwards types 20, 22,
+  24 to it and writes the returned packets. Swift never parses file payloads (D1 boundary).
+- **Windows host** (`crates/windows-host`): same receiver with a Windows file
+  sink (`CreateFileW` with `CREATE_NEW`, `FILE_FLAG_OPEN_REPARSE_POINT`, Mark of
+  the Web `Zone.Identifier` stream) — M6, optional for Phase 1.
+- **Viewer:** `crates/viewer` `SessionHandle::send_files(paths) -> TransferHandle`
+  (progress events, cancel), reading files with a bounded buffer pool.
+- **WinUI:** `SessionWindow` handles `DragOver`/`Drop` (`StorageItems`),
+  shows a copy cursor only when the capability is present, otherwise
+  "This Mac can't receive files" (honest state). Progress in the pill; Cancel.
+
+## Milestones
+
+| # | Change | Tests | Rig check |
+|---|---|---|---|
+| M1 | Ctrl/Cmd mapping + keyboard hook in `crates/viewer`; WinUI key handling; release-all on focus loss | Unit: mapping table (Ctrl+C → Cmd+C, right Ctrl stays Ctrl), stuck-key release | Copy/paste/Cmd-Tab/Spotlight on the Mac from Windows; no stuck modifiers after Alt-Tab away |
+| M2 | Automatic text clipboard in WinUI both ways, permission-gated | Unit: change detection, truncation at 64 KB on char boundary | Copy 10 KB of Cyrillic text both ways |
+| M3 | `crates/protocol::files` codecs, validation, `FileReceiver`/`FileSender` state machines; fuzz target | Unit: every status, ordering violations, credit overrun, name table (traversal, NUL, RTL override, NFC/NFD, 255-byte limit); `fuzz/fuzz_targets/files.rs` | n/a |
+| M4 | Unix fs sink + `core-ffi` `FileReceiverHandle`; Mac host forwards 20/22/24 and advertises `files` for permitted device sessions; banner + notification | `cargo test` with tempdir: symlink in destination refused, partial deleted on cancel, quarantine xattr set, collision naming; Swift test calling the binding | A Rust test client sends 1 GB to the Mac; checksum matches; Finder shows quarantine |
+| M5 | Viewer `send_files` with pacing and priority writer; WinUI drop UI, progress, cancel | Unit: writer prioritisation (input never waits behind > 1 chunk), pacing math | Drop 3 files (1 KB, 200 MB, 2 GB) over 5 GHz and throttled 2.4 GHz; measure input latency during transfer |
+| M6 (optional) | Windows host receiver with Mark of the Web | Unit: Windows sink | Honor/Mac viewer later; Phase 1 checks with a test client |
+
+## File map
+
+New: `crates/protocol/src/files/{mod.rs, codec.rs, names.rs, receiver.rs,
+sender.rs, fs_unix.rs, fs_windows.rs}`; `crates/viewer/src/{input.rs,
+keyboard_hook_windows.rs, clipboard.rs, transfer.rs, writer.rs}`;
+`fuzz/fuzz_targets/files.rs`; `macos-host/Sources/OrchardHostKit/FileReceiveBanner.swift`;
+`windows-app/OrchardPane.WinUI/Views/TransferPill.xaml(.cs)`.
+
+Modified: `crates/core-ffi/src/lib.rs` (`FileReceiverHandle`);
+`macos-host/.../Server.swift` (forward 20/22/24; capability), `HostFeatures`
+use in `apple-client-core/Sources/OrchardStreamCore/HostFeatures.swift`
+(optional `files` field, decoded leniently); `crates/windows-host/src/protocol.rs`
+(capability, M6); `src-tauri/src/win_keyboard_hook.rs` (moved);
+`windows-app/.../SessionWindow.xaml(.cs)`; `fuzz/Cargo.toml`.
+
+## Test plan
+
+- Unit and fuzz as above; `cargo test --workspace --exclude orchardpane-tauri`;
+  fuzz for 10 minutes per target in CI nightly (`NIGHTLY_INTEGRATION.md`).
+- Security review checklist for M4: traversal, symlink races (`openat` on a
+  directory fd), resource exhaustion (credit, max files, free space), no auto-open,
+  no secrets or full paths in logs (log the transfer id and sizes only).
+- Hardware: Windows PC → Mac mini, Ethernet, 5 GHz, throttled 2.4 GHz.
+- Measure: throughput (target ≥ 80% of `iperf3` TCP on the link while idle),
+  input latency during a transfer (≤ +10 ms p95 vs no transfer), video freezes
+  during transfer (none > 200 ms at 3% loss).
+
+## Compatibility and rollback
+
+OPV1 types 1–19 unchanged; 20–25 exist only after the `files` capability.
+Hosts without it (all current Swift, Windows and Android hosts) never receive
+them. `HostFeatures` decoders ignore unknown keys (verify in Swift and Kotlin
+before M4; if not, add lenient decoding first). OPV2 untouched. No Tauri IPC
+change (Tauri keeps manual clipboard; file drop stays unwired there). Rollback:
+host stops advertising `files`.
+
+## Risks
+
+- TCP head-of-line blocking hurts input on weak Wi-Fi → priority writer, small
+  chunks, pacing; QUIC streams fix it later (non-goal).
+- Keyboard hook interferes with Windows shortcuts outside the window → install
+  only while focused; Ctrl+Alt+Del is never capturable (documented).
+- Clipboard loops (A→B→A) → hash compare, ignore echoes for 1 s.
+
+## Open questions / decisions for the user
+
+- **Q1** Destination `~/Downloads/OrchardPane/` (recommended) or `~/Downloads`?
+- **Q2** Limits 4 GiB per file / 16 GiB per transfer / 256 files acceptable?
+- **Q3** Should own devices need a per-transfer prompt on the Mac? Recommended
+  no (banner with Cancel), since the device already holds the `files` permission.

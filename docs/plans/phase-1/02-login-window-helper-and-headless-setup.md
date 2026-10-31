@@ -1,0 +1,200 @@
+# 02 — Login-window helper and headless first setup
+
+Decision: D2 in the [design](../../design/phase-1-mac-mini-from-windows.md).
+Dependencies: 01-M4 (app, login item, lock), spike S2. Feeds 08.
+
+## Goal
+
+1. A Mac that has restarted, or whose user has signed out, can still be reached
+   from Windows at the login window, so the person can sign in remotely.
+2. A Mac mini with no monitor, keyboard or mouse can be set up once from the
+   Windows PC through macOS Screen Sharing, after which OrchardPane takes over.
+
+**User-visible outcome:** the Windows app shows "Mac mini — at login window";
+connecting shows the login screen; after signing in the session continues with
+the user's desktop within a few seconds. A one-page setup guide gets a new Mac
+mini from "Screen Sharing on" to "paired and starting at login".
+
+**Non-goals:** FileVault pre-boot unlock (impossible remotely); automating
+`fdesetup authrestart`; a built-in VNC client; fast user switching between two
+signed-in users; enabling Screen Sharing remotely; MDM/PPPC profiles.
+
+## Current state (verified)
+
+- No launchd plist, `SMAppService`, LoginWindow agent or root helper anywhere
+  in the repo.
+- Headless pieces that exist: Phase 0 typed pairing (`--pair-typed`) for a
+  first pairing read off the Mac's screen; headless approvals
+  (`ApprovalRelay.swift`, `TYPE_APPROVAL_REQUEST`/`TYPE_APPROVAL`); the
+  mode-0600 `wrapping.key` fallback when no Keychain is available.
+- `macos-host/README.md` recommends `caffeinate -d -i -m` to keep a headless
+  display awake.
+- No RFB client exists in this tree. The Tauri app's `Info.plist` lists
+  `_rfb._tcp` in `NSBonjourServices` only.
+
+## Design
+
+### Spike S2 (go/no-go, 2 days)
+
+On the Mac mini (macOS 27.2, M4), with the app signed by a stable Apple
+Development identity and granted Screen Recording + Accessibility in the user session:
+
+1. Install `/Library/LaunchAgents/dev.orchardpane.hostapp.loginwindow.plist`:
+   `Program` = `/Applications/OrchardPane Host.app/Contents/MacOS/OrchardPane Host`,
+   `ProgramArguments` = `[..., "--login-window"]`,
+   `LimitLoadToSessionType` = `LoginWindow`, `RunAtLoad` = true, `KeepAlive` = true.
+2. Sign out. Check that the process runs (as root, `loginwindow` session),
+   `SCShareableContent` lists the display, a 5 s `--selftest`-equivalent
+   encodes non-black frames, and `CGEventPost` moves the pointer on the login screen.
+3. Sign in. Check the agent is terminated and the user-session app starts.
+4. Repeat after a reboot with FileVault **off** and with FileVault **on**
+   (expect: nothing until pre-boot unlock).
+5. Lock screen while signed in: does the user-session host capture and inject?
+
+Pass = 2 and 3 work. Record in `docs/verification/phase-1-spike-login-window.md`.
+If 2 fails because of TCC, retry with a separate helper binary that is granted
+explicitly during setup; if that fails too, take the fallback below.
+
+### Components (if S2 passes)
+
+- **Login-window mode** of the app binary (`--login-window`): no `MenuBarExtra`,
+  no local prompts; `HostPrompter` implementation that refuses local prompts and
+  routes one-off requests to `ApprovalRelay` (headless approvals). Listens on
+  **5902**, advertises `_orchardpane._tcp` with TXT `role=loginwindow`,
+  `mid=<machine id>`.
+- **Machine id:** first 16 bytes of SHA-256 of `IOPlatformUUID`, hex, in the
+  TXT records of both the user host and the helper. Not a secret, not used for trust.
+- **Helper identity:** its own `CoreDevice` in
+  `/Library/Application Support/OrchardPane/loginwindow/` (root, 0700), sealed
+  with the existing file wrapping key fallback (no user Keychain at the login window).
+- **Privileged installer daemon** `dev.orchardpane.hostapp.privileged`
+  (`Contents/MacOS/orchardpane-privileged`, registered with
+  `SMAppService.daemon(plistName:)`, `MachServices` for XPC, launched on demand).
+  Two calls only: `installLoginWindowAgent(hostPublicKey, signedIntroductions)`
+  and `removeLoginWindowAgent()`. It validates the caller with
+  `SecCodeCheckValidity` against the app's designated requirement (audit token
+  of the XPC connection). It writes the plist, creates the helper directory,
+  runs `orchardpane-host --device-dir <helper dir> --print-public-key` to create
+  the helper identity, and returns the helper public key.
+- **Trust bootstrap** (no new crypto): the user-session app adds the helper as
+  a paired device with `Core.finishPairing`-equivalent local trust
+  (`TrustStore::add_paired` through a new core-ffi call `add_local_sibling`,
+  requiring the platform unlock like any pairing), and the helper store gets the
+  app's key as paired via the daemon. From then on Phase 0 introductions carry the
+  group to the helper and the helper to the group, and revocation spreads normally.
+- **Viewer side (03/Tauri):** group devices with the same `mid`; connect order:
+  user host on 5901, then helper on 5902; show "at login window" when only the
+  helper answers. After the person signs in, the helper exits, the viewer gets a
+  close, shows "Signing in…" with the last frame dimmed, and reconnects to 5901
+  with backoff (0.25, 0.5, 1, 2 s, up to 20 s).
+
+### Process model and data flow
+
+```
+loginwindow session (root)            Aqua session (user)
+  launchd ─► OrchardPane Host --login-window      SMAppService.mainApp ─► OrchardPane Host
+             HostEngine on :5902                                  HostEngine on :5901
+             identity: /Library/.../loginwindow                    identity: ~/Library/.../device
+system domain
+  launchd ─► orchardpane-privileged (on demand, XPC) ─ installs/removes the LoginWindow plist
+```
+
+### Headless first setup (documented flow, not automated)
+
+1. On the Mac (once, by whoever has physical or SSH access): System Settings >
+   General > Sharing > Screen Sharing on, or over SSH
+   `sudo launchctl enable system/com.apple.screensharing` and
+   `sudo launchctl kickstart -k system/com.apple.screensharing`.
+2. On Windows: a VNC viewer that supports Apple's authentication (RealVNC
+   Viewer) or, with "VNC viewers may control screen with password" set, any VNC
+   viewer. The WinUI app's "Set up a Mac" page lists the Mac (found over mDNS),
+   explains this, and offers to copy `vnc://<address>`.
+3. In the Screen Sharing session: install the host app, open it, follow
+   onboarding (Screen Recording, Accessibility, Local Network), approve the
+   Login Items entry, enable "Allow access at the login window" (admin password).
+4. Pair: the Windows app pairs by comparison (both codes visible through the
+   VNC window) or typed.
+5. The app tells the person they can turn Screen Sharing off again.
+
+Setup also explains: FileVault requires typing the password at the Mac after a
+power loss or restart; a planned restart can use `sudo fdesetup authrestart`
+(documented, not automated); Energy settings "Prevent automatic sleeping when
+the display is off" and "Wake for network access".
+
+### Failure and recovery
+
+- Daemon not approved in Login Items → the toggle shows "Approve in Login Items"
+  with `SMAppService.openSystemSettingsLoginItems()`.
+- Helper cannot capture (TCC) → helper logs, advertises TXT `state=noaccess`;
+  viewer shows "The Mac is at the login window, but OrchardPane needs
+  permission there" with a link to setup.
+- Port 5902 in use → helper logs and exits non-zero; `KeepAlive` throttles retries (10 s).
+- Helper identity revoked from the group → it refuses sessions like any host.
+
+### Fallback if S2 fails
+
+Ship 02 as documentation only: keep the user signed in with the screen locked
+(the user-session host serves the lock screen, verified in S2 step 5), enable
+"Start with this Mac", and explain that after a restart someone must sign in
+once. The `mid` grouping and reconnect UX still land because sign-out/sign-in
+uses them.
+
+## Milestones
+
+| # | Change | Tests | Rig check |
+|---|---|---|---|
+| S2 | Spike as above; verification record | n/a | Steps 1–5 on the Mac mini |
+| M1 | `--login-window` mode in the app binary; refuse-local prompter; port 5902; TXT `role`, `mid`, `state` | Kit unit: prompter routing; advertiser TXT encoding | Run mode from Terminal as root on 5902, stream from Tauri |
+| M2 | `orchardpane-privileged` daemon (XPC, caller check), plist install/remove, helper identity creation; `add_local_sibling` in `crates/core` + `crates/core-ffi` with tests | `cargo test -p orchardpane-core` (sibling add requires unlock, refuses revoked); Swift test for XPC request encoding | Toggle on/off twice; plist present/absent; `launchctl print` |
+| M3 | Viewer: `mid` grouping, 5901→5902 fallback, "Signing in…" reconnect (Tauri `stream_client.rs` + `crates/viewer` when 03-M3 lands) | `crates/bonjour-discovery` tests for TXT parsing; reconnect backoff unit test | Sign out from Windows, sign back in through the helper; picture back ≤ 5 s after login |
+| M4 | "Set up a Mac" guide: `docs/setup-headless-mac.md` + WinUI page (03) + Tauri link | Doc review | A fresh user follows the guide on a wiped Mac mini |
+| M5 | FileVault and restart explanations in onboarding; `state=noaccess` UX | Unit: state mapping | Reboot with FileVault on: viewer shows "waiting for the Mac to start" |
+
+## File map
+
+New: `macos-host/Sources/OrchardHostKit/LoginWindowMode.swift`,
+`MachineId.swift`; `macos-host/App/Sources/Privileged/{main.swift, Installer.swift, CallerCheck.swift}`;
+`macos-host/App/Resources/LaunchDaemons/dev.orchardpane.hostapp.privileged.plist`;
+`macos-host/App/Resources/LoginWindow/dev.orchardpane.hostapp.loginwindow.plist`;
+`macos-host/App/Sources/HostApp/LoginWindowToggle.swift`;
+`docs/setup-headless-mac.md`; `docs/verification/phase-1-spike-login-window.md`.
+
+Modified: `macos-host/Sources/OrchardHostKit/Advertiser.swift` (TXT);
+`macos-host/Sources/OrchardPaneHost/main.swift` (`--print-public-key`);
+`macos-host/App/project.yml` (daemon target, embedded plists);
+`crates/core/src/trust/*` and `crates/core-ffi/src/lib.rs` (`add_local_sibling`);
+`crates/bonjour-discovery/src/lib.rs` (TXT `mid`/`role`);
+`src-tauri/src/stream_client.rs` or `crates/viewer` (fallback/reconnect).
+
+## Test plan
+
+- Unit: as in milestones; `cargo test --workspace --exclude orchardpane-tauri`.
+- Integration: helper and user host both running (fast user switching
+  simulated by running both on 5901/5902) to check the viewer picks correctly.
+- Hardware: sign-out → login window → sign-in loop 10 times; reboot with FileVault off/on.
+- Measure: login window to first frame ≤ 1 s once listed; picture back after
+  sign-in ≤ 5 s (no roadmap target; recorded in the phase report).
+
+## Compatibility and rollback
+
+Wire unchanged. New mDNS TXT keys are ignored by older viewers (they show the
+helper as a second Mac). `add_local_sibling` is additive to the core API; the
+trust file format is unchanged (it stores a normal paired device). Rollback:
+toggle off (daemon removes the plist), or `sudo rm` the plist (documented).
+
+## Risks
+
+- TCC behaviour at the login window is undocumented → S2 gate and fallback.
+- `SMAppService.daemon` approval UX is confusing → onboarding screenshots, live status.
+- A root process parsing network input increases exposure → the helper runs the
+  same hardened code; consider dropping to `nobody` after binding in a later
+  phase (open question).
+
+## Open questions / decisions for the user
+
+- **Q1** Accept a separate helper identity (shown under the same Mac), rather
+  than one shared machine identity? Recommended yes for Phase 1.
+- **Q2** Recommend RealVNC Viewer by name in the guide? (Third-party, free
+  viewer; alternative is TigerVNC with the VNC password option.)
+- **Q3** Is "keep the user signed in, screen locked" an acceptable Phase 1
+  answer if S2 fails?
