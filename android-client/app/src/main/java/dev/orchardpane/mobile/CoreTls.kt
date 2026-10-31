@@ -80,15 +80,6 @@ internal object CoreTls {
         }
     }
 
-    /** Best-effort close_notify; the socket closes immediately after. */
-    fun close(session: TlsSession?) {
-        try {
-            session?.close()
-        } catch (_: Exception) {
-            // The socket is already going away; nothing useful to report.
-        }
-    }
-
     /**
      * Pairs this Android device with a host that has an offer open. The caller
      * shows [PairingComparison] and returns the person's answer.

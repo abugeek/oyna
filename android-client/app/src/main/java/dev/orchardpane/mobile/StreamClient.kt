@@ -1490,11 +1490,12 @@ class StreamClient(
         synchronized(lock) {
             output = null
         }
-        val runningTls = tlsSession
         tlsSession = null
         coreMediaSecret = null
         coreMediaNonce = null
-        CoreTls.close(runningTls)
+        // The reader coroutine may still be inside receive(); dropping the
+        // last reference lets UniFFI's cleaner free the session after it
+        // returns, instead of destroying it under the reader.
         val runningUdp = udpJob
         udpJob = null
         runningUdp?.cancel()
