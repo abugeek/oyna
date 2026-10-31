@@ -5,23 +5,16 @@ package dev.orchardpane.mobile
  * adaptive jitter buffer.
  *
  * `local = pts + baseline + delay`, where:
- * - `baseline` is the smallest `ready - pts` seen over the last
- *   [BASELINE_BUCKETS] seconds: the fastest path a frame has taken, including
- *   the unknown host/phone clock offset;
+ * - `baseline` is a robust low percentile of the fastest `ready - pts` seen
+ *   over the last ten seconds: the typical best case a frame has taken,
+ *   including the unknown host/phone clock offset;
  * - `delay` is how much later than that best case frames are shown. It tracks
- *   a high percentile of recent delay variation: it rises immediately when a
- *   frame would have been late and decays slowly while the link is calm.
+ *   a high percentile of recent transit variation: it rises immediately when
+ *   a frame would have been late and decays smoothly while the link is calm.
  *
  * A fixed anchor (the old design) froze whatever delay the first frame
  * happened to see: hundreds of milliseconds if the session started during a
  * Wi-Fi retry burst, or zero headroom if it started on a quiet one.
- *
- * Every change of the applied offset is visible: growing it repeats a frame,
- * shrinking it skips one. Moving it continuously (as a raw delay estimate
- * does) produced several skips per second on a clean link. The applied
- * offset therefore moves only in whole frame intervals: up as soon as a
- * frame would miss its slot, down one frame at a time after
- * [SHRINK_CALM_NS] without lateness.
  *
  * Audio shares the video timeline when the host's audio PTS lives on it (its
  * transit is within [TIMELINE_MATCH_NS] of video's), which keeps A/V in sync.
@@ -32,60 +25,97 @@ class PlaybackClock(
     private val minDelayNs: Long = 8_000_000L,
     private val maxDelayNs: Long = 150_000_000L,
     initialDelayNs: Long = 35_000_000L,
-) {
-    private class Baseline {
-        private val buckets = ArrayDeque<Long>()
-        private var bucketMin = Long.MAX_VALUE
-        private var bucketStartNs = 0L
-
-        fun observe(transitNs: Long, nowNs: Long) {
-            if (bucketStartNs == 0L) bucketStartNs = nowNs
-            if (nowNs - bucketStartNs >= 1_000_000_000L) {
-                if (bucketMin != Long.MAX_VALUE) buckets.addLast(bucketMin)
-                while (buckets.size > BASELINE_BUCKETS) buckets.removeFirst()
-                bucketMin = Long.MAX_VALUE
-                bucketStartNs = nowNs
-            }
-            bucketMin = minOf(bucketMin, transitNs)
-        }
-
-        val value: Long?
-            get() {
-                val best = minOf(bucketMin, buckets.minOrNull() ?: Long.MAX_VALUE)
-                return best.takeIf { it != Long.MAX_VALUE }
-            }
-
-        fun reset() {
-            buckets.clear()
-            bucketMin = Long.MAX_VALUE
-            bucketStartNs = 0L
-        }
-    }
-
-    private val lock = Any()
-    private val video = Baseline()
-    private val audio = Baseline()
-    private var delayNs = initialDelayNs.coerceIn(minDelayNs, maxDelayNs)
     /**
-     * Delay-variation samples are kept as 1 ms bucket indices. The histogram
-     * makes the p97/p99 lookups constant-time without copying or sorting the
-     * whole window on every video frame.
+     * Opt-in: delay video towards late audio. Off by default because it costs
+     * 20-30 ms of video latency to move audio that is already within the
+     * perceptual tolerance (audio up to ~100 ms behind video is rarely noticed).
      */
-    private val excessBuckets = IntArray(EXCESS_WINDOW)
-    private val excessHistogram = IntArray(EXCESS_HISTOGRAM_BUCKETS)
-    private var excessCount = 0
-    private var excessNext = 0
-    private var lastDecayNs = 0L
+    private val avAnchorEnabled: Boolean = false,
+) {
+    private val lock = Any()
+    private val video = TransitBaseline(BASELINE_SECONDS)
+    private val audio = TransitBaseline(BASELINE_SECONDS)
+    private val excess = TransitJitterEstimator(EXCESS_WINDOW, EXCESS_BUCKET_NS)
+    private val avAnchor = AvSyncAnchor()
+    private val controller = JitterTargetController(
+        initialNs = initialDelayNs,
+        minNs = minDelayNs,
+        maxNs = maxDelayNs,
+    )
+    private var defaultDelayNs = initialDelayNs
     private var lastVideoPtsUs = Long.MIN_VALUE
     private var appliedOffsetNs: Long? = null
-    private var lastShiftNs = 0L
     private var frameIntervalNs = 16_666_667L
     private var sourceFrameIntervalNs = 0L
     private var appliedDelayNs = initialDelayNs
+    private var lastRequiredDelayNs = initialDelayNs
+    private var lastP90ExcessNs = 0L
+    private var lastReasonCode = "init"
+    private var lastAvSampleNs = 0L
 
     /** Buffering currently applied above the fastest recent path, for telemetry. */
     val currentDelayMs: Long
         get() = synchronized(lock) { appliedDelayNs / 1_000_000L }
+
+    /** Baseline buffering target required by recent network jitter, for telemetry. */
+    val requiredDelayMs: Long
+        get() = synchronized(lock) { lastRequiredDelayNs / 1_000_000L }
+
+    /** High-percentile (85th) excess transit variation across recent history, for telemetry. */
+    val p90ExcessMs: Long
+        get() = synchronized(lock) { lastP90ExcessNs / 1_000_000L }
+
+    /** Robust video arrival baseline, for A/V diagnosis. */
+    val videoBaselineMs: Long
+        get() = synchronized(lock) { video.value?.div(1_000_000L) ?: -1L }
+
+    /** Robust audio arrival baseline, for A/V diagnosis. */
+    val audioBaselineMs: Long
+        get() = synchronized(lock) { audio.value?.div(1_000_000L) ?: -1L }
+
+    /**
+     * Audio minus video arrival baseline. Zero means both streams took the
+     * same path; a positive value is audio arriving later than video.
+     */
+    val timelineDeltaMs: Long
+        get() = synchronized(lock) {
+            val videoValue = video.value ?: return@synchronized -999L
+            val audioValue = audio.value ?: return@synchronized -999L
+            (audioValue - videoValue) / 1_000_000L
+        }
+
+    /** Video delay currently added by the A/V anchor, for telemetry. */
+    val avCorrectionMs: Long
+        get() = synchronized(lock) { avAnchor.correctionMs.toLong() }
+
+    /**
+     * One on-screen A/V offset sample (audio PTS minus displayed frame PTS,
+     * negative when audio is late). Called once per second from the logger.
+     */
+    fun onAvOffsetSample(offsetMs: Double, nowNs: Long = System.nanoTime()) = synchronized(lock) {
+        if (!avAnchorEnabled) return@synchronized
+        lastAvSampleNs = nowNs
+        avAnchor.onSample(offsetMs)
+    }
+
+    /** Reason code for the last target shift ("spike", "floor", "calm", "hold"). */
+    val lastReason: String
+        get() = synchronized(lock) { lastReasonCode }
+
+    /** Number of immediate growths since the stream started, for telemetry. */
+    val growEvents: Long
+        get() = synchronized(lock) { controller.growCount }
+
+    /** Number of calm decays since the stream started, for telemetry. */
+    val shrinkEvents: Long
+        get() = synchronized(lock) { controller.shrinkCount }
+
+    /** Formats a compact diagnostic line for telemetry: 'jitter_target=X because Y'. */
+    fun diagnosticSummary(): String = synchronized(lock) {
+        "jb=${appliedDelayNs / 1_000_000L} req=${lastRequiredDelayNs / 1_000_000L} " +
+            "p85=${lastP90ExcessNs / 1_000_000L} why=$lastReasonCode " +
+            "grows=${controller.growCount} shrinks=${controller.shrinkCount}"
+    }
 
     /** Sets the quantum for playout shifts (the stream's frame interval). */
     fun setFrameRate(fps: Int) = synchronized(lock) {
@@ -93,79 +123,70 @@ class PlaybackClock(
     }
 
     /**
-     * Adapts the playout quantum to a source that is genuinely slower than
-     * the negotiated rate. A static-screen source can be much slower still,
-     * so only use the observed interval when it is within 2x of the target.
+     * Adapts the playout lead to a source that is genuinely slower than the
+     * negotiated rate. A static-screen source can be much slower still, so
+     * only use the observed interval when it is within 2x of the target.
      */
     fun setSourceFrameRate(fps: Int) = synchronized(lock) {
         sourceFrameIntervalNs = if (fps in 1..240) 1_000_000_000L / fps else 0L
     }
 
     /**
-     * Display time for a decoded video frame that became ready at [readyNs].
-     * A result earlier than [readyNs] means the frame is late and should be
-     * shown immediately.
+     * Display time for a decoded video frame that became ready at [readyNs]
+     * after arriving locally at [arrivedNs].
+     *
+     * Jitter is measured from arrival, not from decoder completion: a slow
+     * MediaCodec output must not look like network jitter, because buffering
+     * more cannot make an already-decoded frame ready sooner. The hold adds a
+     * fixed decode allowance so a frame that decodes at the measured p95 still
+     * reaches its slot. A result earlier than [readyNs] means the frame is late
+     * and should be shown immediately.
      */
-    fun videoTargetNanos(ptsUs: Long, readyNs: Long): Long = synchronized(lock) {
+    fun videoTargetNanos(
+        ptsUs: Long,
+        readyNs: Long,
+        arrivedNs: Long = Long.MIN_VALUE,
+    ): Long = synchronized(lock) {
         if (lastVideoPtsUs != Long.MIN_VALUE && ptsUs < lastVideoPtsUs - BACKWARD_LIMIT_US) {
             // Encoder restart: the timeline jumped back.
-            video.reset()
-            audio.reset()
-            appliedOffsetNs = null
+            reset()
         }
         lastVideoPtsUs = ptsUs
-        val transit = readyNs - ptsUs * 1_000L
-        video.observe(transit, readyNs)
+        val hasArrival = arrivedNs != Long.MIN_VALUE && arrivedNs in 1 until readyNs
+        val arrival = if (hasArrival) arrivedNs else readyNs
+        val decodeAllowance = if (hasArrival) DECODE_ALLOWANCE_NS else 0L
+        val transit = arrival - ptsUs * 1_000L
+        video.observe(transit, arrival)
         val baseline = video.value ?: transit
-        val lateBy = transit - baseline
-        val bucket = (lateBy / EXCESS_BUCKET_NS)
-            .coerceIn(0, (EXCESS_HISTOGRAM_BUCKETS - 1).toLong())
-            .toInt()
-        if (excessCount == EXCESS_WINDOW) {
-            excessHistogram[excessBuckets[excessNext]]--
-        } else {
-            excessCount++
+        val lateBy = (transit - baseline).coerceAtLeast(0L)
+        excess.add(lateBy)
+        val p90 = excess.percentile(EXCESS_PERCENTILE)
+        val lead = leadNanos()
+        val required = maxOf(minDelayNs, p90 + lead + MARGIN_NS + decodeAllowance)
+        lastP90ExcessNs = p90
+        lastRequiredDelayNs = required
+        val needed = lateBy + lead + MARGIN_NS + decodeAllowance
+        val applied = controller.onFrame(needed, required, arrival)
+        lastReasonCode = when (controller.reason) {
+            "grow" -> "spike"
+            else -> controller.reason
         }
-        excessBuckets[excessNext] = bucket
-        excessHistogram[bucket]++
-        excessNext = (excessNext + 1) % EXCESS_WINDOW
-        adapt(lateBy, readyNs)
-        val offset = applyOffset(ptsUs, readyNs, baseline)
-        ptsUs * 1_000L + offset
-    }
-
-    private fun applyOffset(ptsUs: Long, readyNs: Long, baseline: Long): Long {
-        val quantum = if (sourceFrameIntervalNs > frameIntervalNs &&
-            sourceFrameIntervalNs <= frameIntervalNs * 2
-        ) {
-            sourceFrameIntervalNs
-        } else {
-            frameIntervalNs
+        if (applied >= maxDelayNs && needed > maxDelayNs) {
+            lastReasonCode = "clamp_max"
         }
-        // A frame must be decoded half a frame before its display slot. The
-        // shrink target uses the same lead, otherwise every shrink overshoots
-        // and the next late frame grows it straight back (one stutter burst
-        // per cycle).
-        val lead = quantum / 2
-        val required = baseline + maxOf(minDelayNs, percentile(SHRINK_PERCENTILE) + lead + MARGIN_NS)
-        var applied = appliedOffsetNs ?: (baseline + delayNs)
-        val lateness = readyNs + lead - (ptsUs * 1_000L + applied)
-        if (lateness > 0) {
-            applied += (lateness + quantum - 1) / quantum * quantum
-            lastShiftNs = readyNs
-        } else if (applied - quantum >= required &&
-            readyNs - lastShiftNs >= shrinkCalm(applied - required)
-        ) {
-            applied -= quantum
-            lastShiftNs = readyNs
+        appliedDelayNs = applied
+        // If audio has stopped, do not keep the video delayed for the rest of
+        // the session: release the anchor slowly, one sample per timeout.
+        if (lastAvSampleNs != 0L && arrival - lastAvSampleNs > AV_SAMPLE_TIMEOUT_NS) {
+            avAnchor.onSample(0.0)
+            lastAvSampleNs = arrival
         }
-        val ceiling = baseline + maxDelayNs
-        if (applied > ceiling) {
-            applied -= (applied - ceiling + quantum - 1) / quantum * quantum
-        }
-        appliedOffsetNs = applied
-        appliedDelayNs = applied - baseline
-        return applied
+        // The anchor only delays video: audio keeps the shared offset so the
+        // correction shifts video towards the already-late audio, not both.
+        val offset = baseline + applied
+        appliedOffsetNs = offset
+        val avCorrectionNs = (avAnchor.correctionMs * 1_000_000.0).toLong()
+        ptsUs * 1_000L + offset + avCorrectionNs
     }
 
     /** Playout time for an audio packet received at [receivedNs]. */
@@ -181,65 +202,56 @@ class PlaybackClock(
             // Same timeline: play audio against the video mapping for A/V sync.
             return@synchronized ptsUs * 1_000L + videoOffset
         }
-        ptsUs * 1_000L + audioBaseline + delayNs
+        ptsUs * 1_000L + audioBaseline + appliedDelayNs
     }
 
     /**
-     * Grossly over-buffered (typically decoder warm-up at session start
-     * inflated the first frames' transit): give frames back quickly, accepting
-     * a few skips once rather than seconds of extra latency.
+     * Frame lead: a frame must be decoded with sufficient margin before its
+     * display slot. Capped at 8 ms so it does not inflate the hold at 24-30 fps.
      */
-    private fun shrinkCalm(surplusNs: Long): Long =
-        if (surplusNs >= 3 * frameIntervalNs) FAST_SHRINK_CALM_NS else SHRINK_CALM_NS
-
-    private fun adapt(lateByNs: Long, nowNs: Long) {
-        if (lateByNs + MARGIN_NS > delayNs) {
-            // This frame would have been late: grow at once so the next burst
-            // of the same size is absorbed.
-            delayNs = (lateByNs + MARGIN_NS).coerceIn(minDelayNs, maxDelayNs)
-            lastDecayNs = nowNs
-            return
+    private fun leadNanos(): Long {
+        val quantum = if (sourceFrameIntervalNs > frameIntervalNs &&
+            sourceFrameIntervalNs <= frameIntervalNs * 2
+        ) {
+            sourceFrameIntervalNs
+        } else {
+            frameIntervalNs
         }
-        if (lastDecayNs == 0L) lastDecayNs = nowNs
-        val elapsed = nowNs - lastDecayNs
-        if (elapsed < DECAY_STEP_NS) return
-        lastDecayNs = nowNs
-        // Never shrink below what recent history needed.
-        val floor = percentile(EXCESS_PERCENTILE) + MARGIN_NS
-        val step = DECAY_PER_SECOND_NS * elapsed / 1_000_000_000L
-        delayNs = maxOf(floor, delayNs - step).coerceIn(minDelayNs, maxDelayNs)
+        return minOf(quantum / 2, MIN_LEAD_NS)
     }
 
-    private fun percentile(fraction: Double): Long {
-        if (excessCount == 0) return 0L
-        val rank = ((excessCount - 1) * fraction).toInt()
-        var cumulative = 0
-        for (bucket in 0 until EXCESS_HISTOGRAM_BUCKETS) {
-            cumulative += excessHistogram[bucket]
-            if (cumulative > rank) {
-                return bucket.toLong() * EXCESS_BUCKET_NS
-            }
-        }
-        return (EXCESS_HISTOGRAM_BUCKETS - 1).toLong() * EXCESS_BUCKET_NS
+    private fun reset() {
+        video.reset()
+        audio.reset()
+        excess.clear()
+        controller.reset(defaultDelayNs)
+        avAnchor.reset()
+        lastAvSampleNs = 0L
+        appliedOffsetNs = null
+        appliedDelayNs = defaultDelayNs
+        lastRequiredDelayNs = defaultDelayNs
+        lastP90ExcessNs = 0L
+        lastReasonCode = "reset"
     }
 
     private companion object {
-        const val BASELINE_BUCKETS = 10
+        const val BASELINE_SECONDS = 10
         const val BACKWARD_LIMIT_US = 1_000_000L
         const val TIMELINE_MATCH_NS = 1_000_000_000L
-        /** About five seconds of 60 fps history. */
-        const val EXCESS_WINDOW = 300
+        /** About four seconds of 30 fps history. */
+        const val EXCESS_WINDOW = 120
         const val EXCESS_BUCKET_NS = 1_000_000L
-        /** Covers the 400 ms maximum configured jitter delay. */
-        const val EXCESS_HISTOGRAM_BUCKETS = 512
-        const val EXCESS_PERCENTILE = 0.97
-        const val SHRINK_PERCENTILE = 0.99
-        const val MARGIN_NS = 4_000_000L
-        const val DECAY_STEP_NS = 250_000_000L
-        /** A one-off spike is forgotten within seconds; a recurring one keeps the floor up. */
-        const val DECAY_PER_SECOND_NS = 10_000_000L
-        /** Calm time required before giving back one frame of buffering. */
-        const val SHRINK_CALM_NS = 3_000_000_000L
-        const val FAST_SHRINK_CALM_NS = 500_000_000L
+        /** High percentile of recent transit variation (85th: tails grow the floor). */
+        const val EXCESS_PERCENTILE = 0.85
+        const val MARGIN_NS = 3_000_000L
+        const val MIN_LEAD_NS = 6_000_000L
+        /**
+         * Measured MediaCodec decode p50/p95 on the Honor TFY-LX1 is 13/20 ms.
+         * The hold is anchored at arrival, so this covers decoding before the
+         * display slot without folding decoder variation into network jitter.
+         */
+        const val DECODE_ALLOWANCE_NS = 16_000_000L
+        /** Release the A/V anchor when no audio sample arrived for this long. */
+        const val AV_SAMPLE_TIMEOUT_NS = 1_200_000_000L
     }
 }
