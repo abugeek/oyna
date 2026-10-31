@@ -257,7 +257,7 @@ export function App() {
             const idx = nextList.findIndex((p) => p.id === id);
             const existing = idx >= 0 ? nextList[idx] : undefined;
             if (existing) {
-              nextList[idx] = { ...existing, name: h.name || existing.name, paired: h.paired ?? false };
+              nextList[idx] = { ...existing, name: h.name || existing.name, paired: h.paired ?? false, pairingUnknown: h.security === "unknown" };
             } else {
               nextList.push({
                 id,
@@ -271,6 +271,7 @@ export function App() {
                 osKind: "unknown",
                 protocol: "orchard-stream",
                 paired: h.paired ?? false,
+                pairingUnknown: h.security === "unknown",
               });
             }
           }
@@ -656,7 +657,7 @@ export function App() {
   /** One entry point for every device: OrchardStream hosts become tiles in the grid, RFB hosts open the connect dialog. */
   const openPeer = (peer: PeerDevice) => {
     if (peer.protocol === "orchard-stream") {
-      if (peer.paired && !streamPairing[peer.id]) {
+      if ((peer.paired || peer.pairingUnknown) && !streamPairing[peer.id]) {
         setPairingInput("");
         setPairingPeer(peer);
         return;
@@ -1304,7 +1305,9 @@ export function App() {
           >
             <strong style={{ fontSize: 15, color: "#f8fafc" }}>{t.session.pairingModalTitle} {pairingPeer.name}</strong>
             <span style={{ fontSize: 12, color: "#94a3b8" }}>
-              {t.session.pairingModalDesc}
+              {pairingPeer.pairingUnknown
+                ? "This host was found by IP, so its pairing requirement is unknown. Enter the PIN shown by the host, or continue without a PIN if the host does not use one."
+                : t.session.pairingModalDesc}
             </span>
             <input
               autoFocus
@@ -1327,6 +1330,14 @@ export function App() {
             />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button type="button" onClick={() => setPairingPeer(null)}>{t.common.cancel}</button>
+              {pairingPeer.pairingUnknown && (
+                <button type="button" onClick={() => {
+                  const target = pairingPeer;
+                  setPairingPeer(null);
+                  setPeers((prev) => prev.map((p) => p.id === target.id ? { ...p, connected: true } : p));
+                  setActivePeerId(target.id);
+                }}>Connect without PIN</button>
+              )}
               <button type="submit" className="primary">{t.devices.connect}</button>
             </div>
           </form>

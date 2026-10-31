@@ -65,7 +65,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   // Telemetry
   const [fpsVal, setFpsVal] = useState(0);
   const [rttMsVal, setRttMsVal] = useState(0);
-  const [decodeLatencyMs, setDecodeLatencyMs] = useState<number>(2.4);
+  const [decodeLatencyMs, setDecodeLatencyMs] = useState<number | null>(null);
   const [streamMetrics, setStreamMetrics] = useState<StreamMetrics | null>(null);
   const decodeStartTimeRef = useRef<number>(0);
   const frameCountRef = useRef(0);
@@ -86,6 +86,8 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const streamInfoRef = useRef<OrchardStreamInfo | null>(null);
   const pendingFrameRef = useRef<VideoFrame | null>(null);
   const rafScheduledRef = useRef(false);
+  // Preserve connection/teardown order across effect restarts and StrictMode.
+  const connectionChainRef = useRef<Promise<unknown>>(Promise.resolve());
 
   // Gamepad State
   const [activeGamepadName, setActiveGamepadName] = useState<string | null>(null);
@@ -257,7 +259,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               if (m.rttMs) setRttMsVal(Math.round(m.rttMs));
             }
           })
-          .catch(() => {});
+          .catch(warnOnReject("get_orchard_stream_metrics"));
       }
     }, 1000);
     return () => window.clearInterval(timer);
@@ -343,7 +345,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
     }
 
     // Initiate Connection
-    ipc("connect_orchard_stream", {
+    const connection = connectionChainRef.current.then(() => {
+      if (cancelled) return;
+      return ipc("connect_orchard_stream", {
       host: peer.host,
       port: peer.port,
       streamId,
@@ -351,9 +355,12 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       fps: 120,
       transport: "udp",
       onFrame: frameChannel,
-    })
+      });
+    });
+    connectionChainRef.current = connection.catch(warnOnReject("connect_orchard_stream"));
+    void connection
       .then((info) => {
-        if (cancelled) return;
+        if (cancelled || !info) return;
         setStreamInfo(info);
         streamInfoRef.current = info;
         setStatus("live");
@@ -399,7 +406,9 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         console.debug("decoder close ignored", err);
       }
       decoderRef.current = null;
-      void ipc("disconnect_orchard_stream", { streamId }).catch(warnOnReject("disconnect"));
+      connectionChainRef.current = connectionChainRef.current
+        .then(() => ipc("disconnect_orchard_stream", { streamId }))
+        .catch(warnOnReject("disconnect"));
     };
   }, [isOrchardStream, peer.host, peer.port, streamId, pairingCode, renderPendingFrame]);
 
@@ -495,15 +504,25 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
     sendPointer(e, 0);
   };
 
-  const sendPointer = (e: ReactMouseEvent<HTMLCanvasElement>, action: number) => {
+  const pointerPosition = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-
+    if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / (rect.width || 1);
-    const scaleY = canvas.height / (rect.height || 1);
-    const x = clampU16((e.clientX - rect.left) * scaleX);
-    const y = clampU16((e.clientY - rect.top) * scaleY);
+    // object-fit: contain can letterbox inside the canvas element's bounds.
+    const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height) || 1;
+    const left = rect.left + (rect.width - canvas.width * scale) / 2;
+    const top = rect.top + (rect.height - canvas.height * scale) / 2;
+    const info = streamInfoRef.current;
+    const width = info?.pointerInPoints ? info.pointWidth : canvas.width;
+    const height = info?.pointerInPoints ? info.pointHeight : canvas.height;
+    return {
+      x: clampU16(Math.min(1, Math.max(0, (clientX - left) / (canvas.width * scale))) * (width - 1)),
+      y: clampU16(Math.min(1, Math.max(0, (clientY - top) / (canvas.height * scale))) * (height - 1)),
+    };
+  };
+
+  const sendPointer = (e: ReactMouseEvent<HTMLCanvasElement>, action: number) => {
+    const { x, y } = pointerPosition(e.clientX, e.clientY);
 
     if (isOrchardStream) {
       void ipc("send_orchard_pointer", {
@@ -526,10 +545,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   };
 
   const handleWheel = (e: ReactWheelEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    const rect = canvas?.getBoundingClientRect();
-    const x = rect ? clampU16(e.clientX - rect.left) : 0;
-    const y = rect ? clampU16(e.clientY - rect.top) : 0;
+    const { x, y } = pointerPosition(e.clientX, e.clientY);
 
     if (isOrchardStream) {
       void ipc("send_orchard_pointer", {
@@ -905,23 +921,23 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
 
             {/* Estimated Glass-to-Glass Metric Card */}
             {(() => {
-              const hostMs = streamMetrics?.encodeMs ? Math.round(streamMetrics.encodeMs * 10) / 10 : 3.2;
+              const hostMs = streamMetrics ? Math.round(streamMetrics.encodeMs * 10) / 10 : null;
               const netMs = streamMetrics?.rttMs ? Math.round((streamMetrics.rttMs / 2) * 10) / 10 : Math.round((rttMsVal / 2) * 10) / 10;
               const decodeMs = decodeLatencyMs;
-              const renderMs = 1.1;
-              const totalMs = Math.round((hostMs + netMs + decodeMs + renderMs) * 10) / 10;
-              const gradeColor = totalMs < 16 ? "#10b981" : totalMs < 30 ? "#3b82f6" : "#f59e0b";
+              const totalMs = hostMs !== null && decodeMs !== null
+                ? Math.round((hostMs + netMs + decodeMs) * 10) / 10 : null;
+              const gradeColor = totalMs === null ? "#94a3b8" : totalMs < 16 ? "#10b981" : totalMs < 30 ? "#3b82f6" : "#f59e0b";
               return (
                 <div style={{ background: "#040711", padding: 10, borderRadius: 8, border: `1px solid ${gradeColor}40` }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6 }}>
-                    <span style={{ color: "#94a3b8", fontSize: 10, textTransform: "uppercase" }}>Glass-to-Glass Latency</span>
-                    <span style={{ color: gradeColor, fontWeight: 800, fontSize: 16 }}>{totalMs} ms</span>
+                    <span style={{ color: "#94a3b8", fontSize: 10, textTransform: "uppercase" }}>Estimated encode + network + decode</span>
+                    <span style={{ color: gradeColor, fontWeight: 800, fontSize: 16 }}>{totalMs === null ? "—" : `${totalMs} ms`}</span>
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 8px", fontSize: 10, color: "#94a3b8" }}>
-                    <div>🖥️ Host Encode: <strong style={{ color: "#f8fafc" }}>{hostMs}ms</strong></div>
+                    <div>🖥️ Host Encode: <strong style={{ color: "#f8fafc" }}>{hostMs === null ? "—" : `${hostMs}ms`}</strong></div>
                     <div>🌐 Network RTT: <strong style={{ color: "#f8fafc" }}>{streamMetrics?.rttMs ? Math.round(streamMetrics.rttMs) : rttMsVal}ms</strong></div>
-                    <div>⚡ Client Decode: <strong style={{ color: "#f8fafc" }}>{decodeMs}ms</strong></div>
-                    <div>🎯 Playout Lag: <strong style={{ color: "#f8fafc" }}>{renderMs}ms</strong></div>
+                    <div>⚡ Client Decode: <strong style={{ color: "#f8fafc" }}>{decodeMs === null ? "—" : `${decodeMs}ms`}</strong></div>
+                    <div>🎯 Display latency: <strong style={{ color: "#f8fafc" }}>Unmeasured</strong></div>
                   </div>
                 </div>
               );
