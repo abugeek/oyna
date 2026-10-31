@@ -78,8 +78,10 @@ explicitly during setup; if that fails too, follow the escalation ladder below.
 - **Privileged installer daemon** `dev.orchardpane.hostapp.privileged`
   (`Contents/MacOS/orchardpane-privileged`, registered with
   `SMAppService.daemon(plistName:)`, `MachServices` for XPC, launched on demand).
-  Two calls only: `installLoginWindowAgent(hostPublicKey, signedIntroductions)`
-  and `removeLoginWindowAgent()`. It validates the caller with
+  A fixed list of narrow calls (complete list, plan 13 rule 6):
+  `installLoginWindowAgent(hostPublicKey, signedIntroductions)`,
+  `removeLoginWindowAgent()`, `setAwdlQuiet(on)` (plan 10, opt-in) and
+  `enableWakeForNetwork()` (plan 17, opt-in). It validates the caller with
   `SecCodeCheckValidity` against the app's designated requirement (audit token
   of the XPC connection). It writes the plist, creates the helper directory,
   runs `orchardpane-host --device-dir <helper dir> --print-public-key` to create

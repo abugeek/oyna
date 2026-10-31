@@ -77,7 +77,7 @@ macos-host/
   `readLine` and `osascript` calls with a `HostPrompter` callback whose CLI
   implementation is the moved original code, and add session start/end
   callbacks. No other Swift host change (frozen).
-- **App:** `MenuBarExtra` (macOS 13+): status (Sharing / Paused / Needs
+- **App:** `MenuBarExtra`; minimum macOS 14 Sonoma (owner decision; newer features such as constant quality are detected at run time): status (Sharing / Paused / Needs
   permission), "Pair a device…", trusted devices with Revoke, Pause, Stop
   sharing, "Start with this Mac", Quit. While a session runs, a small
   borderless `NSPanel` banner shows who is connected plus Pause and Stop.

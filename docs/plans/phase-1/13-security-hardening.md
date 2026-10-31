@@ -55,8 +55,11 @@ Dependencies: 09 (Rust hosts), 03 (viewer), 02 (helper), 06 (files),
    - Channel: a socketpair created by launchd's parent before dropping
      privileges, carrying fixed-size messages; the media process re-validates
      ranges.
-   The privileged installer daemon keeps exactly two XPC calls and checks the
-   caller's code signature against the app's designated requirement.
+   The privileged daemon has exactly four XPC calls (install/remove the
+   login-window agent, AWDL quiet on/off, enable wake for network access),
+   each taking fixed, validated arguments, and checks the caller's code
+   signature against the app's designated requirement. Adding a call needs a
+   security review.
 7. **Files from visitors:** the prompt lists every name and size and marks
    risky types in the warning colour with "This file can run code" (executables
    and app bundles, scripts, installers and disk images, archives, Office files

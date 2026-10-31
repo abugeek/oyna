@@ -118,6 +118,35 @@ existing workflows stay as they are. Testing happens in three places:
    full Tauri regression list, and the visual checks (pairing emblem, prompts,
    cursor shapes, mirror/extend).
 
+## Rig runbooks (owner decision: you run rig steps by hand)
+
+Agents cannot reach the rig; every spike, probe, rig check and baseline is
+handed over as **one script per machine** that you run:
+
+- `scripts/rig/<step>.ps1` (Windows) and/or `scripts/rig/<step>.sh` (Mac),
+  e.g. `s5-rust-mac-capture.sh`, `baseline.ps1`, `10-m2-input-loss.ps1`.
+- Each script: checks prerequisites and says what is missing; builds what it
+  needs; runs the measurement; prints progress and the expected duration;
+  passes output through the redactor (`scripts/redact-rig-data.py`, plan 14);
+  writes `docs/verification/data/phase-1/<step>/<date>-<machine>.json` and a
+  short summary; exits non-zero with a plain message if anything failed.
+- Steps needing both machines start with the Mac script (which waits for the
+  viewer) and then the Windows script; the scripts find each other over the
+  rig LAN with the normal discovery.
+- Steps that need eyes or a camera (photodiode latency, visual checks) print
+  exactly what to look at and ask for a typed answer that goes into the result file.
+- You commit the results; the agent reads them from the repository, writes the
+  spike or verification record and corrects the plans.
+- One-time `scripts/rig/setup-nightly-runner.{ps1,sh}` registers the
+  self-hosted runners for the nightly job.
+
+## Platform minimums (owner decisions)
+
+| Platform | Minimum | Notes |
+|---|---|---|
+| Windows (WinUI app, Windows host) | Windows 10 22H2 and Windows 11 | USO/URO, windowed VRR and newer Wi-Fi APIs are detected at run time with fallbacks; both are tested |
+| macOS (Rust host, menu-bar app) | macOS 14 Sonoma | Constant-quality encoding (macOS 27), LTR and newer ScreenCaptureKit features are detected at run time |
+
 ## Rollout
 
 1. **Flags off by default** until their rig row passes: `--virtual-display`,

@@ -60,6 +60,31 @@ changes; host → viewer transfers.
   which the Tauri path already feeds with DOM codes. Only
   `keysym_to_win_vk` (the reverse direction) exists in `crates/input-injector` today.
 
+### A2. Keyboard layouts: physical keys + layout sync (owner decision)
+
+- Keys are sent as **physical positions** (`hid_usage` in plan 10's key event,
+  from the Windows scan code), so shortcuts and games use the same keys
+  whatever the layout. The keysym stays in the message for older hosts.
+- **Layout sync** (capability `layoutSync`): the viewer reports the active
+  Windows input language when the session starts and on every change
+  (`GetKeyboardLayout`, `WM_INPUTLANGCHANGE`) in OPV1 type **30
+  `KEYBOARD_LAYOUT`**: `klid u32`, BCP-47 tag, layout name. The Mac host maps
+  it to a macOS input source with a table (e.g. `00000409` US →
+  `com.apple.keylayout.US`, `00000419` Russian → `com.apple.keylayout.RussianWin`,
+  `00000443` Uzbek (Latin) and `00000843` Uzbek (Cyrillic) → the matching
+  macOS Uzbek input sources (identifiers confirmed on macOS 14 and 27 in M1b), Spanish → `com.apple.keylayout.Spanish-ISO`), then
+  `TISSelectInputSource` if that source is enabled. If it is not enabled, the
+  viewer shows "Mac mini doesn't have Russian – PC enabled. Enable it?"; on yes
+  the host calls `TISEnableInputSource`. Never changed silently; the Mac's
+  previous input source is restored when the session ends.
+- **Physical-key mapping on the Mac:** HID usage → macOS virtual key code
+  (positional table including the ISO `<>`/`§` keys and JIS keys), posted with
+  `CGEventCreateKeyboardEvent`; the active input source produces the letter.
+- **"Type characters" mode** (pill → Keys) for mismatched layouts: sends the
+  character instead (existing Unicode posting path).
+- The login-window helper applies layout sync too, so a password typed at the
+  login window uses the expected layout.
+
 ### B. Clipboard sync
 
 - Automatic, text only, both directions, only with the `clipboard` permission:
@@ -158,6 +183,7 @@ Rules (enforced by the sans-IO `FileReceiver` / `FileSender` state machines):
 | # | Change | Tests | Rig check |
 |---|---|---|---|
 | M1 | Ctrl/Cmd mapping + keyboard hook in `crates/viewer`; WinUI key handling; release-all on focus loss | Unit: mapping table (Ctrl+C → Cmd+C, right Ctrl stays Ctrl), stuck-key release | Copy/paste/Cmd-Tab/Spotlight on the Mac from Windows; no stuck modifiers after Alt-Tab away |
+| M1b | Physical keys + layout sync: HID usage tables (Windows scan code → HID; HID → macOS key code), `KEYBOARD_LAYOUT` (30) and the KLID → input-source table, enable prompt, restore on session end | Unit: tables round-trip, every KLID in the table maps, restore logic | Russian, Uzbek (Latin and Cyrillic), Spanish and US layouts on Windows type the same letters on the Mac; Cmd shortcuts unchanged |
 | M2 | Automatic text clipboard in WinUI both ways, permission-gated | Unit: change detection, truncation at 64 KB on char boundary | Copy 10 KB of Cyrillic text both ways |
 | M3 | `crates/protocol::files` codecs, validation, `FileReceiver`/`FileSender` state machines; fuzz target | Unit: every status, one-off prompt decline/timeout, ordering violations, credit overrun, name table (traversal, NUL, RTL override, NFC/NFD, 255-byte limit); `fuzz/fuzz_targets/files.rs` | n/a |
 | M4 | Unix fs sink; `crates/host` handles 20/22/24 and advertises `files` for permitted device sessions; Mac banner + notification through `HostObserver` | `cargo test` with tempdir: symlink in destination refused, partial deleted on cancel, quarantine xattr set, collision naming; engine test with a fake viewer | A Rust test client sends 1 GB to the Mac; checksum matches; Finder shows quarantine |

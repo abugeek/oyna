@@ -45,9 +45,12 @@ fragment format (plan 11 does that).
   until then input stays on TCP.
 - Every input event gets a sequence number `u32` from one counter shared by both
   paths. `Input` payload: `count u8`, then events (`seq u32`, `kind u8`,
-  body). Kinds: pointer absolute (`x u16, y u16, buttons u8`), button
-  (`button u8, down u8`), scroll (`dx i16, dy i16, precise u8`), key
-  (`keysym u32, down u8`).
+  body). Kinds: pointer absolute (`stream_id u8, x u16, y u16, buttons u8`),
+  button (`stream_id u8, button u8, down u8`), scroll (`stream_id u8, dx i16,
+  dy i16, precise u8`), key (`keysym u32, hid_usage u16, down u8`).
+  `stream_id` is the display stream (plan 16; 0 = the hello stream);
+  `hid_usage` is the physical key position (USB HID usage page 7; 0 = none),
+  which the host uses instead of the keysym when layout sync is on (plan 06).
 - **Redundancy:** each datagram carries all unacknowledged button/key/scroll
   events (window ≤ 64) plus only the newest pointer position (positions are
   idempotent; old ones are dropped). A loss is repaired by the next datagram,
@@ -79,7 +82,7 @@ fragment format (plan 11 does that).
     cursor. Windows host: Desktop Duplication pointer shape
     (`GetFramePointerShape`) which the OS already provides with each frame.
 - **Position/visibility:** new OPV2 type **14 `Cursor`** (host → viewer,
-  unreliable, latest wins): `shape_id u32, x u16, y u16, visible u8`, sent only
+  unreliable, latest wins): `stream_id u8, shape_id u32, x u16, y u16, visible u8`, sent only
   when the host-side cursor changes in a way the viewer did not cause (an app
   warps the pointer, the cursor hides while typing, shape changes).
 - **Viewer:** while the session window has the pointer and control, the
@@ -99,7 +102,7 @@ fragment format (plan 11 does that).
 | DSCP | macOS | `IP_TOS` already accepted; keep AF41 for video, EF for input/audio | |
 | AWDL stutter (AirDrop/Sidecar radio hopping) | macOS | Detect `awdl0` up plus periodic 100–200 ms spikes; offer an opt-in "Reduce Wi-Fi stutter during sessions" toggle that the plan 02 privileged daemon applies (`awdl0` down while a session runs, restored after) | Disables AirDrop/Sidecar during sessions; always opt-in, explained |
 | ECN / L4S | Windows, macOS | Send ECT(1) in the IP header; read CE marks on receive (`IP_RECVTOS`/`recvmsg` on macOS, `WSARecvMsg` with ECN on Windows); CE fraction goes into the receiver report and the ABR treats it as early congestion | Harmless where unsupported (marks bleached); Spike N2 |
-| UDP send batching | Windows | USO (`UDP_SEND_MSG_SIZE`) on Windows 11: one send of up to 64 KB, segmented by the NIC/stack, pacer releases a burst per tick | Fallback per-datagram sends |
+| UDP send batching | Windows | USO (`UDP_SEND_MSG_SIZE`), runtime-detected (Windows 11; Windows 10 22H2 falls back to per-datagram sends): one send of up to 64 KB, segmented by the NIC/stack, pacer releases a burst per tick | Fallback per-datagram sends |
 | UDP send batching | macOS | No public segmentation offload; per-datagram `sendto` from a pooled ring on a high-priority thread | Honest limit |
 | Receive coalescing | Windows | URO (`UDP_RECV_MAX_COALESCED_SIZE`) | |
 | Precise pacing timers | Windows | `CreateWaitableTimerExW(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)` | |

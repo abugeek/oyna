@@ -79,6 +79,8 @@ docking; command palette; store packaging; retiring Tauri.
 ### WinUI app (`windows-app/`)
 
 - .NET 8 LTS, Windows App SDK 1.6+, WinUI 3, unpackaged, self-contained.
+- Minimum OS: Windows 10 22H2 and Windows 11 (owner decision); Windows 11-only
+  features (USO/URO, some VRR and Wi-Fi APIs) are detected at run time.
   Native AOT if S3 passes, else ReadyToRun.
 - **Process model:** one process. UI thread (XAML), a tokio runtime inside
   `orchardpane_viewer.dll` (multi-thread, 2 workers + per-session real-time
