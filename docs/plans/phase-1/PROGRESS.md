@@ -10,7 +10,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 | Status | Milestone | Commit | Note |
 |---|---|---|---|
-| [~] | 07-M0 measurement harness | | scripts in flight |
+| [x] | 07-M0 measurement harness | | `scripts/text-sharpness` (SSIM + time-to-sharp), `scripts/present-gap.py` (freezes, drop recovery), `scripts/idle-traffic.ps1`; each has a `--selftest` that passes. `idle-traffic.ps1` is unproven until it runs elevated on Windows. |
 | [ ] | Baseline numbers recorded | | |
 
 ## Stage 1 — spikes
