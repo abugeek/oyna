@@ -81,6 +81,10 @@ would add a composition layer without helping the video/IME path.
   and their media keys come from `orchardpane-core` through UniFFI, because
   `SSLSocket` exposes no TLS exporter. Hosts without device pairing still use
   the long code or plain transport.
+- Introductions and revocations travel over device sessions as signed OPV1 type
+  17 packets. **Trusted devices / revoke** in the TLS dialog lists the group,
+  shows devices added by another device, and can revoke one; the record reaches
+  the other devices on their next session.
 - Host capabilities (`HostFeatures` JSON): audio, clipboard, displays, and
   adaptive frame-rate support.
 - 48 kHz mono/stereo PCM playback from OPV1 type 13 packets and a mute toggle.
@@ -390,6 +394,12 @@ captured samples reproduces the same sequence within a few seconds.
   to TLS/TCP when the emulator NAT cannot deliver host datagrams. A wrong code
   was rejected with `CertificateException: pairing certificate pin mismatch`;
   the host logged `received fatal alert: CertificateUnknown`.
+- Windows device host, real Honor TFY-LX1, 31 October 2026: paired through the
+  shared core (`849 182`), reconnected with mutual TLS, and decoded
+  **authenticated OPV2 UDP** at 1080p60 with `udp dgram=1035 nack=0` and 0
+  dropped frames. The phone then showed an introduced device as "added by a
+  device", applied a revocation from the host, and revoking an introduced device
+  on the phone removed it from the host's store on the next session.
 - Legacy unpaired regression: the same emulator connected without a pairing
   code, negotiated no TLS, and decoded H.264 2560x1440@60 over TCP with audio
   and clipboard capabilities intact.

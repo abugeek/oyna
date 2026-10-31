@@ -49,6 +49,8 @@ const TYPE_AUDIO: u8 = 13;
 const TYPE_CLIPBOARD: u8 = 14;
 const TYPE_NOTICE: u8 = 15;
 const TYPE_GAMEPAD: u8 = 16;
+/// One signed trust record (introduction or revocation) from the host.
+const TYPE_TRUST: u8 = 17;
 
 const CONTROL_CAPABILITIES: u8 = 20;
 const CONTROL_AUDIO: u8 = 21;
@@ -817,6 +819,8 @@ struct OpenedSession {
     read_half: BoxedReadHalf,
     write_half: BoxedWriteHalf,
     udp: Option<UdpSession>,
+    /// The host's identity key for a device session.
+    host_key: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Copy)]
@@ -864,6 +868,8 @@ struct ConnectedTransport {
     media_token: Option<[u8; 32]>,
     /// The exporter nonce for a device session; `None` lets the host pick one.
     media_nonce: Option<[u8; SESSION_NONCE_LEN]>,
+    /// The host's identity key when the connection is a device session.
+    host_key: Option<[u8; 32]>,
 }
 
 async fn connect_tcp(address: &str) -> Result<TcpStream, OpenFailure> {
@@ -891,6 +897,7 @@ async fn connect_device(
         peer_ip,
         media_token: Some(secrets.media_secret),
         media_nonce: Some(secrets.media_nonce),
+        host_key: Some(secrets.host_key),
     })
 }
 
@@ -902,6 +909,7 @@ async fn connect_plain(address: &str) -> Result<ConnectedTransport, OpenFailure>
         peer_ip,
         media_token: None,
         media_nonce: None,
+        host_key: None,
     })
 }
 
@@ -933,6 +941,7 @@ async fn connect_pinned(
             peer_ip,
             media_token: Some(*key.token()),
             media_nonce: None,
+            host_key: None,
         })
     } else {
         let stream = connect_tcp(address).await?;
@@ -948,6 +957,7 @@ async fn connect_pinned(
             peer_ip,
             media_token: Some(*key.token()),
             media_nonce: None,
+            host_key: None,
         })
     }
 }
@@ -999,6 +1009,7 @@ async fn run_handshake(
         peer_ip: udp_peer_ip,
         media_token,
         media_nonce,
+        host_key,
     } = connected;
     let authenticated = media_token.is_some();
 
@@ -1114,6 +1125,7 @@ async fn run_handshake(
         read_half,
         write_half,
         udp,
+        host_key,
     })
 }
 
@@ -1246,6 +1258,7 @@ fn spawn_tcp_reader(
     tx: mpsc::Sender<Vec<u8>>,
     video_over_tcp: bool,
     stream_id: String,
+    device_runtime: Option<Arc<DeviceRuntime>>,
 ) -> JoinHandle<()> {
     let native = stream_id == DEFAULT_STREAM;
     tokio::spawn(async move {
@@ -1267,6 +1280,18 @@ fn spawn_tcp_reader(
                 first_packet = false;
             }
             if handle_metrics_packet(&metrics, kind, &payload) {
+                continue;
+            }
+            if kind == TYPE_TRUST {
+                if let Some(runtime) = device_runtime.as_ref() {
+                    match runtime.apply_record(&payload) {
+                        Ok(Some(event)) => {
+                            tracing::info!(?event, "applied a signed trust record");
+                        }
+                        Ok(None) => tracing::debug!("trust record applied without a change"),
+                        Err(error) => tracing::warn!(%error, "refused a trust record"),
+                    }
+                }
                 continue;
             }
             let Some(on_frame) = on_frame.as_ref() else {
@@ -1618,6 +1643,7 @@ pub(crate) async fn connect_orchard_stream(
         read_half,
         mut write_half,
         udp,
+        host_key,
     } = open_with_fallback(
         &address,
         &request,
@@ -1657,6 +1683,22 @@ pub(crate) async fn connect_orchard_stream(
         }
     });
 
+    // Signed introductions and revocations: send ours once the host has the
+    // hello, and let the reader apply the host's records below.
+    if let (Some(runtime), Some(host_key)) = (device_runtime.as_ref(), host_key) {
+        match runtime.records_for(&host_key) {
+            Ok(records) => {
+                tracing::info!(count = records.len(), "sending signed trust records");
+                for record in records {
+                    if tx.send(packet(TYPE_TRUST, 0, &record)).await.is_err() {
+                        break;
+                    }
+                }
+            }
+            Err(error) => tracing::warn!(%error, "could not build trust records"),
+        }
+    }
+
     let metrics: MetricsHandle = Arc::new(StdMutex::new(StreamMetricsState::default()));
     let audio: AudioHandle = Arc::new(StdMutex::new(AudioNegotiation::default()));
     let (reader, udp_reader) = if let Some(udp) = udp {
@@ -1671,6 +1713,7 @@ pub(crate) async fn connect_orchard_stream(
             tx.clone(),
             false,
             stream_id.clone(),
+            device_runtime.clone(),
         );
         let udp_reader = spawn_udp_reader(
             app,
@@ -1692,6 +1735,7 @@ pub(crate) async fn connect_orchard_stream(
                 tx.clone(),
                 true,
                 stream_id.clone(),
+                device_runtime,
             ),
             None,
         )

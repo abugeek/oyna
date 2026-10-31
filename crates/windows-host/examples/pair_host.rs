@@ -37,12 +37,65 @@ async fn main() {
     );
     std::fs::create_dir_all(&dir).unwrap();
     let runtime = Arc::new(DeviceRuntime::open_windows(&dir, "Study PC").unwrap());
-    let acceptor = Arc::new(HostAcceptor::new(runtime, None, Arc::new(AutoAccept)));
+    let acceptor = Arc::new(HostAcceptor::new(
+        Arc::clone(&runtime),
+        None,
+        Arc::new(AutoAccept),
+    ));
     acceptor.open_pairing_offer();
     println!(
         "host ready in {} on port 5901 with a pairing offer open",
         dir.display()
     );
+
+    // Test harness: `devices` lists trusted devices and `revoke <name>` adds a
+    // signed revocation, which is sent on the next device session.
+    let commands = Arc::clone(&runtime);
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match std::io::stdin().read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            let command = line.trim();
+            if command == "devices" {
+                for device in commands.trust().lock().unwrap().devices() {
+                    println!(
+                        "{} {:?} {:?}",
+                        device.name, device.platform, device.permissions
+                    );
+                }
+            } else if let Some(name) = command.strip_prefix("revoke ") {
+                let key = commands
+                    .trust()
+                    .lock()
+                    .unwrap()
+                    .devices()
+                    .into_iter()
+                    .find(|device| device.name == name.trim())
+                    .map(|device| device.public_key);
+                match key {
+                    Some(key) => {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |duration| duration.as_secs());
+                        let mut trust = commands.trust().lock().unwrap();
+                        match trust.revoke(&key, commands.identity(), now) {
+                            Ok(record) => {
+                                println!("revoked {name} ({} bytes)", record.encode().len());
+                            }
+                            Err(error) => println!("revoke failed: {error}"),
+                        }
+                    }
+                    None => println!("no device named {name}"),
+                }
+            } else if !command.is_empty() {
+                println!("commands: devices | revoke <name>");
+            }
+        }
+    });
     let args = HostArgs {
         bind: "0.0.0.0".to_string(),
         port: 5901,

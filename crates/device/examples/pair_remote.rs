@@ -98,6 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut video = 0usize;
     let mut bytes = 0usize;
+    let mut trust = 0usize;
     while Instant::now() < deadline && video < 10 {
         tls.read_exact(&mut header).await?;
         let length = u32::from_be_bytes([header[12], header[13], header[14], header[15]]) as usize;
@@ -106,8 +107,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if header[4] == 3 {
             video += 1;
             bytes += length;
+        } else if header[4] == 17 {
+            trust += 1;
+            match runtime.apply_record(&payload) {
+                Ok(event) => println!("trust record {trust}: {event:?}"),
+                Err(error) => println!("trust record {trust} refused: {error}"),
+            }
         }
     }
-    println!("received {video} video packets, {bytes} bytes over device TLS");
+    println!(
+        "received {video} video packets, {bytes} bytes, {trust} trust records over device TLS"
+    );
     Ok(())
 }

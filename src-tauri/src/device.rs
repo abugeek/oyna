@@ -48,6 +48,22 @@ pub(crate) struct PairedDeviceInfo {
     pub(crate) device_id: String,
 }
 
+/// One device in this installation's group, for the sharing panel.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct TrustedDeviceInfo {
+    pub(crate) public_key: Vec<u8>,
+    pub(crate) name: String,
+    pub(crate) platform: String,
+    pub(crate) view: bool,
+    pub(crate) control: bool,
+    pub(crate) clipboard: bool,
+    pub(crate) files: bool,
+    /// Present when another device introduced this one.
+    pub(crate) introduced: bool,
+}
+
 fn device_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "OrchardPane".to_string())
 }
@@ -200,4 +216,70 @@ pub(crate) fn answer_device_pairing(
             .map_err(|_| "the pairing prompt is gone".to_string()),
         None => Err("no pairing prompt is open".to_string()),
     }
+}
+
+/// The devices this installation trusts, for the sharing panel.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)]
+pub(crate) fn list_device_trust(
+    app: AppHandle,
+    state: tauri::State<'_, DeviceState>,
+) -> Result<Vec<TrustedDeviceInfo>, String> {
+    let runtime = state.runtime(&app)?;
+    let trust = runtime
+        .trust()
+        .lock()
+        .map_err(|_| "device state poisoned".to_string())?;
+    Ok(trust
+        .devices()
+        .into_iter()
+        .map(|device| TrustedDeviceInfo {
+            public_key: device.public_key.to_vec(),
+            name: device.name,
+            platform: format!("{:?}", device.platform),
+            view: device
+                .permissions
+                .contains(orchardpane_core::Permissions::VIEW),
+            control: device
+                .permissions
+                .contains(orchardpane_core::Permissions::CONTROL),
+            clipboard: device
+                .permissions
+                .contains(orchardpane_core::Permissions::CLIPBOARD),
+            files: device
+                .permissions
+                .contains(orchardpane_core::Permissions::FILES),
+            introduced: device.introduced_by.is_some(),
+        })
+        .collect())
+}
+
+/// Revokes a device here. The signed record is sent to the rest of the group
+/// on their next session.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)]
+pub(crate) fn revoke_device(
+    app: AppHandle,
+    state: tauri::State<'_, DeviceState>,
+    public_key: Vec<u8>,
+) -> Result<(), String> {
+    let key: [u8; 32] = public_key
+        .as_slice()
+        .try_into()
+        .map_err(|_| "a device key must be 32 bytes".to_string())?;
+    let runtime = state.runtime(&app)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
+    let record = {
+        let mut trust = runtime
+            .trust()
+            .lock()
+            .map_err(|_| "device state poisoned".to_string())?;
+        trust
+            .revoke(&key, runtime.identity(), now)
+            .map_err(|error| format!("revoke: {error}"))?
+    };
+    tracing::info!(bytes = record.encode().len(), "device revoked");
+    Ok(())
 }

@@ -32,7 +32,11 @@ internal object CoreTls {
 
     fun connect(core: Core, socket: Socket, pairing: Boolean): TlsSession {
         val session = core.startClientSession(pairing)
-        pump(socket, session)
+        try {
+            pump(socket, session)
+        } catch (error: Exception) {
+            throw IOException("TLS handshake: ${error.message}", error)
+        }
         return session
     }
 
@@ -54,7 +58,11 @@ internal object CoreTls {
             } catch (_: CoreException.Incomplete) {
                 continue
             }
-            pump(socket, session)
+            try {
+                pump(socket, session)
+            } catch (error: Exception) {
+                throw IOException("TLS handshake: ${error.message}", error)
+            }
             return session
         }
     }
@@ -178,7 +186,11 @@ internal class TlsInput(
             val record = ByteArray(16 * 1024)
             val read = encrypted.read(record)
             if (read < 0) return -1
-            val outgoing = session.receive(record.copyOf(read))
+            val outgoing = try {
+                session.receive(record.copyOf(read))
+            } catch (error: Exception) {
+                throw IOException("TLS receive: ${error.message}", error)
+            }
             if (outgoing.isNotEmpty()) {
                 encryptedOut.write(outgoing)
                 encryptedOut.flush()
@@ -199,7 +211,11 @@ internal class TlsOutput(
     }
 
     override fun write(buffer: ByteArray, offset: Int, length: Int) {
-        val outgoing = session.send(buffer.copyOfRange(offset, offset + length))
+        val outgoing = try {
+            session.send(buffer.copyOfRange(offset, offset + length))
+        } catch (error: Exception) {
+            throw IOException("TLS send: ${error.message}", error)
+        }
         if (outgoing.isNotEmpty()) {
             encrypted.write(outgoing)
             encrypted.flush()

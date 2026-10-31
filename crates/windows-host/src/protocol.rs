@@ -25,6 +25,8 @@ pub const TYPE_AUDIO: u8 = 13;
 pub const TYPE_CLIPBOARD: u8 = 14;
 pub const TYPE_NOTICE: u8 = 15;
 pub const TYPE_GAMEPAD: u8 = 16;
+/// One signed trust record (introduction or revocation) from the peer.
+pub const TYPE_TRUST: u8 = 17;
 
 pub const VIDEO_FLAG_KEYFRAME: u8 = 1;
 pub const HELLO_FLAG_UDP: u8 = 0x02;

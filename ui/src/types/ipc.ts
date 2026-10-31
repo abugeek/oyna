@@ -141,6 +141,18 @@ export interface PairedDeviceInfo {
   deviceId: string;
 }
 
+/** One device in this installation's group. */
+export interface TrustedDeviceInfo {
+  publicKey: number[];
+  name: string;
+  platform: string;
+  view: boolean;
+  control: boolean;
+  clipboard: boolean;
+  files: boolean;
+  introduced: boolean;
+}
+
 /** Arguments of the `set_orchard_audio` command. */
 export type SetOrchardAudioArgs = {
   enabled: boolean;
@@ -293,6 +305,8 @@ export interface IpcCommands {
   stop_hosting: { args: null; result: void };
   pair_orchard_device: { args: { host: string; port: number }; result: PairedDeviceInfo };
   answer_device_pairing: { args: { accept: boolean }; result: void };
+  list_device_trust: { args: null; result: TrustedDeviceInfo[] };
+  revoke_device: { args: { publicKey: number[] }; result: void };
   start_orchard_windows_host: {
     args: {
       port?: number | null;

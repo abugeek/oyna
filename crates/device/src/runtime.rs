@@ -112,6 +112,24 @@ impl DeviceRuntime {
         key.copy_from_slice(self.identity.public_key());
         key
     }
+
+    /// The signed introductions and revocations this device should send to
+    /// `peer_key` on a session. Asks for the unlock, as sending records does.
+    pub fn records_for(&self, peer_key: &[u8; 32]) -> Result<Vec<Vec<u8>>, DeviceError> {
+        let mut trust = self.lock_trust()?;
+        let records = trust.records_for(peer_key, &self.identity, now_secs())?;
+        Ok(records
+            .iter()
+            .map(orchardpane_core::SignedRecord::encode)
+            .collect())
+    }
+
+    /// Applies one record received from a session. Receiving never asks for an
+    /// unlock; the signature and the signer's trust are checked by the store.
+    pub fn apply_record(&self, bytes: &[u8]) -> Result<Option<DeviceEvent>, DeviceError> {
+        let record = orchardpane_core::SignedRecord::decode(bytes)?;
+        Ok(self.lock_trust()?.apply_record(&record, now_secs())?)
+    }
 }
 
 /// What the person is asked to compare.

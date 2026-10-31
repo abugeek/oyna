@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_core::Permissions;
-use orchardpane_device::{Accepted, HostAcceptor};
+use orchardpane_device::{Accepted, DeviceRuntime, HostAcceptor};
 use orchardpane_input_injector::{GuestPermission, InputInjector};
 use orchardpane_pairing::{accept_paired, HostIdentity, AUTH_TIMEOUT};
 use orchardpane_transport::codec::{self, ClientRequest, CodecSet};
@@ -39,7 +39,14 @@ use crate::protocol::{
     ACK_STATUS_BUSY, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES,
     CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE, CONTROL_SET_FPS, TYPE_CLIPBOARD, TYPE_CONTROL,
     TYPE_FEEDBACK, TYPE_GAMEPAD, TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING,
+    TYPE_TRUST,
 };
+
+/// A trusted-device session and the store to sync signed records with.
+struct TrustSync {
+    runtime: Arc<DeviceRuntime>,
+    peer_key: [u8; 32],
+}
 
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)] // independent command-line switches
@@ -285,6 +292,10 @@ async fn handle_connection(
                 }
                 tracing::info!(%peer, device = %session.peer.name, "trusted device authenticated");
                 let view_only = !permissions.contains(Permissions::CONTROL);
+                let trust = TrustSync {
+                    runtime: Arc::clone(device.runtime()),
+                    peer_key: session.peer.public_key,
+                };
                 admit_and_serve(
                     session.stream,
                     peer,
@@ -293,6 +304,7 @@ async fn handle_connection(
                     Some(&session.media_secret),
                     Some(&session.media_nonce),
                     view_only,
+                    Some(&trust),
                 )
                 .await
             }
@@ -313,6 +325,7 @@ async fn handle_connection(
                     Some(&legacy.token),
                     None,
                     false,
+                    None,
                 )
                 .await
             }
@@ -349,15 +362,17 @@ async fn handle_connection(
             Some(identity.pairing_key().token()),
             None,
             false,
+            None,
         )
         .await
     } else {
-        admit_and_serve(stream, peer, &args, slot.is_some(), None, None, false).await
+        admit_and_serve(stream, peer, &args, slot.is_some(), None, None, false, None).await
     }
 }
 
 /// Rejects the viewer when over the limit or refused by the host user,
 /// otherwise serves it. The caller keeps the viewer slot until this returns.
+#[allow(clippy::too_many_arguments)]
 async fn admit_and_serve<S>(
     stream: S,
     peer: SocketAddr,
@@ -366,6 +381,7 @@ async fn admit_and_serve<S>(
     media_token: Option<&[u8; 32]>,
     media_nonce: Option<&[u8; orchardpane_transport::SESSION_NONCE_LEN]>,
     force_view_only: bool,
+    trust: Option<&TrustSync>,
 ) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -377,7 +393,7 @@ where
         return reject_with(stream, peer, ACK_STATUS_BUSY).await;
     };
     access.view_only |= force_view_only;
-    serve_client(stream, peer, args, access, media_token, media_nonce).await
+    serve_client(stream, peer, args, access, media_token, media_nonce, trust).await
 }
 
 /// Reads the new client's hello and answers with the protocol's busy status
@@ -516,6 +532,7 @@ async fn serve_client<S>(
     access: ViewerAccess,
     media_token: Option<&[u8; 32]>,
     media_nonce: Option<&[u8; orchardpane_transport::SESSION_NONCE_LEN]>,
+    trust: Option<&TrustSync>,
 ) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -726,6 +743,26 @@ where
         session_nonce.as_ref(),
     )
     .await;
+    // Signed introductions and revocations go right after the ack, before any
+    // video. Receiving never needs an unlock; sending does, which is why a
+    // failure is non-fatal for the session.
+    if let Some(trust) = trust {
+        match trust.runtime.records_for(&trust.peer_key) {
+            Ok(records) => {
+                tracing::info!(count = records.len(), %peer, "sending signed trust records");
+                for record in records {
+                    if packet_tx
+                        .send(protocol::packet(TYPE_TRUST, 0, &record))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+            Err(error) => tracing::warn!(%error, %peer, "could not build trust records"),
+        }
+    }
     // The ACK is now queued ahead of every timing/video packet. Arm the gate
     // before capture starts so no early encoded frame can precede the ACK.
     sink.ready.store(true, Ordering::Release);
@@ -913,6 +950,19 @@ where
                             ly = event.left_stick_y,
                             "input: gamepad"
                         );
+                    }
+                }
+            }
+            TYPE_TRUST => {
+                if let Some(trust) = trust {
+                    match trust.runtime.apply_record(&payload) {
+                        Ok(Some(event)) => {
+                            tracing::info!(?event, %peer, "applied a signed trust record");
+                        }
+                        Ok(None) => {
+                            tracing::debug!(%peer, "trust record applied without a change");
+                        }
+                        Err(error) => tracing::warn!(%error, %peer, "refused a trust record"),
                     }
                 }
             }

@@ -304,6 +304,8 @@ fn main() {
             discover_orchard_hosts,
             device::pair_orchard_device,
             device::answer_device_pairing,
+            device::list_device_trust,
+            device::revoke_device,
             stream_client::connect_orchard_stream,
             stream_client::disconnect_orchard_stream,
             stream_client::set_orchard_audio,

@@ -313,6 +313,10 @@ class StreamClient(
     @Volatile
     private var coreMediaNonce: ByteArray? = null
 
+    /** The host's identity key for the current device session. */
+    @Volatile
+    private var hostIdentityKey: ByteArray? = null
+
     @Volatile
     private var connected = false
 
@@ -564,6 +568,28 @@ class StreamClient(
         }
     }
 
+    /** Sends this device's signed introductions and revocations to the host. */
+    private fun sendTrustRecords() {
+        val core = deviceCore ?: return
+        val peer = hostIdentityKey
+        if (peer == null) {
+            Log.w(TAG, "no host identity for trust sync")
+            return
+        }
+        val records = runCatching { core.recordsFor(peer) }
+            .onFailure { Log.w(TAG, "could not build trust records", it) }
+            .getOrNull() ?: return
+        if (records.isEmpty()) {
+            Log.i(TAG, "no trust records to send")
+            return
+        }
+        Log.i(TAG, "sending ${records.size} signed trust record(s)")
+        records.forEach { record ->
+            outgoing.add(Packet(TYPE_TRUST, record))
+        }
+        outgoingSignal.trySend(Unit)
+    }
+
     private fun sendControl(command: Int, value: Int? = null) {
         if (!connected) {
             return
@@ -652,6 +678,14 @@ class StreamClient(
                 if (currentCoroutineContext().isActive) {
                     _status.value = "error: ${error.message ?: "I/O"}; reconnecting"
                 }
+            } catch (error: Exception) {
+                // A core TLS alert (revoked device, bad certificate, closed
+                // session) is a normal reconnect reason, not an app crash.
+                Log.e(TAG, "connection failed", error)
+                if (currentCoroutineContext().isActive) {
+                    _status.value =
+                        "error: ${error.message ?: error.javaClass.simpleName}; reconnecting"
+                }
             } finally {
                 closeSocket()
             }
@@ -706,6 +740,7 @@ class StreamClient(
                 deviceTls = secure
                 coreMediaSecret = keys.mediaSecret
                 coreMediaNonce = keys.nonce
+                hostIdentityKey = secure.peerPublicKey()
                 candidate = socket ?: throw IOException("stream closed during TLS setup")
                 input = DataInputStream(BufferedInputStream(TlsInput(candidate, secure)))
             } else {
@@ -820,6 +855,7 @@ class StreamClient(
             udpPort = 0
             udpSessionId = 0
         }
+        sendTrustRecords()
         handshakeComplete = true
         requestKeyframe()
         sendControl(CONTROL_CAPABILITIES)
@@ -853,6 +889,16 @@ class StreamClient(
                         val text = String(packet.payload, Charsets.UTF_8)
                         Log.i(TAG, "host clipboard bytes=${packet.payload.size}")
                         _clipboardText.value = text
+                    }
+                }
+                TYPE_TRUST -> {
+                    val core = deviceCore
+                    if (core != null) {
+                        runCatching { core.applyRecord(packet.payload) }
+                            .onSuccess { event ->
+                                if (event != null) Log.i(TAG, "applied trust record: $event")
+                            }
+                            .onFailure { Log.w(TAG, "refused trust record", it) }
                     }
                 }
                 TYPE_NOTICE -> {
@@ -1493,6 +1539,7 @@ class StreamClient(
         tlsSession = null
         coreMediaSecret = null
         coreMediaNonce = null
+        hostIdentityKey = null
         // The reader coroutine may still be inside receive(); dropping the
         // last reference lets UniFFI's cleaner free the session after it
         // returns, instead of destroying it under the reader.
@@ -1539,6 +1586,7 @@ class StreamClient(
         private const val TYPE_AUDIO = 13
         private const val TYPE_CLIPBOARD = 14
         private const val TYPE_NOTICE = 15
+        private const val TYPE_TRUST = 17
         private const val CONTROL_REQUEST_KEYFRAME = 1
         private const val CONTROL_SET_BITRATE = 2
         private const val CONTROL_FRAME_RATE = 3

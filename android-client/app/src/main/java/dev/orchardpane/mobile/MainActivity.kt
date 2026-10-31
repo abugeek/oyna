@@ -1389,11 +1389,19 @@ class MainActivity : ComponentActivity() {
                 pairThisDevice()
             }
         }
+        val devicesButton = Button(this).apply {
+            text = "Trusted devices / revoke"
+            setOnClickListener {
+                dialog?.dismiss()
+                showTrustedDevices()
+            }
+        }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32.dp, 12.dp, 32.dp, 12.dp)
             addView(input)
             addView(pairButton)
+            addView(devicesButton)
         }
         val created = AlertDialog.Builder(this)
             .setTitle(R.string.pairing_title)
@@ -1470,6 +1478,66 @@ class MainActivity : ComponentActivity() {
             } finally {
                 runCatching { progress.dismiss() }
             }
+        }
+    }
+
+    /** Lists this device's group and lets the person revoke one. */
+    private fun showTrustedDevices() {
+        val core = runCatching { DeviceCore.get(this) }.getOrElse { error ->
+            Toast.makeText(this, "Device core unavailable: ${error.message}", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            val devices = withContext(Dispatchers.IO) {
+                runCatching { core.trustedDevices() }
+            }.getOrElse { error ->
+                Toast.makeText(
+                    this@MainActivity,
+                    "Could not read trusted devices: ${error.message}",
+                    Toast.LENGTH_LONG,
+                ).show()
+                return@launch
+            }
+            if (devices.isEmpty()) {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Trusted devices")
+                    .setMessage("No device has paired with this one yet.")
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+                return@launch
+            }
+            val labels = devices.map { device ->
+                val origin = if (device.introducedBy != null) "added by a device" else device.platform.name
+                val control = if (device.permissions.control) "" else " · view only"
+                "${device.name} · $origin$control"
+            }.toTypedArray()
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("Trusted devices")
+                .setItems(labels) { _, index ->
+                    val device = devices[index]
+                    AlertDialog.Builder(this@MainActivity)
+                        .setMessage("Revoke ${device.name}? It will need to pair again.")
+                        .setPositiveButton("Revoke") { _, _ ->
+                            lifecycleScope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching { core.revoke(device.publicKey) }
+                                }
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    if (result.isSuccess) {
+                                        "Revoked ${device.name}"
+                                    } else {
+                                        "Revoke failed: ${result.exceptionOrNull()?.message}"
+                                    },
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
+                .setNegativeButton("Close", null)
+                .show()
         }
     }
 

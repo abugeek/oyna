@@ -301,13 +301,21 @@ What changed from the plan while building it, in the order it was built.
   path; a Windows-host ↔ macOS-host/viewer comparison and video run passed.
   iOS consumes `apple-client-core`, but its app project lives outside this
   repository and still has to call the new helpers.
-- **Still open after M7.** The signed-record flows (introductions, revocation
-  propagation, the "added by" notice with Undo) are tested in the core but are
-  not exchanged over live sessions by any host yet. Room trust and headless
-  approvals are library-only. Windows still uses DPAPI without Windows Hello,
-  the macOS headless fallback is a mode-0600 file key, peer platform is stored
-  as unknown for comparison pairings, the host-side Windows dialog shows digits
-  without the emblem, and the real Honor/Mac mini rig still needs the
-  introduction/room/headless passes. Generated bindings
+- **Trust records over sessions (M7 continued).** The hosts and viewers now
+  exchange OPV1 type 17 packets carrying `SignedRecord`s after the hello ack.
+  The Windows host, the Android viewer and both macOS apps send
+  `records_for(peer)` and apply what they receive; the core keeps revocation
+  sticky. A real phone learned another device by introduction, applied a
+  revocation, and a stale introduction for a revoked key was refused. Android
+  and the desktop host have a trusted-device list with Revoke; introductions
+  show as "added by a device".
+- **Still open after M7.** Room trust and headless approvals are still
+  library-only: no room-mode host and no live approval request/response between
+  devices. Windows still uses DPAPI without Windows Hello, the macOS headless
+  fallback is a mode-0600 file key, peer platform is stored as unknown for
+  comparison pairings, the host-side Windows dialog shows digits without the
+  emblem, and the macOS viewer/iOS app lack the full added-by/Undo UI. The
+  physical Honor and Mac mini paired/session paths pass; a two-Mac and
+  room/headless rig pass remains. Generated bindings
   are not committed; `crates/core-ffi/README.md` says how to produce them.
 
