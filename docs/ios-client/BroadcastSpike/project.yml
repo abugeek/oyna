@@ -1,6 +1,6 @@
 name: BroadcastSpike
 options:
-  bundleIdPrefix: dev.orchardpane
+  bundleIdPrefix: oyna.abugeek
   deploymentTarget:
     iOS: '17.0'
 settings:
@@ -21,8 +21,8 @@ targets:
         embed: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.orchardpane.spike
-        INFOPLIST_KEY_CFBundleDisplayName: OrchardSpike
+        PRODUCT_BUNDLE_IDENTIFIER: oyna.abugeek.spike
+        INFOPLIST_KEY_CFBundleDisplayName: OynaSpike
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Spike test of hosting this screen to the LAN.
   SpikeExtension:
@@ -32,16 +32,16 @@ targets:
     info:
       path: Extension/Info.plist
       properties:
-        CFBundleDisplayName: OrchardSpike Broadcast
+        CFBundleDisplayName: OynaSpike Broadcast
         CFBundleVersion: '1'
         CFBundleShortVersionString: '1.0'
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
           RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
-        NSBonjourServices: [_orchardspike._tcp]
+        NSBonjourServices: [_oynaspike._tcp]
         NSLocalNetworkUsageDescription: Spike test of hosting this screen to the LAN.
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.orchardpane.spike.broadcast
+        PRODUCT_BUNDLE_IDENTIFIER: oyna.abugeek.spike.broadcast
         SKIP_INSTALL: YES

@@ -7,11 +7,11 @@ plugins {
 
 
 android {
-    namespace = "dev.orchardpane.mobile"
+    namespace = "oyna.abugeek.mobile"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "dev.orchardpane.mobile"
+        applicationId = "oyna.abugeek.mobile"
         minSdk = 30
         targetSdk = 36
         versionCode = 1

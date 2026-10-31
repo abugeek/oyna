@@ -15,11 +15,11 @@
         android:icon="@drawable/ic_launcher"
         android:roundIcon="@drawable/ic_launcher"
         android:usesCleartextTraffic="true"
-        android:theme="@style/Theme.OrchardPane">
+        android:theme="@style/Theme.Oyna">
         <activity
             android:name=".ConnectActivity"
             android:exported="true"
-            android:theme="@style/Theme.OrchardPane">
+            android:theme="@style/Theme.Oyna">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -28,7 +28,7 @@
         <activity
             android:name=".HostActivity"
             android:exported="true"
-            android:theme="@style/Theme.OrchardPane" />
+            android:theme="@style/Theme.Oyna" />
         <service
             android:name=".ScreenHostService"
             android:exported="false"
@@ -36,7 +36,7 @@
         <service
             android:name=".RemoteInputService"
             android:exported="false"
-            android:label="OrchardPane remote input"
+            android:label="Oyna remote input"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

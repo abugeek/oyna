@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Orchard Mobile</string>
-    <string name="status_connecting">Orchard Mobile\nподключение к %1$s:%2$d</string>
-    <string name="status_generic">Orchard Mobile\n%1$s</string>
-    <string name="status_stream">Orchard Mobile\n%1$s %2$dx%3$d@%4$d %5$s</string>
+    <string name="app_name">Oyna Mobile</string>
+    <string name="status_connecting">Oyna Mobile\nподключение к %1$s:%2$d</string>
+    <string name="status_generic">Oyna Mobile\n%1$s</string>
+    <string name="status_stream">Oyna Mobile\n%1$s %2$dx%3$d@%4$d %5$s</string>
     <string name="relative_mode">ОТН</string>
     <string name="relative_mode_on">ОТН ВКЛ</string>
     <string name="keyboard_symbol">⌨</string>
@@ -76,5 +76,5 @@
     <string name="quality_apply">Применить</string>
     <string name="decoder_fallback">Декодер отклонил %1$s; используется %2$s.</string>
     <string name="decoder_unsupported">Устройство не может воспроизвести поток. Выберите меньшее разрешение или H.264.</string>
-    <string name="remote_input_description">Позволяет управлять экраном этого телефона через OrchardPane во время трансляции.</string>
+    <string name="remote_input_description">Позволяет управлять экраном этого телефона через Oyna во время трансляции.</string>
 </resources>

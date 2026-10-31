@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "OrchardPane",
+  "productName": "Oyna",
   "version": "1.0.0",
-  "identifier": "dev.orchardpane.app",
+  "identifier": "oyna.abugeek.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:5173",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "OrchardPane",
+        "title": "Oyna",
         "width": 1600,
         "height": 960,
         "minWidth": 1024,

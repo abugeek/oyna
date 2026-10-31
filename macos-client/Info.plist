@@ -5,13 +5,13 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleExecutable</key>
-    <string>OrchardNativeClient</string>
+    <string>OynaNativeClient</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.orchardpane.nativeclient</string>
+    <string>oyna.abugeek.nativeclient</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>OrchardNativeClient</string>
+    <string>OynaNativeClient</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -25,10 +25,10 @@
     <key>NSQuitAlwaysKeepsWindows</key>
     <false/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>OrchardPane connects to your local OrchardStream host to display the remote desktop.</string>
+    <string>Oyna connects to your local OynaStream host to display the remote desktop.</string>
     <key>NSBonjourServices</key>
     <array>
-        <string>_orchardpane._tcp</string>
+        <string>_oyna._tcp</string>
     </array>
 </dict>
 </plist>
