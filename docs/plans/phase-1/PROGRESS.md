@@ -67,6 +67,14 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [ ] | 03-M5..M7 WinUI shell | | |
 | [ ] | 03-M8 Velopack | | |
 
+## Mobile clients (parallel, not part of a milestone)
+
+| Status | Item | Note |
+|---|---|---|
+| [x] | Android debug APK builds | `scripts/build-android-native.sh` + `./gradlew assembleDebug`; JNI symbols now match the renamed Kotlin classes, so the app launches instead of dying on the first surface |
+| [~] | Android device TLS | the app reaches the host and the handshake fails (`InvalidContentType`): it still opens the legacy plaintext path. Pairing from Android is the next step |
+| [x] | iOS simulator app builds | `docs/ios-client/build.sh`: module map and receiver symbols now match the Rust ABI |
+
 ## Open blockers
 
 - TCC (Screen Recording, Accessibility) for a new app bundle needs the owner at
