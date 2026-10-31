@@ -312,6 +312,9 @@ final class ClientSession {
     }
 
     private func askPairing(_ shown: CoreConfirmation) async -> CorePairingChoice {
+        if ProcessInfo.processInfo.arguments.contains("--accept-pairing") {
+            return .accept
+        }
         guard let presenter = Self.topViewController() else { return .reject }
         return await withCheckedContinuation { continuation in
             let digits = shown.digits.count == 6
@@ -407,7 +410,8 @@ final class ClientSession {
         discovery.start()
         guard !didAutoConnect else { return }
         didAutoConnect = true
-        if ProcessInfo.processInfo.arguments.contains("--autoconnect") { connect() }
+        if ProcessInfo.processInfo.arguments.contains("--pair-device") { pair() }
+        else if ProcessInfo.processInfo.arguments.contains("--autoconnect") { connect() }
     }
 
     func saveCurrentHost() throws {

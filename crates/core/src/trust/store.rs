@@ -293,13 +293,32 @@ impl TrustStore {
         kind: DeviceKind,
         now: u64,
     ) -> Result<DeviceEvent, TrustError> {
+        self.authenticate("Add a device")?;
+        self.add_paired_without_prompt(peer, platform, kind, now)
+    }
+
+    /// Asks the platform for the person's presence without holding the store
+    /// lock. Callers use this before a mutating operation that needs an unlock.
+    pub fn authenticate(&self, reason: &str) -> Result<(), TrustError> {
+        Ok(self.keystore.authenticate(reason)?)
+    }
+
+    /// Adds a device after the caller has already unlocked. Keeping the prompt
+    /// outside the store lock lets a second session proceed while the person
+    /// answers the biometric dialog.
+    pub fn add_paired_without_prompt(
+        &mut self,
+        peer: &PairedPeer,
+        platform: Platform,
+        kind: DeviceKind,
+        now: u64,
+    ) -> Result<DeviceEvent, TrustError> {
         if self.mode == StoreMode::Room && kind == DeviceKind::Personal {
             return Err(TrustError::RoomStore);
         }
         if peer.public_key == self.own_key {
             return Err(TrustError::SelfReference);
         }
-        self.keystore.authenticate("Add a device")?;
         // The pairing messages announce the peer's platform; the argument is
         // kept for callers that learn it another way (the upgrade exchange).
         let platform = if peer.platform == Platform::Unknown {

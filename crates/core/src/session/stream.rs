@@ -215,9 +215,28 @@ impl StreamSession {
     }
 
     /// Encrypts application data and returns the records to write.
+    ///
+    /// Large frames can fill rustls' record buffer in one call, so write in
+    /// chunks and drain the encrypted records between them. The app's socket
+    /// write must happen promptly after each call to keep the buffer clear.
     pub fn send(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, SessionError> {
-        self.connection.writer().write_all(plaintext)?;
-        self.take_outgoing()
+        let mut outgoing = Vec::new();
+        let mut remaining = plaintext;
+        while !remaining.is_empty() {
+            let written = self.connection.writer().write(remaining)?;
+            if written == 0 {
+                return Err(rustls::Error::General(
+                    "the TLS send buffer is full; write the records first".into(),
+                )
+                .into());
+            }
+            remaining = &remaining[written..];
+            outgoing.extend(self.take_outgoing()?);
+        }
+        if outgoing.is_empty() {
+            outgoing = self.take_outgoing()?;
+        }
+        Ok(outgoing)
     }
 
     /// Takes up to `max` bytes of decrypted application data.

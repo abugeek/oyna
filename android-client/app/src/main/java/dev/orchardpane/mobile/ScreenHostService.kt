@@ -344,6 +344,7 @@ class ScreenHostService : Service() {
                 Log.w(TAG, "TLS handshake from $peer failed: ${error.message}")
                 return
             }
+            Log.i(TAG, "TLS handshake done for $peer (pairing=${secure.isPairing()} once=${secure.isOnce()})")
             if (secure.isPairing()) {
                 Log.i(TAG, "pairing comparison from $peer")
                 val paired = kotlinx.coroutines.runBlocking {
@@ -365,6 +366,7 @@ class ScreenHostService : Service() {
             }
             oneOff = secure.isOnce()
             val key = secure.peerPublicKey()
+            Log.i(TAG, "session peer key ${key?.size ?: 0} bytes")
             if (oneOff) {
                 Log.i(TAG, "one-off access request from an unknown device at $peer")
                 if (askOwner(peer.toString()) == "refuse") {
@@ -383,14 +385,20 @@ class ScreenHostService : Service() {
                     Log.w(TAG, "refusing unknown device $peer")
                     return
                 }
-                if (!trusted.permissions.view) {
+                if (!trusted.permissions.view && !trusted.permissions.cast) {
                     Log.w(TAG, "device ${trusted.name} may not view this screen")
                     return
                 }
                 trustedName = trusted.name
-                if (!trusted.permissions.control) {
+                if (!trusted.permissions.control && !trusted.permissions.touchBack) {
                     trustedName = "${trusted.name} (view only)"
                 }
+                Log.i(
+                    TAG,
+                    "trusted device ${trusted.name} view=${trusted.permissions.view} " +
+                        "cast=${trusted.permissions.cast} control=${trusted.permissions.control} " +
+                        "touchBack=${trusted.permissions.touchBack}",
+                )
             }
             val keys = secure.sessionKeys()
             tls = secure
@@ -407,6 +415,7 @@ class ScreenHostService : Service() {
         }
         try {
             val (kind, hello) = readPacket(input)
+            Log.i(TAG, "first packet kind=$kind from $peer")
             if (kind != TYPE_HELLO) {
                 Log.w(TAG, "expected hello, got $kind")
                 socket.close()

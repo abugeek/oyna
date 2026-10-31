@@ -57,6 +57,10 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
     }
 
     override fun authenticate(reason: String) {
+        if (DeviceCore.skipUnlockForRig) {
+            Log.w(TAG, "unlock skipped for the test rig")
+            return
+        }
         val activity = DeviceCore.activity()
         if (activity == null) {
             // Background host service or no visible screen: the Keystore key
@@ -139,6 +143,10 @@ object DeviceCore {
 
     @Volatile
     private var roomCore: Core? = null
+
+    /** Debug rig only: `HostActivity --ez skipUnlock true` bypasses the presence prompt. */
+    @Volatile
+    var skipUnlockForRig: Boolean = false
 
     @Volatile
     private var currentActivity: WeakReference<android.app.Activity>? = null

@@ -52,6 +52,10 @@ class HostActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DeviceCore.attach(this)
+        DeviceCore.skipUnlockForRig =
+            (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+                intent.getBooleanExtra("skipUnlock", false)
         fun label(text: String, size: Float = 14f, color: Int = ConsoleStyle.muted(this)) = TextView(this).apply {
             this.text = text
             ConsoleStyle.type(this, size >= 20f)

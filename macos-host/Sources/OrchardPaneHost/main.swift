@@ -61,6 +61,8 @@ struct HostOptions {
     var pairDevice: Bool = false
     /// Accept the next comparison without asking; for the test rig only.
     var acceptPairing: Bool = false
+    /// Accept one-off requests without asking; for the test rig only.
+    var acceptOneOff: Bool = false
     /// Show the code and wait for the other device to type it.
     var pairTyped: Bool = false
     /// Print the trusted-device group and exit.
@@ -107,6 +109,7 @@ struct HostOptions {
                           viewers pair by comparing a code, no long code needed
       --pair-device       open a device-pairing offer at startup for two minutes
       --accept-pairing    accept the next comparison without asking (test rig only)
+      --accept-one-off    serve one-off requests without approval (test rig only)
       --pair-typed        show the code and wait for the other device to type it
       --list-devices      print the trusted-device group for --device-dir and exit
       --revoke-device NAME  revoke a trusted device by name and exit
@@ -249,6 +252,8 @@ struct HostOptions {
                 options.pairDevice = true
             case "--accept-pairing":
                 options.acceptPairing = true
+            case "--accept-one-off":
+                options.acceptOneOff = true
             case "--pair-typed":
                 options.pairTyped = true
             case "--list-devices":

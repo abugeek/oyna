@@ -87,9 +87,10 @@ impl DeviceRuntime {
         platform: Platform,
         kind: DeviceKind,
     ) -> Result<DeviceEvent, DeviceError> {
+        self.lock_trust()?.authenticate("Add a device")?;
         Ok(self
             .lock_trust()?
-            .add_paired(peer, platform, kind, now_secs())?)
+            .add_paired_without_prompt(peer, platform, kind, now_secs())?)
     }
 
     /// Stores the device of a long-code upgrade. A device that is already
@@ -99,9 +100,13 @@ impl DeviceRuntime {
         peer: &PairedPeer,
         platform: Platform,
     ) -> Result<(), DeviceError> {
+        if self.lock_trust()?.device(&peer.public_key).is_some() {
+            return Ok(());
+        }
+        self.lock_trust()?.authenticate("Add a device")?;
         let mut trust = self.lock_trust()?;
         if trust.device(&peer.public_key).is_none() {
-            trust.add_paired(peer, platform, DeviceKind::Personal, now_secs())?;
+            trust.add_paired_without_prompt(peer, platform, DeviceKind::Personal, now_secs())?;
         }
         Ok(())
     }

@@ -342,11 +342,19 @@ What changed from the plan while building it, in the order it was built.
 - **iOS app adoption.** `docs/ios-client` now uses `apple-client-core` for
   device TLS, pairing, trust sync, approvals and the long-code upgrade. It
   builds for the iOS Simulator with the shared core and transport libraries.
-- **Still open after M8.** The one-off control upgrade after 10 seconds is not
+- **Hardware pass (M9).** The Android room host accepts core TLS sessions and
+  serves video; long-code `OPA2` upgraded the Honor to a device identity on the
+  Windows host; a live headless approval request went from a macOS host to a
+  connected Windows approver and back before the Honor's one-off session. The
+  iOS app pairs and streams in the Simulator against the same shared core. The
+  Android host pairing dialog and a large-frame TLS send bug were found and
+  fixed in this pass.
+- **Still open after M9.** The one-off control upgrade after 10 seconds is not
   implemented; one-off sessions stay view-only for their whole hour. Windows
   uses DPAPI with a Hello presence check rather than a TPM-backed wrapping key,
   and the macOS headless fallback is a mode-0600 file key. Android Keystore and
-  Keychain presence gates are likewise not hardware-bound to the key. Generated
-  bindings are not committed; `crates/core-ffi/README.md` says how to produce
-  them.
+  Keychain presence gates are likewise not hardware-bound to the key. A
+  physical iPhone/iPad install needs the Mac's login keychain unlocked (the
+  Simulator build passes). Generated bindings are not committed;
+  `crates/core-ffi/README.md` says how to produce them.
 

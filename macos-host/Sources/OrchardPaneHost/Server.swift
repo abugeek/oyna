@@ -318,6 +318,7 @@ final class StreamServer {
                 device: device,
                 approvals: approvals,
                 autoAcceptPairing: options.acceptPairing,
+                acceptOneOff: options.acceptOneOff,
                 typedPairing: options.pairTyped
             )
             coreListener = secure

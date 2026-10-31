@@ -5,15 +5,39 @@
 #![allow(clippy::unwrap_used)]
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[cfg(not(windows))]
 use orchardpane_core::testing::MemoryKeyStore;
 use orchardpane_core::{Emblem, Platform, StoreMode};
+#[cfg(windows)]
+use orchardpane_device::DpapiKeyStore;
 use orchardpane_device::{
     connect_session, pair_with, DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest,
 };
+
+#[cfg(windows)]
+#[derive(Debug)]
+struct NoPromptKeyStore(DpapiKeyStore);
+
+#[cfg(windows)]
+impl orchardpane_core::KeyStore for NoPromptKeyStore {
+    fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, orchardpane_core::KeyStoreError> {
+        self.0.seal(plaintext)
+    }
+
+    fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, orchardpane_core::KeyStoreError> {
+        self.0.unseal(sealed)
+    }
+
+    fn authenticate(&self, _reason: &str) -> Result<(), orchardpane_core::KeyStoreError> {
+        // Rig probe: the person already approved the pairing comparison.
+        Ok(())
+    }
+}
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -69,18 +93,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port: u16 = args.next().map_or(5901, |p| p.parse().unwrap());
     let address = format!("{host}:{port}");
 
-    let dir = tempfile::tempdir()?;
+    let dir = match std::env::var_os("ORCHARD_DEVICE_DIR") {
+        Some(path) => PathBuf::from(path),
+        None => tempfile::tempdir()?.keep(),
+    };
+    std::fs::create_dir_all(&dir)?;
+    #[cfg(windows)]
     let runtime = Arc::new(DeviceRuntime::open(
-        dir.path(),
+        &dir,
+        Arc::new(NoPromptKeyStore(DpapiKeyStore)),
+        StoreMode::Personal,
+        "Windows Probe",
+        Platform::Windows,
+    )?);
+    #[cfg(not(windows))]
+    let runtime = Arc::new(DeviceRuntime::open(
+        &dir,
         Arc::new(MemoryKeyStore::new()),
         StoreMode::Personal,
         "Windows Probe",
         Platform::Windows,
     )?);
 
-    let stream = TcpStream::connect(&address).await?;
-    let peer = pair_with(stream, &runtime, &Person).await?;
-    println!("paired with {} (platform {:?})", peer.name, peer.platform);
+    if std::env::var_os("ORCHARD_SKIP_PAIR").is_none() {
+        let stream = TcpStream::connect(&address).await?;
+        let peer = pair_with(stream, &runtime, &Person).await?;
+        println!("paired with {} (platform {:?})", peer.name, peer.platform);
+    }
 
     let (mut tls, secrets) = connect_session(TcpStream::connect(&address).await?, &runtime).await?;
     println!(

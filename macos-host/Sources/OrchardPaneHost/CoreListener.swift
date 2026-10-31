@@ -14,6 +14,7 @@ final class CoreListener {
     private let device: CoreDevice
     private let approvals: ApprovalRelay
     private let autoAcceptPairing: Bool
+    private let acceptOneOff: Bool
     private let typedPairing: Bool
     private let queue = DispatchQueue(label: "orchardpane.core.listener")
     private var listenFD: Int32 = -1
@@ -25,6 +26,7 @@ final class CoreListener {
         device: CoreDevice,
         approvals: ApprovalRelay,
         autoAcceptPairing: Bool,
+        acceptOneOff: Bool = false,
         typedPairing: Bool = false
     ) throws {
         self.port = port
@@ -32,6 +34,7 @@ final class CoreListener {
         self.device = device
         self.approvals = approvals
         self.autoAcceptPairing = autoAcceptPairing
+        self.acceptOneOff = acceptOneOff
         self.typedPairing = typedPairing
     }
 
@@ -116,7 +119,7 @@ final class CoreListener {
                     log("one-off request from \(peer) has no identity certificate")
                     return
                 }
-                if autoAcceptPairing {
+                if acceptOneOff {
                     log("auto-accepting one-off access from \(peer)")
                 } else {
                     let request: Data

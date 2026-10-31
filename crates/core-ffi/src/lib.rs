@@ -846,8 +846,11 @@ impl Core {
         };
         let hello = oc::UpgradeHello::decode(&hello).map_err(trust_error)?;
         let (peer, platform) = hello.verify(sender.into(), &channel).map_err(trust_error)?;
+        lock(&self.trust)?
+            .authenticate("Add a device")
+            .map_err(trust_error)?;
         let event = lock(&self.trust)?
-            .add_paired(&peer, platform, oc::DeviceKind::Personal, now_secs())
+            .add_paired_without_prompt(&peer, platform, oc::DeviceKind::Personal, now_secs())
             .map_err(trust_error)?;
         Ok(self.announce(event))
     }

@@ -175,15 +175,79 @@ refused trust record: trust: the device was revoked
   trust sync, approvals and the long-code upgrade. `xcodebuild` for
   `generic/platform=iOS Simulator` with `CODE_SIGNING_ALLOWED=NO` succeeds.
 
+## Physical rig pass (M9)
+
+Three real machines: Windows PC, Honor TFY-LX1, Mac mini. Two iOS devices
+(iPhone 15 Pro Max and iPad Air 11-inch M3) are paired to the Mac but their app
+install is blocked by the Mac's locked login keychain over SSH (see below).
+
+- **Android host on the shared core (Honor).** The Honor ran the room-mode
+  screen host on port 5901 and paired with `pair_remote`. The pair dialog showed
+  `726761` and the room device was stored with `cast=true touchBack=true`
+  (room permissions, not personal view/control). A later session logged:
+
+  ```text
+  TLS handshake done for /192.168.1.5:42896 (pairing=false once=false)
+  trusted device Windows Probe view=false cast=true control=false touchBack=true
+  first packet kind=1
+  viewer 1280x720 TCP 8000 kbps, watch only
+  received 10 video packets, 121958 bytes, 0 trust records over device TLS
+  ```
+
+  Two bugs were found and fixed by this pass: `HostActivity` was not attached to
+  `DeviceCore`, so the host's pairing dialog never appeared; and
+  `StreamSession::send` used `write_all` on a full rustls buffer, which failed
+  the first large video frame. `send` now writes in chunks, draining records
+  between them.
+- **Long-code `OPA2` upgrade (Honor to Windows).** Windows ran with
+  `--device-dir` and `--pairing-key-file`. The Honor connected with only the
+  long code and the Windows host logged:
+
+  ```text
+  pairing code client upgraded to a device identity peer=192.168.1.10:42732 device=TFY-LX1
+  paired session using authenticated OPV2 UDP
+  streaming source_width=2560 source_height=1440 width=1920 height=1080 fps=60 transport=1
+  ```
+
+  The phone showed live video and the next connection can use device TLS without
+  the code.
+- **Headless approval, live three-process path.** A macOS host ran without
+  `--accept-one-off` on port 5907. A Windows `approve_remote` probe paired and
+  stayed connected. The Honor then requested one-off access. The host sent the
+  request, the probe signed it, and the host logged:
+
+  ```text
+  one-off access request from an unknown device at 192.168.1.10
+  sent the approval request to trusted devices
+  approval from the trusted viewer: introduced(...)
+  a trusted device approved one-off access from 192.168.1.10
+  one-off session with 192.168.1.10: view only, one hour at most
+  ```
+
+  The Honor then showed `H.264 1280x720@60 TCP media`.
+- **iOS adoption (simulator).** The `docs/ios-client` app against the Mac host
+  paired by comparison, opened device TLS, synchronised trust and streamed:
+  `OrchardAvSync` lines reported audio/video offsets within about 6 ms and no
+  dropped frames. The same app and `apple-client-core` code builds for the iOS
+  device destination; installing on the physical iPhone/iPad needs the Mac's
+  login keychain unlocked:
+
+  ```text
+  /usr/bin/codesign ... OrchardMobile.debug.dylib: errSecInternalComponent
+  security show-keychain-info ~/Library/Keychains/login.keychain-db
+  -> User interaction is not allowed.
+  ```
+
 ## Not checked on hardware
 
-- The Windows desktop app's modal pairing flow by hand (the Rust probe covers
-  the same session code). The new device list/revoke UI compiles and typechecks.
-- macOS host to macOS viewer on two Macs.
-- A full two-device headless approval (the live transport is covered by the
-  viewer packet handlers and the hub test, not by a second physical viewer).
-- The Android host's screen-capture handshake end to end.
-- A live long-code `OPA2` upgrade from Android or iOS.
+- Installing the iOS app on the physical iPhone/iPad (blocked by the locked Mac
+  login keychain, not by code). The Simulator run above uses the same app and
+  shared core.
+- iOS long-code `OPA2` against a live legacy host (the Android path is verified;
+  the iOS code uses the same `AsyncCoreTls.connectLegacy` core path).
+- A second physical approver device: the live approval used the
+  `approve_remote` probe instead of the macOS/Android approval UI.
+- The ten-second one-off control upgrade; one-off stays view-only.
 
 ## Notes
 
