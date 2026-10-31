@@ -264,6 +264,18 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   0 dropped frames and 0 dropped audio buffers. The iPad reached 1,311 frames
   at 59.9 fps with 0 dropped frames on the previous build; the latest build is
   installed on both.
+- **Windows TPM wrapper.** `cargo run -p orchardpane-device --example
+  keystore_probe` printed `TPM/CNG + AES-GCM` for a 246-byte test blob and
+  unsealed it. Existing DPAPI blobs still unseal through the fallback path.
+- **One-off controls.** The Windows/macOS/Android hosts now allow input after
+  ten seconds only when the host person chose control; choosing watch-only keeps
+  the visitor's input ignored. The Windows prompt and Android notification also
+  offer Remember, which stores the visitor after the unlock. The ten-second
+  switch and Remember were compiled and reviewed but not exercised on hardware
+  in this pass.
+- **Room admin PIN.** The Android host stores a salted SHA-256 PIN and requires
+  it before clearing room pairings. The UI compiles; the PIN dialog was not
+  driven on the phone.
 - **Repeated introduce prompt fixed.** Every new iOS session used to call the
   trust-record sync, which asks for the device passcode/biometrics. A cancelled
   prompt or an early disconnect then restarted the session, prompting again, so

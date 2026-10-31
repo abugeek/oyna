@@ -3047,6 +3047,7 @@ version = "1.0.0"
 dependencies = [
  "orchardpane-core",
  "orchardpane-pairing",
+ "ring",
  "rustls",
  "tempfile",
  "thiserror 1.0.69",

@@ -32,6 +32,30 @@ fn wide(text: &str) -> Vec<u16> {
 /// Asks the person at the host machine. Blocks, so call it from
 /// `spawn_blocking`. A prompt that is not answered within [`PROMPT_TIMEOUT`]
 /// is closed and counts as a refusal.
+/// Asks whether to remember a one-off visitor after access was allowed.
+pub fn ask_remember(peer: SocketAddr) -> bool {
+    let title = wide("Remember this device?");
+    let body = wide(&format!(
+        "Remember {peer} as a trusted device?\n\n\
+         Yes = the device can connect again without asking\n\
+         No = this visit only\n\n\
+         Nothing is stored unless you choose Yes."
+    ));
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let answer = unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                body.as_ptr(),
+                title.as_ptr(),
+                MB_YESNO | MB_ICONQUESTION | MB_SYSTEMMODAL | MB_TOPMOST | MB_SETFOREGROUND,
+            )
+        };
+        let _ = tx.send(answer);
+    });
+    matches!(rx.recv_timeout(PROMPT_TIMEOUT), Ok(IDYES))
+}
+
 pub fn ask(peer: SocketAddr) -> Decision {
     let title = format!("OrchardPane connection request ({peer})");
     let title_wide = wide(&title);

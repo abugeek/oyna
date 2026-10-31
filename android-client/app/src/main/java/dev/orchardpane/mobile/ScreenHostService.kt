@@ -335,6 +335,7 @@ class ScreenHostService : Service() {
         var mediaNonce: ByteArray? = null
         var oneOff = false
         var oneOffControl = false
+        var oneOffRemember = false
         var input: InputStream = socket.getInputStream()
         var output: OutputStream = socket.getOutputStream()
         val core = deviceCore
@@ -375,7 +376,20 @@ class ScreenHostService : Service() {
                     Log.w(TAG, "owner refused one-off access from $peer")
                     return
                 }
-                oneOffControl = answer == "control"
+                oneOffControl = answer == "control" || answer == "remember"
+                oneOffRemember = answer == "remember"
+                if (oneOffRemember) {
+                    val requester = secure.peerPublicKey()
+                    if (requester != null) {
+                        runCatching {
+                            core.rememberOneOff(
+                                requester,
+                                "Guest at $peer",
+                                uniffi.orchardpane_core_ffi.Platform.UNKNOWN,
+                            )
+                        }.onFailure { Log.w(TAG, "could not remember one-off visitor", it) }
+                    }
+                }
             } else {
                 val trusted = key?.let { candidate ->
                     runCatching {
@@ -634,18 +648,19 @@ class ScreenHostService : Service() {
                 .setData(Uri.parse("orchardpane://consent/$id/$answer"))
                 .putExtra(EXTRA_CONSENT_ID, id).putExtra(EXTRA_CONSENT_ANSWER, answer)
             val pending = PendingIntent.getBroadcast(
-                this, id * 3 + listOf("control", "watch", "refuse").indexOf(answer), intent,
+                this, id * 4 + listOf("control", "remember", "watch", "refuse").indexOf(answer), intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             return Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_menu_view), label, pending).build()
         }
         val notification = Notification.Builder(this, CONSENT_CHANNEL)
             .setContentTitle("$peer wants to view this screen")
-            .setContentText("Allow control, watch only, or refuse. Refuses in 25 seconds.")
+            .setContentText("Allow control, watch only, remember, or refuse. Refuses in 25 seconds.")
             .setSmallIcon(R.drawable.ic_stat_orchardpane)
             .setTimeoutAfter(26_000)
             .setCategory(Notification.CATEGORY_CALL)
             .addAction(action("Allow control", "control"))
+            .addAction(action("Remember", "remember"))
             .addAction(action("Watch only", "watch"))
             .addAction(action("Refuse", "refuse"))
             .build()

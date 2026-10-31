@@ -6,8 +6,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use orchardpane_core::{
-    DeviceEvent, DeviceKind, Identity, KeyStore, Message, PairedPeer, PairingSession, Platform,
-    StoreMode, TrustStore, EMBLEM_SEED_LEN,
+    DeviceEvent, DeviceId, DeviceKind, Identity, KeyStore, Message, PairedPeer, PairingSession,
+    Platform, StoreMode, TrustStore, EMBLEM_SEED_LEN,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -109,6 +109,29 @@ impl DeviceRuntime {
             trust.add_paired_without_prompt(peer, platform, DeviceKind::Personal, now_secs())?;
         }
         Ok(())
+    }
+
+    /// Stores a one-off visitor after the host person chose to remember it.
+    /// Asks for the device unlock first, then adds it as a personal device.
+    pub fn remember_one_off(
+        &self,
+        public_key: [u8; 32],
+        name: &str,
+        platform: Platform,
+    ) -> Result<DeviceEvent, DeviceError> {
+        self.lock_trust()?.authenticate("Remember this device")?;
+        let peer = PairedPeer {
+            public_key,
+            device_id: DeviceId::from_public_key(&public_key),
+            name: name.to_owned(),
+            platform,
+        };
+        Ok(self.lock_trust()?.add_paired_without_prompt(
+            &peer,
+            platform,
+            DeviceKind::Personal,
+            now_secs(),
+        )?)
     }
 
     #[cfg(test)]

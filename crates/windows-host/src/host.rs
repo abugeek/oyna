@@ -376,6 +376,25 @@ async fn handle_connection(
                 if !allowed {
                     return Err("the host person refused one-off access".to_string());
                 }
+                if !args.headless && consent::ask_remember(peer) {
+                    let name = format!("Guest at {}", peer.ip());
+                    if let Some(device) = args.device.as_ref() {
+                        match device.runtime().remember_one_off(
+                            one.peer_key,
+                            &name,
+                            Platform::Unknown,
+                        ) {
+                            Ok(event) => {
+                                tracing::info!(?event, "remembered a one-off visitor");
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "could not remember the one-off visitor");
+                            }
+                        }
+                    } else {
+                        tracing::warn!("no device store to remember this visitor");
+                    }
+                }
                 tokio::time::timeout(
                     Duration::from_secs(3_600),
                     admit_and_serve(

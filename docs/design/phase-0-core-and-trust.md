@@ -349,18 +349,22 @@ What changed from the plan while building it, in the order it was built.
   iOS app pairs and streams in the Simulator against the same shared core. The
   Android host pairing dialog and a large-frame TLS send bug were found and
   fixed in this pass.
-- **One-off control and room admin (M10).** When the host person allows control,
-  a one-off viewer is view-only for ten seconds and then may type, click and
-  use the clipboard; choosing "watch only" keeps it view-only for the hour. The
-  Android room panel now stores a salted admin PIN and requires it before
-  clearing room pairings. Android Keystore prefers StrongBox when the phone has
-  it and falls back to the normal hardware-backed Keystore key.
-- **Still open after M10.** The optional **Remember this device** convenience
-  is not exposed: one-off sessions are never stored, which is the safe default
-  the design requires. Windows uses DPAPI with a Hello presence check rather
-  than a CNG/TPM-wrapped AES key; the macOS headless fallback is a mode-0600
-  file key. A real-UI headless approval (rather than the `approve_remote`
-  probe), a two-Mac pass, and the desktop click-through remain verification
-  work. Generated bindings are not committed; `crates/core-ffi/README.md` says
-  how to produce them.
+- **One-off control, Remember and room admin (M10).** When the host person
+  allows control, a one-off viewer is view-only for ten seconds and then may
+  type, click and use the clipboard; choosing "watch only" keeps it view-only
+  for the hour. The Windows prompt and the Android notification also offer
+  "Remember", which stores the visitor as a personal device after the unlock.
+  The Android room panel stores a salted admin PIN and requires it before
+  clearing room pairings.
+- **Platform key stores (M10).** Windows now wraps a random AES-GCM key with a
+  persisted CNG key from the Microsoft Platform Crypto Provider (TPM), keeps
+  draft-DPAPI blobs readable, and falls back to DPAPI when TPM wrapping is not
+  available; `keystore_probe` reports `TPM/CNG + AES-GCM`. Android Keystore
+  prefers StrongBox and falls back to the normal hardware-backed Keystore key.
+  Apple continues to use a device-only Keychain item.
+- **Still open after M10.** The macOS headless fallback is still a mode-0600
+  file key when Keychain is unavailable over SSH. A real-UI headless approval
+  (rather than the `approve_remote` probe), a two-Mac pass, and the desktop
+  click-through remain verification work. Generated bindings are not committed;
+  `crates/core-ffi/README.md` says how to produce them.
 

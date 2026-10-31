@@ -762,7 +762,6 @@ impl Core {
     }
 
     // -- headless approvals --
-
     /// Headless host: a new device asks for access. Returns the request to show
     /// on the owner's other devices.
     pub fn request_approval(
@@ -794,6 +793,29 @@ impl Core {
             .approve(&request, permissions.into(), &self.identity, now_secs())
             .map_err(trust_error)?;
         Ok(approval.encode())
+    }
+
+    /// Stores a one-off visitor because the host person chose to remember it.
+    pub fn remember_one_off(
+        &self,
+        peer_key: Vec<u8>,
+        name: String,
+        platform: Platform,
+    ) -> Result<DeviceEvent, CoreError> {
+        let key = key32(&peer_key)?;
+        lock(&self.trust)?
+            .authenticate("Remember this device")
+            .map_err(trust_error)?;
+        let peer = oc::PairedPeer {
+            public_key: key,
+            device_id: oc::DeviceId::from_public_key(&key),
+            name,
+            platform: platform.into(),
+        };
+        let event = lock(&self.trust)?
+            .add_paired_without_prompt(&peer, platform.into(), oc::DeviceKind::Personal, now_secs())
+            .map_err(trust_error)?;
+        Ok(self.announce(event))
     }
 
     /// Headless host: accepts an approval signed by a device it trusts.
