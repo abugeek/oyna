@@ -1,0 +1,18 @@
+[package]
+name = "oyna-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sans-IO OYN1 framing and Phase 1 message codecs"
+
+[dependencies]
+# alloc-only builds keep the crate usable from hosts without std. The std
+# feature of serde_json is only enabled by dev-dependencies for the corpus.
+serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
+thiserror = { version = "2.0", default-features = false }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

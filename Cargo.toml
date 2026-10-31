@@ -9,6 +9,7 @@ members = [
     "crates/oyna-transport",
     "crates/stream-policy",
     "crates/pairing",
+    "crates/protocol",
     "crates/core",
     "crates/core-ffi",
     "crates/device",

@@ -1,0 +1,127 @@
+//! Sans-IO OYN1 protocol and Phase 1 message codecs.
+//!
+//! This crate is the single Rust description of the bytes on the OYN1 control
+//! connection and of the new Phase 1 messages layered on it. It owns no
+//! sockets, no async runtime, and no Tauri types, so every host and viewer can
+//! share one encoder/decoder. The wire specification is
+//! `docs/design/oyn1-wire.md`; the checked-in golden corpus is
+//! `tests/conformance/oyn1-vectors.json`.
+//!
+//! Everything is `alloc`-only so the crate can be built for targets without
+//! `std`. Errors are [`ProtocolError`] values; no decoder panics on untrusted
+//! input.
+
+#![cfg_attr(not(test), no_std)]
+
+extern crate alloc;
+#[cfg(test)]
+extern crate std;
+
+pub mod audio;
+pub mod capabilities;
+pub mod clipboard;
+pub mod control;
+pub mod header;
+pub mod hello;
+pub mod input;
+pub mod timing;
+pub mod vectors;
+pub mod video;
+
+use thiserror::Error;
+
+pub use audio::{
+    AUDIO_ENCODING_OPUS, AUDIO_ENCODING_PCM, AUDIO_HEADER_SIZE, AudioEncoding, AudioHeader,
+    AudioMode, audio_packet, opus_audio_packet, opus_frames,
+};
+pub use capabilities::{
+    AckUplinkFlags, HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_UDP, HELLO_SESSION_KEYS, HelloFlags,
+    MouseButtons, SESSION_KEYS, UPLINK_NACK, VIDEO_FLAG_KEYFRAME, VideoFlags, capabilities_packet,
+    capabilities_packet_with_display_name,
+};
+pub use clipboard::{CLIPBOARD_LIMIT, NOTICE_LIMIT, clipboard_packet, notice_packet};
+pub use control::{
+    AckStatus, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES,
+    CONTROL_REQUEST_KEYFRAME, CONTROL_SELECT_DISPLAY, CONTROL_SET_BITRATE, CONTROL_SET_FPS,
+    ControlCommand, ControlEvent, FeedbackEvent, NackEvent, control_packet, feedback_packet,
+    nack_packet, nack_payload,
+};
+pub use header::{
+    Frame, HEADER_SIZE, MAGIC, MAX_OYN1_PAYLOAD, PacketHeader, PacketType, TYPE_ACK, TYPE_APPROVAL,
+    TYPE_APPROVAL_REQUEST, TYPE_AUDIO, TYPE_CAPABILITIES, TYPE_CLIPBOARD, TYPE_CONTROL,
+    TYPE_FEEDBACK, TYPE_GAMEPAD, TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_NOTICE,
+    TYPE_PING, TYPE_PONG, TYPE_TIMING, TYPE_TRUST, TYPE_VIDEO, decode_frame, decode_frame_exact,
+    decode_header, encode_frame, encode_frame_raw, encode_frame_with_header, encode_into, packet,
+};
+pub use hello::{
+    ACK_STATUS_BAD_REQUEST, ACK_STATUS_BUSY, ACK_STATUS_UNSUPPORTED, HELLO_ACK_UPLINK_OFFSET,
+    Hello, HelloAck, SESSION_NONCE_LEN, codec_mask_from_hello, hello_ack, hello_ack_with_nonce,
+};
+pub use input::{
+    GamepadEvent, KeyEvent, MouseAction, MouseEvent, gamepad_packet, key_packet, key_payload,
+    mouse_packet, mouse_payload, ping_packet,
+};
+pub use timing::{
+    PONG_PAYLOAD, Pong, TIMING_MIN_PAYLOAD, TimingSample, pong_packet, timing_packet,
+};
+pub use vectors::{HexError, decode_hex, encode_hex};
+pub use video::{VIDEO_HEADER_SIZE, VideoFrame, VideoHeader, video_packet};
+
+/// Stable protocol error shared by framing and payload codecs.
+///
+/// The `code()` strings for framing errors are the same values used by
+/// `tests/conformance/oyn1-vectors.json`, so a failing decoder can be compared
+/// against the corpus directly.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ProtocolError {
+    /// First four bytes are not `OYN1`.
+    #[error("invalid OYN1 magic")]
+    BadMagic,
+    /// Fewer bytes than the header, or fewer than the declared payload.
+    #[error("truncated OYN1 frame: needed {needed} bytes, got {actual}")]
+    Truncated { needed: usize, actual: usize },
+    /// A strict packet-type parser saw an unassigned wire value.
+    #[error("unknown OYN1 packet type {0}")]
+    UnknownType(u8),
+    /// A strict control-command parser saw an unassigned wire value.
+    #[error("unknown OYN1 control command {0}")]
+    UnknownControl(u8),
+    /// Declared payload is above the 16 MiB maximum.
+    #[error("OYN1 payload length {0} exceeds the {MAX_OYN1_PAYLOAD}-byte maximum")]
+    LengthExceedsMax(usize),
+    /// A header and its payload disagree, or an exact decoder saw trailing bytes.
+    #[error("OYN1 payload length mismatch: expected {expected}, got {actual}")]
+    PayloadLengthMismatch { expected: usize, actual: usize },
+    /// A caller-provided encode buffer cannot hold the frame.
+    #[error("OYN1 encode buffer too small: needed {needed} bytes, got {available}")]
+    BufferTooSmall { needed: usize, available: usize },
+    /// A payload is shorter than the minimum for its message type.
+    #[error("{kind} payload is short: needed {needed} bytes, got {actual}")]
+    PayloadTooShort {
+        kind: &'static str,
+        needed: usize,
+        actual: usize,
+    },
+    /// A payload's contents are invalid for its message type.
+    #[error("invalid {kind} payload")]
+    InvalidPayload { kind: &'static str },
+}
+
+impl ProtocolError {
+    /// Stable lower-case code used by the conformance corpus and the Swift and
+    /// Kotlin ports.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::BadMagic => "bad_magic",
+            Self::Truncated { .. } => "truncated",
+            Self::UnknownType(_) => "unknown_type",
+            Self::UnknownControl(_) => "unknown_control",
+            Self::LengthExceedsMax(_) => "length_exceeds_max",
+            Self::PayloadLengthMismatch { .. } => "payload_length_mismatch",
+            Self::BufferTooSmall { .. } => "buffer_too_small",
+            Self::PayloadTooShort { .. } => "payload_too_short",
+            Self::InvalidPayload { .. } => "invalid_payload",
+        }
+    }
+}
