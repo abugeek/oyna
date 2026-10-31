@@ -1,0 +1,7 @@
+:root {
+  --oyna-firuza: #0E7872; /* Symbol on light backgrounds; app-icon tile */
+  --oyna-firuza-light: #55C6BE; /* Symbol on dark backgrounds */
+  --oyna-firuza-mid: #138C84; /* Tile-less taskbar and tray icons that sit on light and dark */
+  --oyna-night: #0C141D; /* Wordmark on light backgrounds; dark canvas */
+  --oyna-ivory: #F4EFE6; /* Wordmark on dark; mark on the turquoise tile */
+}

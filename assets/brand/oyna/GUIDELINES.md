@@ -17,6 +17,12 @@
 | Web icons | `web/` (favicon.ico/svg/PNG, apple-touch, PWA icons, manifest, `head-snippet.html`) | Website |
 | 24 px cut | `oyna-symbol-24px.svg` | Exactly 24 px (Windows taskbar, toolbars): drawn on a 24-px grid |
 | App-icon masters | `app-icons/app-icon-{macos,desktop,square}.svg` | Source for every native app icon; see `src-tauri/icons/PROVENANCE.md` |
+| Editable masters | `editable/*-layers.svg` | Figma, Illustrator or Inkscape; named layers, construction and clear-space guides |
+| Print | `print/*.pdf` | Vector PDFs for printers and sign makers |
+| Colour tokens | `tokens/oyna-colors.tokens.json`, `tokens/oyna-colors.css` | Design tools and code |
+| Platform icons | `platforms/{apple,android,windows,linux}/` | See section 7 |
+
+Every file is generated from `source/`. To change the logo, read `source/README.md`.
 
 The small-size version is drawn on a 16-pixel grid (3 px frame, 2 px seam, 6 px O), so it stays sharp at 16, 32 and 48 px. Don't scale the large master down for those sizes.
 
@@ -70,7 +76,25 @@ On photos, use the one-colour white or black version on a calm area.
 - Don't use colours outside the palette, or put Firuza on a busy background.
 - Don't use the large master below 48 px; use the small-size file.
 
-## 7. Source
+## 7. Platform icons
+
+| Platform | What we ship | Where it's used | Checked |
+|---|---|---|---|
+| iOS, iPadOS, macOS 26+ | `platforms/apple/AppIcon.icon`, an Icon Composer document. The shutters and the O are separate Liquid Glass layers. Fills: turquoise gradient, system dark in Dark mode, white glyph in Tinted. | iOS app (XcodeGen), macOS client (`build.sh`), Tauri macOS bundle | Rendered in all six appearances with `ictool`; compiled with `actool` (Xcode 27.2) |
+| macOS 13–15 | `platforms/apple/AppIcon.icns`, rendered by `actool` from the same `.icon` | Fallback in the macOS client and Tauri bundle | Compiled |
+| Android 8+ | Adaptive launcher icon (turquoise background, ivory foreground inside the 66 dp safe circle) | `android-client` launcher | `aapt2` compile |
+| Android 13+ | Monochrome layer for themed icons | Same | `aapt2` compile |
+| Android notifications | `ic_stat_orchardpane.xml`: white, alpha-only, 24-px grid cut | Screen-sharing service notification | `aapt2` compile |
+| Android 12+ splash | System splash uses the adaptive icon | Automatic | — |
+| Google Play | `play-store-icon-512.png` (full square; Play applies the mask) and `feature-graphic-1024x500.png` | Store listing | Size and format |
+| Windows 10/11 | `icon.ico`: 16, 24 and 32 px are tile-less pixel-grid cuts in Firuza mid; 48, 64 and 256 px are the tile | Taskbar, Start, installer, Explorer | Tauri NSIS bundle |
+| Windows Store / MSIX | `platforms/windows/msix/`: targetsize 16–256, plus light (`lightunplated`) and dark (`unplated`) taskbar variants, tiles, store logo, splash screen, and a manifest snippet | For a future MSIX package; NSIS and MSI use `icon.ico` | Sizes and names |
+| Linux | `platforms/linux/hicolor/`: 16–512 px PNG, scalable SVG and GNOME symbolic icon | Flatpak, deb or desktop entry | Sizes |
+| Web / PWA | `web/`: `favicon.ico`/`.svg`, Apple touch icon, 192/512 and maskable icons, manifest | Website | Pixel check at 16 px |
+
+Not covered: watchOS and visionOS. We don't ship apps there; each needs its own icon format.
+
+## 8. Source
 
 - All artwork is generated from one script, so the geometry is exact and repeatable. The symbol is a 256-unit square: frame 36–220, frame thickness 46, seam 12, O radius 30.
 - Presentation with mockups: `presentation/oyna-board.html` (PNG slides in `presentation/slides/`).

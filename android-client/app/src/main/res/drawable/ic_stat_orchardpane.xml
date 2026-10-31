@@ -1,21 +1,8 @@
-<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp"
-    android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <!-- Outer Rotated Pane Outline -->
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.5"
-        android:pathData="M 12,3 L 21,12 L 12,21 L 3,12 Z" />
-    <!-- Botanical Leaf / Stream Core -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M 7,17 C 8,11 11,8 17,7 C 16,13 13,16 7,17 Z" />
-    <path
-        android:strokeColor="#000000"
-        android:strokeWidth="1"
-        android:strokeLineCap="round"
-        android:pathData="M 7,17 L 17,7" />
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Oyna mark, 24-px grid cut (assets/brand/oyna/source/build_logo.py). Status-bar icons use alpha only. -->
+    <group android:scaleX="0.078125" android:scaleY="0.078125" android:translateX="2" android:translateY="2">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M0,0 H117.333 V42.667 H42.667 V213.333 H117.333 V256 H0 Z M256,0 V256 H138.667 V213.333 H213.333 V42.667 H138.667 V0 Z M117.333,75.744 V180.256 A53.333,53.333 0 1 1 117.333,75.744 Z M138.667,75.744 A53.333,53.333 0 1 1 138.667,180.256 Z"/>
+    </group>
 </vector>

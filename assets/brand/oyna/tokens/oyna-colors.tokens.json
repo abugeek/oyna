@@ -1,0 +1,31 @@
+{
+  "oyna": {
+    "color": {
+      "firuza": {
+        "$type": "color",
+        "$value": "#0E7872",
+        "$description": "Symbol on light backgrounds; app-icon tile"
+      },
+      "firuza-light": {
+        "$type": "color",
+        "$value": "#55C6BE",
+        "$description": "Symbol on dark backgrounds"
+      },
+      "firuza-mid": {
+        "$type": "color",
+        "$value": "#138C84",
+        "$description": "Tile-less taskbar and tray icons that sit on light and dark"
+      },
+      "night": {
+        "$type": "color",
+        "$value": "#0C141D",
+        "$description": "Wordmark on light backgrounds; dark canvas"
+      },
+      "ivory": {
+        "$type": "color",
+        "$value": "#F4EFE6",
+        "$description": "Wordmark on dark; mark on the turquoise tile"
+      }
+    }
+  }
+}
