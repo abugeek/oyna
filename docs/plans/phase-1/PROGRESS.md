@@ -36,7 +36,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [x] | 01-A2 HostPrompter seam | | `HostPrompter` + `CommandLinePrompter`; `swift test --filter HostPrompterTests` (11 tests) |
 | [x] | 01-A3 menu-bar app shell | | `xcodebuild` green; app launches, menu bar only, Start/Stop wired to the kit |
 | [x] | 01-A4 permissions onboarding | | one-time onboarding window, two preflight probes, `SMAppService` login item, `flock` on the shared identity, file log in `~/Library/Logs/Oyna Host` |
-| [ ] | 01-A5 pairing / clients / pause / stop UI | | |
+| [ ] | 01-A5 pairing / clients / pause / stop UI | | in review: `AppPrompter` (windows replace `osascript`), pairing offer window, trusted devices + Revoke, session banner, Pause/Resume via `PauseGate` |
 | [x] | 01-A6 start at login | | `SMAppService.mainApp` registered by onboarding; verified `.enabled` and a launchd-started host that listens on 5901 |
 
 ## Stage 3 — protocol

@@ -1,14 +1,39 @@
 import Foundation
 import OynaHostKit
 
+/// A viewer that is currently receiving this Mac's screen.
+public struct ViewerSession: Equatable, Identifiable {
+    public let peer: String
+    public let canControl: Bool
+    public let startedAt: Date
+
+    public var id: String { peer }
+
+    public init(peer: String, canControl: Bool, startedAt: Date = Date()) {
+        self.peer = peer
+        self.canControl = canControl
+        self.startedAt = startedAt
+    }
+
+    public var accessLabel: String { canControl ? "control" : "watch only" }
+}
+
 /// What the menu bar shows and what the engine object must support. Part A is
 /// an in-process adapter over OynaHostKit; Part B swaps in the Rust engine
 /// behind the same protocol (01-B1), so the UI never learns which one runs.
 public protocol HostEngine: AnyObject {
     var onChange: ((EngineStatus) -> Void)? { get set }
+    /// Session start/end, for the banner and the viewer count.
+    var onViewers: (([ViewerSession]) -> Void)? { get set }
     var status: EngineStatus { get }
+    var viewers: [ViewerSession] { get }
+    var isPaused: Bool { get }
+
     func start(_ configuration: EngineConfiguration) throws
     func stop()
+    func setPaused(_ paused: Bool)
+    /// Opens a two-minute pairing offer and returns when it expires.
+    func openPairingOffer() throws -> Date
 }
 
 public enum EngineStatus: Equatable {

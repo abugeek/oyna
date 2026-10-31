@@ -244,21 +244,59 @@ private func peerAddress(_ fd: Int32) -> String {
 public final class StreamServer {
     private let options: HostOptions
     private let prompter: HostPrompter
+    private let events: HostEvents?
+    private let pauseGate: PauseGate
     private let viewerLock = NSLock()
     private var activeViewers = 0
     private var pairedListener: PairedListener?
     private var coreListener: CoreListener?
+    private let deviceLock = NSLock()
     private var device: CoreDevice?
     private var approvals: ApprovalRelay?
     private let listenerLock = NSLock()
     private var listenerFD: Int32 = -1
     private var shuttingDown = false
 
-    /// - Parameter prompter: answers pairing and viewer questions; defaults to
-    ///   the terminal prompts built from `options`, which is what the CLI uses.
-    public init(options: HostOptions, prompter: HostPrompter? = nil) {
+    /// - Parameters:
+    ///   - prompter: answers pairing and viewer questions; defaults to the
+    ///     terminal prompts built from `options`, which is what the CLI uses.
+    ///   - events: told when a viewer session starts and ends; the menu-bar app
+    ///     draws its banner from these, the CLI passes nil.
+    ///   - pauseGate: shared switch that every live session checks per frame.
+    public init(options: HostOptions,
+                prompter: HostPrompter? = nil,
+                events: HostEvents? = nil,
+                pauseGate: PauseGate = PauseGate()) {
         self.options = options
         self.prompter = prompter ?? CommandLinePrompter(options: options)
+        self.events = events
+        self.pauseGate = pauseGate
+    }
+
+    /// Whether sharing is paused; the menu bar reads it to pick its title.
+    public var paused: Bool { pauseGate.isPaused }
+
+    /// Pauses or resumes every live session without dropping its connection.
+    /// Viewers keep the last frame they presented and get a `notice` saying why.
+    public func setPaused(_ paused: Bool) {
+        pauseGate.set(paused)
+        log(paused ? "host paused; viewers keep their last frame" : "host resumed")
+    }
+
+    /// Opens a two-minute pairing offer so another device can compare a code
+    /// now, rather than only at startup via `--pair-device`.
+    @discardableResult
+    public func openPairingOffer() throws -> Date {
+        // `run()` publishes the device from its own thread once the identity
+        // store is open, so this is read under the same lock it is written.
+        deviceLock.lock()
+        let opened = device
+        deviceLock.unlock()
+        guard let opened else { throw HostError.network("device identity is not open yet") }
+        let device = opened
+        let expiry = try device.openPairingOffer()
+        log("device pairing offer open until \(expiry)")
+        return expiry
     }
 
     public func run() throws {
@@ -284,7 +322,9 @@ public final class StreamServer {
             guard result == 0 else { throw HostError.network("cannot locate private listener") }
             let directory = options.deviceDir.map { URL(fileURLWithPath: $0) }
             let device = try CoreDevice(dataDir: directory)
+            deviceLock.lock()
             self.device = device
+            deviceLock.unlock()
             let approvals = ApprovalRelay(core: device)
             self.approvals = approvals
             if options.pairDevice {
@@ -350,7 +390,7 @@ public final class StreamServer {
                 continue
             }
 
-            let session = ClientSession(fd: clientFD, options: options, mediaToken: mediaToken, device: device, approvals: self.approvals, prompter: prompter)
+            let session = ClientSession(fd: clientFD, options: options, mediaToken: mediaToken, device: device, approvals: self.approvals, prompter: prompter, events: events, pauseGate: pauseGate)
             DispatchQueue.global(qos: .userInitiated).async {
                 session.run()
                 self.viewerLock.lock()
@@ -440,6 +480,14 @@ final class ClientSession {
     private let approvals: ApprovalRelay?
     private let peerKey: Data?
     private let prompter: HostPrompter
+    private let events: HostEvents?
+    private let pauseGate: PauseGate
+    /// Last pause state this viewer was told about, so a transition sends one
+    /// notice rather than one per frame.
+    private var announcedPause: Bool?
+    /// The peer name reported to `HostEvents`, and whether it was announced at
+    /// all, so a refused or failed handshake never produces a stray "ended".
+    private var announcedPeer: String?
 
     /// An authenticated OYN2 sender reads sealed client NACKs from its UDP
     /// socket, so the client can skip the TCP control stream for repairs.
@@ -457,12 +505,14 @@ final class ClientSession {
         log("OYN2 UDP uplink\(final ? " (session end)" : ""): \(accepted) NACKs accepted, \(rejected) datagrams rejected")
     }
 
-    init(fd: Int32, options: HostOptions, mediaToken: Data?, device: CoreDevice? = nil, approvals: ApprovalRelay? = nil, prompter: HostPrompter? = nil) {
+    init(fd: Int32, options: HostOptions, mediaToken: Data?, device: CoreDevice? = nil, approvals: ApprovalRelay? = nil, prompter: HostPrompter? = nil, events: HostEvents? = nil, pauseGate: PauseGate = PauseGate()) {
         self.fd = fd
         self.options = options
         self.mediaToken = mediaToken
         self.approvals = approvals
         self.prompter = prompter ?? CommandLinePrompter(options: options)
+        self.events = events
+        self.pauseGate = pauseGate
         let override = readPeerOverride(fd)
         self.peerOverride = override?.address
         self.proxyControl = override?.control ?? true
@@ -550,6 +600,9 @@ final class ClientSession {
             return
         }
 
+        let viewerName = peerOverride ?? peerAddress(fd)
+        announcedPeer = viewerName
+        events?.sessionStarted(peer: viewerName, canControl: !viewOnly)
         readLoop()
     }
 
@@ -702,6 +755,7 @@ final class ClientSession {
         encoder.onFrame = { [weak self] frame in
             guard let self = self else { return }
             self.framePacer?.noteEncoded()
+            if self.isPausedForViewer() { return }
             if self.sendEncoded(frame) {
                 self.stats.record(bytes: frame.count, keyframe: frame.keyframe)
             }
@@ -1371,5 +1425,26 @@ final class ClientSession {
 
         close(fd)
         log("client disconnected")
+        if let announcedPeer {
+            events?.sessionEnded(peer: announcedPeer)
+            self.announcedPeer = nil
+        }
+    }
+
+    /// True while the host has paused sharing. Sends one `notice` per
+    /// transition so the viewer can show "paused by the host" instead of
+    /// silently freezing.
+    private func isPausedForViewer() -> Bool {
+        let paused = pauseGate.isPaused
+        guard pauseChanged(to: paused) else { return paused }
+        sendPacket(type: .notice, flags: 0,
+                   payload: Data((paused ? "Sharing paused by the host" : "Sharing resumed").utf8))
+        return paused
+    }
+
+    private func pauseChanged(to paused: Bool) -> Bool {
+        guard announcedPause != paused else { return false }
+        announcedPause = paused
+        return true
     }
 }

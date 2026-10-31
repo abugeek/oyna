@@ -28,9 +28,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     let loginItem = LoginItem()
     let model = HostModel()
     private var onboardingWindow: NSWindow?
+    private let banner = SessionBanner()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LogFile.redirect()
+
+        model.onViewersChanged = { [weak self] in self?.refreshBanner() }
+        AppPrompter.shared.willPrompt = { NSApp.activate(ignoringOtherApps: true) }
+
         if !probe.hasOnboarded {
             showOnboarding()
             return
@@ -70,6 +75,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         onboardingWindow?.close()
         onboardingWindow = nil
     }
+
+    func pairDevice() {
+        model.pairDevice()
+    }
+
+    func showTrustedDevices() {
+        model.showTrustedDevices()
+    }
+
+    /// Redraws the floating banner: shown for the first viewer, hidden when
+    /// the last one leaves, and never while the host is stopped.
+    private func refreshBanner() {
+        banner.update(viewers: model.viewers,
+                      isPaused: model.isPaused,
+                      onPause: { [weak self] in self?.model.togglePause() },
+                      onStop: { [weak self] in self?.model.stop() })
+    }
 }
 
 /// Menu-bar state and the two permission probes the menu reports. The probes
@@ -78,13 +100,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 @MainActor
 final class HostModel: ObservableObject {
     @Published private(set) var status: EngineStatus = .stopped
+    @Published private(set) var viewers: [ViewerSession] = []
+    @Published private(set) var isPaused = false
     @Published private(set) var screenRecordingGranted = CGPreflightScreenCaptureAccess()
     @Published private(set) var accessibilityGranted = AXIsProcessTrusted()
     @Published var port: String = "5901" {
         didSet { port = port.filter(\.isNumber) }
     }
 
-    private let engine: HostEngine = SwiftKitEngine()
+    /// Called after the viewer list changes so the delegate can redraw the
+    /// banner; kept out of `Published` because the banner is AppKit.
+    var onViewersChanged: (() -> Void)?
+
+    private let engine: SwiftKitEngine = SwiftKitEngine()
     private var configuration = EngineConfiguration(deviceDirectory: HostIdentity.defaultDeviceDirectory())
     private let storeLock: DeviceStoreLock
 
@@ -93,6 +121,12 @@ final class HostModel: ObservableObject {
         engine.onChange = { [weak self] status in
             guard let self else { return }
             self.status = status
+            self.isPaused = self.engine.isPaused
+        }
+        engine.onViewers = { [weak self] viewers in
+            guard let self else { return }
+            self.viewers = viewers
+            self.onViewersChanged?()
         }
     }
 
@@ -103,10 +137,16 @@ final class HostModel: ObservableObject {
 
     var statusSymbol: String {
         switch status {
-        case .running: return "menubar.rectangle"
+        case .running: return isPaused ? "pause.circle" : "menubar.rectangle"
         case .failed: return "exclamationmark.triangle"
         case .stopped: return "menubar.rectangle"
         }
+    }
+
+    var viewerSummary: String {
+        guard !viewers.isEmpty else { return "No one is watching" }
+        if viewers.count == 1 { return "\(viewers[0].peer) is watching" }
+        return "\(viewers.count) viewers"
     }
 
     var permissionsSummary: String {
@@ -128,6 +168,7 @@ final class HostModel: ObservableObject {
         do {
             try storeLock.acquire()
             try engine.start(configuration)
+            isPaused = engine.isPaused
         } catch {
             storeLock.release()
             log("app: start failed: \(error)")
@@ -139,11 +180,50 @@ final class HostModel: ObservableObject {
         log("app: stopping host")
         engine.stop()
         storeLock.release()
+        isPaused = false
+        viewers = []
         status = .stopped
+        onViewersChanged?()
     }
 
     func toggle() {
         isRunning ? stop() : start()
+    }
+
+    func pause() {
+        engine.setPaused(true)
+        isPaused = true
+        onViewersChanged?()
+    }
+
+    func resume() {
+        engine.setPaused(false)
+        isPaused = false
+        onViewersChanged?()
+    }
+
+    func togglePause() {
+        isPaused ? resume() : pause()
+    }
+
+    /// Opens a two-minute pairing offer and shows a window while it lasts, so
+    /// the person knows the offer is live without opening a terminal.
+    func pairDevice() {
+        do {
+            let expiry = try engine.openPairingOffer()
+            PairingWindowController.shared.show(expiresAt: expiry)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Could not start pairing"
+            alert.informativeText = "\(error)"
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+        }
+    }
+
+    func showTrustedDevices() {
+        TrustedDevicesWindowController.shared.show(directory: configuration.deviceDirectory)
     }
 
     func openScreenRecordingSettings() {

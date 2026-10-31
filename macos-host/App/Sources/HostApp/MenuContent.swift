@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct MenuContent: View {
     @ObservedObject var model: HostModel
@@ -7,6 +8,9 @@ struct MenuContent: View {
     var body: some View {
         Text(model.status.label)
         Text(model.permissionsSummary)
+        if !model.viewers.isEmpty {
+            Text(model.viewerSummary)
+        }
 
         Divider()
 
@@ -18,14 +22,22 @@ struct MenuContent: View {
         }
 
         if model.isRunning {
-            Button("Stop Host") { model.stop() }
+            Button(model.isPaused ? "Resume Sharing" : "Pause Sharing") { model.togglePause() }
+            Button("Pair a Device…") { model.pairDevice() }
+            Button("Trusted Devices…") { model.showTrustedDevices() }
+            Divider()
+            Button("Stop Sharing") { model.stop() }
             Text("Port \(model.port)")
         } else {
             HStack {
-                TextField("Port", text: $model.port)
+                TextField("Port", text: Binding(get: { model.port },
+                                                set: { model.port = $0 }))
                     .frame(width: 70)
-                Button("Start Host") { model.start() }
+                Button("Start Sharing") { model.start() }
             }
+            Button("Pair a Device…") { model.pairDevice() }
+                .disabled(!model.isRunning)
+            Button("Trusted Devices…") { model.showTrustedDevices() }
         }
 
         Divider()
