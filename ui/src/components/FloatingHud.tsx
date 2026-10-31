@@ -104,7 +104,7 @@ export const FloatingHud: FC<Props> = ({
       }}
     >
       {/* Machine switcher pills */}
-      <div style={{ display: "flex", gap: 4, borderRight: "1px solid #334155", paddingRight: 8 }}>
+      <div style={{ display: "flex", gap: 4, borderRight: "1px solid var(--border)", paddingRight: 8 }}>
         {peers.map((peer) => {
           const isActive = peer.id === activePeer?.id;
           return (
@@ -112,11 +112,11 @@ export const FloatingHud: FC<Props> = ({
               key={peer.id}
               onClick={() => onSelectPeer(peer.id)}
               style={{
-                background: isActive ? "#3b82f6" : "rgba(30, 41, 59, 0.6)",
+                background: isActive ? "var(--accent)" : "rgba(30, 41, 59, 0.6)",
                 border: "none",
                 borderRadius: 16,
                 padding: "3px 10px",
-                color: isActive ? "#ffffff" : "#94a3b8",
+                color: isActive ? "#ffffff" : "var(--text-secondary)",
                 fontSize: 11,
                 fontWeight: 600,
                 cursor: "pointer",
@@ -130,17 +130,17 @@ export const FloatingHud: FC<Props> = ({
       </div>
 
       {/* Layout selector */}
-      <div style={{ display: "flex", gap: 3, borderRight: "1px solid #334155", paddingRight: 8 }}>
+      <div style={{ display: "flex", gap: 3, borderRight: "1px solid var(--border)", paddingRight: 8 }}>
         {(["1x1", "1x2", "2x2", "pip"] as const).map((l) => (
           <button
             key={l}
             onClick={() => onSelectLayout(l)}
             style={{
               background: layoutMode === l ? "#1e293b" : "transparent",
-              border: layoutMode === l ? "1px solid #3b82f6" : "1px solid transparent",
+              border: layoutMode === l ? "1px solid var(--accent)" : "1px solid transparent",
               borderRadius: 6,
               padding: "2px 6px",
-              color: layoutMode === l ? "#60a5fa" : "#64748b",
+              color: layoutMode === l ? "var(--accent)" : "var(--text-muted)",
               fontSize: 10,
               fontWeight: 700,
               cursor: "pointer",
@@ -221,7 +221,7 @@ export const FloatingHud: FC<Props> = ({
           }}
           title={t.hud.snapshot}
         >
-          📷 {t.hud.snapshot}
+           {t.hud.snapshot}
         </button>
       )}
 
@@ -248,7 +248,7 @@ export const FloatingHud: FC<Props> = ({
 
 const actionBtnStyle: React.CSSProperties = {
   background: "rgba(30, 41, 59, 0.7)",
-  border: "1px solid #334155",
+  border: "1px solid var(--border)",
   borderRadius: 14,
   padding: "3px 9px",
   color: "#cbd5e1",

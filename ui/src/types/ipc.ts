@@ -24,6 +24,8 @@ export interface SavedPeerProfile {
 }
 
 export interface PeerDevice {
+  /** Found during the most recent successful discovery scan. */
+  discovered?: boolean;
   id: string;
   name: string;
   host: string;

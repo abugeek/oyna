@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "OrchardPane — Unified Remote Desktop & Screen Sharing Studio",
+        "title": "OrchardPane",
         "width": 1600,
         "height": 960,
         "minWidth": 1024,

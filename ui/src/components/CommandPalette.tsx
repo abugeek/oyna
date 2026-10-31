@@ -157,7 +157,7 @@ export const CommandPalette: FC<Props> = ({
             id: "action-snapshot",
             title: t.commands.captureSnapshot,
             category: t.commands.actionsCategory,
-            shortcut: "📷",
+            shortcut: "",
             run: onTakeSnapshot,
           },
         ]
@@ -226,7 +226,7 @@ export const CommandPalette: FC<Props> = ({
         style={{
           width: 580,
           maxHeight: "68vh",
-          background: "#0f1420",
+          background: "var(--bg-sidebar)",
           border: "1px solid #2a354d",
           borderRadius: 12,
           boxShadow: "0 25px 60px rgba(0,0,0,0.7)",
@@ -236,7 +236,7 @@ export const CommandPalette: FC<Props> = ({
         }}
       >
         <div style={{ display: "flex", alignItems: "center", padding: "12px 16px", borderBottom: "1px solid #1e2638" }}>
-          <span style={{ fontSize: 16, marginRight: 10, color: "#60a5fa" }}>🔍</span>
+          <span style={{ fontSize: 16, marginRight: 10, color: "var(--accent)" }}></span>
           <input
             autoFocus
             type="text"
@@ -253,14 +253,14 @@ export const CommandPalette: FC<Props> = ({
               fontSize: 14,
             }}
           />
-          <span style={{ fontSize: 11, color: "#64748b", background: "#1a2233", padding: "2px 6px", borderRadius: 4 }}>
+          <span style={{ fontSize: 11, color: "var(--text-muted)", background: "#1a2233", padding: "2px 6px", borderRadius: 4 }}>
             {t.commands.escToClose}
           </span>
         </div>
 
         <div style={{ flex: 1, overflowY: "auto", padding: 8 }}>
           {filtered.length === 0 ? (
-            <div style={{ padding: 24, textAlign: "center", color: "#64748b", fontSize: 13 }}>
+            <div style={{ padding: 24, textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>
               {t.commands.noCommandsFound}
             </div>
           ) : (
@@ -292,8 +292,8 @@ export const CommandPalette: FC<Props> = ({
                         fontSize: 10,
                         textTransform: "uppercase",
                         letterSpacing: 0.5,
-                        background: isSelected ? "#3b82f6" : "#222c40",
-                        color: isSelected ? "#ffffff" : "#94a3b8",
+                        background: isSelected ? "var(--accent)" : "#222c40",
+                        color: isSelected ? "#ffffff" : "var(--text-secondary)",
                         padding: "2px 6px",
                         borderRadius: 4,
                         fontWeight: 600,
@@ -304,7 +304,7 @@ export const CommandPalette: FC<Props> = ({
                     <span style={{ fontSize: 13, fontWeight: 500 }}>{cmd.title}</span>
                   </div>
                   {cmd.shortcut && (
-                    <span style={{ fontSize: 11, color: isSelected ? "#93c5fd" : "#64748b", fontFamily: "monospace" }}>
+                    <span style={{ fontSize: 11, color: isSelected ? "#93c5fd" : "var(--text-muted)", fontFamily: "monospace" }}>
                       {cmd.shortcut}
                     </span>
                   )}

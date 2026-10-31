@@ -1,3 +1,4 @@
+import { AudioIcon, FullscreenIcon } from "../design/icons";
 import { useCallback, useEffect, useRef, useState, type FC, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { toLengthPrefixed } from "../lib/hevc";
@@ -84,6 +85,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
   const pendingEncodedRef = useRef<Array<{ timestamp: number; keyframe: boolean; data: Uint8Array }>>([]);
   const heldKeysRef = useRef(new Map<string, string | null>());
   const buttonsRef = useRef(0);
+  const lastPointerRef = useRef({x: 0, y: 0});
   const streamInfoRef = useRef<OrchardStreamInfo | null>(null);
   const pendingFrameRef = useRef<VideoFrame | null>(null);
   const rafScheduledRef = useRef(false);
@@ -407,6 +409,26 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
     };
   }, [peer.host, peer.port, streamId, pairingCode, renderPendingFrame, attempt]);
 
+  const releaseInput = useCallback(() => {
+    for (const [domCode, keyChar] of heldKeysRef.current) {
+      void ipc("send_orchard_key", {domCode, keyChar, down:false, streamId}).catch(warnOnReject("release_key"));
+    }
+    heldKeysRef.current.clear();
+    if (buttonsRef.current) {
+      buttonsRef.current = 0;
+      void ipc("send_orchard_pointer", {...lastPointerRef.current,buttons:0,action:2,scrollX:0,scrollY:0,streamId}).catch(warnOnReject("release_pointer"));
+    }
+    if (document.pointerLockElement === canvasRef.current) {
+      document.exitPointerLock();
+      void ipc("set_viewport_capture_active", {active:false}).catch(warnOnReject("release_capture"));
+    }
+  }, [streamId]);
+  useEffect(() => { if (!focused) releaseInput(); }, [focused, releaseInput]);
+  useEffect(() => {
+    window.addEventListener("blur", releaseInput);
+    return () => { window.removeEventListener("blur", releaseInput); releaseInput(); };
+  }, [releaseInput]);
+
   // Input Handling: Pointer
   const handlePointerDown = (e: ReactMouseEvent<HTMLCanvasElement>) => {
     onFocus?.();
@@ -461,6 +483,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
 
   const sendPointer = (e: ReactMouseEvent<HTMLCanvasElement>, action: number) => {
     const { x, y } = pointerPosition(e.clientX, e.clientY);
+    lastPointerRef.current = {x, y};
 
     void ipc("send_orchard_pointer", {
       x,
@@ -475,6 +498,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
 
   const handleWheel = (e: ReactWheelEvent<HTMLCanvasElement>) => {
     const { x, y } = pointerPosition(e.clientX, e.clientY);
+    lastPointerRef.current = {x, y};
 
     void ipc("send_orchard_pointer", {
       x,
@@ -526,6 +550,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
       onFocus={onFocus}
       onKeyDown={handleKeyDown}
       onKeyUp={handleKeyUp}
+      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) releaseInput(); }}
       style={{
         position: "relative",
         width: "100%",
@@ -534,7 +559,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         overflow: "hidden",
         display: "flex",
         flexDirection: "column",
-        outline: focused ? "1px solid #3b82f6" : "none",
+        outline: focused ? "1px solid var(--accent)" : "none",
       }}
     >
       {/* Top Floating Control Bar */}
@@ -558,14 +583,14 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               padding: "4px 10px",
               borderRadius: 6,
               background: "rgba(15, 23, 42, 0.85)",
-              border: "1px solid rgba(59, 130, 246, 0.3)",
+              border: "1px solid var(--border)",
               color: "#e2e8f0",
               fontSize: 12,
               fontWeight: 600,
-              backdropFilter: "blur(6px)",
+
             }}
           >
-            {peer.osKind === "macos" ? "🍎" : peer.osKind === "windows" ? "🪟" : "🖥️"} {peer.name}
+            {peer.osKind === "macos" ? "" : peer.osKind === "windows" ? "" : ""} {peer.name}
           </span>
 
           {/* Mode Switcher */}
@@ -575,13 +600,13 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               padding: "4px 12px",
               borderRadius: 6,
               border: "1px solid",
-              borderColor: mode === "game" ? "#ec4899" : "#3b82f6",
+              borderColor: mode === "game" ? "var(--accent)" : "var(--accent)",
               background: mode === "game" ? "rgba(236, 72, 153, 0.25)" : "rgba(59, 130, 246, 0.2)",
-              color: mode === "game" ? "#f472b6" : "#60a5fa",
+              color: mode === "game" ? "var(--accent)" : "var(--accent)",
               fontSize: 11,
               fontWeight: 700,
               cursor: "pointer",
-              backdropFilter: "blur(6px)",
+
               display: "flex",
               alignItems: "center",
               gap: 5,
@@ -598,7 +623,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               borderRadius: 6,
               background: "rgba(15, 23, 42, 0.8)",
               border: "1px solid #1e293b",
-              color: "#94a3b8",
+              color: "var(--text-secondary)",
               fontSize: 11,
               fontFamily: "monospace",
             }}
@@ -628,7 +653,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               }}
               title={`${t.hud.activeController}: ${activeGamepadName}`}
             >
-              🎮 {t.hud.activeController}
+               {t.hud.activeController}
             </span>
           )}
 
@@ -640,15 +665,15 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                 padding: "4px 8px",
                 borderRadius: 6,
                 background: audioEnabled ? "rgba(16, 185, 129, 0.2)" : "rgba(15, 23, 42, 0.8)",
-                border: audioEnabled ? "1px solid #10b981" : "1px solid #334155",
-                color: audioEnabled ? "#34d399" : "#94a3b8",
+                border: audioEnabled ? "1px solid var(--accent)" : "1px solid var(--border)",
+                color: audioEnabled ? "#34d399" : "var(--text-secondary)",
                 fontSize: 12,
                 cursor: "pointer",
-                backdropFilter: "blur(6px)",
+
               }}
-              title={audioEnabled ? t.hud.muted : t.hud.audio}
+              aria-label={t.hud.audio} aria-pressed={audioEnabled} title={t.hud.audio}
             >
-              {audioEnabled ? "🔊" : "🔇"}
+              <AudioIcon muted={!audioEnabled} />
             </button>
           )}
 
@@ -659,15 +684,15 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               padding: "4px 8px",
               borderRadius: 6,
               background: showHud ? "rgba(59, 130, 246, 0.25)" : "rgba(15, 23, 42, 0.8)",
-              border: showHud ? "1px solid #3b82f6" : "1px solid #334155",
-              color: showHud ? "#93c5fd" : "#94a3b8",
+              border: showHud ? "1px solid var(--accent)" : "1px solid var(--border)",
+              color: showHud ? "#93c5fd" : "var(--text-secondary)",
               fontSize: 11,
               cursor: "pointer",
-              backdropFilter: "blur(6px)",
+
             }}
             title={t.hud.stats}
           >
-            📊 {t.hud.stats}
+             {t.hud.stats}
           </button>
 
           {/* Fullscreen Button */}
@@ -678,15 +703,15 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                 padding: "4px 8px",
                 borderRadius: 6,
                 background: "rgba(15, 23, 42, 0.8)",
-                border: "1px solid #334155",
+                border: "1px solid var(--border)",
                 color: "#e2e8f0",
                 fontSize: 12,
                 cursor: "pointer",
-                backdropFilter: "blur(6px)",
+
               }}
-              title={isFullscreen ? t.hud.exitFullscreen : t.hud.toggleFullscreen}
+              aria-label={isFullscreen ? t.hud.exitFullscreen : t.hud.toggleFullscreen} title={isFullscreen ? t.hud.exitFullscreen : t.hud.toggleFullscreen}
             >
-              ⛶
+              <FullscreenIcon />
             </button>
           )}
 
@@ -702,7 +727,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                 color: "#fca5a5",
                 fontSize: 12,
                 cursor: "pointer",
-                backdropFilter: "blur(6px)",
+
               }}
               title={t.session.closeStream}
             >
@@ -738,7 +763,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
         />
 
         {status !== "live" && (
-          <div style={{ color: "#94a3b8", fontSize: 13, display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+          <div style={{ color: "var(--text-secondary)", fontSize: 13, display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
             {status === "connecting" && (
               <>
                 <div style={{ fontSize: 24 }}>⏳</div>
@@ -749,7 +774,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               const friendly = explainConnectError(statusMessage, peer.host);
               return (
                 <>
-                  <div style={{ fontSize: 24 }}>⚠️</div>
+                  <div style={{ fontSize: 24 }}></div>
                   <div style={{ color: "#f87171", fontWeight: 600 }}>{friendly.title}</div>
                   <div style={{ maxWidth: 360, textAlign: "center", lineHeight: 1.5 }}>{friendly.hint}</div>
                   <div style={{ display: "flex", gap: 8 }}>
@@ -769,7 +794,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
                         padding: "6px 14px",
                         background: "#1e293b",
                         color: "#fff",
-                        border: "1px solid #334155",
+                        border: "1px solid var(--border)",
                         borderRadius: 6,
                         cursor: "pointer",
                       }}
@@ -792,14 +817,14 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               padding: "6px 14px",
               borderRadius: 8,
               background: "rgba(15, 23, 42, 0.85)",
-              border: "1px solid rgba(236, 72, 153, 0.4)",
-              color: "#f472b6",
+              border: "1px solid var(--border)",
+              color: "var(--accent)",
               fontSize: 12,
               pointerEvents: "none",
-              backdropFilter: "blur(6px)",
+
             }}
           >
-            🎮 Click canvas to capture mouse for gaming. Press Esc to release.
+             Click canvas to capture mouse for gaming. Press Esc to release.
           </div>
         )}
 
@@ -812,7 +837,7 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               right: 16,
               background: "rgba(8, 12, 20, 0.92)",
               border: "1px solid #1e293b",
-              boxShadow: "0 10px 30px rgba(0,0,0,0.8), 0 0 0 1px rgba(59, 130, 246, 0.3)",
+              boxShadow: "0 10px 30px rgba(0,0,0,0.8), 0 0 0 1px var(--border)",
               borderRadius: 12,
               padding: "16px",
               fontSize: 11,
@@ -829,11 +854,11 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
           >
             {/* Header */}
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid #1e293b", paddingBottom: 8 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 12, color: "#38bdf8" }}>
-                <span>⚡</span>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 12, color: "var(--accent)" }}>
+                <span></span>
                 <span>PERFORMANCE PROFILER</span>
               </div>
-              <span style={{ fontSize: 10, color: "#64748b" }}>F3 to toggle</span>
+              <span style={{ fontSize: 10, color: "var(--text-muted)" }}>F3 to toggle</span>
             </div>
 
             {/* Estimated Glass-to-Glass Metric Card */}
@@ -843,44 +868,44 @@ export const UnifiedStreamPlayer: FC<UnifiedStreamPlayerProps> = ({
               const decodeMs = decodeLatencyMs;
               const totalMs = hostMs !== null && decodeMs !== null
                 ? Math.round((hostMs + netMs + decodeMs) * 10) / 10 : null;
-              const gradeColor = totalMs === null ? "#94a3b8" : totalMs < 16 ? "#10b981" : totalMs < 30 ? "#3b82f6" : "#f59e0b";
+              const gradeColor = totalMs === null ? "var(--text-secondary)" : totalMs < 16 ? "var(--accent)" : totalMs < 30 ? "var(--accent)" : "#f59e0b";
               return (
                 <div style={{ background: "#040711", padding: 10, borderRadius: 8, border: `1px solid ${gradeColor}40` }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6 }}>
-                    <span style={{ color: "#94a3b8", fontSize: 10, textTransform: "uppercase" }}>Estimated encode + network + decode</span>
+                    <span style={{ color: "var(--text-secondary)", fontSize: 10, textTransform: "uppercase" }}>Estimated encode + network + decode</span>
                     <span style={{ color: gradeColor, fontWeight: 800, fontSize: 16 }}>{totalMs === null ? "—" : `${totalMs} ms`}</span>
                   </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 8px", fontSize: 10, color: "#94a3b8" }}>
-                    <div>🖥️ Host Encode: <strong style={{ color: "#f8fafc" }}>{hostMs === null ? "—" : `${hostMs}ms`}</strong></div>
-                    <div>🌐 Network RTT: <strong style={{ color: "#f8fafc" }}>{rttMsVal > 0 ? `${rttMsVal}ms` : "Unmeasured"}</strong></div>
-                    <div>⚡ Client Decode: <strong style={{ color: "#f8fafc" }}>{decodeMs === null ? "—" : `${decodeMs}ms`}</strong></div>
-                    <div>🎯 Display latency: <strong style={{ color: "#f8fafc" }}>Unmeasured</strong></div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 8px", fontSize: 10, color: "var(--text-secondary)" }}>
+                    <div> Host Encode: <strong style={{ color: "var(--text-primary)" }}>{hostMs === null ? "—" : `${hostMs}ms`}</strong></div>
+                    <div> Network RTT: <strong style={{ color: "var(--text-primary)" }}>{rttMsVal > 0 ? `${rttMsVal}ms` : "Unmeasured"}</strong></div>
+                    <div> Client Decode: <strong style={{ color: "var(--text-primary)" }}>{decodeMs === null ? "—" : `${decodeMs}ms`}</strong></div>
+                    <div> Display latency: <strong style={{ color: "var(--text-primary)" }}>Unmeasured</strong></div>
                   </div>
                 </div>
               );
             })()}
 
             {/* Technical Parameters */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 10, color: "#94a3b8" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 10, color: "var(--text-secondary)" }}>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Received frames / sec:</span>
-                <strong style={{ color: "#f8fafc" }}>{fpsVal} · {streamInfo ? `${streamInfo.width}×${streamInfo.height}` : `${peer.width}×${peer.height}`}</strong>
+                <strong style={{ color: "var(--text-primary)" }}>{fpsVal} · {streamInfo ? `${streamInfo.width}×${streamInfo.height}` : `${peer.width}×${peer.height}`}</strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Codec & Protocol:</span>
-                <strong style={{ color: "#f8fafc" }}>{`${streamInfo?.codec?.toUpperCase() || "Unknown"} · ${streamInfo?.transport?.toUpperCase() || "Unknown"}`}</strong>
+                <strong style={{ color: "var(--text-primary)" }}>{`${streamInfo?.codec?.toUpperCase() || "Unknown"} · ${streamInfo?.transport?.toUpperCase() || "Unknown"}`}</strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Active Mode:</span>
-                <strong style={{ color: mode === "game" ? "#ec4899" : "#3b82f6" }}>{mode.toUpperCase()} PRESET</strong>
+                <strong style={{ color: mode === "game" ? "var(--accent)" : "var(--accent)" }}>{mode.toUpperCase()} PRESET</strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Gamepad Forwarding:</span>
-                <strong style={{ color: activeGamepadName ? "#c084fc" : "#64748b" }}>{activeGamepadName ? "Active" : "None"}</strong>
+                <strong style={{ color: activeGamepadName ? "#c084fc" : "var(--text-muted)" }}>{activeGamepadName ? "Active" : "None"}</strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Packet Loss:</span>
-                <strong style={{ color: streamMetrics?.packetLossPct == null ? "#94a3b8" : streamMetrics.packetLossPct > 1 ? "#ef4444" : "#10b981" }}>
+                <strong style={{ color: streamMetrics?.packetLossPct == null ? "var(--text-secondary)" : streamMetrics.packetLossPct > 1 ? "#ef4444" : "var(--accent)" }}>
                   {streamMetrics?.packetLossPct != null ? `${streamMetrics.packetLossPct.toFixed(1)}%` : "Unmeasured"}
                 </strong>
               </div>

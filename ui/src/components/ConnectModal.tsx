@@ -1,5 +1,6 @@
 import { useState, type FC, type FormEvent } from "react";
 import { useI18n } from "../design/i18n";
+import { Modal } from "./Modal";
 import { OrchardMark } from "../design/BrandLogo";
 
 /** Port an OrchardStream host listens on unless told otherwise. */
@@ -46,25 +47,25 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
   const isReconnecting = Boolean(initial?.name);
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.72)", display: "grid", placeItems: "center", zIndex: 100 }}>
+    <Modal titleId="connection-dialog-title" onClose={onClose}>
       <form
         onSubmit={handleSubmit}
-        style={{ width: 440, background: "#121723", border: "1px solid #283147", borderRadius: 12, padding: 22, display: "flex", flexDirection: "column", gap: 14 }}
+        className="connection-dialog"
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <OrchardMark size={26} />
-          <div style={{ fontSize: 16, fontWeight: 700 }}>
+          <h2 id="connection-dialog-title" style={{ fontSize: 22, fontWeight: 600 }}>
             {isReconnecting ? `${t.modal.connectToPeer} ${initial?.name}` : t.modal.connectTitle}
-          </div>
+          </h2>
         </div>
-        <div style={{ fontSize: 12, color: "#9ca3af", lineHeight: 1.45 }}>
+        <div style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.45 }}>
           {t.modal.connectDesc}
         </div>
 
         <div>
-          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>{t.modal.deviceLabel}</label>
+          <label style={{ fontSize: 14, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>{t.modal.deviceLabel}</label>
           <input
-            value={name}
+            id="connect-name" aria-label={t.modal.deviceLabel} value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder={t.modal.deviceLabelPlaceholder}
           />
@@ -72,19 +73,19 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
 
         <div style={{ display: "flex", gap: 10 }}>
           <div style={{ flex: 1 }}>
-            <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>{t.modal.hostnameOrIp}</label>
+            <label style={{ fontSize: 14, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>{t.modal.hostnameOrIp}</label>
             <input
-              value={host}
+              id="connect-host" aria-label={t.modal.hostnameOrIp} value={host}
               onChange={(e) => setHost(e.target.value)}
               placeholder={t.modal.hostnamePlaceholder}
               required
             />
           </div>
           <div style={{ width: 90 }}>
-            <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>{t.modal.port}</label>
+            <label style={{ fontSize: 14, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>{t.modal.port}</label>
             <input
               type="number"
-              value={port}
+              id="connect-port" aria-label={t.modal.port} value={port}
               onChange={(e) => setPort(Number(e.target.value))}
               required
             />
@@ -92,19 +93,19 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
         </div>
 
         <div>
-          <label style={{ fontSize: 11, color: "#9ca3af", display: "block", marginBottom: 4 }}>
+          <label style={{ fontSize: 14, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>
             {t.modal.pairingCode}
           </label>
           <input
             type="password"
-            value={password}
+            id="connect-password" aria-label={t.modal.pairingCode} value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder={t.modal.passwordPlaceholder}
           />
         </div>
 
         {error && (
-          <div style={{ padding: 10, borderRadius: 8, background: "rgba(239,68,68,0.16)", border: "1px solid #ef4444", color: "#fca5a5", fontSize: 12 }}>
+          <div role="alert" style={{ padding: 10, borderRadius: 8, background: "rgba(239,68,68,0.16)", border: "1px solid #ef4444", color: "#fca5a5", fontSize: 12 }}>
             {error}
           </div>
         )}
@@ -116,6 +117,6 @@ export const ConnectModal: FC<Props> = ({ initial, onClose, onSubmit }) => {
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 };
