@@ -291,6 +291,7 @@ async fn handle_connection(
                     &args,
                     slot.is_some(),
                     Some(&session.media_secret),
+                    Some(&session.media_nonce),
                     view_only,
                 )
                 .await
@@ -310,6 +311,7 @@ async fn handle_connection(
                     &args,
                     slot.is_some(),
                     Some(&legacy.token),
+                    None,
                     false,
                 )
                 .await
@@ -345,11 +347,12 @@ async fn handle_connection(
             &args,
             slot.is_some(),
             Some(identity.pairing_key().token()),
+            None,
             false,
         )
         .await
     } else {
-        admit_and_serve(stream, peer, &args, slot.is_some(), None, false).await
+        admit_and_serve(stream, peer, &args, slot.is_some(), None, None, false).await
     }
 }
 
@@ -361,6 +364,7 @@ async fn admit_and_serve<S>(
     args: &HostArgs,
     has_slot: bool,
     media_token: Option<&[u8; 32]>,
+    media_nonce: Option<&[u8; orchardpane_transport::SESSION_NONCE_LEN]>,
     force_view_only: bool,
 ) -> Result<(), String>
 where
@@ -373,7 +377,7 @@ where
         return reject_with(stream, peer, ACK_STATUS_BUSY).await;
     };
     access.view_only |= force_view_only;
-    serve_client(stream, peer, args, access, media_token).await
+    serve_client(stream, peer, args, access, media_token, media_nonce).await
 }
 
 /// Reads the new client's hello and answers with the protocol's busy status
@@ -511,6 +515,7 @@ async fn serve_client<S>(
     args: &HostArgs,
     access: ViewerAccess,
     media_token: Option<&[u8; 32]>,
+    media_nonce: Option<&[u8; orchardpane_transport::SESSION_NONCE_LEN]>,
 ) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -619,16 +624,21 @@ where
     }
     // A client that asked for per-session keys gets a fresh nonce; the ack carries it
     // inside the pinned TLS channel. Older clients keep the token-only key.
+    // A device session already has both halves from the TLS exporter, so its
+    // nonce is the one the client will use, not a new one.
     let session_nonce = if media_token.is_some() && hello.use_udp() && hello.wants_session_keys() {
-        match orchardpane_transport::new_session_nonce() {
-            Ok(nonce) => Some(nonce),
-            Err(error) => {
-                tracing::warn!(
-                    ?error,
-                    "session nonce unavailable; using the pairing-token key"
-                );
-                None
-            }
+        match media_nonce {
+            Some(nonce) => Some(*nonce),
+            None => match orchardpane_transport::new_session_nonce() {
+                Ok(nonce) => Some(nonce),
+                Err(error) => {
+                    tracing::warn!(
+                        ?error,
+                        "session nonce unavailable; using the pairing-token key"
+                    );
+                    None
+                }
+            },
         }
     } else {
         None

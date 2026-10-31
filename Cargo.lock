@@ -3149,6 +3149,8 @@ dependencies = [
  "dirs 5.0.1",
  "keyring",
  "orchardpane-bonjour-discovery",
+ "orchardpane-core",
+ "orchardpane-device",
  "orchardpane-input-injector",
  "orchardpane-mac-input-bridge",
  "orchardpane-orchard-stream",

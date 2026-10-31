@@ -150,6 +150,7 @@ async fn two_devices_pair_by_comparing_then_open_sessions() {
         panic!("expected a session");
     };
     assert_eq!(session.media_secret, secrets.media_secret);
+    assert_eq!(session.media_nonce, secrets.media_nonce);
     assert_eq!(session.peer.name, "Laptop");
     assert!(session.peer.permissions.contains(Permissions::ALL_PERSONAL));
     assert_eq!(

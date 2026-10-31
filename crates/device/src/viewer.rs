@@ -7,7 +7,7 @@ use std::time::Duration;
 use orchardpane_core::{
     client_config, pairing_channel_binding, pairing_server_name, peer_public_key, server_name,
     session_keys, DeviceKind, Message, PairedPeer, PairingSession, PeerPolicy, PeerVerification,
-    Platform,
+    Platform, SESSION_NONCE_LEN,
 };
 use orchardpane_pairing::{open_paired_auto, PairingKey, UpgradeIdentity};
 use tokio::net::TcpStream;
@@ -27,6 +27,8 @@ pub struct SessionSecrets {
     pub host_key: [u8; 32],
     /// Replaces the pairing token in the transport's media key derivation.
     pub media_secret: [u8; 32],
+    /// The per-session nonce that goes with `media_secret`.
+    pub media_nonce: [u8; SESSION_NONCE_LEN],
 }
 
 impl std::fmt::Debug for SessionSecrets {
@@ -61,6 +63,7 @@ pub async fn connect_session(
         SessionSecrets {
             host_key,
             media_secret: secrets.media_secret,
+            media_nonce: secrets.nonce,
         },
     ))
 }

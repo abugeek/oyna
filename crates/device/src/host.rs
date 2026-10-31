@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use orchardpane_core::{
-    pairing_channel_binding, peer_public_key, server_config, upgrade_channel_binding, DeviceKind,
-    Message, OfferGate, PairedPeer, PairingSession, PeerPolicy, PeerVerification, TrustedDevice,
-    PAIRING_SERVER_NAME, SERVER_NAME,
+    pairing_channel_binding, peer_public_key, server_config, session_keys, upgrade_channel_binding,
+    DeviceKind, Message, OfferGate, PairedPeer, PairingSession, PeerPolicy, PeerVerification,
+    TrustedDevice, PAIRING_SERVER_NAME, SERVER_NAME, SESSION_NONCE_LEN,
 };
 use orchardpane_pairing::{authenticate_upgradable_server, HostIdentity, UpgradeIdentity};
 use rustls::server::Acceptor;
@@ -29,6 +29,9 @@ pub struct SessionAccepted {
     pub peer: TrustedDevice,
     /// Replaces the pairing token in the transport's media key derivation.
     pub media_secret: [u8; 32],
+    /// The per-session nonce that goes with `media_secret`; it takes the place
+    /// of the host-generated nonce sent in the hello ack.
+    pub media_nonce: [u8; SESSION_NONCE_LEN],
 }
 
 /// An old pinned-code client passed the token check.
@@ -102,6 +105,25 @@ impl HostAcceptor {
         }
     }
 
+    /// Whether a new device could pair right now.
+    #[must_use]
+    pub fn pairing_offer_open(&self) -> bool {
+        self.offer.lock().is_ok_and(|offer| {
+            offer
+                .as_ref()
+                .is_some_and(|gate| gate.check(Instant::now()).is_ok())
+        })
+    }
+
+    /// How many devices this host trusts.
+    #[must_use]
+    pub fn trusted_device_count(&self) -> usize {
+        self.runtime
+            .trust()
+            .lock()
+            .map_or(0, |trust| trust.devices().len())
+    }
+
     fn check_offer(&self) -> Result<(), DeviceError> {
         let offer = self.offer.lock().map_err(|_| DeviceError::NoOffer)?;
         offer
@@ -155,7 +177,7 @@ impl HostAcceptor {
         let connection = tls.get_ref().1;
         let key = peer_public_key(connection.peer_certificates())
             .ok_or(DeviceError::Protocol("no device certificate"))?;
-        let secrets = orchardpane_core::session_keys(&**connection)?;
+        let secrets = session_keys(&**connection)?;
         // The key was trusted during the handshake; it may have been revoked
         // since, so look it up again.
         let peer = self
@@ -170,6 +192,7 @@ impl HostAcceptor {
             stream: tls,
             peer,
             media_secret: secrets.media_secret,
+            media_nonce: secrets.nonce,
         }))
     }
 
