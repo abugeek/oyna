@@ -10,6 +10,7 @@ members = [
     "crates/stream-policy",
     "crates/pairing",
     "crates/protocol",
+    "crates/host",
     "crates/core",
     "crates/core-ffi",
     "crates/device",

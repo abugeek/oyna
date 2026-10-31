@@ -22,12 +22,10 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use tokio::sync::mpsc as tokio_mpsc;
-
 use crate::capture::{host_monotonic_us, qpc_us};
 use crate::opus::{self, OpusFrameEncoder};
 use crate::protocol::AudioMode;
-use oyna_transport::{AudioFormat, ThreadedSender};
+use oyna_transport::AudioFormat;
 
 use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, IAudioCaptureClient, IAudioClient,
@@ -89,44 +87,30 @@ impl AudioPtsClock {
     }
 }
 
-/// Where encoded audio leaves the host.
-pub struct AudioOutput {
-    /// Reliable connection (PCM, and Opus when UDP is not active).
-    pub packet_tx: tokio_mpsc::Sender<Vec<u8>>,
-    /// The session's OYN2 sender; Opus uses it (sealed when paired).
-    pub sender: Option<Arc<ThreadedSender>>,
-}
+/// The engine's audio output handle, re-exported so the capture thread and the
+/// host keep their existing names.
+pub use oyna_host_engine::AudioOutput;
 
-impl AudioOutput {
-    /// Sends one Opus frame. Returns false when it was dropped.
-    fn send_opus(&self, pts_us: u64, packet: &[u8]) -> bool {
-        if let Some(sender) = &self.sender {
-            let format = AudioFormat {
-                sample_rate: opus::SAMPLE_RATE,
-                channels: opus::CHANNELS,
-                frame_duration_us: opus::FRAME_DURATION_US,
-            };
-            return sender.send_audio(packet, pts_us, format).is_ok();
-        }
-        self.packet_tx
-            .try_send(protocol::opus_audio_packet(
-                pts_us,
-                opus::SAMPLE_RATE,
-                opus::CHANNELS,
-                u16::try_from(opus::FRAME_SAMPLES).unwrap_or(960),
-                &[packet],
-            ))
-            .is_ok()
+/// Sends one Opus frame. Returns false when it was dropped.
+fn send_opus(output: &AudioOutput, pts_us: u64, packet: &[u8]) -> bool {
+    if let Some(sender) = &output.sender {
+        let format = AudioFormat {
+            sample_rate: opus::SAMPLE_RATE,
+            channels: opus::CHANNELS,
+            frame_duration_us: opus::FRAME_DURATION_US,
+        };
+        return sender.send_audio(packet, pts_us, format).is_ok();
     }
-}
-
-impl std::fmt::Debug for AudioOutput {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("AudioOutput")
-            .field("udp", &self.sender.is_some())
-            .finish_non_exhaustive()
-    }
+    output
+        .packet_tx
+        .try_send(protocol::opus_audio_packet(
+            pts_us,
+            opus::SAMPLE_RATE,
+            opus::CHANNELS,
+            u16::try_from(opus::FRAME_SAMPLES).unwrap_or(960),
+            &[packet],
+        ))
+        .is_ok()
 }
 
 #[derive(Debug)]
@@ -467,7 +451,7 @@ fn run_capture(
                         None
                     };
                     let sent = match encoded {
-                        Some(Ok(packet)) => output.send_opus(pts, &packet),
+                        Some(Ok(packet)) => send_opus(output, pts, &packet),
                         Some(Err(error)) => {
                             opus_errors = opus_errors.saturating_add(1);
                             if opus_errors == 1 || opus_errors.is_multiple_of(100) {

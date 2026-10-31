@@ -6,6 +6,8 @@
 pub mod audio;
 pub mod av1;
 #[cfg(target_os = "windows")]
+pub mod backend;
+#[cfg(target_os = "windows")]
 pub mod capture;
 #[cfg(target_os = "windows")]
 pub mod clipboard;

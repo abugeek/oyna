@@ -62,17 +62,9 @@ use windows_capture::settings::{
     MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings,
 };
 
-/// Receives encoded H.264 access units from the capture thread.
-pub trait FrameSink: Send + Sync {
-    fn deliver(
-        &self,
-        data: &[u8],
-        keyframe: bool,
-        pts_us: u64,
-        capture_host_us: u64,
-        send_host_us: u64,
-    );
-}
+/// The engine's sink and frame type, re-exported so the capture code and the
+/// examples keep their existing names.
+pub use oyna_host_engine::{EncodedFrame, FrameSink};
 
 /// WGC runs in a short-lived child process. WinRT's capture teardown can fault
 /// when a second session starts in the same process, so each WGC session owns a
@@ -559,13 +551,13 @@ fn start_wgc_worker(
             let mut buffer = Vec::new();
             loop {
                 match read_frame_record(&mut worker_stream, &mut buffer) {
-                    Ok(Some(record)) => sink.deliver(
-                        record.data,
-                        record.keyframe,
-                        record.pts_us,
-                        record.capture_host_us,
-                        record.send_host_us,
-                    ),
+                    Ok(Some(record)) => sink.on_encoded(EncodedFrame {
+                        data: record.data,
+                        keyframe: record.keyframe,
+                        pts_us: record.pts_us,
+                        capture_host_us: record.capture_host_us,
+                        send_host_us: record.send_host_us,
+                    }),
                     Ok(None) => break,
                     Err(error) => {
                         if !reader_flags.stop.load(Ordering::Relaxed) {
@@ -745,24 +737,17 @@ struct WgcWorkerSink {
 }
 
 impl FrameSink for WgcWorkerSink {
-    fn deliver(
-        &self,
-        data: &[u8],
-        keyframe: bool,
-        pts_us: u64,
-        capture_host_us: u64,
-        send_host_us: u64,
-    ) {
+    fn on_encoded(&self, frame: EncodedFrame<'_>) {
         let Ok(mut stream) = self.stream.lock() else {
             return;
         };
         if let Err(error) = write_frame_record(
             &mut *stream,
-            data,
-            keyframe,
-            pts_us,
-            capture_host_us,
-            send_host_us,
+            frame.data,
+            frame.keyframe,
+            frame.pts_us,
+            frame.capture_host_us,
+            frame.send_host_us,
         ) {
             tracing::error!(%error, "write WGC worker frame");
         }
@@ -900,9 +885,13 @@ impl GraphicsCaptureApiHandler for WgcCapture {
         let data = lock.as_slice().to_vec();
         drop(lock);
         let send_host_us = host_monotonic_us();
-        self.flags
-            .sink
-            .deliver(&data, keyframe, pts_us, capture_host_us, send_host_us);
+        self.flags.sink.on_encoded(EncodedFrame {
+            data: data.as_slice(),
+            keyframe,
+            pts_us,
+            capture_host_us,
+            send_host_us,
+        });
         state.frame_count = state.frame_count.saturating_add(1);
         self.last_emit = Some(Instant::now());
         Ok(())
@@ -1672,9 +1661,13 @@ fn encode_and_send(
         state.encode_us_since_log = 0;
     }
     let send_host_us = host_monotonic_us();
-    flags
-        .sink
-        .deliver(&data, is_key, pts_us, capture_host_us, send_host_us);
+    flags.sink.on_encoded(EncodedFrame {
+        data: data.as_slice(),
+        keyframe: is_key,
+        pts_us,
+        capture_host_us,
+        send_host_us,
+    });
     state.frame_count = state.frame_count.saturating_add(1);
     Ok(())
 }

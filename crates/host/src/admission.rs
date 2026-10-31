@@ -1,0 +1,233 @@
+//! Admission: how many viewers a host serves, and what each one may do.
+//!
+//! A connection reserves a slot before its TLS/hello exchange, so viewers
+//! beyond the cap cannot race the served ones into capture setup. A viewer
+//! that finds no slot still gets an answer: the hello is read and rejected
+//! with the protocol's busy status, instead of leaving the TCP connection
+//! queued behind the active session.
+//!
+//! The same status means "the host person declined": no dedicated refusal code
+//! exists that old clients parse.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use oyna_protocol::{ACK_STATUS_BUSY, Hello, TYPE_HELLO};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+
+use crate::backend::Backends;
+use crate::engine::EngineConfig;
+use crate::prompter::{HostPrompter, ViewerDecision};
+use crate::session::{self, MediaKeys, TrustSync, read_packet};
+
+/// How long a one-off viewer waits before it may control the host.
+pub const ONE_OFF_CONTROL_DELAY: Duration = Duration::from_secs(10);
+
+/// A viewer slot, released on every exit path.
+#[derive(Debug)]
+pub struct ViewerSlot(Arc<AtomicUsize>);
+
+impl ViewerSlot {
+    /// Takes a slot unless `max` viewers are already being served.
+    #[must_use]
+    pub fn acquire(active: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
+        active
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < max).then_some(count + 1)
+            })
+            .ok()
+            .map(|_| Self(Arc::clone(active)))
+    }
+}
+
+impl Drop for ViewerSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// What the viewer may do once served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewerAccess {
+    view_only: bool,
+    /// Input is ignored until this instant; one-off sessions get ten seconds.
+    control_after: Instant,
+}
+
+impl ViewerAccess {
+    /// Full access from `now`, subject to `--view-only`.
+    #[must_use]
+    pub const fn new(view_only: bool, now: Instant) -> Self {
+        Self {
+            view_only,
+            control_after: now,
+        }
+    }
+
+    /// Whether the viewer is watch-only.
+    #[must_use]
+    pub const fn view_only(self) -> bool {
+        self.view_only
+    }
+
+    /// When input becomes allowed, whatever [`ViewerAccess::view_only`] says.
+    #[must_use]
+    pub const fn control_after(self) -> Instant {
+        self.control_after
+    }
+
+    /// Takes control away, e.g. the device lacks the control permission.
+    pub const fn force_view_only(&mut self) {
+        self.view_only = true;
+    }
+
+    /// Delays control by `delay` from now; the one-off path uses this.
+    pub fn delay_control(&mut self, delay: Duration) {
+        self.delay_control_at(Instant::now(), delay);
+    }
+
+    /// [`ViewerAccess::delay_control`] with the clock supplied, so tests are
+    /// deterministic.
+    pub fn delay_control_at(&mut self, now: Instant, delay: Duration) {
+        self.control_after = now + delay;
+    }
+
+    /// Whether input is allowed at `now`.
+    #[must_use]
+    pub fn control_allowed(self, now: Instant) -> bool {
+        !self.view_only && now >= self.control_after
+    }
+}
+
+/// The admission settings a host runs with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdmissionPolicy {
+    /// Concurrent viewers.
+    pub max_viewers: usize,
+    /// Ask the host person before each viewer is served.
+    pub require_consent: bool,
+    /// Every viewer is watch-only.
+    pub view_only: bool,
+}
+
+impl AdmissionPolicy {
+    /// The policy the engine runs.
+    #[must_use]
+    pub const fn from_config(config: &EngineConfig) -> Self {
+        Self {
+            max_viewers: config.max_viewers,
+            require_consent: config.require_consent,
+            view_only: config.view_only,
+        }
+    }
+
+    /// Slots actually enforced; zero would serve nobody.
+    #[must_use]
+    pub const fn slots(self) -> usize {
+        if self.max_viewers == 0 {
+            1
+        } else {
+            self.max_viewers
+        }
+    }
+}
+
+/// Applies `--view-only` and the optional consent prompt. `None` refuses.
+pub async fn authorize_viewer(
+    peer: SocketAddr,
+    policy: AdmissionPolicy,
+    prompter: &dyn HostPrompter,
+) -> Option<ViewerAccess> {
+    let mut access = ViewerAccess::new(policy.view_only, Instant::now());
+    if policy.require_consent {
+        match prompter.confirm_viewer(peer).await {
+            ViewerDecision::Deny => {
+                tracing::warn!(%peer, "host user refused the viewer");
+                return None;
+            }
+            ViewerDecision::ViewOnly => access.force_view_only(),
+            ViewerDecision::Control => {}
+        }
+    }
+    Some(access)
+}
+
+/// Rejects the viewer when over the limit or refused by the host user,
+/// otherwise serves it. The caller keeps the viewer slot until this returns.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn admit_and_serve<S>(
+    stream: S,
+    peer: SocketAddr,
+    config: &EngineConfig,
+    backends: &Backends,
+    has_slot: bool,
+    keys: MediaKeys<'_>,
+    force_view_only: bool,
+    control_delay: Option<Duration>,
+    trust: Option<&TrustSync>,
+) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    if !has_slot {
+        return reject_busy(stream, peer).await;
+    }
+    let Some(mut access) = authorize_viewer(
+        peer,
+        AdmissionPolicy::from_config(config),
+        &*backends.prompter,
+    )
+    .await
+    else {
+        return reject_with(stream, peer, ACK_STATUS_BUSY).await;
+    };
+    if force_view_only {
+        access.force_view_only();
+    }
+    if let Some(delay) = control_delay {
+        access.delay_control(delay);
+    }
+    session::serve_client(stream, peer, config, backends, access, keys, trust).await
+}
+
+/// Reads the new client's hello and answers with the protocol's busy status
+/// instead of leaving the TCP connection queued behind the active session.
+pub(crate) async fn reject_busy<S>(stream: S, peer: SocketAddr) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    tracing::warn!(%peer, "host is at its viewer limit; rejecting client");
+    reject_with(stream, peer, ACK_STATUS_BUSY).await
+}
+
+/// Answers the hello with `status`. A viewer the host user declined also gets
+/// the busy status.
+pub(crate) async fn reject_with<S>(
+    mut stream: S,
+    peer: SocketAddr,
+    status: u8,
+) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (kind, payload) = tokio::time::timeout(Duration::from_secs(5), read_packet(&mut stream))
+        .await
+        .map_err(|_| "busy handshake timed out".to_string())?
+        .map_err(|error| format!("read hello: {error}"))?;
+    if kind != TYPE_HELLO {
+        return Err(format!("expected hello, got packet type {kind}"));
+    }
+    let hello = Hello::parse(&payload).ok_or_else(|| "malformed hello".to_string())?;
+    tracing::debug!(%peer, codec = hello.codec, status, "rejecting client");
+    let ack = oyna_protocol::hello_ack(status, hello.codec, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0);
+    stream
+        .write_all(&ack)
+        .await
+        .map_err(|error| format!("write busy ack: {error}"))?;
+    stream
+        .flush()
+        .await
+        .map_err(|error| format!("flush busy ack: {error}"))
+}

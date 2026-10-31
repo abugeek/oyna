@@ -3186,6 +3186,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "oyna-host-engine"
+version = "1.0.0"
+dependencies = [
+ "oyna-bonjour-discovery",
+ "oyna-core",
+ "oyna-device",
+ "oyna-pairing",
+ "oyna-protocol",
+ "oyna-transport",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "oyna-input-injector"
 version = "1.0.0"
 dependencies = [
@@ -3313,6 +3328,7 @@ dependencies = [
  "oyna-bonjour-discovery",
  "oyna-core",
  "oyna-device",
+ "oyna-host-engine",
  "oyna-input-injector",
  "oyna-pairing",
  "oyna-protocol",

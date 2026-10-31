@@ -1,0 +1,354 @@
+//! The operating-system boundary: one trait per backend, one implementation
+//! per platform.
+//!
+//! Capture and encode are deliberately one backend. A hardware encoder wants
+//! the captured surface directly (a D3D11 texture or an `IOSurface`), so the
+//! platform hands [`FrameSink`] already-encoded bytes and never hands the
+//! engine pixels.
+//!
+//! Everything the engine needs from a platform arrives in one [`Backends`]
+//! value at startup, so a backend cannot be swapped mid-session and no trait
+//! object is created per frame.
+
+use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64};
+
+use oyna_transport::codec::CodecSet;
+use tokio::sync::mpsc;
+
+use crate::observer::HostObserver;
+use crate::prompter::HostPrompter;
+
+/// One display the host can capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayInfo {
+    /// The index the viewer's `--monitor` / display id selects; `0` is the
+    /// primary display.
+    pub index: usize,
+    /// Native width in pixels, as the display reports it.
+    pub width: u32,
+    /// Native height in pixels, as the display reports it.
+    pub height: u32,
+}
+
+/// What a capture backend must produce for one session.
+///
+/// The engine fills this in before the first frame. The three atomics are the
+/// engine-to-capture control channel and stay valid for the whole session:
+///
+/// - [`CaptureConfig::force_keyframe`] is set by the engine's frame sink when
+///   the sender dropped a frame, and by [`CaptureHandle::request_keyframe`];
+/// - [`CaptureConfig::stop`] asks the capture thread to exit;
+/// - [`CaptureConfig::epoch_us`] is the session's media epoch, shared with the
+///   audio backend so both PTS streams land on one client playout clock.
+#[derive(Debug, Clone)]
+pub struct CaptureConfig {
+    /// Which display to capture; the same index [`DisplaySource::display`] was
+    /// asked for.
+    pub display_index: usize,
+    /// Native display width in pixels.
+    pub display_width: u32,
+    /// Native display height in pixels.
+    pub display_height: u32,
+    /// Initial encoded width (even, already clamped to the display).
+    pub width: u32,
+    /// Initial encoded height (even, already clamped to the display).
+    pub height: u32,
+    /// Initial frame rate.
+    pub fps: u32,
+    /// Initial encoder bitrate in bits per second.
+    pub bitrate_bps: u32,
+    /// Wire codec id the client negotiated (`oyna_transport::codec`).
+    pub codec: u8,
+    /// Use the quality-oriented encoder preset (P6 + VBR on Windows).
+    pub encode_quality: bool,
+    /// Shared session media epoch; the capture thread sets it when zero.
+    pub epoch_us: Arc<AtomicU64>,
+    /// Set to stop the capture thread.
+    pub stop: Arc<AtomicBool>,
+    /// Set to request an IDR on the next frame.
+    pub force_keyframe: Arc<AtomicBool>,
+}
+
+impl CaptureConfig {
+    /// The current encoder target, derived from the initial fields.
+    #[must_use]
+    pub fn target(&self) -> CaptureTarget {
+        CaptureTarget {
+            width: self.width,
+            height: self.height,
+            bitrate_bps: self.bitrate_bps,
+        }
+    }
+}
+
+/// A new encoder target latched by ABR or by a control message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureTarget {
+    /// Encoded width in pixels; always even.
+    pub width: u32,
+    /// Encoded height in pixels; always even.
+    pub height: u32,
+    /// Encoder bitrate in bits per second.
+    pub bitrate_bps: u32,
+}
+
+/// One encoded access unit, borrowed from the encoder's buffer.
+///
+/// The backend calls [`FrameSink::on_encoded`] from its encoder callback and
+/// keeps ownership of `data`; the engine copies it into the transport's
+/// datagrams before returning.
+#[derive(Debug, Clone, Copy)]
+pub struct EncodedFrame<'a> {
+    /// Annex-B (H.264/HEVC) or OBU (AV1) bytes for one access unit.
+    pub data: &'a [u8],
+    /// Whether this access unit is a keyframe (an IDR, or an AV1 keyframe).
+    pub keyframe: bool,
+    /// Presentation time in microseconds on the session epoch.
+    pub pts_us: u64,
+    /// Host monotonic timestamp taken when the frame was captured.
+    pub capture_host_us: u64,
+    /// Host monotonic timestamp taken when the frame was handed to the engine.
+    pub send_host_us: u64,
+}
+
+/// Receives encoded frames from a capture backend.
+pub trait FrameSink: Send + Sync {
+    /// Delivers one encoded access unit. Called from the encoder's thread.
+    fn on_encoded(&self, frame: EncodedFrame<'_>);
+}
+
+/// A running capture and encode session.
+pub trait CaptureHandle: Send {
+    /// Latches a new encoder target. The capture thread restarts the encoder
+    /// on its next frame, which is what makes the decoder resynchronise; this
+    /// must not itself request an IDR (the restart already sends one).
+    fn reconfigure(&mut self, target: CaptureTarget);
+
+    /// Latches a new bitrate and requests a keyframe: the decoder must resync
+    /// at the new rate.
+    fn set_bitrate_bps(&mut self, bitrate_bps: u32);
+
+    /// Latches a new frame rate.
+    fn set_fps(&mut self, fps: u32);
+
+    /// Requests an IDR on the next frame without changing the target.
+    fn request_keyframe(&mut self);
+
+    /// Stops capture and waits for the encoder to release the surface.
+    fn stop(&mut self);
+}
+
+/// Displays and hardware encoders on this machine.
+pub trait DisplaySource: Send + Sync {
+    /// Codecs this machine can hardware-encode. The result is cached by the
+    /// backend: the engine calls it once per session and once for mDNS.
+    fn codecs(&self) -> CodecSet;
+
+    /// Native size of one display. `0` is the primary display.
+    ///
+    /// # Errors
+    ///
+    /// A message naming the display when it is missing or cannot be queried.
+    fn display(&self, index: usize) -> Result<DisplayInfo, String>;
+
+    /// Starts capture and encoding for one session.
+    ///
+    /// # Errors
+    ///
+    /// A message describing why capture could not start; the engine serves the
+    /// session without video rather than dropping the viewer.
+    fn open(
+        &self,
+        config: CaptureConfig,
+        sink: Arc<dyn FrameSink>,
+    ) -> Result<Box<dyn CaptureHandle>, String>;
+}
+
+/// Pointer and keyboard injection.
+///
+/// The engine owns admission, so it only calls these once the viewer is
+/// allowed to control the host. Button masks use the VNC convention
+/// (1 left, 2 middle, 4 right) that [`crate::rfb_buttons`] produces.
+pub trait InputSink: Send {
+    /// Absolute pointer position in display pixels.
+    fn pointer(&mut self, buttons: u8, x: u16, y: u16);
+
+    /// Relative motion for pointer-locked sessions, with the button mask and
+    /// wheel delta that arrived in the same packet.
+    fn relative_pointer(&mut self, buttons: u8, dx: i16, dy: i16, scroll_x: i16, scroll_y: i16);
+
+    /// Wheel delta at the current pointer position.
+    fn scroll(&mut self, scroll_x: i16, scroll_y: i16);
+
+    /// X11 keysym press or release.
+    fn key(&mut self, down: bool, keysym: u32);
+
+    /// Releases every key and button this session still holds.
+    fn release_all(&mut self);
+}
+
+/// Creates one injector per session, bound to the captured display's size.
+pub trait InputSource: Send + Sync {
+    /// `width` and `height` are the native display size the engine is
+    /// streaming, so absolute coordinates can be mapped to the desktop.
+    fn open(&self, width: u32, height: u32) -> Box<dyn InputSink>;
+}
+
+/// Text clipboard on the host.
+pub trait Clipboard: Send + Sync {
+    /// Current clipboard text, or `None` when it holds no text.
+    fn read_text(&self) -> Option<String>;
+
+    /// Replaces the clipboard text; `false` when the OS refused.
+    fn write_text(&self, text: &str) -> bool;
+}
+
+/// Where encoded audio leaves a session.
+///
+/// Opus goes over the session's OYN2 sender when there is one and falls back
+/// to the reliable OYN1 writer; PCM always uses the writer.
+pub struct AudioOutput {
+    /// Reliable connection: PCM, and Opus when UDP is not active.
+    pub packet_tx: mpsc::Sender<Vec<u8>>,
+    /// The session's OYN2 sender; Opus uses it (sealed when paired).
+    pub sender: Option<Arc<oyna_transport::ThreadedSender>>,
+}
+
+impl fmt::Debug for AudioOutput {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AudioOutput")
+            .field("udp", &self.sender.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Opus bitrate a session falls back to when `--audio-bitrate` cannot be
+/// represented (the Windows host's historical 192 kbps).
+pub const DEFAULT_AUDIO_BITRATE_BPS: i32 = 192_000;
+
+/// How one session should capture audio.
+///
+/// `mode` holds an [`oyna_protocol::AudioMode`] as `u8` and is updated by
+/// control 21; `stop` and `epoch_us` are the same atomics the engine watches.
+pub struct AudioConfig {
+    /// Where encoded audio goes.
+    pub output: AudioOutput,
+    /// Negotiated audio mode, as [`oyna_protocol::AudioMode`] `as u8`.
+    pub mode: Arc<std::sync::atomic::AtomicU8>,
+    /// Set to stop the audio thread.
+    pub stop: Arc<AtomicBool>,
+    /// Shared session epoch.
+    pub epoch_us: Arc<AtomicU64>,
+    /// Target Opus bitrate in bits per second.
+    pub bitrate_bps: i32,
+    /// Previous audio frames copied into each datagram (0-3).
+    pub redundancy: u8,
+}
+
+impl fmt::Debug for AudioConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AudioConfig")
+            .field("bitrate_bps", &self.bitrate_bps)
+            .field("redundancy", &self.redundancy)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A running audio capture.
+pub trait AudioHandle: Send {
+    /// Stops capture and joins the audio thread.
+    fn stop(self: Box<Self>);
+}
+
+/// System audio capture.
+pub trait AudioSource: Send + Sync {
+    /// Whether this build can encode Opus; decides the `audioCodecs` list.
+    fn opus_available(&self) -> bool;
+
+    /// Starts loopback capture for one session.
+    ///
+    /// # Errors
+    ///
+    /// A message describing why audio is unavailable; the session continues
+    /// without audio and advertises PCM/Opus off.
+    fn start(&self, config: AudioConfig) -> Result<Box<dyn AudioHandle>, String>;
+}
+
+/// What to advertise over mDNS.
+#[derive(Debug, Clone, Copy)]
+pub struct AdvertiseInfo<'a> {
+    /// Human-readable instance name.
+    pub instance_name: &'a str,
+    /// Bound control port.
+    pub port: u16,
+    /// Stable host uuid, `{platform}-{lowercased instance name}`.
+    pub host_uuid: &'a str,
+    /// Platform tag in the TXT record (`windows`, `macos`).
+    pub platform: &'a str,
+    /// Comma-separated hardware encoders, as `CodecSet::txt_list` prints them.
+    pub codecs_txt: &'a str,
+    /// Advertised default frame rate.
+    pub fps: u32,
+    /// Whether the host requires pairing or a trusted device.
+    pub paired: bool,
+}
+
+/// Publishes the host on the local network.
+pub trait Advertiser: Send + Sync {
+    /// Registers `_oyna._tcp` until [`Advertiser::unregister`].
+    ///
+    /// # Errors
+    ///
+    /// A message when mDNS is unavailable; the engine keeps accepting by IP.
+    fn register(&self, info: &AdvertiseInfo<'_>) -> Result<(), String>;
+
+    /// Withdraws the registration.
+    fn unregister(&self);
+}
+
+/// The host's monotonic clock in microseconds.
+///
+/// This must be the same clock the capture backend stamps frames with, and it
+/// must be system-wide (on Windows it is QPC, shared with the WGC worker
+/// process), because timestamps cross process and network boundaries.
+pub trait HostClock: Send + Sync {
+    /// Monotonic microseconds since boot.
+    fn now_us(&self) -> u64;
+}
+
+/// Everything the engine needs from the platform.
+///
+/// One value per host process; the engine never replaces a backend after
+/// startup.
+pub struct Backends {
+    /// Displays and hardware encoders.
+    pub display: Arc<dyn DisplaySource>,
+    /// Pointer and keyboard injection.
+    pub input: Arc<dyn InputSource>,
+    /// System audio, when the platform has it.
+    pub audio: Option<Arc<dyn AudioSource>>,
+    /// Host clipboard.
+    pub clipboard: Arc<dyn Clipboard>,
+    /// mDNS registration, when the platform has a responder.
+    pub advertiser: Option<Arc<dyn Advertiser>>,
+    /// Monotonic clock shared with capture.
+    pub clock: Arc<dyn HostClock>,
+    /// Consent and one-off prompts.
+    pub prompter: Arc<dyn HostPrompter>,
+    /// Session lifecycle events for a menu-bar or window shell.
+    pub observer: Arc<dyn HostObserver>,
+}
+
+impl fmt::Debug for Backends {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Backends")
+            .field("audio", &self.audio.is_some())
+            .field("advertiser", &self.advertiser.is_some())
+            .finish_non_exhaustive()
+    }
+}

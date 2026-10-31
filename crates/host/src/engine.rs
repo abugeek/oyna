@@ -1,0 +1,454 @@
+//! The host engine: bind, advertise, accept, and dispatch each connection to
+//! the admission path that fits it.
+//!
+//! The listener accepts through `oyna_device::HostAcceptor`, which works out
+//! from the TLS ClientHello whether a connection is a trusted device, a
+//! pairing, a one-off visitor or an old pinned-code client. The engine never
+//! proxies: the accepted stream is served directly.
+
+use std::fmt;
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::time::Duration;
+
+use oyna_core::{Permissions, Platform};
+use oyna_device::{Accepted, ApprovalHub, HostAcceptor};
+use oyna_pairing::{AUTH_TIMEOUT, HostIdentity, accept_paired};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+
+use crate::admission::{ONE_OFF_CONTROL_DELAY, ViewerSlot, admit_and_serve};
+use crate::backend::{AdvertiseInfo, Backends};
+use crate::prompter::OneOffDecision;
+use crate::session::{MediaKeys, TrustSync};
+
+/// Everything the engine needs from the command line that is not a backend.
+#[derive(Clone)]
+#[allow(clippy::struct_excessive_bools)] // independent command-line switches
+pub struct EngineConfig {
+    /// Interface to bind.
+    pub bind: String,
+    /// Control port.
+    pub port: u16,
+    /// Highest frame rate a viewer may ask for.
+    pub fps: u32,
+    /// Highest bitrate a viewer may ask for, in kbps.
+    pub bitrate_kbps: u32,
+    /// Display index to capture; `0` is the primary display.
+    pub monitor: usize,
+    /// Concurrent viewers; each one runs its own capture and encode session.
+    pub max_viewers: usize,
+    /// Ask the person at this PC before each viewer is served.
+    pub require_consent: bool,
+    /// Every viewer is watch-only, whatever the consent prompt says.
+    pub view_only: bool,
+    /// No screen at this host: one-off requests go to the owner's other
+    /// devices for a signed approval.
+    pub headless: bool,
+    /// Offer Opus audio when the encoder is available.
+    pub opus: bool,
+    /// Target audio bitrate in kbps.
+    pub audio_bitrate_kbps: u32,
+    /// Previous audio frames copied into each datagram (0-3).
+    pub audio_redundancy: u8,
+    /// Use the quality-oriented encoder preset.
+    pub encode_quality: bool,
+    /// Log injected input for diagnostics (`OYNA_LOG_INPUT=1` also enables it).
+    pub log_input: bool,
+    /// Legacy pinned TLS identity; old long-code viewers keep working while
+    /// they update, and upgrade to a device identity on the next connection.
+    pub pairing_key_file: Option<String>,
+    /// Device identity and trust: viewers that paired by comparing codes.
+    pub device: Option<Arc<HostAcceptor>>,
+    /// Live approval delivery for a headless host.
+    pub approvals: Option<Arc<ApprovalHub>>,
+    /// Human-readable host name for mDNS and logs.
+    pub instance_name: String,
+    /// Platform tag for the mDNS TXT record (`windows`, `macos`).
+    pub platform: String,
+}
+
+impl fmt::Debug for EngineConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EngineConfig")
+            .field("bind", &self.bind)
+            .field("port", &self.port)
+            .field("fps", &self.fps)
+            .field("bitrate_kbps", &self.bitrate_kbps)
+            .field("monitor", &self.monitor)
+            .field("max_viewers", &self.max_viewers)
+            .field("require_consent", &self.require_consent)
+            .field("view_only", &self.view_only)
+            .field("headless", &self.headless)
+            .field("opus", &self.opus)
+            .field("audio_bitrate_kbps", &self.audio_bitrate_kbps)
+            .field("audio_redundancy", &self.audio_redundancy)
+            .field("encode_quality", &self.encode_quality)
+            .field("log_input", &self.log_input)
+            .field("pairing_key_file", &self.pairing_key_file)
+            .field("device", &self.device.is_some())
+            .field("approvals", &self.approvals.is_some())
+            .field("instance_name", &self.instance_name)
+            .field("platform", &self.platform)
+            .finish()
+    }
+}
+
+/// Runs until the listener fails, with a shutdown channel nobody holds.
+///
+/// # Errors
+///
+/// A message when the listener cannot bind or accept.
+pub async fn run(config: EngineConfig, backends: Backends) -> Result<(), String> {
+    let (_tx, rx) = watch::channel(false);
+    run_with_shutdown(config, backends, rx).await
+}
+
+/// Runs the host until `shutdown_rx` becomes `true`.
+///
+/// # Errors
+///
+/// A message when the listener cannot bind or accept.
+pub async fn run_with_shutdown(
+    config: EngineConfig,
+    backends: Backends,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> Result<(), String> {
+    tracing::info!(
+        fps = config.fps,
+        bitrate_kbps = config.bitrate_kbps,
+        monitor = config.monitor,
+        log_input = config.log_input,
+        pairing = config.pairing_key_file.is_some(),
+        max_viewers = config.max_viewers,
+        require_consent = config.require_consent,
+        view_only = config.view_only,
+        "host arguments"
+    );
+    let listener = TcpListener::bind((config.bind.as_str(), config.port))
+        .await
+        .map_err(|error| format!("bind {}:{}: {error}", config.bind, config.port))?;
+
+    let pairing = if let Some(path) = config.pairing_key_file.as_deref() {
+        let identity = HostIdentity::load_or_create(Path::new(path))
+            .map_err(|error| format!("pairing identity {path}: {error}"))?;
+        tracing::info!(
+            key_file = path,
+            fingerprint = %hex_fingerprint(identity.fingerprint()),
+            "pinned TLS 1.3 pairing enabled"
+        );
+        if let Ok(code) = std::fs::read_to_string(path) {
+            tracing::info!(pairing_code = %code.trim(), "pairing code for clients");
+        }
+        Some(Arc::new(identity))
+    } else {
+        None
+    };
+
+    tracing::info!(
+        addr = %listener.local_addr().map(|addr| addr.to_string()).unwrap_or_default(),
+        platform = %config.platform,
+        "OynaStream host listening"
+    );
+    if pairing.is_some() {
+        tracing::info!(
+            "pinned TLS mode: clients must paste the pairing code; OYN2 UDP is AES-GCM authenticated"
+        );
+    } else {
+        tracing::info!(
+            "legacy compatibility mode: select OYN2 UDP in the viewer for the lowest latency path"
+        );
+    }
+
+    // Probe before advertising so the mDNS record reflects the real encoders.
+    let advertised_codecs = backends.display.codecs().txt_list();
+    let host_uuid = format!(
+        "{}-{}",
+        config.platform,
+        config.instance_name.to_ascii_lowercase()
+    );
+    if let Some(advertiser) = &backends.advertiser {
+        let info = AdvertiseInfo {
+            instance_name: &config.instance_name,
+            port: config.port,
+            host_uuid: &host_uuid,
+            platform: &config.platform,
+            codecs_txt: &advertised_codecs,
+            fps: config.fps,
+            paired: pairing.is_some() || config.device.is_some(),
+        };
+        match advertiser.register(&info) {
+            Ok(()) => tracing::info!(
+                instance_name = %config.instance_name,
+                port = config.port,
+                "advertising _oyna._tcp over mDNS"
+            ),
+            Err(error) => {
+                tracing::warn!(%error, "mDNS advertising failed; connect by IP instead");
+            }
+        }
+    }
+
+    let config = Arc::new(config);
+    let backends = Arc::new(backends);
+    let active_viewers = Arc::new(AtomicUsize::new(0));
+    loop {
+        tokio::select! {
+            accept_res = listener.accept() => {
+                let (stream, peer) = accept_res.map_err(|error| format!("accept: {error}"))?;
+                if let Err(error) = stream.set_nodelay(true) {
+                    tracing::debug!(?error, "stream.set_nodelay failed");
+                }
+                tracing::info!(%peer, "client connected");
+                let connection_config = Arc::clone(&config);
+                let connection_backends = Arc::clone(&backends);
+                let connection_pairing = pairing.clone();
+                let connection_active = Arc::clone(&active_viewers);
+                tokio::spawn(async move {
+                    connection_backends.observer.session_started(peer);
+                    let result = handle_connection(
+                        stream,
+                        peer,
+                        &connection_config,
+                        &connection_backends,
+                        connection_pairing,
+                        connection_active,
+                    )
+                    .await;
+                    if let Err(error) = result {
+                        tracing::warn!(%peer, %error, "client session ended with error");
+                    }
+                    connection_backends.observer.session_ended(peer);
+                    tracing::info!(%peer, "client disconnected");
+                });
+            }
+            change = shutdown_rx.changed() => {
+                if change.is_ok() && *shutdown_rx.borrow() {
+                    tracing::info!("Host shutdown signal received; stopping listener");
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(advertiser) = &backends.advertiser {
+        advertiser.unregister();
+    }
+    Ok(())
+}
+
+fn hex_fingerprint(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(output, "{byte:02x}");
+    }
+    output
+}
+
+async fn handle_connection(
+    stream: TcpStream,
+    peer: SocketAddr,
+    config: &Arc<EngineConfig>,
+    backends: &Arc<Backends>,
+    pairing: Option<Arc<HostIdentity>>,
+    active_viewers: Arc<AtomicUsize>,
+) -> Result<(), String> {
+    // Reserve a slot before the TLS/hello exchange so clients beyond the cap
+    // cannot race the others into the capture/encoder setup.
+    let slot = ViewerSlot::acquire(
+        &active_viewers,
+        crate::admission::AdmissionPolicy::from_config(config).slots(),
+    );
+
+    if let Some(device) = config.device.clone() {
+        return match device.accept(stream).await {
+            Ok(Accepted::Session(session)) => {
+                let permissions = session.peer.permissions;
+                if !permissions.contains(Permissions::VIEW) {
+                    tracing::warn!(%peer, device = %session.peer.name, "trusted device may not view this screen");
+                    return Err("the device lacks the view permission".to_string());
+                }
+                tracing::info!(%peer, device = %session.peer.name, "trusted device authenticated");
+                let view_only = !permissions.contains(Permissions::CONTROL);
+                let trust = TrustSync {
+                    runtime: Arc::clone(device.runtime()),
+                    peer_key: session.peer.public_key,
+                    approvals: config.approvals.clone(),
+                };
+                admit_and_serve(
+                    session.stream,
+                    peer,
+                    config,
+                    backends,
+                    slot.is_some(),
+                    MediaKeys {
+                        token: Some(&session.media_secret),
+                        nonce: Some(&session.media_nonce),
+                    },
+                    view_only,
+                    None,
+                    Some(&trust),
+                )
+                .await
+            }
+            Ok(Accepted::Legacy(legacy)) => {
+                match &legacy.upgraded {
+                    Some(device) => {
+                        tracing::info!(%peer, device = %device.name, "pairing code client upgraded to a device identity");
+                    }
+                    None => {
+                        tracing::info!(%peer, "paired client authenticated with the pairing code");
+                    }
+                }
+                admit_and_serve(
+                    legacy.stream,
+                    peer,
+                    config,
+                    backends,
+                    slot.is_some(),
+                    MediaKeys {
+                        token: Some(&legacy.token),
+                        nonce: None,
+                    },
+                    false,
+                    None,
+                    None,
+                )
+                .await
+            }
+            Ok(Accepted::Paired(device)) => {
+                tracing::info!(%peer, device = %device.name, "device paired");
+                Ok(())
+            }
+            Ok(Accepted::OneOff(one)) => {
+                tracing::info!(%peer, "one-off access request from an unknown device");
+                let mut allow_control = false;
+                let allowed = if config.headless {
+                    let Some(hub) = config.approvals.clone() else {
+                        return Err(
+                            "a headless host needs a device store to request approval".to_string()
+                        );
+                    };
+                    let request =
+                        hub.request(one.peer_key, "An unpaired device", Platform::Unknown)?;
+                    tracing::info!(
+                        %peer,
+                        "waiting up to two minutes for a trusted device to approve"
+                    );
+                    hub.wait(&request).await
+                } else {
+                    match backends.prompter.ask_one_off(peer).await {
+                        OneOffDecision::Deny => false,
+                        OneOffDecision::ViewOnly => true,
+                        OneOffDecision::Control => {
+                            allow_control = true;
+                            true
+                        }
+                    }
+                };
+                if !allowed {
+                    return Err("the host person refused one-off access".to_string());
+                }
+                if config.headless {
+                    // A headless approval is signed with the permissions the
+                    // approving device chose; serve the same control the macOS
+                    // host grants instead of always forcing view-only.
+                    if let Some(device) = config.device.as_ref()
+                        && let Ok(trust) = device.runtime().trust().lock()
+                    {
+                        allow_control = trust.allows(&one.peer_key, Permissions::CONTROL);
+                    }
+                }
+                if !config.headless && backends.prompter.ask_remember(peer).await {
+                    let name = format!("Guest at {}", peer.ip());
+                    if let Some(device) = config.device.as_ref() {
+                        match device.runtime().remember_one_off(
+                            one.peer_key,
+                            &name,
+                            Platform::Unknown,
+                        ) {
+                            Ok(event) => {
+                                tracing::info!(?event, "remembered a one-off visitor");
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "could not remember the one-off visitor");
+                            }
+                        }
+                    } else {
+                        tracing::warn!("no device store to remember this visitor");
+                    }
+                }
+                tokio::time::timeout(
+                    Duration::from_secs(3_600),
+                    admit_and_serve(
+                        one.stream,
+                        peer,
+                        config,
+                        backends,
+                        slot.is_some(),
+                        MediaKeys {
+                            token: Some(&one.media_secret),
+                            nonce: Some(&one.media_nonce),
+                        },
+                        !allow_control,
+                        allow_control.then_some(ONE_OFF_CONTROL_DELAY),
+                        None,
+                    ),
+                )
+                .await
+                .map_err(|_| "the one-off session reached its one-hour limit".to_string())?
+            }
+            Err(error) => Err(format!("device handshake: {error}")),
+        };
+    }
+
+    if let Some(identity) = pairing {
+        let acceptor = identity
+            .acceptor()
+            .map_err(|error| format!("TLS acceptor: {error}"))?;
+        let stream = match tokio::time::timeout(
+            AUTH_TIMEOUT,
+            accept_paired(&acceptor, stream, identity.pairing_key()),
+        )
+        .await
+        {
+            Ok(Ok(stream)) => {
+                tracing::info!(%peer, "paired client authenticated");
+                stream
+            }
+            Ok(Err(error)) => return Err(format!("paired handshake: {error}")),
+            Err(_) => return Err("paired handshake timed out".to_string()),
+        };
+        admit_and_serve(
+            stream,
+            peer,
+            config,
+            backends,
+            slot.is_some(),
+            MediaKeys {
+                token: Some(identity.pairing_key().token()),
+                nonce: None,
+            },
+            false,
+            None,
+            None,
+        )
+        .await
+    } else {
+        admit_and_serve(
+            stream,
+            peer,
+            config,
+            backends,
+            slot.is_some(),
+            MediaKeys::default(),
+            false,
+            None,
+            None,
+        )
+        .await
+    }
+}
