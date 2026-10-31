@@ -1084,13 +1084,19 @@ async fn run_handshake(
         .await
         .map_err(|e| OpenFailure::Message(format!("send hello: {e}")))?;
 
-    // The host may still be starting ScreenCaptureKit (or waiting for the user
-    // to answer the Screen Recording prompt), so give the handshake room.
-    let (kind, payload) =
-        tokio::time::timeout(Duration::from_secs(30), read_packet(&mut read_half))
-            .await
-            .map_err(|_| OpenFailure::Message(format!("{address} did not answer the handshake")))?
-            .map_err(OpenFailure::Message)?;
+    // A one-off request may wait for the owner to approve it on another
+    // device; give that the approval lifetime instead of the normal handshake
+    // budget. Other hosts may still be starting ScreenCaptureKit or waiting
+    // for the Screen Recording prompt.
+    let handshake_timeout = if one_off {
+        Duration::from_secs(150)
+    } else {
+        Duration::from_secs(30)
+    };
+    let (kind, payload) = tokio::time::timeout(handshake_timeout, read_packet(&mut read_half))
+        .await
+        .map_err(|_| OpenFailure::Message(format!("{address} did not answer the handshake")))?
+        .map_err(OpenFailure::Message)?;
     if kind != TYPE_ACK {
         return Err(OpenFailure::Message(format!(
             "expected hello ack, got packet type {kind}"

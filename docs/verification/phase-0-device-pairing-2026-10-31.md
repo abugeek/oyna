@@ -284,7 +284,11 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   the rebuilt app, Command Palette -> Add Remote Device -> Pair this device
   showed the compare modal (`573 726`), matched, and connected after the Windows
   Hello PIN. The session panel showed `1280×720 · H264 · 4ms`, and the Mac host
-  listed the Windows device as trusted.
+  listed the Windows device as trusted. A second request with the one-off box
+  checked was approved on the iPhone and showed `1280×720 · H264 · 3ms`; this
+  exposed a 30-second desktop handshake timeout that expired while the iPhone
+  approval was pending. The desktop now waits 150 seconds for a one-off ack, and
+  Android's one-off socket timeout was raised to match.
 - **Room admin PIN.** The Android host stores a salted SHA-256 PIN and requires
   it before clearing room pairings. The UI compiles; the PIN dialog was not
   driven on the phone.

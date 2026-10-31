@@ -719,7 +719,9 @@ class StreamClient(
             val raw = Socket().apply {
                 tcpNoDelay = true
                 connect(target, 4_000)
-                soTimeout = 20_000
+                // The host may be waiting for another trusted device to
+                // approve the one-off request; that can take up to two minutes.
+                soTimeout = 150_000
             }
             socket = raw
             val secure = CoreTls.connectOnce(core, raw)
