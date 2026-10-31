@@ -18,6 +18,7 @@ export interface Translations {
     searchPlaceholder: string;
     filterAll: string;
     filterMac: string;
+    filterSaved: string;
     filterWindows: string;
     connect: string;
     connecting: string;
@@ -242,6 +243,7 @@ const en: Translations = {
     filterAll: "All",
     filterMac: "macOS",
     filterWindows: "Windows",
+    filterSaved: "Saved",
     connect: "Connect",
     connecting: "Connecting…",
     connected: "Live",
@@ -474,6 +476,7 @@ const ru: Translations = {
     filterAll: "Все",
     filterMac: "macOS",
     filterWindows: "Windows",
+    filterSaved: "Сохраненные",
     connect: "Подключиться",
     connecting: "Подключение…",
     connected: "В сети",
@@ -705,6 +708,7 @@ const uz: Translations = {
     filterAll: "Barchasi",
     filterMac: "macOS",
     filterWindows: "Windows",
+    filterSaved: "Saqlanganlar",
     connect: "Ulanish",
     connecting: "Ulanmoqda…",
     connected: "Jonli",
@@ -937,6 +941,7 @@ const es: Translations = {
     filterAll: "Todos",
     filterMac: "macOS",
     filterWindows: "Windows",
+    filterSaved: "Guardados",
     connect: "Conectar",
     connecting: "Conectando…",
     connected: "En Vivo",

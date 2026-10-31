@@ -29,6 +29,8 @@ export interface SavedPeerProfile {
 }
 
 export interface PeerDevice {
+  /** Stream protocol of the device; absent for devices found without a protocol hint. */
+  protocol?: "orchard-stream" | "rfb";
   /** Found during the most recent successful discovery scan. */
   discovered?: boolean;
   id: string;
@@ -426,4 +428,36 @@ export interface StageMetrics {
   /** True when the stage was measured in another clock domain. */
   estimated: boolean;
   source: "host" | "viewer";
+}
+
+export type StreamingQualityMode =
+  | "UltraText"
+  | "BalancedAdaptive"
+  | "HighFramerate"
+  | "LanBroadcast";
+
+export type VideoCodec = "H264" | "Hevc" | "Av1" | "ZstdLossless";
+
+export interface StreamingMetrics {
+  current_mode: StreamingQualityMode;
+  active_codec: VideoCodec;
+  /** Presentation rate: UI re-presents of the cached texture. Not stream rate. */
+  fps: number;
+  /** True decoded frames per second received from the peer. */
+  stream_fps: number;
+  /** Smoothed time between decoded frames, in milliseconds (0 when idle). */
+  frame_time_ms: number;
+  bandwidth_kbps: number;
+  /** True socket bytes/sec (wire bandwidth); bandwidth_kbps is decoded pixel throughput. */
+  network_kbps: number;
+  rtt_ms: number;
+  decode_time_ms: number;
+  packet_loss_pct: number;
+  /** Wire encoding the server is actually using (empty until the first frame). */
+  active_encoding: string;
+  /** Transport actually in use, e.g. "Apple Screen Sharing (RFB 3.889)". */
+  transport: string;
+  total_video_frames: number;
+  total_lossless_tiles: number;
+  multicast_enabled: boolean;
 }
