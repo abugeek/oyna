@@ -298,9 +298,11 @@ fn revocation_spreads_and_beats_a_late_introduction() {
 
     // A passes the revocation on to anyone who connects later.
     let later = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
-    assert!(later
-        .iter()
-        .any(|r| matches!(r.body, RecordBody::Revocation { .. })));
+    assert!(
+        later
+            .iter()
+            .any(|r| matches!(r.body, RecordBody::Revocation { .. }))
+    );
 }
 
 #[test]

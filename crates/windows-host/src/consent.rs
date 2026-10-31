@@ -9,8 +9,8 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, MessageBoxW, PostMessageW, IDCANCEL, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND,
-    MB_SYSTEMMODAL, MB_TOPMOST, MB_YESNO, MB_YESNOCANCEL, WM_CLOSE,
+    FindWindowW, IDCANCEL, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_SYSTEMMODAL, MB_TOPMOST,
+    MB_YESNO, MB_YESNOCANCEL, MessageBoxW, PostMessageW, WM_CLOSE,
 };
 
 /// How long the host user has to answer before the viewer is refused.

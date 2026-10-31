@@ -32,7 +32,7 @@ use std::fmt;
 use crate::identity::{DeviceId, PUBLIC_KEY_LEN};
 use crate::keystore::KeyStoreError;
 
-pub use approval::{Approval, ApprovalRequest, APPROVAL_LIFETIME};
+pub use approval::{APPROVAL_LIFETIME, Approval, ApprovalRequest};
 pub use record::{RecordBody, SignedRecord};
 pub use store::{StoreMode, TrustStore};
 

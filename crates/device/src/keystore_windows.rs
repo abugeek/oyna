@@ -13,15 +13,15 @@
 #![allow(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
 use orchardpane_core::{KeyStore, KeyStoreError};
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
-use windows_sys::Win32::Foundation::{LocalFree, HLOCAL};
+use windows_sys::Win32::Foundation::{HLOCAL, LocalFree};
 use windows_sys::Win32::Security::Cryptography::{
-    CryptProtectData, CryptUnprotectData, NCryptCreatePersistedKey, NCryptDecrypt, NCryptEncrypt,
-    NCryptFinalizeKey, NCryptFreeObject, NCryptOpenKey, NCryptOpenStorageProvider,
-    NCryptSetProperty, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB, NCRYPT_ALLOW_ALL_USAGES,
-    NCRYPT_HANDLE, NCRYPT_KEY_HANDLE, NCRYPT_KEY_USAGE_PROPERTY, NCRYPT_LENGTH_PROPERTY,
-    NCRYPT_PAD_PKCS1_FLAG, NCRYPT_PROV_HANDLE, NCRYPT_RSA_ALGORITHM,
+    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+    NCRYPT_ALLOW_ALL_USAGES, NCRYPT_HANDLE, NCRYPT_KEY_HANDLE, NCRYPT_KEY_USAGE_PROPERTY,
+    NCRYPT_LENGTH_PROPERTY, NCRYPT_PAD_PKCS1_FLAG, NCRYPT_PROV_HANDLE, NCRYPT_RSA_ALGORITHM,
+    NCryptCreatePersistedKey, NCryptDecrypt, NCryptEncrypt, NCryptFinalizeKey, NCryptFreeObject,
+    NCryptOpenKey, NCryptOpenStorageProvider, NCryptSetProperty,
 };
 
 /// Distinguishes this application's blobs from other DPAPI users on the account.
@@ -305,10 +305,10 @@ impl KeyStore for DpapiKeyStore {
     }
 
     fn authenticate(&self, reason: &str) -> Result<(), KeyStoreError> {
-        use windows::core::HSTRING;
         use windows::Security::Credentials::UI::{
             UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
         };
+        use windows::core::HSTRING;
 
         let availability = UserConsentVerifier::CheckAvailabilityAsync()
             .and_then(|operation| operation.join())

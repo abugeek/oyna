@@ -22,8 +22,8 @@ use rustls::{ClientConfig, Connection, ServerConfig};
 use std::sync::Arc;
 
 use super::{
-    pairing_channel_binding, peer_public_key, session_keys, upgrade_channel_binding, PeerPolicy,
-    PeerVerification, SessionError, SessionKeys, PAIRING_SERVER_NAME,
+    PAIRING_SERVER_NAME, PeerPolicy, PeerVerification, SessionError, SessionKeys,
+    pairing_channel_binding, peer_public_key, session_keys, upgrade_channel_binding,
 };
 use crate::identity::{Identity, PUBLIC_KEY_LEN};
 

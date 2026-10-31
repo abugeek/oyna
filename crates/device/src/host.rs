@@ -4,19 +4,19 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use orchardpane_core::{
-    pairing_channel_binding, peer_public_key, server_config, session_keys, upgrade_channel_binding,
-    DeviceKind, Message, OfferGate, PairedPeer, PairingSession, PeerPolicy, PeerVerification,
-    TrustedDevice, ONCE_SERVER_NAME, PAIRING_SERVER_NAME, PUBLIC_KEY_LEN, SERVER_NAME,
-    SESSION_NONCE_LEN,
+    DeviceKind, Message, ONCE_SERVER_NAME, OfferGate, PAIRING_SERVER_NAME, PUBLIC_KEY_LEN,
+    PairedPeer, PairingSession, PeerPolicy, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN,
+    TrustedDevice, pairing_channel_binding, peer_public_key, server_config, session_keys,
+    upgrade_channel_binding,
 };
-use orchardpane_pairing::{authenticate_upgradable_server, HostIdentity, UpgradeIdentity};
+use orchardpane_pairing::{HostIdentity, UpgradeIdentity, authenticate_upgradable_server};
 use rustls::server::Acceptor;
 use tokio::net::TcpStream;
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::{LazyConfigAcceptor, StartHandshake};
 
 use crate::runtime::confirm_and_finish;
-use crate::{frame, DeviceError, DeviceRuntime, PairingPrompt};
+use crate::{DeviceError, DeviceRuntime, PairingPrompt, frame};
 
 /// How long a client gets to finish a TLS handshake or the pinned-code check.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -146,18 +146,18 @@ impl HostAcceptor {
     }
 
     fn note_rejection(&self) {
-        if let Ok(mut offer) = self.offer.lock() {
-            if let Some(gate) = offer.as_mut() {
-                gate.record_rejection(Instant::now());
-            }
+        if let Ok(mut offer) = self.offer.lock()
+            && let Some(gate) = offer.as_mut()
+        {
+            gate.record_rejection(Instant::now());
         }
     }
 
     fn consume_offer(&self) {
-        if let Ok(mut offer) = self.offer.lock() {
-            if let Some(gate) = offer.as_mut() {
-                gate.consume();
-            }
+        if let Ok(mut offer) = self.offer.lock()
+            && let Some(gate) = offer.as_mut()
+        {
+            gate.consume();
         }
     }
 

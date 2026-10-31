@@ -9,10 +9,10 @@
 
 use std::sync::Arc;
 
-use orchardpane_screen_capture::{enumerate_displays, exclude_window_from_capture, DisplayInfo};
+use orchardpane_screen_capture::{DisplayInfo, enumerate_displays, exclude_window_from_capture};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
 use crate::device::DeviceState;

@@ -23,8 +23,8 @@ mod tests {
     use orchardpane_bonjour_discovery::{
         clean_service_fullname, is_local_address, pick_primary_ip,
     };
-    use orchardpane_input_injector::keysym::keysym_to_win_vk;
     use orchardpane_input_injector::GuestPermission;
+    use orchardpane_input_injector::keysym::keysym_to_win_vk;
     use orchardpane_mac_input_bridge::{MacInputBridge, MacInputConfig};
     use orchardpane_orchard_stream::multicast::{FecDecoder, FecEncoder};
     use orchardpane_orchard_stream::protocol::ControlMessage;

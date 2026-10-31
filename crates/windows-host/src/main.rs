@@ -10,7 +10,7 @@ use std::env;
 use std::error::Error;
 
 #[cfg(target_os = "windows")]
-use orchardpane_windows_host::{capture, host, parse_wgc_worker_args, HostArgs};
+use orchardpane_windows_host::{HostArgs, capture, host, parse_wgc_worker_args};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {

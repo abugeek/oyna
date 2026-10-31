@@ -11,10 +11,10 @@ mod gate;
 mod message;
 mod session;
 
-pub use derive::{Confirmation, Emblem, CODE_DIGITS, EMBLEM_SEED_LEN, EXPORTER_LABEL};
-pub use gate::{GateError, OfferGate, LOCKOUT, MAX_REJECTIONS, OFFER_LIFETIME};
+pub use derive::{CODE_DIGITS, Confirmation, EMBLEM_SEED_LEN, EXPORTER_LABEL, Emblem};
+pub use gate::{GateError, LOCKOUT, MAX_REJECTIONS, OFFER_LIFETIME, OfferGate};
 pub(crate) use message::validate_name;
-pub use message::{Message, MAX_NAME_LEN};
+pub use message::{MAX_NAME_LEN, Message};
 pub use session::{PairedPeer, PairingSession};
 
 /// Why a pairing exchange failed.

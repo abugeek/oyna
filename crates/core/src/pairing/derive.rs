@@ -27,7 +27,7 @@
 //! native renderer; the slots are what must match on both screens.
 
 use ring::digest::{Context, SHA256};
-use ring::hkdf::{KeyType, Prk, Salt, HKDF_SHA256};
+use ring::hkdf::{HKDF_SHA256, KeyType, Prk, Salt};
 
 use super::PairingError;
 use crate::identity::PUBLIC_KEY_LEN;

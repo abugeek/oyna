@@ -5,17 +5,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use orchardpane_core::{
-    client_config, once_server_name, pairing_channel_binding, pairing_server_name, peer_public_key,
-    server_name, session_keys, DeviceKind, Message, PairedPeer, PairingSession, PeerPolicy,
-    PeerVerification, Platform, SESSION_NONCE_LEN,
+    DeviceKind, Message, PairedPeer, PairingSession, PeerPolicy, PeerVerification, Platform,
+    SESSION_NONCE_LEN, client_config, once_server_name, pairing_channel_binding,
+    pairing_server_name, peer_public_key, server_name, session_keys,
 };
-use orchardpane_pairing::{open_paired_auto, PairingKey, UpgradeIdentity};
+use orchardpane_pairing::{PairingKey, UpgradeIdentity, open_paired_auto};
 use tokio::net::TcpStream;
-use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
 
 use crate::runtime::confirm_and_finish;
-use crate::{frame, DeviceError, DeviceRuntime, PairingPrompt};
+use crate::{DeviceError, DeviceRuntime, PairingPrompt, frame};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(150);

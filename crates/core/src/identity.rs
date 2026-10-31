@@ -6,10 +6,10 @@ use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
-use rcgen::{CertificateParams, KeyPair, RemoteKeyPair, SignatureAlgorithm, PKCS_ED25519};
-use ring::digest::{digest, SHA256};
+use rcgen::{CertificateParams, KeyPair, PKCS_ED25519, RemoteKeyPair, SignatureAlgorithm};
+use ring::digest::{SHA256, digest};
 use ring::rand::SystemRandom;
-use ring::signature::{Ed25519KeyPair, KeyPair as _, UnparsedPublicKey, ED25519};
+use ring::signature::{ED25519, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
 
 use crate::error::Error;
 use crate::keystore::KeyStore;
@@ -228,9 +228,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let identity = fresh(dir.path());
         let sealed = fs::read(dir.path().join(IDENTITY_FILE)).unwrap();
-        assert!(!sealed
-            .windows(PUBLIC_KEY_LEN)
-            .any(|w| w == identity.public_key()));
+        assert!(
+            !sealed
+                .windows(PUBLIC_KEY_LEN)
+                .any(|w| w == identity.public_key())
+        );
     }
 
     #[test]
@@ -276,9 +278,11 @@ mod tests {
     fn certificate_carries_the_identity_public_key() {
         let dir = tempfile::tempdir().unwrap();
         let identity = fresh(dir.path());
-        assert!(identity
-            .certificate_der()
-            .windows(PUBLIC_KEY_LEN)
-            .any(|w| w == identity.public_key()));
+        assert!(
+            identity
+                .certificate_der()
+                .windows(PUBLIC_KEY_LEN)
+                .any(|w| w == identity.public_key())
+        );
     }
 }

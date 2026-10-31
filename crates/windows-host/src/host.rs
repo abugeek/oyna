@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -17,10 +17,10 @@ use orchardpane_bonjour_discovery::HostAdvertiser;
 use orchardpane_core::{Permissions, Platform};
 use orchardpane_device::{Accepted, ApprovalHub, DeviceRuntime, HostAcceptor};
 use orchardpane_input_injector::{GuestPermission, InputInjector};
-use orchardpane_pairing::{accept_paired, HostIdentity, AUTH_TIMEOUT};
+use orchardpane_pairing::{AUTH_TIMEOUT, HostIdentity, accept_paired};
 use orchardpane_transport::codec::{self, ClientRequest, CodecSet};
 use orchardpane_transport::{
-    NackRequest, ReceiverReport, SenderConfig, ThreadedSender, MAX_DATAGRAM_SIZE, UPLINK_NACK,
+    MAX_DATAGRAM_SIZE, NackRequest, ReceiverReport, SenderConfig, ThreadedSender, UPLINK_NACK,
 };
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -29,17 +29,17 @@ use tokio::sync::mpsc;
 use crate::audio::{AudioCapture, AudioOutput};
 use crate::av1;
 use crate::capture::{
-    host_monotonic_us, probe_hardware_encoders, CaptureFlags, FrameSink, WindowsCapture,
-    WindowsCaptureControl,
+    CaptureFlags, FrameSink, WindowsCapture, WindowsCaptureControl, host_monotonic_us,
+    probe_hardware_encoders,
 };
 use crate::consent;
 use crate::protocol::AudioMode;
 use crate::protocol::{
-    self, ControlEvent, FeedbackEvent, GamepadEvent, Hello, KeyEvent, MouseEvent, NackEvent,
-    ACK_STATUS_BUSY, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES,
-    CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE, CONTROL_SET_FPS, TYPE_APPROVAL,
-    TYPE_APPROVAL_REQUEST, TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_GAMEPAD, TYPE_HELLO,
-    TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING, TYPE_TRUST,
+    self, ACK_STATUS_BUSY, CONTROL_AUDIO, CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES,
+    CONTROL_REQUEST_KEYFRAME, CONTROL_SET_BITRATE, CONTROL_SET_FPS, ControlEvent, FeedbackEvent,
+    GamepadEvent, Hello, KeyEvent, MouseEvent, NackEvent, TYPE_APPROVAL, TYPE_APPROVAL_REQUEST,
+    TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_GAMEPAD, TYPE_HELLO, TYPE_KEY, TYPE_MOUSE,
+    TYPE_NACK, TYPE_PING, TYPE_TRUST,
 };
 
 /// A trusted-device session and the store to sync signed records with.
@@ -380,10 +380,10 @@ async fn handle_connection(
                     // A headless approval is signed with the permissions the
                     // approving device chose; serve the same control the macOS
                     // host grants instead of always forcing view-only.
-                    if let Some(device) = args.device.as_ref() {
-                        if let Ok(trust) = device.runtime().trust().lock() {
-                            allow_control = trust.allows(&one.peer_key, Permissions::CONTROL);
-                        }
+                    if let Some(device) = args.device.as_ref()
+                        && let Ok(trust) = device.runtime().trust().lock()
+                    {
+                        allow_control = trust.allows(&one.peer_key, Permissions::CONTROL);
                     }
                 }
                 if !args.headless && consent::ask_remember(peer) {
@@ -868,14 +868,13 @@ where
             Err(error) => tracing::warn!(%error, %peer, "could not build trust records"),
         }
         if let Some(hub) = trust.approvals.as_ref() {
-            if let Some(pending) = hub.pending() {
-                if packet_tx
+            if let Some(pending) = hub.pending()
+                && packet_tx
                     .send(protocol::packet(TYPE_APPROVAL_REQUEST, 0, &pending))
                     .await
                     .is_err()
-                {
-                    tracing::debug!(%peer, "could not send the pending approval request");
-                }
+            {
+                tracing::debug!(%peer, "could not send the pending approval request");
             }
             let mut requests = hub.subscribe();
             let tx = packet_tx.clone();
@@ -1070,19 +1069,19 @@ where
                 }
             }
             TYPE_GAMEPAD if control => {
-                if let Some(event) = GamepadEvent::parse(&payload) {
-                    if log_input {
-                        tracing::debug!(
-                            %peer,
-                            id = event.id,
-                            buttons = event.buttons,
-                            lt = event.left_trigger,
-                            rt = event.right_trigger,
-                            lx = event.left_stick_x,
-                            ly = event.left_stick_y,
-                            "input: gamepad"
-                        );
-                    }
+                if let Some(event) = GamepadEvent::parse(&payload)
+                    && log_input
+                {
+                    tracing::debug!(
+                        %peer,
+                        id = event.id,
+                        buttons = event.buttons,
+                        lt = event.left_trigger,
+                        rt = event.right_trigger,
+                        lx = event.left_stick_x,
+                        ly = event.left_stick_y,
+                        "input: gamepad"
+                    );
                 }
             }
             TYPE_TRUST => {
@@ -1187,15 +1186,15 @@ where
                 }
             }
             TYPE_NACK => {
-                if let (Some(sender), Some(event)) = (&sender, NackEvent::parse(&payload)) {
-                    if let Err(error) = sender.nack(NackRequest {
+                if let (Some(sender), Some(event)) = (&sender, NackEvent::parse(&payload))
+                    && let Err(error) = sender.nack(NackRequest {
                         frame_id: event.frame_id,
                         pts_us: 0,
                         fec_group_id: event.group_id,
                         indices: event.indices,
-                    }) {
-                        tracing::debug!(?error, "sender.nack failed");
-                    }
+                    })
+                {
+                    tracing::debug!(?error, "sender.nack failed");
                 }
             }
             TYPE_FEEDBACK => {
@@ -1342,10 +1341,10 @@ fn handle_control(
             let bps = kbps.saturating_mul(1_000);
             flags.desired_bitrate_bps.store(bps, Ordering::Relaxed);
             flags.force_keyframe.store(true, Ordering::Relaxed);
-            if let Some(sender) = sender {
-                if let Err(error) = sender.set_bitrate(bps) {
-                    tracing::warn!(?error, "client bitrate request rejected by sender");
-                }
+            if let Some(sender) = sender
+                && let Err(error) = sender.set_bitrate(bps)
+            {
+                tracing::warn!(?error, "client bitrate request rejected by sender");
             }
             tracing::info!(
                 requested_kbps = kbps,
@@ -1476,10 +1475,10 @@ fn ensure_parameter_sets(
     // missing cached sets instead of sending an unusable keyframe.
     let mut augmented = Vec::new();
     for (index, type_id) in required.iter().enumerate() {
-        if !present[index] {
-            if let Some(set) = cache.get(&(codec, *type_id)) {
-                augmented.extend_from_slice(set);
-            }
+        if !present[index]
+            && let Some(set) = cache.get(&(codec, *type_id))
+        {
+            augmented.extend_from_slice(set);
         }
     }
     if augmented.is_empty() {

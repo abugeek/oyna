@@ -410,10 +410,10 @@ pub struct PairingStart {
 
 impl PairingHandle {
     fn note_rejection(&self) {
-        if let Ok(mut gate) = self.gate.lock() {
-            if let Some(gate) = gate.as_mut() {
-                gate.record_rejection(Instant::now());
-            }
+        if let Ok(mut gate) = self.gate.lock()
+            && let Some(gate) = gate.as_mut()
+        {
+            gate.record_rejection(Instant::now());
         }
     }
 
@@ -658,10 +658,10 @@ impl Core {
             commit,
         )
         .map_err(|e| {
-            if let Ok(mut gate) = self.offer.lock() {
-                if let Some(gate) = gate.as_mut() {
-                    gate.record_rejection(Instant::now());
-                }
+            if let Ok(mut gate) = self.offer.lock()
+                && let Some(gate) = gate.as_mut()
+            {
+                gate.record_rejection(Instant::now());
             }
             CoreError::Pairing(e.to_string())
         })?;

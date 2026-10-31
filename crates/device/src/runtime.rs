@@ -6,12 +6,12 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use orchardpane_core::{
-    DeviceEvent, DeviceId, DeviceKind, Identity, KeyStore, Message, PairedPeer, PairingSession,
-    Platform, StoreMode, TrustStore, EMBLEM_SEED_LEN,
+    DeviceEvent, DeviceId, DeviceKind, EMBLEM_SEED_LEN, Identity, KeyStore, Message, PairedPeer,
+    PairingSession, Platform, StoreMode, TrustStore,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::{frame, DeviceError};
+use crate::{DeviceError, frame};
 
 /// This installation's identity and trust store.
 #[derive(Debug)]

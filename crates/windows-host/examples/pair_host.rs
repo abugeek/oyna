@@ -14,7 +14,7 @@ use std::sync::Arc;
 use orchardpane_device::{
     DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest,
 };
-use orchardpane_windows_host::{run_with_shutdown, HostArgs};
+use orchardpane_windows_host::{HostArgs, run_with_shutdown};
 
 struct AutoAccept;
 

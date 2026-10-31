@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use orchardpane_core::testing::MemoryKeyStore;
-use orchardpane_core::{Permissions, Platform, StoreMode, LOCKOUT, MAX_REJECTIONS};
+use orchardpane_core::{LOCKOUT, MAX_REJECTIONS, Permissions, Platform, StoreMode};
 use orchardpane_pairing::HostIdentity;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};

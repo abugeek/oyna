@@ -1,0 +1,10 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+# Oldest toolchain supported by the workspace: the highest rust-version
+# declared by the workspace code (std atomics `try_update`, stable since 1.95).
+msrv = "1.95"
+disallowed-methods = [
+    { path = "tokio::sync::mpsc::unbounded_channel", reason = "use bounded channels on media/control paths, see AGENT_BRIEF section 3" },
+]

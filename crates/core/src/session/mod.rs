@@ -34,7 +34,7 @@ pub use stream::{SessionRole, StreamSession};
 pub use verify::{PeerPolicy, PeerVerification};
 
 /// Builds the old pinned-code client configuration, for the long-code upgrade.
-pub use legacy::{client_config as legacy_client_config, LEGACY_SERVER_NAME};
+pub use legacy::{LEGACY_SERVER_NAME, client_config as legacy_client_config};
 
 /// The server name clients present for a normal session; it only satisfies the
 /// TLS API, because the identity key is what gets checked. A host also reads it

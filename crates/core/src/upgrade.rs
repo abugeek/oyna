@@ -14,12 +14,12 @@
 //! authenticate anyone, which is why this is only ever run on a channel the
 //! long code has already authenticated.
 
-use ring::digest::{digest, SHA256};
+use ring::digest::{SHA256, digest};
 
-use crate::identity::{verify, Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN};
-use crate::pairing::{validate_name, PairedPeer};
-use crate::trust::{Platform, TrustError};
 use crate::DeviceId;
+use crate::identity::{Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN, verify};
+use crate::pairing::{PairedPeer, validate_name};
+use crate::trust::{Platform, TrustError};
 
 const LABEL: &[u8] = b"orchardpane-upgrade-v1";
 const VERSION: u8 = 1;
@@ -282,9 +282,11 @@ mod tests {
         )
         .unwrap();
         // The host must not accept the viewer's own hello as the host's.
-        assert!(hello
-            .verify(UpgradeHello::expected_sender(UpgradeRole::Viewer), &ch)
-            .is_err());
+        assert!(
+            hello
+                .verify(UpgradeHello::expected_sender(UpgradeRole::Viewer), &ch)
+                .is_err()
+        );
         let mut renamed = hello.clone();
         renamed.name = "Admin".into();
         assert!(renamed.verify(UpgradeRole::Viewer, &ch).is_err());

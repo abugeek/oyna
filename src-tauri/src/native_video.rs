@@ -13,9 +13,9 @@
 
 use serde::Serialize;
 #[cfg(target_os = "macos")]
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
-#[cfg(target_os = "macos")]
 use std::sync::Once;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 #[cfg(target_os = "windows")]
 #[path = "native_video_windows.rs"]
@@ -101,10 +101,10 @@ pub(crate) fn set_stream_codec(codec: &str) {
 #[cfg(target_os = "macos")]
 mod imp {
     use super::{
-        NativeVideoStats, Ordering, VideoRect, ACTIVE, FIRST_PUSH, HANDLE, LAST_RECT, LOG_INIT,
-        STREAM_CODEC,
+        ACTIVE, FIRST_PUSH, HANDLE, LAST_RECT, LOG_INIT, NativeVideoStats, Ordering, STREAM_CODEC,
+        VideoRect,
     };
-    use std::ffi::{c_char, c_void, CStr};
+    use std::ffi::{CStr, c_char, c_void};
     use std::sync::mpsc;
     use std::time::Duration;
 

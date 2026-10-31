@@ -1,14 +1,14 @@
 //! The pairing state machine for one exchange.
 
-use ring::agreement::{agree_ephemeral, EphemeralPrivateKey, UnparsedPublicKey, X25519};
+use ring::agreement::{EphemeralPrivateKey, UnparsedPublicKey, X25519, agree_ephemeral};
 use ring::rand::{SecureRandom, SystemRandom};
 
-use super::derive::{
-    commitment, confirm_message, confirmation, equal, transcript_hash, Confirmation, PartyRef,
-};
-use super::message::{validate_name, Message};
 use super::PairingError;
-use crate::identity::{verify, DeviceId, Identity, PUBLIC_KEY_LEN};
+use super::derive::{
+    Confirmation, PartyRef, commitment, confirm_message, confirmation, equal, transcript_hash,
+};
+use super::message::{Message, validate_name};
+use crate::identity::{DeviceId, Identity, PUBLIC_KEY_LEN, verify};
 use crate::trust::Platform;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -528,10 +528,12 @@ mod tests {
             .handle(&a.identity, wire(&response))
             .unwrap()
             .unwrap();
-        assert!(responder
-            .handle(&b.identity, wire(&reveal))
-            .unwrap()
-            .is_none());
+        assert!(
+            responder
+                .handle(&b.identity, wire(&reveal))
+                .unwrap()
+                .is_none()
+        );
         (initiator, responder)
     }
 
@@ -554,10 +556,12 @@ mod tests {
 
         let confirm_a = initiator.accept(&a.identity).unwrap();
         assert!(initiator.paired_peer().is_none());
-        assert!(responder
-            .handle(&b.identity, wire(&confirm_a))
-            .unwrap()
-            .is_none());
+        assert!(
+            responder
+                .handle(&b.identity, wire(&confirm_a))
+                .unwrap()
+                .is_none()
+        );
         assert!(
             responder.paired_peer().is_none(),
             "own person has not accepted"

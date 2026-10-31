@@ -16,7 +16,7 @@ use orchardpane_core::{Emblem, Platform, StoreMode};
 #[cfg(windows)]
 use orchardpane_device::DpapiKeyStore;
 use orchardpane_device::{
-    connect_session, pair_with, DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest,
+    DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest, connect_session, pair_with,
 };
 
 #[cfg(windows)]

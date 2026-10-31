@@ -16,10 +16,10 @@ use std::time::{Duration, Instant};
 use orchardpane_core::testing::MemoryKeyStore;
 use orchardpane_core::{DeviceId, DeviceKind, PairedPeer, Platform, StoreMode};
 use orchardpane_device::{
-    connect_session, DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest,
+    DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest, connect_session,
 };
-use orchardpane_transport::{Receiver, HELLO_SESSION_KEYS};
-use orchardpane_windows_host::{run_with_shutdown, HostArgs};
+use orchardpane_transport::{HELLO_SESSION_KEYS, Receiver};
+use orchardpane_windows_host::{HostArgs, run_with_shutdown};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 

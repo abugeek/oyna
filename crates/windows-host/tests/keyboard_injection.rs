@@ -32,11 +32,11 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW,
-    PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowsHookExW,
-    TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW, CS_VREDRAW, HC_ACTION, KBDLLHOOKSTRUCT,
-    LLKHF_INJECTED, MSG, WH_KEYBOARD_LL, WM_CHAR, WM_KEYDOWN, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    CS_HREDRAW, CS_VREDRAW, CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW,
+    GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PostQuitMessage, RegisterClassW,
+    SetForegroundWindow, SetTimer, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
+    WH_KEYBOARD_LL, WM_CHAR, WM_KEYDOWN, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    WS_VISIBLE,
 };
 
 const MAGIC: &[u8; 4] = b"OPV1";
@@ -71,7 +71,8 @@ fn observations() -> &'static Arc<Mutex<Observations>> {
 
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == i32::try_from(HC_ACTION).unwrap_or(0) {
-        let info = &*(lparam as *const KBDLLHOOKSTRUCT);
+        // SAFETY: a WH_KEYBOARD_LL hook receives a valid KBDLLHOOKSTRUCT in `lparam`.
+        let info = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
         let down = u32::try_from(wparam).unwrap_or(0) == 0x0100;
         if let Ok(mut observations) = observations().lock() {
             observations.hook.push(HookEvent {

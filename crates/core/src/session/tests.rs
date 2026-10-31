@@ -261,7 +261,7 @@ fn a_relay_between_two_connections_cannot_pair_two_devices() {
 #[test]
 fn exporter_keys_work_with_the_transport_ciphers() {
     use orchardpane_transport::crypto::MediaCipher;
-    use orchardpane_transport::packet::{PacketFlags, PacketHeader, PacketType, HEADER_SIZE};
+    use orchardpane_transport::packet::{HEADER_SIZE, PacketFlags, PacketHeader, PacketType};
 
     let (a, b) = (Device::new(), Device::new());
     let peers = |k: &Device| trusted(&Keys::trusting(&[k.key()]));

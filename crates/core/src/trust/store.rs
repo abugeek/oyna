@@ -5,17 +5,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
-use super::approval::{Approval, ApprovalRequest, APPROVAL_LIFETIME};
+use super::approval::{APPROVAL_LIFETIME, Approval, ApprovalRequest};
 use super::record::{RecordBody, SignedRecord};
 use super::{DeviceEvent, DeviceKind, Permissions, Platform, TrustError, TrustedDevice};
-use crate::identity::{write_atomically, DeviceId, Identity, PUBLIC_KEY_LEN};
+use crate::identity::{DeviceId, Identity, PUBLIC_KEY_LEN, write_atomically};
 use crate::keystore::KeyStore;
-use crate::pairing::{validate_name, PairedPeer};
+use crate::pairing::{PairedPeer, validate_name};
 
 const TRUST_FILE: &str = "trust.sealed";
 const FORMAT_VERSION: u32 = 1;

@@ -10,10 +10,10 @@
 #![allow(clippy::undocumented_unsafe_blocks)]
 
 use std::collections::HashMap;
-use std::ffi::{c_char, c_void, CStr};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::ffi::{CStr, c_char, c_void};
 use std::sync::Once;
-use std::sync::{mpsc, LazyLock, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use super::{NativeVideoStats, VideoRect};
@@ -95,10 +95,9 @@ fn append_log(line: &str) {
         .create(true)
         .append(true)
         .open(log_path())
+        && let Err(error) = writeln!(file, "{line}")
     {
-        if let Err(error) = writeln!(file, "{line}") {
-            tracing::warn!(?error, "writeln! failed");
-        }
+        tracing::warn!(?error, "writeln! failed");
     }
 }
 
@@ -171,12 +170,12 @@ extern "C" fn native_relative_released() {
 
 extern "C" fn native_present(pts_us: u64) {
     let now = Instant::now();
-    if let Ok(mut receipts) = PTS_RECEIPTS.lock() {
-        if let Some(received) = receipts.remove(&pts_us) {
-            let micros = u64::try_from(now.saturating_duration_since(received).as_micros())
-                .unwrap_or(u64::MAX);
-            PRESENT_LATENCY_US.store(micros, Ordering::Relaxed);
-        }
+    if let Ok(mut receipts) = PTS_RECEIPTS.lock()
+        && let Some(received) = receipts.remove(&pts_us)
+    {
+        let micros =
+            u64::try_from(now.saturating_duration_since(received).as_micros()).unwrap_or(u64::MAX);
+        PRESENT_LATENCY_US.store(micros, Ordering::Relaxed);
     }
 }
 
@@ -196,11 +195,7 @@ fn store_scale(factor: f64) {
 
 fn scale_factor() -> f64 {
     let bits = LAST_SCALE.load(Ordering::Relaxed);
-    if bits == 0 {
-        1.0
-    } else {
-        f64::from_bits(bits)
-    }
+    if bits == 0 { 1.0 } else { f64::from_bits(bits) }
 }
 
 fn physical(value: f64, scale: f64) -> i32 {

@@ -16,22 +16,22 @@ mod upgrade;
 pub mod testing;
 
 pub use error::Error;
-pub use identity::{verify, DeviceId, Identity, DEVICE_ID_LEN, PUBLIC_KEY_LEN, SIGNATURE_LEN};
+pub use identity::{DEVICE_ID_LEN, DeviceId, Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN, verify};
 pub use keystore::{KeyStore, KeyStoreError};
 pub use pairing::{
-    Confirmation, Emblem, GateError, Message, OfferGate, PairedPeer, PairingError, PairingSession,
-    CODE_DIGITS, EMBLEM_SEED_LEN, EXPORTER_LABEL, LOCKOUT, MAX_NAME_LEN, MAX_REJECTIONS,
-    OFFER_LIFETIME,
+    CODE_DIGITS, Confirmation, EMBLEM_SEED_LEN, EXPORTER_LABEL, Emblem, GateError, LOCKOUT,
+    MAX_NAME_LEN, MAX_REJECTIONS, Message, OFFER_LIFETIME, OfferGate, PairedPeer, PairingError,
+    PairingSession,
 };
 pub use session::{
+    LEGACY_SERVER_NAME, ONCE_SERVER_NAME, PAIRING_SERVER_NAME, PeerPolicy, PeerVerification,
+    SERVER_NAME, SESSION_NONCE_LEN, SessionError, SessionKeys, SessionRole, StreamSession,
     client_config, legacy_client_config, once_server_name, pairing_channel_binding,
     pairing_server_name, peer_public_key, server_config, server_name, session_keys,
-    upgrade_channel_binding, PeerPolicy, PeerVerification, SessionError, SessionKeys, SessionRole,
-    StreamSession, LEGACY_SERVER_NAME, ONCE_SERVER_NAME, PAIRING_SERVER_NAME, SERVER_NAME,
-    SESSION_NONCE_LEN,
+    upgrade_channel_binding,
 };
 pub use trust::{
-    Approval, ApprovalRequest, DeviceEvent, DeviceKind, Permissions, Platform, RecordBody,
-    SignedRecord, StoreMode, TrustError, TrustStore, TrustedDevice, APPROVAL_LIFETIME,
+    APPROVAL_LIFETIME, Approval, ApprovalRequest, DeviceEvent, DeviceKind, Permissions, Platform,
+    RecordBody, SignedRecord, StoreMode, TrustError, TrustStore, TrustedDevice,
 };
-pub use upgrade::{certificate_fingerprint, UpgradeChannel, UpgradeHello, UpgradeRole};
+pub use upgrade::{UpgradeChannel, UpgradeHello, UpgradeRole, certificate_fingerprint};

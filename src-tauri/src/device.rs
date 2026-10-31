@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use orchardpane_core::Emblem;
-use orchardpane_device::{pair_with, DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest};
+use orchardpane_device::{DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest, pair_with};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;

@@ -1,7 +1,7 @@
 //! Signed introductions and revocations.
 
 use super::{Platform, TrustError};
-use crate::identity::{verify, Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN};
+use crate::identity::{Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN, verify};
 use crate::pairing::validate_name;
 
 const LABEL: &[u8] = b"orchardpane-record-v1";

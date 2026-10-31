@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use super::record::Reader;
 use super::{Permissions, Platform, TrustError};
-use crate::identity::{verify, Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN};
+use crate::identity::{Identity, PUBLIC_KEY_LEN, SIGNATURE_LEN, verify};
 use crate::pairing::validate_name;
 
 /// How long a request waits for an answer.

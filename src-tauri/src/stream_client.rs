@@ -10,21 +10,21 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use orchardpane_device::{connect_legacy, connect_once, connect_session, DeviceRuntime};
+use orchardpane_device::{DeviceRuntime, connect_legacy, connect_once, connect_session};
 use orchardpane_mac_input_bridge::{MacInputBridge, MacSystemGesture};
-use orchardpane_pairing::{open_paired, PairingKey};
+use orchardpane_pairing::{PairingKey, open_paired};
 use orchardpane_transport::codec::{self, Codec};
 use orchardpane_transport::{
-    encode_feedback, encode_nack, AudioDatagram, AudioJitter, CompletedFrame, FrameReorderer,
-    NackPolicy, Receiver, ReleasedAudio, AUDIO_ENCODING_OPUS, HELLO_ACK_UPLINK_OFFSET,
-    HELLO_SESSION_KEYS, SESSION_KEYS, SESSION_NONCE_LEN, UPLINK_NACK,
+    AUDIO_ENCODING_OPUS, AudioDatagram, AudioJitter, CompletedFrame, FrameReorderer,
+    HELLO_ACK_UPLINK_OFFSET, HELLO_SESSION_KEYS, NackPolicy, Receiver, ReleasedAudio, SESSION_KEYS,
+    SESSION_NONCE_LEN, UPLINK_NACK, encode_feedback, encode_nack,
 };
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
@@ -443,11 +443,11 @@ impl std::fmt::Debug for StreamManager {
 
 impl Drop for StreamManager {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.windows_host.lock() {
-            if let Some(host) = guard.take() {
-                let _ = host.shutdown_tx.send(true);
-                host.task.abort();
-            }
+        if let Ok(mut guard) = self.windows_host.lock()
+            && let Some(host) = guard.take()
+        {
+            let _ = host.shutdown_tx.send(true);
+            host.task.abort();
         }
     }
 }
@@ -1554,11 +1554,10 @@ fn spawn_udp_reader(
                             Some(uplink) => uplink.send(&udp.socket, &mut receiver, &payload, now).await,
                             None => false,
                         };
-                        if !sent {
-                            if let Err(error) = tx.try_send(packet(TYPE_NACK, 0, &payload)) {
+                        if !sent
+                            && let Err(error) = tx.try_send(packet(TYPE_NACK, 0, &payload)) {
                                 tracing::debug!(%error, "TCP NACK dropped");
                             }
-                        }
                     }
                     let output = reorderer.flush(now);
                     emit_frames(&on_frame, &mut unwrapper, output.frames, native);
@@ -1746,19 +1745,17 @@ pub(crate) async fn connect_orchard_stream(
     // Signed introductions and revocations: send ours once the host has the
     // hello, and let the reader apply the host's records below. One-off hosts
     // are outside the group, so nothing is exchanged or stored.
-    if !one_off {
-        if let (Some(runtime), Some(host_key)) = (device_runtime.as_ref(), host_key) {
-            match runtime.records_for(&host_key) {
-                Ok(records) => {
-                    tracing::info!(count = records.len(), "sending signed trust records");
-                    for record in records {
-                        if tx.send(packet(TYPE_TRUST, 0, &record)).await.is_err() {
-                            break;
-                        }
+    if !one_off && let (Some(runtime), Some(host_key)) = (device_runtime.as_ref(), host_key) {
+        match runtime.records_for(&host_key) {
+            Ok(records) => {
+                tracing::info!(count = records.len(), "sending signed trust records");
+                for record in records {
+                    if tx.send(packet(TYPE_TRUST, 0, &record)).await.is_err() {
+                        break;
                     }
                 }
-                Err(error) => tracing::warn!(%error, "could not build trust records"),
             }
+            Err(error) => tracing::warn!(%error, "could not build trust records"),
         }
     }
     let trust_runtime = if one_off {

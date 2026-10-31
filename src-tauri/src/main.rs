@@ -13,9 +13,9 @@ use tokio::sync::Mutex;
 
 use device::DeviceState;
 use host::{HostManager, HostStatus, StartHostRequest};
-use orchardpane_bonjour_discovery::{scan_orchard_hosts, OrchardHost};
+use orchardpane_bonjour_discovery::{OrchardHost, scan_orchard_hosts};
 use orchardpane_mac_input_bridge::{MacInputBridge, MacInputConfig};
-use orchardpane_screen_capture::{exclude_window_from_capture, DisplayInfo};
+use orchardpane_screen_capture::{DisplayInfo, exclude_window_from_capture};
 use tauri::Manager;
 
 #[derive(Debug)]
@@ -70,11 +70,11 @@ async fn upsert_saved_peer(
     mut profile: storage::SavedPeerProfile,
     password: Option<String>,
 ) -> Result<storage::SavedPeerProfile, String> {
-    if let Some(pwd) = password {
-        if !pwd.is_empty() {
-            storage::save_keyring_password(&profile.id, &pwd)?;
-            profile.has_saved_password = true;
-        }
+    if let Some(pwd) = password
+        && !pwd.is_empty()
+    {
+        storage::save_keyring_password(&profile.id, &pwd)?;
+        profile.has_saved_password = true;
     }
     let mut peers = storage::load_saved_peers();
     if let Some(idx) = peers.iter().position(|p| p.id == profile.id) {
@@ -130,8 +130,7 @@ async fn start_hosting(
     state.host.start_hosting(app, &devices, req, hwnd).await
 }
 
-const HOST_UNSUPPORTED_MESSAGE: &str =
-    "Screen sharing from this app is only available on Windows for now. \
+const HOST_UNSUPPORTED_MESSAGE: &str = "Screen sharing from this app is only available on Windows for now. \
 On macOS, run the orchardpane-host CLI (macos-host/) and connect to it from here.";
 
 /// Only Windows has a real capture backend; elsewhere `screen-capture` returns synthetic frames.
@@ -273,10 +272,10 @@ fn main() {
                 }
             }
             #[cfg(target_os = "windows")]
-            if let Some(window) = app.get_webview_window("main") {
-                if let Ok(hwnd) = window.hwnd() {
-                    exclude_window_from_capture(hwnd.0 as isize, false);
-                }
+            if let Some(window) = app.get_webview_window("main")
+                && let Ok(hwnd) = window.hwnd()
+            {
+                exclude_window_from_capture(hwnd.0 as isize, false);
             }
             Ok(())
         })
