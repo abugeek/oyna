@@ -1,0 +1,233 @@
+//! A sans-IO TLS session for apps that own the socket themselves.
+//!
+//! `rustls` normally reads and writes the socket directly. Android, iOS and the
+//! Apple hosts already have their own networking (or no TLS exporter), so they
+//! cannot use `tokio-rustls`. [`StreamSession`] exposes the same handshake and
+//! record layer as byte buffers instead:
+//!
+//! - [`StreamSession::client`] queues the ClientHello; send [`StreamSession::take_outgoing`].
+//! - [`StreamSession::server`] takes the first ClientHello bytes and chooses the
+//!   role from the TLS server name.
+//! - [`StreamSession::receive`] feeds bytes from the network and returns bytes to write.
+//! - [`StreamSession::read`] / [`StreamSession::send`] move application data.
+//!
+//! The native app keeps owning the TCP socket, timeouts and cancellation.
+
+use std::io::{Read, Write};
+
+use rustls::client::ClientConnection;
+use rustls::server::Acceptor;
+use rustls::{ClientConfig, Connection, ServerConfig};
+use std::sync::Arc;
+
+use super::{
+    pairing_channel_binding, peer_public_key, session_keys, upgrade_channel_binding, PeerPolicy,
+    PeerVerification, SessionError, SessionKeys, PAIRING_SERVER_NAME,
+};
+use crate::identity::{Identity, PUBLIC_KEY_LEN};
+
+/// Which side of the connection this session is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionRole {
+    /// The viewer side: starts the handshake and verifies the host.
+    Client,
+    /// The host side: reads the ClientHello and answers.
+    Server,
+}
+
+/// How much decrypted plaintext is kept for [`StreamSession::read`] before the
+/// app has to drain it.
+const MAX_PLAINTEXT: usize = 4 * 1024 * 1024;
+
+/// A TLS connection moved by explicit byte buffers.
+#[derive(Debug)]
+pub struct StreamSession {
+    connection: Connection,
+    role: SessionRole,
+    /// True when the connection carries a pairing exchange, which is the only
+    /// one allowed to accept an unknown peer key.
+    pairing: bool,
+    plaintext: Vec<u8>,
+}
+
+impl StreamSession {
+    /// Starts the viewer side. `pairing` selects the TLS server name and the
+    /// "accept any well-formed key" verification; the pairing exchange itself
+    /// still decides whether to trust the peer.
+    pub fn client(
+        identity: &Arc<Identity>,
+        peers: PeerVerification,
+        pairing: bool,
+    ) -> Result<Self, SessionError> {
+        let config: Arc<ClientConfig> = super::client_config(identity, peers)?;
+        let name = if pairing {
+            super::pairing_server_name()
+        } else {
+            super::server_name()
+        };
+        let connection = ClientConnection::new(config, name)?;
+        Ok(Self {
+            connection: Connection::Client(connection),
+            role: SessionRole::Client,
+            pairing,
+            plaintext: Vec::new(),
+        })
+    }
+
+    /// Accepts the host side from the first ClientHello bytes.
+    ///
+    /// Returns `Ok(None)` when more bytes are needed (a TCP read split the
+    /// ClientHello). `trusted` is the host's normal session policy; the TLS
+    /// server name decides whether this connection is a pairing (which accepts
+    /// any well-formed key) or a session (which accepts only `trusted` peers).
+    pub fn server(
+        identity: &Arc<Identity>,
+        trusted: Arc<dyn PeerPolicy>,
+        client_hello: &[u8],
+    ) -> Result<Option<Self>, SessionError> {
+        let mut acceptor = Acceptor::default();
+        let mut cursor = client_hello;
+        acceptor.read_tls(&mut cursor)?;
+        let Some(accepted) = acceptor.accept().map_err(|(error, alert)| {
+            // The alert is the bytes we would send; the error is what matters.
+            let _ = alert;
+            error
+        })?
+        else {
+            return Ok(None);
+        };
+        let pairing = accepted.client_hello().server_name() == Some(PAIRING_SERVER_NAME);
+        let peers = if pairing {
+            PeerVerification::AnyKeyForPairing
+        } else {
+            PeerVerification::Trusted(trusted)
+        };
+        let config: Arc<ServerConfig> = super::server_config(identity, peers)?;
+        let mut connection = accepted.into_connection(config).map_err(|(error, alert)| {
+            let _ = alert;
+            error
+        })?;
+        // The acceptor has consumed the ClientHello; process it so the
+        // ServerHello (and the rest of the handshake) is queued.
+        connection.process_new_packets()?;
+        Ok(Some(Self {
+            connection: Connection::Server(connection),
+            role: SessionRole::Server,
+            pairing,
+            plaintext: Vec::new(),
+        }))
+    }
+
+    /// What the session accepts: true for the pairing server name.
+    #[must_use]
+    pub fn is_pairing(&self) -> bool {
+        self.pairing
+    }
+
+    #[must_use]
+    pub fn role(&self) -> SessionRole {
+        self.role
+    }
+
+    /// True until both sides have finished the handshake.
+    #[must_use]
+    pub fn is_handshaking(&self) -> bool {
+        match &self.connection {
+            Connection::Client(connection) => connection.is_handshaking(),
+            Connection::Server(connection) => connection.is_handshaking(),
+        }
+    }
+
+    /// Bytes waiting for the socket, including the initial ClientHello.
+    pub fn take_outgoing(&mut self) -> Result<Vec<u8>, SessionError> {
+        let mut out = Vec::new();
+        loop {
+            let written = self.connection.write_tls(&mut out)?;
+            if written == 0 {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Feeds bytes read from the socket and returns the bytes to write back.
+    pub fn receive(&mut self, bytes: &[u8]) -> Result<Vec<u8>, SessionError> {
+        let mut input = bytes;
+        while !input.is_empty() {
+            let read = self.connection.read_tls(&mut input)?;
+            if read == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+            }
+        }
+        self.connection.process_new_packets()?;
+        self.drain_plaintext()?;
+        self.take_outgoing()
+    }
+
+    /// Encrypts application data and returns the records to write.
+    pub fn send(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, SessionError> {
+        self.connection.writer().write_all(plaintext)?;
+        self.take_outgoing()
+    }
+
+    /// Takes up to `max` bytes of decrypted application data.
+    #[must_use]
+    pub fn read(&mut self, max: usize) -> Vec<u8> {
+        let count = max.min(self.plaintext.len());
+        self.plaintext.drain(..count).collect()
+    }
+
+    /// The identity key the peer proved it holds, once the handshake has
+    /// processed its certificate.
+    #[must_use]
+    pub fn peer_public_key(&self) -> Option<[u8; PUBLIC_KEY_LEN]> {
+        match &self.connection {
+            Connection::Client(connection) => peer_public_key(connection.peer_certificates()),
+            Connection::Server(connection) => peer_public_key(connection.peer_certificates()),
+        }
+    }
+
+    /// The pairing transcript's channel binding. Only valid after the handshake.
+    pub fn pairing_binding(&self) -> Result<[u8; 32], SessionError> {
+        match &self.connection {
+            Connection::Client(connection) => pairing_channel_binding(connection),
+            Connection::Server(connection) => pairing_channel_binding(connection),
+        }
+    }
+
+    /// The long-code upgrade binding. Only valid after the handshake.
+    pub fn upgrade_binding(&self) -> Result<[u8; 32], SessionError> {
+        match &self.connection {
+            Connection::Client(connection) => upgrade_channel_binding(connection),
+            Connection::Server(connection) => upgrade_channel_binding(connection),
+        }
+    }
+
+    /// The media secret and nonce. Only valid after the handshake.
+    pub fn session_keys(&self) -> Result<SessionKeys, SessionError> {
+        match &self.connection {
+            Connection::Client(connection) => session_keys(connection),
+            Connection::Server(connection) => session_keys(connection),
+        }
+    }
+
+    fn drain_plaintext(&mut self) -> Result<(), SessionError> {
+        loop {
+            let mut buffer = [0u8; 8192];
+            match self.connection.reader().read(&mut buffer) {
+                Ok(0) => return Ok(()),
+                Ok(read) => {
+                    if self.plaintext.len() + read > MAX_PLAINTEXT {
+                        return Err(rustls::Error::General(
+                            "the peer sent more data than the app read".into(),
+                        )
+                        .into());
+                    }
+                    self.plaintext.extend_from_slice(&buffer[..read]);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+}

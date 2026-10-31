@@ -17,6 +17,7 @@
 //!   recordings of old sessions stay sealed if a device is later stolen.
 
 mod der;
+mod stream;
 mod verify;
 
 use std::fmt;
@@ -28,6 +29,7 @@ use rustls::{ClientConfig, ConnectionCommon, ServerConfig, SideData};
 
 use crate::identity::{Identity, PUBLIC_KEY_LEN};
 use crate::pairing::EXPORTER_LABEL;
+pub use stream::{SessionRole, StreamSession};
 pub use verify::{PeerPolicy, PeerVerification};
 
 /// The server name clients present for a normal session; it only satisfies the
@@ -48,6 +50,8 @@ pub const SESSION_NONCE_LEN: usize = 16;
 pub enum SessionError {
     #[error("TLS: {0}")]
     Tls(#[from] rustls::Error),
+    #[error("I/O: {0}")]
+    Io(#[from] std::io::Error),
 }
 
 /// Per-session secrets from the TLS exporter. Both ends get the same values for

@@ -369,3 +369,112 @@ fn only_a_single_certificate_counts_as_a_peer_identity() {
     assert_eq!(peer_public_key(Some(&[cert.clone(), cert])), None);
     assert_eq!(peer_public_key(None), None);
 }
+
+// ---- the sans-IO session used by the native apps ----
+
+/// Moves handshake bytes until neither side has anything left. The server
+/// must already have consumed the ClientHello.
+fn pump_handshake(
+    client: &mut StreamSession,
+    server: &mut StreamSession,
+) -> Result<(), SessionError> {
+    let mut to_client = server.take_outgoing()?;
+    let mut to_server = Vec::new();
+    for _ in 0..20 {
+        if !to_client.is_empty() {
+            to_server = client.receive(&to_client)?;
+            to_client.clear();
+        }
+        if !to_server.is_empty() {
+            to_client = server.receive(&to_server)?;
+            to_server.clear();
+        }
+        if to_client.is_empty() && to_server.is_empty() {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn stream_sessions_carry_plaintext_and_exporter_keys() {
+    let (a, b) = (Device::new(), Device::new());
+    let mut client =
+        StreamSession::client(&a.identity, PeerVerification::AnyKeyForPairing, false).unwrap();
+    let hello = client.take_outgoing().unwrap();
+    let mut server = StreamSession::server(&b.identity, Keys::trusting(&[a.key()]), &hello)
+        .unwrap()
+        .unwrap();
+    assert_eq!(client.role(), SessionRole::Client);
+    assert_eq!(server.role(), SessionRole::Server);
+    assert!(!server.is_pairing());
+
+    pump_handshake(&mut client, &mut server).unwrap();
+    assert!(!client.is_handshaking() && !server.is_handshaking());
+    assert_eq!(client.peer_public_key(), Some(b.key()));
+    assert_eq!(server.peer_public_key(), Some(a.key()));
+    assert_eq!(
+        client.session_keys().unwrap(),
+        server.session_keys().unwrap()
+    );
+    assert_eq!(
+        client.pairing_binding().unwrap(),
+        server.pairing_binding().unwrap()
+    );
+
+    let record = client.send(b"ping").unwrap();
+    assert_eq!(server.receive(&record).unwrap(), Vec::<u8>::new());
+    assert_eq!(server.read(16), b"ping");
+
+    let record = server.send(b"pong").unwrap();
+    assert_eq!(client.receive(&record).unwrap(), Vec::<u8>::new());
+    assert_eq!(client.read(16), b"pong");
+}
+
+#[test]
+fn stream_server_waits_for_a_complete_client_hello() {
+    let (a, b) = (Device::new(), Device::new());
+    let mut client =
+        StreamSession::client(&a.identity, PeerVerification::AnyKeyForPairing, false).unwrap();
+    let hello = client.take_outgoing().unwrap();
+    assert!(
+        StreamSession::server(&b.identity, Keys::trusting(&[a.key()]), &hello[..3])
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn stream_pairing_uses_the_pairing_server_name() {
+    let (a, b) = (Device::new(), Device::new());
+    let mut client =
+        StreamSession::client(&a.identity, PeerVerification::AnyKeyForPairing, true).unwrap();
+    let hello = client.take_outgoing().unwrap();
+    let mut server = StreamSession::server(&b.identity, Keys::trusting(&[]), &hello)
+        .unwrap()
+        .unwrap();
+    assert!(server.is_pairing());
+
+    pump_handshake(&mut client, &mut server).unwrap();
+    assert!(!client.is_handshaking() && !server.is_handshaking());
+    assert_eq!(
+        client.pairing_binding().unwrap(),
+        server.pairing_binding().unwrap()
+    );
+}
+
+#[test]
+fn stream_session_refuses_an_untrusted_peer_not_on_the_pairing_name() {
+    let (a, b) = (Device::new(), Device::new());
+    let mut client =
+        StreamSession::client(&a.identity, PeerVerification::AnyKeyForPairing, false).unwrap();
+    let hello = client.take_outgoing().unwrap();
+    let mut server = StreamSession::server(&b.identity, Keys::trusting(&[]), &hello)
+        .unwrap()
+        .unwrap();
+    assert!(
+        pump_handshake(&mut client, &mut server).is_err()
+            || client.is_handshaking()
+            || server.is_handshaking()
+    );
+}

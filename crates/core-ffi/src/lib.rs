@@ -42,8 +42,17 @@ pub enum CoreError {
     Offer(String),
     #[error("invalid argument: {0}")]
     InvalidArgument(String),
+    /// The TLS ClientHello has not fully arrived; read more and try again.
+    #[error("the TLS ClientHello is incomplete")]
+    Incomplete,
+    #[error("session: {0}")]
+    Session(String),
     #[error("internal error: {0}")]
     Internal(String),
+}
+
+fn session_error(error: oc::SessionError) -> CoreError {
+    CoreError::Session(error.to_string())
 }
 
 fn trust_error(error: oc::TrustError) -> CoreError {
@@ -487,7 +496,7 @@ pub fn core_version() -> String {
 #[derive(uniffi::Object)]
 pub struct Core {
     identity: Arc<oc::Identity>,
-    trust: Mutex<oc::TrustStore>,
+    trust: Arc<Mutex<oc::TrustStore>>,
     offer: SharedGate,
     info: DeviceInfo,
     listener: Mutex<Option<Arc<dyn DeviceEventListener>>>,
@@ -547,7 +556,7 @@ impl Core {
         };
         Ok(Arc::new(Self {
             identity: Arc::new(identity),
-            trust: Mutex::new(trust),
+            trust: Arc::new(Mutex::new(trust)),
             offer: Arc::new(Mutex::new(None)),
             info,
             listener: Mutex::new(None),
@@ -835,6 +844,146 @@ impl Core {
             .map_err(trust_error)?;
         Ok(self.announce(event))
     }
+
+    // -- TLS sessions (the app owns the socket) --
+
+    /// Starts the viewer side of a TLS session.
+    ///
+    /// With `pairing` true it uses the pairing server name and accepts any
+    /// well-formed device key, because the pairing exchange over the same
+    /// connection decides whether to trust it. Otherwise only trusted devices
+    /// are accepted. The first [`TlsSession::take_outgoing`] is the ClientHello.
+    pub fn start_client_session(&self, pairing: bool) -> Result<Arc<TlsSession>, CoreError> {
+        let peers = if pairing {
+            oc::PeerVerification::AnyKeyForPairing
+        } else {
+            oc::PeerVerification::Trusted(Arc::clone(&self.trust) as Arc<dyn oc::PeerPolicy>)
+        };
+        let session =
+            oc::StreamSession::client(&self.identity, peers, pairing).map_err(session_error)?;
+        Ok(Arc::new(TlsSession {
+            inner: Mutex::new(session),
+        }))
+    }
+
+    /// Starts the host side from the first ClientHello bytes. Returns
+    /// [`CoreError::Incomplete`] when a TCP read split the ClientHello; read
+    /// more and call again with all the bytes received so far.
+    pub fn start_server_session(
+        &self,
+        client_hello: Vec<u8>,
+    ) -> Result<Arc<TlsSession>, CoreError> {
+        let trusted = Arc::clone(&self.trust) as Arc<dyn oc::PeerPolicy>;
+        match oc::StreamSession::server(&self.identity, trusted, &client_hello)
+            .map_err(session_error)?
+        {
+            Some(session) => Ok(Arc::new(TlsSession {
+                inner: Mutex::new(session),
+            })),
+            None => Err(CoreError::Incomplete),
+        }
+    }
+}
+
+/// Per-session keys from the TLS exporter: media encryption and its nonce.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SessionSecrets {
+    pub media_secret: Vec<u8>,
+    pub nonce: Vec<u8>,
+}
+
+/// A TLS 1.3 connection driven by explicit byte buffers.
+///
+/// The app reads from and writes to its own socket:
+/// 1. send [`TlsSession::take_outgoing`] (the ClientHello for a viewer, empty
+///    for a host);
+/// 2. feed received bytes to [`TlsSession::receive`] and write what it returns;
+/// 3. repeat until [`TlsSession::is_handshaking`] is false;
+/// 4. use [`TlsSession::send`] and [`TlsSession::read`] for application data.
+#[derive(uniffi::Object)]
+pub struct TlsSession {
+    inner: Mutex<oc::StreamSession>,
+}
+
+#[uniffi::export]
+impl TlsSession {
+    /// Bytes waiting for the socket, including handshake records.
+    pub fn take_outgoing(&self) -> Result<Vec<u8>, CoreError> {
+        lock(&self.inner)?.take_outgoing().map_err(session_error)
+    }
+
+    /// Feeds bytes read from the socket and returns the bytes to write back.
+    pub fn receive(&self, bytes: Vec<u8>) -> Result<Vec<u8>, CoreError> {
+        lock(&self.inner)?.receive(&bytes).map_err(session_error)
+    }
+
+    /// Encrypts application data and returns the records to write.
+    pub fn send(&self, plaintext: Vec<u8>) -> Result<Vec<u8>, CoreError> {
+        lock(&self.inner)?.send(&plaintext).map_err(session_error)
+    }
+
+    /// Takes up to `max_bytes` of decrypted application data.
+    #[must_use]
+    pub fn read(&self, max_bytes: u32) -> Vec<u8> {
+        match self.inner.lock() {
+            Ok(mut session) => session.read(max_bytes as usize),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn is_handshaking(&self) -> bool {
+        self.inner
+            .lock()
+            .is_ok_and(|session| session.is_handshaking())
+    }
+
+    /// True when this connection carries a pairing exchange.
+    #[must_use]
+    pub fn is_pairing(&self) -> bool {
+        self.inner.lock().is_ok_and(|session| session.is_pairing())
+    }
+
+    /// The peer's identity key, once the handshake has read its certificate.
+    #[must_use]
+    pub fn peer_public_key(&self) -> Option<Vec<u8>> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|session| session.peer_public_key())
+            .map(|key| key.to_vec())
+    }
+
+    /// The pairing transcript's 32-byte channel binding.
+    pub fn pairing_binding(&self) -> Result<Vec<u8>, CoreError> {
+        Ok(lock(&self.inner)?
+            .pairing_binding()
+            .map_err(session_error)?
+            .to_vec())
+    }
+
+    /// The long-code upgrade's 32-byte channel binding.
+    pub fn upgrade_binding(&self) -> Result<Vec<u8>, CoreError> {
+        Ok(lock(&self.inner)?
+            .upgrade_binding()
+            .map_err(session_error)?
+            .to_vec())
+    }
+
+    /// The media secret and nonce for this connection.
+    pub fn session_keys(&self) -> Result<SessionSecrets, CoreError> {
+        let keys = lock(&self.inner)?.session_keys().map_err(session_error)?;
+        Ok(SessionSecrets {
+            media_secret: keys.media_secret.to_vec(),
+            nonce: keys.nonce.to_vec(),
+        })
+    }
+}
+
+impl std::fmt::Debug for TlsSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TlsSession").finish_non_exhaustive()
+    }
 }
 
 impl std::fmt::Debug for PairingHandle {
@@ -852,8 +1001,148 @@ impl std::fmt::Debug for Core {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    struct TestStore(oc::testing::MemoryKeyStore);
+
+    impl PlatformKeyStore for TestStore {
+        fn seal(&self, plaintext: Vec<u8>) -> Result<Vec<u8>, KeyStoreFailure> {
+            use oc::KeyStore as _;
+            self.0
+                .seal(&plaintext)
+                .map_err(|error| KeyStoreFailure::Unavailable {
+                    detail: error.to_string(),
+                })
+        }
+
+        fn unseal(&self, sealed: Vec<u8>) -> Result<Vec<u8>, KeyStoreFailure> {
+            use oc::KeyStore as _;
+            self.0
+                .unseal(&sealed)
+                .map_err(|error| KeyStoreFailure::Unavailable {
+                    detail: error.to_string(),
+                })
+        }
+
+        fn authenticate(&self, _reason: String) -> Result<(), KeyStoreFailure> {
+            Ok(())
+        }
+    }
+
+    fn device(name: &str) -> (Arc<Core>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new(
+            Arc::new(TestStore(oc::testing::MemoryKeyStore::new())),
+            dir.path().to_string_lossy().into_owned(),
+            StoreMode::Personal,
+            name.to_string(),
+            Platform::Linux,
+        )
+        .unwrap();
+        (core, dir)
+    }
+
+    fn pump(client: &TlsSession, server: &TlsSession) {
+        let mut to_client = server.take_outgoing().unwrap();
+        let mut to_server = Vec::new();
+        for _ in 0..20 {
+            if !to_client.is_empty() {
+                to_server = client.receive(to_client.clone()).unwrap();
+                to_client.clear();
+            }
+            if !to_server.is_empty() {
+                to_client = server.receive(to_server.clone()).unwrap();
+                to_server.clear();
+            }
+            if to_client.is_empty() && to_server.is_empty() {
+                break;
+            }
+        }
+        assert!(!client.is_handshaking() && !server.is_handshaking());
+    }
+
+    /// One TLS session between two cores, from the first ClientHello.
+    fn connect(
+        client_core: &Core,
+        server_core: &Core,
+        pairing: bool,
+    ) -> (Arc<TlsSession>, Arc<TlsSession>) {
+        let client = client_core.start_client_session(pairing).unwrap();
+        let hello = client.take_outgoing().unwrap();
+        let server = server_core.start_server_session(hello).unwrap();
+        pump(&client, &server);
+        (client, server)
+    }
+
+    fn exchange(from: &TlsSession, to: &TlsSession, bytes: Vec<u8>) -> Vec<u8> {
+        let record = from.send(bytes).unwrap();
+        assert_eq!(to.receive(record).unwrap(), Vec::<u8>::new());
+        to.read(4096)
+    }
+
+    #[test]
+    fn ffi_sessions_pair_and_then_reconnect_without_a_code() {
+        let (viewer, _viewer_dir) = device("Laptop");
+        let (host, _host_dir) = device("Study PC");
+        host.open_pairing_offer().unwrap();
+
+        let (client, server) = connect(&viewer, &host, true);
+        assert!(client.is_pairing() && server.is_pairing());
+        assert_eq!(
+            client.pairing_binding().unwrap(),
+            server.pairing_binding().unwrap()
+        );
+        assert_eq!(
+            client.peer_public_key().unwrap(),
+            host.this_device().public_key
+        );
+
+        // commit -> respond -> reveal
+        let initiator = viewer
+            .begin_pairing_initiator(client.pairing_binding().unwrap())
+            .unwrap();
+        let commit = exchange(&client, &server, initiator.message.clone());
+        let responder = host
+            .begin_pairing_responder(server.pairing_binding().unwrap(), commit)
+            .unwrap();
+        let response = exchange(&server, &client, responder.message.clone());
+        let reveal = initiator.session.handle_message(response).unwrap().unwrap();
+        let reveal = exchange(&client, &server, reveal);
+        assert!(responder.session.handle_message(reveal).unwrap().is_none());
+
+        // Both screens show the same code and emblem.
+        assert_eq!(
+            initiator.session.confirmation().unwrap().unwrap().digits,
+            responder.session.confirmation().unwrap().unwrap().digits
+        );
+
+        // accept -> accept -> finish
+        let confirm = initiator.session.accept().unwrap();
+        let confirm = exchange(&client, &server, confirm);
+        responder.session.handle_message(confirm).unwrap();
+        let confirm = responder.session.accept().unwrap();
+        let confirm = exchange(&server, &client, confirm);
+        initiator.session.handle_message(confirm).unwrap();
+
+        viewer
+            .finish_pairing(initiator.session, DeviceKind::Personal, Platform::Linux)
+            .unwrap();
+        host.finish_pairing(responder.session, DeviceKind::Personal, Platform::Linux)
+            .unwrap();
+        assert_eq!(viewer.trusted_devices().unwrap().len(), 1);
+        assert_eq!(host.trusted_devices().unwrap().len(), 1);
+
+        // The next connection is a normal device session: no code, no pairing.
+        let (client, server) = connect(&viewer, &host, false);
+        assert!(!client.is_pairing());
+        assert_eq!(
+            client.session_keys().unwrap().media_secret,
+            server.session_keys().unwrap().media_secret
+        );
+        assert_eq!(exchange(&client, &server, b"ping".to_vec()), b"ping");
+    }
 
     #[test]
     fn permissions_convert_both_ways() {

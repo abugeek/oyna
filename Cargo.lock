@@ -3033,6 +3033,7 @@ name = "orchardpane-core-ffi"
 version = "1.0.0"
 dependencies = [
  "orchardpane-core",
+ "tempfile",
  "thiserror 1.0.69",
  "tracing",
  "uniffi",
