@@ -1,0 +1,75 @@
+# Phase 1 progress ledger
+
+Updated automatically as milestones land. One line per milestone; the plan file
+holds the detail, this file holds the truth about what is done.
+
+Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked on
+hardware or the owner · `[-]` dropped by owner decision.
+
+## Stage 0 — baseline
+
+| Status | Milestone | Commit | Note |
+|---|---|---|---|
+| [~] | 07-M0 measurement harness | | scripts in flight |
+| [ ] | Baseline numbers recorded | | |
+
+## Stage 1 — spikes
+
+| Status | Spike | Record | Note |
+|---|---|---|---|
+| [ ] | S1 CGVirtualDisplay | | |
+| [ ] | S2 login window agent | | |
+| [ ] | S3 uniffi-bindgen-cs | | |
+| [ ] | S4 VideoToolbox keyframes | | |
+| [ ] | S5 Rust SCStream | | |
+| [ ] | N1 Wi-Fi DSCP/WMM | | |
+| [ ] | N2 ECN/L4S | | |
+| [ ] | P1 Composition Swapchain | | |
+| [ ] | P2 HEVC 4:4:4 | | |
+| [ ] | P3 encoder slices | | |
+
+## Stage 2 — interim Mac app (01 Part A)
+
+| Status | Milestone | Commit | Note |
+|---|---|---|---|
+| [x] | 01-A1 split OynaHostKit | 38a9c4e | `OynaHostKit` library + thin `oyna-host` CLI; `--help`/`--encodetest`/`--selftest` pass |
+| [ ] | 01-A2 HostPrompter seam | | |
+| [ ] | 01-A3 menu-bar app shell | | |
+| [ ] | 01-A4 permissions onboarding | | |
+| [ ] | 01-A5 pairing / clients / pause / stop UI | | |
+| [ ] | 01-A6 start at login | | |
+
+## Stage 3 — protocol
+
+| Status | Milestone | Commit | Note |
+|---|---|---|---|
+| [ ] | 03-M1 crates/protocol | | |
+
+## Stage 4 — host engine (09)
+
+| Status | Milestone | Commit | Note |
+|---|---|---|---|
+| [ ] | 09-M1 Windows host on crates/host | | |
+| [ ] | 09-M2 ingest + clock | | |
+| [ ] | 09-M3 encode | | |
+| [ ] | 09-M4 transport | | |
+| [ ] | 09-M5 Mac parity | | |
+| [ ] | 09-M6 host-ffi | | |
+| [ ] | 09-M7 Swift host deleted | | |
+
+## Stage 5 — viewer (03/04)
+
+| Status | Milestone | Commit | Note |
+|---|---|---|---|
+| [ ] | 03-M2 viewer crate | | |
+| [ ] | 03-M3 Tauri on crates/viewer | | |
+| [ ] | 03-M4 UniFFI C# | | |
+| [ ] | 03-M5..M7 WinUI shell | | |
+| [ ] | 03-M8 Velopack | | |
+
+## Open blockers
+
+- TCC (Screen Recording, Accessibility) for a new app bundle needs the owner at
+  the keyboard; runtime capture tests run through the CLI host meanwhile.
+- `windows-app/` does not exist yet; WinUI work starts from the plan.
+- PC `gh` token invalid; source is synced from this Mac instead of GitHub.

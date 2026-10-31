@@ -1,0 +1,27 @@
+# Normalise line endings so scripts and sources built on macOS stay valid.
+# Windows-only script types keep CRLF, everything else is stored and checked
+# out as LF on every platform.
+* text=auto eol=lf
+
+*.ps1 text eol=crlf
+*.psm1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.a binary
+*.dylib binary
+*.so binary
+*.dll binary
+*.exe binary
+*.h264 binary
+*.hevc binary
+*.mp4 binary

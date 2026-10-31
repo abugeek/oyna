@@ -9,7 +9,7 @@ import OynaStreamCore
 /// display points, so the injector scales by `pointSize / frameSize`.
 /// Mouse button state is the full bitmask of buttons currently held, so the
 /// injector derives press/release transitions by diffing against its own state.
-final class InputInjector {
+public final class InputInjector {
     private let pointSize: CGSize
     private let frameSize: CGSize
     private let origin: CGPoint
@@ -26,7 +26,7 @@ final class InputInjector {
         log("input injector: \(Int(frameSize.width))x\(Int(frameSize.height)) px -> \(Int(pointSize.width))x\(Int(pointSize.height)) pt")
     }
 
-    static func ensureAccessibility() -> Bool {
+    public static func ensureAccessibility() -> Bool {
         if CGPreflightPostEventAccess() {
             return true
         }
@@ -146,7 +146,7 @@ final class InputInjector {
     /// Best-effort release of every key and button this session is holding.
     /// Called when the stream ends so a closed viewer can never leave Command,
     /// Shift, or a mouse button stuck down on the host.
-    func releaseAll() {
+    public func releaseAll() {
         if pressedButtons != 0 {
             for bit in [MouseButton.left.rawValue, MouseButton.right.rawValue, MouseButton.middle.rawValue]
             where pressedButtons & bit != 0 {

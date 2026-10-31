@@ -5,20 +5,20 @@ import Foundation
 ///
 /// The service type matches the Rust `bonjour-discovery` scanner
 /// (`_oyna._tcp`), which the existing RFB host already advertises.
-final class HostAdvertiser: NSObject, NetServiceDelegate {
+public final class HostAdvertiser: NSObject, NetServiceDelegate {
     private let port: UInt16
     private let paired: Bool
     private let explicitName: String?
     private var service: NetService?
     private var thread: Thread?
 
-    init(port: UInt16, paired: Bool = false, name: String? = nil) {
+    public init(port: UInt16, paired: Bool = false, name: String? = nil) {
         self.port = port
         self.paired = paired
         self.explicitName = name
     }
 
-    func start() {
+    public func start() {
         let name = explicitName ?? Host.current().localizedName ?? "Oyna Host"
         let thread = Thread { [weak self] in
             guard let self else { return }
@@ -50,20 +50,20 @@ final class HostAdvertiser: NSObject, NetServiceDelegate {
         log("advertising \"\(name)\" on _oyna._tcp port \(port)")
     }
 
-    func stop() {
+    public func stop() {
         service?.stop()
         service = nil
     }
 
-    func netServiceDidPublish(_ sender: NetService) {
+    public func netServiceDidPublish(_ sender: NetService) {
         log("bonjour: published \(sender.name)")
     }
 
-    func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
+    public func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
         log("bonjour: publish failed \(errorDict)")
     }
 
-    func netServiceDidStop(_ sender: NetService) {
+    public func netServiceDidStop(_ sender: NetService) {
         log("bonjour: stopped \(sender.name)")
     }
 }

@@ -80,5 +80,3 @@ public struct OYN1Packet: Sendable, Equatable {
         return Self(kind: 5, payload: payload)
     }
 }
-
-public typealias OYN1Packet = OYN1Packet

@@ -367,12 +367,13 @@ enum FrameBuffer {
     }
 }
 
-struct VideoFrame {
-    let ptsMicros: UInt64
+public struct VideoFrame {
+    public let ptsMicros: UInt64
     /// Host monotonic capture time in microseconds (DispatchTime base).
-    let captureHostUs: UInt64
-    let keyframe: Bool
+    public let captureHostUs: UInt64
+    public let keyframe: Bool
     let buffer: FrameBuffer
+
 
     init(ptsMicros: UInt64, captureHostUs: UInt64, keyframe: Bool, buffer: FrameBuffer) {
         self.ptsMicros = ptsMicros
@@ -386,8 +387,8 @@ struct VideoFrame {
                   keyframe: keyframe, buffer: .data(data))
     }
 
-    var data: Data { buffer.data }
-    var count: Int { buffer.count }
+    public var data: Data { buffer.data }
+    public var count: Int { buffer.count }
 
     func encode(type: PacketType, seq: UInt32) -> Data {
         var writer = ByteWriter()

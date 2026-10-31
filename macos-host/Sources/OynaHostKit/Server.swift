@@ -109,7 +109,7 @@ private func acceptClient(_ listener: Int32) -> Int32 {
     }
 }
 
-func hostMonotonicMicros() -> UInt64 {
+public func hostMonotonicMicros() -> UInt64 {
     DispatchTime.now().uptimeNanoseconds / 1_000
 }
 
@@ -279,7 +279,7 @@ private func askHostUser(peer: String) -> ViewerDecision {
     return .refuse
 }
 
-final class StreamServer {
+public final class StreamServer {
     private let options: HostOptions
     private let viewerLock = NSLock()
     private var activeViewers = 0
@@ -288,11 +288,11 @@ final class StreamServer {
     private var device: CoreDevice?
     private var approvals: ApprovalRelay?
 
-    init(options: HostOptions) {
+    public init(options: HostOptions) {
         self.options = options
     }
 
-    func run() throws {
+    public func run() throws {
         let isPaired = options.pairingKeyFile != nil
         let isDevice = options.deviceDir != nil
         let listener = try makeListener(port: !isPaired && !isDevice ? options.port : 0,

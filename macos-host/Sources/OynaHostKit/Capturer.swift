@@ -5,12 +5,12 @@ import CoreMedia
 import CoreVideo
 import CoreGraphics
 
-final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
+public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
     private var configuration: SCStreamConfiguration?
     private let sampleQueue = DispatchQueue(label: "oyna.capture", qos: .userInteractive)
 
-    var onFrame: ((CVPixelBuffer, CMTime) -> Void)?
+    public var onFrame: ((CVPixelBuffer, CMTime) -> Void)?
     var onError: ((String) -> Void)?
     var onAudio: ((AudioSamples) -> Void)?
 
@@ -20,7 +20,7 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private var loggedFormat = false
 
-    func configure(display: SCDisplay) {
+    public func configure(display: SCDisplay) {
         self.display = display
         pointSize = CGDisplayBounds(display.displayID).size
         pixelSize = CGSize(width: CGDisplayPixelsWide(display.displayID),
@@ -28,17 +28,17 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         log("display \(display.displayID): \(Int(pointSize.width))x\(Int(pointSize.height)) pt, \(Int(pixelSize.width))x\(Int(pixelSize.height)) px")
     }
 
-    static func availableDisplays() async throws -> [SCDisplay] {
+    public static func availableDisplays() async throws -> [SCDisplay] {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         return content.displays
     }
 
-    static func mainDisplay() async throws -> SCDisplay? {
+    public static func mainDisplay() async throws -> SCDisplay? {
         let displays = try await availableDisplays()
         return displays.first(where: { CGDisplayIsMain($0.displayID) != 0 }) ?? displays.first
     }
 
-    func start(width: Int, height: Int, fps: Int, showCursor: Bool) async throws {
+    public func start(width: Int, height: Int, fps: Int, showCursor: Bool) async throws {
         guard let display else { throw HostError.capture("no display selected") }
 
         let configuration = SCStreamConfiguration()
@@ -82,7 +82,7 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         log("capture started: \(width)x\(height) @ \(fps) fps")
     }
 
-    func stop() async {
+    public func stop() async {
         guard let stream else { return }
         self.stream = nil
         do {
@@ -93,7 +93,7 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         log("capture stopped")
     }
 
-    func setFrameRate(_ fps: Int) async throws {
+    public func setFrameRate(_ fps: Int) async throws {
         guard let stream, let configuration else { return }
         configuration.minimumFrameInterval = captureInterval(fps: fps)
         try await stream.updateConfiguration(configuration)
@@ -104,7 +104,7 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         return CMTimeMultiplyByFloat64(interval, multiplier: fps <= 30 ? 1.0 : 0.9)
     }
 
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+    public func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         if type == .audio {
             if let audio = AudioCapture.samples(sampleBuffer) { onAudio?(audio) }
             return
@@ -129,13 +129,13 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         onFrame?(pixelBuffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
+    public func stream(_ stream: SCStream, didStopWithError error: Error) {
         log("capture stopped with error: \(error.localizedDescription)")
         onError?(error.localizedDescription)
     }
 }
 
-func startCaptureSync(_ capturer: ScreenCapturer, width: Int, height: Int, fps: Int, showCursor: Bool) throws {
+public func startCaptureSync(_ capturer: ScreenCapturer, width: Int, height: Int, fps: Int, showCursor: Bool) throws {
     let semaphore = DispatchSemaphore(value: 0)
     let result = ResultBox<Void>()
     Task {
@@ -155,7 +155,7 @@ func startCaptureSync(_ capturer: ScreenCapturer, width: Int, height: Int, fps: 
     }
 }
 
-func stopCaptureSync(_ capturer: ScreenCapturer) {
+public func stopCaptureSync(_ capturer: ScreenCapturer) {
     let semaphore = DispatchSemaphore(value: 0)
     Task {
         await capturer.stop()
@@ -178,7 +178,7 @@ func updateCaptureFpsSync(_ capturer: ScreenCapturer, fps: Int) throws {
     try completed.get()
 }
 
-func fitSize(display: SCDisplay, maxWidth: Int, maxHeight: Int) -> (Int, Int) {
+public func fitSize(display: SCDisplay, maxWidth: Int, maxHeight: Int) -> (Int, Int) {
     let pixelWidth = max(2, Int(CGDisplayPixelsWide(display.displayID)))
     let pixelHeight = max(2, Int(CGDisplayPixelsHigh(display.displayID)))
     // A zero cap means "native display size". Never upscale: 1440p content

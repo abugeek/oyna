@@ -31,5 +31,3 @@ public struct OYN1Framer: Sendable {
         return packets
     }
 }
-
-public typealias OYN1Framer = OYN1Framer

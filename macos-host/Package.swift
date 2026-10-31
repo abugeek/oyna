@@ -9,13 +9,28 @@ let packageDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent
 let repositoryRoot = packageDirectory.deletingLastPathComponent()
 let rustLibraryDirectory = repositoryRoot.appendingPathComponent("target/release").path
 
+// The host lives in a library so the menu-bar app (01-A3) and the CLI drive
+// the same code, and so 09-M7 can swap the engine behind one protocol.
+let hostLinkerSettings: [LinkerSetting] = [
+    .unsafeFlags([rustLibraryDirectory + "/liboyna_core_ffi.a"]),
+    .unsafeFlags(["-L", rustLibraryDirectory, "-loyna_transport"]),
+    .linkedFramework("ScreenCaptureKit"),
+    .linkedFramework("VideoToolbox"),
+    .linkedFramework("CoreMedia"),
+    .linkedFramework("CoreVideo"),
+    .linkedFramework("CoreGraphics"),
+    .linkedFramework("ApplicationServices"),
+    .linkedFramework("AppKit")
+]
+
 let package = Package(
     name: "OynaHost",
     platforms: [
         .macOS(.v13)
     ],
     products: [
-        .executable(name: "oyna-host", targets: ["OynaHost"])
+        .executable(name: "oyna-host", targets: ["OynaHost"]),
+        .library(name: "OynaHostKit", targets: ["OynaHostKit"])
     ],
     dependencies: [.package(path: "../apple-client-core")],
     targets: [
@@ -24,21 +39,16 @@ let package = Package(
             path: "Sources/COYN2",
             publicHeadersPath: "include"
         ),
+        .target(
+            name: "OynaHostKit",
+            dependencies: ["COYN2", .product(name: "OynaStreamCore", package: "apple-client-core")],
+            path: "Sources/OynaHostKit",
+            linkerSettings: hostLinkerSettings
+        ),
         .executableTarget(
             name: "OynaHost",
-            dependencies: ["COYN2", .product(name: "OynaStreamCore", package: "apple-client-core")],
-            path: "Sources/OynaHost",
-            linkerSettings: [
-                .unsafeFlags([rustLibraryDirectory + "/liboyna_core_ffi.a"]),
-                .unsafeFlags(["-L", rustLibraryDirectory, "-loyna_transport"]),
-                .linkedFramework("ScreenCaptureKit"),
-                .linkedFramework("VideoToolbox"),
-                .linkedFramework("CoreMedia"),
-                .linkedFramework("CoreVideo"),
-                .linkedFramework("CoreGraphics"),
-                .linkedFramework("ApplicationServices"),
-                .linkedFramework("AppKit")
-            ]
+            dependencies: ["OynaHostKit"],
+            path: "Sources/OynaHost"
         )
     ]
 )
