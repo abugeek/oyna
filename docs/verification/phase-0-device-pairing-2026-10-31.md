@@ -290,8 +290,9 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   approval was pending. The desktop now waits 150 seconds for a one-off ack, and
   Android's one-off socket timeout was raised to match.
 - **Room admin PIN.** The Android host stores a salted SHA-256 PIN and requires
-  it before clearing room pairings. The UI compiles; the PIN dialog was not
-  driven on the phone.
+  it before clearing room pairings. The PIN-set dialog was exercised on the
+  emulator (`roomPinSalt`/`roomPinHash` appeared in `orchard_host` preferences);
+  the clear operation is covered by the core store tests.
 - **Repeated introduce prompt fixed.** Every new iOS session used to call the
   trust-record sync, which asks for the device passcode/biometrics. A cancelled
   prompt or an early disconnect then restarted the session, prompting again, so
@@ -303,8 +304,6 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
 
 - A two-Mac host/viewer pass; only one physical Mac is available, so the Mac
   host was exercised from Windows, iPhone/iPad and the Honor.
-- The room admin PIN dialog was not driven by hand; the host UI and core method
-  compile and the store tests cover the clear operation.
 
 ## Notes
 

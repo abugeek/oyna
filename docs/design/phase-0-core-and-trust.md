@@ -363,8 +363,9 @@ What changed from the plan while building it, in the order it was built.
   prefers StrongBox and falls back to the normal hardware-backed Keystore key.
   Apple continues to use a device-only Keychain item.
 - **Still open after M10.** The macOS headless fallback is still a mode-0600
-  file key when Keychain is unavailable over SSH. A two-Mac pass and a manual
-  room-PIN dialog run remain verification work; the desktop pairing/streaming
-  click-through and real-UI headless approval now pass. Generated bindings are
-  not committed; `crates/core-ffi/README.md` says how to produce them.
+  file key when Keychain is unavailable over SSH. A two-Mac pass remains
+  verification work; the desktop pairing/streaming click-through, real-UI
+  headless approval, ten-second control and room-PIN dialog now pass. Generated
+  bindings are not committed; `crates/core-ffi/README.md` says how to produce
+  them.
 
