@@ -73,7 +73,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Item | Note |
 |---|---|---|
 | [x] | Android debug APK builds | `scripts/build-android-native.sh` + `./gradlew assembleDebug`; JNI symbols now match the renamed Kotlin classes, so the app launches instead of dying on the first surface |
-| [~] | Android device TLS | the app reaches the host and the handshake fails (`InvalidContentType`): it still opens the legacy plaintext path. Pairing from Android is the next step |
+| [~] | Android device TLS | the app already tries a trusted-device session and only falls back to plaintext when the device is not paired; against a device-TLS host that fallback is what produces `InvalidContentType`. Next step is to run the pairing offer with the host window open, not new client code |
 | [x] | iOS simulator app builds | `docs/ios-client/build.sh`: module map and receiver symbols now match the Rust ABI |
 
 ## Open blockers
