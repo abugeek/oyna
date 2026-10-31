@@ -146,7 +146,7 @@ class ScreenHostService : Service() {
      */
     private val viewOnlyListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         if (key != HostActivity.KEY_VIEW_ONLY) return@OnSharedPreferenceChangeListener
-        val option = prefs.getBoolean(HostActivity.KEY_VIEW_ONLY, false)
+        val option = prefs.getBoolean(HostActivity.KEY_VIEW_ONLY, true)
         synchronized(clientLock) {
             client?.let { live ->
                 live.viewOnly = option || approvals[live.address] == "watch"
@@ -188,14 +188,14 @@ class ScreenHostService : Service() {
             }
         }
         running.set(true)
+        isSharing = true
         Log.i(TAG, "capturing ${width}x$height @ $FPS fps, $BITRATE bps")
 
         val requirePairing = settings().getBoolean(HostActivity.KEY_REQUIRE_PAIRING, true)
         val store = if (requirePairing) PairingStore(this).also { pairing = it } else null
         // The consent intents carry an orchardpane:// data URI, so the filter must name its scheme.
         val filter = IntentFilter(ACTION_CONSENT).apply { addDataScheme("orchardpane") }
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(consentReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else registerReceiver(consentReceiver, filter)
+        androidx.core.content.ContextCompat.registerReceiver(this, consentReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
 
         thread(name = "orchard-encode-drain") { drainEncoder(codec) }
         val socket = store?.serverSocket(PORT) ?: ServerSocket(PORT).apply { reuseAddress = true }
@@ -337,7 +337,7 @@ class ScreenHostService : Service() {
                 Log.w(TAG, "rejected $peer: a viewer is already connected")
                 return
             }
-            session.viewOnly = settings().getBoolean(HostActivity.KEY_VIEW_ONLY, false)
+            session.viewOnly = settings().getBoolean(HostActivity.KEY_VIEW_ONLY, true)
             if (settings().getBoolean(HostActivity.KEY_ASK_CONSENT, true)) {
                 val answer = approvals[address] ?: askOwner(address)
                 if (answer == "refuse") {
@@ -658,6 +658,7 @@ class ScreenHostService : Service() {
     }
 
     override fun onDestroy() {
+        isSharing = false
         running.set(false)
         settings().unregisterOnSharedPreferenceChangeListener(viewOnlyListener)
         runCatching { getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener) }
@@ -754,6 +755,8 @@ class ScreenHostService : Service() {
     }
 
     companion object {
+        @Volatile var isSharing = false
+            private set
         const val ACTION_STOP = "dev.orchardpane.mobile.STOP_HOST"
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_RESULT_DATA = "resultData"

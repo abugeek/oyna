@@ -1,0 +1,35 @@
+<resources>
+ <string name="console_title">Подключение устройств</string>
+ <string name="console_subtitle">Откройте своё устройство или помогите другому человеку.</string>
+ <string name="console_address">Адрес устройства</string>
+ <string name="console_address_hint">IP-адрес или приглашение</string>
+ <string name="console_pairing">Код подключения</string>
+ <string name="console_pairing_hint">Код, если требуется</string>
+ <string name="console_port">Порт</string>
+ <string name="console_connect">Подключить</string>
+ <string name="console_options">Параметры подключения</string>
+ <string name="console_devices">Устройства рядом</string>
+ <string name="console_discovering">Поиск устройств в сети…</string>
+ <string name="console_this_device">Это устройство</string>
+ <string name="console_share_hint">Let another device view or control this screen. Android will ask for screen capture permission.</string>
+ <string name="console_share">Поделиться экраном</string>
+ <string name="console_address_error">Enter a valid device address.</string>
+ <string name="console_port_error">Port must be between 1 and 65535.</string>
+ <string name="console_discovery_error">Could not discover devices. You can connect using an address.</string>
+ <string name="console_disconnect">Отключиться</string>
+ <string name="console_pointer">Указатель</string>
+ <string name="console_keyboard">Клавиатура</string>
+ <string name="console_share_title">Трансляция экрана</string>
+ <string name="console_share_intro">Choose access before starting. Android will ask for permission to capture your screen.</string>
+ <string name="console_start">Начать трансляцию</string>
+ <string name="console_stop">Остановить трансляцию</string>
+ <string name="console_copy">Копировать код</string>
+ <string name="console_new_code">Новый код</string>
+ <string name="console_require_code">Требовать код подключения</string>
+ <string name="console_consent">Запрашивать разрешение для каждого подключения</string>
+ <string name="console_view_only">Только просмотр</string>
+ <string name="console_enable_control">Включить управление касанием</string>
+ <string name="console_control_help">Android Accessibility permission is required for remote touch control.</string>
+ <string name="console_sharing_stopped">Sharing stopped.</string>
+ <string name="console_permission_denied">Screen capture was not allowed.</string>
+</resources>

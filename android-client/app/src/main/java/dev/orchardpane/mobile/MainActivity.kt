@@ -33,9 +33,9 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.ArrayAdapter
-import android.widget.Button
+import com.google.android.material.button.MaterialButton as Button
 import android.widget.CheckBox
-import android.widget.EditText
+import androidx.appcompat.widget.AppCompatEditText as EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -315,7 +315,7 @@ class MainActivity : ComponentActivity() {
             getString(R.string.relative_mode_description),
         ) { toggleRelativeMode() }
         keyboardButton = actionButton(
-            getString(R.string.keyboard_symbol),
+            getString(R.string.console_keyboard),
             getString(R.string.keyboard_description),
         ) { toggleKeyboard() }.apply {
             textSize = 18f
@@ -342,73 +342,42 @@ class MainActivity : ComponentActivity() {
             getString(R.string.quality_button, quality.height),
             getString(R.string.quality_description, quality.summary),
         ) { showQuality() }
-        val topRow = LinearLayout(this).apply {
+        val primaryRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
+            addView(relativeButton)
+            addView(keyboardButton)
+            addView(actionButton(getString(R.string.console_disconnect), getString(R.string.console_disconnect)) { finish() })
         }
-        topRow.addView(
-            pairingButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = 8.dp },
-        )
-        topRow.addView(
-            relativeButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = 8.dp },
-        )
-        topRow.addView(keyboardButton)
-        val featureRow = LinearLayout(this).apply {
+        val optionalRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
+            addView(pairingButton)
+            addView(qualityButton)
+            addView(audioButton)
+            addView(clipboardButton)
+            addView(displayButton)
         }
-        featureRow.addView(
-            qualityButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = 8.dp },
-        )
-        featureRow.addView(
-            audioButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = 8.dp },
-        )
-        featureRow.addView(
-            clipboardButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = 8.dp },
-        )
-        featureRow.addView(displayButton)
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.END
+            addView(primaryRow)
+            addView(android.widget.HorizontalScrollView(this@MainActivity).apply {
+                isHorizontalScrollBarEnabled = true
+                addView(optionalRow)
+            })
         }
-        toolbar.addView(topRow)
-        toolbar.addView(
-            featureRow,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = 6.dp },
-        )
-        root.addView(
-            toolbar,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END,
-            ).apply { setMargins(20.dp, 20.dp, 20.dp, 20.dp) },
-        )
-
+        root.addView(toolbar, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END,
+        ).apply { setMargins(12.dp, 12.dp, 12.dp, 12.dp) })
         setContentView(root)
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars())
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
         updatePairingButton()
         hideSystemBars()
         root.requestFocus()
@@ -467,11 +436,10 @@ class MainActivity : ComponentActivity() {
         Button(this).apply {
             text = label
             textSize = 14f
-            setTextColor(Color.WHITE)
+            ConsoleStyle.button(this)
             contentDescription = description
-            setBackgroundColor(0x99000000.toInt())
-            minWidth = 0
-            minHeight = 0
+            minWidth = 48.dp
+            minHeight = 48.dp
             setPadding(20.dp, 10.dp, 20.dp, 10.dp)
             isFocusable = false
             setOnClickListener { onClick() }
@@ -2201,5 +2169,3 @@ class MainActivity : ComponentActivity() {
         private const val COEX_STALLED_SECONDS = 5
     }
 }
-
-

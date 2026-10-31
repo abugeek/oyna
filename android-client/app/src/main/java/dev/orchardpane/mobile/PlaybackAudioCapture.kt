@@ -40,7 +40,7 @@ class PlaybackAudioCapture(
     @Synchronized
     fun start(): Boolean {
         if (running.get()) return true
-        if (!available) return false
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED || !available) return false
         try {
             val config = AudioPlaybackCaptureConfiguration.Builder(projection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)

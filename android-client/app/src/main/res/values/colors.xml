@@ -1,0 +1,3 @@
+<resources>
+ <color name="console_canvas">#F3F5EF</color><color name="console_surface">#E7ECDD</color><color name="console_text">#242B23</color><color name="console_muted">#52604C</color><color name="console_accent">#496238</color><color name="console_on_accent">#FFFFFF</color>
+</resources>

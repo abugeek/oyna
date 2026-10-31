@@ -13,8 +13,8 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
+import com.google.android.material.button.MaterialButton as Button
+import com.google.android.material.textfield.TextInputEditText as EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -42,159 +42,95 @@ class ConnectActivity : Activity() {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         nsdManager = getSystemService(NsdManager::class.java)
-
-        fun label(text: String) = TextView(this).apply {
-            this.text = text
-            setTextColor(0xFF9CA3AF.toInt())
-            textSize = 12f
-            setPadding(0, 14.dp, 0, 4.dp)
+        fun label(resource: Int, size: Float = 16f) = TextView(this).apply {
+            text = getString(resource); ConsoleStyle.type(this, size >= 20f); setTextColor(ConsoleStyle.text(context))
+            setPadding(0, 20.dp, 0, 8.dp)
         }
-
         fun field(hint: String, value: String, type: Int) = EditText(this).apply {
-            setHint(hint)
-            setText(value)
-            inputType = type
-            setSingleLine()
-            setTextColor(Color.WHITE)
-            setHintTextColor(0xFF6B7280.toInt())
-            background = GradientDrawable().apply {
-                setColor(0xFF1F2937.toInt())
-                cornerRadius = 8f.dp.toFloat()
-                setStroke(1.dp, 0xFF374151.toInt())
-            }
-            setPadding(12.dp, 10.dp, 12.dp, 10.dp)
+            id = View.generateViewId(); setHint(hint); setText(value); inputType = type; setSingleLine()
+            minHeight = 48.dp; ConsoleStyle.type(this); typeface = android.graphics.Typeface.DEFAULT; setTextColor(ConsoleStyle.text(context))
+            setHintTextColor(ConsoleStyle.muted(context)); contentDescription = hint
         }
-
-        val hostField = field(
-            "192.168.1.5 or hostname",
-            prefs.getString(KEY_HOST, "") ?: "",
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
-        )
-        val portField = field(
-            DEFAULT_PORT.toString(),
-            prefs.getInt(KEY_PORT, DEFAULT_PORT).toString(),
-            InputType.TYPE_CLASS_NUMBER,
-        )
-        val pairingField = field(
-            "e.g. 482190 (optional)",
-            "",
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
-        )
-        val errorView = TextView(this).apply {
-            setTextColor(0xFFFCA5A5.toInt())
-            textSize = 13f
-            setPadding(0, 8.dp, 0, 0)
-        }
-
+        val hostField = field(getString(R.string.console_address_hint), prefs.getString(KEY_HOST, "") ?: "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        val portField = field(getString(R.string.console_port), prefs.getInt(KEY_PORT, DEFAULT_PORT).toString(), InputType.TYPE_CLASS_NUMBER)
+        val pairingField = field(getString(R.string.console_pairing_hint), "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val errorView = TextView(this).apply { setTextColor(getColor(android.R.color.holo_red_light)); textSize = 14f; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         val connect = Button(this).apply {
-            text = "Connect"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            background = GradientDrawable().apply {
-                setColor(0xFF2563EB.toInt())
-                cornerRadius = 8f.dp.toFloat()
-            }
+            text = getString(R.string.console_connect); ConsoleStyle.button(this, true)
             setOnClickListener {
-                val host = hostField.text.toString().trim()
-                val port = portField.text.toString().trim().toIntOrNull()
+                var host = hostField.text.toString().trim()
+                var port = portField.text.toString().trim().toIntOrNull()
+                var code = pairingField.text.toString().trim()
+                if (host.startsWith("orchardpane://")) {
+                    val invite = android.net.Uri.parse(host)
+                    host = invite.host.orEmpty()
+                    if (invite.port != -1) port = invite.port
+                    invite.getQueryParameter("pin")?.let { code = it }
+                }
                 when {
-                    host.isEmpty() -> errorView.text = "Enter the host's address."
-                    port == null || port !in 1..65535 -> errorView.text = "Port must be 1-65535."
+                    host.isEmpty() || host.any { it.isWhitespace() } -> errorView.text = getString(R.string.console_address_error)
+                    port == null || port !in 1..65535 -> errorView.text = getString(R.string.console_port_error)
                     else -> {
                         prefs.edit().putString(KEY_HOST, host).putInt(KEY_PORT, port).apply()
-                        val launch = Intent(this@ConnectActivity, MainActivity::class.java)
-                            .putExtra("host", host)
-                            .putExtra("port", port)
-                        pairingField.text.toString().trim().takeIf { it.isNotEmpty() }
-                            ?.let { launch.putExtra("pairing", it) }
+                        val launch = Intent(this@ConnectActivity, MainActivity::class.java).putExtra("host", host).putExtra("port", port)
+                        if (code.isNotEmpty()) launch.putExtra("pairing", code)
                         startActivity(launch)
                     }
                 }
             }
         }
-
-        val discoveredLayout = LinearLayout(this).apply {
+        val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            discoveredContainer = this
+            addView(label(R.string.console_address)); addView(hostField)
+            addView(label(R.string.console_pairing)); addView(pairingField)
+            val options = LinearLayout(this@ConnectActivity).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE; addView(label(R.string.console_port)); addView(portField) }
+            addView(Button(this@ConnectActivity).apply {
+                text = getString(R.string.console_options); ConsoleStyle.button(this)
+                setOnClickListener { options.visibility = if (options.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
+            })
+            addView(options); addView(errorView)
+            addView(connect, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 16.dp })
         }
-
-        searchingNotice = TextView(this).apply {
-            text = "📡 Searching Wi-Fi for OrchardPane hosts…"
-            setTextColor(0xFF6B7280.toInt())
-            textSize = 12f
-            setPadding(0, 4.dp, 0, 8.dp)
-            discoveredLayout.addView(this)
+        val deviceColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, 24.dp)
+            addView(label(R.string.console_devices, 20f))
+            val devices = LinearLayout(this@ConnectActivity).apply {
+                orientation = LinearLayout.VERTICAL; discoveredContainer = this
+            }
+            searchingNotice = TextView(this@ConnectActivity).apply {
+                text = getString(R.string.console_discovering); textSize = 14f
+                setTextColor(ConsoleStyle.muted(context)); setPadding(0, 12.dp, 0, 12.dp)
+            }
+            devices.addView(searchingNotice)
+            addView(devices)
+            addView(label(R.string.console_this_device, 20f))
+            addView(TextView(this@ConnectActivity).apply {
+                text = getString(R.string.console_share_hint); textSize = 16f; setTextColor(ConsoleStyle.muted(context)); setPadding(0,8.dp,0,12.dp)
+            })
+            addView(Button(this@ConnectActivity).apply {
+                text = getString(R.string.console_share); ConsoleStyle.button(this)
+                setOnClickListener { startActivity(Intent(this@ConnectActivity, HostActivity::class.java)) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-
+        val expanded = resources.configuration.screenWidthDp >= 840
+        val workspaces = LinearLayout(this).apply {
+            orientation = if (expanded) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            addView(form, LinearLayout.LayoutParams(if (expanded) 0 else ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, if (expanded) 1f else 0f))
+            addView(deviceColumn, LinearLayout.LayoutParams(if (expanded) 0 else ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, if (expanded) 1f else 0f).apply { if (expanded) marginStart = 32.dp })
+        }
         val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(24.dp, 36.dp, 24.dp, 24.dp)
-            addView(ImageView(this@ConnectActivity).apply {
-                setImageResource(R.drawable.ic_launcher)
-                layoutParams = LinearLayout.LayoutParams(64.dp, 64.dp).apply {
-                    bottomMargin = 14.dp
-                }
+            orientation = LinearLayout.VERTICAL; setPadding(24.dp,24.dp,24.dp,32.dp)
+            addView(LinearLayout(this@ConnectActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(ImageView(this@ConnectActivity).apply { setImageResource(R.drawable.ic_console_mark); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(32.dp,32.dp))
+                addView(TextView(this@ConnectActivity).apply { text = "OrchardPane"; textSize = 22f; setTextColor(ConsoleStyle.text(context)); setPadding(12.dp,0,0,0) })
             })
-            addView(TextView(this@ConnectActivity).apply {
-                text = "OrchardPane"
-                setTextColor(Color.WHITE)
-                textSize = 24f
-            })
-            addView(TextView(this@ConnectActivity).apply {
-                text = "ULTRA-STREAM DISPLAY ENGINE"
-                setTextColor(0xFF10B981.toInt())
-                textSize = 10f
-                setPadding(0, 2.dp, 0, 6.dp)
-            })
-            addView(TextView(this@ConnectActivity).apply {
-                text = "Connect to a Windows PC or Mac screen-sharing host on your network."
-                setTextColor(0xFF9CA3AF.toInt())
-                textSize = 13f
-                setPadding(0, 4.dp, 0, 16.dp)
-            })
-
-            addView(label("Discovered Hosts (LAN)"))
-            addView(discoveredLayout)
-
-            addView(label("Host IP Address"))
-            addView(hostField)
-            addView(label("Port"))
-            addView(portField)
-            addView(label("6-Digit PIN or Pairing Code"))
-            addView(pairingField)
-            addView(errorView)
-
-            addView(
-                connect,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    46.dp,
-                ).apply { topMargin = 20.dp },
-            )
-
-            addView(
-                Button(this@ConnectActivity).apply {
-                    text = "Share this screen (prototype)"
-                    setTextColor(0xFF9CA3AF.toInt())
-                    background = null
-                    setOnClickListener { startActivity(Intent(this@ConnectActivity, HostActivity::class.java)) }
-                },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = 10.dp },
-            )
+            addView(label(R.string.console_title, 28f))
+            addView(TextView(this@ConnectActivity).apply { text = getString(R.string.console_subtitle); textSize = 16f; setTextColor(ConsoleStyle.muted(context)) })
+            addView(workspaces)
         }
-
-        setContentView(
-            ScrollView(this).apply {
-                isFillViewport = true
-                setBackgroundColor(0xFF0F172A.toInt())
-                addView(column)
-            },
-        )
-
+        val scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(ConsoleStyle.canvas(context)); addView(column) }
+        setContentView(scroll); ConsoleStyle.insets(this, scroll)
         startDiscovery(hostField, portField, pairingField)
     }
 
@@ -243,6 +179,7 @@ class ConnectActivity : Activity() {
 
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                 Log.w(TAG, "Start discovery failed: $errorCode")
+                runOnUiThread { searchingNotice?.text = getString(R.string.console_discovery_error) }
             }
 
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
@@ -255,6 +192,7 @@ class ConnectActivity : Activity() {
             manager.discoverServices("_orchardpane._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
         } catch (e: Exception) {
             Log.w(TAG, "Failed to initiate mDNS discovery", e)
+            searchingNotice?.text = getString(R.string.console_discovery_error)
         }
     }
 
@@ -268,16 +206,10 @@ class ConnectActivity : Activity() {
         val container = discoveredContainer ?: return
 
         val itemButton = Button(this).apply {
-            text = "⚡ ${discovered.name} (${discovered.host}:${discovered.port})"
-            setTextColor(0xFF93C5FD.toInt())
-            textSize = 12f
-            isAllCaps = false
-            background = GradientDrawable().apply {
-                setColor(0xFF1E293B.toInt())
-                cornerRadius = 6f.dp.toFloat()
-                setStroke(1.dp, 0xFF3B82F6.toInt())
-            }
-            setPadding(12.dp, 6.dp, 12.dp, 6.dp)
+            text = "${discovered.name}\n${discovered.host}:${discovered.port}"
+            ConsoleStyle.button(this)
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(16.dp, 12.dp, 16.dp, 12.dp)
             setOnClickListener {
                 hostField.setText(discovered.host)
                 portField.setText(discovered.port.toString())

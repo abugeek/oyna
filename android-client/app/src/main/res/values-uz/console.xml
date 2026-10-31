@@ -1,0 +1,35 @@
+<resources>
+ <string name="console_title">Qurilmalarni ulang</string>
+ <string name="console_subtitle">Qurilmangizdan foydalaning yoki boshqalarga yordam bering.</string>
+ <string name="console_address">Qurilma manzili</string>
+ <string name="console_address_hint">IP manzil yoki taklif havolasi</string>
+ <string name="console_pairing">Ulanish kodi</string>
+ <string name="console_pairing_hint">Kod, kerak bo‘lsa</string>
+ <string name="console_port">Port</string>
+ <string name="console_connect">Ulanish</string>
+ <string name="console_options">Ulanish parametrlari</string>
+ <string name="console_devices">Yaqin qurilmalar</string>
+ <string name="console_discovering">Tarmoqdagi qurilmalar qidirilmoqda…</string>
+ <string name="console_this_device">Bu qurilma</string>
+ <string name="console_share_hint">Let another device view or control this screen. Android will ask for screen capture permission.</string>
+ <string name="console_share">Ekranni ulashish</string>
+ <string name="console_address_error">Enter a valid device address.</string>
+ <string name="console_port_error">Port must be between 1 and 65535.</string>
+ <string name="console_discovery_error">Could not discover devices. You can connect using an address.</string>
+ <string name="console_disconnect">Uzish</string>
+ <string name="console_pointer">Ko‘rsatkich</string>
+ <string name="console_keyboard">Klaviatura</string>
+ <string name="console_share_title">Ekranni ulashish</string>
+ <string name="console_share_intro">Choose access before starting. Android will ask for permission to capture your screen.</string>
+ <string name="console_start">Ulashishni boshlash</string>
+ <string name="console_stop">Ulashishni to‘xtatish</string>
+ <string name="console_copy">Kodni nusxalash</string>
+ <string name="console_new_code">Yangi kod</string>
+ <string name="console_require_code">Ulanish kodini talab qilish</string>
+ <string name="console_consent">Har bir ulanishdan oldin ruxsat so‘rash</string>
+ <string name="console_view_only">Faqat ko‘rish</string>
+ <string name="console_enable_control">Sensorli boshqaruvni yoqish</string>
+ <string name="console_control_help">Android Accessibility permission is required for remote touch control.</string>
+ <string name="console_sharing_stopped">Sharing stopped.</string>
+ <string name="console_permission_denied">Screen capture was not allowed.</string>
+</resources>

@@ -14,11 +14,11 @@
         android:icon="@drawable/ic_launcher"
         android:roundIcon="@drawable/ic_launcher"
         android:usesCleartextTraffic="true"
-        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        android:theme="@style/Theme.OrchardPane">
         <activity
             android:name=".ConnectActivity"
             android:exported="true"
-            android:theme="@android:style/Theme.Material.NoActionBar">
+            android:theme="@style/Theme.OrchardPane">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -27,7 +27,7 @@
         <activity
             android:name=".HostActivity"
             android:exported="true"
-            android:theme="@android:style/Theme.Material.NoActionBar" />
+            android:theme="@style/Theme.OrchardPane" />
         <service
             android:name=".ScreenHostService"
             android:exported="false"
@@ -48,7 +48,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="fullSensor"
             android:windowSoftInputMode="adjustNothing" />
     </application>
 </manifest>

@@ -13,8 +13,8 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.CheckBox
+import com.google.android.material.button.MaterialButton as Button
+import com.google.android.material.checkbox.MaterialCheckBox as CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -30,6 +30,21 @@ class HostActivity : Activity() {
     private val Int.dp: Int
         get() = (this * resources.displayMetrics.density).roundToInt()
 
+    private lateinit var requirePairing: CheckBox
+    private lateinit var pairingGroup: LinearLayout
+    private lateinit var rotateCode: Button
+    private lateinit var shareAction: Button
+    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val statusPoll = object : Runnable {
+        override fun run() {
+            val sharing = ScreenHostService.isSharing
+            shareAction.text = getString(if (sharing) R.string.console_stop else R.string.console_start)
+            pairingGroup.visibility = if (sharing) android.view.View.VISIBLE else android.view.View.GONE
+            rotateCode.isEnabled = !sharing
+            requirePairing.isEnabled = !sharing
+            uiHandler.postDelayed(this, 1000)
+        }
+    }
     private lateinit var status: TextView
     private lateinit var codeView: TextView
     private lateinit var accessibilityView: TextView
@@ -37,66 +52,91 @@ class HostActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        fun label(text: String, size: Float = 14f, color: Int = 0xFF9CA3AF.toInt()) = TextView(this).apply {
+        fun label(text: String, size: Float = 14f, color: Int = ConsoleStyle.muted(this)) = TextView(this).apply {
             this.text = text
-            textSize = size
+            ConsoleStyle.type(this, size >= 20f)
             setTextColor(color)
             setPadding(0, 8.dp, 0, 8.dp)
         }
         fun option(text: String, key: String, default: Boolean) = CheckBox(this).apply {
             this.text = text
-            setTextColor(Color.WHITE)
+            setTextColor(ConsoleStyle.text(context))
             isChecked = preferences.getBoolean(key, default)
-            setOnCheckedChangeListener { _, checked -> preferences.edit().putBoolean(key, checked).apply() }
+            setOnCheckedChangeListener { control, checked ->
+                if (key == KEY_REQUIRE_PAIRING && ScreenHostService.isSharing) {
+                    control.isChecked = preferences.getBoolean(key, true)
+                    return@setOnCheckedChangeListener
+                }
+                preferences.edit().putBoolean(key, checked).apply()
+                if (key == KEY_REQUIRE_PAIRING) refreshCode()
+            }
         }
         fun button(text: String, onClick: () -> Unit) = Button(this).apply {
             this.text = text
+            ConsoleStyle.button(this)
             setOnClickListener { onClick() }
         }
 
-        status = label("Viewers on your network can watch this screen once you start sharing.")
-        codeView = label("", 12f, 0xFF93C5FD.toInt()).apply { setTextIsSelectable(true) }
+        status = label(getString(R.string.console_share_intro))
+        codeView = label("", 12f, ConsoleStyle.accent(this)).apply { setTextIsSelectable(true) }
         accessibilityView = label("")
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.START
             setPadding(24.dp, 40.dp, 24.dp, 24.dp)
-            addView(label("Share this screen", 22f, Color.WHITE))
+            addView(label(getString(R.string.console_share_title), 28f, ConsoleStyle.text(context)))
             addView(status)
-            addView(option("Require a pairing code (encrypted)", KEY_REQUIRE_PAIRING, true))
-            addView(option("Ask me before each viewer connects", KEY_ASK_CONSENT, true))
-            addView(option("Watch only (block touch control)", KEY_VIEW_ONLY, false))
-            addView(label("Pairing code"))
-            addView(codeView)
-            addView(button("Copy pairing code") { copyCode() })
-            addView(button("New pairing code") {
+            requirePairing = option(getString(R.string.console_require_code), KEY_REQUIRE_PAIRING, true)
+            requirePairing.isEnabled = !ScreenHostService.isSharing
+            addView(requirePairing)
+            addView(option(getString(R.string.console_consent), KEY_ASK_CONSENT, true))
+            addView(option(getString(R.string.console_view_only), KEY_VIEW_ONLY, true))
+            pairingGroup = LinearLayout(this@HostActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = android.view.View.GONE
+                addView(label(getString(R.string.console_pairing)))
+                addView(codeView)
+                addView(button(getString(R.string.console_copy)) { copyCode() })
+            }
+            addView(pairingGroup)
+            rotateCode = button(getString(R.string.console_new_code)) {
                 PairingStore(this@HostActivity).rotateToken()
                 refreshCode()
-            })
+            }
+            addView(rotateCode)
             addView(accessibilityView)
-            addView(button("Enable touch control") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
-            addView(button("Start sharing") { requestCapture() }, matchWidth(16.dp))
-            addView(button("Stop sharing") {
-                startService(Intent(this@HostActivity, ScreenHostService::class.java).setAction(ScreenHostService.ACTION_STOP))
-                status.text = "Sharing stopped."
-            })
+            addView(button(getString(R.string.console_enable_control)) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+            shareAction = button(getString(R.string.console_start)) {
+                if (ScreenHostService.isSharing) {
+                    startService(Intent(this@HostActivity, ScreenHostService::class.java).setAction(ScreenHostService.ACTION_STOP))
+                    status.text = getString(R.string.console_sharing_stopped)
+                } else requestCapture()
+            }.apply { ConsoleStyle.button(this, true) }
+            addView(shareAction, matchWidth(16.dp))
         }
         setContentView(ScrollView(this).apply {
             isFillViewport = true
-            setBackgroundColor(0xFF111827.toInt())
+            setBackgroundColor(ConsoleStyle.canvas(context))
             addView(column)
         })
+        ConsoleStyle.insets(this, findViewById(android.R.id.content))
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.RECORD_AUDIO), 1)
         if (intent.getBooleanExtra("autostart", false)) requestCapture()
     }
 
     override fun onResume() {
         super.onResume()
+        uiHandler.post(statusPoll)
         refreshCode()
         val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
             ?.contains("$packageName/${RemoteInputService::class.java.name}") == true
         accessibilityView.text = if (enabled) "Touch control is enabled." else "Touch control is off: viewers can only watch."
+    }
+
+    override fun onPause() {
+        uiHandler.removeCallbacks(statusPoll)
+        super.onPause()
     }
 
     private fun matchWidth(topMargin: Int) = LinearLayout.LayoutParams(
@@ -124,7 +164,7 @@ class HostActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST_CAPTURE) return
         if (resultCode != RESULT_OK || data == null) {
-            status.text = "Screen capture was not allowed."
+            status.text = getString(R.string.console_permission_denied)
             return
         }
         startForegroundService(
