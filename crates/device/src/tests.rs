@@ -38,12 +38,20 @@ fn dev(name: &str) -> Dev {
 /// A person who answers the comparison with a fixed answer and remembers what
 /// they were shown.
 struct Person {
-    answer: bool,
+    answer: PairingAnswer,
     shown: Mutex<Vec<PairingRequest>>,
 }
 
 impl Person {
     fn new(answer: bool) -> Arc<Self> {
+        Self::with_answer(if answer {
+            PairingAnswer::Accept
+        } else {
+            PairingAnswer::Reject
+        })
+    }
+
+    fn with_answer(answer: PairingAnswer) -> Arc<Self> {
         Arc::new(Self {
             answer,
             shown: Mutex::new(Vec::new()),
@@ -55,10 +63,29 @@ impl PairingPrompt for Person {
     fn confirm<'a>(
         &'a self,
         request: PairingRequest,
-    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>> {
         self.shown.lock().unwrap().push(request);
-        let answer = self.answer;
+        let answer = self.answer.clone();
         Box::pin(async move { answer })
+    }
+}
+
+/// A viewer that waits for the code shown on the host's dialog, then types it.
+struct Typist(Arc<Mutex<Option<String>>>);
+
+impl PairingPrompt for Typist {
+    fn confirm<'a>(
+        &'a self,
+        _request: PairingRequest,
+    ) -> Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>> {
+        Box::pin(async move {
+            loop {
+                if let Some(code) = self.0.lock().unwrap().clone() {
+                    return PairingAnswer::EnterCode(code);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
     }
 }
 
@@ -240,6 +267,44 @@ async fn pairing_needs_an_open_offer() {
         DeviceError::NoOffer
     ));
     assert!(!trusts(&host_dev, &viewer));
+}
+
+#[tokio::test]
+async fn a_shown_code_can_be_typed_on_the_other_device() {
+    let (host_dev, viewer) = (dev("Study PC"), dev("Laptop"));
+    let host_person = Person::with_answer(PairingAnswer::ShowOnly);
+    let host = host_of(&host_dev, &host_person);
+    host.open_pairing_offer();
+
+    // Once the host's dialog has the code, the viewer types it.
+    let typed = Arc::new(Mutex::new(None::<String>));
+    let typed_for_poll = Arc::clone(&typed);
+    let shown = Arc::clone(&host_person);
+    tokio::spawn(async move {
+        loop {
+            if let Some(request) = shown.shown.lock().unwrap().first() {
+                *typed_for_poll.lock().unwrap() = Some(request.digits.clone());
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    });
+
+    let (listener, address) = listen().await;
+    let served = accept_one(&host, listener);
+    let peer = pair_with(
+        TcpStream::connect(address).await.unwrap(),
+        &viewer.runtime,
+        &Typist(Arc::clone(&typed)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(peer.name, "Study PC");
+    assert!(matches!(
+        served.await.unwrap().unwrap(),
+        Accepted::Paired(_)
+    ));
+    assert!(trusts(&host_dev, &viewer) && trusts(&viewer, &host_dev));
 }
 
 #[tokio::test]

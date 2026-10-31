@@ -229,6 +229,18 @@ mod tests {
         assert_eq!(emblem.colors, [3, 7, 0, 0]);
     }
 
+    /// Keep in step with `docs/design/emblem.md` and the Android/Swift tests.
+    #[test]
+    fn shared_emblem_test_vector() {
+        let seed = [
+            0x1f, 0x2e, 0x3d, 0x4c, 0x5b, 0x6a, 0x79, 0x88, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0xf6,
+            0x07, 0x18,
+        ];
+        let emblem = Emblem::from_seed(&seed);
+        assert_eq!(emblem.shapes, [7, 6, 5, 4]);
+        assert_eq!(emblem.colors, [3, 5, 7, 1]);
+    }
+
     const EXPECTED_COMMITMENT: &str =
         "9cc7e4fdefb04b582a06cbfe33ba8c84b583d55cf8518841d405e5fafb9038db";
     const EXPECTED_TRANSCRIPT: &str =

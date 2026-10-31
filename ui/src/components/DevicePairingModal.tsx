@@ -1,4 +1,4 @@
-import type { FC } from "react";
+import { useState, type FC } from "react";
 import { Modal } from "./Modal";
 import { useI18n } from "../design/i18n";
 import type { DevicePairingRequest } from "../types/ipc";
@@ -70,19 +70,21 @@ function Emblem({ shapes, colors }: Pick<DevicePairingRequest, "shapes" | "color
 
 interface Props {
   request: DevicePairingRequest;
-  onAnswer: (accept: boolean) => void;
+  onAnswer: (choice: "accept" | "reject" | "show" | "type", digits?: string) => void;
 }
 
 /** Shows the six digits and the four-slot emblem the person must compare. */
 export const DevicePairingModal: FC<Props> = ({ request, onAnswer }) => {
   const { t } = useI18n();
+  const [typing, setTyping] = useState(false);
+  const [code, setCode] = useState("");
   const digits =
     request.digits.length === 6
       ? `${request.digits.slice(0, 3)} ${request.digits.slice(3)}`
       : request.digits;
 
   return (
-    <Modal titleId="device-pairing-title" onClose={() => onAnswer(false)}>
+    <Modal titleId="device-pairing-title" onClose={() => onAnswer("reject")}>
       <div
         style={{
           background: "var(--bg-surface)",
@@ -121,14 +123,47 @@ export const DevicePairingModal: FC<Props> = ({ request, onAnswer }) => {
           {digits}
         </output>
         <Emblem shapes={request.shapes} colors={request.colors} />
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-          <button type="button" onClick={() => onAnswer(false)}>
-            {t.modal.pairCompareMismatch}
-          </button>
-          <button type="button" className="primary" onClick={() => onAnswer(true)}>
-            {t.modal.pairCompareMatch}
-          </button>
-        </div>
+        {typing ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <label htmlFor="device-pairing-code" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+              Type the code shown on the other device
+            </label>
+            <input
+              id="device-pairing-code"
+              autoFocus
+              inputMode="numeric"
+              maxLength={6}
+              value={code}
+              onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+              style={{ fontFamily: "monospace", fontSize: 22, letterSpacing: 8, textAlign: "center" }}
+            />
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" onClick={() => setTyping(false)}>
+                {t.common.cancel}
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={code.length !== 6}
+                onClick={() => onAnswer("type", code)}
+              >
+                {t.modal.pairCompareMatch}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <button type="button" onClick={() => onAnswer("reject")}>
+              {t.modal.pairCompareMismatch}
+            </button>
+            <button type="button" onClick={() => setTyping(true)}>
+              Type the code
+            </button>
+            <button type="button" className="primary" onClick={() => onAnswer("accept")}>
+              {t.modal.pairCompareMatch}
+            </button>
+          </div>
+        )}
       </div>
     </Modal>
   );

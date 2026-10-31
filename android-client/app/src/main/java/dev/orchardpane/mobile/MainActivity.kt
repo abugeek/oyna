@@ -1542,19 +1542,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun askPairingComparison(comparison: PairingComparison): Boolean =
+    private suspend fun askPairingComparison(comparison: PairingComparison): PairingChoice =
         withContext(Dispatchers.Main) {
-            val answer = CompletableDeferred<Boolean>()
+            val answer = CompletableDeferred<PairingChoice>()
+            var typing = false
             val digits = if (comparison.digits.length == 6) {
                 "${comparison.digits.substring(0, 3)} ${comparison.digits.substring(3)}"
             } else {
                 comparison.digits
             }
-            val glyphs = listOf("●", "■", "▲", "◆", "⬟", "⬢", "★", "✚")
-            val colors = listOf(
-                "#f97316", "#eab308", "#22c55e", "#06b6d4",
-                "#3b82f6", "#a855f7", "#ec4899", "#ef4444",
-            )
+            val glyphs = EmblemRender.shapes
+            val colors = EmblemRender.colors
             val emblem = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
@@ -1589,12 +1587,36 @@ class MainActivity : ComponentActivity() {
                         "Only pair if they are identical.",
                 )
                 .setView(body)
-                .setPositiveButton("They match") { _, _ -> answer.complete(true) }
-                .setNegativeButton("They do not match") { _, _ -> answer.complete(false) }
+                .setPositiveButton("They match") { _, _ -> answer.complete(PairingChoice.Accept) }
+                .setNegativeButton("They do not match") { _, _ -> answer.complete(PairingChoice.Reject) }
+                .setNeutralButton("Type the code", null)
                 .setCancelable(false)
                 .create()
+            dialog.setOnShowListener {
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                    typing = true
+                    dialog.dismiss()
+                    val input = EditText(this@MainActivity).apply {
+                        inputType = InputType.TYPE_CLASS_NUMBER
+                        textSize = 22f
+                        setPadding(32.dp, 12.dp, 32.dp, 12.dp)
+                    }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Type the code")
+                        .setMessage("Enter the six digits shown on the other device.")
+                        .setView(input)
+                        .setPositiveButton("Pair") { _, _ ->
+                            answer.complete(PairingChoice.EnterCode(input.text.toString().trim()))
+                        }
+                        .setNegativeButton(android.R.string.cancel) { _, _ ->
+                            answer.complete(PairingChoice.Reject)
+                        }
+                        .setCancelable(false)
+                        .show()
+                }
+            }
             dialog.setOnDismissListener {
-                if (!answer.isCompleted) answer.complete(false)
+                if (!answer.isCompleted && !typing) answer.complete(PairingChoice.Reject)
             }
             dialog.show()
             answer.await()

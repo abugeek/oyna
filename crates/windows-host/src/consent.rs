@@ -78,20 +78,37 @@ pub fn ask(peer: SocketAddr) -> Decision {
 /// How long the person has to compare the two screens.
 pub const PAIRING_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Asks the person at this PC whether the code on this screen matches the one
-/// on the device that wants to pair. Blocks, so call it from `spawn_blocking`.
-/// No answer in [`PAIRING_TIMEOUT`] counts as "no".
-pub fn ask_pairing(peer_name: &str, digits: &str) -> bool {
+/// Asks the person at this PC whether the code and emblem on this screen match
+/// the one on the device that wants to pair. Blocks, so call it from
+/// `spawn_blocking`. No answer in [`PAIRING_TIMEOUT`] counts as "no".
+pub fn ask_pairing(peer_name: &str, digits: &str, shapes: &[u8; 4], colors: &[u8; 4]) -> bool {
+    const SHAPE_NAMES: [&str; 8] = [
+        "circle", "square", "triangle", "diamond", "pentagon", "hexagon", "star", "plus",
+    ];
+    const COLOR_NAMES: [&str; 8] = [
+        "orange", "yellow", "green", "cyan", "blue", "violet", "pink", "red",
+    ];
     let title_wide = wide("Pair a new device");
     let grouped = if digits.len() == 6 {
         format!("{} {}", &digits[..3], &digits[3..])
     } else {
         digits.to_owned()
     };
+    let emblem = (0..4)
+        .map(|index| {
+            format!(
+                "{} {}",
+                SHAPE_NAMES[usize::from(shapes[index]) & 7],
+                COLOR_NAMES[usize::from(colors[index]) & 7]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
     let body = wide(&format!(
         "\"{peer_name}\" wants to pair with this PC.\n\n\
          The code on both screens must be:\n\n    {grouped}\n\n\
-         Choose Yes only if they match."
+         The emblem must be:\n\n    {emblem}\n\n\
+         Choose Yes only if both match."
     ));
 
     let (tx, rx) = std::sync::mpsc::channel();

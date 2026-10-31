@@ -413,7 +413,7 @@ class StreamClient(
      * offer open (its person pressed "Add a device"). Returns false when the
      * person declined.
      */
-    suspend fun pairDevice(confirm: suspend (PairingComparison) -> Boolean): Boolean =
+    suspend fun pairDevice(confirm: suspend (PairingComparison) -> PairingChoice): Boolean =
         withContext(Dispatchers.IO) {
             val core = deviceCore ?: throw IOException("device identity is unavailable")
             val target = InetSocketAddress(host, port)

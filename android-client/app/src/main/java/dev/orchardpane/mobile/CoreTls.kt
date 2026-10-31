@@ -12,6 +12,14 @@ import uniffi.orchardpane_core_ffi.DeviceKind
 import uniffi.orchardpane_core_ffi.Platform
 import uniffi.orchardpane_core_ffi.TlsSession
 
+/** What the person chose after comparing the code. */
+sealed class PairingChoice {
+    object Accept : PairingChoice()
+    object Reject : PairingChoice()
+    object ShowOnly : PairingChoice()
+    data class EnterCode(val digits: String) : PairingChoice()
+}
+
 /** The code and emblem the person compares on both screens. */
 data class PairingComparison(
     val digits: String,
@@ -96,7 +104,7 @@ internal object CoreTls {
         core: Core,
         socket: Socket,
         peerName: String,
-        confirm: suspend (PairingComparison) -> Boolean,
+        confirm: suspend (PairingComparison) -> PairingChoice,
     ): Boolean {
         val session = connect(core, socket, pairing = true)
         val input = TlsInput(socket, session)
@@ -112,7 +120,7 @@ internal object CoreTls {
 
         val confirmation = initiator.session.confirmation()
             ?: throw IOException("the host did not reveal its pairing nonce")
-        val answer = confirm(
+        val choice = confirm(
             PairingComparison(
                 digits = confirmation.digits,
                 shapes = confirmation.emblemShapes,
@@ -120,14 +128,37 @@ internal object CoreTls {
                 peerName = peerName,
             ),
         )
-        if (!answer) {
-            writeFrame(output, initiator.session.reject())
-            return false
+        when (choice) {
+            PairingChoice.Reject -> {
+                writeFrame(output, initiator.session.reject())
+                return false
+            }
+            PairingChoice.Accept -> {
+                writeFrame(output, initiator.session.accept())
+                val peerConfirm = readFrame(input)
+                initiator.session.handleMessage(peerConfirm)
+            }
+            is PairingChoice.EnterCode -> {
+                val accept = try {
+                    initiator.session.enterCode(choice.digits)
+                } catch (error: Exception) {
+                    runCatching { initiator.session.reject() }.getOrNull()?.let {
+                        writeFrame(output, it)
+                    }
+                    throw IOException("the typed code did not match", error)
+                }
+                writeFrame(output, accept)
+                val peerConfirm = readFrame(input)
+                initiator.session.handleMessage(peerConfirm)
+            }
+            PairingChoice.ShowOnly -> {
+                initiator.session.showOnly()?.let { writeFrame(output, it) }
+                while (initiator.session.pairedPeer() == null) {
+                    val reply = readFrame(input)
+                    initiator.session.handleMessage(reply)?.let { writeFrame(output, it) }
+                }
+            }
         }
-
-        writeFrame(output, initiator.session.accept())
-        val peerConfirm = readFrame(input)
-        initiator.session.handleMessage(peerConfirm)
         core.finishPairing(initiator.session, DeviceKind.PERSONAL, Platform.ANDROID)
         return true
     }

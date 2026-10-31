@@ -304,7 +304,7 @@ export interface IpcCommands {
   start_hosting: { args: { req: StartHostRequest }; result: HostStatus };
   stop_hosting: { args: null; result: void };
   pair_orchard_device: { args: { host: string; port: number }; result: PairedDeviceInfo };
-  answer_device_pairing: { args: { accept: boolean }; result: void };
+  answer_device_pairing: { args: { choice: string; digits?: string | null }; result: void };
   list_device_trust: { args: null; result: TrustedDeviceInfo[] };
   revoke_device: { args: { publicKey: number[] }; result: void };
   start_orchard_windows_host: {

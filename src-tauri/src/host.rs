@@ -71,7 +71,7 @@ fn build_device_acceptor(
         Ok(Some(Arc::new(HostAcceptor::new(
             runtime,
             legacy,
-            Arc::new(orchardpane_windows_host::device::WindowsPairingPrompt),
+            Arc::new(orchardpane_windows_host::device::WindowsPairingPrompt { show_only: false }),
         ))))
     }
 

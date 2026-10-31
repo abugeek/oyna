@@ -142,12 +142,25 @@ pub struct PairingRequest {
     pub emblem_seed: [u8; EMBLEM_SEED_LEN],
 }
 
-/// Shows the code and emblem and returns whether the person says they match.
+/// What the person chose after comparing the code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairingAnswer {
+    /// The codes match: confirm and finish.
+    Accept,
+    /// They do not match, or the person cancelled.
+    Reject,
+    /// Show this device's code and wait for the other person to type it there.
+    ShowOnly,
+    /// The other device shows the code; this person typed it here.
+    EnterCode(String),
+}
+
+/// Shows the code and emblem and returns the person's choice.
 pub trait PairingPrompt: Send + Sync {
     fn confirm<'a>(
         &'a self,
         request: PairingRequest,
-    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
+    ) -> Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>>;
 }
 
 /// After the first three messages: ask the person, exchange the confirmations
@@ -171,23 +184,52 @@ where
         .ok_or(DeviceError::Protocol("peer unknown"))?
         .to_owned();
 
-    let accepted = prompt
+    let answer = prompt
         .confirm(PairingRequest {
             peer_name,
             digits,
             emblem_seed,
         })
         .await;
-    if !accepted {
-        let reject = session.reject();
-        frame::write(stream, &reject.encode()).await?;
-        return Err(DeviceError::Declined);
+    match answer {
+        PairingAnswer::Reject => {
+            let reject = session.reject();
+            frame::write(stream, &reject.encode()).await?;
+            return Err(DeviceError::Declined);
+        }
+        PairingAnswer::Accept => {
+            let confirm = session.accept(identity)?;
+            frame::write(stream, &confirm.encode()).await?;
+            let reply = Message::decode(&frame::read(stream).await?)?;
+            session.handle(identity, reply)?;
+        }
+        PairingAnswer::EnterCode(code) => {
+            let confirm = match session.enter_code(identity, &code) {
+                Ok(message) => message,
+                Err(error) => {
+                    let reject = session.reject();
+                    frame::write(stream, &reject.encode()).await?;
+                    return Err(DeviceError::Pairing(error));
+                }
+            };
+            frame::write(stream, &confirm.encode()).await?;
+            let reply = Message::decode(&frame::read(stream).await?)?;
+            session.handle(identity, reply)?;
+        }
+        PairingAnswer::ShowOnly => {
+            if let Some(confirm) = session.show_only(identity)? {
+                frame::write(stream, &confirm.encode()).await?;
+            }
+            // The other person types the code; their confirm arrives here, and
+            // `handle` accepts locally and returns ours if it is still needed.
+            while session.paired_peer().is_none() {
+                let reply = Message::decode(&frame::read(stream).await?)?;
+                if let Some(out) = session.handle(identity, reply)? {
+                    frame::write(stream, &out.encode()).await?;
+                }
+            }
+        }
     }
-
-    let confirm = session.accept(identity)?;
-    frame::write(stream, &confirm.encode()).await?;
-    let reply = Message::decode(&frame::read(stream).await?)?;
-    session.handle(identity, reply)?;
     session
         .paired_peer()
         .ok_or(DeviceError::Protocol("the peer did not confirm"))

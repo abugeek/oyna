@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use orchardpane_core::Emblem;
-use orchardpane_device::{pair_with, DeviceRuntime, PairingPrompt, PairingRequest};
+use orchardpane_device::{pair_with, DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
@@ -27,7 +27,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, Default)]
 pub(crate) struct DeviceState {
     runtime: Mutex<Option<Arc<DeviceRuntime>>>,
-    answer: Arc<Mutex<Option<oneshot::Sender<bool>>>>,
+    answer: Arc<Mutex<Option<oneshot::Sender<PairingAnswer>>>>,
 }
 
 /// What the viewer shows while a pairing is being confirmed.
@@ -110,14 +110,14 @@ impl DeviceState {
 
 struct ViewerPairingPrompt {
     app: AppHandle,
-    answer: Arc<Mutex<Option<oneshot::Sender<bool>>>>,
+    answer: Arc<Mutex<Option<oneshot::Sender<PairingAnswer>>>>,
 }
 
 impl PairingPrompt for ViewerPairingPrompt {
     fn confirm<'a>(
         &'a self,
         request: PairingRequest,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = PairingAnswer> + Send + 'a>> {
         Box::pin(async move {
             let emblem = Emblem::from_seed(&request.emblem_seed);
             let payload = DevicePairingRequestEvent {
@@ -136,27 +136,27 @@ impl PairingPrompt for ViewerPairingPrompt {
             };
             if !registered {
                 tracing::warn!("device pairing state poisoned; declining");
-                return false;
+                return PairingAnswer::Reject;
             }
             if let Err(error) = self.app.emit("device-pairing-request", payload) {
                 tracing::warn!(%error, "could not show the pairing code");
                 if let Ok(mut slot) = self.answer.lock() {
                     slot.take();
                 }
-                return false;
+                return PairingAnswer::Reject;
             }
             match tokio::time::timeout(PROMPT_TIMEOUT, rx).await {
-                Ok(Ok(accept)) => accept,
+                Ok(Ok(answer)) => answer,
                 Ok(Err(error)) => {
                     tracing::warn!(%error, "the pairing prompt was dropped; declining");
-                    false
+                    PairingAnswer::Reject
                 }
                 Err(_) => {
                     tracing::warn!("the pairing prompt timed out; declining");
                     if let Ok(mut slot) = self.answer.lock() {
                         slot.take();
                     }
-                    false
+                    PairingAnswer::Reject
                 }
             }
         })
@@ -203,8 +203,15 @@ pub(crate) async fn pair_orchard_device(
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn answer_device_pairing(
     state: tauri::State<'_, DeviceState>,
-    accept: bool,
+    choice: String,
+    digits: Option<String>,
 ) -> Result<(), String> {
+    let answer = match choice.as_str() {
+        "accept" => PairingAnswer::Accept,
+        "show" => PairingAnswer::ShowOnly,
+        "type" => PairingAnswer::EnterCode(digits.unwrap_or_default()),
+        _ => PairingAnswer::Reject,
+    };
     let sender = state
         .answer
         .lock()
@@ -212,7 +219,7 @@ pub(crate) fn answer_device_pairing(
         .take();
     match sender {
         Some(sender) => sender
-            .send(accept)
+            .send(answer)
             .map_err(|_| "the pairing prompt is gone".to_string()),
         None => Err("no pairing prompt is open".to_string()),
     }

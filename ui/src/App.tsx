@@ -77,9 +77,9 @@ export function App() {
     };
   }, []);
 
-  const answerDevicePairing = useCallback((accept: boolean) => {
+  const answerDevicePairing = useCallback((choice: string, digits?: string) => {
     setDevicePairing(null);
-    void ipc("answer_device_pairing", { accept }).catch(warnOnReject("answer_device_pairing"));
+    void ipc("answer_device_pairing", { choice, digits: digits ?? null }).catch(warnOnReject("answer_device_pairing"));
   }, []);
   const [scanning, setScanning] = useState<boolean>(false);
   const [layoutMode, setLayoutMode] = useState<"1x1" | "1x2" | "2x2" | "pip">("1x1");

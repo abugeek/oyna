@@ -29,7 +29,7 @@ use orchardpane_core::{GateError, PairingError, SessionError, TrustError};
 pub use host::{Accepted, HostAcceptor, LegacyAccepted, SessionAccepted};
 #[cfg(windows)]
 pub use keystore_windows::DpapiKeyStore;
-pub use runtime::{DeviceRuntime, PairingPrompt, PairingRequest};
+pub use runtime::{DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest};
 pub use viewer::{connect_legacy, connect_session, pair_with, SessionSecrets};
 
 /// Why a connection was refused or failed.

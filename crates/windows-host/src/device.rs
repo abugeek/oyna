@@ -6,29 +6,51 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use orchardpane_device::{DeviceRuntime, HostAcceptor, PairingPrompt, PairingRequest};
+use orchardpane_core::Emblem;
+use orchardpane_device::{
+    DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest,
+};
 use orchardpane_pairing::HostIdentity;
 
 use crate::consent;
 
 /// Asks the person at this PC to compare the code, in a system dialog.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct WindowsPairingPrompt;
+pub struct WindowsPairingPrompt {
+    /// Show the code and wait for the other device to type it instead of
+    /// comparing.
+    pub show_only: bool,
+}
 
 impl PairingPrompt for WindowsPairingPrompt {
     fn confirm<'a>(
         &'a self,
         request: PairingRequest,
-    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>> {
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                consent::ask_pairing(&request.peer_name, &request.digits)
+            let emblem = Emblem::from_seed(&request.emblem_seed);
+            let accepted = tokio::task::spawn_blocking(move || {
+                consent::ask_pairing(
+                    &request.peer_name,
+                    &request.digits,
+                    &emblem.shapes,
+                    &emblem.colors,
+                )
             })
             .await
             .unwrap_or_else(|error| {
                 tracing::error!(%error, "pairing prompt task failed; declining");
                 false
-            })
+            });
+            if accepted {
+                if self.show_only {
+                    PairingAnswer::ShowOnly
+                } else {
+                    PairingAnswer::Accept
+                }
+            } else {
+                PairingAnswer::Reject
+            }
         })
     }
 }
@@ -40,6 +62,7 @@ pub fn build_acceptor(
     device_dir: &Path,
     pairing_key_file: Option<&Path>,
     device_name: &str,
+    show_only: bool,
 ) -> Result<Arc<HostAcceptor>, String> {
     let runtime = DeviceRuntime::open_windows(device_dir, device_name)
         .map_err(|error| format!("device identity in {}: {error}", device_dir.display()))?;
@@ -51,6 +74,6 @@ pub fn build_acceptor(
     Ok(Arc::new(HostAcceptor::new(
         Arc::new(runtime),
         legacy,
-        Arc::new(WindowsPairingPrompt),
+        Arc::new(WindowsPairingPrompt { show_only }),
     )))
 }

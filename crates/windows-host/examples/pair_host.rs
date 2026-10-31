@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use orchardpane_device::{DeviceRuntime, HostAcceptor, PairingPrompt, PairingRequest};
+use orchardpane_device::{
+    DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest,
+};
 use orchardpane_windows_host::{run_with_shutdown, HostArgs};
 
 struct AutoAccept;
@@ -20,12 +22,23 @@ impl PairingPrompt for AutoAccept {
     fn confirm<'a>(
         &'a self,
         request: PairingRequest,
-    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>> {
         println!(
-            "pairing request from {}: {} (accepted automatically)",
-            request.peer_name, request.digits
+            "pairing request from {}: {} ({} automatically)",
+            request.peer_name,
+            request.digits,
+            if std::env::var_os("ORCHARD_SHOW_ONLY").is_some() {
+                "showing only, type it on the other device"
+            } else {
+                "accepted"
+            }
         );
-        Box::pin(async { true })
+        let answer = if std::env::var_os("ORCHARD_SHOW_ONLY").is_some() {
+            PairingAnswer::ShowOnly
+        } else {
+            PairingAnswer::Accept
+        };
+        Box::pin(async move { answer })
     }
 }
 

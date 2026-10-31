@@ -36,6 +36,14 @@ public final class CoreTlsChannel: @unchecked Sendable {
     }
 }
 
+/// What the person chose after comparing the code.
+public enum CorePairingChoice {
+    case accept
+    case reject
+    case showOnly
+    case enterCode(String)
+}
+
 /// One pairing confirmation, for the host or viewer dialog.
 public struct CoreConfirmation: Sendable {
     public let digits: String
@@ -210,7 +218,7 @@ public enum CoreTls {
     public static func pairClient(
         fd: Int32,
         core: CoreDevice,
-        prompt: (CoreConfirmation) -> Bool
+        prompt: (CoreConfirmation) -> CorePairingChoice
     ) throws {
         let session = try connectClient(fd: fd, core: core, pairing: true)
         let channel = CoreTlsChannel(session: session, fd: fd)
@@ -229,13 +237,36 @@ public enum CoreTls {
             shapes: [UInt8](confirmation.emblemShapes),
             colors: [UInt8](confirmation.emblemColors)
         )
-        if !prompt(shown) {
+        switch prompt(shown) {
+        case .reject:
             try writeFrame(channel, try start.session.reject())
             return
+        case .accept:
+            try writeFrame(channel, try start.session.accept())
+            let peerConfirm = try readFrame(channel)
+            _ = try start.session.handleMessage(message: peerConfirm)
+        case .enterCode(let digits):
+            let local: Data
+            do {
+                local = try start.session.enterCode(digits: digits)
+            } catch {
+                try? writeFrame(channel, try start.session.reject())
+                throw CoreDeviceError.pairing("the typed code did not match")
+            }
+            try writeFrame(channel, local)
+            let peerConfirm = try readFrame(channel)
+            _ = try start.session.handleMessage(message: peerConfirm)
+        case .showOnly:
+            if let local = try start.session.showOnly() {
+                try writeFrame(channel, local)
+            }
+            while try start.session.pairedPeer() == nil {
+                let reply = try readFrame(channel)
+                if let out = try start.session.handleMessage(message: reply) {
+                    try writeFrame(channel, out)
+                }
+            }
         }
-        try writeFrame(channel, try start.session.accept())
-        let peerConfirm = try readFrame(channel)
-        _ = try start.session.handleMessage(message: peerConfirm)
         try core.finishPairing(start.session)
     }
 
@@ -244,7 +275,7 @@ public enum CoreTls {
         session: TlsSession,
         fd: Int32,
         core: CoreDevice,
-        prompt: (CoreConfirmation) -> Bool
+        prompt: (CoreConfirmation) -> CorePairingChoice
     ) throws {
         let channel = CoreTlsChannel(session: session, fd: fd)
         let commit = try readFrame(channel)
@@ -263,13 +294,36 @@ public enum CoreTls {
             shapes: [UInt8](confirmation.emblemShapes),
             colors: [UInt8](confirmation.emblemColors)
         )
-        if !prompt(shown) {
+        switch prompt(shown) {
+        case .reject:
             try writeFrame(channel, try start.session.reject())
             return
+        case .accept:
+            try writeFrame(channel, try start.session.accept())
+            let peerConfirm = try readFrame(channel)
+            _ = try start.session.handleMessage(message: peerConfirm)
+        case .enterCode(let digits):
+            let local: Data
+            do {
+                local = try start.session.enterCode(digits: digits)
+            } catch {
+                try? writeFrame(channel, try start.session.reject())
+                throw CoreDeviceError.pairing("the typed code did not match")
+            }
+            try writeFrame(channel, local)
+            let peerConfirm = try readFrame(channel)
+            _ = try start.session.handleMessage(message: peerConfirm)
+        case .showOnly:
+            if let local = try start.session.showOnly() {
+                try writeFrame(channel, local)
+            }
+            while try start.session.pairedPeer() == nil {
+                let reply = try readFrame(channel)
+                if let out = try start.session.handleMessage(message: reply) {
+                    try writeFrame(channel, out)
+                }
+            }
         }
-        try writeFrame(channel, try start.session.accept())
-        let peerConfirm = try readFrame(channel)
-        _ = try start.session.handleMessage(message: peerConfirm)
         try core.finishPairing(start.session)
     }
 }

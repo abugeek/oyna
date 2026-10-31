@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use orchardpane_core::testing::MemoryKeyStore;
 use orchardpane_core::{Emblem, Platform, StoreMode};
 use orchardpane_device::{
-    connect_session, pair_with, DeviceRuntime, PairingPrompt, PairingRequest,
+    connect_session, pair_with, DeviceRuntime, PairingAnswer, PairingPrompt, PairingRequest,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -23,13 +23,21 @@ impl PairingPrompt for Person {
     fn confirm<'a>(
         &'a self,
         request: PairingRequest,
-    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>> {
         let emblem = Emblem::from_seed(&request.emblem_seed);
         println!(
             "compare: {} from {} emblem {:?}/{:?}",
             request.digits, request.peer_name, emblem.shapes, emblem.colors
         );
-        Box::pin(async { true })
+        let typed = std::env::var_os("ORCHARD_TYPE_CODE").is_some();
+        let digits = request.digits;
+        Box::pin(async move {
+            if typed {
+                PairingAnswer::EnterCode(digits)
+            } else {
+                PairingAnswer::Accept
+            }
+        })
     }
 }
 

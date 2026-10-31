@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use orchardpane_core::testing::MemoryKeyStore;
 use orchardpane_core::{DeviceId, DeviceKind, PairedPeer, Platform, StoreMode};
 use orchardpane_device::{
-    connect_session, DeviceRuntime, HostAcceptor, PairingPrompt, PairingRequest,
+    connect_session, DeviceRuntime, HostAcceptor, PairingAnswer, PairingPrompt, PairingRequest,
 };
 use orchardpane_transport::{Receiver, HELLO_SESSION_KEYS};
 use orchardpane_windows_host::{run_with_shutdown, HostArgs};
@@ -29,8 +29,8 @@ impl PairingPrompt for NoPrompt {
     fn confirm<'a>(
         &'a self,
         _request: PairingRequest,
-    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
-        Box::pin(async { false })
+    ) -> Pin<Box<dyn Future<Output = PairingAnswer> + Send + 'a>> {
+        Box::pin(async { PairingAnswer::Reject })
     }
 }
 
