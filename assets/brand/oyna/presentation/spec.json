@@ -1,0 +1,39 @@
+{
+  "brand": "Oyna",
+  "tagline": "Your screens, paired",
+  "brief": "Free, open-source remote desktop and screen sharing for your own devices: Mac, Windows, Android, iPhone and classroom panels. No accounts; devices pair once and trust each other. It should feel calm and precise, fast, trustworthy and warm, with a quiet nod to its Uzbek roots (oyna = window, mirror).",
+  "adjectives": ["calm", "fast", "trustworthy", "warm"],
+  "criteria": "Distinct from blue arrow-and-monitor remote-desktop marks, readable at 16 px, works in one colour, carries the meaning of the name.",
+  "mockups": ["app-icon", "favicon-tab", "website", "readme", "terminal", "sticker"],
+  "nav": ["Download", "How pairing works", "Open source"],
+  "brand_color": "#0E7872",
+  "greyscale": false,
+  "final": true,
+  "designer": "Oyna",
+  "concepts": [
+    {
+      "name": "Twin Shutters",
+      "symbol": "../oyna-symbol.svg",
+      "lockup": "../oyna-horizontal.svg",
+      "stacked": "../oyna-stacked.svg",
+      "symbol_on_tile": "../oyna-symbol-ivory.svg",
+      "stacked_on_tile": "../oyna-stacked-ivory.svg",
+      "symbol_on_dark": "../oyna-symbol-reversed.svg",
+      "lockup_on_dark": "../oyna-horizontal-reversed.svg",
+      "stacked_on_dark": "../oyna-stacked-reversed.svg",
+      "idea": "Two mirror-image halves of one window close around a shared O: your devices, paired.",
+      "rationale": [
+        "Window and mirror in one shape: both meanings of the name",
+        "Each half holds half of the O, the way each paired device holds half the trust",
+        "Built on a square brick module, a quiet nod to Samarkand's square-Kufic tilework",
+        "Firuza turquoise: the colour of Samarkand's domes, and far from category blue"
+      ]
+    }
+  ],
+  "recommendation": "Twin Shutters in firuza turquoise and ivory, with the 16-px grid cut for favicons and tray icons.",
+  "next_steps": [
+    "Replace app, tray and store icons with the new set",
+    "Professional trademark search for the name and mark",
+    "Motion study: the shutters close on pairing success"
+  ]
+}

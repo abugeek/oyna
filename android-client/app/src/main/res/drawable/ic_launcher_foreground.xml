@@ -1,1 +1,6 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#A9B998" android:pathData="M29,40 L50,30 L50,78 L32,78 Q29,78 29,75 Z M58,40 L79,30 L79,75 Q79,78 76,78 L58,78 Z"/></vector>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Oyna "Twin Shutters" mark (assets/brand/oyna/oyna-symbol.svg), 44 of 108 units: inside the 66-unit safe circle. -->
+    <group android:scaleX="0.23913" android:scaleY="0.23913" android:translateX="23.391" android:translateY="23.391">
+        <path android:fillColor="#F4EFE6" android:pathData="M36,36 H122 V82 H82 V174 H122 V220 H36 Z M220,36 V220 H134 V174 H174 V82 H134 V36 Z M122,98.61 V157.39 A30,30 0 1 1 122,98.61 Z M134,98.61 A30,30 0 1 1 134,157.39 Z"/>
+    </group>
+</vector>
