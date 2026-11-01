@@ -1,10 +1,12 @@
 //! Windows native video presenter.
 //!
-//! The C++ layer in `native-video-windows/OynaNativeVideoWindows.cpp` owns an
-//! owned popup HWND with a DXGI flip-model swapchain, a Media Foundation decoder
-//! MFT, and an `ID3D11VideoProcessor` NV12 -> BGRA conversion. Mouse input is
-//! captured by the overlay and emitted as a Tauri event; the React canvas
-//! dispatches a matching pointer event so the normal input path is preserved.
+//! The C++ layer in `crates/win-presenter/native/OynaNativeVideoWindows.cpp`
+//! owns an owned popup HWND with a DXGI flip-model swapchain, a Media
+//! Foundation decoder MFT, and an `ID3D11VideoProcessor` NV12 -> BGRA
+//! conversion. The same object is linked into the WinUI shell through
+//! `oyna-win-ffi`. Mouse input is captured by the overlay and emitted as a
+//! Tauri event; the React canvas dispatches a matching pointer event so the
+//! normal input path is preserved.
 
 #![allow(unsafe_code)]
 #![allow(clippy::undocumented_unsafe_blocks)]

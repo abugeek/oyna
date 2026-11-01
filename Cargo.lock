@@ -3479,7 +3479,6 @@ dependencies = [
  "oyna-screen-capture",
  "oyna-stream",
  "oyna-transport",
- "oyna-win-presenter",
  "oyna-windows-host",
  "serde",
  "serde_json",

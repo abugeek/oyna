@@ -20,8 +20,26 @@ fn main() {
         println!("cargo:rustc-link-lib=c++");
         println!("cargo:rerun-if-changed=native-video/OynaNativeVideo.mm");
     }
-    // The Windows presenter's C++ lives in `crates/win-presenter`; the crate is
-    // a `cfg(windows)` dependency of this one, so its build script links the
-    // same object file the Tauri adapter has always used.
+    #[cfg(target_os = "windows")]
+    {
+        // The source lives in `crates/win-presenter`, shared with the WinUI
+        // shell. The Tauri adapter still compiles its own copy: its C ABI calls
+        // are direct `extern` declarations, and a transitive static library's
+        // link flags and MF libraries are not carried into this binary.
+        cc::Build::new()
+            .file("../crates/win-presenter/native/OynaNativeVideoWindows.cpp")
+            .flag("/std:c++17")
+            .flag("/EHsc")
+            .flag("/utf-8")
+            .compile("oyna_native_video_windows");
+        for library in [
+            "mfplat", "mf", "mfuuid", "d3d11", "d3d10", "dxgi", "ole32", "user32", "gdi32",
+        ] {
+            println!("cargo:rustc-link-lib={library}");
+        }
+        println!(
+            "cargo:rerun-if-changed=../crates/win-presenter/native/OynaNativeVideoWindows.cpp"
+        );
+    }
     tauri_build::build();
 }

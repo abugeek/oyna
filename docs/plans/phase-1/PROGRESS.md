@@ -176,7 +176,10 @@ instance, with a Win32 tray icon and a device list fed by
   a native presenter (ABI 2). `include/oyna_win_ffi.h` is committed by hand and
   `tests/header_layout.rs` pins every struct size and field offset (11 tests).
   `crates/win-presenter` owns the D3D11/Media Foundation C++ that used to live
-  in `src-tauri`; the Tauri adapter and the WinUI DLL link the same object. Its
+  in `src-tauri`; the WinUI DLL links it through the crate, and the Tauri
+  adapter compiles the same file from its new path (a transitive static
+  library's Media Foundation link flags do not reach the Tauri binary, so it
+  keeps its own build-script block). Its
   release build keeps the surface out of screen capture; a **debug** build can
   opt back in with `OYNA_PRESENTER_CAPTURABLE=1` for the QA rig only.
 - **Pairing works against a real Mac host.** The window shows the six digits

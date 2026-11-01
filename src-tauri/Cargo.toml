@@ -27,7 +27,6 @@ arboard = "3.7.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 oyna-windows-host = { path = "../crates/windows-host" }
-oyna-win-presenter = { path = "../crates/win-presenter" }
 windows-sys = { version = "0.59", features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Input_KeyboardAndMouse",
