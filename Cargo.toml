@@ -11,6 +11,7 @@ members = [
     "crates/pairing",
     "crates/protocol",
     "crates/host",
+    "crates/host-macos",
     "crates/core",
     "crates/core-ffi",
     "crates/device",

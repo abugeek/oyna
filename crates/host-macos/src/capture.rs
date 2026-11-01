@@ -1,0 +1,518 @@
+//! ScreenCaptureKit capture and the VideoToolbox encoder behind one handle.
+//!
+//! The engine sees one `DisplaySource`; behind it a capture thread owns every
+//! Objective-C object (they are not `Send`), ScreenCaptureKit delivers frames on
+//! its own serial queue straight into VideoToolbox, and only encoded Annex-B
+//! bytes cross back into the engine through [`FrameSink`].
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use oyna_host_engine::{
+    CaptureConfig, CaptureHandle, CaptureTarget, DisplayInfo, DisplaySource, FrameSink,
+};
+use oyna_transport::codec::{Codec, CodecSet};
+
+use crate::annexb::WireCodec;
+use crate::displays;
+use crate::encoder::{DEFAULT_QUALITY_FACTOR, Encoder};
+use crate::sys;
+
+/// How long the capture thread waits between `CaptureConfig::stop` polls.
+const STOP_POLL: Duration = Duration::from_millis(50);
+
+/// Process-wide capture counters.
+///
+/// The engine does not read these; the `--selftest` path prints them.
+#[derive(Debug, Default)]
+pub struct CaptureStats {
+    /// Complete frames handed to the encoder.
+    pub captured: AtomicU64,
+    /// Stream errors reported by ScreenCaptureKit.
+    pub stream_errors: AtomicU64,
+}
+
+/// Displays and the VideoToolbox encoder on this Mac.
+#[derive(Debug)]
+pub struct MacDisplaySource {
+    stats: Arc<CaptureStats>,
+    codecs: OnceLock<CodecSet>,
+    show_cursor: bool,
+    quality_factor: f64,
+}
+
+impl Default for MacDisplaySource {
+    fn default() -> Self {
+        Self {
+            stats: Arc::new(CaptureStats::default()),
+            codecs: OnceLock::new(),
+            // The Swift CLI streams the cursor unless `--no-cursor` is given.
+            show_cursor: true,
+            quality_factor: DEFAULT_QUALITY_FACTOR,
+        }
+    }
+}
+
+impl MacDisplaySource {
+    /// A source with default settings and process-wide counters.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Streams the pointer, or leaves it out of the captured frame.
+    #[must_use]
+    pub fn with_show_cursor(mut self, show_cursor: bool) -> Self {
+        self.show_cursor = show_cursor;
+        self
+    }
+
+    /// Constant-quality factor, clamped to VideoToolbox's 0.5-0.95 range.
+    #[must_use]
+    pub fn with_quality_factor(mut self, quality_factor: f64) -> Self {
+        self.quality_factor = quality_factor;
+        self
+    }
+
+    /// The counters this source's capture sessions update.
+    #[must_use]
+    pub fn stats(&self) -> Arc<CaptureStats> {
+        Arc::clone(&self.stats)
+    }
+}
+
+impl DisplaySource for MacDisplaySource {
+    fn codecs(&self) -> CodecSet {
+        *self.codecs.get_or_init(|| {
+            let (h264, hevc) = sys::hardware_codecs();
+            let mut set = CodecSet::EMPTY;
+            if h264 {
+                set = set.with(Codec::H264);
+            }
+            if hevc {
+                set = set.with(Codec::Hevc);
+            }
+            tracing::info!(
+                h264,
+                hevc,
+                advertised = %set.txt_list(),
+                "VideoToolbox hardware encoders"
+            );
+            set
+        })
+    }
+
+    fn display(&self, index: usize) -> Result<DisplayInfo, String> {
+        displays::display_info(index)
+    }
+
+    fn open(
+        &self,
+        config: CaptureConfig,
+        sink: Arc<dyn FrameSink>,
+    ) -> Result<Box<dyn CaptureHandle>, String> {
+        let codec = WireCodec::from_wire(config.codec).ok_or_else(|| {
+            format!(
+                "codec {} is not encodable on macOS (H.264 = 1, HEVC = 2)",
+                config.codec
+            )
+        })?;
+        let display_id = displays::display_id(config.display_index)?;
+        let session = SessionConfig {
+            display_id,
+            codec,
+            width: even(config.width),
+            height: even(config.height),
+            fps: config.fps.max(1),
+            bitrate_bps: config.bitrate_bps.max(1_000),
+            quality: config.encode_quality,
+            quality_factor: self.quality_factor,
+            show_cursor: self.show_cursor,
+        };
+
+        let shared = Arc::new(SessionShared {
+            encoder: Mutex::new(None),
+            force_keyframe: Arc::clone(&config.force_keyframe),
+            epoch_us: Arc::clone(&config.epoch_us),
+            stats: Arc::clone(&self.stats),
+            logged_format: AtomicBool::new(false),
+        });
+        let stop = Arc::clone(&config.stop);
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (command_tx, command_rx) = mpsc::channel();
+        let thread_shared = Arc::clone(&shared);
+        let handle = std::thread::Builder::new()
+            .name("oyna-capture".to_owned())
+            .spawn(move || {
+                run_capture(session, config, thread_shared, sink, &ready_tx, &command_rx);
+            })
+            .map_err(|error| format!("could not start the capture thread: {error}"))?;
+
+        match ready_rx.recv_timeout(Duration::from_secs(20)) {
+            Ok(Ok(())) => Ok(Box::new(MacCaptureHandle {
+                commands: command_tx,
+                force_keyframe: Arc::clone(&shared.force_keyframe),
+                stop,
+                thread: Some(handle),
+            })),
+            Ok(Err(error)) => {
+                let _ = handle.join();
+                Err(error)
+            }
+            Err(error) => {
+                let _ = command_tx.send(Command::Stop);
+                let _ = handle.join();
+                Err(format!("capture start: {error}"))
+            }
+        }
+    }
+}
+
+/// The geometry and codec one capture session runs at.
+#[derive(Debug, Clone, Copy)]
+struct SessionConfig {
+    display_id: u32,
+    codec: WireCodec,
+    width: u32,
+    height: u32,
+    fps: u32,
+    bitrate_bps: u32,
+    quality: bool,
+    quality_factor: f64,
+    show_cursor: bool,
+}
+
+/// The parts of `CaptureConfig` the capture thread shares with the callbacks.
+struct SessionShared {
+    /// The current encoder; replaced on an ABR reconfigure.
+    encoder: Mutex<Option<Arc<Encoder>>>,
+    /// Set by the engine (or by [`CaptureHandle::set_bitrate_bps`]) to ask for
+    /// an IDR.
+    force_keyframe: Arc<AtomicBool>,
+    /// Session media epoch, shared with audio; stamped here when the engine
+    /// left it at zero.
+    epoch_us: Arc<AtomicU64>,
+    stats: Arc<CaptureStats>,
+    /// Whether the one-time capture format log line was written.
+    logged_format: AtomicBool,
+}
+
+/// Commands the capture thread applies between frames.
+enum Command {
+    Stop,
+    Bitrate(u32),
+    Fps(u32),
+    Reconfigure(CaptureTarget),
+}
+
+/// Forwards capture frames from the ScreenCaptureKit queue to the encoder.
+struct FrameDelegate {
+    shared: Arc<SessionShared>,
+}
+
+impl sys::CaptureDelegate for FrameDelegate {
+    fn sample(&self, kind: sys::SCStreamOutputType, sample: &sys::CMSampleBuffer) {
+        if kind != sys::SCStreamOutputType::Screen {
+            // Audio lands in milestone M3.
+            return;
+        }
+        if !sys::sample_is_valid(sample) {
+            return;
+        }
+        // A stale or idle sample carries no new pixels; forwarding it would make
+        // the viewer repeat or skip frames.
+        if sys::frame_status(sample) != Some(sys::SCFrameStatus::Complete) {
+            return;
+        }
+        let Some(buffer) = sys::image_buffer(sample) else {
+            return;
+        };
+        if !self.shared.logged_format.swap(true, Ordering::Relaxed) {
+            let (width, height, format) = sys::pixel_buffer_description(&buffer);
+            tracing::info!(
+                width,
+                height,
+                format = format!("{format:08x}"),
+                "capture buffer"
+            );
+        }
+        let encoder = self
+            .shared
+            .encoder
+            .lock()
+            .ok()
+            .and_then(|encoder| encoder.clone());
+        let Some(encoder) = encoder else {
+            return;
+        };
+        let pts_us = sys::sample_pts_us(sample);
+        let force = self.shared.force_keyframe.swap(false, Ordering::Relaxed);
+        encoder.encode(&buffer, pts_us, sys::monotonic_now_us(), force);
+        self.shared.stats.captured.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn stopped(&self, message: &str) {
+        self.shared
+            .stats
+            .stream_errors
+            .fetch_add(1, Ordering::Relaxed);
+        tracing::warn!(message, "capture stopped with an error");
+    }
+}
+
+/// The capture thread body: start, service commands, tear down.
+// `config` is moved into the thread and read for the whole session, so it is
+// taken by value rather than cloned twice.
+#[allow(clippy::needless_pass_by_value)]
+fn run_capture(
+    mut session: SessionConfig,
+    config: CaptureConfig,
+    shared: Arc<SessionShared>,
+    sink: Arc<dyn FrameSink>,
+    ready: &mpsc::Sender<Result<(), String>>,
+    commands: &mpsc::Receiver<Command>,
+) {
+    // Every extra scheduling delay here is latency the viewer sees.
+    sys::set_user_interactive_qos();
+    shared.force_keyframe.store(false, Ordering::Relaxed);
+    // The engine stamps the epoch before opening capture; a direct caller may
+    // not have, and audio and video must share one timeline.
+    if shared.epoch_us.load(Ordering::Relaxed) == 0 {
+        shared
+            .epoch_us
+            .store(sys::monotonic_now_us(), Ordering::Relaxed);
+    }
+
+    let mut running = match start_session(session, &shared, sink) {
+        Ok(running) => running,
+        Err(error) => {
+            let _ = ready.send(Err(error));
+            return;
+        }
+    };
+    if ready.send(Ok(())).is_err() {
+        // The engine went away while we were starting; stop cleanly.
+        running.stop();
+        return;
+    }
+
+    loop {
+        if config.stop.load(Ordering::Relaxed) {
+            break;
+        }
+        match commands.recv_timeout(STOP_POLL) {
+            Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+            Ok(Command::Bitrate(bitrate_bps)) => {
+                if let Some(encoder) = &running.encoder {
+                    encoder.set_bitrate_bps(bitrate_bps);
+                }
+                // The decoder must resynchronise at the new rate.
+                shared.force_keyframe.store(true, Ordering::Relaxed);
+            }
+            Ok(Command::Fps(fps)) => {
+                // The Swift host only updates the capture interval; the encoder
+                // keeps the rate it was created with until the next restart.
+                let result = match &mut running.stream {
+                    Some(stream) => stream.set_frame_rate(fps),
+                    None => Ok(()),
+                };
+                if let Err(error) = result {
+                    tracing::warn!(fps, %error, "could not change the capture frame rate");
+                }
+            }
+            Ok(Command::Reconfigure(target)) => {
+                match reconfigure(session, &shared, &mut running, target) {
+                    Ok(next) => session = next,
+                    Err(error) => {
+                        tracing::error!(%error, "capture reconfigure failed; stopping capture");
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    running.stop();
+}
+
+/// One live stream plus the encoder its frames go to.
+struct Running {
+    stream: Option<sys::CaptureStream>,
+    encoder: Option<Arc<Encoder>>,
+    sink: Arc<dyn FrameSink>,
+}
+
+impl Running {
+    fn stop(mut self) {
+        if let Some(encoder) = self.encoder.take() {
+            encoder.finish();
+        }
+        if let Some(stream) = self.stream.take() {
+            stream.stop();
+        }
+    }
+}
+
+fn start_session(
+    session: SessionConfig,
+    shared: &Arc<SessionShared>,
+    sink: Arc<dyn FrameSink>,
+) -> Result<Running, String> {
+    let encoder = Arc::new(Encoder::start(
+        session.codec,
+        session.width,
+        session.height,
+        session.fps,
+        session.bitrate_bps,
+        session.quality,
+        session.quality_factor,
+        Arc::clone(&sink),
+    )?);
+    if let Ok(mut slot) = shared.encoder.lock() {
+        *slot = Some(Arc::clone(&encoder));
+    }
+    match sys::CaptureStream::start(
+        session.display_id,
+        session.width,
+        session.height,
+        session.fps,
+        session.show_cursor,
+        Arc::new(FrameDelegate {
+            shared: Arc::clone(shared),
+        }),
+    ) {
+        Ok(stream) => Ok(Running {
+            stream: Some(stream),
+            encoder: Some(encoder),
+            sink,
+        }),
+        Err(error) => {
+            encoder.finish();
+            if let Ok(mut slot) = shared.encoder.lock() {
+                *slot = None;
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Rebuilds capture and encode at a new size and bitrate.
+///
+/// This is the Swift host's ABR restart: a fresh `SCStream` and a fresh
+/// `VTCompressionSession`. The new session starts with an IDR and a reset PTS
+/// timeline, which is what resynchronises the client.
+fn reconfigure(
+    session: SessionConfig,
+    shared: &Arc<SessionShared>,
+    running: &mut Running,
+    target: CaptureTarget,
+) -> Result<SessionConfig, String> {
+    let next = SessionConfig {
+        width: even(target.width),
+        height: even(target.height),
+        bitrate_bps: target.bitrate_bps.max(1_000),
+        ..session
+    };
+    // Build the replacement encoder first: if VideoToolbox cannot serve the new
+    // size, the running session keeps going untouched.
+    let encoder = Arc::new(Encoder::start(
+        next.codec,
+        next.width,
+        next.height,
+        next.fps,
+        next.bitrate_bps,
+        next.quality,
+        next.quality_factor,
+        Arc::clone(&running.sink),
+    )?);
+    if let Some(stream) = running.stream.take() {
+        stream.stop();
+    }
+    if let Some(previous) = running.encoder.take() {
+        previous.finish();
+    }
+    match sys::CaptureStream::start(
+        next.display_id,
+        next.width,
+        next.height,
+        next.fps,
+        next.show_cursor,
+        Arc::new(FrameDelegate {
+            shared: Arc::clone(shared),
+        }),
+    ) {
+        Ok(stream) => {
+            if let Ok(mut slot) = shared.encoder.lock() {
+                *slot = Some(Arc::clone(&encoder));
+            }
+            running.stream = Some(stream);
+            running.encoder = Some(encoder);
+            Ok(next)
+        }
+        Err(error) => {
+            encoder.finish();
+            if let Ok(mut slot) = shared.encoder.lock() {
+                *slot = None;
+            }
+            Err(error)
+        }
+    }
+}
+
+fn even(value: u32) -> u32 {
+    value.max(2) & !1
+}
+
+/// One running capture session, controlled from the engine thread.
+struct MacCaptureHandle {
+    commands: mpsc::Sender<Command>,
+    force_keyframe: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl CaptureHandle for MacCaptureHandle {
+    fn reconfigure(&mut self, target: CaptureTarget) {
+        if let Err(error) = self.commands.send(Command::Reconfigure(target)) {
+            tracing::warn!(%error, "capture thread is gone; reconfigure dropped");
+        }
+    }
+
+    fn set_bitrate_bps(&mut self, bitrate_bps: u32) {
+        // the trait asks for an IDR as well; the thread sets the flag after the
+        // new rate is latched, so the IDR is encoded at the new rate.
+        if let Err(error) = self.commands.send(Command::Bitrate(bitrate_bps)) {
+            tracing::warn!(%error, "capture thread is gone; bitrate change dropped");
+        }
+    }
+
+    fn set_fps(&mut self, fps: u32) {
+        if let Err(error) = self.commands.send(Command::Fps(fps)) {
+            tracing::warn!(%error, "capture thread is gone; frame rate change dropped");
+        }
+    }
+
+    fn request_keyframe(&mut self) {
+        self.force_keyframe.store(true, Ordering::Relaxed);
+    }
+
+    fn stop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let _ = self.commands.send(Command::Stop);
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            tracing::error!("capture thread panicked");
+        }
+    }
+}
+
+impl Drop for MacCaptureHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}

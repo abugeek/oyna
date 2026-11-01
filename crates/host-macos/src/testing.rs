@@ -1,0 +1,303 @@
+//! The `--encodetest` and `--selftest` drivers.
+//!
+//! Both are ports of the Swift host's commands:
+//!
+//! - the encode test pushes a synthetic moving pattern through the real
+//!   VideoToolbox path, so "is the encoder working on this Mac?" is answered
+//!   without a Screen Recording grant;
+//! - the self test captures the display through the same backend the engine
+//!   uses, so a pass proves capture *and* encode.
+//!
+//! They live here rather than in the binary so the tests see the same types the
+//! CLI does, and so `unsafe` stays inside [`crate::sys`].
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+use oyna_host_engine::{CaptureConfig, DisplaySource, EncodedFrame, FrameSink};
+
+use crate::annexb::WireCodec;
+use crate::capture::MacDisplaySource;
+use crate::displays::{self, fit_size, match_refresh};
+use crate::encoder::RateControl;
+use crate::encoder::{DEFAULT_QUALITY_FACTOR, Encoder};
+use crate::sys;
+
+/// How long the encode test waits for VideoToolbox to deliver buffered frames,
+/// as the Swift host does after invalidating the session.
+const FLUSH_DELAY: Duration = Duration::from_millis(300);
+/// How long the self test waits after stopping capture, as the Swift host does.
+const SELFTEST_FLUSH_DELAY: Duration = Duration::from_millis(200);
+
+/// What the encode test should produce.
+#[derive(Debug, Clone, Copy)]
+pub struct EncodeTestOptions {
+    /// Encoded width in pixels.
+    pub width: u32,
+    /// Encoded height in pixels.
+    pub height: u32,
+    /// Wire codec.
+    pub codec: WireCodec,
+    /// Frame rate the pattern is generated at.
+    pub fps: u32,
+    /// Length of the test in seconds.
+    pub seconds: f64,
+    /// Encoder bitrate ceiling in bits per second.
+    pub bitrate_bps: u32,
+    /// Constant quality or VBR.
+    pub rate_control: RateControl,
+    /// Constant-quality factor, 0.5 to 0.95.
+    pub quality_factor: f64,
+}
+
+impl Default for EncodeTestOptions {
+    fn default() -> Self {
+        Self {
+            width: 1280,
+            height: 720,
+            codec: WireCodec::H264,
+            fps: 144,
+            seconds: 5.0,
+            bitrate_bps: 20_000_000,
+            rate_control: RateControl::Quality,
+            quality_factor: DEFAULT_QUALITY_FACTOR,
+        }
+    }
+}
+
+/// What an encode test produced.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EncodeTestReport {
+    /// Frames VideoToolbox delivered.
+    pub encoded: u64,
+    /// Keyframes among them.
+    pub keyframes: u64,
+    /// Annex-B bytes written.
+    pub bytes: u64,
+}
+
+/// Encodes a synthetic moving pattern and hands the bytes to `sink`.
+///
+/// # Errors
+///
+/// A message when the encoder cannot be created or a pixel buffer cannot be
+/// allocated.
+pub fn run_encode_test(
+    options: &EncodeTestOptions,
+    sink: Arc<dyn FrameSink>,
+) -> Result<EncodeTestReport, String> {
+    let width = even(options.width.max(2));
+    let height = even(options.height.max(2));
+    let fps = options.fps.max(1);
+    let counting = CountingSink::new(sink);
+    let encoder = Encoder::start(
+        options.codec,
+        width,
+        height,
+        fps,
+        options.bitrate_bps.max(1000),
+        options.rate_control == RateControl::Quality,
+        options.quality_factor,
+        counting.clone(),
+    )?;
+
+    // `--seconds` is validated by the CLI; the frame count is bounded by it.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let total = (options.seconds.max(0.1) * f64::from(fps)).max(1.0) as u32;
+    let frame_duration = 1_000_000 / u64::from(fps);
+    for index in 0..total {
+        let buffer = sys::create_pixel_buffer(width as usize, height as usize)?;
+        // The pattern is the Swift host's: horizontal bands that shift with the
+        // frame index, and a slowly rotating chroma offset.
+        sys::fill_test_pattern(&buffer, index as usize)?;
+        let encoder = &encoder;
+        encoder.encode(
+            &buffer,
+            u64::from(index) * frame_duration,
+            sys::monotonic_now_us(),
+            index == 0,
+        );
+    }
+
+    encoder.finish();
+    std::thread::sleep(FLUSH_DELAY);
+    Ok(counting.snapshot())
+}
+
+/// What the self test should do.
+#[derive(Debug, Clone, Copy)]
+pub struct SelfTestOptions {
+    /// Display index in the backend's numbering (0 = main display).
+    pub monitor: usize,
+    /// Width cap; zero means the native display size.
+    pub max_width: u32,
+    /// Height cap; zero means the native display size.
+    pub max_height: u32,
+    /// Frame rate.
+    pub fps: u32,
+    /// Encoder bitrate ceiling in bits per second.
+    pub bitrate_bps: u32,
+    /// Wire codec.
+    pub codec: WireCodec,
+    /// Constant quality or VBR.
+    pub rate_control: RateControl,
+    /// Constant-quality factor.
+    pub quality_factor: f64,
+    /// Capture the pointer.
+    pub show_cursor: bool,
+    /// Raise the display refresh rate to `fps` first.
+    pub match_refresh: bool,
+    /// Capture duration in seconds.
+    pub seconds: f64,
+}
+
+impl Default for SelfTestOptions {
+    fn default() -> Self {
+        Self {
+            monitor: 0,
+            max_width: 0,
+            max_height: 0,
+            fps: 144,
+            bitrate_bps: 20_000_000,
+            codec: WireCodec::H264,
+            rate_control: RateControl::Quality,
+            quality_factor: DEFAULT_QUALITY_FACTOR,
+            show_cursor: false,
+            match_refresh: false,
+            seconds: 5.0,
+        }
+    }
+}
+
+/// What a self test produced.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SelfTestReport {
+    /// Complete frames ScreenCaptureKit delivered.
+    pub captured: u64,
+    /// Frames VideoToolbox delivered.
+    pub encoded: u64,
+    /// Keyframes among them.
+    pub keyframes: u64,
+    /// Annex-B bytes written.
+    pub bytes: u64,
+    /// The encoded size the capture ran at.
+    pub width: u32,
+    /// The encoded size the capture ran at.
+    pub height: u32,
+}
+
+/// Captures the display and encodes it for `seconds`, handing bytes to `sink`.
+///
+/// # Errors
+///
+/// A message when the display is missing, the refresh rate cannot be applied,
+/// or capture cannot start (including a refused Screen Recording grant).
+pub fn run_self_test(
+    options: &SelfTestOptions,
+    sink: Arc<dyn FrameSink>,
+) -> Result<SelfTestReport, String> {
+    let source = MacDisplaySource::new()
+        .with_show_cursor(options.show_cursor)
+        .with_quality_factor(options.quality_factor);
+    let info = source.display(options.monitor)?;
+    let (width, height) = fit_size(
+        info.width,
+        info.height,
+        options.max_width,
+        options.max_height,
+    );
+    let fps = options.fps.max(1);
+
+    if !sys::preflight_screen_recording() {
+        tracing::warn!(
+            "Screen Recording permission not granted for this process; macOS will prompt on the first capture"
+        );
+    }
+    if options.match_refresh {
+        let display_id = displays::display_id(options.monitor)?;
+        let actual = match_refresh(display_id, info.width, info.height, fps);
+        if actual > 0.0 && f64::from(fps) > actual + 0.5 {
+            tracing::info!(fps, actual, "display refresh limits the stream");
+        }
+    }
+
+    let counting = CountingSink::new(sink);
+    let captured = Arc::clone(&source.stats());
+    let config = CaptureConfig {
+        display_index: options.monitor,
+        display_width: info.width,
+        display_height: info.height,
+        width,
+        height,
+        fps,
+        bitrate_bps: options.bitrate_bps.max(1000),
+        codec: options.codec.wire_id(),
+        encode_quality: options.rate_control == RateControl::Quality,
+        epoch_us: Arc::new(AtomicU64::new(0)),
+        stop: Arc::new(AtomicBool::new(false)),
+        force_keyframe: Arc::new(AtomicBool::new(false)),
+    };
+    let mut handle = source.open(config, counting.clone())?;
+    std::thread::sleep(Duration::from_secs_f64(options.seconds.max(0.1)));
+    // The engine stops capture the same way; this also flushes VideoToolbox.
+    handle.stop();
+    std::thread::sleep(SELFTEST_FLUSH_DELAY);
+
+    let report = counting.snapshot();
+    Ok(SelfTestReport {
+        captured: captured.captured.load(Ordering::Relaxed),
+        encoded: report.encoded,
+        keyframes: report.keyframes,
+        bytes: report.bytes,
+        width,
+        height,
+    })
+}
+
+/// Counts what a sink delivered so the commands can print a summary.
+struct CountingSink {
+    inner: Arc<dyn FrameSink>,
+    stats: Arc<Stats>,
+}
+
+impl CountingSink {
+    fn new(inner: Arc<dyn FrameSink>) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            stats: Arc::new(Stats::default()),
+        })
+    }
+
+    fn snapshot(&self) -> EncodeTestReport {
+        EncodeTestReport {
+            encoded: self.stats.encoded.load(Ordering::Relaxed),
+            keyframes: self.stats.keyframes.load(Ordering::Relaxed),
+            bytes: self.stats.bytes.load(Ordering::Relaxed),
+        }
+    }
+}
+
+impl FrameSink for CountingSink {
+    fn on_encoded(&self, frame: EncodedFrame<'_>) {
+        self.stats.encoded.fetch_add(1, Ordering::Relaxed);
+        self.stats
+            .bytes
+            .fetch_add(frame.data.len() as u64, Ordering::Relaxed);
+        if frame.keyframe {
+            self.stats.keyframes.fetch_add(1, Ordering::Relaxed);
+        }
+        self.inner.on_encoded(frame);
+    }
+}
+
+#[derive(Debug, Default)]
+struct Stats {
+    encoded: AtomicU64,
+    keyframes: AtomicU64,
+    bytes: AtomicU64,
+}
+
+fn even(value: u32) -> u32 {
+    value.max(2) & !1
+}

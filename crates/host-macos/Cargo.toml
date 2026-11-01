@@ -1,0 +1,37 @@
+[package]
+name = "oyna-host-macos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "macOS capture (ScreenCaptureKit) and encode (VideoToolbox) backend for the Oyna host engine"
+
+[lib]
+name = "oyna_host_macos"
+path = "src/lib.rs"
+
+[[bin]]
+name = "oyna-host"
+path = "src/bin/oyna-host/main.rs"
+
+[dependencies]
+oyna-host-engine = { path = "../host" }
+oyna-transport = { path = "../oyna-transport" }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+clap = { version = "4.6", features = ["derive"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "alloc", "NSError", "NSArray", "NSString"] }
+objc2-core-foundation = { version = "0.3", features = ["std", "alloc", "CFArray", "CFDictionary", "CFNumber", "CFString", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "alloc", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "CGError", "CGWindow"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "alloc", "CMSampleBuffer", "CMBlockBuffer", "CMFormatDescription", "CMTime", "objc2", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "alloc", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn", "CVBase", "objc2"] }
+objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "alloc", "VTCompressionProperties", "VTCompressionSession", "VTErrors", "VTSession", "VTVideoEncoderList", "objc2-core-media", "objc2-core-video", "objc2", "block2"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "alloc", "SCShareableContent", "SCStream", "SCError", "block2", "dispatch2", "libc", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
+block2 = "0.6"
+dispatch2 = { version = "0.3", features = ["std", "alloc", "objc2"] }
+libc = "0.2"
+
+[lints]
+workspace = true

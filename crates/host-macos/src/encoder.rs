@@ -1,0 +1,240 @@
+//! The VideoToolbox encoder, and the access-unit assembly the engine receives.
+//!
+//! A port of `VideoEncoder` in the Swift host: the same encoder specifications,
+//! the same constant-quality rate control with VBR fallback, the same keyframe
+//! policy, and the same Annex-B layout with the parameter sets repeated in
+//! front of every keyframe.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use oyna_host_engine::{EncodedFrame, FrameSink};
+
+use crate::annexb::{self, ParameterSetCache, WireCodec};
+use crate::sys::{self, VtEncoder};
+
+/// How the encoder spends the negotiated bitrate.
+///
+/// `Quality` is the default: constant visual quality with the negotiated
+/// bitrate as a hard ceiling. `Vbr` is the predictable-average mode, useful for
+/// links where a steady bitrate matters more than spending bits where the eye
+/// notices them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RateControl {
+    /// Constant quality with the negotiated bitrate as a ceiling.
+    Quality,
+    /// Predictable average bitrate with a VBV ceiling.
+    Vbr,
+}
+
+/// The constant-quality factor the Swift host uses when the viewer does not ask
+/// for one.
+pub const DEFAULT_QUALITY_FACTOR: f64 = 0.72;
+
+/// How many recently encoded PTS values keep their capture timestamp.
+///
+/// The Swift encoder keeps the same bound: VideoToolbox may hold a few frames,
+/// and the map is cleared when it grows past this to stay bounded.
+const CAPTURE_HOST_HISTORY: usize = 32;
+
+/// Turns encoded sample buffers into Annex-B access units for the engine.
+pub struct EncoderCallback {
+    sink: Arc<dyn FrameSink>,
+    codec: WireCodec,
+    /// Last parameter sets seen, used to repair a keyframe that arrives without
+    /// them (a fresh session can report one before its configuration is set).
+    parameter_sets: Mutex<ParameterSetCache>,
+    /// PTS of the first encoded frame; the wire timeline starts there.
+    base_pts_us: Mutex<Option<u64>>,
+    /// Capture timestamp per PTS, so `capture_host_us` survives the encoder's
+    /// internal reordering even though no frame reordering is allowed.
+    capture_host_by_pts: Mutex<HashMap<u64, u64>>,
+    /// Reused Annex-B buffer: steady-state encoding allocates nothing.
+    buffer: Mutex<Vec<u8>>,
+}
+
+impl std::fmt::Debug for EncoderCallback {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EncoderCallback")
+            .field("codec", &self.codec)
+            .finish_non_exhaustive()
+    }
+}
+
+impl EncoderCallback {
+    /// A callback that forwards to `sink` for `codec`.
+    #[must_use]
+    pub fn new(sink: Arc<dyn FrameSink>, codec: WireCodec) -> Self {
+        Self {
+            sink,
+            codec,
+            parameter_sets: Mutex::new(ParameterSetCache::new()),
+            base_pts_us: Mutex::new(None),
+            capture_host_by_pts: Mutex::new(HashMap::new()),
+            buffer: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Records the capture timestamp for a PTS about to be encoded.
+    fn note_capture_host(&self, pts_us: u64, capture_host_us: u64) {
+        let Ok(mut map) = self.capture_host_by_pts.lock() else {
+            return;
+        };
+        map.insert(pts_us, capture_host_us);
+        if map.len() > CAPTURE_HOST_HISTORY {
+            map.clear();
+        }
+    }
+
+    /// Takes (or fabricates) the capture timestamp for a completed frame.
+    fn take_capture_host(&self, pts_us: u64) -> u64 {
+        self.capture_host_by_pts
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&pts_us))
+            .unwrap_or_else(sys::monotonic_now_us)
+    }
+
+    /// The stream timeline value for one encoded frame.
+    fn stream_pts(&self, pts_us: u64) -> u64 {
+        let Ok(mut base) = self.base_pts_us.lock() else {
+            return pts_us;
+        };
+        let base = *base.get_or_insert(pts_us);
+        pts_us.saturating_sub(base)
+    }
+}
+
+impl sys::VtOutput for EncoderCallback {
+    fn on_sample(&self, sample: &sys::CMSampleBuffer) {
+        let keyframe = sys::is_keyframe(sample);
+        let Some(encoded) = sys::encoded_sample(sample, self.codec, keyframe) else {
+            return;
+        };
+
+        // Repair, then remember: a keyframe that arrives without its parameter
+        // sets borrows the last ones this session saw.
+        let prefix = if keyframe {
+            let Ok(mut cache) = self.parameter_sets.lock() else {
+                return;
+            };
+            let sets: Vec<&[u8]> = encoded.parameter_sets.iter().map(Vec::as_slice).collect();
+            cache.observe(self.codec, &sets);
+            cache.repair(self.codec, &sets)
+        } else {
+            Vec::new()
+        };
+        let all: Vec<&[u8]> = encoded.parameter_sets.iter().map(Vec::as_slice).collect();
+        let combined;
+        let sets: &[&[u8]] = if prefix.is_empty() {
+            &all
+        } else {
+            combined = prefix
+                .iter()
+                .map(Vec::as_slice)
+                .chain(all.iter().copied())
+                .collect::<Vec<_>>();
+            &combined
+        };
+
+        let payload = encoded.payload();
+        let units = annexb::avcc_nal_ranges(payload, encoded.length_size);
+        let Ok(mut buffer) = self.buffer.lock() else {
+            return;
+        };
+        buffer.clear();
+        annexb::write_access_unit(&mut buffer, sets, &units, payload);
+
+        let capture_host_us = self.take_capture_host(encoded.pts_us);
+        let frame = EncodedFrame {
+            data: &buffer,
+            keyframe,
+            pts_us: self.stream_pts(encoded.pts_us),
+            capture_host_us,
+            send_host_us: sys::monotonic_now_us(),
+        };
+        self.sink.on_encoded(frame);
+    }
+}
+
+/// One encoder session plus its callback.
+pub(crate) struct Encoder {
+    encoder: Mutex<VtEncoder>,
+    callback: Arc<EncoderCallback>,
+}
+
+impl Encoder {
+    /// Creates the encoder for one session.
+    ///
+    /// # Errors
+    ///
+    /// A message when VideoToolbox cannot create a session for `codec`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start(
+        codec: WireCodec,
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate_bps: u32,
+        quality: bool,
+        quality_factor: f64,
+        sink: Arc<dyn FrameSink>,
+    ) -> Result<Self, String> {
+        let callback = Arc::new(EncoderCallback::new(sink, codec));
+        let encoder = VtEncoder::create(
+            codec,
+            width,
+            height,
+            fps,
+            bitrate_bps / 1000,
+            rate_control(quality),
+            quality_factor,
+            callback.clone(),
+        )?;
+        Ok(Self {
+            encoder: Mutex::new(encoder),
+            callback,
+        })
+    }
+
+    /// Encodes one captured buffer.
+    pub(crate) fn encode(
+        &self,
+        buffer: &objc2_core_video::CVImageBuffer,
+        pts_us: u64,
+        capture_host_us: u64,
+        force_keyframe: bool,
+    ) {
+        self.callback.note_capture_host(pts_us, capture_host_us);
+        let Ok(encoder) = self.encoder.lock() else {
+            return;
+        };
+        if let Err(status) = encoder.encode(buffer, pts_us, force_keyframe) {
+            tracing::warn!(status, "VideoToolbox rejected a frame");
+        }
+    }
+
+    /// Latches a new bitrate; the caller requests a keyframe separately.
+    pub(crate) fn set_bitrate_bps(&self, bitrate_bps: u32) {
+        if let Ok(encoder) = self.encoder.lock() {
+            encoder.set_bitrate(bitrate_bps / 1000);
+        }
+    }
+
+    /// Flushes buffered frames and releases the session.
+    pub(crate) fn finish(&self) {
+        if let Ok(mut encoder) = self.encoder.lock() {
+            encoder.finish();
+        }
+    }
+}
+
+/// The rate control the Swift host uses for a `--rc` choice.
+fn rate_control(quality: bool) -> RateControl {
+    if quality {
+        RateControl::Quality
+    } else {
+        RateControl::Vbr
+    }
+}

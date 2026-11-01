@@ -50,7 +50,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Milestone | Commit | Note |
 |---|---|---|---|
 | [x] | 09-M1 Windows host on crates/host | | `crates/host` (`oyna-host-engine`) owns admission, the OYN1 session, OYN2/ABR, capabilities and the parameter-set repair behind backend traits; `windows-host` is now `HostArgs` + Windows backends and is unchanged on the wire. 21 engine tests run on macOS; Windows-only code cross-checks for a Windows target. |
-| [ ] | 09-M2 ingest + clock | | |
+| [~] | 09-M2 ingest + clock | | Plan 09's M2 line landed: `crates/host-macos` (`oyna-host-macos`) implements `DisplaySource`/`CaptureHandle`/`HostClock` on ScreenCaptureKit + VideoToolbox behind the `crates/host` traits, with `oyna-host --list-displays`, `--encodetest`, `--selftest`. 27 unit tests run without a display (AVCC→Annex-B layout, parameter-set repair, `fitSize`, refresh-mode choice). 2560x1440 H.264 capture+encode verified on this Mac: `--selftest --seconds 5` gives captured=137 encoded=137 keyframes=1 (Swift host: 137/137/1), `--encodetest --seconds 2` gives encoded=288 keyframes=1 bytes=588523 (same as Swift) and the VBR clips are byte-identical; quality-mode clips differ in one SPS byte. Not yet: input, clipboard, audio, mDNS, keystore, permission probes and the OYN1/OYN2 session wiring, so the binary refuses to serve a viewer (M3/M4); no `--match-refresh` hook in the engine yet, so it only runs from `--selftest --match-refresh`. |
 | [ ] | 09-M3 encode | | |
 | [ ] | 09-M4 transport | | |
 | [ ] | 09-M5 Mac parity | | |
