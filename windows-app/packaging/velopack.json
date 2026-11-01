@@ -13,12 +13,12 @@
     "packAuthors": "Oyna Contributors",
     "mainExe": "Oyna.WinUI.exe",
     "framework": "net8.0-x64-desktop",
+    "runtime": "win-x64",
     "packDir": "windows-app/artifacts/publish",
     "outputDir": "dist/windows",
     "icon": "windows-app/packaging/Oyna.ico",
     "shortcuts": "Desktop,StartMenu",
     "delta": "BestSpeed",
-    "installerName": "Setup.exe",
     "timestampUrl": "http://timestamp.digicert.com"
   },
   "channels": {

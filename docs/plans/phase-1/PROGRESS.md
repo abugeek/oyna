@@ -66,7 +66,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [ ] | 03-M3 Tauri on crates/viewer | | |
 | [ ] | 03-M4 UniFFI C# | | |
 | [~] | 03-M5..M7 WinUI shell | | `windows-app/Oyna.WinUI` (unpackaged WinUI 3, .NET 8) has the tray icon, single instance, discovery list, pairing window (digits + emblem + Windows Hello) and a session window. Video is the native `oyna-win-presenter` popup through the FFI; the popup also takes pointer/key input and forwards it to the bound session. Rig: paired with a Mac host (Windows Hello verified), then `1280x720 · 60 fps · H.264 · TLS + UDP · 5 ms · 0.0% loss · 61 fps presented` against `oyna-host --mock-stream`, with `MOCK MOUSE`/`MOCK KEY` lines on the host. `dotnet build` 0 warnings; Rust `oyna-win-ffi` 11 header-layout tests. **Owed:** audio playback, a reconnect overlay, multiple simultaneous sessions (the input binding is process-wide today), and the real Mac host app as opposed to the mock host |
-| [~] | 03-M8 Velopack | | `windows-app/scripts/release-windows.ps1` now builds `oyna-win-ffi.dll`, publishes the WinUI project self-contained and copies the DLL into the pack directory before `vpk pack`; the missing-project guard is gone. `vpk` is not installed on the PC, so the script is still unexecuted |
+| [~] | 03-M8 Velopack | | `release-windows.ps1` builds `oyna-win-ffi.dll`, publishes the WinUI project self-contained and copies the DLL into the pack directory before `vpk pack`. **Executed on the PC** with `vpk 1.2.161`: `Oyna-beta-Setup.exe` and `SHA256SUMS` are produced in `dist/windows` (`-Unsigned`; the script marks the build), the setup name is discovered per channel, and the app icon is packed. `VelopackApp.Build().Run()` is in `Program.Main` and vpk verified it. **Owed:** install and update on a clean Windows VM, a signed build, and the actual feed upload |
 
 ## Stage 6 — input, clipboard and file drop (06)
 
@@ -129,7 +129,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Milestone | Note |
 |---|---|---|
 | [~] | Mac DMG + version source | `VERSION` (0.1.0) is the single source; `scripts/make-macos-installer.sh` stages the built app, stamps a disagreeing `Info.plist`, re-signs, builds a drag-to-Applications `.dmg` and `SHA256SUMS`, and notarizes only when `OYNA_NOTARY_PROFILE` is set. Verified on this Mac: the DMG builds, mounts, contains `Oyna Host.app` (with `oyna-host` and `oyna-privileged`), `shasum -c` passes and `codesign --verify --deep --strict` passes. Notarization is unverified (only an Apple Development identity here; no Developer ID, no notary profile). |
-| [~] | Windows pipeline (config only) | `windows-app/packaging/velopack.json` plus `windows-app/scripts/release-windows.ps1`: refuses an unsigned release unless `-Unsigned`, then `dotnet publish`, `signtool`, `vpk pack`, checks `Setup.exe` and writes `SHA256SUMS`. **Never executed** — no Windows toolchain here, and `windows-app/Oyna.WinUI/` does not exist yet. The exact commands a Windows machine runs are in `docs/packaging.md`. |
+| [~] | Windows pipeline | `windows-app/packaging/velopack.json` plus `windows-app/scripts/release-windows.ps1`: refuses an unsigned release unless `-Unsigned`, then `cargo build -p oyna-win-ffi`, `dotnet publish` (self-contained), copies the DLL, `vpk pack`, finds the per-channel setup and writes `SHA256SUMS`. **Executed on the PC**: vpk 1.2.161 produced `Oyna-beta-Setup.exe` and `SHA256SUMS` under `dist/windows` (unsigned, marked by `UNSIGNED-BUILD.txt`). Signing with a real certificate, installing/updating on a clean VM, and the feed upload are still owed. |
 | [ ] | Publish + update feed | no feed host yet; Velopack channel URLs are placeholders in the config. |
 
 ## Plan 13 — security hardening
@@ -201,8 +201,9 @@ instance, with a Win32 tray icon and a device list fed by
   negotiates it; nothing plays it). The session window has no reconnect
   overlay (the viewer resumes underneath). One process-wide input binding
   means several session windows would send input to the newest; plan 03 says
-  several windows, so this is a known gap. `vpk` is not installed on the PC,
-  so `release-windows.ps1` is updated but still unexecuted. The real Mac host
+  several windows, so this is a known gap. `vpk` was not installed before this
+  session; it is now, and the packaging path produces `Oyna-beta-Setup.exe`
+  unsigned (see 03-M8). The real Mac host
   app (as opposed to the mock host) has not streamed to it yet: its one-off
   request needs approval from a trusted device, and its pairing offer needs a
   person to compare the code.

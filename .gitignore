@@ -13,6 +13,8 @@ __pycache__/
 # Release artifacts, rebuilt by the packaging scripts (docs/packaging.md).
 /dist/
 /windows-app/artifacts/
+windows-app/**/bin/
+windows-app/**/obj/
 android-client/app/src/main/jniLibs/
 android-client/app/src/main/java/uniffi/
 archive/

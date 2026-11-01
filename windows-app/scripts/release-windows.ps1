@@ -208,6 +208,7 @@ $vpkArgs = @(
     '--packDir', $PackDir,
     '--outputDir', $OutputDir,
     '--channel', $Channel,
+    '--runtime', $Config.packaging.runtime,
     '--mainExe', $Config.packaging.mainExe,
     '--packTitle', $Config.packaging.packTitle,
     '--packAuthors', $Config.packaging.packAuthors,
@@ -234,10 +235,14 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # --- verify -----------------------------------------------------------------
-$Setup = Join-Path $OutputDir $Config.packaging.installerName
-if (-not (Test-Path -LiteralPath $Setup)) {
-    throw "vpk did not produce $($Config.packaging.installerName) in $OutputDir"
+# vpk names the installer per channel: Oyna-beta-Setup.exe, Oyna-Setup.exe for
+# stable. Find the one it wrote instead of hard-coding a channel into the
+# config.
+$setups = @(Get-ChildItem -LiteralPath $OutputDir -Filter '*Setup.exe' -File)
+if ($setups.Count -ne 1) {
+    throw "vpk produced $($setups.Count) Setup executables in $OutputDir; expected one"
 }
+$Setup = $setups[0].FullName
 
 if ($SignTool) {
     $setupSig = Get-AuthenticodeSignature -LiteralPath $Setup

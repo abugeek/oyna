@@ -1,5 +1,6 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Velopack;
 
 namespace Oyna.WinUI;
 
@@ -13,6 +14,10 @@ public static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        // Handles the installer's first-run and uninstall hooks. It must run
+        // before any window or single-instance state exists.
+        VelopackApp.Build().Run();
+
         if (!SingleInstance.TryAcquire())
         {
             return;
