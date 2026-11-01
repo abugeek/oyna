@@ -96,6 +96,35 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-01 (session: the A5 rig check found four real bugs)
+
+Ran the first end-to-end pairing on the unlocked Mac with the Honor watching the
+Swift host. It failed four times, each for a different reason, and all four are
+fixed:
+
+1. **Stale pairing code.** The Mac alert held `runModal()` across the 120 s
+   window, so a second attempt showed the *first* code (Mac `983 718` vs phone
+   `222 505`). Prompts are now serialised and a timeout closes the window.
+2. **Emblem mismatch.** The Mac drew Unicode stand-ins, black, with fonts that
+   differ per platform. It now draws the desktop component's paths in the design
+   colours. Rig proof: both screens showed `062 325` with the same four shapes.
+3. **Handshake ordering.** A 15-byte "Sharing resumed" notice could precede the
+   hello ack; the Android client rejects that and retried forever (black
+   screen). Pause notices wait for the video gate.
+4. **Trust-store deadlock + unlock spam** (in `crates/core`). `records_for` held
+   the trust mutex across the platform unlock, so after the first session every
+   TLS handshake hung. It now unlocks outside the lock, and remembers per peer
+   the introduction set it already sent, so a flaky link does not ask for a
+   password on every reconnect. Two regression tests: the lock test times out
+   in 2 s on the old code; the unlock-count test proves a reconnect is silent.
+
+Also merged: `crates/viewer` (03-M2 engine, 26 tests) and OYN1 file drop with
+the Mac destination (06-M3/M4, 44 suites green after the merge).
+
+Still owed on this rig: the Swift host re-check with the fixes (needs one
+password/Touch ID approval at the first viewer connection), the Xcode
+Accessibility Inspector + VoiceOver run, and the phone's "Forget everything".
+
 ### 2026-11-01 (branch `m2-viewer`)
 
 `crates/viewer` exists. It is the viewer half of the session `crates/host`
