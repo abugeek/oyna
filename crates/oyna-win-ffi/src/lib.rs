@@ -61,16 +61,16 @@ pub use pairing::{
     oyna_pairing_free, oyna_pairing_start,
 };
 pub use presenter::{
-    OynaPresenter, OynaPresenterStats, oyna_presenter_configure, oyna_presenter_create,
-    oyna_presenter_destroy, oyna_presenter_push, oyna_presenter_reset, oyna_presenter_set_frame,
-    oyna_presenter_set_log_callback, oyna_presenter_set_relative, oyna_presenter_set_visible,
-    oyna_presenter_stats, oyna_presenter_supported,
+    OynaPresenter, OynaPresenterStats, oyna_presenter_bind_session, oyna_presenter_configure,
+    oyna_presenter_create, oyna_presenter_destroy, oyna_presenter_push, oyna_presenter_reset,
+    oyna_presenter_set_frame, oyna_presenter_set_log_callback, oyna_presenter_set_relative,
+    oyna_presenter_set_visible, oyna_presenter_stats, oyna_presenter_supported,
 };
 pub use session::{
     OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,
     OynaInfoCallback, OynaMetrics, OynaNoticeCallback, OynaSession, OynaSessionCallbacks,
-    OynaStateCallback, OynaStreamInfo, OynaVideoCallback, oyna_session_bind_presenter,
-    oyna_session_connect, oyna_session_disconnect, oyna_session_free, oyna_session_metrics,
+    OynaStateCallback, OynaStreamInfo, OynaVideoCallback, oyna_session_connect,
+    oyna_session_disconnect, oyna_session_free, oyna_session_metrics,
     oyna_session_request_clipboard, oyna_session_select_display, oyna_session_send_clipboard,
     oyna_session_send_key, oyna_session_send_pointer, oyna_session_set_audio,
     oyna_session_set_bitrate, oyna_session_state,

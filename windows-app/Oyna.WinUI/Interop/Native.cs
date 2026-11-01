@@ -133,9 +133,6 @@ internal static unsafe class Native
     internal static extern int oyna_session_select_display(IntPtr session, uint displayId);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern void oyna_session_bind_presenter(IntPtr session);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_presenter_supported();
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
@@ -166,6 +163,9 @@ internal static unsafe class Native
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int oyna_presenter_set_relative(IntPtr presenter, int enabled);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_presenter_bind_session(IntPtr presenter, IntPtr session);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void oyna_presenter_set_log_callback(IntPtr callback);

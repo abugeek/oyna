@@ -229,8 +229,7 @@ int32_t oyna_session_set_audio(void *session, int32_t enabled, int32_t opus);
 int32_t oyna_session_set_bitrate(void *session, uint32_t bitrate_kbps);
 int32_t oyna_session_select_display(void *session, uint32_t display_id);
 
-/* Bind the one session window whose presenter forwards input. */
-void oyna_session_bind_presenter(void *session);
+
 
 /* ---- Native presenter --------------------------------------------------- */
 
@@ -251,6 +250,8 @@ int32_t oyna_presenter_reset(void *presenter);
 int32_t oyna_presenter_push(void *presenter, const uint8_t *data, uintptr_t len,
                             uint64_t pts_us, int32_t keyframe);
 int32_t oyna_presenter_set_relative(void *presenter, int32_t enabled);
+/* Route this presenter's pointer/key events to session; null unbinds. */
+void oyna_presenter_bind_session(void *presenter, void *session);
 void oyna_presenter_set_log_callback(void (*callback)(const char *message));
 
 typedef struct OynaPresenterStats {

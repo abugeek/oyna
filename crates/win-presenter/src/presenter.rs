@@ -8,9 +8,12 @@ use crate::PresenterStats;
 unsafe extern "C" {
     fn oyna_native_video_win_set_log_fn(function: Option<extern "C" fn(*const c_char)>);
     fn oyna_native_video_win_set_input_callback(
-        function: Option<extern "C" fn(i32, i32, i32, i32, i32)>,
+        function: Option<extern "C" fn(*mut c_void, i32, i32, i32, i32, i32)>,
     );
-    fn oyna_native_video_win_set_key_callback(function: Option<extern "C" fn(i32, u32)>);
+    fn oyna_native_video_win_set_key_callback(
+        function: Option<extern "C" fn(*mut c_void, i32, u32)>,
+    );
+    fn oyna_native_video_win_set_relative_callback(function: Option<extern "C" fn(*mut c_void)>);
     fn oyna_native_video_win_set_present_callback(function: Option<extern "C" fn(u64)>);
     fn oyna_native_video_win_set_relative(handle: *mut c_void, enabled: i32);
     fn oyna_native_video_win_create(
@@ -172,6 +175,12 @@ impl Presenter {
         }
     }
 
+    /// The opaque handle the input callbacks receive as their `owner`.
+    #[must_use]
+    pub fn as_ptr(&self) -> *mut c_void {
+        self.handle.as_ptr()
+    }
+
     /// Sample the decode/present counters.
     #[must_use]
     pub fn stats(&self) -> PresenterStats {
@@ -222,13 +231,15 @@ pub fn set_log_callback(callback: Option<extern "C" fn(*const c_char)>) {
 /// The C++ overlay owns the popup window, so it is the window that receives
 /// mouse and keyboard events; these callbacks forward them to the session.
 pub fn set_input_callbacks(
-    pointer: Option<extern "C" fn(i32, i32, i32, i32, i32)>,
-    key: Option<extern "C" fn(i32, u32)>,
+    pointer: Option<extern "C" fn(*mut c_void, i32, i32, i32, i32, i32)>,
+    key: Option<extern "C" fn(*mut c_void, i32, u32)>,
+    relative_released: Option<extern "C" fn(*mut c_void)>,
 ) {
     // SAFETY: the C++ side only stores the function pointers.
     unsafe {
         oyna_native_video_win_set_input_callback(pointer);
         oyna_native_video_win_set_key_callback(key);
+        oyna_native_video_win_set_relative_callback(relative_released);
     }
 }
 

@@ -79,10 +79,12 @@ unsafe extern "C" {
         needs_keyframe: *mut i32,
     );
     fn oyna_native_video_win_set_input_callback(
-        callback: Option<extern "C" fn(i32, i32, i32, i32, i32)>,
+        callback: Option<extern "C" fn(*mut c_void, i32, i32, i32, i32, i32)>,
     );
-    fn oyna_native_video_win_set_key_callback(callback: Option<extern "C" fn(i32, u32)>);
-    fn oyna_native_video_win_set_relative_callback(callback: Option<extern "C" fn()>);
+    fn oyna_native_video_win_set_key_callback(
+        callback: Option<extern "C" fn(*mut c_void, i32, u32)>,
+    );
+    fn oyna_native_video_win_set_relative_callback(callback: Option<extern "C" fn(*mut c_void)>);
     fn oyna_native_video_win_set_present_callback(callback: Option<extern "C" fn(u64)>);
     fn oyna_native_video_win_set_relative(handle: *mut c_void, enabled: i32);
 }
@@ -123,7 +125,14 @@ fn ensure_log_hook() {
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-extern "C" fn native_input(action: i32, x: i32, y: i32, buttons: i32, wheel: i32) {
+extern "C" fn native_input(
+    _owner: *mut c_void,
+    action: i32,
+    x: i32,
+    y: i32,
+    buttons: i32,
+    wheel: i32,
+) {
     let window = WINDOW.lock().ok().and_then(|guard| guard.as_ref().cloned());
     if let Some(window) = window {
         use tauri::Emitter;
@@ -146,7 +155,7 @@ extern "C" fn native_input(action: i32, x: i32, y: i32, buttons: i32, wheel: i32
         });
     }
 }
-extern "C" fn native_key(down: i32, keysym: u32) {
+extern "C" fn native_key(_owner: *mut c_void, down: i32, keysym: u32) {
     let window = WINDOW.lock().ok().and_then(|guard| guard.as_ref().cloned());
     if let Some(window) = window {
         use tauri::Emitter;
@@ -159,7 +168,7 @@ extern "C" fn native_key(down: i32, keysym: u32) {
     }
 }
 
-extern "C" fn native_relative_released() {
+extern "C" fn native_relative_released(_owner: *mut c_void) {
     append_log("native relative released");
     let window = WINDOW.lock().ok().and_then(|guard| guard.as_ref().cloned());
     if let Some(window) = window {

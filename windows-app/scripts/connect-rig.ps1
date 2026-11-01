@@ -1,6 +1,8 @@
 param(
     [ValidateSet('device', 'oneoff')]
-    [string]$AuthMode = 'device'
+    [string]$AuthMode = 'device',
+    [string]$TargetAddress = '192.168.1.3:5903',
+    [switch]$KeepExisting
 )
 
 Add-Type -AssemblyName UIAutomationClient
@@ -48,7 +50,7 @@ try {
     if ($null -eq $main) { Write-Log 'main window not found'; exit 1 }
 
     $stale = Find-Window $process.Id 'Oyna *'
-    if ($null -ne $stale) {
+    if (-not $KeepExisting -and $null -ne $stale) {
         [void]$stale.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
         Start-Sleep -Milliseconds 600
     }
@@ -57,7 +59,7 @@ try {
     $value = $address.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
     $value.SetValue('')
     Start-Sleep -Milliseconds 120
-    $value.SetValue('192.168.1.3:5903')
+    $value.SetValue($TargetAddress)
     Start-Sleep -Milliseconds 200
 
     $authBox = Find-ById $main 'AuthBox'
@@ -104,7 +106,7 @@ try {
     $session = $null
     for ($attempt = 0; $attempt -lt 50; $attempt++) {
         Start-Sleep -Milliseconds 300
-        $session = Find-Window $process.Id 'Oyna *'
+        $session = Find-Window $process.Id "*$TargetAddress*"
         if ($null -ne $session) { break }
     }
     if ($null -eq $session) { Write-Log 'session window not found'; exit 1 }

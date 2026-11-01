@@ -35,7 +35,7 @@ public sealed partial class SessionWindow : Window
     {
         _options = options;
         InitializeComponent();
-        Title = $"Oyna — {options.Host}";
+        Title = $"Oyna — {options.Host}:{options.Port}";
         AppWindow.Resize(new SizeInt32(1280, 800));
         AppWindow.Changed += OnAppWindowChanged;
         Closed += OnClosed;
@@ -94,7 +94,6 @@ public sealed partial class SessionWindow : Window
                 FreeHandle();
                 return;
             }
-            Native.oyna_session_bind_presenter(_session);
             _ = _audio.StartAsync();
             Log.Write(
                 "session",
@@ -290,6 +289,7 @@ public sealed partial class SessionWindow : Window
                 return;
             }
             _presenter = presenter;
+            Native.oyna_presenter_bind_session(presenter, _session);
             HintText.Visibility = Visibility.Collapsed;
         }
     }

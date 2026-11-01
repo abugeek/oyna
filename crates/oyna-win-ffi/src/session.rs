@@ -7,9 +7,13 @@
 //! methods are cheap enough to call from a UI thread because they only take a
 //! short lock or push into the viewer's bounded queue.
 
+#[cfg(windows)]
+use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+#[cfg(windows)]
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use oyna_device::DeviceRuntime;
@@ -49,10 +53,12 @@ const MAX_CLIPBOARD_BYTES: usize = oyna_protocol::CLIPBOARD_LIMIT;
 /// enough for the control socket; the viewer creates no per-session threads.
 static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
 
-/// The session whose window owns the native presenter, as an integer so the
-/// presenter's C callbacks can reach it without carrying a pointer across
-/// threads.
-static ACTIVE_SESSION: AtomicUsize = AtomicUsize::new(0);
+/// Which session each presenter's input belongs to. The presenter's C
+/// callbacks pass its opaque handle as `owner`, so several session windows can
+/// run at once and each popup still reaches its own socket.
+#[cfg(windows)]
+static PRESENTER_SESSIONS: LazyLock<Mutex<HashMap<usize, usize>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(crate) fn runtime() -> Result<&'static Runtime, &'static str> {
     match RUNTIME.get_or_init(|| Runtime::new().map_err(|error| error.to_string())) {
@@ -698,12 +704,6 @@ pub unsafe extern "C" fn oyna_session_free(session: *mut OynaSession) {
     }
     // SAFETY: non-null and produced by `Box::into_raw` in connect, not freed.
     let session = unsafe { Box::from_raw(session) };
-    let _ = ACTIVE_SESSION.compare_exchange(
-        std::ptr::from_ref(&*session).addr(),
-        0,
-        Ordering::AcqRel,
-        Ordering::Acquire,
-    );
     session.inner.cancelled.store(true, Ordering::Release);
     let handle = session.inner.lock_handle().take();
     if let Some(handle) = handle {
@@ -1011,17 +1011,22 @@ pub unsafe extern "C" fn oyna_session_select_display(
     OYNA_OK
 }
 
-/// Remember which session the native presenter's input belongs to.
-///
-/// The presenter's C callbacks are process-wide, so the WinUI shell binds its
-/// one session window here after a successful connect. Passing null unbinds.
-///
-/// # Safety
-///
-/// `session` must be null or a live pointer from [`oyna_session_connect`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn oyna_session_bind_presenter(session: *mut OynaSession) {
-    ACTIVE_SESSION.store(session.addr(), Ordering::Release);
+/// Bind one presenter to one session.
+#[cfg(windows)]
+pub(crate) fn bind_presenter(presenter: usize, session: usize) {
+    PRESENTER_SESSIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(presenter, session);
+}
+
+/// Forget a presenter before its handle is freed.
+#[cfg(windows)]
+pub(crate) fn unbind_presenter(presenter: usize) {
+    PRESENTER_SESSIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&presenter);
 }
 
 /// Install the presenter's input trampolines once, before the first window.
@@ -1030,18 +1035,39 @@ pub(crate) fn install_presenter_callbacks() {
     use std::sync::Once;
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        oyna_win_presenter::set_input_callbacks(Some(presenter_pointer), Some(presenter_key));
+        oyna_win_presenter::set_input_callbacks(
+            Some(presenter_pointer),
+            Some(presenter_key),
+            Some(presenter_relative_released),
+        );
     });
 }
 
-/// The presenter reports pointer events in stream pixels; this forwards them
-/// to whichever session the shell bound.
 #[cfg(windows)]
-extern "C" fn presenter_pointer(action: i32, x: i32, y: i32, buttons: i32, wheel: i32) {
+fn bound_session(owner: *mut c_void) -> *mut OynaSession {
+    PRESENTER_SESSIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&owner.addr())
+        .copied()
+        .unwrap_or(0) as *mut OynaSession
+}
+
+/// The presenter reports pointer events in stream pixels; this forwards them
+/// to the session bound to that presenter.
+#[cfg(windows)]
+extern "C" fn presenter_pointer(
+    owner: *mut c_void,
+    action: i32,
+    x: i32,
+    y: i32,
+    buttons: i32,
+    wheel: i32,
+) {
     if !(0..=4).contains(&action) {
         return;
     }
-    let session = ACTIVE_SESSION.load(Ordering::Acquire) as *mut OynaSession;
+    let session = bound_session(owner);
     if session.is_null() {
         return;
     }
@@ -1077,13 +1103,20 @@ extern "C" fn presenter_pointer(action: i32, x: i32, y: i32, buttons: i32, wheel
 /// Keyboard events already carry an X11 keysym from the presenter's Win32
 /// translation table.
 #[cfg(windows)]
-extern "C" fn presenter_key(down: i32, keysym: u32) {
-    let session = ACTIVE_SESSION.load(Ordering::Acquire) as *mut OynaSession;
+extern "C" fn presenter_key(owner: *mut c_void, down: i32, keysym: u32) {
+    let session = bound_session(owner);
     if session.is_null() {
         return;
     }
     // SAFETY: as in `presenter_pointer`.
     let _ = unsafe { oyna_session_send_key(session, down, keysym) };
+}
+
+/// Pointer lock was released (Esc, focus loss). The Tauri shell uses this to
+/// restore its cursor UI; the WinUI shell has nothing to do.
+#[cfg(windows)]
+extern "C" fn presenter_relative_released(owner: *mut c_void) {
+    tracing::debug!(presenter = owner.addr(), "presenter released pointer lock");
 }
 
 /// # Safety

@@ -13,8 +13,9 @@
 
 use std::ffi::{c_char, c_void};
 
+use crate::OynaSession;
 #[cfg(windows)]
-use crate::session::install_presenter_callbacks;
+use crate::session::{bind_presenter, install_presenter_callbacks, unbind_presenter};
 use crate::strings::fail_message;
 use crate::{OYNA_ERROR_INVALID_ARGUMENT, OYNA_OK};
 
@@ -162,8 +163,50 @@ pub unsafe extern "C" fn oyna_presenter_destroy(presenter: *mut OynaPresenter) {
     if presenter.is_null() {
         return;
     }
+    #[cfg(windows)]
+    {
+        // SAFETY: non-null and live until the drop below.
+        if let Some(presenter) = unsafe { presenter.as_ref() } {
+            unbind_presenter(presenter.inner.as_ptr().addr());
+        }
+    }
     // SAFETY: non-null and produced by `Box::into_raw` in create.
     drop(unsafe { Box::from_raw(presenter) });
+}
+
+/// Route this presenter's pointer and key events to `session`.
+///
+/// Each session window binds its own presenter, so several windows can be open
+/// at once. Passing a null `session` unbinds.
+///
+/// # Safety
+///
+/// `presenter` must be null or a live handle from [`oyna_presenter_create`];
+/// `session` must be null or a live session from [`crate::oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_presenter_bind_session(
+    presenter: *mut OynaPresenter,
+    session: *mut OynaSession,
+) {
+    if presenter.is_null() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        // The C++ callbacks carry the inner presenter handle, not this box.
+        // SAFETY: `presenter` is live for the call per the contract.
+        let Some(presenter) = (unsafe { presenter.as_ref() }) else {
+            return;
+        };
+        let owner = presenter.inner.as_ptr().addr();
+        if session.is_null() {
+            unbind_presenter(owner);
+        } else {
+            bind_presenter(owner, session.addr());
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (presenter, session);
 }
 
 /// Move and resize the overlay, relative to the parent's client area.

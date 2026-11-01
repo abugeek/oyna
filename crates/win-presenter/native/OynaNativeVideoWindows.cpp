@@ -166,9 +166,11 @@ constexpr wchar_t kClassName[] = L"OynaNativeVideoSurface";
 constexpr UINT kRelativeMessage = WM_APP + 1;
 constexpr LPARAM kInjectedExtraInfo = 0x4F524348;
 
-void (*g_input_fn)(int kind, int x, int y, int buttons, int wheel) = nullptr;
-void (*g_key_fn)(int down, unsigned int keysym) = nullptr;
-void (*g_relative_release_fn)() = nullptr;
+// The owning surface is the first argument so a shell with several session
+// windows can route input to the right session.
+void (*g_input_fn)(void *owner, int kind, int x, int y, int buttons, int wheel) = nullptr;
+void (*g_key_fn)(void *owner, int down, unsigned int keysym) = nullptr;
+void (*g_relative_release_fn)(void *owner) = nullptr;
 void (*g_present_fn)(uint64_t pts_us) = nullptr;
 
 unsigned int SpecialKeysym(UINT vk) {
@@ -274,7 +276,7 @@ void ReleaseRelative(Handle *handle) {
     }
     SetRelativeMode(handle, false);
     if (g_relative_release_fn != nullptr) {
-        g_relative_release_fn();
+        g_relative_release_fn(handle);
     }
 }
 
@@ -333,7 +335,8 @@ LRESULT CALLBACK SurfaceWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARA
                 }
             }
             if (keysym != 0) {
-                g_key_fn((message == WM_KEYDOWN || message == WM_SYSKEYDOWN) ? 1 : 0,
+                g_key_fn(handle,
+                         (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) ? 1 : 0,
                          keysym);
             }
         }
@@ -372,10 +375,10 @@ LRESULT CALLBACK SurfaceWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARA
                     if (delta_x != 0 || delta_y != 0) {
                         delta_x = std::clamp(delta_x, -32767, 32767);
                         delta_y = std::clamp(delta_y, -32767, 32767);
-                        g_input_fn(4, delta_x, delta_y, buttons, 0);
+                        g_input_fn(handle, 4, delta_x, delta_y, buttons, 0);
                     }
                 } else {
-                    g_input_fn(4, 0, 0, buttons, wheel);
+                    g_input_fn(handle, 4, 0, 0, buttons, wheel);
                 }
                 return 0;
             }
@@ -432,7 +435,7 @@ LRESULT CALLBACK SurfaceWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARA
                     framebuffer_y = std::clamp(framebuffer_y, 0, handle->stream_height - 1);
                 }
             }
-            g_input_fn(action, framebuffer_x, framebuffer_y, buttons, wheel);
+            g_input_fn(handle, action, framebuffer_x, framebuffer_y, buttons, wheel);
         }
         return 0;
     default:
@@ -1095,16 +1098,16 @@ void oyna_native_video_win_set_log_fn(void (*function)(const char *)) {
 }
 
 void oyna_native_video_win_set_input_callback(
-    void (*function)(int kind, int x, int y, int buttons, int wheel)) {
+    void (*function)(void *owner, int kind, int x, int y, int buttons, int wheel)) {
     g_input_fn = function;
 }
 
 void oyna_native_video_win_set_key_callback(
-    void (*function)(int down, unsigned int keysym)) {
+    void (*function)(void *owner, int down, unsigned int keysym)) {
     g_key_fn = function;
 }
 
-void oyna_native_video_win_set_relative_callback(void (*function)()) {
+void oyna_native_video_win_set_relative_callback(void (*function)(void *owner)) {
     g_relative_release_fn = function;
 }
 

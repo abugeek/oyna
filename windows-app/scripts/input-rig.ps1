@@ -1,3 +1,7 @@
+param(
+    [string]$TitleLike = 'Oyna *'
+)
+
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 
@@ -32,7 +36,7 @@ function Find-Window([int]$processId, [string]$nameLike) {
 
 try {
     $process = Get-Process Oyna.WinUI | Select-Object -First 1
-    $session = Find-Window $process.Id 'Oyna *'
+    $session = Find-Window $process.Id $TitleLike
     if ($null -eq $session) { Write-Log 'session window not found'; exit 1 }
     $handle = $session.Current.NativeWindowHandle
     [OynaInputWin]::SetForegroundWindow($handle) | Out-Null
