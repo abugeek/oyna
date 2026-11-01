@@ -953,7 +953,7 @@ fn advertising_keys_round_trip_and_resolve_rids() {
     let mut b = Node::personal();
     pair(&mut a, "A", &mut b, "B");
     let host = b.key();
-    let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(20_000 * 86_400 + 3_600);
+    let now = std::time::UNIX_EPOCH + std::time::Duration::from_hours(20_000 * 24 + 1);
 
     // A store that never received a key has no new field at all.
     let sealed = std::fs::read(a.dir.path().join("trust.sealed")).unwrap();

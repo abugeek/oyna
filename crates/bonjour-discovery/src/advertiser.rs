@@ -1,10 +1,61 @@
-//! mDNS Host Advertiser
+//! mDNS host advertiser (plan 14 section A).
 //!
-//! Announces this machine on the local network as an Oyna Host
-//! (`_oyna._tcp.local.`) with metadata TXT records.
+//! A stranger on the network sees only what an advertisement cannot avoid
+//! saying: the service type, the port, the compartment's address, a neutral
+//! instance name ("Mac · 7F2K"), and four TXT keys:
+//!
+//! | Key | Meaning |
+//! |---|---|
+//! | `rid` | today's resolvable id, 16 lowercase hex characters |
+//! | `role` | `host` or `loginwindow` |
+//! | `state` | `ready` or `busy` |
+//! | `ver` | protocol version range, currently `1` |
+//!
+//! The name, the permanent uuid, the OS tag, the codecs, the frame rate, the
+//! transport, the security mode and the capability list are gone: a viewer
+//! learns all of those after the handshake. `rid` rotates at midnight UTC and
+//! is unrelated to any other day's value, so a stranger cannot link this
+//! machine across days.
+//!
+//! This API has no parameter for a personal name on purpose: callers cannot
+//! advertise one by mistake.
+
+use std::collections::HashMap;
 
 use mdns_sd::{ServiceDaemon, ServiceInfo};
-use std::collections::HashMap;
+use oyna_core::{neutral_label, rid_hex};
+
+/// Protocol version range advertised in TXT `ver`.
+pub const TXT_VERSION: &str = "1";
+
+/// What a host publishes. Everything else is learned after the handshake.
+#[derive(Debug, Clone, Copy)]
+pub struct Advertisement<'a> {
+    /// Bound control port.
+    pub port: u16,
+    /// The platform word this host uses locally: "Mac", "Windows", "Linux".
+    /// Not personal.
+    pub platform_word: &'a str,
+    /// Today's rid from [`oyna_core::AdvertisingKey`], if the host has its
+    /// advertising key. `None` still advertises a neutral label, but its own
+    /// devices cannot resolve it.
+    pub rid: Option<&'a [u8; oyna_core::RID_LEN]>,
+    /// `host` for the user-session host, `loginwindow` for the plan 02 helper.
+    pub role: &'a str,
+    /// `ready` today; `busy` when the host stops taking viewers.
+    pub state: &'a str,
+}
+
+impl Advertisement<'_> {
+    /// The instance name a stranger sees: platform word plus the rotating code.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self.rid {
+            Some(rid) => neutral_label(self.platform_word, rid),
+            None => self.platform_word.to_owned(),
+        }
+    }
+}
 
 /// Manages active mDNS advertisement of this machine's host server.
 pub struct HostAdvertiser {
@@ -21,47 +72,26 @@ impl std::fmt::Debug for HostAdvertiser {
 }
 
 impl HostAdvertiser {
-    /// Advertise an OynaStream host (OYN1/OYN2 over TCP/UDP).
-    pub fn register_oyna(
-        instance_name: &str,
-        port: u16,
-        host_uuid: &str,
-        os_kind: &str,
-        codecs: &str,
-        fps: u32,
-        paired: bool,
-    ) -> Result<Self, String> {
+    /// Advertise an OynaStream host (OYN1/OYN2 over TCP/UDP) anonymously.
+    pub fn register(advertisement: &Advertisement<'_>) -> Result<Self, String> {
         let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
-        let host_name = format!("{}.local.", sanitize_host_label(instance_name));
+        let label = advertisement.label();
+        let host_name = format!("{}.local.", sanitize_host_label(&label));
 
         let mut props = HashMap::new();
-        props.insert("name".to_string(), instance_name.to_string());
-        props.insert("uuid".to_string(), host_uuid.to_string());
-        props.insert("os".to_string(), os_kind.to_string());
-        props.insert("ver".to_string(), "1.0".to_string());
-        props.insert("codec".to_string(), codecs.to_string());
-        props.insert("fps".to_string(), fps.to_string());
-        props.insert("path".to_string(), "oynastream".to_string());
-        props.insert(
-            "security".to_string(),
-            if paired { "pinned-tls13" } else { "legacy" }.to_string(),
-        );
-        props.insert(
-            "features".to_string(),
-            "audio,clipboard,displays".to_string(),
-        );
-        // Paired sessions keep media on TLS/TCP; legacy sessions may use OYN2.
-        props.insert(
-            "transport".to_string(),
-            if paired { "tcp" } else { "udp" }.to_string(),
-        );
+        if let Some(rid) = advertisement.rid {
+            props.insert("rid".to_string(), rid_hex(rid));
+        }
+        props.insert("role".to_string(), advertisement.role.to_string());
+        props.insert("state".to_string(), advertisement.state.to_string());
+        props.insert("ver".to_string(), TXT_VERSION.to_string());
 
         let service = ServiceInfo::new(
             "_oyna._tcp.local.",
-            instance_name,
+            &label,
             &host_name,
             "",
-            port,
+            advertisement.port,
             Some(props),
         )
         .map_err(|e| e.to_string())?;
@@ -110,5 +140,43 @@ fn sanitize_host_label(name: &str) -> String {
         "oyna-host".to_string()
     } else {
         label
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_label_is_neutral_and_rotates_with_the_rid() {
+        let rid = [0xaa, 0xc3, 0xf0, 0, 0, 0, 0, 0];
+        let advertisement = Advertisement {
+            port: 5901,
+            platform_word: "Mac",
+            rid: Some(&rid),
+            role: "host",
+            state: "ready",
+        };
+        assert_eq!(advertisement.label(), "Mac \u{b7} NB1Z");
+        assert!(!advertisement.label().contains("mac-mini"));
+    }
+
+    #[test]
+    fn without_a_rid_the_label_is_only_the_platform_word() {
+        let advertisement = Advertisement {
+            port: 5901,
+            platform_word: "Windows",
+            rid: None,
+            role: "host",
+            state: "ready",
+        };
+        assert_eq!(advertisement.label(), "Windows");
+    }
+
+    #[test]
+    fn the_host_label_is_dns_safe() {
+        assert_eq!(sanitize_host_label("Mac \u{b7} NB1Z"), "mac-nb1z");
+        assert_eq!(sanitize_host_label("  "), "oyna-host");
     }
 }

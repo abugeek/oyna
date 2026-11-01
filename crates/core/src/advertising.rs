@@ -287,7 +287,7 @@ mod tests {
     use std::time::Duration;
 
     fn at(day: u64, hour: u64) -> SystemTime {
-        UNIX_EPOCH + Duration::from_secs(day * DAY_SECS + hour * 3_600)
+        UNIX_EPOCH + Duration::from_hours(day * 24 + hour)
     }
 
     fn key() -> AdvertisingKey {
@@ -332,8 +332,9 @@ mod tests {
     #[test]
     fn the_rid_rotates_at_the_utc_day_boundary() {
         let key = key();
-        let last_second = UNIX_EPOCH + Duration::from_secs(20_000 * DAY_SECS + DAY_SECS - 1);
-        let midnight = UNIX_EPOCH + Duration::from_secs(20_000 * DAY_SECS + DAY_SECS);
+        let day_start = UNIX_EPOCH + Duration::from_hours(20_000 * 24);
+        let last_second = day_start + Duration::from_secs(86_399);
+        let midnight = day_start + Duration::from_hours(24);
         assert_eq!(utc_day(last_second), 20_000);
         assert_eq!(utc_day(midnight), 20_001);
         assert_ne!(key.rid_on(20_000), key.rid_on(20_001));

@@ -197,6 +197,29 @@ fn dispatch(shared: &SessionShared, sink: &dyn SessionSink, header: PacketHeader
         | PacketType::FileCredit
         | PacketType::FileCancel
         | PacketType::FileDone => shared.file_link().deliver(kind, payload),
+        PacketType::AdvKey => {
+            // Plan 14 PR2: the host's advertising key belongs with its device
+            // record so the next scan can turn its daily rid into a real name.
+            // Only a trusted device session has a host key; a one-off or plain
+            // session stores nothing.
+            let key = match oyna_protocol::decode_adv_key(payload) {
+                Ok(key) => key,
+                Err(error) => {
+                    tracing::warn!(?error, "dropping a malformed advertising key");
+                    return;
+                }
+            };
+            let (Some(device), Some(host_key)) = (shared.device(), shared.host_key()) else {
+                return;
+            };
+            match device.store_advertising_key(host_key, key) {
+                Ok(true) => tracing::debug!("stored the host's advertising key"),
+                Ok(false) => {
+                    tracing::debug!("the host sent an advertising key but is not trusted");
+                }
+                Err(error) => tracing::warn!(%error, "could not store the advertising key"),
+            }
+        }
         PacketType::Trust => {
             let Some(device) = shared.device() else {
                 return;

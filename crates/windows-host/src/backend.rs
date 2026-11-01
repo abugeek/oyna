@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use oyna_bonjour_discovery::HostAdvertiser;
+use oyna_bonjour_discovery::{Advertisement, HostAdvertiser};
 use oyna_host_engine::{
     AdvertiseInfo, Advertiser, AudioConfig, AudioHandle, AudioSource, CaptureConfig, CaptureHandle,
     CaptureTarget, Clipboard, DisplayInfo, DisplaySource, FrameSink, HostClock, HostPrompter,
@@ -244,15 +244,19 @@ impl WindowsAdvertiser {
 
 impl Advertiser for WindowsAdvertiser {
     fn register(&self, info: &AdvertiseInfo<'_>) -> Result<(), String> {
-        let advertiser = HostAdvertiser::register_oyna(
-            info.instance_name,
-            info.port,
-            info.host_uuid,
-            info.platform,
-            info.codecs_txt,
-            info.fps,
-            info.paired,
-        )?;
+        // Plan 14 A: the advertisement is neutral and says nothing about the
+        // owner. `AdvertiseInfo` has no rid yet (the engine's `AdvertiseInfo`
+        // is shared with other workers), so this host publishes role, state and
+        // ver without a rid: a stranger learns nothing, but this host's own
+        // devices cannot resolve it by name until that field exists. `info`
+        // stays in the signature because the trait is the engine's.
+        let advertiser = HostAdvertiser::register(&Advertisement {
+            port: info.port,
+            platform_word: "Windows",
+            rid: None,
+            role: "host",
+            state: "ready",
+        })?;
         if let Ok(mut registered) = self.registered.lock() {
             *registered = Some(advertiser);
         }

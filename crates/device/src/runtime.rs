@@ -74,6 +74,13 @@ impl DeviceRuntime {
         self.platform
     }
 
+    /// This device's advertising key (plan 14 A). A host sends it to devices it
+    /// already trusts; its daily `rid` is derived from it.
+    #[must_use]
+    pub fn advertising_key(&self) -> &oyna_core::AdvertisingKey {
+        self.identity.advertising_key()
+    }
+
     fn lock_trust(&self) -> Result<std::sync::MutexGuard<'_, TrustStore>, DeviceError> {
         self.trust
             .lock()
@@ -171,6 +178,47 @@ impl DeviceRuntime {
         wake: oyna_core::WakeDetails,
     ) -> Result<bool, DeviceError> {
         Ok(self.lock_trust()?.set_wake(peer_key, wake)?)
+    }
+
+    /// Stores a trusted host's advertising key from an `ADV_KEY` packet
+    /// (plan 14 PR2).
+    ///
+    /// Returns `false` when the peer is not in this device's trust store: a
+    /// one-off or unauthenticated peer leaves nothing behind. No unlock is
+    /// asked for, because receiving trusted metadata is not a change to who is
+    /// trusted.
+    pub fn store_advertising_key(
+        &self,
+        peer_key: &[u8; 32],
+        key: [u8; oyna_core::ADVERTISING_KEY_LEN],
+    ) -> Result<bool, DeviceError> {
+        Ok(self.lock_trust()?.set_advertising_key(peer_key, key)?)
+    }
+
+    /// The advertising key stored for a trusted device, if it has sent one.
+    #[must_use]
+    pub fn advertising_key_for(
+        &self,
+        peer_key: &[u8; 32],
+    ) -> Option<[u8; oyna_core::ADVERTISING_KEY_LEN]> {
+        self.trust
+            .lock()
+            .ok()
+            .and_then(|trust| trust.advertising_key_for(peer_key))
+    }
+
+    /// The trusted device behind a scanned `rid` (plan 14 PR2), accepting
+    /// today's and yesterday's value.
+    #[must_use]
+    pub fn device_for_rid(
+        &self,
+        rid: &[u8],
+        now: std::time::SystemTime,
+    ) -> Option<oyna_core::TrustedDevice> {
+        self.trust
+            .lock()
+            .ok()
+            .and_then(|trust| trust.device_for_rid(rid, now).cloned())
     }
 
     /// Headless host: asks the owner's devices to let an unknown device in.

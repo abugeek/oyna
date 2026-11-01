@@ -42,9 +42,9 @@ use oyna_host_macos::mock::{ClipFrame, MockDisplaySource};
 use oyna_host_macos::prompter::{CliPrompter, PromptSwitches};
 use oyna_protocol::files::{FileData, FileDone, FileOffer, FileReply, OfferedFile, ReplyStatus};
 use oyna_protocol::{
-    CancelReason, HEADER_SIZE, Hello, HelloAck, TYPE_ACK, TYPE_CAPABILITIES, TYPE_FILE_CANCEL,
-    TYPE_FILE_CREDIT, TYPE_FILE_DATA, TYPE_FILE_OFFER, TYPE_FILE_REPLY, TYPE_PONG, decode_header,
-    packet, ping_packet,
+    CancelReason, HEADER_SIZE, Hello, HelloAck, TYPE_ACK, TYPE_ADV_KEY, TYPE_CAPABILITIES,
+    TYPE_FILE_CANCEL, TYPE_FILE_CREDIT, TYPE_FILE_DATA, TYPE_FILE_OFFER, TYPE_FILE_REPLY,
+    TYPE_PONG, TYPE_TRUST, decode_header, packet, ping_packet,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -342,8 +342,16 @@ async fn trusted_session(port: u16, viewer: &Arc<DeviceRuntime>) -> (impl Duplex
     let (kind, payload) = next_packet(&mut tls).await;
     assert_eq!(kind, TYPE_ACK);
     assert_eq!(HelloAck::decode(&payload).expect("ack").status, 0);
-    let (kind, capabilities) = next_packet(&mut tls).await;
-    assert_eq!(kind, TYPE_CAPABILITIES);
+    // A trusted session also receives signed records and the advertising key
+    // (plan 14 PR2) before the capabilities document.
+    let capabilities = loop {
+        let (kind, payload) = next_packet(&mut tls).await;
+        match kind {
+            TYPE_CAPABILITIES => break payload,
+            TYPE_TRUST | TYPE_ADV_KEY => {}
+            other => panic!("unexpected packet {other} before the capabilities"),
+        }
+    };
     (tls, capabilities)
 }
 

@@ -126,12 +126,108 @@ hardware or the owner · `[-]` dropped by owner decision.
   to be done with someone signed in.
 - `windows-app/` does not exist yet; WinUI work starts from the plan.
 - PC `gh` token invalid; source is synced from this Mac instead of GitHub.
-- The Bonjour TXT record still carries the Mac's personal name and a
-  permanent set of capability keys (`macos-host/Sources/OynaHostKit/Advertiser.swift`).
-  Plan 14 PR2 replaces it with `rid`/`role`/`state`; until then a name on the
-  network is visible to anyone, which the plan calls out.
+- Plan 14 PR2 trimmed the Bonjour record (`rid`/`role`/`state`/`ver`, neutral
+  label), but the operating system still publishes the Mac's **Local Host
+  Name** as the SRV target (`Abdullahs-Mac-mini.local`), and old builds that
+  have not updated still advertise their personal `name`/`uuid`. The setup
+  flow that warns about a personal host name (plan 14 A) is not implemented
+  yet. The Rust Windows host advertises no `rid` until `AdvertiseInfo` can
+  carry one (a `crates/host` change left to that worker), so its own viewers
+  cannot resolve it by name.
 
 ## Session log
+
+### 2026-11-02 (plan 14 PR2: anonymous, rotating Bonjour advertising)
+
+The network advertisement no longer contains a name, a permanent identifier,
+the OS, the codecs, the frame rate or a capability list. A stranger sees a
+neutral label and four TXT keys.
+
+- **Advertising key** (`crates/core/src/advertising.rs`): a random 32-byte key
+  is sealed as `advertising.sealed` beside `identity.sealed`, through the same
+  `KeyStore`, on first identity load. It is created once and never regenerated:
+  a file that cannot be unsealed is `Error::AdvertisingUnusable`, and a test
+  proves the bytes are left untouched. `Identity::advertising_key()` exposes it
+  to the host and the FFI. The identity is loaded first, so a keychain reset
+  still reports the identity error first.
+- **rid and label**: `rid = first 8 bytes of HMAC-SHA256(key, day)` with `day`
+  the whole UTC days since 1970-01-01. The 4-character code is base32
+  (Crockford, no I/L/O/U) of the rid's first 20 bits, so the host and a
+  stranger derive the same code from the public value; no second TXT key is
+  needed. `expected_rids(key, now)` returns today and yesterday, and
+  `rid_matches`/`resolve` accept either, so a scan just after midnight still
+  resolves. The tests pin the HMAC slice, the 20-bit label vector, the UTC
+  boundary (23:59:59 vs 00:00:00), yesterday's resolution, 64 consecutive
+  days with 64 distinct rids, and that a public TXT string contains no 32-byte
+  run of the key.
+- **Neutral label**: the service instance name and any display fallback are
+  `"Mac · 7F2K"` (the host's platform word) or `"Computer · 7F2K"` for a
+  scanner. `HostAdvertiser::register(&Advertisement)` has no parameter for a
+  personal name, so a caller cannot advertise one by mistake.
+- **TXT trimmed** in `crates/bonjour-discovery/src/advertiser.rs` and
+  `macos-host/Sources/OynaHostKit/Advertiser.swift`: only `rid`, `role`,
+  `state` (`ready`), and `ver` (`1`). `name`, `uuid`, `os`, `codec`, `fps`,
+  `path`, `security` and `features` are gone.
+- **Scanner** (`crates/bonjour-discovery/src/lib.rs`): parses `rid`, `role`
+  and `state`; `name` becomes `"Computer · 7F2K"` when a rid is present
+  (judgement call: the platform cannot be known from an anonymous record, so
+  the scanner never guesses "Mac"). `codecs`/`features` stay empty and
+  `security` is `"unknown"` instead of inventing `paired`. `OynaHost` gained
+  `rid`, `state` and `device_id`; the advertising key is deliberately **not**
+  on it (it must not reach IPC JSON, logs or UI). `resolve_trusted_hosts`
+  replaces the neutral name with the real one, fills `device_id` for the
+  emblem and sets `paired` when a trusted device's today/yesterday rid matches.
+- **`ADV_KEY` (type 29)**: `crates/protocol/src/adv_key.rs` with a strict
+  32-byte codec, capability `advKey` (`{"version":1}`, trusted sessions only).
+  The host sends it after the signed trust records and before the capabilities;
+  a one-off, pinned-code or plain session never gets it. The viewer's
+  `tcp_reader` stores it on the host's device record; `TrustedDevice` gained an
+  optional `adv_key`, base64 in the sealed trust file, omitted when absent so
+  old files stay byte-identical and `FORMAT_VERSION` stays 1.
+- **FFI/Swift**: `Core::advertising_key`, `advertising_code(platform_word)`,
+  `store_advertising_key`, `resolve_advertising_rid`, mirrored on
+  `CoreDevice`. `Advertiser.swift` opens a second short-lived `CoreDevice` on
+  the same directory at start (the real one is opened later inside
+  `StreamServer.run()`); the identity and advertising key are sealed files that
+  are only read, the same pattern `TrustedDevices` uses. If the Keychain is
+  locked it advertises the platform word alone and logs it, never the machine
+  name.
+- **What a stranger's scan now shows** (`dns-sd -L`, this Mac, mock host on
+  port 5999):
+
+  ```
+  Mac · TA2V._oyna._tcp.local. can be reached at Abdullahs-Mac-mini.local.:5999 (interface 16)
+   state=ready rid=d285b75879c2dbc8 ver=1 role=host
+  ```
+
+  That is the whole record. `rid` and the code rotate at midnight UTC.
+- **What still leaks**: the SRV target `Abdullahs-Mac-mini.local.` is the
+  macOS Local Host Name, published by the OS/Network.framework, not by us; the
+  plan's setup-flow warning is not part of PR2. Old builds keep advertising
+  their personal `name`/`uuid` until they update, and a modern scanner can only
+  show what they send. The login-window helper sharing the Mac's key (plan 02)
+  is not wired: the key and its FFI accessor exist, the privileged copy does
+  not.
+- **Judgement calls**: the scanner says `"Computer · 7F2K"` rather than
+  guessing a platform; `codecs`, `features` and `paired` are no longer faked
+  from mDNS (learned after the handshake); the Rust Windows host advertises
+  `role`/`state`/`ver` but no rid, because `AdvertiseInfo` lives in
+  `crates/host` (another worker's file) and has no rid field yet, so it is
+  private but not resolvable to its own viewers.
+- **Not verified**: resolution in a shipped viewer UI — no shell consumes
+  `resolve_trusted_hosts` yet (crates/viewer stores the key, and the core,
+  scanner and Mac-engine tests resolve it). The Mac menu-bar app still shows
+  the person's real name locally (unchanged and intended). The Windows host's
+  advertisement was not run (no Windows PC in this session).
+- Verified: `cargo fmt --all -- --check`; `cargo test --workspace --exclude
+  oyna-tauri --exclude oyna-e2e-tests` (all suites green, 97 in `oyna-core`,
+  126 in `oyna-protocol`, 71 + 2 in `oyna-host-macos`, 10 in
+  `oyna-bonjour-discovery`); `cargo clippy --workspace --exclude oyna-tauri
+  --all-targets -- -D warnings`; `swift test --package-path macos-host` (43
+  tests); `bash macos-host/App/build.sh` (**BUILD SUCCEEDED**). The new
+  `crates/host-macos/tests/adv_key.rs` proves a paired device receives type 29
+  before the capabilities and persists/resolves it after reopening the store,
+  and a one-off visitor receives neither the key nor the capability.
 
 ### 2026-11-02 (iOS viewer verified in the simulator)
 

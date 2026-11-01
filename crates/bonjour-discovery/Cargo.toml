@@ -10,6 +10,8 @@ mdns-sd.workspace = true
 serde.workspace = true
 tokio.workspace = true
 if-addrs = "0.13"
+# One implementation of the rid/label derivation, shared with the hosts.
+oyna-core = { path = "../core" }
 
 [lints]
 workspace = true
