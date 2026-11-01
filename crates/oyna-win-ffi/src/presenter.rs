@@ -106,25 +106,28 @@ pub unsafe extern "C" fn oyna_presenter_create(
     #[cfg(windows)]
     {
         install_presenter_callbacks();
-        match oyna_win_presenter::Presenter::create(
-            parent,
-            x,
-            y,
-            width,
-            height,
-            codec,
-            stream_width,
-            stream_height,
-            fps,
-        ) {
-            Some(inner) => Box::into_raw(Box::new(OynaPresenter { inner })),
-            None => {
-                fail_message(
-                    crate::OYNA_ERROR_INTERNAL,
-                    "the native presenter could not create its window",
-                );
-                std::ptr::null_mut()
-            }
+        // SAFETY: `parent` is the caller's live window, per this function's
+        // contract.
+        if let Some(inner) = unsafe {
+            oyna_win_presenter::Presenter::create(
+                parent,
+                x,
+                y,
+                width,
+                height,
+                codec,
+                stream_width,
+                stream_height,
+                fps,
+            )
+        } {
+            Box::into_raw(Box::new(OynaPresenter { inner }))
+        } else {
+            fail_message(
+                crate::OYNA_ERROR_INTERNAL,
+                "the native presenter could not create its window",
+            );
+            std::ptr::null_mut()
         }
     }
     #[cfg(not(windows))]

@@ -1048,34 +1048,30 @@ extern "C" fn presenter_pointer(action: i32, x: i32, y: i32, buttons: i32, wheel
     let (x, y) = if action == 4 {
         // Relative motion: x/y are signed deltas carried in a `u16`.
         (
-            u16::from_ne_bytes((x as i16).to_ne_bytes()),
-            u16::from_ne_bytes((y as i16).to_ne_bytes()),
+            u16::from_ne_bytes(i16::try_from(x).unwrap_or(0).to_ne_bytes()),
+            u16::from_ne_bytes(i16::try_from(y).unwrap_or(0).to_ne_bytes()),
         )
     } else {
-        if !(0..=u16::MAX as i32).contains(&x) || !(0..=u16::MAX as i32).contains(&y) {
+        let max = i32::from(u16::MAX);
+        if !(0..=max).contains(&x) || !(0..=max).contains(&y) {
             return;
         }
-        (x as u16, y as u16)
+        (
+            u16::try_from(x).unwrap_or_default(),
+            u16::try_from(y).unwrap_or_default(),
+        )
     };
     let scroll = if action == 3 || action == 4 {
-        wheel.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+        i16::try_from(wheel.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).unwrap_or(0)
     } else {
         0
     };
+    let buttons = u8::try_from(buttons.clamp(0, 255)).unwrap_or_default();
+    let action = u8::try_from(action).unwrap_or_default();
     // SAFETY: the pointer is bound by `oyna_session_bind_presenter` and
     // cleared by `oyna_session_free`; the shell frees the session after the
     // presenter stops.
-    let _ = unsafe {
-        oyna_session_send_pointer(
-            session,
-            x,
-            y,
-            buttons.clamp(0, 255) as u8,
-            action as u8,
-            0,
-            scroll,
-        )
-    };
+    let _ = unsafe { oyna_session_send_pointer(session, x, y, buttons, action, 0, scroll) };
 }
 
 /// Keyboard events already carry an X11 keysym from the presenter's Win32

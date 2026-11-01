@@ -67,9 +67,10 @@ pub struct Presenter {
     handle: NonNull<c_void>,
 }
 
-// The C++ side guards its queue with a mutex and joins its thread on destroy;
-// every exported operation is callable from any thread.
+// SAFETY: the C++ side guards its queue with a mutex, the render thread owns
+// the swap chain, and every exported operation is callable from any thread.
 unsafe impl Send for Presenter {}
+// SAFETY: as above; the handle is immutable from Rust's point of view.
 unsafe impl Sync for Presenter {}
 
 impl std::fmt::Debug for Presenter {
@@ -86,8 +87,14 @@ impl Presenter {
     ///
     /// `codec` is `1` H.264, `2` HEVC or `3` AV1; `stream_width`/`stream_height`
     /// describe the encoded frames and `fps` paces the swap chain.
+    ///
+    /// # Safety
+    ///
+    /// `parent` must be a live top-level window handle that outlives the
+    /// presenter.
     #[must_use]
-    pub fn create(
+    #[allow(clippy::too_many_arguments)] // The C ABI's shape; a builder buys nothing here.
+    pub unsafe fn create(
         parent: *mut c_void,
         x: i32,
         y: i32,
