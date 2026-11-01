@@ -1,0 +1,23 @@
+{
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/AudioPacket.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/AudioPacket.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/AudioPacket.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/AudioPacket.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/AudioPacket.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/AudioPacket.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/Av1.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/Av1.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/Av1.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/Av1.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/Av1.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/Av1.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/BigEndian.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/BigEndian.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/BigEndian.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/BigEndian.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/BigEndian.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/BigEndian.swiftdeps"
+  }
+}

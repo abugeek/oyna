@@ -1,0 +1,1 @@
+@rpath/OynaMobile.debug.dylib

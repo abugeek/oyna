@@ -1,0 +1,30 @@
+{
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/App/OynaMobileApp.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/OynaMobileApp.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/OynaMobileApp.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/OynaMobileApp.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/OynaMobileApp.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/OynaMobileApp.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Input/RemoteInteraction.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/RemoteInteraction.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/RemoteInteraction.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/RemoteInteraction.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/RemoteInteraction.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/RemoteInteraction.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Security/PairingStore.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/PairingStore.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/PairingStore.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/PairingStore.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/PairingStore.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/PairingStore.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Video/PlaybackClock.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/PlaybackClock.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/PlaybackClock.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/PlaybackClock.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/PlaybackClock.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/PlaybackClock.swiftdeps"
+  }
+}

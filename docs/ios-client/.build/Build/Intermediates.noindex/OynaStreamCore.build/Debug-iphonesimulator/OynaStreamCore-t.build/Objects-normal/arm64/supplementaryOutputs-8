@@ -1,0 +1,23 @@
+{
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/Generated/oyna_core_ffi.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/oyna_core_ffi.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/oyna_core_ffi.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/oyna_core_ffi.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/oyna_core_ffi.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/oyna_core_ffi.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/HostFeatures.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/HostFeatures.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/HostFeatures.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/HostFeatures.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/HostFeatures.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/HostFeatures.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/InputCoalescer.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/InputCoalescer.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/InputCoalescer.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/InputCoalescer.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/InputCoalescer.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/arm64/InputCoalescer.swiftdeps"
+  }
+}

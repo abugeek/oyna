@@ -1,0 +1,30 @@
+{
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/App/ClientView.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientView.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientView.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientView.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientView.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientView.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Connection/ConnectionForm.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ConnectionForm.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ConnectionForm.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ConnectionForm.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ConnectionForm.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ConnectionForm.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Connection/ConnectionSettings.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ConnectionSettings.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ConnectionSettings.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ConnectionSettings.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ConnectionSettings.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ConnectionSettings.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Input/ClipboardView.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClipboardView.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClipboardView.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClipboardView.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClipboardView.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClipboardView.swiftdeps"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/App/ClientRootView.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientRootView.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientRootView.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientRootView.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientRootView.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientRootView.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Audio/AudioPlayback.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/AudioPlayback.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/AudioPlayback.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/AudioPlayback.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/AudioPlayback.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/AudioPlayback.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Audio/AudioSessionController.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/AudioSessionController.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/AudioSessionController.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/AudioSessionController.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/AudioSessionController.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/AudioSessionController.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Connection/ClientError.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientError.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientError.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientError.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientError.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientError.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Connection/ClientSession.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientSession.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientSession.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientSession.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientSession.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/x86_64/ClientSession.swiftdeps"
+  }
+}

@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>logFormatVersion</key>
+	<integer>13</integer>
+	<key>logs</key>
+	<dict>
+		<key>2CC97C86-F319-4888-A436-80F6E9F21CB7</key>
+		<dict>
+			<key>className</key>
+			<string>IDECommandLineBuildLog</string>
+			<key>documentTypeString</key>
+			<string>&lt;nil&gt;</string>
+			<key>domainType</key>
+			<string>Xcode.IDEActivityLogDomainType.BuildLog</string>
+			<key>fileName</key>
+			<string>2CC97C86-F319-4888-A436-80F6E9F21CB7.xcactivitylog</string>
+			<key>hasPrimaryLog</key>
+			<true/>
+			<key>primaryObservable</key>
+			<dict>
+				<key>highLevelStatus</key>
+				<string>E</string>
+				<key>totalNumberOfAnalyzerIssues</key>
+				<integer>0</integer>
+				<key>totalNumberOfErrors</key>
+				<integer>13</integer>
+				<key>totalNumberOfTestFailures</key>
+				<integer>0</integer>
+				<key>totalNumberOfWarnings</key>
+				<integer>43</integer>
+			</dict>
+			<key>schemeIdentifier-containerName</key>
+			<string>OynaMobile project</string>
+			<key>schemeIdentifier-schemeName</key>
+			<string>OynaMobile</string>
+			<key>schemeIdentifier-sharedScheme</key>
+			<integer>1</integer>
+			<key>signature</key>
+			<string>Building project OynaMobile with scheme OynaMobile</string>
+			<key>timeStartedRecording</key>
+			<real>815183600.02162695</real>
+			<key>timeStoppedRecording</key>
+			<real>815183609.78791702</real>
+			<key>title</key>
+			<string>Building project OynaMobile with scheme OynaMobile</string>
+			<key>uniqueIdentifier</key>
+			<string>2CC97C86-F319-4888-A436-80F6E9F21CB7</string>
+		</dict>
+		<key>624777B5-1280-4D1B-BCE3-54E9C9427B1E</key>
+		<dict>
+			<key>className</key>
+			<string>IDECommandLineBuildLog</string>
+			<key>documentTypeString</key>
+			<string>&lt;nil&gt;</string>
+			<key>domainType</key>
+			<string>Xcode.IDEActivityLogDomainType.BuildLog</string>
+			<key>fileName</key>
+			<string>624777B5-1280-4D1B-BCE3-54E9C9427B1E.xcactivitylog</string>
+			<key>hasPrimaryLog</key>
+			<true/>
+			<key>primaryObservable</key>
+			<dict>
+				<key>highLevelStatus</key>
+				<string>E</string>
+				<key>totalNumberOfAnalyzerIssues</key>
+				<integer>0</integer>
+				<key>totalNumberOfErrors</key>
+				<integer>3</integer>
+				<key>totalNumberOfTestFailures</key>
+				<integer>0</integer>
+				<key>totalNumberOfWarnings</key>
+				<integer>4</integer>
+			</dict>
+			<key>schemeIdentifier-containerName</key>
+			<string>OynaMobile project</string>
+			<key>schemeIdentifier-schemeName</key>
+			<string>OynaMobile</string>
+			<key>schemeIdentifier-sharedScheme</key>
+			<integer>1</integer>
+			<key>signature</key>
+			<string>Building project OynaMobile with scheme OynaMobile</string>
+			<key>timeStartedRecording</key>
+			<real>815183544.55158401</real>
+			<key>timeStoppedRecording</key>
+			<real>815183551.80599999</real>
+			<key>title</key>
+			<string>Building project OynaMobile with scheme OynaMobile</string>
+			<key>uniqueIdentifier</key>
+			<string>624777B5-1280-4D1B-BCE3-54E9C9427B1E</string>
+		</dict>
+		<key>C919A07B-42BE-422C-9A14-60F4DD38E406</key>
+		<dict>
+			<key>className</key>
+			<string>IDECommandLineBuildLog</string>
+			<key>documentTypeString</key>
+			<string>&lt;nil&gt;</string>
+			<key>domainType</key>
+			<string>Xcode.IDEActivityLogDomainType.BuildLog</string>
+			<key>fileName</key>
+			<string>C919A07B-42BE-422C-9A14-60F4DD38E406.xcactivitylog</string>
+			<key>hasPrimaryLog</key>
+			<true/>
+			<key>primaryObservable</key>
+			<dict>
+				<key>highLevelStatus</key>
+				<string>W</string>
+				<key>totalNumberOfAnalyzerIssues</key>
+				<integer>0</integer>
+				<key>totalNumberOfErrors</key>
+				<integer>0</integer>
+				<key>totalNumberOfTestFailures</key>
+				<integer>0</integer>
+				<key>totalNumberOfWarnings</key>
+				<integer>70</integer>
+			</dict>
+			<key>schemeIdentifier-containerName</key>
+			<string>OynaMobile project</string>
+			<key>schemeIdentifier-schemeName</key>
+			<string>OynaMobile</string>
+			<key>schemeIdentifier-sharedScheme</key>
+			<integer>1</integer>
+			<key>signature</key>
+			<string>Building project OynaMobile with scheme OynaMobile</string>
+			<key>timeStartedRecording</key>
+			<real>815183741.83412898</real>
+			<key>timeStoppedRecording</key>
+			<real>815183746.98542297</real>
+			<key>title</key>
+			<string>Building project OynaMobile with scheme OynaMobile</string>
+			<key>uniqueIdentifier</key>
+			<string>C919A07B-42BE-422C-9A14-60F4DD38E406</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

@@ -1,0 +1,30 @@
+{
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Connection/HostLibrary.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostLibrary.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostLibrary.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostLibrary.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostLibrary.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostLibrary.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Connection/HostLibraryView.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostLibraryView.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostLibraryView.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostLibraryView.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostLibraryView.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostLibraryView.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Connection/HostTransport.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostTransport.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostTransport.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostTransport.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostTransport.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostTransport.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/docs/ios-client/Sources/Discovery/HostDiscovery.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostDiscovery.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostDiscovery.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostDiscovery.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostDiscovery.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaMobile.build/Debug-iphonesimulator/OynaMobile.build/Objects-normal/arm64/HostDiscovery.swiftdeps"
+  }
+}

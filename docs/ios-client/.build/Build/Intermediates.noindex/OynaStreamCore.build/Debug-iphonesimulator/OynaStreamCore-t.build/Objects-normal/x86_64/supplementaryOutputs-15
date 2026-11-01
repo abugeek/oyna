@@ -1,0 +1,23 @@
+{
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/TLSParameters.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/TLSParameters.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/TLSParameters.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/TLSParameters.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/TLSParameters.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/TLSParameters.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/VideoAccessUnit.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/VideoAccessUnit.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/VideoAccessUnit.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/VideoAccessUnit.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/VideoAccessUnit.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/VideoAccessUnit.swiftdeps"
+  },
+  "/Users/abugeek/projects/rust/oyna/apple-client-core/Sources/OynaStreamCore/VideoCodec.swift" : {
+    "const-values" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/VideoCodec.swiftconstvalues",
+    "dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/VideoCodec.d",
+    "diagnostics" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/VideoCodec.dia",
+    "object" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/VideoCodec.o",
+    "swift-dependencies" : "/Users/abugeek/projects/rust/oyna/docs/ios-client/.build/Build/Intermediates.noindex/OynaStreamCore.build/Debug-iphonesimulator/OynaStreamCore-t.build/Objects-normal/x86_64/VideoCodec.swiftdeps"
+  }
+}
