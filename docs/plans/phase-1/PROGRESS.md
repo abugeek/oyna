@@ -91,6 +91,13 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [~] | S2 go/no-go | Harness ready, spike **not run**: `--login-window` mode (port 5902, root identity dir, no local prompts, `role=loginwindow` in TXT), `--print-public-key`, and install/uninstall scripts that write the `LimitLoadToSessionType=LoginWindow` LaunchAgent and create the 0700 root identity. 5 option tests. The procedure and result table live in `docs/verification/phase-1-spike-login-window.md`; running it needs someone to sign out. |
 | [ ] | Privilege split, privileged daemon, trust bootstrap | not started; the spike runs one root process serving TLS, which the plan forbids for shipping. |
 
+## Plan 10 — input over UDP and local cursor
+
+| Status | Milestone | Note |
+|---|---|---|
+| [x] | M1 protocol | OYN2 types 12/13/14 (`input`, `inputAck`, `cursor`); OYN1 types 27 `cursorShape` (≤ 256×256 premultiplied BGRA, hotspot inside, position-only variant) and 28 `inputSeq`; codecs for pointer/button/scroll/key events with the shared `seq u32`; `udpInput {"version":1}` and `cursor {"version":1,"maxSide":256}` through `CapabilityExtras`. 6 vector tests (one pins every byte of a four-event batch). |
+| [ ] | M2–M6 | not started: host applies UDP input with ordering/dedup and acks; viewer redundancy and TCP mirroring; local cursor on both hosts; Wi-Fi media mode/DSCP; ECN; Android lock. |
+
 ## Plan 16 — multiple displays
 
 | Status | Milestone | Note |

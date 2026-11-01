@@ -28,12 +28,18 @@ pub mod files;
 pub mod header;
 pub mod hello;
 pub mod input;
+pub mod input_udp;
 pub mod streams;
 pub mod timing;
 pub mod vectors;
 pub mod video;
 
 use thiserror::Error;
+
+pub use input_udp::{
+    CURSOR_FLAG_POSITION_ONLY, CURSOR_FLAG_VISIBLE, CursorCapability, CursorShape, CursorUpdate,
+    InputAck, InputBatch, InputEvent, MAX_CURSOR_SIDE, MAX_INPUT_BATCH, UdpInputCapability,
+};
 
 pub use streams::{
     FIRST_EXTRA_STREAM, MAX_EXTRA_STREAMS, MultiDisplayCapability, StreamAck, StreamClose,

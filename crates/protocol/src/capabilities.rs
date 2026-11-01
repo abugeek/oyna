@@ -260,6 +260,62 @@ pub fn capabilities_packet_with_files(
     capabilities_packet_full(width, height, audio, opus, display_name, files, None)
 }
 
+/// Every optional capabilities object, so call sites do not grow a parameter
+/// per plan. An absent field keeps the document byte-identical to the older
+/// functions' output.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CapabilityExtras {
+    /// Plan 06 file transfer.
+    pub files: Option<FilesCapability>,
+    /// Plan 16 extra display streams.
+    pub multi_display: Option<crate::streams::MultiDisplayCapability>,
+    /// Plan 10 input over UDP.
+    pub udp_input: Option<crate::input_udp::UdpInputCapability>,
+    /// Plan 10 local cursor.
+    pub cursor: Option<crate::input_udp::CursorCapability>,
+}
+
+/// Capabilities JSON for the given extras. Keys appear in a fixed order so the
+/// golden test stays meaningful.
+#[must_use]
+pub fn capabilities_packet_with_extras(
+    width: u16,
+    height: u16,
+    audio: bool,
+    opus: bool,
+    display_name: &str,
+    extras: CapabilityExtras,
+) -> alloc::vec::Vec<u8> {
+    let packet = capabilities_packet_full(
+        width,
+        height,
+        audio,
+        opus,
+        display_name,
+        extras.files,
+        extras.multi_display,
+    );
+    if extras.udp_input.is_none() && extras.cursor.is_none() {
+        return packet;
+    }
+    let mut features: serde_json::Value =
+        serde_json::from_slice(&packet[crate::header::HEADER_SIZE..]).unwrap_or_default();
+    if let Some(map) = features.as_object_mut() {
+        if let Some(udp_input) = extras.udp_input {
+            map.insert(alloc::string::String::from("udpInput"), udp_input.json());
+        }
+        if let Some(cursor) = extras.cursor {
+            map.insert(alloc::string::String::from("cursor"), cursor.json());
+        }
+    }
+    let payload = serde_json::to_vec(&features).unwrap_or_default();
+    crate::header::packet(
+        crate::header::PacketType::Capabilities.wire_id(),
+        0,
+        &payload,
+    )
+}
+
 /// Capabilities JSON with every optional object this build knows.
 ///
 /// Existing callers use the narrower functions above; this one exists so plan

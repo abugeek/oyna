@@ -586,19 +586,15 @@ class ScreenHostService : Service() {
             } else {
                 comparison.digits
             }
-            val emblem = android.widget.LinearLayout(activity).apply {
-                orientation = android.widget.LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER
-                comparison.shapes.take(4).forEachIndexed { index, shape ->
-                    val color = comparison.colors.getOrElse(index) { 0 }.toInt() and 7
-                    addView(android.widget.TextView(activity).apply {
-                        text = EmblemRender.shapes[shape.toInt() and 7]
-                        textSize = 34f
-                        setTextColor(android.graphics.Color.parseColor(EmblemRender.colors[color]))
-                        gravity = android.view.Gravity.CENTER
-                        setPadding(16, 4, 16, 4)
-                    })
-                }
+            val emblem = EmblemSlotsView(
+                activity,
+                comparison.shapes.map { it.toInt() },
+                comparison.colors.map { it.toInt() },
+            ).apply {
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { gravity = android.view.Gravity.CENTER }
             }
             val body = android.widget.LinearLayout(activity).apply {
                 orientation = android.widget.LinearLayout.VERTICAL

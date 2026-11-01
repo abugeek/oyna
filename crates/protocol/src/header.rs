@@ -71,6 +71,10 @@ pub enum PacketType {
     StreamAck = 32,
     /// Either side closes one extra stream (type 33).
     StreamClose = 33,
+    /// Host cursor image (plan 10, type 27).
+    CursorShape = 27,
+    /// One input event mirrored on TCP with its UDP sequence (type 28).
+    InputSeq = 28,
 }
 
 impl PacketType {
@@ -112,6 +116,8 @@ impl PacketType {
             Self::StreamOpen => "streamOpen",
             Self::StreamAck => "streamAck",
             Self::StreamClose => "streamClose",
+            Self::CursorShape => "cursorShape",
+            Self::InputSeq => "inputSeq",
         }
     }
 
@@ -147,6 +153,8 @@ impl PacketType {
             31 => Some(Self::StreamOpen),
             32 => Some(Self::StreamAck),
             33 => Some(Self::StreamClose),
+            27 => Some(Self::CursorShape),
+            28 => Some(Self::InputSeq),
             _ => None,
         }
     }

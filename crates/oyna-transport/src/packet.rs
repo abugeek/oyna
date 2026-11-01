@@ -48,6 +48,13 @@ pub enum PacketType {
     /// One or more encoded audio frames (see [`crate::audio`]). Only sent to
     /// clients that negotiated Opus audio; never part of a video frame.
     Audio = 10,
+    /// Viewer input with redundancy (plan 10). Only after the host advertises
+    /// `udpInput`; sealed like every other datagram.
+    Input = 12,
+    /// Host acknowledgement of the highest contiguous input sequence.
+    InputAck = 13,
+    /// Host cursor shape id, position and visibility (plan 10). Latest wins.
+    Cursor = 14,
 }
 
 impl TryFrom<u8> for PacketType {
@@ -65,6 +72,9 @@ impl TryFrom<u8> for PacketType {
             8 => Ok(Self::Ping),
             9 => Ok(Self::Pong),
             10 => Ok(Self::Audio),
+            12 => Ok(Self::Input),
+            13 => Ok(Self::InputAck),
+            14 => Ok(Self::Cursor),
             other => Err(PacketError::UnknownType(other)),
         }
     }

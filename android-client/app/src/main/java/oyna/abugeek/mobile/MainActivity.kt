@@ -1640,21 +1640,17 @@ class MainActivity : ComponentActivity() {
             } else {
                 comparison.digits
             }
-            val glyphs = EmblemRender.shapes
-            val colors = EmblemRender.colors
-            val emblem = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                comparison.shapes.take(4).forEachIndexed { index, shape ->
-                    val colorIndex = comparison.colors.getOrElse(index) { 0 }.toInt() and 7
-                    addView(TextView(this@MainActivity).apply {
-                        text = glyphs[shape.toInt() and 7]
-                        textSize = 34f
-                        setTextColor(Color.parseColor(colors[colorIndex]))
-                        gravity = Gravity.CENTER
-                        setPadding(16.dp, 4.dp, 16.dp, 4.dp)
-                    })
-                }
+            // Vector shapes, not Unicode: the same seed must look the same on
+            // this phone and on the Mac (docs/design/emblem.md).
+            val emblem = EmblemSlotsView(
+                this@MainActivity,
+                comparison.shapes.map { it.toInt() },
+                comparison.colors.map { it.toInt() },
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { gravity = Gravity.CENTER }
             }
             val body = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
