@@ -1,4 +1,0 @@
-module OynaStreamCore {
-header "OynaStreamCore-Swift.h"
-export *
-}

@@ -1,9 +1,0 @@
-Target dependency graph (4 targets)
-Target 'OynaMobile' in project 'OynaMobile'
-➜ Explicit dependency on target 'OynaStreamCore-product' in project 'OynaStreamCore'
-Target 'OynaStreamCore-product' in project 'OynaStreamCore'
-➜ Explicit dependency on target 'OynaStreamCore' in project 'OynaStreamCore'
-➜ Explicit dependency on target 'CCoreFfi' in project 'OynaStreamCore'
-Target 'OynaStreamCore' in project 'OynaStreamCore'
-➜ Explicit dependency on target 'CCoreFfi' in project 'OynaStreamCore'
-Target 'CCoreFfi' in project 'OynaStreamCore' (no dependencies)
