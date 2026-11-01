@@ -232,7 +232,7 @@ final class CoreListener {
         keys: SessionSecrets?,
         controlDelay: Bool = false,
         timeLimit: TimeInterval? = nil,
-        onReady: ((CoreSessionWriter) -> Void)? = nil
+        onReady: ((PacketGate) -> Void)? = nil
     ) throws {
         let backend = socket(AF_INET, SOCK_STREAM, 0)
         guard backend >= 0 else { throw CoreDeviceError.tls("backend socket failed") }
@@ -274,8 +274,9 @@ final class CoreListener {
         }
         try CoreTls.writeAll(backend, preamble)
 
-        let writer = CoreSessionWriter(channel: CoreTlsChannel(session: session, fd: fd))
-        onReady?(writer)
+        let channel = CoreTlsChannel(session: session, fd: fd)
+        let gate = PacketGate { data in try channel.writePlaintext(data) }
+        onReady?(gate)
         let state = BridgeStop(client: fd, backend: backend)
         if let timeLimit {
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeLimit) {
@@ -289,7 +290,7 @@ final class CoreListener {
             defer { group.leave() }
             do {
                 while true {
-                    let data = try writer.channel.readPlaintext()
+                    let data = try channel.readPlaintext()
                     try CoreTls.writeAll(backend, data)
                 }
             } catch {
@@ -300,7 +301,7 @@ final class CoreListener {
         do {
             while true {
                 let data = try CoreTls.readSome(backend, max: 64 * 1024)
-                try writer.writeBackend(data)
+                try gate.writeBackend(data)
             }
         } catch {
             // Either side closed.
@@ -329,22 +330,22 @@ final class CoreListener {
     }
 }
 
-/// Writes one session's plaintext, keeping injected packets behind the ack.
+/// Keeps relay packets behind the backend's first OYN1 frame.
 ///
 /// The backend answers the viewer's hello with the first OYN1 frame on the
 /// stream. Relay packets (a pending approval request) are created on another
-/// thread and can be ready before that ack, so they wait here until the first
-/// complete backend frame has been forwarded. Holding the lock across both
-/// writes also keeps a relay packet from landing inside a backend frame.
-final class CoreSessionWriter {
-    fileprivate let channel: CoreTlsChannel
+/// thread and can be ready before that hello ack, so they wait here until the
+/// first complete backend frame has been forwarded. Holding the lock across
+/// both writes also keeps a relay packet from landing inside a backend frame.
+final class PacketGate {
+    private let output: (Data) throws -> Void
     private let lock = NSLock()
     private var ready = false
     private var preReady = Data()
     private var queued: [Data] = []
 
-    init(channel: CoreTlsChannel) {
-        self.channel = channel
+    init(output: @escaping (Data) throws -> Void) {
+        self.output = output
     }
 
     /// Forwards bytes the backend produced. The first complete OYN1 frame opens
@@ -353,25 +354,22 @@ final class CoreSessionWriter {
         lock.lock()
         defer { lock.unlock() }
         guard !ready else {
-            try channel.writePlaintext(data)
+            try output(data)
             return
         }
         preReady.append(data)
-        guard let frameLength = firstFrameLength(preReady) else { return }
-        try channel.writePlaintext(preReady.prefix(frameLength))
+        guard let frameLength = Self.firstFrameLength(preReady) else { return }
+        try output(preReady.prefix(frameLength))
         if preReady.count > frameLength {
             // More than the ack arrived in one read; it belongs after the gate.
-            let rest = preReady.dropFirst(frameLength)
-            ready = true
-            try channel.writePlaintext(Data(rest))
-        } else {
-            ready = true
+            try output(Data(preReady.dropFirst(frameLength)))
         }
+        ready = true
         preReady.removeAll(keepingCapacity: false)
         let waiting = queued
         queued.removeAll(keepingCapacity: false)
         for packet in waiting {
-            try? channel.writePlaintext(packet)
+            try? output(packet)
         }
     }
 
@@ -383,11 +381,11 @@ final class CoreSessionWriter {
             queued.append(data)
             return
         }
-        try? channel.writePlaintext(data)
+        try? output(data)
     }
 
     /// Length of the first complete OYN1 frame in `bytes`, if it is all there.
-    private func firstFrameLength(_ bytes: Data) -> Int? {
+    static func firstFrameLength(_ bytes: Data) -> Int? {
         guard bytes.count >= 16 else { return nil }
         let start = bytes.startIndex
         guard bytes[start..<start + 4].elementsEqual("OYN1".utf8) else { return nil }
