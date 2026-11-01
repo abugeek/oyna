@@ -97,6 +97,15 @@ class ConnectActivity : Activity() {
             })
             addView(options); addView(errorView)
             addView(connect, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 16.dp })
+            // Plan 14 D: the person can see and erase what is stored. Kept off
+            // the main path and behind a confirmation plus a fresh unlock.
+            addView(Button(this@ConnectActivity).apply {
+                text = getString(R.string.forget_everything)
+                ConsoleStyle.button(this)
+                setBackgroundColor(0x00000000)
+                setTextColor(ConsoleStyle.muted(context))
+                setOnClickListener { confirmForgetEverything() }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         val deviceColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, 24.dp)
@@ -231,6 +240,36 @@ class ConnectActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { bottomMargin = 6.dp },
         )
+    }
+
+    private fun confirmForgetEverything() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.forget_everything)
+            .setMessage(R.string.forget_everything_confirm)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ -> forgetEverything() }
+            .show()
+    }
+
+    /**
+     * Runs the wipe off the UI thread: the presence prompt blocks its caller
+     * while it waits for a finger, and blocking the UI thread there would be an
+     * ANR underneath the system dialog.
+     */
+    private fun forgetEverything() {
+        Thread({
+            val erased = runCatching { DeviceCore.forgetEverything(this) }
+                .onFailure { Log.w(TAG, "forget everything failed", it) }
+                .getOrDefault(false)
+            runOnUiThread {
+                android.widget.Toast.makeText(
+                    this,
+                    if (erased) R.string.forget_everything_done else R.string.forget_everything_cancelled,
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+                if (erased) recreate()
+            }
+        }, "oyna-forget").start()
     }
 
     override fun onDestroy() {

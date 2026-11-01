@@ -77,4 +77,8 @@
     <string name="decoder_fallback">Декодер отклонил %1$s; используется %2$s.</string>
     <string name="decoder_unsupported">Устройство не может воспроизвести поток. Выберите меньшее разрешение или H.264.</string>
     <string name="remote_input_description">Позволяет управлять экраном этого телефона через Oyna во время трансляции.</string>
+    <string name="forget_everything">Забыть всё…</string>
+    <string name="forget_everything_confirm">Будут удалены удостоверение Oyna этого телефона, все сопряжения и все настройки; приложение вернётся к первому запуску. На других устройствах останется устаревшая запись об этом телефоне, пока вы не удалите её там.</string>
+    <string name="forget_everything_done">Всё забыто</string>
+    <string name="forget_everything_cancelled">Ничего не удалено</string>
 </resources>

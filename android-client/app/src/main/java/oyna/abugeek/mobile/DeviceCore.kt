@@ -56,7 +56,17 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
         return cipher.doFinal(sealed, IV_LENGTH, sealed.size - IV_LENGTH)
     }
 
-    override fun authenticate(reason: String) {
+    override fun authenticate(reason: String) = authenticate(reason, reuseGrace = true)
+
+    /**
+     * Asks for the unlock, or reuses a recent one.
+     *
+     * `reuseGrace = false` is for destructive actions: "Forget everything" must
+     * prove the person is here even if a session unlocked the store a minute
+     * ago. The grace exists so reconnects do not prompt, not so a wipe can ride
+     * on one.
+     */
+    fun authenticate(reason: String, reuseGrace: Boolean) {
         if (DeviceCore.skipUnlockForRig) {
             Log.w(TAG, "unlock skipped for the test rig")
             return
@@ -68,7 +78,7 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
         // rule: long enough to be usable, short enough that a phone left on a
         // table is not a permanent key.
         val now = System.currentTimeMillis()
-        if (now - lastUnlockAt < UNLOCK_GRACE_MS) {
+        if (reuseGrace && now - lastUnlockAt < UNLOCK_GRACE_MS) {
             Log.i(TAG, "unlock reused ($reason)")
             return
         }
@@ -121,6 +131,13 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
     private var lastUnlockAt: Long
         get() = DeviceCore.unlockTimestamp
         set(value) { DeviceCore.unlockTimestamp = value }
+
+    /** Deletes the wrapping key. The sealed stores become unreadable even if a
+     * copy survives somewhere. */
+    fun deleteWrappingKey() {
+        runCatching { keyStore.deleteEntry(ALIAS) }
+            .onFailure { Log.w(TAG, "could not delete the wrapping key: $it") }
+    }
 
     private fun loadOrCreateKey(): SecretKey {
         (keyStore.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
@@ -204,6 +221,42 @@ object DeviceCore {
                 Log.i(TAG, "device core opened as ${it.thisDevice().name}")
             }
         }
+    }
+
+    /**
+     * Deletes everything this app keeps about its identity, after a fresh
+     * presence check (plan 14 D).
+     *
+     * Order matters: close the cores, delete the sealed stores, delete the
+     * Android Keystore wrapping key (so a recovered file would still be
+     * useless), then the preferences that remember the host and the chosen
+     * quality. Returns false when the person cancelled the unlock; nothing is
+     * deleted in that case.
+     */
+    fun forgetEverything(context: Context): Boolean {
+        val keyStore = AndroidPlatformKeyStore()
+        try {
+            keyStore.authenticate("Forget this phone's Oyna identity, pairings and settings", reuseGrace = false)
+        } catch (denied: KeyStoreFailure) {
+            Log.i(TAG, "forget everything cancelled: ${denied.message}")
+            return false
+        }
+        synchronized(this) {
+            core = null
+            roomCore = null
+        }
+        context.filesDir.resolve("device").deleteRecursively()
+        context.filesDir.resolve("room").deleteRecursively()
+        keyStore.deleteWrappingKey()
+        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            .takeIf { it.containsAlias("oyna-host-identity-v2") }
+            ?.deleteEntry("oyna-host-identity-v2") }
+        for (name in listOf("oyna_connect", "stream_quality", "oyna_pairing")) {
+            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+        unlockTimestamp = 0
+        Log.i(TAG, "forget everything: identity, pairings, keys and settings deleted")
+        return true
     }
 
     /**

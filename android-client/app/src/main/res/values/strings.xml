@@ -77,4 +77,8 @@
     <string name="decoder_fallback">Decoder rejected %1$s; using %2$s instead.</string>
     <string name="decoder_unsupported">This device cannot play the selected stream. Choose a lower resolution or H.264.</string>
     <string name="remote_input_description">Lets a person watching this phone through Oyna tap and swipe on it. Only active while you are sharing your screen.</string>
+    <string name="forget_everything">Forget everything…</string>
+    <string name="forget_everything_confirm">This deletes this phone’s Oyna identity, every pairing and all saved settings, and puts the app back to first run. Other devices keep a stale entry for this phone until you remove it there.</string>
+    <string name="forget_everything_done">Everything forgotten</string>
+    <string name="forget_everything_cancelled">Nothing was deleted</string>
 </resources>

@@ -115,6 +115,24 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-01 (plan 14 D on Android: forget everything)
+
+The phone now has the missing half of plan 14 D, and the rig check passed:
+Connect screen -> "Забыть всё…" -> confirmation that names what is deleted and
+the stale entry other devices keep -> a **fresh** biometric unlock (the 5-minute
+reuse that stops reconnect prompts is bypassed for a wipe) -> delete the device
+and room stores, the Android Keystore wrapping key, the host-mode TLS key and
+the three preference files -> the app returns to first run.
+
+Rig proof: `docs/verification/data/phase-1/rig/android-forget-everything.jpg`
+(address empty, no remembered host), and the log line
+`forget everything: identity, pairings, keys and settings deleted`.
+`run-as … ls files` shows only `profileInstalled` afterwards.
+
+The Mac's trusted-devices list still names the phone; that is the documented
+trade-off in the confirmation text (another device cannot edit a list it is not
+connected to). Removing it there is the next manual step for the owner.
+
 ### 2026-11-01 (late: quality stuck at 540p, and what was really wrong)
 
 The owner saw `960x540@30` long after the link recovered. Two separate causes:
