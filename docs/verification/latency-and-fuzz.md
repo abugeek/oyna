@@ -129,7 +129,7 @@ DEVICE_ID=... HOST=192.168.1.4 PORT=5901 \
   bash scripts/smoke-ios-real-device.sh
 ```
 
-This builds and installs through `docs/ios-client/run-device.sh`, then copies the
+This builds and installs through `ios-client/run-device.sh`, then copies the
 app's `Documents/stream-metrics.json` back and fails when no frames decoded or
 no transport was negotiated.
 

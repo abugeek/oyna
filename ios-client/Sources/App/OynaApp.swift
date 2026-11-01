@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct OynaMobileApp: App {
+struct OynaApp: App {
 
     var body: some Scene {
         WindowGroup {

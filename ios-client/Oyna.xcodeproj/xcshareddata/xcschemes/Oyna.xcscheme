@@ -15,10 +15,10 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "8BD0C0DCD2F4CE12DABB9A5F"
-               BuildableName = "OynaMobile.app"
-               BlueprintName = "OynaMobile"
-               ReferencedContainer = "container:OynaMobile.xcodeproj">
+               BlueprintIdentifier = "8B2D81CBB38A8D2B2EF76F6F"
+               BuildableName = "Oyna.app"
+               BlueprintName = "Oyna"
+               ReferencedContainer = "container:Oyna.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -32,10 +32,10 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "8BD0C0DCD2F4CE12DABB9A5F"
-            BuildableName = "OynaMobile.app"
-            BlueprintName = "OynaMobile"
-            ReferencedContainer = "container:OynaMobile.xcodeproj">
+            BlueprintIdentifier = "8B2D81CBB38A8D2B2EF76F6F"
+            BuildableName = "Oyna.app"
+            BlueprintName = "Oyna"
+            ReferencedContainer = "container:Oyna.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -44,10 +44,10 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "4B9FC94D4CA006A39931BD9D"
-               BuildableName = "OynaMobileUITests.xctest"
-               BlueprintName = "OynaMobileUITests"
-               ReferencedContainer = "container:OynaMobile.xcodeproj">
+               BlueprintIdentifier = "83CB20AAB8090879AF2D18AE"
+               BuildableName = "OynaUITests.xctest"
+               BlueprintName = "OynaUITests"
+               ReferencedContainer = "container:Oyna.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -68,10 +68,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "8BD0C0DCD2F4CE12DABB9A5F"
-            BuildableName = "OynaMobile.app"
-            BlueprintName = "OynaMobile"
-            ReferencedContainer = "container:OynaMobile.xcodeproj">
+            BlueprintIdentifier = "8B2D81CBB38A8D2B2EF76F6F"
+            BuildableName = "Oyna.app"
+            BlueprintName = "Oyna"
+            ReferencedContainer = "container:Oyna.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -85,10 +85,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "8BD0C0DCD2F4CE12DABB9A5F"
-            BuildableName = "OynaMobile.app"
-            BlueprintName = "OynaMobile"
-            ReferencedContainer = "container:OynaMobile.xcodeproj">
+            BlueprintIdentifier = "8B2D81CBB38A8D2B2EF76F6F"
+            BuildableName = "Oyna.app"
+            BlueprintName = "Oyna"
+            ReferencedContainer = "container:Oyna.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

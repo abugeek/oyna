@@ -7,7 +7,7 @@
 
 ## 1. Who Is on the LAN (Trust Boundary)
 
-Oyna streams desktop and mobile screens, audio, input, clipboard text, and file chunks across a local network. A session connects a **host** (`crates/windows-host/`, `crates/rfb-protocol/src/server.rs`, `macos-host/`, `android-client/.../ScreenHostService.kt`) and a **viewer** (`src-tauri/`, `apple-client-core/`, `macos-client/`, `docs/ios-client/`, `android-client/.../StreamClient.kt`).
+Oyna streams desktop and mobile screens, audio, input, clipboard text, and file chunks across a local network. A session connects a **host** (`crates/windows-host/`, `crates/rfb-protocol/src/server.rs`, `macos-host/`, `android-client/.../ScreenHostService.kt`) and a **viewer** (`src-tauri/`, `apple-client-core/`, `macos-client/`, `ios-client/`, `android-client/.../StreamClient.kt`).
 
 **The LAN is untrusted.** Any device on the same Wi-Fi or Ethernet segment (shared office, classroom, hotel, or home LAN with an untrusted IoT/guest device) can:
 

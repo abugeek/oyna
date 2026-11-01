@@ -342,7 +342,7 @@ What changed from the plan while building it, in the order it was built.
   platform without a TLS exporter can still compute the upgrade binding.
   Android and iOS upgrade a long code to device identities, then use device TLS
   on later connections.
-- **iOS app adoption.** `docs/ios-client` now uses `apple-client-core` for
+- **iOS app adoption.** `ios-client` now uses `apple-client-core` for
   device TLS, pairing, trust sync, approvals and the long-code upgrade. It
   builds for the iOS Simulator with the shared core and transport libraries.
 - **Hardware pass (M9).** The Android room host accepts core TLS sessions and

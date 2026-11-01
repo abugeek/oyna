@@ -87,7 +87,7 @@ Plaintext paths that rule 1 removes:
   (`src-tauri/src/stream_client.rs` ~lines 1012–1027).
 - Android viewer: "no trusted-device session; trying the plain protocol"
   (`android-client/.../StreamClient.kt:784`).
-- iOS viewer: plain transport path (`docs/ios-client/Sources/Connection/HostTransport.swift`),
+- iOS viewer: plain transport path (`ios-client/Sources/Connection/HostTransport.swift`),
   "legacy UDP remains explicitly unauthenticated" (`StreamEngine.swift:87`).
 - Windows host: plain service when started without `pairing_key_file` or a
   device runtime (`crates/windows-host/src/host.rs`).
@@ -121,7 +121,7 @@ New: `docs/security/threat-model.md` (expanded from the table above at S9),
 `macos-host/App/Resources/LoginWindow/oyna-lw-net.sb` (sandbox profile).
 
 Modified: `src-tauri/src/stream_client.rs` (S1 only); `android-client/.../StreamClient.kt`;
-`docs/ios-client/Sources/Connection/{HostTransport, StreamEngine}.swift`;
+`ios-client/Sources/Connection/{HostTransport, StreamEngine}.swift`;
 `crates/windows-host/src/host.rs`; `macos-host/Sources/OynaHost/{main, Server}.swift`
 (S2, until the Swift host is deleted); plan 02 helper design (split);
 `docs/packaging.md` (Windows signing).
