@@ -919,8 +919,12 @@ class StreamClient(
             val datagram = udpSocket
             val receiver = udpReceiver
             // A device session uses the TLS exporter values; a long-code session
-            // uses the token and the nonce the host chose in the ack.
-            val token = pairing?.token ?: coreMediaSecret
+            // uses the token and the nonce the host chose in the ack. The
+            // device values win: a stale pairing record must never shadow the
+            // keys this connection actually negotiated (the host rejected every
+            // sealed NACK when it did, which collapsed the bitrate and forced
+            // TCP — rig, 2026-11-01).
+            val token = coreMediaSecret ?: pairing?.token
             val nonce = coreMediaNonce ?: lastSessionNonce
             if (receiver != null && nonce != null && token != null) {
                 // The receiver was built before the hello; key it for this session before
@@ -928,7 +932,12 @@ class StreamClient(
                 if (!receiver.useSessionKeys(token, nonce)) {
                     throw IOException("could not key the media receiver for this session")
                 }
-                Log.i(TAG, "OYN2 media uses a per-session key")
+                Log.i(
+                    TAG,
+                    "OYN2 media uses a per-session key (device=${coreMediaSecret != null} " +
+                        "pairingToken=${pairing?.token != null} nonce=${coreMediaNonce != null || lastSessionNonce != null} " +
+                        "uplinkNack=$udpUplinkNack)",
+                )
             }
             if (datagram != null && receiver != null) {
                 udpJob = scope.launch { udpLoop(datagram, receiver) }
@@ -1079,7 +1088,10 @@ class StreamClient(
         udpSourcePort = if (udpTransport && payload.size >= 24) u16(payload, 22) else 0
         // Byte 24 bit 0: the host reads sealed NACK datagrams. Only paired
         // sessions can seal them; older hosts send a 24-byte ACK.
-        udpUplinkNack = udpTransport && pairing != null && udpSourcePort != 0 &&
+        // Sealed NACKs are possible on a device-TLS session as well: its keys
+        // come from the exporter, not from a pairing token.
+        udpUplinkNack = udpTransport && (coreMediaSecret != null || pairing != null) &&
+            udpSourcePort != 0 &&
             payload.size > UPLINK_FLAGS_OFFSET &&
             (payload[UPLINK_FLAGS_OFFSET].toInt() and UPLINK_NACK) != 0
         // Byte 24 bit 1: media is sealed with a per-session key and the 16-byte nonce follows.

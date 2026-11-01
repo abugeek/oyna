@@ -42,6 +42,11 @@ impl UplinkThread {
     }
 }
 
+/// Shortest datagram that can be ours. A NAT keepalive or stray probe is a
+/// byte or two; anything this size or larger is a peer speaking OYN2 and a
+/// failure to authenticate it is a real uplink rejection.
+const MIN_UPLINK_DATAGRAM: usize = 8;
+
 fn uplink_loop(
     socket: &UdpSocket,
     mut opener: UplinkOpener,
@@ -62,8 +67,16 @@ fn uplink_loop(
                             break;
                         }
                     }
-                    Err(_) => {
-                        stats.uplink_rejected.fetch_add(1, Ordering::Relaxed);
+                    Err(_error) => {
+                        // Datagrams shorter than an OYN2 header are not ours:
+                        // NAT keepalives and stray probes arrive on the sender
+                        // port, and counting them as rejected NACKs sent the
+                        // rig chasing a key mismatch that did not exist. Only
+                        // a datagram that named a session and failed
+                        // authentication is an uplink failure.
+                        if length >= MIN_UPLINK_DATAGRAM {
+                            stats.uplink_rejected.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                 }
             }

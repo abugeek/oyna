@@ -420,7 +420,9 @@ fn authenticated_sender_answers_sealed_udp_nacks_once() {
     assert_eq!(retransmits(&sink), 1);
     let stats = sender.stats();
     assert_eq!(stats.uplink_nacks, 1);
-    assert_eq!(stats.uplink_rejected, 3);
+    // The 1-byte punch is a NAT probe and is ignored; the plaintext NACK and
+    // the duplicate sealed copy are real uplink failures.
+    assert_eq!(stats.uplink_rejected, 2);
     assert_eq!(stats.retransmits, 1);
 }
 

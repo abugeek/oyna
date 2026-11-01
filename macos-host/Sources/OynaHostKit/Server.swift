@@ -727,6 +727,10 @@ final class ClientSession {
             startUDPSender(hello: hello, bitrate: bitrate)
         }
         let udpActive = udpSourcePort != nil
+        // Which key the uplink opener got decides whether a viewer's sealed
+        // NACKs authenticate. A mismatch is invisible in the UI (repairs just
+        // never happen and the ABR collapses), so say it once per stream.
+        log("OYN2 uplink: sessionKeys=\(proxyMediaSecret != nil) token=\(mediaToken != nil) flags=\(udpUplinkFlags)")
         activeResolutionPercent = scale
         activeBitrateKbps = bitrate
 
