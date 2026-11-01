@@ -236,13 +236,15 @@ public final class CoreDevice: @unchecked Sendable {
             } catch {
                 throw CoreDeviceError.core("\(error)")
             }
-        } catch CoreError.KeyStore {
+        } catch CoreError.KeyStore(let message) {
             // The store opened but could not unseal this file: the identity
             // was sealed with the other store (the login-window helper's
             // root-owned identity is file-sealed by design). Try the file
             // fallback before reporting it unusable.
             guard keychainWorks else {
-                throw CoreDeviceError.keyStore("the identity cannot be unsealed by the file key store")
+                // The file store was already the primary; there is nothing
+                // else to try, so report what it actually said.
+                throw CoreDeviceError.keyStore(message)
             }
             let fallback = FileKeyStore(directory: directory)
             FileHandle.standardError.write(

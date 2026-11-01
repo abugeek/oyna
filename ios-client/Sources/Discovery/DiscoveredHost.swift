@@ -1,9 +1,65 @@
 import Foundation
+import OynaStreamCore
 
+/// One `_oyna._tcp` advertisement, as a list row.
+///
+/// A stranger's record carries only `rid`, `role`, `state` and `ver`, so the
+/// row shows the neutral label the host advertises. A device this app trusts
+/// resolves `rid` (today's or yesterday's) to the real name and key.
 struct DiscoveredHost: Identifiable, Equatable, Sendable {
     let id: String
+    /// The service instance name, e.g. "Mac · 7F2K".
     let name: String
     let serviceName: String
     let domain: String
-    let paired: Bool
+    let advertisement: HostAdvertisement
+    /// The trusted device behind `rid`, when this app already trusts the host.
+    let resolvedName: String?
+    let resolvedKey: Data?
+
+    /// What the row calls this host.
+    var displayName: String {
+        resolvedName ?? name
+    }
+
+    /// Whether the host is one of this app's trusted devices.
+    var paired: Bool {
+        resolvedKey != nil
+    }
+
+    /// The second line: trust and role, never a guess about the owner.
+    var detail: String {
+        if advertisement.needsPermission {
+            return "Needs a permission on the Mac"
+        }
+        if paired {
+            return advertisement.isLoginWindow ? "At the login window" : "Trusted"
+        }
+        return advertisement.isLoginWindow ? "At the login window" : "Found nearby"
+    }
+
+    /// Maps matching hosts together: the login-window helper and the
+    /// user-session host of one Mac resolve to the same trusted key.
+    var groupingKey: String {
+        if let resolvedKey {
+            return resolvedKey.base64EncodedString()
+        }
+        return advertisement.rid?.base64EncodedString() ?? id
+    }
+
+    /// The device store used only to resolve `rid`s. `try?` and not `.shared`:
+    /// a store that cannot open (a simulator build without a Keychain
+    /// entitlement, for instance) must leave every row neutral, never crash
+    /// the list.
+    private nonisolated(unsafe) static let device: CoreDevice? = try? CoreDevice()
+
+    static func resolve(_ advertisement: HostAdvertisement) -> (name: String?, key: Data?) {
+        guard let rid = advertisement.rid,
+              let device,
+              let trusted = device.resolveAdvertisingRid(rid)
+        else {
+            return (nil, nil)
+        }
+        return (trusted.name, trusted.publicKey)
+    }
 }

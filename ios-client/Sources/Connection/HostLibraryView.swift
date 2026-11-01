@@ -34,7 +34,7 @@ struct HostLibraryView: View {
                     session.selectDiscovered(host)
                     showsAddress = true
                 }) {
-                    DeviceRow(name: host.name, detail: "Found nearby")
+                    DeviceRow(name: host.displayName, detail: host.detail)
                 }
             }
             if session.discovery.hosts.isEmpty {

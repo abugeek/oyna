@@ -214,13 +214,24 @@ async fn a_paired_device_is_served_without_pairing_again() {
     );
     assert_eq!(paired.device_id, host_identity);
 
-    let trusted = keystore::list_devices(acceptor.runtime()).expect("host trust store");
-    assert!(
-        trusted
+    // The host answers the comparison and then writes the peer, so the client
+    // can return before the store lands (seen as a 2-in-60 flake). Wait for it
+    // instead of assuming the order; the assertion is unchanged.
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let trusted = keystore::list_devices(acceptor.runtime()).expect("host trust store");
+        if trusted
             .iter()
-            .any(|device| device.name == "Windows test viewer"),
-        "the host stored the viewer: {trusted:?}"
-    );
+            .any(|device| device.name == "Windows test viewer")
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host stored the viewer: {trusted:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 
     // 2. Reconnect as a trusted device: TLS, hello, ack, video.
     let stream = TcpStream::connect(("127.0.0.1", port))

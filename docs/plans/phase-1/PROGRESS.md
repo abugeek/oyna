@@ -155,6 +155,29 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (plan 14 PR2 on iOS: a stranger's row is neutral, a trusted one resolves)
+
+The iOS viewer's Bonjour list showed whatever TXT said, including the old
+personal `name`. It now parses only `rid`/`role`/`state`/`ver`
+(`HostAdvertisement` in `apple-client-core`, three tests) and resolves `rid`
+against this device's trust store: a trusted host shows its stored name, the
+logo key and "Trusted" (or "At the login window" for the helper), a stranger
+shows the neutral label and "Found nearby", and `state=noaccess` says "Needs a
+permission on the Mac".
+
+Verified in the simulator: the list now reads **"Mac · JDBW — Found nearby"**
+instead of a personal name. Screenshot:
+`docs/verification/data/phase-1/rig/ios-simulator-neutral-label.jpg`.
+Resolution itself is not shown in that screenshot because the simulator has not
+paired with this Mac (its store holds no advertising key), and pairing needs a
+person to accept the comparison.
+
+Also fixed on the way: the app used to call `CoreDevice.shared` from discovery,
+and on a build without a Keychain entitlement that helper `fatalError`s at
+launch. Discovery now holds a `try? CoreDevice()` and leaves rows neutral when
+the store cannot open; `CoreDevice` also reports the real file-store error
+instead of a misleading one when the Keychain fallback is impossible.
+
 ### 2026-11-02 (plan 02 M2 finished on the mechanism: trust, shared advertising, file keystore)
 
 The daemon could install the agent; nothing trusted anybody. Now both halves
