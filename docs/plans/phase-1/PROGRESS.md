@@ -50,7 +50,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 | Status | Milestone | Commit | Note |
 |---|---|---|---|
-| [x] | 09-M1 Windows host on crates/host | | `crates/host` (`oyna-host-engine`) owns admission, the OYN1 session, OYN2/ABR, capabilities and the parameter-set repair behind backend traits; `windows-host` is now `HostArgs` + Windows backends and is unchanged on the wire. 21 engine tests run on macOS; Windows-only code cross-checks for a Windows target. |
+| [x] | 09-M1 Windows host on crates/host | | `crates/host` (`oyna-host-engine`) owns admission, the OYN1 session, OYN2/ABR, capabilities and the parameter-set repair behind backend traits; `windows-host` is now `HostArgs` + Windows backends and is unchanged on the wire. 21 engine tests run on macOS and again on the Windows PC (`cargo test --release -p oyna-host-engine -p oyna-windows-host`: 21 + 18 pass), so the extraction is verified on the platform it came from. |
 | [ ] | 09-M2 ingest + clock | | |
 | [ ] | 09-M3 encode | | |
 | [ ] | 09-M4 transport | | |
