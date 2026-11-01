@@ -21,6 +21,13 @@ final class PairingWindowController {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
+
+    /// Closes the window because the offer is no longer live (answered, or
+    /// expired). Safe to call when nothing is showing.
+    func close() {
+        window?.close()
+        window = nil
+    }
 }
 
 @MainActor

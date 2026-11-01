@@ -36,6 +36,12 @@ public final class AppPrompter: HostPrompter {
     /// app can raise itself in front of whatever is on screen.
     public var willPrompt: (() -> Void)?
 
+    /// Called on the main thread after a pairing comparison is answered. The
+    /// app closes its "Ready to pair" window here: the offer has been used, so
+    /// leaving the countdown on screen says an offer is still open when it is
+    /// not (seen on the rig, 2026-11-01).
+    public var didAnswerPairing: ((Bool) -> Void)?
+
     /// Serialises questions. Held by the asking thread for the whole wait, so a
     /// second pairing request blocks rather than stacking a second alert.
     private let promptOrder = NSLock()
@@ -58,8 +64,12 @@ public final class AppPrompter: HostPrompter {
             log("auto-accepting pairing from \(peer)")
             return .accept
         }
-        return ask(timeout: pairingTimeout) { self.willPrompt?(); return self.pairingAlert(confirmation, peer: peer) } == true
-            ? .accept : .reject
+        let accepted = ask(timeout: pairingTimeout) {
+            self.willPrompt?()
+            return self.pairingAlert(confirmation, peer: peer)
+        } == true
+        didAnswerPairing?(accepted)
+        return accepted ? .accept : .reject
     }
 
     public func viewerRequest(peer: String) -> ViewerDecision {

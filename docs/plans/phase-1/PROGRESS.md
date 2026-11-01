@@ -115,6 +115,39 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-01 (evening: the Swift host end to end, and the Android presenter)
+
+With someone at the keyboard the Swift menu-bar host served the Honor live:
+`trusted device dev#161b8b ... connected (control=true)`,
+`device permissions already decided by the trusted-device list; not asking
+again`, `streaming 1920x1080 H.264 @ 60 fps ... UDP/OYN2`, Opus audio over
+OYN2, and the phone showing the real desktop. That closes the three A5 fixes
+(stale prompt, emblem, notice-before-ack) and the core deadlock on the rig.
+
+The rig also exposed **four Android presenter defects**, all fixed:
+
+1. **Black screen after the first session** was the core deadlock; the phone
+   reconnects into a hung handshake. Fixed in `crates/core` (see above).
+2. **Fingerprint sheet ten times in a row.** The phone's keystore asked on
+   every trust operation, and a flaky first connect meant many operations.
+   `AndroidPlatformKeyStore.authenticate` now reuses a successful unlock for
+   five minutes (sudo's rule), so a launch asks once.
+3. **Broken stream toolbar.** The buttons were children of a `MATCH_PARENT`
+   row anchored `END`, which `FrameLayout` ignores: the labels overlapped each
+   other and the status line, and "Отключиться" was laid out as a one-character
+   column 850 px tall. The status line and toolbar now share a top bar, both
+   rows scroll horizontally, and the primary row uses compact glyphs
+   (`1:1`, keyboard, `✕`) with full spoken names.
+4. **Keyboard and system bars over the stream.** The connect screen left the
+   IME up; with `adjustNothing` it stayed for the whole session and pushed the
+   16:9 picture up. The stream activity now hides the IME and re-hides the
+   system bars after the first layout.
+
+Rig proof: `docs/verification/data/phase-1/rig/android-stream-1080p60.jpg`
+(1920x1080@60 over OYN2, `1:1 / keyboard / ✕` toolbar, status line clear).
+Note the old `android-rust-host-live.jpg` showed the same broken toolbar; it is
+superseded by this one.
+
 ### 2026-11-01 (session: the A5 rig check found four real bugs)
 
 Ran the first end-to-end pairing on the unlocked Mac with the Honor watching the

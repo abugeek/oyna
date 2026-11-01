@@ -35,6 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
         model.onViewersChanged = { [weak self] in self?.refreshBanner() }
         AppPrompter.shared.willPrompt = { NSApp.activate(ignoringOtherApps: true) }
+        // The offer is used up once the comparison is answered; leaving the
+        // countdown on screen implies an offer that no longer exists.
+        AppPrompter.shared.didAnswerPairing = { _ in
+            PairingWindowController.shared.close()
+        }
 
         if !probe.hasOnboarded {
             showOnboarding()
@@ -223,6 +228,12 @@ final class HostModel: ObservableObject {
         do {
             let expiry = try engine.openPairingOffer()
             PairingWindowController.shared.show(expiresAt: expiry)
+            // Close by itself when the two minutes run out, so the window never
+            // outlives the offer it describes.
+            let delay = max(0, expiry.timeIntervalSinceNow)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                PairingWindowController.shared.close()
+            }
         } catch {
             let alert = NSAlert()
             alert.messageText = "Could not start pairing"

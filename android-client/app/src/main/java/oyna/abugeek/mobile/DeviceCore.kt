@@ -61,6 +61,17 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
             Log.w(TAG, "unlock skipped for the test rig")
             return
         }
+        // One unlock covers a short burst of trust operations. Without this the
+        // core asks on every reconnect (it signs fresh introductions each
+        // session), and on a flaky link the phone put up the fingerprint sheet
+        // ten times in a row (rig, 2026-11-01). Five minutes matches sudo's
+        // rule: long enough to be usable, short enough that a phone left on a
+        // table is not a permanent key.
+        val now = System.currentTimeMillis()
+        if (now - lastUnlockAt < UNLOCK_GRACE_MS) {
+            Log.i(TAG, "unlock reused ($reason)")
+            return
+        }
         val activity = DeviceCore.activity()
         if (activity == null) {
             // Background host service or no visible screen: the Keystore key
@@ -103,7 +114,13 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
         if (!verified) {
             throw KeyStoreFailure.Denied()
         }
+        lastUnlockAt = System.currentTimeMillis()
     }
+
+    /** Process-wide, so every keystore instance sees the same grace window. */
+    private var lastUnlockAt: Long
+        get() = DeviceCore.unlockTimestamp
+        set(value) { DeviceCore.unlockTimestamp = value }
 
     private fun loadOrCreateKey(): SecretKey {
         (keyStore.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
@@ -132,6 +149,8 @@ class AndroidPlatformKeyStore : PlatformKeyStore {
     }
 
     private companion object {
+        /** How long one successful unlock is reused, in milliseconds. */
+        const val UNLOCK_GRACE_MS = 5 * 60 * 1000L
         const val TAG = "OynaMobile"
         const val KEY_STORE = "AndroidKeyStore"
         const val ALIAS = "oyna-device-wrap-v1"
@@ -157,6 +176,10 @@ object DeviceCore {
     /** Debug rig only: `HostActivity --ez skipUnlock true` bypasses the presence prompt. */
     @Volatile
     var skipUnlockForRig: Boolean = false
+
+    /** When the last successful unlock happened, in wall-clock milliseconds. */
+    @Volatile
+    internal var unlockTimestamp: Long = 0
 
     @Volatile
     private var currentActivity: WeakReference<android.app.Activity>? = null

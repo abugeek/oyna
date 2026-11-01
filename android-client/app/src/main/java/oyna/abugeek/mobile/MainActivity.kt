@@ -33,6 +33,7 @@ import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import com.google.android.material.button.MaterialButton as Button
 import android.widget.CheckBox
@@ -256,13 +257,19 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(0x99000000.toInt())
             text = getString(R.string.status_connecting, host, port)
         }
-        root.addView(
+        // The status line and the toolbar share one top bar. Before this they
+        // were two children of the FrameLayout with overlapping bounds, so
+        // "Oyna Mobile / H.264 …" sat underneath the buttons.
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+        }
+        topBar.addView(
             statusView,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.START,
-            ).apply { setMargins(20.dp, 20.dp, 20.dp, 20.dp) },
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(20.dp, 12.dp, 20.dp, 0) },
         )
         // The latency probe's barcode starts in the top-left corner. Keep the
         // status text from covering it in diagnostic runs.
@@ -318,15 +325,18 @@ class MainActivity : ComponentActivity() {
             getString(if (pairingCode != null) R.string.pairing_on else R.string.pairing_symbol),
             getString(R.string.pairing_description),
         ) { showPairing() }
+        // Compact labels: three full words do not fit a phone width at any
+        // font scale, and a squeezed label is unreadable (2026-11-01). The
+        // spoken name stays in the content description.
         relativeButton = actionButton(
-            getString(R.string.relative_mode),
+            "1:1",
             getString(R.string.relative_mode_description),
         ) { toggleRelativeMode() }
         keyboardButton = actionButton(
-            getString(R.string.console_keyboard),
+            "⌨",
             getString(R.string.keyboard_description),
         ) { toggleKeyboard() }.apply {
-            textSize = 18f
+            textSize = 20f
         }
         audioButton = actionButton(
             getString(R.string.audio_on),
@@ -353,13 +363,24 @@ class MainActivity : ComponentActivity() {
         val primaryRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
             addView(relativeButton)
             addView(keyboardButton)
-            addView(actionButton(getString(R.string.console_disconnect), getString(R.string.console_disconnect)) { finish() })
+            // "✕" renders in every font; U+23FB (power) is missing on some
+            // Honor ROMs and left an empty pill (2026-11-01). The screen
+            // reader still says "Disconnect".
+            addView(actionButton("✕", getString(R.string.console_disconnect)) { finish() })
         }
         val optionalRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
             addView(pairingButton)
             addView(qualityButton)
             addView(audioButton)
@@ -369,17 +390,30 @@ class MainActivity : ComponentActivity() {
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.END
-            addView(primaryRow)
+            addView(android.widget.HorizontalScrollView(this@MainActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(primaryRow)
+            })
             addView(android.widget.HorizontalScrollView(this@MainActivity).apply {
                 isHorizontalScrollBarEnabled = true
                 addView(optionalRow)
             })
         }
-        root.addView(toolbar, FrameLayout.LayoutParams(
+        // WRAP_CONTENT, not MATCH_PARENT: a full-width row with Gravity.END is
+        // ignored by FrameLayout, which left the buttons at the left edge on
+        // top of the status text. A wrapping toolbar anchored top-end is what
+        // the layout always meant.
+        // MATCH_PARENT, so each row's HorizontalScrollView is the screen width
+        // and long labels scroll instead of running off the edge.
+        topBar.addView(toolbar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { setMargins(12.dp, 8.dp, 12.dp, 12.dp) })
+        root.addView(topBar, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.END,
-        ).apply { setMargins(12.dp, 12.dp, 12.dp, 12.dp) })
+            Gravity.TOP,
+        ))
         setContentView(root)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(toolbar) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars())
@@ -388,7 +422,18 @@ class MainActivity : ComponentActivity() {
         }
         updatePairingButton()
         hideSystemBars()
+        // The connect screen's fields leave the IME up. With
+        // `adjustNothing` the keyboard then sits over the stream for the whole
+        // session, shrinking the root and pushing the 16:9 picture up the
+        // screen (seen on the Honor, 2026-11-01: a black band above the
+        // desktop and the IME's "Клавиатура" toolbar across the top).
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         root.requestFocus()
+        root.post {
+            getSystemService(InputMethodManager::class.java)
+                ?.hideSoftInputFromWindow(root.windowToken, 0)
+            hideSystemBars()
+        }
 
         when (val view = surfaceView) {
             is TextureView -> view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -443,13 +488,25 @@ class MainActivity : ComponentActivity() {
     private fun actionButton(label: String, description: String, onClick: () -> Unit): Button =
         Button(this).apply {
             text = label
-            textSize = 14f
+            textSize = 13f
+            // One line, never squeezed: the row scrolls instead. On a 540 dpi
+            // phone the old wrap-content buttons overlapped each other and
+            // "Отключиться" was laid out as a one-character-wide column
+            // (2026-11-01).
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
             ConsoleStyle.button(this)
             contentDescription = description
-            minWidth = 48.dp
-            minHeight = 48.dp
-            setPadding(20.dp, 10.dp, 20.dp, 10.dp)
+            minWidth = 44.dp
+            minHeight = 40.dp
+            minimumWidth = 44.dp
+            minimumHeight = 40.dp
+            setPadding(12.dp, 6.dp, 12.dp, 6.dp)
             isFocusable = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                40.dp,
+            ).apply { marginStart = 4.dp }
             setOnClickListener { onClick() }
         }
 
