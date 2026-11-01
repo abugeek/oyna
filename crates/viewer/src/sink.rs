@@ -1,0 +1,265 @@
+//! What a shell receives from one session, and the trait it implements.
+//!
+//! Sessions push; the shell never polls. Every callback runs on a tokio worker
+//! thread of the caller's runtime, so an implementation must be cheap and must
+//! not block: copy the bytes into the presenter or an `mpsc` channel and
+//! return. A callback that panics takes the session down with it and
+//! `on_closed` is then not called.
+
+use oyna_protocol::AudioEncoding;
+use oyna_transport::codec::Codec;
+use serde::Deserialize;
+
+/// Where the session's video travels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum MediaTransport {
+    /// OYN1 over the reliable control connection.
+    #[default]
+    Tcp,
+    /// OYN2 over UDP, with FEC, NACK and receiver reports.
+    Udp,
+}
+
+impl MediaTransport {
+    /// Whether video is expected on the OYN1 connection.
+    #[must_use]
+    pub const fn is_tcp(self) -> bool {
+        matches!(self, Self::Tcp)
+    }
+}
+
+/// Coordinate space of absolute pointer events (`helloAck` byte 21).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum InputSpace {
+    /// The encoded video size; a Mac host streams pixels.
+    #[default]
+    VideoPixels,
+    /// The host's desktop points, which can be larger than the stream.
+    DesktopPoints,
+}
+
+/// What `helloAck` agreed to. Fixed for the life of the session.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StreamInfo {
+    /// Encoded width in pixels.
+    pub width: u16,
+    /// Encoded height in pixels.
+    pub height: u16,
+    /// Negotiated frame rate.
+    pub fps: u16,
+    /// The codec the host is encoding with.
+    pub codec: Codec,
+    /// Whether the control connection is TLS (device or pinned session).
+    pub encrypted: bool,
+    /// Where video travels.
+    pub media: MediaTransport,
+    /// Host display id, for a picker.
+    pub display_id: u32,
+    /// Host desktop size in points, as `helloAck` reported it.
+    pub point_width: f32,
+    /// Host desktop height in points, as `helloAck` reported it.
+    pub point_height: f32,
+    /// The space absolute pointer coordinates are in.
+    pub input_space: InputSpace,
+    /// The host's OYN2 sender port; `0` when the acknowledgement predates it.
+    pub udp_source_port: u16,
+    /// The host reads sealed UDP NACKs on that port.
+    pub uplink_nack: bool,
+}
+
+impl StreamInfo {
+    /// The transport name the Tauri client shows: `tcp`, `tls`, `udp` or
+    /// `tls+udp`.
+    #[must_use]
+    pub const fn transport_name(&self) -> &'static str {
+        match (self.encrypted, self.media) {
+            (true, MediaTransport::Tcp) => "tls",
+            (true, MediaTransport::Udp) => "tls+udp",
+            (false, MediaTransport::Udp) => "udp",
+            (false, MediaTransport::Tcp) => "tcp",
+        }
+    }
+
+    /// The width and height absolute pointer events should be scaled to.
+    ///
+    /// A host that reports desktop points wants input in that space, exactly as
+    /// `StreamDescription.inputWidth` in `apple-client-core` does.
+    #[must_use]
+    pub fn input_size(&self) -> (f32, f32) {
+        match self.input_space {
+            InputSpace::DesktopPoints if self.point_width > 0.0 && self.point_height > 0.0 => {
+                (self.point_width, self.point_height)
+            }
+            _ => (f32::from(self.width), f32::from(self.height)),
+        }
+    }
+}
+
+/// One encoded access unit, borrowed from the reader's buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccessUnit<'a> {
+    /// Presentation time in microseconds on the session's media epoch. TCP
+    /// carries it as `u64`; OYN2 frames carry a `u32` that this crate unwraps
+    /// across the 2^32 boundary, so the value only grows.
+    pub pts_us: u64,
+    /// An IDR or an AV1 keyframe. A decoder must not start on a delta frame.
+    pub keyframe: bool,
+    /// Annex-B (H.264/HEVC) or OBU (AV1) bytes for one access unit.
+    pub data: &'a [u8],
+}
+
+/// One audio packet, borrowed from the reader's buffer.
+///
+/// OYN1 audio carries PCM as one body and Opus as length-prefixed packets; one
+/// callback is made per Opus packet so a native player never has to split the
+/// body itself. OYN2 audio is always one Opus packet per callback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioPacket<'a> {
+    /// Presentation time in microseconds on the same epoch as video.
+    pub pts_us: u64,
+    /// Sample rate in Hz (48000 for both hosts).
+    pub sample_rate: u32,
+    /// Channel count (2 for both hosts).
+    pub channels: u8,
+    /// PCM or Opus.
+    pub encoding: AudioEncoding,
+    /// Samples per Opus frame from the OYN1 header; `0` when unknown (OYN2).
+    pub samples_per_frame: u16,
+    /// Interleaved little-endian `i16` PCM, or one Opus packet.
+    pub data: &'a [u8],
+    /// Frames the jitter buffer declared lost immediately before this one.
+    pub lost_before: u32,
+}
+
+/// One entry of the host's display list.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostDisplay {
+    /// Id a `select_display` control names.
+    pub id: u32,
+    /// Name for a picker.
+    #[serde(default)]
+    pub name: String,
+    /// Native width in pixels.
+    #[serde(default)]
+    pub width: u16,
+    /// Native height in pixels.
+    #[serde(default)]
+    pub height: u16,
+}
+
+/// The host's `capabilities` document, typed.
+///
+/// The JSON keys are frozen by the hosts (`CAPABILITIES_GOLDEN` in
+/// `crates/host`). Unknown keys and fields are ignored, so a newer host is not
+/// an error; a missing document is `None` from [`HostFeatures::parse`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+#[allow(clippy::struct_excessive_bools)] // mirrors the frozen JSON document
+pub struct HostFeatures {
+    /// Document version.
+    pub version: u32,
+    /// The host has a running audio source.
+    pub audio: bool,
+    /// `["pcm"]` or `["pcm", "opus"]`; empty when audio is off.
+    pub audio_codecs: Vec<String>,
+    /// Text clipboard is available.
+    pub clipboard: bool,
+    /// The host honours control 3 (set fps).
+    pub frame_rate_control: bool,
+    /// The host answers pings.
+    pub heartbeat: bool,
+    /// Displays the host can select.
+    pub displays: Vec<HostDisplay>,
+}
+
+impl HostFeatures {
+    /// Parse a capabilities payload. `None` when it is not JSON.
+    #[must_use]
+    pub fn parse(payload: &[u8]) -> Option<Self> {
+        serde_json::from_slice(payload).ok()
+    }
+
+    /// Whether the host encodes Opus.
+    #[must_use]
+    pub fn supports_opus(&self) -> bool {
+        self.audio && self.audio_codecs.iter().any(|codec| codec == "opus")
+    }
+
+    /// Whether the host sends PCM.
+    #[must_use]
+    pub fn supports_pcm(&self) -> bool {
+        self.audio && self.audio_codecs.iter().any(|codec| codec == "pcm")
+    }
+}
+
+/// Why a session stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CloseReason {
+    /// The shell called [`crate::SessionHandle::close`] (or dropped it).
+    Closed,
+    /// The host closed the connection at a frame boundary.
+    HostClosed,
+    /// The socket failed, or the host vanished mid-frame.
+    Disconnected(String),
+    /// The host sent bytes that are not OYN1.
+    Protocol(String),
+}
+
+impl CloseReason {
+    /// Whether no error is involved.
+    #[must_use]
+    pub const fn is_clean(&self) -> bool {
+        matches!(self, Self::Closed | Self::HostClosed)
+    }
+
+    /// The error text, when there is one.
+    #[must_use]
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Disconnected(detail) | Self::Protocol(detail) => Some(detail),
+            Self::Closed | Self::HostClosed => None,
+        }
+    }
+}
+
+impl std::fmt::Display for CloseReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Closed => formatter.write_str("the session was closed"),
+            Self::HostClosed => formatter.write_str("the host closed the session"),
+            Self::Disconnected(detail) => write!(formatter, "the connection was lost: {detail}"),
+            Self::Protocol(detail) => write!(formatter, "the host broke the protocol: {detail}"),
+        }
+    }
+}
+
+/// The shell's side of a session.
+///
+/// All methods have do-nothing defaults, so a shell implements the events it
+/// consumes. They are called from the session's reader tasks; see the module
+/// documentation for the blocking rule.
+pub trait SessionSink: Send + Sync {
+    /// The session is open and the host's geometry is known. Called once,
+    /// before any video, audio or capabilities callback.
+    fn on_info(&self, _info: &StreamInfo) {}
+
+    /// One encoded access unit, in decode order.
+    fn on_video(&self, _frame: AccessUnit<'_>) {}
+
+    /// One audio packet, on the same clock as video.
+    fn on_audio(&self, _packet: AudioPacket<'_>) {}
+
+    /// The host's clipboard text, after a read request or a change.
+    fn on_clipboard(&self, _text: &str) {}
+
+    /// A short message the host person should see (for example a failed
+    /// clipboard write on the host).
+    fn on_notice(&self, _text: &str) {}
+
+    /// The host's capabilities document, once per request and once at connect.
+    fn on_capabilities(&self, _features: &HostFeatures) {}
+
+    /// Called exactly once when the session ends, on the reader that noticed.
+    fn on_closed(&self, _reason: &CloseReason) {}
+}
