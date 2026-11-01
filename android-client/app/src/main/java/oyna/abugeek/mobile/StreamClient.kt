@@ -41,6 +41,7 @@ import kotlin.random.Random
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import uniffi.oyna_core_ffi.Core
+import uniffi.oyna_core_ffi.CoreException
 import uniffi.oyna_core_ffi.Permissions
 import uniffi.oyna_core_ffi.TlsSession
 
@@ -238,6 +239,14 @@ class StreamClient(
     }
 
     private class HostBusyException : IOException("host is already streaming to another client")
+
+    /**
+     * The host speaks device TLS but will not serve this device. Retrying is
+     * pointless until the person pairs, so the connection loop stops instead of
+     * reconnecting forever against a host that will keep refusing.
+     */
+    private class PairingRequiredException(message: String, cause: Throwable? = null) :
+        IOException(message, cause)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _status = MutableStateFlow("connecting to $host:$port")
@@ -672,6 +681,12 @@ class StreamClient(
                 if (currentCoroutineContext().isActive) {
                     _status.value = "disconnected; reconnecting"
                 }
+            } catch (notPaired: PairingRequiredException) {
+                Log.w(TAG, "pairing required", notPaired)
+                if (currentCoroutineContext().isActive) {
+                    _status.value = notPaired.message ?: "pair this device with the host"
+                }
+                break
             } catch (busy: HostBusyException) {
                 Log.w(TAG, "host busy")
                 if (currentCoroutineContext().isActive) {
@@ -780,6 +795,27 @@ class StreamClient(
                 socket = raw
                 secure = try {
                     CoreTls.connect(deviceCore, raw, pairing = false)
+                } catch (error: CoreException) {
+                    runCatching { raw.close() }
+                    socket = null
+                    // A trust or pairing refusal means the host is a
+                    // device-TLS host that does not know this phone. Falling
+                    // back to plaintext here is what produced a bare
+                    // "corrupt message" on the host and a useless retry loop
+                    // on the phone, so stop and say what to do instead.
+                    when (error) {
+                        is CoreException.Trust,
+                        is CoreException.Pairing,
+                        is CoreException.Offer ->
+                            throw PairingRequiredException(
+                                "pair this device with the host first",
+                                error,
+                            )
+                        else -> {
+                            Log.i(TAG, "no trusted-device session; trying the plain protocol", error)
+                            null
+                        }
+                    }
                 } catch (error: Exception) {
                     Log.i(TAG, "no trusted-device session; trying the plain protocol", error)
                     runCatching { raw.close() }
