@@ -25,6 +25,10 @@ public final class HostAdvertiser: NSObject, NetServiceDelegate {
     private let deviceDirectory: URL?
     /// "Mac" on this host; the only platform word a stranger ever sees.
     private let platformWord: String
+    /// Seal/open the identity with the file key store. The login-window helper
+    /// and any `--file-keystore` host have no user Keychain; without this the
+    /// advertiser's short-lived `CoreDevice` would block on a Keychain call.
+    private let forceFileKeyStore: Bool
     private var service: NetService?
     private var thread: Thread?
 
@@ -32,12 +36,14 @@ public final class HostAdvertiser: NSObject, NetServiceDelegate {
         port: UInt16,
         role: String = "host",
         deviceDirectory: URL? = nil,
-        platformWord: String = "Mac"
+        platformWord: String = "Mac",
+        forceFileKeyStore: Bool = false
     ) {
         self.port = port
         self.role = role
         self.deviceDirectory = deviceDirectory
         self.platformWord = platformWord
+        self.forceFileKeyStore = forceFileKeyStore
     }
 
     public func start() {
@@ -78,7 +84,10 @@ public final class HostAdvertiser: NSObject, NetServiceDelegate {
             return (platformWord, nil)
         }
         do {
-            let device = try CoreDevice(dataDir: directory)
+            let device = try CoreDevice(
+                dataDir: directory,
+                forceFileKeyStore: forceFileKeyStore
+            )
             let code = try device.core.advertisingCode(platformWord: platformWord)
             let rid = code.rid.map { String(format: "%02x", $0) }.joined()
             return (code.label, rid)

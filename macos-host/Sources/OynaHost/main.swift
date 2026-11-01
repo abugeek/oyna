@@ -483,7 +483,8 @@ if options.mockStream == nil, !InputInjector.ensureAccessibility() {
 let advertiser = HostAdvertiser(
     port: options.port,
     role: options.loginWindow ? "loginwindow" : "host",
-    deviceDirectory: options.deviceDir.map { URL(fileURLWithPath: $0) }
+    deviceDirectory: options.deviceDir.map { URL(fileURLWithPath: $0) },
+    forceFileKeyStore: options.fileKeystore || options.loginWindow
 )
 advertiser.start()
 

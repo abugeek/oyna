@@ -466,7 +466,11 @@ final class ClientSession {
         settings.host = host.name
         settings.serviceName = host.serviceName
         settings.serviceDomain = host.domain
-        settings.paired = host.paired
+        // Plan 14 PR2 removed the TXT `security` key, so a scan can no longer
+        // say "pinned-tls13". Default to the secure transport: an old host is
+        // then refused with the explicit "old, insecure version" message, and
+        // choosing Compatibility stays a deliberate act, never a fallback.
+        settings.paired = true
         profileName = host.name
         pairingCode = ""
     }

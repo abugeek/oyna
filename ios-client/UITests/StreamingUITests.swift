@@ -7,20 +7,28 @@ final class StreamingUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = []
         app.launch()
-        // Nearby devices sit below any saved ones; scroll only until the mock appears.
-        // The row reads "<name>, Found nearby", so match on the name.
-        let host = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Oyna Paired Mock'")).firstMatch
+        // Nearby devices sit below any saved ones; scroll only until one appears.
+        // Plan 14 PR2: the row shows the host's neutral, rotating label
+        // ("Mac · 7F2K"), not a personal name, so match the hint instead.
+        let host = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Found nearby'")).firstMatch
         for _ in 0..<5 where !host.waitForExistence(timeout: 2) { app.swipeUp() }
         XCTAssertTrue(host.waitForExistence(timeout: 10), app.debugDescription)
+        // The label is "<service name>, Found nearby"; choosing it fills the
+        // address field with that service name.
+        let serviceName = host.label.components(separatedBy: ",").first ?? ""
+        XCTAssertFalse(serviceName.isEmpty)
         host.tap()
         // Choosing a nearby device opens "Connect by address" with it filled in.
         let address = app.textFields["hostAddress"]
         for _ in 0..<4 where !address.exists { app.swipeUp() }
-        XCTAssertEqual(address.value as? String, "Oyna Paired Mock")
+        XCTAssertEqual(address.value as? String, serviceName)
         let options = app.buttons["Connection options"]
         if !options.isHittable { app.swipeUp() }
         options.tap()
-        XCTAssertTrue(app.buttons.containing(NSPredicate(format: "label CONTAINS 'Connection security, Paired'")).firstMatch.exists)
+        let security = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Connection security'")).firstMatch
+        XCTAssertTrue(security.waitForExistence(timeout: 3), "no security row after tapping Connection options\n\(app.debugDescription)")
+        // The paired transport is the default; the label spells it out.
+        XCTAssertTrue(security.label.contains("Paired"), security.label)
     }
 
     func testPairedAudioClipboardDisplaysAndLandscape() throws {
@@ -54,14 +62,25 @@ final class StreamingUITests: XCTestCase {
         expectation(for: NSPredicate(format: "label BEGINSWITH 'Display 2'"), evaluatedWith: details)
         waitForExpectations(timeout: 10)
         app.buttons["More"].tap()
+        XCTAssertTrue(app.buttons["Pointer controls"].waitForExistence(timeout: 3), app.debugDescription)
         app.buttons["Pointer controls"].tap()
         let trackpad = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Trackpad mode'")).firstMatch
+        XCTAssertTrue(trackpad.waitForExistence(timeout: 3), app.debugDescription)
         trackpad.tap()
+        // The menu closes with an animation; tapping More before it finishes
+        // dismisses the old menu instead of opening a new one (seen twice).
+        XCTAssertTrue(app.buttons["Pointer controls"].waitForNonExistence(timeout: 2))
         let video = app.otherElements["remoteDisplay"]
         video.swipeRight()
         app.buttons["More"].tap()
+        if !app.buttons["Pointer controls"].waitForExistence(timeout: 2) {
+            app.buttons["More"].tap()
+        }
+        XCTAssertTrue(app.buttons["Pointer controls"].waitForExistence(timeout: 3), app.debugDescription)
         app.buttons["Pointer controls"].tap()
-        app.buttons["Scroll up"].tap()
+        let scroll = app.buttons["Scroll up"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 3), app.debugDescription)
+        scroll.tap()
         video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.7)
         video.pinch(withScale: 2, velocity: 1)
         XCTAssertTrue(app.buttons["Reset zoom"].waitForExistence(timeout: 3), app.debugDescription)
@@ -92,6 +111,27 @@ final class StreamingUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
         app.activate()
         XCTAssertTrue(app.staticTexts["decodedFrames"].waitForExistence(timeout: 15), app.debugDescription)
+        app.buttons["Disconnect"].tap()
+    }
+
+    /// A trusted session must keep decoding: no video stall, no reconnect,
+    /// for longer than the engine's 10 s video watchdog.
+    func testPairedSessionStaysLive() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--host", "127.0.0.1", "--port", "15908", "--codec", "h264", "--diagnostics", "--udp", "--accept-pairing", "--pair-device"]
+        app.launch()
+        let frames = app.staticTexts["decodedFrames"]
+        XCTAssertTrue(frames.waitForExistence(timeout: 20), app.debugDescription)
+        expectation(for: NSPredicate(format: "label != 'Decoded 0 frames' AND label != 'Decoded 1 frames'"), evaluatedWith: frames)
+        waitForExpectations(timeout: 15)
+        let first = frames.label
+        // Twenty seconds is twice the video watchdog; the mock clip loops, so
+        // the count must keep rising and the session must not reconnect.
+        sleep(20)
+        XCTAssertNotEqual(frames.label, first, "frames stopped arriving: \(frames.label)")
+        XCTAssertTrue(app.staticTexts["sessionDetails"].label.contains("Reconnects 0"),
+                      app.staticTexts["sessionDetails"].label)
         app.buttons["Disconnect"].tap()
     }
 

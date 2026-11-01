@@ -8,6 +8,9 @@ python3 - <<'PY'
 import socket
 for port in (15901, 15902, 15903, 15904, 15905, 15907, 15908, 15909):
     with socket.socket() as sock:
+        # Match what a server does: a port with connections in TIME_WAIT is
+        # free for the next listener.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try: sock.bind(('127.0.0.1', port))
         except OSError: raise SystemExit(f'Port {port} is in use. Stop the previous test fixture before running this suite.')
 PY
@@ -43,7 +46,8 @@ FIXTURE_PIDS+=("$!")
 FIXTURE_PIDS+=("$!")
 # Device-pairing fixture for the shipping pair-then-stream path. The long-code
 # host on 15903 stays for the core's paired integration test.
-"$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15908 --name "Oyna Device Mock" --device-dir "$FIXTURE_DIR/device-host" --pair-device --accept-pairing > ios-client/.build/verification/mock-device.log 2>&1 &
+# `--file-keystore`: the fixture identity must not wait on a Keychain prompt.
+"$HOST_BINARY" --mock-stream "$FIXTURE_DIR/video.h264" --codec h264 --fps 30 --port 15908 --name "Oyna Device Mock" --device-dir "$FIXTURE_DIR/device-host" --file-keystore --pair-device --accept-pairing > ios-client/.build/verification/mock-device.log 2>&1 &
 FIXTURE_PIDS+=("$!")
 python3 scripts/mock-oyn1-host.py "$FIXTURE_DIR/video.h264" 15909 --corrupt-once-at 60 > ios-client/.build/verification/mock-corrupt.log 2>&1 &
 FIXTURE_PIDS+=("$!")
