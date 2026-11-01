@@ -181,11 +181,11 @@ final class CoreListener {
                 return
             }
             guard device.allows(key, view: true, control: false) else {
-                log("device \(trusted.name) at \(peer) has no view permission")
+                log("device \(deviceTag(trusted.publicKey)) at \(peer) has no view permission")
                 return
             }
             let control = device.allows(key, view: false, control: true)
-            log("trusted device \(trusted.name) at \(peer) connected (control=\(control))")
+            log("trusted device \(deviceTag(trusted.publicKey)) at \(peer) connected (control=\(control))")
             let keys = try? session.sessionKeys()
             var sink: UUID?
             try bridge(

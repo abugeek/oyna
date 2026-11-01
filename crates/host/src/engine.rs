@@ -239,6 +239,20 @@ pub async fn run_with_shutdown(
     Ok(())
 }
 
+/// A short, stable tag for a device in logs: `dev#a1b2c3`.
+///
+/// Plan 13 rule 8 / plan 14 C: a log may say which device connected, never its
+/// name. Device names are personal ("Abdullah's iPhone") and log files travel
+/// in bug reports.
+fn device_tag(public_key: &[u8]) -> String {
+    // FNV-1a: this is a label, not a security boundary.
+    let mut hash: u32 = 2_166_136_261;
+    for byte in public_key {
+        hash = (hash ^ u32::from(*byte)).wrapping_mul(16_777_619);
+    }
+    format!("dev#{:06x}", hash & 0x00ff_ffff)
+}
+
 fn hex_fingerprint(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut output = String::with_capacity(bytes.len() * 2);
@@ -268,10 +282,10 @@ async fn handle_connection(
             Ok(Accepted::Session(session)) => {
                 let permissions = session.peer.permissions;
                 if !permissions.contains(Permissions::VIEW) {
-                    tracing::warn!(%peer, device = %session.peer.name, "trusted device may not view this screen");
+                    tracing::warn!(%peer, device = %device_tag(&session.peer.public_key), "trusted device may not view this screen");
                     return Err("the device lacks the view permission".to_string());
                 }
-                tracing::info!(%peer, device = %session.peer.name, "trusted device authenticated");
+                tracing::info!(%peer, device = %device_tag(&session.peer.public_key), "trusted device authenticated");
                 let view_only = !permissions.contains(Permissions::CONTROL);
                 // File sending is its own permission, and only a mutually
                 // authenticated device session can ask for it. A device without
@@ -302,7 +316,7 @@ async fn handle_connection(
             Ok(Accepted::Legacy(legacy)) => {
                 match &legacy.upgraded {
                     Some(device) => {
-                        tracing::info!(%peer, device = %device.name, "pairing code client upgraded to a device identity");
+                        tracing::info!(%peer, device = %device_tag(&device.public_key), "pairing code client upgraded to a device identity");
                     }
                     None => {
                         tracing::info!(%peer, "paired client authenticated with the pairing code");
@@ -326,7 +340,7 @@ async fn handle_connection(
                 .await
             }
             Ok(Accepted::Paired(device)) => {
-                tracing::info!(%peer, device = %device.name, "device paired");
+                tracing::info!(%peer, device = %device_tag(&device.public_key), "device paired");
                 Ok(())
             }
             Ok(Accepted::OneOff(one)) => {
