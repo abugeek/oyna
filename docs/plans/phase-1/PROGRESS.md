@@ -115,6 +115,27 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-01 (late: quality stuck at 540p, and what was really wrong)
+
+The owner saw `960x540@30` long after the link recovered. Two separate causes:
+
+1. **A NAT probe looked like a broken NACK path.** The host printed
+   `0 NACKs accepted, 3 datagrams rejected` every interval; the datagrams are
+   one byte (`00`) keepalives, not NACKs. Datagrams under 8 bytes are ignored
+   now and only a real auth failure counts. The phone's own stats show
+   `nack=0`, so repairs were never involved.
+2. **The adaptive policy persisted its own downgrade.** When the policy moved
+   geometry it wrote the new mode to preferences, so the next launch *started*
+   at 540p30 and had to climb back through a 120 s failed-mode backoff. Policy
+   choices are now in-memory only; the saved quality is the mode the person
+   asked for. The phone relaunched at `requesting H.264 1920x1080@60` and the
+   host logged `streaming 1920x1080 H.264 @ 60 fps ... UDP/OYN2`, with
+   `H.264 1920x1080@60 UDP media` on screen.
+
+Known weakness left for plan 11: the client ABR climbs one rung per ten clean
+samples with a 120 s backoff after a failed mode, so a rough patch can leave a
+lower mode for minutes even when the link is fine.
+
 ### 2026-11-01 (evening: the Swift host end to end, and the Android presenter)
 
 With someone at the keyboard the Swift menu-bar host served the Honor live:
@@ -434,7 +455,7 @@ now granted. The app starts by `launchd`, captures, advertises and listens on
 | Status | Milestone | Note |
 |---|---|---|
 | [~] | AX1 string resources | not started; the Mac app still has literals in code |
-| [~] | AX2 Mac names, announcements, keyboard | permission rows are one accessible element with a granted/not-granted value and a labelled Settings button; the session banner is one element with state plus buttons; viewer arrival, last viewer leaving, pause and resume are announced through VoiceOver; decorative icons are hidden from the reader. Still to do: the Xcode Accessibility Inspector audit and a VoiceOver-only run of pair/consent/revoke, which need an unlocked screen |
+| [~] | AX2 Mac names, announcements, keyboard | **Menu walk passed on the rig (2026-11-01):** VoiceOver read every menu item with its full text (`Pause Sharing`, `Pair a Device…`, `Trusted Devices…`, `Setup…`, `Quit Oyna Host`) and the owner reported no missing or wrong labels. Still owed: the Xcode Accessibility Inspector audit (zero warnings) and a VoiceOver-only run of pair / consent / revoke. | permission rows are one accessible element with a granted/not-granted value and a labelled Settings button; the session banner is one element with state plus buttons; viewer arrival, last viewer leaving, pause and resume are announced through VoiceOver; decorative icons are hidden from the reader. Still to do: the Xcode Accessibility Inspector audit and a VoiceOver-only run of pair/consent/revoke, which need an unlocked screen |
 | [x] | AX4 spoken emblem and digits | `EmblemSpeech` in the kit reads the six digits one at a time and names all four emblem slots from the design tables; the pairing prompt shows both the drawn emblem and the spoken sentence, so two people can pair by ear. 5 unit tests pin the design vector and the "short or unknown slot" behaviour |
 | [ ] | AX3 WinUI, AX5 text size / motion / contrast | not started; WinUI app does not exist yet |
 

@@ -868,7 +868,10 @@ class MainActivity : ComponentActivity() {
         policyTargetFps = mode.fps
         policyTargetBitrateKbps = mode.bitrateCapBps / 1_000
         policyHud = ""
-        StreamQuality.save(this, quality)
+        // Deliberately not saved: this is a mode for the current link, not a
+        // change to what the person asked for. Saving it made a brief bad
+        // patch permanent — the next launch started at 540p30 and took minutes
+        // to climb back (rig, 2026-11-01).
         updateQualityButton()
         Log.i("OynaMobile", "policy start ${mode.summary}")
     }
@@ -927,7 +930,7 @@ class MainActivity : ComponentActivity() {
                 codec = decision.mode.codec,
             ).normalized()
             policyStartMode = decision.mode
-            StreamQuality.save(this, quality)
+            // Not saved; see the note in `startPolicySession`.
             updateQualityButton()
             runOnUiThread { restartSession() }
             return
