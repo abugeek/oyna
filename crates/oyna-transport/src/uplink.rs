@@ -154,6 +154,42 @@ impl UplinkSealer {
         Ok(sealed)
     }
 
+    /// Seals one input payload (already encoded by the caller) for the host's
+    /// UDP sender port (plan 10). The host's opener returns it from
+    /// [`UplinkOpener::open_any`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the payload is too large or sealing fails.
+    pub fn seal_input(&mut self, payload: &[u8]) -> Result<Vec<u8>, UplinkError> {
+        let header = PacketHeader {
+            packet_type: PacketType::Input,
+            flags: 0,
+            session_id: self.session_id,
+            sequence: u32::try_from(self.counter & u64::from(u32::MAX)).unwrap_or(0),
+            frame_id: 0,
+            pts_us: 0,
+            frame_size: 0,
+            fragment_index: 0,
+            fragment_count: 0,
+            fec_group_id: 0,
+            fec_index: 0,
+            fec_data_count: 0,
+            fec_parity_count: 0,
+            payload_len: u16::try_from(payload.len())
+                .map_err(|_| PacketError::PayloadTooLarge(payload.len()))?,
+            frame_checksum: 0,
+        };
+        let plain = header.encode(payload)?;
+        let sealed = self.cipher.seal(
+            self.session_id,
+            self.nonce_base.wrapping_add(self.counter),
+            &plain,
+        )?;
+        self.counter = self.counter.wrapping_add(1);
+        Ok(sealed)
+    }
+
     /// Seals an already encoded NACK payload, as produced by
     /// [`encode_nack`] and handed to platform clients for the TCP path.
     ///
@@ -164,6 +200,15 @@ impl UplinkSealer {
         let request = decode_nack(payload)?;
         self.seal_nack(&request)
     }
+}
+
+/// One authenticated datagram from the viewer's uplink.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UplinkMessage {
+    /// A repair request for missing media.
+    Nack(NackRequest),
+    /// An encoded input batch (plan 10), handed to the host unchanged.
+    Input(Vec<u8>),
 }
 
 /// Host side: authenticates, de-duplicates, and rate-limits uplink NACKs.
@@ -221,23 +266,50 @@ impl UplinkOpener {
     /// Returns an error for unauthenticated, tampered, foreign, replayed,
     /// non-NACK, or rate-limited datagrams.
     pub fn open(&mut self, datagram: &[u8], now: Instant) -> Result<NackRequest, UplinkError> {
+        match self.open_any(datagram, now)? {
+            UplinkMessage::Nack(request) => Ok(request),
+            UplinkMessage::Input(_) => Err(UplinkError::UnexpectedType(PacketType::Input)),
+        }
+    }
+
+    /// Authenticates any uplink datagram the host understands (plan 10):
+    /// NACKs and input. Every message still passes the replay window; only
+    /// NACKs are rate-limited, because input is the point of the channel.
+    ///
+    /// # Errors
+    ///
+    /// [`UplinkError`] for an unauthenticated datagram, a wrong session, a
+    /// replayed counter, or a type this host does not read.
+    pub fn open_any(
+        &mut self,
+        datagram: &[u8],
+        now: Instant,
+    ) -> Result<UplinkMessage, UplinkError> {
         let (counter, plain) = self.cipher.open(self.session_id, datagram)?;
         let (header, payload) = PacketHeader::parse(&plain)?;
         if header.session_id != self.session_id {
             return Err(UplinkError::WrongSession(header.session_id));
         }
-        if header.packet_type != PacketType::Nack {
-            return Err(UplinkError::UnexpectedType(header.packet_type));
+        match header.packet_type {
+            PacketType::Nack => {
+                let mut request = decode_nack(payload)?;
+                if !self.replay.accept(counter) {
+                    return Err(UplinkError::Replay);
+                }
+                if !self.admit(now) {
+                    return Err(UplinkError::RateLimited);
+                }
+                request.pts_us = header.pts_us;
+                Ok(UplinkMessage::Nack(request))
+            }
+            PacketType::Input => {
+                if !self.replay.accept(counter) {
+                    return Err(UplinkError::Replay);
+                }
+                Ok(UplinkMessage::Input(payload.to_vec()))
+            }
+            other => Err(UplinkError::UnexpectedType(other)),
         }
-        let mut request = decode_nack(payload)?;
-        if !self.replay.accept(counter) {
-            return Err(UplinkError::Replay);
-        }
-        if !self.admit(now) {
-            return Err(UplinkError::RateLimited);
-        }
-        request.pts_us = header.pts_us;
-        Ok(request)
     }
 
     fn admit(&mut self, now: Instant) -> bool {

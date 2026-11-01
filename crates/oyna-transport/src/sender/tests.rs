@@ -460,3 +460,55 @@ fn rejects_bad_config() {
         .is_err()
     );
 }
+
+/// Plan 10: the host's sender hands authenticated input datagrams to the host
+/// loop, and a replayed copy is refused like a replayed NACK.
+#[test]
+fn authenticated_sender_surfaces_sealed_input_once() {
+    let token = [9u8; 32];
+    let sink = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    sink.set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let sender = ThreadedSender::new_authenticated(
+        SenderConfig {
+            session_id: 44,
+            peer: sink.local_addr().unwrap(),
+            target_bitrate_bps: 8_000_000,
+            data_shards: 4,
+            parity_shards: 1,
+            queue_frames: 4,
+            max_datagram_size: HEADER_SIZE + AUTH_OVERHEAD + 64,
+            heartbeat_interval: Duration::from_secs(60),
+        },
+        &token,
+    )
+    .unwrap();
+    let host = ("127.0.0.1", sender.local_port());
+
+    let mut sealer = crate::uplink::UplinkSealer::from_token(44, &token).unwrap();
+    let batch = [1u8, 0, 0, 0, 7, 0, 0, 2, 0x80, 0x01, 0x68, 0x01];
+    let datagram = sealer.seal_input(&batch).unwrap();
+    sink.send_to(&datagram, host).unwrap();
+    sink.send_to(&datagram, host).unwrap();
+
+    // The uplink thread is asynchronous; poll briefly.
+    let mut received = Vec::new();
+    for _ in 0..100 {
+        if let Some(payload) = sender.poll_input() {
+            received.push(payload);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(received, vec![batch.to_vec()], "one authenticated batch");
+    // The duplicate is dropped by the replay window, never surfaced twice.
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(sender.poll_input().is_none(), "a replay is not input");
+    let stats = sender.stats();
+    assert_eq!(stats.uplink_inputs, 1);
+    assert_eq!(stats.uplink_nacks, 0);
+    assert_eq!(
+        stats.uplink_rejected, 1,
+        "the replay is rejected, not applied"
+    );
+}

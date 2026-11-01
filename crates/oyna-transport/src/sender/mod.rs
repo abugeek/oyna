@@ -147,6 +147,8 @@ pub struct SenderStatsSnapshot {
     pub dscp_marked: bool,
     /// Authenticated NACK datagrams accepted from the client.
     pub uplink_nacks: u64,
+    /// Authenticated input datagrams accepted from the client (plan 10).
+    pub uplink_inputs: u64,
     /// Datagrams on the sender socket that were rejected (unauthenticated,
     /// replayed, malformed, or over the rate limit). The client's one-byte
     /// UDP punch lands here too.
@@ -167,6 +169,7 @@ struct SenderStats {
     send_errors: AtomicU64,
     dscp_marked: AtomicBool,
     uplink_nacks: AtomicU64,
+    uplink_inputs: AtomicU64,
     uplink_rejected: AtomicU64,
 }
 
@@ -185,6 +188,7 @@ impl SenderStats {
             send_errors: self.send_errors.load(Ordering::Relaxed),
             dscp_marked: self.dscp_marked.load(Ordering::Relaxed),
             uplink_nacks: self.uplink_nacks.load(Ordering::Relaxed),
+            uplink_inputs: self.uplink_inputs.load(Ordering::Relaxed),
             uplink_rejected: self.uplink_rejected.load(Ordering::Relaxed),
         }
     }
@@ -192,6 +196,44 @@ impl SenderStats {
 
 /// Bounded command queue that prefers the newest video frame.
 ///
+/// Authenticated input datagrams, waiting for the host session to apply them.
+///
+/// Bounded and drop-oldest: input is realtime, so an old batch is worth less
+/// than the newest one. The host drains it on its own loop and never blocks the
+/// UDP thread.
+#[derive(Debug)]
+pub struct InputInbox {
+    queue: Mutex<std::collections::VecDeque<Vec<u8>>>,
+    capacity: usize,
+}
+
+impl InputInbox {
+    fn new(capacity: usize) -> Self {
+        Self {
+            queue: Mutex::new(std::collections::VecDeque::with_capacity(capacity)),
+            capacity: capacity.max(1),
+        }
+    }
+
+    fn push(&self, datagram: Vec<u8>) {
+        if let Ok(mut queue) = self.queue.lock() {
+            if queue.len() == self.capacity {
+                queue.pop_front();
+            }
+            queue.push_back(datagram);
+        }
+    }
+
+    /// Takes the oldest waiting datagram.
+    #[must_use]
+    pub fn pop(&self) -> Option<Vec<u8>> {
+        self.queue.lock().ok()?.pop_front()
+    }
+}
+
+/// How many authenticated input datagrams wait for the host loop.
+const INPUT_INBOX_CAPACITY: usize = 64;
+
 /// A sender runtime that owns a bounded queue and a background UDP thread.
 #[derive(Debug)]
 pub struct ThreadedSender {
@@ -199,6 +241,8 @@ pub struct ThreadedSender {
     join: Option<JoinHandle<()>>,
     uplink: Option<UplinkThread>,
     stats: Arc<SenderStats>,
+    /// Authenticated input datagrams waiting for the host loop (plan 10).
+    input: Arc<InputInbox>,
     abr: Arc<Mutex<AbrController>>,
     next_frame_id: AtomicU32,
     data_shards: u8,
@@ -327,12 +371,14 @@ impl ThreadedSender {
         let stats = Arc::new(SenderStats::default());
         stats.dscp_marked.store(dscp_marked, Ordering::Relaxed);
         let thread_stats = Arc::clone(&stats);
+        let input = Arc::new(InputInbox::new(INPUT_INBOX_CAPACITY));
         let uplink = match opener {
             Some(opener) => Some(UplinkThread::spawn(
                 socket.try_clone()?,
                 opener,
                 Arc::clone(&queue),
                 Arc::clone(&stats),
+                Arc::clone(&input),
             )?),
             None => None,
         };
@@ -359,6 +405,7 @@ impl ThreadedSender {
             join: Some(join),
             uplink,
             stats,
+            input,
             abr: Arc::new(Mutex::new(abr)),
             next_frame_id: AtomicU32::new(0),
             data_shards: config.data_shards,
@@ -537,6 +584,14 @@ impl ThreadedSender {
     }
 
     /// Returns cumulative statistics.
+    /// Takes one authenticated input datagram from the viewer, if any arrived
+    /// (plan 10). The host decodes and applies it; the transport deliberately
+    /// does not know the input format.
+    #[must_use]
+    pub fn poll_input(&self) -> Option<Vec<u8>> {
+        self.input.pop()
+    }
+
     #[must_use]
     pub fn stats(&self) -> SenderStatsSnapshot {
         self.stats.snapshot()

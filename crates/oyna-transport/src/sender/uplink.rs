@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
-use crate::uplink::UplinkOpener;
+use crate::uplink::{UplinkMessage, UplinkOpener};
 
 use super::command::Command;
 use super::queue::CommandQueue;
@@ -23,13 +23,14 @@ impl UplinkThread {
         opener: UplinkOpener,
         queue: Arc<CommandQueue>,
         stats: Arc<SenderStats>,
+        input: Arc<super::InputInbox>,
     ) -> Result<Self, SenderError> {
         socket.set_read_timeout(Some(UPLINK_READ_TIMEOUT))?;
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
         let join = thread::Builder::new()
             .name("opv2-uplink".to_string())
-            .spawn(move || uplink_loop(&socket, opener, &queue, &stats, &thread_stop))?;
+            .spawn(move || uplink_loop(&socket, opener, &queue, &stats, &input, &thread_stop))?;
         Ok(Self { stop, join })
     }
 
@@ -52,6 +53,7 @@ fn uplink_loop(
     mut opener: UplinkOpener,
     queue: &CommandQueue,
     stats: &SenderStats,
+    input: &super::InputInbox,
     stop: &AtomicBool,
 ) {
     // Sealed NACKs are a few hundred bytes; anything longer than a media
@@ -60,12 +62,16 @@ fn uplink_loop(
     while !stop.load(Ordering::Acquire) {
         match socket.recv(&mut buffer) {
             Ok(length) => {
-                match opener.open(buffer.get(..length).unwrap_or_default(), Instant::now()) {
-                    Ok(request) => {
+                match opener.open_any(buffer.get(..length).unwrap_or_default(), Instant::now()) {
+                    Ok(UplinkMessage::Nack(request)) => {
                         stats.uplink_nacks.fetch_add(1, Ordering::Relaxed);
                         if queue.push_control(Command::Nack(request), stats).is_err() {
                             break;
                         }
+                    }
+                    Ok(UplinkMessage::Input(payload)) => {
+                        stats.uplink_inputs.fetch_add(1, Ordering::Relaxed);
+                        input.push(payload);
                     }
                     Err(_error) => {
                         // Datagrams shorter than an OYN2 header are not ours:
