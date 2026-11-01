@@ -400,11 +400,14 @@ now granted. The app starts by `launchd`, captures, advertises and listens on
   (oyna.abugeek.device/wrap-v1)"`, so the Keychain item and sealed format match
   the Swift host's. With `--file-keystore` it correctly refuses that identity
   instead of replacing it.
-- **Live capture parity, same screen, same second:** Swift `--selftest` 171
-  frames in 3 s (57 fps, 1 101 kbps), Rust `--selftest` 103 frames (34.3 fps,
-  1 037 kbps). Bitrate matches; **the Rust capture cadence is 40% lower and is
-  the first concrete 09-M5 parity gap** — it needs a profile (SCK queue depth or
-  the 0.9 frame-interval rule) before the parity gate can pass.
+- **Live capture parity — the 40 % "gap" was run-to-run variance, not a
+  defect.** The first comparison took Swift 57 fps and Rust 34.3 fps minutes
+  apart on a screen whose activity had changed between runs. Repeating both on
+  the same screen, back to back, gave **Swift 155 frames and Rust 155 frames in
+  5 s (31.0 fps each, 711 vs 733 kbps)** at 2560x1440 with `--fps 60`. The
+  configurations match (queue depth 3, `scalesToFit`, capture resolution
+  `.best`, NV12, user-interactive serial queue). 09-M5 still owes the SSIM /
+  time-to-sharp and present-gap numbers, which need a moving test pattern.
 
 ## Verification matrix (macOS, 2026-11-01)
 
