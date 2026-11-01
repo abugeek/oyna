@@ -1,0 +1,191 @@
+//! Pins the C ABI in `include/oyna_win_ffi.h`.
+//!
+//! The header is maintained by hand so the C# app has no generated-bindings
+//! step. These assertions are the safe side of that trade: a field reorder, a
+//! changed integer width or a new field that forgets the header fails here
+//! before it becomes a marshalling crash in WinUI.
+
+use std::mem::{align_of, offset_of, size_of};
+
+use oyna_win_ffi::{
+    OYNA_AUTH_DEVICE, OYNA_AUTH_ONE_OFF, OYNA_AUTH_PINNED, OYNA_AUTH_PLAIN, OYNA_CODEC_AV1,
+    OYNA_CODEC_H264, OYNA_CODEC_HEVC, OYNA_CODEC_MASK_ALL, OYNA_ERROR_INTERNAL,
+    OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_AVAILABLE, OYNA_ERROR_NOT_CONNECTED,
+    OYNA_MOUSE_DOWN, OYNA_MOUSE_MOVE, OYNA_MOUSE_RELATIVE, OYNA_MOUSE_SCROLL, OYNA_MOUSE_UP,
+    OYNA_OK, OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING, OYNA_STATE_FAILED, OYNA_STATE_STREAMING,
+    OYNA_TRANSPORT_TCP, OYNA_TRANSPORT_UDP, OYNA_WIN_FFI_ABI_VERSION, OynaAccessUnit,
+    OynaAudioPacket, OynaConnectRequest, OynaHostRecord, OynaMetrics, OynaPresenterStats,
+    OynaSessionCallbacks, OynaStreamInfo,
+};
+
+#[test]
+fn the_abi_version_is_the_one_in_the_header() {
+    assert_eq!(OYNA_WIN_FFI_ABI_VERSION, 2);
+    assert_eq!(
+        oyna_win_ffi::oyna_win_ffi_abi_version(),
+        OYNA_WIN_FFI_ABI_VERSION
+    );
+}
+
+#[test]
+fn error_and_state_values_match_the_header() {
+    assert_eq!(OYNA_OK, 0);
+    assert_eq!(OYNA_ERROR_INVALID_ARGUMENT, 1);
+    assert_eq!(OYNA_ERROR_NOT_AVAILABLE, 2);
+    assert_eq!(OYNA_ERROR_NOT_CONNECTED, 3);
+    assert_eq!(OYNA_ERROR_INTERNAL, 4);
+    assert_eq!(OYNA_STATE_CONNECTING, 1);
+    assert_eq!(OYNA_STATE_STREAMING, 2);
+    assert_eq!(OYNA_STATE_CLOSED, 3);
+    assert_eq!(OYNA_STATE_FAILED, 4);
+    assert_eq!(OYNA_AUTH_PLAIN, 0);
+    assert_eq!(OYNA_AUTH_DEVICE, 1);
+    assert_eq!(OYNA_AUTH_ONE_OFF, 2);
+    assert_eq!(OYNA_AUTH_PINNED, 3);
+    assert_eq!(OYNA_TRANSPORT_TCP, 0);
+    assert_eq!(OYNA_TRANSPORT_UDP, 1);
+    assert_eq!(OYNA_CODEC_H264, 1);
+    assert_eq!(OYNA_CODEC_HEVC, 2);
+    assert_eq!(OYNA_CODEC_AV1, 3);
+    assert_eq!(OYNA_CODEC_MASK_ALL, 7);
+    assert_eq!(OYNA_MOUSE_MOVE, 0);
+    assert_eq!(OYNA_MOUSE_DOWN, 1);
+    assert_eq!(OYNA_MOUSE_UP, 2);
+    assert_eq!(OYNA_MOUSE_SCROLL, 3);
+    assert_eq!(OYNA_MOUSE_RELATIVE, 4);
+}
+
+#[test]
+fn host_record_matches_the_header() {
+    assert_eq!(size_of::<OynaHostRecord>(), 40);
+    assert_eq!(align_of::<OynaHostRecord>(), 8);
+    assert_eq!(offset_of!(OynaHostRecord, name), 0);
+    assert_eq!(offset_of!(OynaHostRecord, host), 8);
+    assert_eq!(offset_of!(OynaHostRecord, role), 16);
+    assert_eq!(offset_of!(OynaHostRecord, security), 24);
+    assert_eq!(offset_of!(OynaHostRecord, port), 32);
+    assert_eq!(offset_of!(OynaHostRecord, reserved), 34);
+}
+
+#[test]
+fn connect_request_matches_the_header() {
+    assert_eq!(size_of::<OynaConnectRequest>(), 40);
+    assert_eq!(align_of::<OynaConnectRequest>(), 8);
+    assert_eq!(offset_of!(OynaConnectRequest, host), 0);
+    assert_eq!(offset_of!(OynaConnectRequest, pairing_code), 8);
+    assert_eq!(offset_of!(OynaConnectRequest, port), 16);
+    assert_eq!(offset_of!(OynaConnectRequest, width), 18);
+    assert_eq!(offset_of!(OynaConnectRequest, height), 20);
+    assert_eq!(offset_of!(OynaConnectRequest, fps), 22);
+    assert_eq!(offset_of!(OynaConnectRequest, bitrate_kbps), 24);
+    assert_eq!(offset_of!(OynaConnectRequest, auth), 28);
+    assert_eq!(offset_of!(OynaConnectRequest, quality), 32);
+    assert_eq!(offset_of!(OynaConnectRequest, transport), 33);
+    assert_eq!(offset_of!(OynaConnectRequest, codec), 34);
+    assert_eq!(offset_of!(OynaConnectRequest, codec_mask), 35);
+}
+
+#[test]
+fn stream_info_matches_the_header() {
+    assert_eq!(size_of::<OynaStreamInfo>(), 28);
+    assert_eq!(align_of::<OynaStreamInfo>(), 4);
+    assert_eq!(offset_of!(OynaStreamInfo, display_id), 0);
+    assert_eq!(offset_of!(OynaStreamInfo, width), 4);
+    assert_eq!(offset_of!(OynaStreamInfo, height), 6);
+    assert_eq!(offset_of!(OynaStreamInfo, fps), 8);
+    assert_eq!(offset_of!(OynaStreamInfo, udp_source_port), 10);
+    assert_eq!(offset_of!(OynaStreamInfo, point_width), 12);
+    assert_eq!(offset_of!(OynaStreamInfo, point_height), 16);
+    assert_eq!(offset_of!(OynaStreamInfo, codec), 20);
+    assert_eq!(offset_of!(OynaStreamInfo, encrypted), 21);
+    assert_eq!(offset_of!(OynaStreamInfo, transport), 22);
+    assert_eq!(offset_of!(OynaStreamInfo, input_space), 23);
+    assert_eq!(offset_of!(OynaStreamInfo, uplink_nack), 24);
+    assert_eq!(offset_of!(OynaStreamInfo, reserved), 25);
+}
+
+#[test]
+fn access_unit_matches_the_header() {
+    assert_eq!(size_of::<OynaAccessUnit>(), 32);
+    assert_eq!(align_of::<OynaAccessUnit>(), 8);
+    assert_eq!(offset_of!(OynaAccessUnit, pts_us), 0);
+    assert_eq!(offset_of!(OynaAccessUnit, data), 8);
+    assert_eq!(offset_of!(OynaAccessUnit, len), 16);
+    assert_eq!(offset_of!(OynaAccessUnit, keyframe), 24);
+    assert_eq!(offset_of!(OynaAccessUnit, reserved), 25);
+}
+
+#[test]
+fn audio_packet_matches_the_header() {
+    assert_eq!(size_of::<OynaAudioPacket>(), 40);
+    assert_eq!(align_of::<OynaAudioPacket>(), 8);
+    assert_eq!(offset_of!(OynaAudioPacket, pts_us), 0);
+    assert_eq!(offset_of!(OynaAudioPacket, data), 8);
+    assert_eq!(offset_of!(OynaAudioPacket, len), 16);
+    assert_eq!(offset_of!(OynaAudioPacket, sample_rate), 24);
+    assert_eq!(offset_of!(OynaAudioPacket, lost_before), 28);
+    assert_eq!(offset_of!(OynaAudioPacket, samples_per_frame), 32);
+    assert_eq!(offset_of!(OynaAudioPacket, channels), 34);
+    assert_eq!(offset_of!(OynaAudioPacket, encoding), 35);
+}
+
+#[test]
+fn metrics_match_the_header() {
+    assert_eq!(size_of::<OynaMetrics>(), 88);
+    assert_eq!(align_of::<OynaMetrics>(), 8);
+    macro_rules! assert_offset {
+        ($field:ident, $expected:expr) => {
+            assert_eq!(
+                offset_of!(OynaMetrics, $field),
+                $expected,
+                stringify!($field)
+            );
+        };
+    }
+    assert_offset!(rtt_ms, 0);
+    assert_offset!(encode_ms, 8);
+    assert_offset!(transit_ms, 16);
+    assert_offset!(capture_age_ms, 24);
+    assert_offset!(rtt_p95_ms, 32);
+    assert_offset!(encode_p95_ms, 40);
+    assert_offset!(transit_p95_ms, 48);
+    assert_offset!(capture_age_p95_ms, 56);
+    assert_offset!(packet_loss_pct, 64);
+    assert_offset!(packet_loss_p95_pct, 72);
+    assert_offset!(pongs, 80);
+}
+
+#[test]
+fn session_callbacks_match_the_header() {
+    assert_eq!(size_of::<OynaSessionCallbacks>(), 56);
+    assert_eq!(align_of::<OynaSessionCallbacks>(), 8);
+    assert_eq!(offset_of!(OynaSessionCallbacks, on_state), 0);
+    assert_eq!(offset_of!(OynaSessionCallbacks, on_info), 8);
+    assert_eq!(offset_of!(OynaSessionCallbacks, on_video), 16);
+    assert_eq!(offset_of!(OynaSessionCallbacks, on_audio), 24);
+    assert_eq!(offset_of!(OynaSessionCallbacks, on_clipboard), 32);
+    assert_eq!(offset_of!(OynaSessionCallbacks, on_notice), 40);
+    assert_eq!(offset_of!(OynaSessionCallbacks, user_data), 48);
+}
+
+#[test]
+fn presenter_stats_match_the_header() {
+    assert_eq!(size_of::<OynaPresenterStats>(), 40);
+    assert_eq!(align_of::<OynaPresenterStats>(), 8);
+    assert_eq!(offset_of!(OynaPresenterStats, frames), 0);
+    assert_eq!(offset_of!(OynaPresenterStats, decoded), 8);
+    assert_eq!(offset_of!(OynaPresenterStats, presented), 16);
+    assert_eq!(offset_of!(OynaPresenterStats, failures), 24);
+    assert_eq!(offset_of!(OynaPresenterStats, status), 32);
+    assert_eq!(offset_of!(OynaPresenterStats, needs_keyframe), 36);
+    assert_eq!(offset_of!(OynaPresenterStats, reserved), 37);
+}
+
+#[test]
+fn a_non_windows_build_reports_no_presenter() {
+    if cfg!(windows) {
+        assert_eq!(oyna_win_ffi::oyna_presenter_supported(), 1);
+    } else {
+        assert_eq!(oyna_win_ffi::oyna_presenter_supported(), 0);
+    }
+}

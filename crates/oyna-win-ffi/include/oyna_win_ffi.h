@@ -1,0 +1,244 @@
+/*
+ * The C ABI behind windows-app/Oyna.WinUI.
+ *
+ * The WinUI shell is C# and never speaks OYN1. Discovery, this device's
+ * identity, viewer sessions and the native presenter all live in
+ * `oyna_win_ffi.dll`; this header is the hand-maintained contract between the
+ * two, and `crates/oyna-win-ffi/tests/header_layout.rs` pins every size and
+ * field offset so a reorder cannot silently change it.
+ *
+ * Version 2 added input, clipboard/notice callbacks and the native presenter.
+ * The app refuses to load a DLL whose oyna_win_ffi_abi_version() differs.
+ *
+ * Threading: discovery and session callbacks run on Rust threads; a UI must
+ * marshal them to its own dispatcher. Every function may be called from any
+ * thread except oyna_discovery_stop (joins the scan thread) and
+ * oyna_session_free (call only after the session reported CLOSED or FAILED).
+ */
+#ifndef OYNA_WIN_FFI_H
+#define OYNA_WIN_FFI_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define OYNA_WIN_FFI_ABI_VERSION 2u
+
+/* Error codes. */
+#define OYNA_OK 0
+#define OYNA_ERROR_INVALID_ARGUMENT 1
+#define OYNA_ERROR_NOT_AVAILABLE 2
+#define OYNA_ERROR_NOT_CONNECTED 3
+#define OYNA_ERROR_INTERNAL 4
+
+/* Session states. */
+#define OYNA_STATE_CONNECTING 1
+#define OYNA_STATE_STREAMING 2
+#define OYNA_STATE_CLOSED 3
+#define OYNA_STATE_FAILED 4
+
+/* Authentication modes (OynaConnectRequest.auth). */
+#define OYNA_AUTH_PLAIN 0
+#define OYNA_AUTH_DEVICE 1
+#define OYNA_AUTH_ONE_OFF 2
+#define OYNA_AUTH_PINNED 3
+
+/* Media transports (OynaConnectRequest.transport). */
+#define OYNA_TRANSPORT_TCP 0
+#define OYNA_TRANSPORT_UDP 1
+
+/* Codecs. */
+#define OYNA_CODEC_H264 1
+#define OYNA_CODEC_HEVC 2
+#define OYNA_CODEC_AV1 3
+#define OYNA_CODEC_MASK_ALL 7
+
+/* Pointer actions (oyna_session_send_pointer). */
+#define OYNA_MOUSE_MOVE 0
+#define OYNA_MOUSE_DOWN 1
+#define OYNA_MOUSE_UP 2
+#define OYNA_MOUSE_SCROLL 3
+#define OYNA_MOUSE_RELATIVE 4
+
+uint32_t oyna_win_ffi_abi_version(void);
+
+/* The last failure on this thread. Owned by the DLL, valid until the next
+ * failing call on the same thread; never null, empty means "no message". */
+const char *oyna_last_error_message(void);
+
+/* Install file logging under log_dir. Idempotent. */
+int32_t oyna_win_ffi_init(const char *log_dir);
+
+/* ---- Discovery ---------------------------------------------------------- */
+
+typedef struct OynaHostRecord {
+    const char *name;     /* advertised name or service instance name */
+    const char *host;     /* IPv4 or IPv6 address, as text */
+    const char *role;     /* host, loginwindow, unknown */
+    const char *security; /* pinned-tls13, legacy, unknown */
+    uint16_t port;        /* control port, 5901 */
+    uint8_t reserved[6];
+} OynaHostRecord;
+
+typedef void (*OynaHostCallback)(void *user_data, const OynaHostRecord *host);
+
+/* One scan round on a background thread. Stop it with oyna_discovery_stop. */
+void *oyna_discovery_start(OynaHostCallback callback, void *user_data, int32_t *out_error);
+void oyna_discovery_stop(void *discovery);
+
+/* ---- This device -------------------------------------------------------- */
+
+/* Open or create the identity under data_dir, sealed by DPAPI. */
+int32_t oyna_identity_open(const char *data_dir, const char *device_name, void **out_identity);
+void oyna_identity_free(void *identity);
+
+/* ---- Sessions ----------------------------------------------------------- */
+
+typedef struct OynaConnectRequest {
+    const char *host;         /* name or IPv4 address, no colon */
+    const char *pairing_code; /* long code, only for OYNA_AUTH_PINNED */
+    uint16_t port;            /* 5901 */
+    uint16_t width;           /* 1..7680 */
+    uint16_t height;          /* 1..7680 */
+    uint16_t fps;             /* 1..240 */
+    uint32_t bitrate_kbps;    /* 1..1000000 */
+    int32_t auth;             /* OYNA_AUTH_* */
+    uint8_t quality;          /* 0 default, else 50..95 */
+    uint8_t transport;        /* OYNA_TRANSPORT_* */
+    uint8_t codec;            /* wire id when codec_mask is zero */
+    uint8_t codec_mask;       /* 0 for a single-codec hello */
+} OynaConnectRequest;
+
+typedef struct OynaStreamInfo {
+    uint32_t display_id;
+    uint16_t width;
+    uint16_t height;
+    uint16_t fps;
+    uint16_t udp_source_port;
+    float point_width;
+    float point_height;
+    uint8_t codec;       /* OYNA_CODEC_* */
+    uint8_t encrypted;
+    uint8_t transport;   /* OYNA_TRANSPORT_* */
+    uint8_t input_space; /* 0 video pixels, 1 desktop points */
+    uint8_t uplink_nack;
+    uint8_t reserved[3];
+} OynaStreamInfo;
+
+typedef struct OynaAccessUnit {
+    uint64_t pts_us;
+    const uint8_t *data; /* Annex-B or OBU; valid only during the callback */
+    uintptr_t len;
+    uint8_t keyframe;
+    uint8_t reserved[7];
+} OynaAccessUnit;
+
+typedef struct OynaAudioPacket {
+    uint64_t pts_us;
+    const uint8_t *data; /* interleaved i16 PCM, or one Opus packet */
+    uintptr_t len;
+    uint32_t sample_rate;
+    uint32_t lost_before;
+    uint16_t samples_per_frame;
+    uint8_t channels;
+    uint8_t encoding; /* 1 PCM, 2 Opus */
+} OynaAudioPacket;
+
+typedef struct OynaMetrics {
+    double rtt_ms;
+    double encode_ms;
+    double transit_ms;
+    double capture_age_ms;
+    double rtt_p95_ms;
+    double encode_p95_ms;
+    double transit_p95_ms;
+    double capture_age_p95_ms;
+    double packet_loss_pct;
+    double packet_loss_p95_pct;
+    uint64_t pongs;
+} OynaMetrics;
+
+typedef void (*OynaStateCallback)(void *user_data, int32_t state, const char *detail);
+typedef void (*OynaInfoCallback)(void *user_data, const OynaStreamInfo *info);
+typedef void (*OynaVideoCallback)(void *user_data, const OynaAccessUnit *unit);
+typedef void (*OynaAudioCallback)(void *user_data, const OynaAudioPacket *packet);
+typedef void (*OynaClipboardCallback)(void *user_data, const char *text);
+typedef void (*OynaNoticeCallback)(void *user_data, const char *text);
+
+typedef struct OynaSessionCallbacks {
+    OynaStateCallback on_state; /* required */
+    OynaInfoCallback on_info;
+    OynaVideoCallback on_video;
+    OynaAudioCallback on_audio;
+    OynaClipboardCallback on_clipboard;
+    OynaNoticeCallback on_notice;
+    void *user_data;
+} OynaSessionCallbacks;
+
+/* Open a session and return immediately. */
+void *oyna_session_connect(const OynaConnectRequest *request,
+                           const void *identity,
+                           const OynaSessionCallbacks *callbacks,
+                           int32_t *out_error);
+
+int32_t oyna_session_disconnect(void *session);
+void oyna_session_free(void *session);
+int32_t oyna_session_state(const void *session);
+int32_t oyna_session_metrics(const void *session, OynaMetrics *out_metrics);
+
+/* Input. x/y are stream pixels for absolute events; the DLL scales them to
+ * the host's pointer space. OYNA_MOUSE_RELATIVE carries signed u16 deltas. */
+int32_t oyna_session_send_pointer(void *session, uint16_t x, uint16_t y,
+                                  uint8_t buttons, uint8_t action,
+                                  int16_t scroll_x, int16_t scroll_y);
+int32_t oyna_session_send_key(void *session, int32_t down, uint32_t keysym);
+
+int32_t oyna_session_send_clipboard(void *session, const char *text);
+int32_t oyna_session_request_clipboard(void *session);
+int32_t oyna_session_set_audio(void *session, int32_t enabled, int32_t opus);
+int32_t oyna_session_set_bitrate(void *session, uint32_t bitrate_kbps);
+int32_t oyna_session_select_display(void *session, uint32_t display_id);
+
+/* Bind the one session window whose presenter forwards input. */
+void oyna_session_bind_presenter(void *session);
+
+/* ---- Native presenter --------------------------------------------------- */
+
+int32_t oyna_presenter_supported(void);
+
+/* Create the overlay inside a top-level window, in client pixels. */
+void *oyna_presenter_create(void *parent_hwnd, int32_t x, int32_t y,
+                            int32_t width, int32_t height, int32_t codec,
+                            int32_t stream_width, int32_t stream_height, int32_t fps);
+void oyna_presenter_destroy(void *presenter);
+int32_t oyna_presenter_set_frame(void *presenter, int32_t x, int32_t y,
+                                 int32_t width, int32_t height);
+int32_t oyna_presenter_set_visible(void *presenter, int32_t visible);
+int32_t oyna_presenter_configure(void *presenter, int32_t codec,
+                                 int32_t stream_width, int32_t stream_height, int32_t fps);
+int32_t oyna_presenter_reset(void *presenter);
+/* The access unit bytes are copied before this returns. */
+int32_t oyna_presenter_push(void *presenter, const uint8_t *data, uintptr_t len,
+                            uint64_t pts_us, int32_t keyframe);
+int32_t oyna_presenter_set_relative(void *presenter, int32_t enabled);
+void oyna_presenter_set_log_callback(void (*callback)(const char *message));
+
+typedef struct OynaPresenterStats {
+    uint64_t frames;
+    uint64_t decoded;
+    uint64_t presented;
+    uint64_t failures;
+    int32_t status;
+    uint8_t needs_keyframe;
+    uint8_t reserved[3];
+} OynaPresenterStats;
+
+int32_t oyna_presenter_stats(const void *presenter, OynaPresenterStats *out_stats);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* OYNA_WIN_FFI_H */

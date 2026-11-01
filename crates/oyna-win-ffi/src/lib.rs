@@ -44,6 +44,7 @@
 mod discovery;
 mod identity;
 mod logging;
+mod presenter;
 mod session;
 mod strings;
 
@@ -54,17 +55,28 @@ pub use discovery::{
 };
 pub use identity::{OynaIdentity, oyna_identity_free, oyna_identity_open};
 pub use logging::oyna_win_ffi_init;
+pub use presenter::{
+    OynaPresenter, OynaPresenterStats, oyna_presenter_configure, oyna_presenter_create,
+    oyna_presenter_destroy, oyna_presenter_push, oyna_presenter_reset, oyna_presenter_set_frame,
+    oyna_presenter_set_log_callback, oyna_presenter_set_relative, oyna_presenter_set_visible,
+    oyna_presenter_stats, oyna_presenter_supported,
+};
 pub use session::{
-    OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaConnectRequest, OynaInfoCallback,
-    OynaMetrics, OynaSession, OynaSessionCallbacks, OynaStateCallback, OynaStreamInfo,
-    OynaVideoCallback, oyna_session_connect, oyna_session_disconnect, oyna_session_free,
-    oyna_session_metrics, oyna_session_state,
+    OynaAccessUnit, OynaAudioCallback, OynaAudioPacket, OynaClipboardCallback, OynaConnectRequest,
+    OynaInfoCallback, OynaMetrics, OynaNoticeCallback, OynaSession, OynaSessionCallbacks,
+    OynaStateCallback, OynaStreamInfo, OynaVideoCallback, oyna_session_bind_presenter,
+    oyna_session_connect, oyna_session_disconnect, oyna_session_free, oyna_session_metrics,
+    oyna_session_request_clipboard, oyna_session_select_display, oyna_session_send_clipboard,
+    oyna_session_send_key, oyna_session_send_pointer, oyna_session_set_audio,
+    oyna_session_set_bitrate, oyna_session_state,
 };
 
 /// The header this DLL implements. The C# app refuses to use a DLL whose
 /// version differs, so a stale copy beside the executable is caught at launch
 /// instead of as a marshalling crash later.
-pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 1;
+///
+/// Version 2 added input, clipboard/notice callbacks and the native presenter.
+pub const OYNA_WIN_FFI_ABI_VERSION: u32 = 2;
 
 /// No error.
 pub const OYNA_OK: i32 = 0;
@@ -99,6 +111,17 @@ pub const OYNA_AUTH_PINNED: i32 = 3;
 pub const OYNA_TRANSPORT_TCP: u8 = 0;
 /// Video over OYN2/UDP, with FEC, NACK and receiver reports.
 pub const OYNA_TRANSPORT_UDP: u8 = 1;
+
+/// Pointer moved.
+pub const OYNA_MOUSE_MOVE: u8 = 0;
+/// A button was pressed; `buttons` is the new mask.
+pub const OYNA_MOUSE_DOWN: u8 = 1;
+/// A button was released; `buttons` is the new mask.
+pub const OYNA_MOUSE_UP: u8 = 2;
+/// Wheel event; `scroll_x`/`scroll_y` carry the deltas.
+pub const OYNA_MOUSE_SCROLL: u8 = 3;
+/// Pointer-locked relative motion; `x`/`y` are signed deltas.
+pub const OYNA_MOUSE_RELATIVE: u8 = 4;
 
 /// H.264 (Annex-B).
 pub const OYNA_CODEC_H264: u8 = 1;

@@ -20,21 +20,8 @@ fn main() {
         println!("cargo:rustc-link-lib=c++");
         println!("cargo:rerun-if-changed=native-video/OynaNativeVideo.mm");
     }
-    #[cfg(target_os = "windows")]
-    {
-        // Windows presenter: D3D11 + DXGI flip swapchain + Media Foundation.
-        cc::Build::new()
-            .file("native-video-windows/OynaNativeVideoWindows.cpp")
-            .flag("/std:c++17")
-            .flag("/EHsc")
-            .flag("/utf-8")
-            .compile("oyna_native_video_windows");
-        for library in [
-            "mfplat", "mf", "mfuuid", "d3d11", "d3d10", "dxgi", "ole32", "user32", "gdi32",
-        ] {
-            println!("cargo:rustc-link-lib={library}");
-        }
-        println!("cargo:rerun-if-changed=native-video-windows/OynaNativeVideoWindows.cpp");
-    }
+    // The Windows presenter's C++ lives in `crates/win-presenter`; the crate is
+    // a `cfg(windows)` dependency of this one, so its build script links the
+    // same object file the Tauri adapter has always used.
     tauri_build::build();
 }

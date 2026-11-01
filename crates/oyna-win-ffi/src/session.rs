@@ -9,15 +9,17 @@
 
 use std::ffi::{c_char, c_void};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use oyna_device::DeviceRuntime;
 use oyna_pairing::PairingKey;
+use oyna_protocol::MouseAction;
 use oyna_transport::codec::{Codec, CodecSet};
 use oyna_viewer::{
     AccessUnit, AudioPacket, Auth, CloseReason, CodecRequest, ConnectRequest, InputSpace,
-    MediaTransport, SessionHandle, SessionSink, StreamInfo, StreamMetricsSnapshot, ViewerRuntime,
+    MediaTransport, PointerEvent, SessionHandle, SessionSink, StreamInfo, StreamMetricsSnapshot,
+    ViewerRuntime,
 };
 use tokio::runtime::Runtime;
 
@@ -40,10 +42,17 @@ const MAX_DIMENSION: u16 = 7_680;
 const MAX_FPS: u16 = 240;
 /// The largest bitrate ceiling a host is asked for.
 const MAX_BITRATE_KBPS: u32 = 1_000_000;
+/// The protocol's clipboard limit, in bytes.
+const MAX_CLIPBOARD_BYTES: usize = oyna_protocol::CLIPBOARD_LIMIT;
 
 /// One session's tokio runtime, created on first use. Two worker threads are
 /// enough for the control socket; the viewer creates no per-session threads.
 static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
+
+/// The session whose window owns the native presenter, as an integer so the
+/// presenter's C callbacks can reach it without carrying a pointer across
+/// threads.
+static ACTIVE_SESSION: AtomicUsize = AtomicUsize::new(0);
 
 fn runtime() -> Result<&'static Runtime, &'static str> {
     match RUNTIME.get_or_init(|| Runtime::new().map_err(|error| error.to_string())) {
@@ -285,6 +294,14 @@ pub type OynaVideoCallback =
 pub type OynaAudioCallback =
     Option<unsafe extern "C" fn(user_data: *mut c_void, packet: *const OynaAudioPacket)>;
 
+/// The host's clipboard text, borrowed for the duration of the callback.
+pub type OynaClipboardCallback =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, text: *const c_char)>;
+
+/// One short human-readable host notice ("the screen is locked", ...).
+pub type OynaNoticeCallback =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, text: *const c_char)>;
+
 /// The callbacks a session reports through. `on_state` is required; the rest
 /// may be null. `user_data` is passed back untouched.
 #[repr(C)]
@@ -298,6 +315,10 @@ pub struct OynaSessionCallbacks {
     pub on_video: OynaVideoCallback,
     /// Optional.
     pub on_audio: OynaAudioCallback,
+    /// Optional: the host sent its clipboard.
+    pub on_clipboard: OynaClipboardCallback,
+    /// Optional: a user-facing notice from the host.
+    pub on_notice: OynaNoticeCallback,
     /// Passed back to every callback.
     pub user_data: *mut c_void,
 }
@@ -320,6 +341,8 @@ struct SessionEvents {
     on_info: OynaInfoCallback,
     on_video: OynaVideoCallback,
     on_audio: OynaAudioCallback,
+    on_clipboard: OynaClipboardCallback,
+    on_notice: OynaNoticeCallback,
     /// The C# pointer as an integer: keeps the shared state thread-safe, and
     /// it is turned back into a pointer only inside the callback.
     user_data: usize,
@@ -330,6 +353,9 @@ struct SessionInner {
     /// Set by disconnect/free; suppresses callbacks that have not started yet.
     cancelled: AtomicBool,
     handle: Mutex<Option<SessionHandle>>,
+    /// The last `helloAck`, used to scale presenter pixels into the host's
+    /// pointer space. `None` until `STREAMING`.
+    info: Mutex<Option<OynaStreamInfo>>,
     events: SessionEvents,
 }
 
@@ -340,6 +366,35 @@ impl SessionInner {
 
     fn lock_handle(&self) -> MutexGuard<'_, Option<SessionHandle>> {
         self.handle.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_info(&self) -> MutexGuard<'_, Option<OynaStreamInfo>> {
+        self.info.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Map a pointer position from stream pixels (what the native presenter
+    /// reports) to the space the host asked for in `helloAck`.
+    // The clamps above keep both values inside `0.0 ..= u16::MAX`, so the
+    // casts cannot lose a sign or truncate a useful digit.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn pointer_position(&self, x: u16, y: u16) -> (u16, u16) {
+        let info = *self.lock_info();
+        let Some(info) = info else {
+            return (x, y);
+        };
+        if info.input_space != 1 || info.width == 0 || info.height == 0 {
+            return (x, y);
+        }
+        if info.point_width <= 0.0 || info.point_height <= 0.0 {
+            return (x, y);
+        }
+        let scale_x = info.point_width / f32::from(info.width);
+        let scale_y = info.point_height / f32::from(info.height);
+        let max_x = (info.point_width - 1.0).max(0.0);
+        let max_y = (info.point_height - 1.0).max(0.0);
+        let mapped_x = (f32::from(x) * scale_x).round().clamp(0.0, max_x);
+        let mapped_y = (f32::from(y) * scale_y).round().clamp(0.0, max_y);
+        (mapped_x as u16, mapped_y as u16)
     }
 
     fn user_data(&self) -> *mut c_void {
@@ -384,8 +439,9 @@ impl SessionSink for FfiSink {
         if self.inner.is_cancelled() {
             return;
         }
+        let record = OynaStreamInfo::from_viewer(info);
+        *self.inner.lock_info() = Some(record);
         if let Some(callback) = self.inner.events.on_info {
-            let record = OynaStreamInfo::from_viewer(info);
             // SAFETY: validated non-null; the record is borrowed for the call.
             unsafe { callback(self.inner.user_data(), &raw const record) };
         }
@@ -431,6 +487,28 @@ impl SessionSink for FfiSink {
         // SAFETY: validated non-null; the record and its bytes are borrowed for
         // the duration of the call.
         unsafe { callback(self.inner.user_data(), &raw const record) };
+    }
+
+    fn on_clipboard(&self, text: &str) {
+        if self.inner.is_cancelled() {
+            return;
+        }
+        if let Some(callback) = self.inner.events.on_clipboard {
+            let text = c_string(text);
+            // SAFETY: validated non-null; `text` outlives the call.
+            unsafe { callback(self.inner.user_data(), text.as_ptr()) };
+        }
+    }
+
+    fn on_notice(&self, text: &str) {
+        if self.inner.is_cancelled() {
+            return;
+        }
+        if let Some(callback) = self.inner.events.on_notice {
+            let text = c_string(text);
+            // SAFETY: validated non-null; `text` outlives the call.
+            unsafe { callback(self.inner.user_data(), text.as_ptr()) };
+        }
     }
 
     fn on_closed(&self, reason: &CloseReason) {
@@ -525,11 +603,14 @@ pub unsafe extern "C" fn oyna_session_connect(
         state: AtomicI32::new(OYNA_STATE_CONNECTING),
         cancelled: AtomicBool::new(false),
         handle: Mutex::new(None),
+        info: Mutex::new(None),
         events: SessionEvents {
             on_state: callbacks.on_state,
             on_info: callbacks.on_info,
             on_video: callbacks.on_video,
             on_audio: callbacks.on_audio,
+            on_clipboard: callbacks.on_clipboard,
+            on_notice: callbacks.on_notice,
             user_data: callbacks.user_data.addr(),
         },
     });
@@ -617,6 +698,12 @@ pub unsafe extern "C" fn oyna_session_free(session: *mut OynaSession) {
     }
     // SAFETY: non-null and produced by `Box::into_raw` in connect, not freed.
     let session = unsafe { Box::from_raw(session) };
+    let _ = ACTIVE_SESSION.compare_exchange(
+        std::ptr::from_ref(&*session).addr(),
+        0,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    );
     session.inner.cancelled.store(true, Ordering::Release);
     let handle = session.inner.lock_handle().take();
     if let Some(handle) = handle {
@@ -682,6 +769,325 @@ pub unsafe extern "C" fn oyna_session_metrics(
     // SAFETY: `out_metrics` is writable per this function's contract.
     unsafe { *out_metrics = OynaMetrics::from_viewer(snapshot) };
     OYNA_OK
+}
+
+/// Send one pointer event.
+///
+/// `action` is `OYNA_MOUSE_*`; `x`/`y` are stream pixels for absolute events
+/// (the DLL scales them to the host's pointer space) or signed deltas encoded
+/// as `u16` for `OYNA_MOUSE_RELATIVE`. `buttons` is the VNC mask (1 left,
+/// 2 middle, 4 right).
+///
+/// Returns `OYNA_OK`, `OYNA_ERROR_INVALID_ARGUMENT` for a null handle or an
+/// unknown action, or `OYNA_ERROR_NOT_CONNECTED` before the handshake.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_send_pointer(
+    session: *mut OynaSession,
+    x: u16,
+    y: u16,
+    buttons: u8,
+    action: u8,
+    scroll_x: i16,
+    scroll_y: i16,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_send_pointer: session is required",
+        );
+    };
+    let Some(action) = MouseAction::from_wire(action) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_send_pointer: unknown action",
+        );
+    };
+    let (x, y) = if action == MouseAction::Relative {
+        (x, y)
+    } else {
+        session.inner.pointer_position(x, y)
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.send_pointer(PointerEvent {
+        x,
+        y,
+        buttons,
+        action,
+        scroll_x,
+        scroll_y,
+    });
+    OYNA_OK
+}
+
+/// Send a key press or release with an X11 keysym.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_send_key(
+    session: *mut OynaSession,
+    down: i32,
+    keysym: u32,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_send_key: session is required",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.send_key(down != 0, keysym);
+    OYNA_OK
+}
+
+/// Replace the host's clipboard.
+///
+/// # Safety
+///
+/// `session` must be null or live; `text` must be a NUL-terminated UTF-8
+/// string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_send_clipboard(
+    session: *mut OynaSession,
+    text: *const c_char,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_send_clipboard: session is required",
+        );
+    };
+    // SAFETY: `text` is null or a NUL-terminated string per the contract.
+    let text = match unsafe { read_string(text, MAX_CLIPBOARD_BYTES, "text") } {
+        Ok(value) => value,
+        Err(message) => return fail_message(OYNA_ERROR_INVALID_ARGUMENT, &message),
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    match handle.send_clipboard(&text) {
+        Ok(()) => OYNA_OK,
+        Err(error) => fail_message(OYNA_ERROR_INVALID_ARGUMENT, &error.to_string()),
+    }
+}
+
+/// Ask the host to send its clipboard; the text arrives through `on_clipboard`.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_request_clipboard(session: *mut OynaSession) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_request_clipboard: session is required",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.request_clipboard();
+    OYNA_OK
+}
+
+/// Turn host audio on or off; `opus` asks for Opus when the host offered it.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_set_audio(
+    session: *mut OynaSession,
+    enabled: i32,
+    opus: i32,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_set_audio: session is required",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.set_audio(enabled != 0, opus != 0);
+    OYNA_OK
+}
+
+/// Ask for a new bitrate ceiling in kbps.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_set_bitrate(
+    session: *mut OynaSession,
+    bitrate_kbps: u32,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_set_bitrate: session is required",
+        );
+    };
+    if bitrate_kbps == 0 || bitrate_kbps > MAX_BITRATE_KBPS {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "bitrate_kbps must be between 1 and 1,000,000",
+        );
+    }
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.set_bitrate(bitrate_kbps);
+    OYNA_OK
+}
+
+/// Ask the host to switch to another display.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_select_display(
+    session: *mut OynaSession,
+    display_id: u32,
+) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_select_display: session is required",
+        );
+    };
+    let handle = session.inner.lock_handle();
+    let Some(handle) = handle.as_ref() else {
+        return fail_message(
+            OYNA_ERROR_NOT_CONNECTED,
+            "the session has not finished connecting",
+        );
+    };
+    handle.select_display(display_id);
+    OYNA_OK
+}
+
+/// Remember which session the native presenter's input belongs to.
+///
+/// The presenter's C callbacks are process-wide, so the WinUI shell binds its
+/// one session window here after a successful connect. Passing null unbinds.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_bind_presenter(session: *mut OynaSession) {
+    ACTIVE_SESSION.store(session.addr(), Ordering::Release);
+}
+
+/// Install the presenter's input trampolines once, before the first window.
+#[cfg(windows)]
+pub(crate) fn install_presenter_callbacks() {
+    use std::sync::Once;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        oyna_win_presenter::set_input_callbacks(Some(presenter_pointer), Some(presenter_key));
+    });
+}
+
+/// The presenter reports pointer events in stream pixels; this forwards them
+/// to whichever session the shell bound.
+#[cfg(windows)]
+extern "C" fn presenter_pointer(action: i32, x: i32, y: i32, buttons: i32, wheel: i32) {
+    if !(0..=4).contains(&action) {
+        return;
+    }
+    let session = ACTIVE_SESSION.load(Ordering::Acquire) as *mut OynaSession;
+    if session.is_null() {
+        return;
+    }
+    let (x, y) = if action == 4 {
+        // Relative motion: x/y are signed deltas carried in a `u16`.
+        (
+            u16::from_ne_bytes((x as i16).to_ne_bytes()),
+            u16::from_ne_bytes((y as i16).to_ne_bytes()),
+        )
+    } else {
+        if !(0..=u16::MAX as i32).contains(&x) || !(0..=u16::MAX as i32).contains(&y) {
+            return;
+        }
+        (x as u16, y as u16)
+    };
+    let scroll = if action == 3 || action == 4 {
+        wheel.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+    } else {
+        0
+    };
+    // SAFETY: the pointer is bound by `oyna_session_bind_presenter` and
+    // cleared by `oyna_session_free`; the shell frees the session after the
+    // presenter stops.
+    let _ = unsafe {
+        oyna_session_send_pointer(
+            session,
+            x,
+            y,
+            buttons.clamp(0, 255) as u8,
+            action as u8,
+            0,
+            scroll,
+        )
+    };
+}
+
+/// Keyboard events already carry an X11 keysym from the presenter's Win32
+/// translation table.
+#[cfg(windows)]
+extern "C" fn presenter_key(down: i32, keysym: u32) {
+    let session = ACTIVE_SESSION.load(Ordering::Acquire) as *mut OynaSession;
+    if session.is_null() {
+        return;
+    }
+    // SAFETY: as in `presenter_pointer`.
+    let _ = unsafe { oyna_session_send_key(session, down, keysym) };
 }
 
 /// # Safety

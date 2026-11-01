@@ -3479,6 +3479,7 @@ dependencies = [
  "oyna-screen-capture",
  "oyna-stream",
  "oyna-transport",
+ "oyna-win-presenter",
  "oyna-windows-host",
  "serde",
  "serde_json",
@@ -3534,9 +3535,17 @@ dependencies = [
  "oyna-protocol",
  "oyna-transport",
  "oyna-viewer",
+ "oyna-win-presenter",
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "oyna-win-presenter"
+version = "1.0.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

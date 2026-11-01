@@ -12,6 +12,9 @@ path = "src/lib.rs"
 # the same code and call the exported functions in-process.
 crate-type = ["cdylib", "rlib"]
 
+[target.'cfg(windows)'.dependencies]
+oyna-win-presenter = { path = "../win-presenter" }
+
 [dependencies]
 oyna-bonjour-discovery = { path = "../bonjour-discovery" }
 oyna-device = { path = "../device" }

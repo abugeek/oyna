@@ -1149,6 +1149,10 @@ void *oyna_native_video_win_create(void *parent_window,
     POINT origin = {0, 0};
     if (webview != nullptr) {
         ClientToScreen(webview, &origin);
+    } else {
+        // WinUI has no WebView2 child: the rectangle is relative to the
+        // session window's client area, so anchor the overlay there.
+        ClientToScreen(handle->parent, &origin);
     }
     handle->offset_x = origin.x;
     handle->offset_y = origin.y;
@@ -1211,9 +1215,11 @@ void oyna_native_video_win_set_frame(void *pointer, int x, int y, int width, int
     POINT origin = {0, 0};
     if (handle->webview != nullptr) {
         ClientToScreen(handle->webview, &origin);
-        handle->offset_x = origin.x;
-        handle->offset_y = origin.y;
+    } else if (handle->parent != nullptr) {
+        ClientToScreen(handle->parent, &origin);
     }
+    handle->offset_x = origin.x;
+    handle->offset_y = origin.y;
     SetWindowPos(handle->child, HWND_TOP, handle->offset_x + x, handle->offset_y + y,
                  std::max(2, width), std::max(2, height), SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }

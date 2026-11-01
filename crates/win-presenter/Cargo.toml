@@ -1,0 +1,16 @@
+[package]
+name = "oyna-win-presenter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native Windows video presenter (D3D11 + Media Foundation) for Oyna"
+
+[lib]
+name = "oyna_win_presenter"
+path = "src/lib.rs"
+
+[build-dependencies]
+cc = "1"
+
+[lints]
+workspace = true
