@@ -133,6 +133,25 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (iOS viewer verified in the simulator)
+
+The iOS client was not missing; it lived under `docs/ios-client/` and moved to
+`ios-client/` this session, where `build.sh` builds the Rust slices, regenerates
+the project and links a simulator app.
+
+Verified here: `bash ios-client/build-transport.sh` then
+`xcodebuild -sdk iphonesimulator` → **BUILD SUCCEEDED**; installed on the booted
+iPhone 18 Pro simulator and launched: the app shows **"Nearby devices: Oyna
+Host — Found nearby"** (Bonjour discovery working), "Connect by address",
+"Pair with this host", connection options, stream settings and touch controls.
+Screenshot: `docs/verification/data/phase-1/rig/ios-simulator-connect.jpg`.
+
+Not verified here: a live session from the simulator. The host has no open
+pairing offer and this Mac's phone entry was revoked, so connecting needs a
+person to compare the code. The client's own `VERIFICATION.md` records device
+runs from 23 October (iPad Air 11 M3 and iPhone 15 Pro Max, 720p60 and
+1440p60, thousands of frames, zero drops), which this session did not repeat.
+
 ### 2026-11-01 (plan 14 D on the Mac: "What Oyna stores")
 
 The Swift app had `ForgetEverything` and `StoredDataView` from earlier work but
