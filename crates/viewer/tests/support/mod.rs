@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 
 use oyna_host_engine::{
     AudioConfig, AudioHandle, AudioSource, Backends, CaptureConfig, CaptureHandle, CaptureTarget,
-    Clipboard, DisplayInfo, DisplaySource, EncodedFrame, EngineConfig, FrameSink, HostClock,
-    HostPrompter, InputSink, InputSource, NoopObserver, OneOffDecision, PromptFuture,
+    Clipboard, DisplayInfo, DisplaySource, EncodedFrame, EngineConfig, FileSinkSource, FrameSink,
+    HostClock, HostPrompter, InputSink, InputSource, NoopObserver, OneOffDecision, PromptFuture,
     ViewerDecision, run_with_shutdown,
 };
 use oyna_protocol::{AudioEncoding, AudioMode, audio_packet, opus_audio_packet};
@@ -371,6 +371,9 @@ pub(crate) struct HostOptions {
     pub(crate) pinned_code: Option<String>,
     /// Text the host clipboard starts with.
     pub(crate) clipboard: String,
+    /// Where file transfers land. `None` advertises no file capability, which
+    /// is the shape of a host that refuses files.
+    pub(crate) files_dir: Option<std::path::PathBuf>,
 }
 
 /// A running host on loopback.
@@ -453,13 +456,32 @@ fn backends(
             .audio
             .then(|| Arc::new(FakeAudio) as Arc<dyn AudioSource>),
         clipboard,
-        // The viewer never sends files in these tests; the host advertises no
-        // file capability, which is the shape a read-only rig has.
-        files: None,
+        files: options
+            .files_dir
+            .as_ref()
+            .map(|directory| Arc::new(RealFileSinks(directory.clone())) as Arc<dyn FileSinkSource>),
         advertiser: None,
         clock,
         prompter: Arc::new(FakePrompter),
         observer: Arc::new(NoopObserver),
+    }
+}
+
+/// The real Unix sink, writing into the tempdir the test chose.
+///
+/// The engine, the receiver, the `openat`/`O_NOFOLLOW` sink and the collision
+/// naming are all production code; only the destination differs from
+/// `~/Downloads/Oyna`.
+#[cfg(unix)]
+#[derive(Debug)]
+struct RealFileSinks(std::path::PathBuf);
+
+#[cfg(unix)]
+impl FileSinkSource for RealFileSinks {
+    fn open(&self) -> Result<Box<dyn oyna_protocol::FileSink>, String> {
+        oyna_protocol::files::fs_unix::UnixFileSink::open_in_with(&self.0, false)
+            .map(|sink| Box::new(sink) as Box<dyn oyna_protocol::FileSink>)
+            .map_err(|error| error.to_string())
     }
 }
 

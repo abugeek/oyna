@@ -51,6 +51,7 @@
 mod audio;
 mod connect;
 mod error;
+mod files;
 mod input;
 mod metrics;
 mod quality;
@@ -61,13 +62,18 @@ mod udp_reader;
 
 pub use connect::{Auth, CodecRequest, ConnectRequest, ViewerRuntime};
 pub use error::{Rejection, ViewerError};
+pub use files::{
+    FilePacing, FileProgress, FileRefusal, FileSendOptions, FileSent, FileTransfer,
+    FileTransferError, FileTransferListener, FileTransferSnapshot, HostCancelReason,
+    LocalPathError, TransferOutcome, TransferState,
+};
 pub use input::PointerEvent;
 pub use metrics::StreamMetricsSnapshot;
 pub use quality::QualityController;
 pub use session::SessionHandle;
 pub use sink::{
-    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, InputSpace, MediaTransport,
-    SessionSink, StreamInfo,
+    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, HostFiles, InputSpace,
+    MediaTransport, SessionSink, StreamInfo,
 };
 
 // Re-exported so a shell can talk about protocol values without a second

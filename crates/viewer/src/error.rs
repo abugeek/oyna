@@ -105,4 +105,11 @@ pub enum ViewerError {
         /// The action that needs an identity.
         action: &'static str,
     },
+    /// Sending files was refused or failed.
+    #[error("files: {reason}")]
+    FileTransfer {
+        /// Why the transfer could not start, or why it ended early.
+        #[source]
+        reason: crate::files::FileTransferError,
+    },
 }

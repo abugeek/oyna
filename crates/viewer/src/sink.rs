@@ -171,6 +171,39 @@ pub struct HostFeatures {
     pub heartbeat: bool,
     /// Displays the host can select.
     pub displays: Vec<HostDisplay>,
+    /// The host's file-transfer limits; `None` means this viewer may not send
+    /// files (plan 06 section C advertises it only for a permitted device).
+    pub files: Option<HostFiles>,
+}
+
+/// The host's `files` object: the numbers it enforces on incoming transfers.
+///
+/// The JSON keys are the frozen capability document's (`"files": {"version":
+/// 1, "maxFileBytes": …, "chunk": …}`). The viewer reads them so an offer can
+/// be refused locally when it would be refused at the Mac anyway.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostFiles {
+    /// File-transfer protocol version this host speaks.
+    pub version: u8,
+    /// Largest single file in bytes.
+    pub max_file_bytes: u64,
+    /// Largest sum of all files in one transfer.
+    pub max_transfer_bytes: u64,
+    /// Most files in one offer.
+    pub max_files: u16,
+    /// Largest `fileData` body the host accepts.
+    pub chunk: u32,
+    /// Credit window: bytes the viewer may have in flight.
+    pub window: u32,
+}
+
+impl HostFiles {
+    /// Whether this build knows how to speak the advertised version.
+    #[must_use]
+    pub const fn is_usable(&self) -> bool {
+        self.version == 1 && self.chunk > 0 && self.window > 0
+    }
 }
 
 impl HostFeatures {
