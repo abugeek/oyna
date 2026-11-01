@@ -39,6 +39,44 @@ func printDisplays() {
     semaphore.wait()
 }
 
+/// The display in the terms the S1 record needs: points and backing pixels.
+func printOnlineDisplays(prefix: String) {
+    for id in VirtualDisplay.displaysOnline() {
+        let bounds = CGDisplayBounds(id)
+        let mode = CGDisplayCopyDisplayMode(id)
+        let main = CGDisplayIsMain(id) != 0 ? " (main)" : ""
+        let backing = mode.map { "\($0.pixelWidth)x\($0.pixelHeight) px" } ?? "backing unknown"
+        print("\(prefix) display id=\(id)\(main) \(Int(bounds.width))x\(Int(bounds.height)) pt, \(backing)")
+    }
+}
+
+/// The S1 virtual display, when this process created one. A global because
+/// `atexit` cannot capture context; the signal sources are held so they are
+/// not deallocated before the process ends.
+var processVirtualDisplay: VirtualDisplay?
+var virtualDisplaySignalSources: [DispatchSourceSignal] = []
+
+/// Destroy on every exit path that runs code. `kill -9` cannot run any of
+/// this; the S1 record says what actually happens in that case.
+func installVirtualDisplayCleanup() {
+    atexit {
+        processVirtualDisplay?.destroy()
+        processVirtualDisplay = nil
+    }
+    for signalNumber in [SIGTERM, SIGINT] {
+        signal(signalNumber, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
+        source.setEventHandler {
+            log("signal \(signalNumber): destroying the virtual display")
+            processVirtualDisplay?.destroy()
+            processVirtualDisplay = nil
+            exit(0)
+        }
+        source.resume()
+        virtualDisplaySignalSources.append(source)
+    }
+}
+
 final class SelfTestStats {
     private let lock = NSLock()
     private var captured = 0
@@ -68,8 +106,18 @@ final class SelfTestStats {
 }
 
 func runSelfTest(_ options: HostOptions) throws {
-    let display = try syncMainDisplay()
-    let (width, height) = fitSize(display: display, maxWidth: options.maxWidth, maxHeight: options.maxHeight)
+    let display: SCDisplay
+    let captureSize: (Int, Int)
+    if let virtual = processVirtualDisplay {
+        // The virtual display's CGDisplayPixelsWide is its point size; the
+        // backing store is what has to be captured for a sharp 2x stream.
+        display = try syncDisplay(id: virtual.displayID)
+        captureSize = (virtual.backingSize.width, virtual.backingSize.height)
+    } else {
+        display = try syncMainDisplay()
+        captureSize = fitSize(display: display, maxWidth: options.maxWidth, maxHeight: options.maxHeight)
+    }
+    let (width, height) = captureSize
     let codec = options.codec ?? .h264
     let defaultPath = "oyna-selftest.h264"
     let outputPath = options.outPath == defaultPath
@@ -251,6 +299,34 @@ let options = parseOptionsOrExit()
 if options.help {
     print(HostOptions.usage)
     exit(0)
+}
+
+if options.virtualDisplaySelfTest {
+    do {
+        try runVirtualDisplaySelfTest(options)
+        exit(0)
+    } catch {
+        fputs("oyna-host: virtual display selftest failed: \(error)\n", stderr)
+        exit(1)
+    }
+}
+
+// Plan 05 S1: the flag-gated private SPI. Created before any mode that captures
+// or lists displays, held for the process lifetime, destroyed by `atexit` and
+// by SIGTERM/SIGINT.
+if let requested = options.virtualDisplay {
+    do {
+        let display = try VirtualDisplay.create(width: requested.width,
+                                                height: requested.height,
+                                                pointsPerPixel: 1.0 / Double(options.virtualDisplayScale))
+        processVirtualDisplay = display
+        installVirtualDisplayCleanup()
+        log("virtual display: \(requested) pt @\(options.virtualDisplayScale)x, \(display.backingSize) px backing, id \(display.displayID)")
+        printOnlineDisplays(prefix: "virtual display")
+    } catch {
+        fputs("oyna-host: virtual display: \(error)\n", stderr)
+        exit(1)
+    }
 }
 
 if options.listDisplays {

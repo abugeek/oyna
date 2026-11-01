@@ -18,7 +18,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 | Status | Spike | Record | Note |
 |---|---|---|---|
-| [ ] | S1 CGVirtualDisplay | | |
+| [~] | S1 CGVirtualDisplay | [record](../../verification/phase-1-spike-virtual-display.md) | PARTIAL: on macOS 27.2 an M4 creates a 2560x1440@2x (5120x2880) virtual display through the private SPI; `CGGetOnlineDisplayList` and `SCShareableContent` list it, an `SCStream` captured 40/40 non-black frames at 5120x2880 (meanY 132.2), 16 resizes 1024x640→3584x2016 took 146–601 ms (p95 601 ms to the first non-black frame, target ≤ 1 s), 10 create/destroy cycles leaked no displays, and the display disappears after `SIGTERM` and `kill -9`. **The plan's 3840x2160 upper clamp does not activate on this macOS** (3832x2152 and 3840x2160 never come online; 3584x2016 is the largest verified). Owed: clicks landing on it, main-display/menu-bar/Dock placement, sleep/wake/lock, login window, a truly headless Mac, and a resize from the real viewer |
 | [ ] | S2 login window agent | | |
 | [ ] | S3 uniffi-bindgen-cs | | |
 | [ ] | S4 VideoToolbox keyframes | | |
@@ -143,6 +143,60 @@ hardware or the owner · `[-]` dropped by owner decision.
   network is visible to anyone, which the plan calls out.
 
 ## Session log
+
+### 2026-11-02 (S1: the virtual display works, and one sharp edge in CoreGraphics)
+
+S1 is **PARTIAL**: everything that can be measured from this Mac passes; the
+steps that need a person or a second machine are recorded as owed in
+`docs/verification/phase-1-spike-virtual-display.md`, not claimed.
+
+Built for real, not as a throwaway script: `VirtualDisplay.swift` declares the
+private `CGVirtualDisplay`/`CGVirtualDisplayDescriptor`/`CGVirtualDisplaySettings`/
+`CGVirtualDisplayMode` SPI by hand in one type (`create(width:height:pointsPerPixel:)`,
+`apply(size:)`, `destroy()`, `isOnline`, `displaysOnline()`), binds the classes
+with `NSClassFromString` + `objc_msgSend`, and checks every selector at startup
+so a macOS update fails closed (`isAvailable == false`) instead of crashing.
+`--virtual-display WxH` holds a display, `--virtual-display-scale 1|2` picks 1x
+or Retina, and `--virtual-display-selftest` runs the S1 suite. Cleanup is
+`atexit` + `SIGTERM`/`SIGINT`.
+
+Numbers (2560x1440@2x, macOS 27.2, M4): the display appears in
+`CGGetOnlineDisplayList` as `[2, 237]` and in `SCShareableContent`;
+`SCStream` captured **5120x2880** buffers (40 frames in 5 s, all 40 non-black,
+meanY 132.2 / mean luma 135.2). 16 resizes from 1024x640 to 3584x2016:
+146–601 ms, **p95 601 ms**, 0 timeouts; a second run gave p95 720 ms. Ten
+create/destroy cycles left exactly the baseline `[2]`. `kill -9` during capture
+left no display: **the WindowServer removes it when the process dies**, so no
+signal handler is needed for the crash case.
+
+The plan's **3840x2160 clamp is not available**: 3840-wide modes with height
+≥ 1440 get a mode but never become active (and knock the capture stream out),
+and 3832x2152 fails the same way. 3584x2016@2x (7168x4032) is the largest size
+verified end to end, so M1 should create at a small trusted size and cap the
+viewport there. Also, resize frames are sometimes exactly black during the
+re-flow; the suite now waits for a non-black frame, which is the honest
+"new size on screen" number (the earlier, faster-looking 14-sample numbers
+included black transitional frames).
+
+Three traps for M1, all in the record. First, `applySettings:` returns YES for
+a mode above the descriptor max and silently clamps to 1920x1080; `apply` now
+verifies `CGDisplayBounds` and `CGDisplayIsActive`. Second, CoreGraphics serves
+display modes from a per-process cache primed by the first mode query: if the
+host enumerates modes before creating the virtual display,
+`CGDisplayCopyDisplayMode` and `CGDisplayCopyAllDisplayModes` return `nil` for
+it forever, while `CGGetOnlineDisplayList`, `CGDisplayBounds`,
+`CGDisplayPixelsWide` and `SCShareableContent` stay correct. `backingSize` is
+therefore computed from the requested size, and M1 should create the display
+before enumerating modes. Third, `CGDisplayPixelsWide` reports points (2560),
+not the 5120 backing, so `fitSize` would capture a virtual display at 1x.
+
+Not run: `CGEventPost` clicks on it, making it main / menu bar / Dock, sleep,
+wake and lock, the login window, a genuinely headless Mac, and a resize from
+the Windows viewer. This Mac has a physical 2560x1440 monitor, so the display
+was verified extended at 2560,0, not alone. Gates: `cargo fmt --check`,
+`cargo test --workspace` (0 failures), `cargo clippy -D warnings`,
+`swift test --package-path macos-host` (58 tests, 1 opt-in skipped) and
+`bash macos-host/App/build.sh` (`BUILD SUCCEEDED`).
 
 ### 2026-11-02 (releases merged; the pairing crash was a thread bug)
 

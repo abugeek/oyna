@@ -77,6 +77,13 @@ public struct HostOptions {
     /// Directory for debug frames written when capture goes still. Measurement
     /// harness only (07-M0); the frames are what SSIM is scored against.
     public var dumpFrameOnIdle: String?
+    /// Plan 05 S1: create a private `CGVirtualDisplay` at this logical size and
+    /// keep it for the process lifetime. Off by default; the SPI is private.
+    public var virtualDisplay: VirtualDisplaySize?
+    /// 2 = Retina backing (default), 1 = 1x.
+    public var virtualDisplayScale: Int = 2
+    /// Plan 05 S1: run the virtual-display measurement suite and exit.
+    public var virtualDisplaySelfTest: Bool = false
     public var serviceName: String?
     public var help: Bool = false
 
@@ -121,6 +128,10 @@ public struct HostOptions {
       --require-consent   ask at this Mac before serving each viewer
       --view-only         viewers can watch but not control
       --mock-stream PATH  replay an encodetest clip, synthetic stereo audio, and mock displays
+      --virtual-display WxH  create a private CGVirtualDisplay at WxH logical points
+                             and hold it for the process lifetime (plan 05 S1; Developer ID only)
+      --virtual-display-scale N  2 = Retina backing (default), 1 = 1x
+      --virtual-display-selftest  run the plan 05 S1 measurement suite and exit
       --dump-frame-on-idle DIR  write a PNG of the captured source frame each time
                           capture goes still (measurement only)
       --selftest          capture and encode for --seconds, write an Annex-B file
@@ -291,6 +302,20 @@ public struct HostOptions {
                 options.viewOnly = true
             case "--mock-stream":
                 options.mockStream = try nextValue(argument)
+            case "--virtual-display":
+                let value = try nextValue(argument)
+                guard let size = VirtualDisplaySize.parse(value) else {
+                    throw HostError.unsupported("invalid virtual display size: \(value) (use WxH, e.g. 2560x1440)")
+                }
+                options.virtualDisplay = size
+            case "--virtual-display-scale":
+                let value = try nextValue(argument)
+                guard let scale = Int(value), scale == 1 || scale == 2 else {
+                    throw HostError.unsupported("invalid virtual display scale: \(value) (use 1 or 2)")
+                }
+                options.virtualDisplayScale = scale
+            case "--virtual-display-selftest":
+                options.virtualDisplaySelfTest = true
             case "--dump-frame-on-idle":
                 options.dumpFrameOnIdle = try nextValue(argument)
             case "--help", "-h":
