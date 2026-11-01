@@ -96,6 +96,10 @@ npm run prepare:win-host
 npm run tauri:build
 ```
 
+Release packaging (macOS `.dmg`, Windows Velopack channel, signing and
+notarization, how a release bumps the version) is in
+[`docs/packaging.md`](docs/packaging.md).
+
 ---
 
 ## 📁 Repository Structure

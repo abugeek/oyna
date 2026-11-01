@@ -1,0 +1,268 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+  Builds, signs and packs the Oyna WinUI app into a Velopack channel.
+
+.DESCRIPTION
+  Reads windows-app/packaging/velopack.json and the repository-root VERSION,
+  publishes the WinUI project, signs with signtool, runs `vpk pack`, then checks
+  that Setup.exe exists and is signed and writes SHA256SUMS next to it.
+
+  This script has NOT been executed: it was written on macOS (see
+  docs/packaging.md, "Windows release"), where neither dotnet publish for WinUI
+  nor vpk can run. Treat the first Windows run as the verification.
+
+  A release refuses to build without a signature. Set
+  WINDOWS_CERT_THUMBPRINT to the signing certificate's SHA-1 thumbprint (the
+  certificate must be in CurrentUser\My, or LocalMachine\My when run elevated),
+  or pass -Unsigned for a throwaway build that is clearly marked as such.
+
+  The WinUI project (windows-app/Oyna.WinUI/Oyna.WinUI.csproj) is not in this
+  checkout yet; until it is, the script stops with a message that says so.
+
+.EXAMPLE
+  # On a Windows machine, from the repository root:
+  $env:WINDOWS_CERT_THUMBPRINT = 'A1B2C3…'
+  pwsh -File .\windows-app\scripts\release-windows.ps1 -Channel beta
+
+.EXAMPLE
+  # A local, unsigned build for testing (never publish this):
+  pwsh -File .\windows-app\scripts\release-windows.ps1 -Channel beta -Unsigned
+#>
+[CmdletBinding()]
+param(
+    # 'stable' or 'beta'; defaults to the channel in packaging/velopack.json.
+    [string]$Channel,
+
+    # Build without a signature. The output directory gets UNSIGNED-BUILD.txt.
+    [switch]$Unsigned,
+
+    # Reuse the existing publish output instead of running dotnet publish.
+    [switch]$SkipBuild,
+
+    # Release version; defaults to the repository-root VERSION file.
+    [string]$Version
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+function Write-Step($message) {
+    Write-Host ''
+    Write-Host "== $message"
+}
+
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$AppRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$ConfigPath = Join-Path $AppRoot 'packaging\velopack.json'
+
+if (-not (Test-Path -LiteralPath $ConfigPath)) {
+    throw "missing config: $ConfigPath"
+}
+$Config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+
+if (-not $PSBoundParameters.ContainsKey('Channel') -or -not $Channel) {
+    $Channel = $Config.channels.default
+}
+if ($Config.channels.list -notcontains $Channel) {
+    throw "channel '$Channel' is not one of: $($Config.channels.list -join ', ')"
+}
+
+# --- version: the same VERSION file the macOS installer reads ----------------
+if (-not $Version) {
+    $versionFile = Join-Path $RepoRoot $Config.packaging.packVersionFrom
+    if (-not (Test-Path -LiteralPath $versionFile)) {
+        throw "missing version file: $versionFile"
+    }
+    $Version = (Get-Content -LiteralPath $versionFile -Raw).Trim()
+}
+if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+    throw "version '$Version' is not SemVer 2.0 (major.minor.patch[-prerelease]); Velopack needs one"
+}
+
+Write-Step "Oyna $Version, channel $Channel"
+Write-Host "  config   $ConfigPath"
+Write-Host "  packId   $($Config.packaging.packId)"
+
+# --- signature policy -------------------------------------------------------
+$Thumbprint = $env:WINDOWS_CERT_THUMBPRINT
+if ($Unsigned) {
+    if ($Thumbprint) {
+        Write-Warning '-Unsigned wins over WINDOWS_CERT_THUMBPRINT; the package will not be signed.'
+    }
+    $Thumbprint = $null
+} elseif ([string]::IsNullOrWhiteSpace($Thumbprint)) {
+    throw @'
+Refusing to build a release without a signature.
+
+Set WINDOWS_CERT_THUMBPRINT to the certificate's SHA-1 thumbprint, or pass
+-Unsigned for a local test build (which must not be published).
+'@
+}
+if ($Thumbprint -and $Thumbprint -notmatch '^[0-9A-Fa-f]{40}$') {
+    throw "WINDOWS_CERT_THUMBPRINT must be a 40-character SHA-1 thumbprint (got '$Thumbprint')"
+}
+
+function Resolve-SignTool {
+    $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+    if (Test-Path -LiteralPath $kits) {
+        $found = Get-ChildItem -LiteralPath $kits -Recurse -Filter signtool.exe -File |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+        if ($found) { return $found.FullName }
+    }
+    throw 'signtool.exe not found; install the Windows 10/11 SDK (Signing Tools) or put signtool on PATH'
+}
+
+$SignTool = $null
+if ($Thumbprint) {
+    $SignTool = Resolve-SignTool
+    Write-Host "  signing  $Thumbprint via $SignTool"
+} else {
+    Write-Warning 'UNSIGNED build: SmartScreen will warn, and the updater will not accept it as a release.'
+}
+
+# --- build ------------------------------------------------------------------
+$Project = Join-Path $AppRoot 'Oyna.WinUI\Oyna.WinUI.csproj'
+if (-not $SkipBuild -and -not (Test-Path -LiteralPath $Project)) {
+    throw @"
+missing WinUI project: $Project
+
+The WinUI shell is not in this checkout yet (docs/packaging.md records this).
+This script is config-only for now; run it once the project exists.
+"@
+}
+
+$PackDir = Join-Path $RepoRoot $Config.packaging.packDir
+$OutputDir = Join-Path $RepoRoot $Config.packaging.outputDir
+
+if (-not $SkipBuild) {
+    Write-Step 'dotnet publish'
+    if (Test-Path -LiteralPath $PackDir) {
+        Remove-Item -LiteralPath $PackDir -Recurse -Force
+    }
+    & dotnet publish $Project `
+        -c Release `
+        -r win-x64 `
+        --self-contained true `
+        -p:PublishSingleFile=false `
+        -p:Version=$Version `
+        -p:InformationalVersion=$Version `
+        -p:ContinuousIntegrationBuild=true `
+        -o $PackDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet publish failed with exit code $LASTEXITCODE"
+    }
+}
+
+$MainExe = Join-Path $PackDir $Config.packaging.mainExe
+if (-not (Test-Path -LiteralPath $MainExe)) {
+    throw "publish output has no $($Config.packaging.mainExe): $PackDir"
+}
+
+# --- sign the app executable before packing --------------------------------
+if ($SignTool) {
+    Write-Step "signing $($Config.packaging.mainExe)"
+    & $SignTool sign /sha1 $Thumbprint /fd sha256 /td sha256 /tr $Config.packaging.timestampUrl $MainExe
+    if ($LASTEXITCODE -ne 0) {
+        throw "signtool failed with exit code $LASTEXITCODE"
+    }
+    $sig = Get-AuthenticodeSignature -LiteralPath $MainExe
+    if ($sig.Status -ne 'Valid') {
+        throw "signature on $MainExe is $($sig.Status): $($sig.StatusMessage)"
+    }
+}
+
+# --- pack -------------------------------------------------------------------
+$vpk = Get-Command vpk -ErrorAction SilentlyContinue
+if (-not $vpk) {
+    throw @'
+vpk not found. Install the Velopack CLI on the Windows machine:
+
+  dotnet tool install --global vpk
+
+(pin the version your feed was created with; see docs/packaging.md).
+'@
+}
+
+if (Test-Path -LiteralPath $OutputDir) {
+    Remove-Item -LiteralPath $OutputDir -Recurse -Force
+}
+New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
+
+$vpkArgs = @(
+    'pack',
+    '--packId', $Config.packaging.packId,
+    '--packVersion', $Version,
+    '--packDir', $PackDir,
+    '--outputDir', $OutputDir,
+    '--channel', $Channel,
+    '--mainExe', $Config.packaging.mainExe,
+    '--packTitle', $Config.packaging.packTitle,
+    '--packAuthors', $Config.packaging.packAuthors,
+    '--framework', $Config.packaging.framework,
+    '--shortcuts', $Config.packaging.shortcuts,
+    '--delta', $Config.packaging.delta
+)
+$icon = Join-Path $RepoRoot $Config.packaging.icon
+if (Test-Path -LiteralPath $icon) {
+    $vpkArgs += @('--icon', $icon)
+} else {
+    Write-Warning "icon not found, packing without it: $icon"
+}
+if ($SignTool) {
+    # vpk passes this to signtool for Setup.exe/Update.exe and the package payload.
+    $vpkArgs += @('--signParams', "/sha1 $Thumbprint /fd sha256 /td sha256 /tr $($Config.packaging.timestampUrl)")
+}
+
+Write-Step "vpk pack ($Channel)"
+Write-Host "  vpk $($vpk.Source)"
+& $vpk.Source @vpkArgs
+if ($LASTEXITCODE -ne 0) {
+    throw "vpk pack failed with exit code $LASTEXITCODE"
+}
+
+# --- verify -----------------------------------------------------------------
+$Setup = Join-Path $OutputDir $Config.packaging.installerName
+if (-not (Test-Path -LiteralPath $Setup)) {
+    throw "vpk did not produce $($Config.packaging.installerName) in $OutputDir"
+}
+
+if ($SignTool) {
+    $setupSig = Get-AuthenticodeSignature -LiteralPath $Setup
+    if ($setupSig.Status -ne 'Valid') {
+        throw "Setup.exe signature is $($setupSig.Status): $($setupSig.StatusMessage)"
+    }
+    Write-Host "  Setup.exe signed by $($setupSig.SignerCertificate.Subject)"
+} else {
+    $marker = Join-Path $OutputDir 'UNSIGNED-BUILD.txt'
+    @(
+        "UNSIGNED build of Oyna $Version ($Channel), $([DateTime]::UtcNow.ToString('u')).",
+        'Do not publish this: the updater verifies signatures (plan 19 RL2).'
+    ) | Set-Content -LiteralPath $marker -Encoding utf8
+    Write-Warning "unsigned build marked by $marker"
+}
+
+$feedFiles = Get-ChildItem -LiteralPath $OutputDir -File |
+    Where-Object { $_.Name -ne 'SHA256SUMS' } |
+    Sort-Object Name
+$feedFiles | ForEach-Object {
+    "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+} | Set-Content -LiteralPath (Join-Path $OutputDir 'SHA256SUMS') -Encoding ascii
+
+Write-Step 'done'
+Write-Host "  version  $Version ($Channel)"
+Write-Host "  setup    $Setup"
+Write-Host "  sums     $(Join-Path $OutputDir 'SHA256SUMS')"
+Write-Host ''
+Write-Host 'Publish (from a Windows machine with the feed credentials):'
+$feedPath = "$($Config.feed.baseUrl)/$Channel"
+Write-Host "  1. upload every file in $OutputDir to $feedPath"
+Write-Host "  2. keep the previous package in the feed: it is the rollback target (plan 19 RL3)"
+Write-Host "  3. a client on the $Channel channel updates on its next check"
+Write-Host ''
+Write-Host 'Promote the same signed files to stable (no rebuild):'
+Write-Host "  upload the same files to $($Config.feed.baseUrl)/stable"

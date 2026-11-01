@@ -96,6 +96,18 @@ OYNA_CODESIGN_IDENTITY="Apple Development: you@example.com (TEAMID)" ./build.sh
 cp -R ".build/Build/Products/Release/Oyna Host.app" /Applications/
 ```
 
+For a versioned, drag-to-Applications `.dmg` (and `dist/SHA256SUMS`), use the
+packaging script instead of copying the app:
+
+```bash
+bash scripts/make-macos-installer.sh
+# output: dist/OynaHost-<version>.dmg, version from the repository-root VERSION
+```
+
+It signs ad-hoc locally, and takes `OYNA_CODESIGN_IDENTITY` and
+`OYNA_NOTARY_PROFILE` for a signed, notarized release; see `docs/packaging.md`,
+which also says how a release bumps the version.
+
 - **One signature, one grant.** Screen Recording follows the code signature, so
   rebuilds keep the grant only when `OYNA_CODESIGN_IDENTITY` stays the same; an
   ad-hoc signature silently loses it and capture fails with `SCStreamErrorDomain

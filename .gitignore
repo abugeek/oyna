@@ -9,6 +9,10 @@ Thumbs.db
 __pycache__/
 *.pyc
 .tmp/
+
+# Release artifacts, rebuilt by the packaging scripts (docs/packaging.md).
+/dist/
+/windows-app/artifacts/
 android-client/app/src/main/jniLibs/
 android-client/app/src/main/java/uniffi/
 archive/
