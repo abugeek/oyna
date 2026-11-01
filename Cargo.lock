@@ -3524,6 +3524,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "oyna-win-ffi"
+version = "1.0.0"
+dependencies = [
+ "oyna-bonjour-discovery",
+ "oyna-device",
+ "oyna-pairing",
+ "oyna-protocol",
+ "oyna-transport",
+ "oyna-viewer",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "oyna-windows-host"
 version = "1.0.0"
 dependencies = [

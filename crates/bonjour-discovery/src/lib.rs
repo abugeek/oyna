@@ -178,12 +178,23 @@ pub struct OynaHost {
     /// `pinned-tls13` for a paired host, `legacy` for a plaintext host.
     #[serde(default)]
     pub security: String,
+    /// The TXT `role` value: `host` for an ordinary host, `loginwindow` for
+    /// the login-window helper, `unknown` for a host found only by the TCP
+    /// fallback (which cannot read TXT). Plan 14 PR2 adds the key to the Swift
+    /// advertiser; until then every mDNS host reads as `host`.
+    #[serde(default = "default_role")]
+    pub role: String,
     /// Convenience flag derived from `security`.
     #[serde(default)]
     pub paired: bool,
     /// Advertised feature names such as `audio`, `clipboard`, and `displays`.
     #[serde(default)]
     pub features: Vec<String>,
+}
+
+/// The role of a host that advertises no `role` TXT key.
+fn default_role() -> String {
+    "host".to_owned()
 }
 
 /// Browses `_oyna._tcp`, the service OynaStream hosts advertise.
@@ -241,6 +252,11 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
                 .get_property_val_str("security")
                 .unwrap_or("legacy")
                 .to_string();
+            let role = info
+                .get_property_val_str("role")
+                .filter(|role| !role.is_empty())
+                .unwrap_or("host")
+                .to_string();
             let features = info
                 .get_property_val_str("features")
                 .map(|value| {
@@ -260,6 +276,7 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
                 codecs,
                 paired: security == "pinned-tls13",
                 security,
+                role,
                 features,
             });
         }
@@ -328,6 +345,7 @@ fn probe_oyna_ports(local_ips: &HashSet<IpAddr>, existing: &[OynaHost]) -> Vec<O
                             // An open TCP port does not reveal whether TLS/PIN
                             // pairing is required. Only mDNS can establish that.
                             security: "unknown".to_string(),
+                            role: "unknown".to_string(),
                             paired: false,
                             features: Vec::new(),
                         });
@@ -383,5 +401,11 @@ mod tests {
             clean_service_fullname("Studio-PC._oyna._tcp.local."),
             "Studio-PC"
         );
+    }
+
+    #[test]
+    fn a_host_without_a_txt_role_reads_as_host() {
+        assert_eq!(default_role(), "host");
+        assert_eq!(clean_service_fullname("Mac._oyna._tcp.local"), "Mac");
     }
 }

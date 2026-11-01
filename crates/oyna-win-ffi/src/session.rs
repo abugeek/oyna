@@ -1,0 +1,794 @@
+//! Viewer sessions over the `oyna-viewer` engine.
+//!
+//! The C# side never opens a socket. `oyna_session_connect` parses and
+//! validates a request, hands it to [`oyna_viewer::ViewerRuntime`] on the
+//! crate's tokio runtime, and returns a handle immediately. State, stream
+//! information and access units come back through callbacks; `OynaSession`
+//! methods are cheap enough to call from a UI thread because they only take a
+//! short lock or push into the viewer's bounded queue.
+
+use std::ffi::{c_char, c_void};
+use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+
+use oyna_device::DeviceRuntime;
+use oyna_pairing::PairingKey;
+use oyna_transport::codec::{Codec, CodecSet};
+use oyna_viewer::{
+    AccessUnit, AudioPacket, Auth, CloseReason, CodecRequest, ConnectRequest, InputSpace,
+    MediaTransport, SessionHandle, SessionSink, StreamInfo, StreamMetricsSnapshot, ViewerRuntime,
+};
+use tokio::runtime::Runtime;
+
+use crate::identity::OynaIdentity;
+use crate::strings::{c_string, fail, fail_message, read_string};
+use crate::{
+    OYNA_AUTH_DEVICE, OYNA_AUTH_ONE_OFF, OYNA_AUTH_PINNED, OYNA_AUTH_PLAIN, OYNA_CODEC_MASK_ALL,
+    OYNA_ERROR_INTERNAL, OYNA_ERROR_INVALID_ARGUMENT, OYNA_ERROR_NOT_CONNECTED, OYNA_OK,
+    OYNA_STATE_CLOSED, OYNA_STATE_CONNECTING, OYNA_STATE_FAILED, OYNA_STATE_STREAMING,
+    OYNA_TRANSPORT_UDP,
+};
+
+/// Longest accepted host name or address, in bytes.
+const MAX_HOST_BYTES: usize = 255;
+/// Longest accepted pairing code, in bytes (the encoded key is 88).
+const MAX_PAIRING_CODE_BYTES: usize = 128;
+/// The largest frame dimension a host is asked for.
+const MAX_DIMENSION: u16 = 7_680;
+/// The largest frame rate a host is asked for.
+const MAX_FPS: u16 = 240;
+/// The largest bitrate ceiling a host is asked for.
+const MAX_BITRATE_KBPS: u32 = 1_000_000;
+
+/// One session's tokio runtime, created on first use. Two worker threads are
+/// enough for the control socket; the viewer creates no per-session threads.
+static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
+
+fn runtime() -> Result<&'static Runtime, &'static str> {
+    match RUNTIME.get_or_init(|| Runtime::new().map_err(|error| error.to_string())) {
+        Ok(runtime) => Ok(runtime),
+        Err(message) => Err(message.as_str()),
+    }
+}
+
+/// What the C# connect form passes in.
+///
+/// `host` is an IPv4 address or host name (no colon); `pairing_code` is read
+/// only for [`OYNA_AUTH_PINNED`]. `codec_mask` `0` means "exactly `codec`",
+/// the legacy hello the Tauri app sends; otherwise `codec` is ignored and the
+/// mask is the complete list this viewer can decode.
+#[repr(C)]
+pub struct OynaConnectRequest {
+    /// Host name or IPv4 address, NUL-terminated UTF-8.
+    pub host: *const c_char,
+    /// Long pairing code, or null unless `auth` is `OYNA_AUTH_PINNED`.
+    pub pairing_code: *const c_char,
+    /// Control port; 5901 on both hosts. Must not be zero.
+    pub port: u16,
+    /// Requested width in pixels, 1 to 7680.
+    pub width: u16,
+    /// Requested height in pixels, 1 to 7680.
+    pub height: u16,
+    /// Requested frame rate, 1 to 240.
+    pub fps: u16,
+    /// Requested bitrate ceiling in kbps, 1 to 1,000,000.
+    pub bitrate_kbps: u32,
+    /// One of `OYNA_AUTH_*`.
+    pub auth: i32,
+    /// Encoder quality hint, 0 for the host default, otherwise 50 to 95.
+    pub quality: u8,
+    /// `OYNA_TRANSPORT_TCP` or `OYNA_TRANSPORT_UDP`.
+    pub transport: u8,
+    /// Wire id used when `codec_mask` is zero.
+    pub codec: u8,
+    /// Codec capability mask; zero for a single-codec hello.
+    pub codec_mask: u8,
+}
+
+impl std::fmt::Debug for OynaConnectRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OynaConnectRequest")
+            .field("port", &self.port)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("fps", &self.fps)
+            .field("bitrate_kbps", &self.bitrate_kbps)
+            .field("auth", &self.auth)
+            .field("transport", &self.transport)
+            .field("codec", &self.codec)
+            .field("codec_mask", &self.codec_mask)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What `helloAck` agreed to, flattened for C#.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OynaStreamInfo {
+    /// Host display id, for a future picker.
+    pub display_id: u32,
+    /// Encoded width in pixels.
+    pub width: u16,
+    /// Encoded height in pixels.
+    pub height: u16,
+    /// Negotiated frame rate.
+    pub fps: u16,
+    /// Host OYN2 sender port; `0` when the host predates it.
+    pub udp_source_port: u16,
+    /// Host desktop width in points, from `helloAck`.
+    pub point_width: f32,
+    /// Host desktop height in points.
+    pub point_height: f32,
+    /// Encoded codec (`OYNA_CODEC_*`).
+    pub codec: u8,
+    /// Control connection is TLS.
+    pub encrypted: u8,
+    /// `OYNA_TRANSPORT_*` actually negotiated.
+    pub transport: u8,
+    /// `0` = pointer coordinates are video pixels, `1` = desktop points.
+    pub input_space: u8,
+    /// The host reads sealed UDP NACKs on its sender port.
+    pub uplink_nack: u8,
+    /// Padding; always zero.
+    pub reserved: [u8; 3],
+}
+
+impl OynaStreamInfo {
+    fn from_viewer(info: &StreamInfo) -> Self {
+        Self {
+            display_id: info.display_id,
+            width: info.width,
+            height: info.height,
+            fps: info.fps,
+            udp_source_port: info.udp_source_port,
+            point_width: info.point_width,
+            point_height: info.point_height,
+            codec: info.codec.wire_id(),
+            encrypted: u8::from(info.encrypted),
+            transport: match info.media {
+                MediaTransport::Tcp => crate::OYNA_TRANSPORT_TCP,
+                MediaTransport::Udp => OYNA_TRANSPORT_UDP,
+            },
+            input_space: match info.input_space {
+                InputSpace::VideoPixels => 0,
+                InputSpace::DesktopPoints => 1,
+            },
+            uplink_nack: u8::from(info.uplink_nack),
+            reserved: [0; 3],
+        }
+    }
+}
+
+/// One encoded access unit, borrowed for the duration of the callback.
+#[repr(C)]
+pub struct OynaAccessUnit {
+    /// Presentation time in microseconds on the session's media epoch.
+    pub pts_us: u64,
+    /// Annex-B (H.264/HEVC) or OBU (AV1) bytes; valid only during the callback.
+    pub data: *const u8,
+    /// Byte length of `data`.
+    pub len: usize,
+    /// Non-zero for an IDR or AV1 keyframe.
+    pub keyframe: u8,
+    /// Padding; always zero.
+    pub reserved: [u8; 7],
+}
+
+impl std::fmt::Debug for OynaAccessUnit {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OynaAccessUnit")
+            .field("pts_us", &self.pts_us)
+            .field("len", &self.len)
+            .field("keyframe", &self.keyframe)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One audio packet, borrowed for the duration of the callback.
+#[repr(C)]
+pub struct OynaAudioPacket {
+    /// Presentation time in microseconds, on the same clock as video.
+    pub pts_us: u64,
+    /// Interleaved little-endian `i16` PCM, or one Opus packet.
+    pub data: *const u8,
+    /// Byte length of `data`.
+    pub len: usize,
+    /// Sample rate in Hz (48000 on both hosts).
+    pub sample_rate: u32,
+    /// Frames the jitter buffer declared lost immediately before this one.
+    pub lost_before: u32,
+    /// Samples per Opus frame; `0` when unknown.
+    pub samples_per_frame: u16,
+    /// Channel count (2 on both hosts).
+    pub channels: u8,
+    /// `1` PCM, `2` Opus (`oyna_protocol::AudioEncoding`).
+    pub encoding: u8,
+}
+
+impl std::fmt::Debug for OynaAudioPacket {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OynaAudioPacket")
+            .field("pts_us", &self.pts_us)
+            .field("len", &self.len)
+            .field("sample_rate", &self.sample_rate)
+            .field("channels", &self.channels)
+            .field("encoding", &self.encoding)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The viewer's link statistics, as `oyna_session_metrics` returns them.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OynaMetrics {
+    /// Latest round-trip time in milliseconds.
+    pub rtt_ms: f64,
+    /// Latest capture-to-send time reported by the host.
+    pub encode_ms: f64,
+    /// Latest host-to-viewer transit time.
+    pub transit_ms: f64,
+    /// Latest capture-to-viewer age.
+    pub capture_age_ms: f64,
+    /// p95 of the RTT samples still in the window.
+    pub rtt_p95_ms: f64,
+    /// p95 of the encode samples.
+    pub encode_p95_ms: f64,
+    /// p95 of the transit samples.
+    pub transit_p95_ms: f64,
+    /// p95 of the capture-age samples.
+    pub capture_age_p95_ms: f64,
+    /// Aggregate packet loss since the session opened, in percent.
+    pub packet_loss_pct: f64,
+    /// p95 of the per-report loss percentages.
+    pub packet_loss_p95_pct: f64,
+    /// Completed `ping`/`pong` round trips.
+    pub pongs: u64,
+}
+
+impl OynaMetrics {
+    fn from_viewer(snapshot: StreamMetricsSnapshot) -> Self {
+        Self {
+            rtt_ms: snapshot.rtt_ms,
+            encode_ms: snapshot.encode_ms,
+            transit_ms: snapshot.transit_ms,
+            capture_age_ms: snapshot.capture_age_ms,
+            rtt_p95_ms: snapshot.rtt_p95_ms,
+            encode_p95_ms: snapshot.encode_p95_ms,
+            transit_p95_ms: snapshot.transit_p95_ms,
+            capture_age_p95_ms: snapshot.capture_age_p95_ms,
+            packet_loss_pct: snapshot.packet_loss_pct,
+            packet_loss_p95_pct: snapshot.packet_loss_p95_pct,
+            pongs: snapshot.pongs,
+        }
+    }
+}
+
+/// State changes. `detail` is a NUL-terminated UTF-8 message for `FAILED`, and
+/// null otherwise; it lives only for the callback.
+pub type OynaStateCallback =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, state: i32, detail: *const c_char)>;
+
+/// The negotiated stream description, once per session, before any frame.
+pub type OynaInfoCallback =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, info: *const OynaStreamInfo)>;
+
+/// One encoded video access unit. Decode on a worker thread; the bytes are
+/// borrowed and must be copied or consumed before returning.
+pub type OynaVideoCallback =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, unit: *const OynaAccessUnit)>;
+
+/// One audio packet. The bytes are borrowed like video's.
+pub type OynaAudioCallback =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, packet: *const OynaAudioPacket)>;
+
+/// The callbacks a session reports through. `on_state` is required; the rest
+/// may be null. `user_data` is passed back untouched.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OynaSessionCallbacks {
+    /// Required. Called from a viewer thread.
+    pub on_state: OynaStateCallback,
+    /// Optional.
+    pub on_info: OynaInfoCallback,
+    /// Optional.
+    pub on_video: OynaVideoCallback,
+    /// Optional.
+    pub on_audio: OynaAudioCallback,
+    /// Passed back to every callback.
+    pub user_data: *mut c_void,
+}
+
+impl std::fmt::Debug for OynaSessionCallbacks {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OynaSessionCallbacks")
+            .field("has_state", &self.on_state.is_some())
+            .field("has_info", &self.on_info.is_some())
+            .field("has_video", &self.on_video.is_some())
+            .field("has_audio", &self.on_audio.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SessionEvents {
+    on_state: OynaStateCallback,
+    on_info: OynaInfoCallback,
+    on_video: OynaVideoCallback,
+    on_audio: OynaAudioCallback,
+    /// The C# pointer as an integer: keeps the shared state thread-safe, and
+    /// it is turned back into a pointer only inside the callback.
+    user_data: usize,
+}
+
+struct SessionInner {
+    state: AtomicI32,
+    /// Set by disconnect/free; suppresses callbacks that have not started yet.
+    cancelled: AtomicBool,
+    handle: Mutex<Option<SessionHandle>>,
+    events: SessionEvents,
+}
+
+impl SessionInner {
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    fn lock_handle(&self) -> MutexGuard<'_, Option<SessionHandle>> {
+        self.handle.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn user_data(&self) -> *mut c_void {
+        // The integer is the pointer the caller passed to
+        // `oyna_session_connect`, still valid until the final state callback.
+        ptr::with_exposed_provenance_mut(self.events.user_data)
+    }
+
+    fn emit_state(&self, state: i32, detail: Option<&str>) {
+        self.state.store(state, Ordering::SeqCst);
+        let Some(callback) = self.events.on_state else {
+            return;
+        };
+        let detail = detail.map(c_string);
+        let pointer = detail.as_ref().map_or(ptr::null(), |value| value.as_ptr());
+        // SAFETY: `on_state` was validated non-null and the caller keeps it
+        // callable for the session's lifetime; `detail` is alive for the call.
+        unsafe { callback(self.user_data(), state, pointer) };
+    }
+}
+
+/// One session. Opaque to C#.
+pub struct OynaSession {
+    inner: Arc<SessionInner>,
+}
+
+impl std::fmt::Debug for OynaSession {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OynaSession")
+            .field("state", &self.inner.state.load(Ordering::Relaxed))
+            .finish_non_exhaustive()
+    }
+}
+
+struct FfiSink {
+    inner: Arc<SessionInner>,
+}
+
+impl SessionSink for FfiSink {
+    fn on_info(&self, info: &StreamInfo) {
+        if self.inner.is_cancelled() {
+            return;
+        }
+        if let Some(callback) = self.inner.events.on_info {
+            let record = OynaStreamInfo::from_viewer(info);
+            // SAFETY: validated non-null; the record is borrowed for the call.
+            unsafe { callback(self.inner.user_data(), &raw const record) };
+        }
+        self.inner.emit_state(OYNA_STATE_STREAMING, None);
+    }
+
+    fn on_video(&self, frame: AccessUnit<'_>) {
+        if self.inner.is_cancelled() {
+            return;
+        }
+        let Some(callback) = self.inner.events.on_video else {
+            return;
+        };
+        let unit = OynaAccessUnit {
+            pts_us: frame.pts_us,
+            data: frame.data.as_ptr(),
+            len: frame.data.len(),
+            keyframe: u8::from(frame.keyframe),
+            reserved: [0; 7],
+        };
+        // SAFETY: validated non-null; the unit and its bytes are borrowed for
+        // the duration of the call by the header's contract.
+        unsafe { callback(self.inner.user_data(), &raw const unit) };
+    }
+
+    fn on_audio(&self, packet: AudioPacket<'_>) {
+        if self.inner.is_cancelled() {
+            return;
+        }
+        let Some(callback) = self.inner.events.on_audio else {
+            return;
+        };
+        let record = OynaAudioPacket {
+            pts_us: packet.pts_us,
+            data: packet.data.as_ptr(),
+            len: packet.data.len(),
+            sample_rate: packet.sample_rate,
+            lost_before: packet.lost_before,
+            samples_per_frame: packet.samples_per_frame,
+            channels: packet.channels,
+            encoding: packet.encoding.wire_id(),
+        };
+        // SAFETY: validated non-null; the record and its bytes are borrowed for
+        // the duration of the call.
+        unsafe { callback(self.inner.user_data(), &raw const record) };
+    }
+
+    fn on_closed(&self, reason: &CloseReason) {
+        if reason.is_clean() {
+            self.inner.emit_state(OYNA_STATE_CLOSED, None);
+        } else {
+            self.inner.emit_state(OYNA_STATE_FAILED, reason.detail());
+        }
+    }
+}
+
+struct ParsedConnect {
+    request: ConnectRequest,
+    identity: Option<Arc<DeviceRuntime>>,
+}
+
+/// Open a session. Returns immediately.
+///
+/// Writes `OYNA_STATE_CONNECTING` into the handle's state and starts the
+/// socket work on a worker. The first callback is `STREAMING` (with `on_info`
+/// immediately before it) or `FAILED`; a later disconnect produces `CLOSED`.
+/// There is no `CONNECTING` callback: the caller already knows.
+///
+/// # Safety
+///
+/// `request` must point to a readable [`OynaConnectRequest`] whose strings are
+/// NUL-terminated and live for the call. `identity` must be null or a live
+/// handle from [`crate::oyna_identity_open`]. `callbacks` must point to a
+/// readable [`OynaSessionCallbacks`] whose function pointers and `user_data`
+/// stay valid until the session reports `CLOSED` or `FAILED` and is freed.
+/// `out_error` must be null or point to a writable `i32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_connect(
+    request: *const OynaConnectRequest,
+    identity: *const OynaIdentity,
+    callbacks: *const OynaSessionCallbacks,
+    out_error: *mut i32,
+) -> *mut OynaSession {
+    if callbacks.is_null() {
+        // SAFETY: `out_error` is null or writable, per this function's contract.
+        unsafe {
+            fail(
+                OYNA_ERROR_INVALID_ARGUMENT,
+                "oyna_session_connect: callbacks is required",
+                out_error,
+            );
+        }
+        return ptr::null_mut();
+    }
+    // SAFETY: non-null and readable for the call, per this function's contract.
+    let callbacks = unsafe { *callbacks };
+    if callbacks.on_state.is_none() {
+        // SAFETY: `out_error` is null or writable, per this function's contract.
+        unsafe {
+            fail(
+                OYNA_ERROR_INVALID_ARGUMENT,
+                "oyna_session_connect: on_state is required",
+                out_error,
+            );
+        }
+        return ptr::null_mut();
+    }
+    // SAFETY: both pointers follow this function's contract.
+    let parsed = match unsafe { parse_request(request, identity) } {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            // SAFETY: `out_error` is null or writable, per this function's contract.
+            unsafe { fail(OYNA_ERROR_INVALID_ARGUMENT, &message, out_error) };
+            return ptr::null_mut();
+        }
+    };
+    let runtime = match runtime() {
+        Ok(runtime) => runtime,
+        Err(message) => {
+            // SAFETY: `out_error` is null or writable, per this function's contract.
+            unsafe {
+                fail(
+                    OYNA_ERROR_INTERNAL,
+                    &format!("could not create the session runtime: {message}"),
+                    out_error,
+                );
+            }
+            return ptr::null_mut();
+        }
+    };
+
+    let viewer = match parsed.identity {
+        Some(device) => ViewerRuntime::with_device(device),
+        None => ViewerRuntime::new(),
+    };
+    let inner = Arc::new(SessionInner {
+        state: AtomicI32::new(OYNA_STATE_CONNECTING),
+        cancelled: AtomicBool::new(false),
+        handle: Mutex::new(None),
+        events: SessionEvents {
+            on_state: callbacks.on_state,
+            on_info: callbacks.on_info,
+            on_video: callbacks.on_video,
+            on_audio: callbacks.on_audio,
+            user_data: callbacks.user_data.addr(),
+        },
+    });
+    runtime.spawn(run_connect(Arc::clone(&inner), viewer, parsed.request));
+    Box::into_raw(Box::new(OynaSession { inner }))
+}
+
+async fn run_connect(inner: Arc<SessionInner>, viewer: ViewerRuntime, request: ConnectRequest) {
+    tracing::info!(
+        host = %request.host,
+        port = request.port,
+        transport = ?request.media,
+        "opening a session"
+    );
+    let sink: Arc<dyn SessionSink> = Arc::new(FfiSink {
+        inner: Arc::clone(&inner),
+    });
+    match viewer.connect(&request, sink).await {
+        Ok(handle) => {
+            if inner.is_cancelled() {
+                handle.close();
+                return;
+            }
+            let raced = {
+                let mut slot = inner.lock_handle();
+                *slot = Some(handle);
+                // The handle now exists, so a disconnect that raced the
+                // connect can close it here instead of leaving it running.
+                inner.is_cancelled()
+            };
+            if raced {
+                let handle = inner.lock_handle().take();
+                if let Some(handle) = handle {
+                    handle.close();
+                }
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "session connect failed");
+            inner.emit_state(OYNA_STATE_FAILED, Some(&error.to_string()));
+        }
+    }
+}
+
+/// Disconnect and stop the session's tasks.
+///
+/// Idempotent and safe to call while the connect is still in flight: the
+/// worker closes the handle as soon as it exists. `on_state` then reports
+/// `CLOSED` (or the reason the reader saw). Returns `OYNA_OK`, or
+/// `OYNA_ERROR_INVALID_ARGUMENT` for null.
+///
+/// # Safety
+///
+/// `session` must be null or a pointer from [`oyna_session_connect`] that has
+/// not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_disconnect(session: *mut OynaSession) -> i32 {
+    // SAFETY: non-null or null, per this function's contract; `as_ref` is
+    // checked, so a null handle takes the error path.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_disconnect: session is required",
+        );
+    };
+    session.inner.cancelled.store(true, Ordering::Release);
+    let handle = session.inner.lock_handle().take();
+    if let Some(handle) = handle {
+        handle.close();
+    }
+    OYNA_OK
+}
+
+/// Free the handle. Safe to call with null; call it only after the session
+/// reported `CLOSED` or `FAILED`, so no callback is in flight.
+///
+/// # Safety
+///
+/// `session` must be null or a pointer from [`oyna_session_connect`] that has
+/// not been freed yet.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_free(session: *mut OynaSession) {
+    if session.is_null() {
+        return;
+    }
+    // SAFETY: non-null and produced by `Box::into_raw` in connect, not freed.
+    let session = unsafe { Box::from_raw(session) };
+    session.inner.cancelled.store(true, Ordering::Release);
+    let handle = session.inner.lock_handle().take();
+    if let Some(handle) = handle {
+        handle.close();
+    }
+    // Tasks still running hold their own `Arc<SessionInner>`, so dropping the
+    // box cannot free state they use; `cancelled` stops further callbacks.
+}
+
+/// The current state, one of `OYNA_STATE_*`; `-1` for a null handle.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_state(session: *const OynaSession) -> i32 {
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        crate::strings::set_last_error("oyna_session_state: session is required");
+        return -1;
+    };
+    session.inner.state.load(Ordering::SeqCst)
+}
+
+/// Copy the latest link statistics. Live from the first second of a session;
+/// before the first `pong` every value is zero.
+///
+/// Returns `OYNA_OK`, `OYNA_ERROR_INVALID_ARGUMENT` for a null handle or
+/// output, or `OYNA_ERROR_NOT_CONNECTED` before the handshake completes.
+///
+/// # Safety
+///
+/// `session` must be null or a live pointer from [`oyna_session_connect`];
+/// `out_metrics` must point to a writable [`OynaMetrics`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oyna_session_metrics(
+    session: *const OynaSession,
+    out_metrics: *mut OynaMetrics,
+) -> i32 {
+    if out_metrics.is_null() {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_metrics: out_metrics is required",
+        );
+    }
+    // SAFETY: non-null or null, per this function's contract.
+    let Some(session) = (unsafe { session.as_ref() }) else {
+        return fail_message(
+            OYNA_ERROR_INVALID_ARGUMENT,
+            "oyna_session_metrics: session is required",
+        );
+    };
+    let snapshot = {
+        let handle = session.inner.lock_handle();
+        let Some(handle) = handle.as_ref() else {
+            return fail_message(
+                OYNA_ERROR_NOT_CONNECTED,
+                "the session has not finished connecting",
+            );
+        };
+        handle.metrics()
+    };
+    // SAFETY: `out_metrics` is writable per this function's contract.
+    unsafe { *out_metrics = OynaMetrics::from_viewer(snapshot) };
+    OYNA_OK
+}
+
+/// # Safety
+///
+/// `request` must be null or readable; `identity` null or live.
+unsafe fn parse_request(
+    request: *const OynaConnectRequest,
+    identity: *const OynaIdentity,
+) -> Result<ParsedConnect, String> {
+    // SAFETY: `request` is null or readable per this function's contract.
+    let Some(request) = (unsafe { request.as_ref() }) else {
+        return Err("oyna_session_connect: request is required".to_owned());
+    };
+    // SAFETY: `request.host` is NUL-terminated per this function's contract.
+    let host = unsafe { read_string(request.host, MAX_HOST_BYTES, "host") }?;
+    let host = host.trim().to_owned();
+    if host.is_empty() {
+        return Err("host must not be empty".to_owned());
+    }
+    if host.contains(':') {
+        return Err(
+            "host must be an IPv4 address or a host name; IPv6 is not supported yet".to_owned(),
+        );
+    }
+    if request.port == 0 {
+        return Err("port must not be zero".to_owned());
+    }
+    if request.width == 0 || request.width > MAX_DIMENSION {
+        return Err(format!("width must be 1 to {MAX_DIMENSION}"));
+    }
+    if request.height == 0 || request.height > MAX_DIMENSION {
+        return Err(format!("height must be 1 to {MAX_DIMENSION}"));
+    }
+    if request.fps == 0 || request.fps > MAX_FPS {
+        return Err(format!("fps must be 1 to {MAX_FPS}"));
+    }
+    if request.bitrate_kbps == 0 || request.bitrate_kbps > MAX_BITRATE_KBPS {
+        return Err(format!("bitrate_kbps must be 1 to {MAX_BITRATE_KBPS}"));
+    }
+    if request.quality > 95 {
+        return Err("quality must be 0 to 95".to_owned());
+    }
+
+    let device = if identity.is_null() {
+        None
+    } else {
+        // SAFETY: non-null and held open by the caller for the session.
+        Some(Arc::clone(&unsafe { &*identity }.runtime))
+    };
+
+    let auth = match request.auth {
+        OYNA_AUTH_PLAIN => Auth::Plain,
+        OYNA_AUTH_DEVICE => {
+            if device.is_none() {
+                return Err("auth=device needs an open device identity".to_owned());
+            }
+            Auth::Device
+        }
+        OYNA_AUTH_ONE_OFF => {
+            if device.is_none() {
+                return Err("auth=one-off needs an open device identity".to_owned());
+            }
+            Auth::OneOff
+        }
+        OYNA_AUTH_PINNED => {
+            // SAFETY: `request.pairing_code` is NUL-terminated per the contract.
+            let code = unsafe {
+                read_string(request.pairing_code, MAX_PAIRING_CODE_BYTES, "pairing_code")
+            }?;
+            let key = PairingKey::parse(&code).map_err(|error| format!("pairing code: {error}"))?;
+            Auth::Pinned(key)
+        }
+        other => return Err(format!("unknown auth value {other}")),
+    };
+
+    let media = match request.transport {
+        crate::OYNA_TRANSPORT_TCP => MediaTransport::Tcp,
+        OYNA_TRANSPORT_UDP => MediaTransport::Udp,
+        other => return Err(format!("unknown transport value {other}")),
+    };
+
+    let codec = if request.codec_mask == 0 {
+        let codec = Codec::from_wire(request.codec)
+            .ok_or_else(|| format!("unknown codec value {}", request.codec))?;
+        CodecRequest::Single(codec)
+    } else {
+        if request.codec_mask & !OYNA_CODEC_MASK_ALL != 0 {
+            return Err(format!(
+                "codec_mask has unknown bits: {:#04x}",
+                request.codec_mask
+            ));
+        }
+        CodecRequest::Offer(CodecSet::from_mask(request.codec_mask))
+    };
+
+    let mut connect = ConnectRequest::new(host, request.port);
+    connect.auth = auth;
+    connect.codec = codec;
+    connect.width = request.width;
+    connect.height = request.height;
+    connect.fps = request.fps;
+    connect.bitrate_kbps = request.bitrate_kbps;
+    connect.quality = request.quality;
+    connect.media = media;
+
+    Ok(ParsedConnect {
+        request: connect,
+        identity: device,
+    })
+}
