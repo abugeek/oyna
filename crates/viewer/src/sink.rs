@@ -148,6 +148,29 @@ pub struct HostDisplay {
     pub height: u16,
 }
 
+/// One interface the host can be woken on (the `wake` capability).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostWakeInterface {
+    /// Hardware address, `"3c:22:fb:12:34:56"`.
+    pub mac: String,
+    /// IPv4 subnet broadcast address, `"192.168.1.255"`.
+    pub broadcast: String,
+}
+
+/// The host's `wake` object, present only on a trusted device session.
+///
+/// A one-off visitor and an unauthenticated viewer never receive it, so a
+/// shell can treat its absence as "this host has not offered wake details".
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostWake {
+    /// Document version; currently 1.
+    pub version: u32,
+    /// Interfaces a magic packet can be sent from.
+    pub interfaces: Vec<HostWakeInterface>,
+}
+
 /// The host's `capabilities` document, typed.
 ///
 /// The JSON keys are frozen by the hosts (`CAPABILITIES_GOLDEN` in
@@ -171,6 +194,8 @@ pub struct HostFeatures {
     pub heartbeat: bool,
     /// Displays the host can select.
     pub displays: Vec<HostDisplay>,
+    /// Wake-on-LAN details; `None` unless this is a trusted device session.
+    pub wake: Option<HostWake>,
 }
 
 impl HostFeatures {

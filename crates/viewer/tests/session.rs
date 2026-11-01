@@ -117,6 +117,10 @@ async fn a_plain_viewer_receives_video_and_can_control() {
             .map(|display| (display.width, display.height)),
         Some((1280, 720))
     );
+    assert!(
+        features.wake.is_none(),
+        "a plain viewer never learns the host's MAC address"
+    );
 
     // Ping/pong: the clock task's first ping completes immediately.
     eventually("a pong with round-trip timing", || {

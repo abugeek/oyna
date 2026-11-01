@@ -242,6 +242,30 @@ impl FilesCapability {
     }
 }
 
+/// One interface a sleeping host can be woken on.
+///
+/// The MAC and the interface's IPv4 subnet broadcast are everything a viewer
+/// needs to build a magic packet (plan 17, WK2). The wire form is
+/// `{"broadcast":"192.168.1.255","mac":"3c:22:fb:12:34:56"}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WakeInterface {
+    /// The interface's hardware address, six bytes.
+    pub mac: [u8; 6],
+    /// IPv4 subnet broadcast address, four bytes in network order.
+    pub broadcast: [u8; 4],
+}
+
+impl WakeInterface {
+    /// The JSON object for one interface.
+    #[must_use]
+    pub fn json(self) -> serde_json::Value {
+        serde_json::json!({
+            "broadcast": format_ipv4(self.broadcast),
+            "mac": format_mac(self.mac),
+        })
+    }
+}
+
 /// Capabilities JSON with an optional `files` object.
 ///
 /// Without `files` the bytes are exactly [`capabilities_packet_with_display_name`]'s,
@@ -256,6 +280,27 @@ pub fn capabilities_packet_with_files(
     opus: bool,
     display_name: &str,
     files: Option<FilesCapability>,
+) -> alloc::vec::Vec<u8> {
+    capabilities_packet_with_files_and_wake(width, height, audio, opus, display_name, files, None)
+}
+
+/// Capabilities JSON with an optional `files` object and an optional `wake`
+/// object.
+///
+/// `wake` is only passed for a viewer the host trusts as a device, so an
+/// unauthenticated or one-off viewer never learns this machine's hardware
+/// addresses. `None` or an empty slice leaves the document byte-identical to
+/// [`capabilities_packet_with_files`].
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn capabilities_packet_with_files_and_wake(
+    width: u16,
+    height: u16,
+    audio: bool,
+    opus: bool,
+    display_name: &str,
+    files: Option<FilesCapability>,
+    wake: Option<&[WakeInterface]>,
 ) -> alloc::vec::Vec<u8> {
     let codecs: &[&str] = match (audio, opus) {
         (true, true) => &["pcm", "opus"],
@@ -276,14 +321,45 @@ pub fn capabilities_packet_with_files(
         "frameRateControl": true,
         "heartbeat": true,
     });
-    if let (Some(files), Some(map)) = (files, features.as_object_mut()) {
-        map.insert(alloc::string::String::from("files"), files.json());
+    if let Some(map) = features.as_object_mut() {
+        if let Some(files) = files {
+            map.insert(alloc::string::String::from("files"), files.json());
+        }
+        if let Some(interfaces) = wake.filter(|interfaces| !interfaces.is_empty()) {
+            let interfaces: alloc::vec::Vec<serde_json::Value> = interfaces
+                .iter()
+                .map(|interface| interface.json())
+                .collect();
+            map.insert(
+                alloc::string::String::from("wake"),
+                serde_json::json!({
+                    "version": 1,
+                    "interfaces": interfaces,
+                }),
+            );
+        }
     }
     let payload = serde_json::to_vec(&features).unwrap_or_default();
     crate::header::packet(
         crate::header::PacketType::Capabilities.wire_id(),
         0,
         &payload,
+    )
+}
+
+fn format_ipv4(octets: [u8; 4]) -> alloc::string::String {
+    alloc::format!("{}.{}.{}.{}", octets[0], octets[1], octets[2], octets[3])
+}
+
+fn format_mac(mac: [u8; 6]) -> alloc::string::String {
+    alloc::format!(
+        "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+        mac[0],
+        mac[1],
+        mac[2],
+        mac[3],
+        mac[4],
+        mac[5]
     )
 }
 
@@ -404,6 +480,48 @@ mod tests {
             serde_json::from_slice(&without[HEADER_SIZE..]).expect("JSON");
         assert!(json.get("files").is_none());
         assert_ne!(without, with, "the files object is the only difference");
+    }
+
+    #[test]
+    fn the_wake_object_is_added_only_when_offered_and_pins_its_bytes() {
+        let without = capabilities_packet_with_display_name(1920, 1080, true, true, "Mac");
+        let with_wake = capabilities_packet_with_files_and_wake(
+            1920,
+            1080,
+            true,
+            true,
+            "Mac",
+            None,
+            Some(&[
+                WakeInterface {
+                    mac: [0x3c, 0x22, 0xfb, 0x12, 0x34, 0x56],
+                    broadcast: [192, 168, 1, 255],
+                },
+                WakeInterface {
+                    mac: [0x00, 0x1b, 0x63, 0x00, 0x00, 0x01],
+                    broadcast: [10, 0, 255, 255],
+                },
+            ]),
+        );
+        let text = String::from_utf8(with_wake[HEADER_SIZE..].to_vec()).expect("UTF-8");
+        assert!(
+            text.contains(
+                "\"wake\":{\"interfaces\":[{\"broadcast\":\"192.168.1.255\",\
+                 \"mac\":\"3c:22:fb:12:34:56\"},{\"broadcast\":\"10.0.255.255\",\
+                 \"mac\":\"00:1b:63:00:00:01\"}],\"version\":1}"
+            ),
+            "{text}"
+        );
+        // The document's keys are sorted, so `wake` is the last key.
+        assert!(text.contains("\"heartbeat\":true,\"version\":1,\"wake\":{"));
+        // An empty slice is the same as offering nothing.
+        let empty =
+            capabilities_packet_with_files_and_wake(1920, 1080, true, true, "Mac", None, Some(&[]));
+        assert_eq!(empty, without, "an empty wake list adds no key");
+        // Without the object the document is unchanged byte for byte.
+        let plain =
+            capabilities_packet_with_files_and_wake(1920, 1080, true, true, "Mac", None, None);
+        assert_eq!(plain, without);
     }
 
     #[test]

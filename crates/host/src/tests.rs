@@ -25,13 +25,14 @@ use crate::admission::{
 };
 use crate::backend::{
     Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DisplayInfo, DisplaySource,
-    EncodedFrame, FileSinkSource, FrameSink, HostClock, InputSink, InputSource,
+    EncodedFrame, FileSinkSource, FrameSink, HostClock, InputSink, InputSource, WakeSource,
 };
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
 use crate::engine::EngineConfig;
 use crate::observer::NoopObserver;
 use crate::parameter_sets::ensure_parameter_sets;
+use crate::power::{CountingPower, PowerScope, SessionPower};
 use crate::prompter::{HostPrompter, OneOffDecision, PromptFuture, ViewerDecision};
 use crate::session::{MediaKeys, MediaSink, read_packet, send_ack};
 use oyna_protocol::files::{
@@ -323,6 +324,8 @@ fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
         clock: Arc::new(FakeClock::default()),
         prompter: Arc::new(prompter),
         observer: Arc::new(NoopObserver),
+        power: None,
+        wake: None,
     }
 }
 
@@ -342,6 +345,27 @@ fn test_backends_with_files(
         clock: Arc::new(FakeClock::default()),
         prompter: Arc::new(prompter),
         observer,
+        power: None,
+        wake: None,
+    }
+}
+
+/// Two interfaces a fake Mac could be woken on.
+#[derive(Debug)]
+struct FakeWake;
+
+impl WakeSource for FakeWake {
+    fn interfaces(&self) -> Vec<oyna_protocol::WakeInterface> {
+        vec![
+            oyna_protocol::WakeInterface {
+                mac: [0x3c, 0x22, 0xfb, 0x12, 0x34, 0x56],
+                broadcast: [192, 168, 1, 255],
+            },
+            oyna_protocol::WakeInterface {
+                mac: [0x00, 0x1b, 0x63, 0x00, 0x00, 0x01],
+                broadcast: [10, 0, 255, 255],
+            },
+        ]
     }
 }
 
@@ -1268,4 +1292,202 @@ async fn a_cancel_from_the_viewer_cleans_up() {
 
     drop(client);
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+// --- Wake-on-LAN capability (plan 17, WK2) ---------------------------------
+
+#[test]
+fn the_wake_capability_is_the_pinned_json_and_only_with_interfaces() {
+    let wake = vec![oyna_protocol::WakeInterface {
+        mac: [0x3c, 0x22, 0xfb, 0x12, 0x34, 0x56],
+        broadcast: [192, 168, 1, 255],
+    }];
+    let with = Capabilities::new(1920, 1080, true, true, "Mac").with_wake(Some(wake.clone()));
+    let text = String::from_utf8(with.payload()).expect("UTF-8");
+    assert_eq!(
+        text,
+        r#"{"audio":true,"audioCodecs":["pcm","opus"],"clipboard":true,"displays":[{"height":1080,"id":0,"name":"Mac","width":1920}],"frameRateControl":true,"heartbeat":true,"version":1,"wake":{"interfaces":[{"broadcast":"192.168.1.255","mac":"3c:22:fb:12:34:56"}],"version":1}}"#
+    );
+    // Without interfaces the object is absent and the document is the golden.
+    let without = Capabilities::new(1920, 1080, true, true, "Mac").with_wake(Some(Vec::new()));
+    assert_eq!(without, Capabilities::new(1920, 1080, true, true, "Mac"));
+    let json: serde_json::Value = serde_json::from_slice(&without.payload()).expect("JSON");
+    assert!(json.get("wake").is_none());
+}
+
+#[test]
+fn wake_interfaces_require_a_trusted_device_session() {
+    let source = FakeWake;
+    assert!(crate::session::wake_interfaces(false, Some(&source)).is_none());
+    assert!(
+        crate::session::wake_interfaces(true, None).is_none(),
+        "a platform without interfaces advertises none"
+    );
+    let interfaces = crate::session::wake_interfaces(true, Some(&source)).expect("trusted");
+    assert_eq!(interfaces.len(), 2);
+    assert_eq!(interfaces[0].mac, [0x3c, 0x22, 0xfb, 0x12, 0x34, 0x56]);
+}
+
+#[tokio::test]
+async fn an_untrusted_session_never_learns_the_wake_interfaces() {
+    let state = Arc::new(FakeState::default());
+    let mut backends = test_backends(&state, FakePrompter::control());
+    // The platform can enumerate interfaces; the session still must not send
+    // them to a plain viewer (`trust` is `None`, which is every path except
+    // mutual device TLS).
+    backends.wake = Some(Arc::new(FakeWake));
+    let backends = Arc::new(backends);
+    let config = Arc::new(test_config());
+    let (mut client, host_side) = tokio::io::duplex(64 * 1_024);
+    let server = tokio::spawn({
+        let config = Arc::clone(&config);
+        let backends = Arc::clone(&backends);
+        async move {
+            crate::session::serve_client(
+                host_side,
+                peer(),
+                &config,
+                &backends,
+                ViewerAccess::new(false, Instant::now()),
+                MediaKeys::default(),
+                None,
+            )
+            .await
+        }
+    });
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_CAPABILITIES);
+    let json: serde_json::Value = serde_json::from_slice(&payload).expect("JSON");
+    assert!(
+        json.get("wake").is_none(),
+        "a plain viewer must not see the MAC: {json}"
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+// --- Power assertions (plan 17, WK1) ---------------------------------------
+
+/// Starts one session with the backends supplied, returning both ends.
+fn spawn_session(
+    backends: Backends,
+    access: ViewerAccess,
+) -> (
+    tokio::io::DuplexStream,
+    tokio::task::JoinHandle<Result<(), String>>,
+) {
+    let config = Arc::new(test_config());
+    let backends = Arc::new(backends);
+    let (client, host_side) = tokio::io::duplex(64 * 1_024);
+    let server = tokio::spawn(async move {
+        crate::session::serve_client(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            access,
+            MediaKeys::default(),
+            None,
+        )
+        .await
+    });
+    (client, server)
+}
+
+#[tokio::test]
+async fn a_session_takes_the_power_assertions_and_releases_them_at_the_end() {
+    let state = Arc::new(FakeState::default());
+    let counter = CountingPower::new();
+    let mut backends = test_backends(&state, FakePrompter::control());
+    backends.power = Some(SessionPower::new(counter.clone()));
+    let (mut client, server) = spawn_session(backends, ViewerAccess::new(false, Instant::now()));
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    assert_eq!(next_packet(&mut client).await.0, TYPE_CAPABILITIES);
+    assert_eq!(counter.takes(PowerScope::System), 1);
+    assert_eq!(counter.takes(PowerScope::Display), 1);
+    assert_eq!(counter.releases(PowerScope::System), 0);
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("session ends");
+    assert_eq!(counter.releases(PowerScope::System), 1);
+    assert_eq!(counter.releases(PowerScope::Display), 1);
+}
+
+#[tokio::test]
+async fn two_concurrent_sessions_share_one_assertion_pair() {
+    let counter = CountingPower::new();
+    let power = SessionPower::new(counter.clone());
+    let mut first = test_backends(&Arc::new(FakeState::default()), FakePrompter::control());
+    first.power = Some(Arc::clone(&power));
+    let mut second = test_backends(&Arc::new(FakeState::default()), FakePrompter::control());
+    // The engine builds one `SessionPower` per host, so both sessions share it.
+    second.power = Some(power);
+
+    let (mut client_one, server_one) =
+        spawn_session(first, ViewerAccess::new(false, Instant::now()));
+    let (mut client_two, server_two) =
+        spawn_session(second, ViewerAccess::new(false, Instant::now()));
+    for client in [&mut client_one, &mut client_two] {
+        client.write_all(&hello_packet()).await.expect("hello");
+        assert_eq!(next_packet(client).await.0, TYPE_ACK);
+        assert_eq!(next_packet(client).await.0, TYPE_CAPABILITIES);
+    }
+    assert_eq!(counter.takes(PowerScope::System), 1, "one assertion pair");
+
+    drop(client_one);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server_one).await;
+    assert_eq!(
+        counter.releases(PowerScope::System),
+        0,
+        "one session remains"
+    );
+    drop(client_two);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server_two).await;
+    assert_eq!(counter.releases(PowerScope::System), 1);
+}
+
+#[tokio::test]
+async fn an_error_after_the_hello_still_releases_the_power_assertions() {
+    let state = Arc::new(FakeState::default());
+    let counter = CountingPower::new();
+    let mut backends = test_backends(&state, FakePrompter::control());
+    backends.power = Some(SessionPower::new(counter.clone()));
+    let (mut client, server) = spawn_session(backends, ViewerAccess::new(false, Instant::now()));
+
+    // The fake display only encodes H.264, so a HEVC-only hello is refused
+    // after the session began: the guard must still release.
+    let hello = Hello {
+        version: 1,
+        codec: Codec::Hevc.wire_id(),
+        flags: 0,
+        width: 1280,
+        height: 720,
+        fps: 60,
+        bitrate_kbps: 8_000,
+        quality: 0,
+        codec_mask: None,
+        udp_port: None,
+        udp_session: None,
+    };
+    client
+        .write_all(&packet(TYPE_HELLO, 0, &hello.encode_payload()))
+        .await
+        .expect("hello");
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    let result = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("session ends")
+        .expect("no panic");
+    assert!(result.is_err(), "no common codec is an error");
+    assert_eq!(counter.takes(PowerScope::System), 1);
+    assert_eq!(counter.releases(PowerScope::System), 1);
+    assert_eq!(counter.releases(PowerScope::Display), 1);
 }

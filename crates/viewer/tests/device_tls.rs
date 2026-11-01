@@ -130,6 +130,31 @@ async fn a_paired_device_streams_over_tls() {
         "the OYN1 session inside TLS carries the same access units"
     );
 
+    // Plan 17 WK2: a trusted device is offered the host's wake details, and
+    // the viewer stores them with the host's record so a later attempt can
+    // find them without a live session.
+    let collected = sink
+        .wait_for("a capabilities document", |seen| seen.features.is_some())
+        .await;
+    let wake = collected
+        .features
+        .and_then(|features| features.wake)
+        .expect("a trusted host offers wake details");
+    assert_eq!(wake.version, 1);
+    assert_eq!(wake.interfaces.len(), 1);
+    assert_eq!(wake.interfaces[0].mac, "3c:22:fb:12:34:56");
+    assert_eq!(wake.interfaces[0].broadcast, "192.168.1.255");
+    let mut host_key = [0u8; 32];
+    host_key.copy_from_slice(host_runtime.identity().public_key());
+    let stored = viewer
+        .trust()
+        .lock()
+        .expect("trust store")
+        .wake_for(&host_key)
+        .cloned()
+        .expect("stored with the trusted device");
+    assert_eq!(stored.interfaces[0].mac, "3c:22:fb:12:34:56");
+
     handle.close();
     host.stop().await;
 }
@@ -168,6 +193,17 @@ async fn a_pinned_code_session_works_without_an_identity() {
         seen.video.iter().any(|frame| frame.keyframe)
     })
     .await;
+    // A pinned-code client is not a device-identity session, so it never sees
+    // the MAC address even though the host has wake details.
+    let collected = sink
+        .wait_for("the pinned channel's capabilities", |seen| {
+            seen.features.is_some()
+        })
+        .await;
+    assert!(
+        collected.features.and_then(|f| f.wake).is_none(),
+        "wake details are for trusted devices only"
+    );
 
     handle.close();
     host.stop().await;

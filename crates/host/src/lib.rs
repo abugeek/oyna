@@ -36,6 +36,7 @@ pub mod engine;
 pub mod files;
 pub mod observer;
 mod parameter_sets;
+pub mod power;
 pub mod prompter;
 mod session;
 
@@ -48,10 +49,12 @@ pub use backend::{
     AdvertiseInfo, Advertiser, AudioConfig, AudioHandle, AudioOutput, AudioSource, Backends,
     CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DEFAULT_AUDIO_BITRATE_BPS, DisplayInfo,
     DisplaySource, EncodedFrame, FileSinkSource, FrameSink, HostClock, InputSink, InputSource,
+    WakeSource,
 };
 pub use capabilities::Capabilities;
 pub use control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
 pub use engine::{EngineConfig, run, run_with_shutdown};
 pub use files::SessionFiles;
 pub use observer::{HostObserver, NoopObserver};
+pub use power::{CountingPower, PowerAssertion, PowerHold, PowerScope, SessionPower};
 pub use prompter::{HostPrompter, OneOffDecision, PromptFuture, ViewerDecision};

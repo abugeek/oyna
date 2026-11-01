@@ -63,6 +63,9 @@ pub(crate) struct OpenedSession {
     pub(crate) write_half: BoxedWriteHalf,
     pub(crate) udp: Option<UdpSession>,
     pub(crate) device: Option<Arc<DeviceRuntime>>,
+    /// The host's device key for a trusted session, which a `wake` capability
+    /// is stored against.
+    pub(crate) host_key: Option<[u8; 32]>,
 }
 
 /// State shared by every task and the handle.
@@ -76,6 +79,7 @@ pub(crate) struct SessionShared {
     udp_failure: Mutex<Option<CloseReason>>,
     info: StreamInfo,
     device: Option<Arc<DeviceRuntime>>,
+    host_key: Option<[u8; 32]>,
 }
 
 impl SessionShared {
@@ -121,6 +125,10 @@ impl SessionShared {
 
     pub(crate) fn device(&self) -> Option<&Arc<DeviceRuntime>> {
         self.device.as_ref()
+    }
+
+    pub(crate) fn host_key(&self) -> Option<&[u8; 32]> {
+        self.host_key.as_ref()
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -289,6 +297,7 @@ pub(crate) fn start(opened: OpenedSession, sink: Arc<dyn SessionSink>) -> Sessio
         write_half,
         udp,
         device,
+        host_key,
     } = opened;
     let (tx, rx) = mpsc::channel(WRITE_QUEUE);
     let (close, close_rx) = watch::channel(false);
@@ -301,6 +310,7 @@ pub(crate) fn start(opened: OpenedSession, sink: Arc<dyn SessionSink>) -> Sessio
         udp_failure: Mutex::new(None),
         info,
         device,
+        host_key,
     });
 
     // The shell learns the geometry before any frame callback runs.

@@ -5,13 +5,13 @@
 //! the exact JSON so a refactor cannot quietly change a key, an order or a
 //! value the viewers parse.
 
-use oyna_protocol::{FilesCapability, capabilities_packet_with_files};
+use oyna_protocol::{FilesCapability, WakeInterface, capabilities_packet_with_files_and_wake};
 
 /// Display name the Windows host advertises; the JSON key viewers read.
 pub const WINDOWS_DISPLAY_NAME: &str = "Windows desktop";
 
 /// What this host can do, as sent in the capabilities packet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Capabilities {
     /// Native display width in pixels.
     pub width: u16,
@@ -28,6 +28,9 @@ pub struct Capabilities {
     /// The `files` object, when this viewer may send files. `None` means the
     /// viewer must not send a single file packet.
     pub files: Option<FilesCapability>,
+    /// The `wake` object, only for a viewer this Mac trusts as a device. `None`
+    /// means the viewer never learns this machine's hardware addresses.
+    pub wake: Option<Vec<WakeInterface>>,
 }
 
 impl Capabilities {
@@ -47,6 +50,7 @@ impl Capabilities {
             opus,
             display_name,
             files: None,
+            wake: None,
         }
     }
 
@@ -55,27 +59,38 @@ impl Capabilities {
     /// A host only sets this for a viewer that passed the file-permission
     /// check, so the capability is the same decision as the receiver.
     #[must_use]
-    pub const fn with_files(mut self, files: Option<FilesCapability>) -> Self {
+    pub fn with_files(mut self, files: Option<FilesCapability>) -> Self {
         self.files = files;
+        self
+    }
+
+    /// Adds (or removes) the `wake` object.
+    ///
+    /// The caller must only pass interfaces for a trusted device session; the
+    /// engine gates it in `session::wake_interfaces`.
+    #[must_use]
+    pub fn with_wake(mut self, wake: Option<Vec<WakeInterface>>) -> Self {
+        self.wake = wake.filter(|interfaces| !interfaces.is_empty());
         self
     }
 
     /// The complete OYN1 capabilities packet, header included.
     #[must_use]
-    pub fn packet(self) -> Vec<u8> {
-        capabilities_packet_with_files(
+    pub fn packet(&self) -> Vec<u8> {
+        capabilities_packet_with_files_and_wake(
             self.width,
             self.height,
             self.audio,
             self.opus,
             self.display_name,
             self.files,
+            self.wake.as_deref(),
         )
     }
 
     /// The JSON payload without the OYN1 header.
     #[must_use]
-    pub fn payload(self) -> Vec<u8> {
+    pub fn payload(&self) -> Vec<u8> {
         let packet = self.packet();
         packet
             .get(oyna_protocol::HEADER_SIZE..)

@@ -73,6 +73,12 @@ control. Audio is initially disabled until requested by the viewer. ScreenCaptur
 captures audio excluding the host process. Input maps to the selected monitor's
 global desktop origin. See [PROTOCOL.md](PROTOCOL.md) for negotiation and wire format.
 
+A session with a **trusted device** also carries a `wake` object in its
+capabilities: one entry per reachable interface with the MAC address and IPv4
+subnet broadcast (plan 17). A one-off visitor, a pinned-code client and an
+unauthenticated TCP viewer never receive it. The viewer stores it with the
+device record so it can send a magic packet when this Mac is asleep.
+
 `--mock-stream PATH` replays a 1280×720 encodetest clip with a quiet stereo tone,
 two mock displays, and deterministic clipboard text. It skips capture/input
 permissions and logs input instead of injecting it. `--codec` must match the clip.
@@ -133,9 +139,19 @@ If the numbers look wrong, the host is the problem, not the network.
 Then start the server:
 
 ```bash
-# caffeinate keeps a headless Mac's display awake while you stream.
-caffeinate -d -i -m .build/release/oyna-host --port 5901 --fps 144 --bitrate 80000
+# The host holds its own idle-sleep assertions while a viewer is connected;
+# no caffeinate wrapper is needed for that.
+.build/release/oyna-host --port 5901 --fps 144 --bitrate 80000
 ```
+
+While at least one viewer is being served, the host creates
+`kIOPMAssertPreventUserIdleSystemSleep` and
+`kIOPMAssertPreventUserIdleDisplaySleep` with `IOPMAssertionCreateWithName`,
+and releases both when the last session ends (including error paths and host
+shutdown). `pmset -g assertions` shows them as "Oyna is serving a viewer". This
+replaces the old `caffeinate -d -i -m` wrapper for the Rust `oyna-host`; the
+Swift kit binary in this directory predates the assertion and still needs
+`caffeinate` if you use it.
 
 `--steady-cadence` is opt-in. It paces capture at the negotiated rate (up to
 60 fps) on a dedicated timer/encode queue, copying the newest frame into a
@@ -159,18 +175,21 @@ The launcher used on the test Mac is:
 ```sh
 #!/bin/sh
 cd "$HOME/projects/rust/oyna/macos-host" || exit 1
-caffeinate -d -i -m ./.build/release/oyna-host \
-  --port 5901 --fps 144 --bitrate 80000 2>&1 | tee -a /tmp/oyna-host.log
+# Wake a panel that is already asleep; the host keeps it awake once streaming.
+caffeinate -u -t 2
+./.build/release/oyna-host --port 5901 --fps 144 --bitrate 80000 2>&1 \
+  | tee -a /tmp/oyna-host.log
 ```
 
 `--quality` only changes the default for clients that do not send a quality
 byte; the overlay's selection wins per session.
 
 A sleeping display is the most common cause of `capture: no displays found`,
-and on some panels waking it also resets a custom 1440p mode. `caffeinate -d`
-prevents sleep while the host is running, but it cannot wake a panel that was
-already asleep. The sample launcher therefore runs `caffeinate -u -t 2` before
-starting the host.
+and on some panels waking it also resets a custom 1440p mode. The host's
+display assertion prevents sleep from the moment a session is served, but it
+cannot wake a panel that was already asleep before capture started. The sample
+launcher therefore still runs `caffeinate -u -t 2` (a one-off wake, not a sleep
+inhibitor) before starting the host.
 
 The repository includes [`oyna-host.command`](oyna-host.command)
 as a ready-to-copy launcher. Make it executable and open it from Terminal so
@@ -397,7 +416,7 @@ big-endian.
 | Symptom | Cause |
 | --- | --- |
 | `selftest: captured=0` | Screen Recording permission not granted to the terminal |
-| `capture: no displays found` | The display was already asleep; the launcher wakes it with `caffeinate -u -t 2`, then keeps it awake with `-d` |
+| `capture: no displays found` | The display was already asleep; the launcher wakes it with `caffeinate -u -t 2`, and the host holds an `IOPMAssertion` once a session starts |
 | 1440p reverts to 1080p after idle | Set the mode with the persistent Core Graphics configuration API and keep the display awake |
 | Stream connects but mouse/keyboard do nothing | Accessibility permission missing |
 | `bind(:5901) failed` | Another host instance is running, or the port is taken |

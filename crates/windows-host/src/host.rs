@@ -103,6 +103,10 @@ fn windows_backends() -> Backends {
         clock: Arc::new(WindowsClock),
         prompter: Arc::new(WindowsPrompter),
         observer: Arc::new(NoopObserver),
+        // Plan 17 WK1 is the Mac host's; Windows keeps its current sleep
+        // behaviour. Wake-on-LAN for Windows hosts is Phase 2.
+        power: None,
+        wake: None,
     }
 }
 

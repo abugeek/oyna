@@ -18,6 +18,7 @@ use oyna_transport::codec::CodecSet;
 use tokio::sync::mpsc;
 
 use crate::observer::HostObserver;
+use crate::power::SessionPower;
 use crate::prompter::HostPrompter;
 
 /// One display the host can capture.
@@ -341,6 +342,17 @@ pub trait HostClock: Send + Sync {
     fn now_us(&self) -> u64;
 }
 
+/// The interfaces a trusted viewer can wake this machine on (plan 17, WK2).
+///
+/// A host reports only interfaces that are up, have a hardware address and an
+/// IPv4 address, so the viewer gets a broadcast address that can actually
+/// carry a magic packet. `None` from [`Backends::wake`] means this platform
+/// has no wake information and the `wake` capability is never sent.
+pub trait WakeSource: Send + Sync + fmt::Debug {
+    /// One entry per reachable IPv4 interface, in a stable order.
+    fn interfaces(&self) -> Vec<oyna_protocol::WakeInterface>;
+}
+
 /// Everything the engine needs from the platform.
 ///
 /// One value per host process; the engine never replaces a backend after
@@ -364,6 +376,10 @@ pub struct Backends {
     pub prompter: Arc<dyn HostPrompter>,
     /// Session lifecycle events for a menu-bar or window shell.
     pub observer: Arc<dyn HostObserver>,
+    /// Idle-sleep assertions held while sessions are served.
+    pub power: Option<Arc<SessionPower>>,
+    /// Wake-on-LAN details for trusted viewers.
+    pub wake: Option<Arc<dyn WakeSource>>,
 }
 
 impl fmt::Debug for Backends {
@@ -373,6 +389,8 @@ impl fmt::Debug for Backends {
             .field("audio", &self.audio.is_some())
             .field("files", &self.files.is_some())
             .field("advertiser", &self.advertiser.is_some())
+            .field("power", &self.power.is_some())
+            .field("wake", &self.wake.is_some())
             .finish_non_exhaustive()
     }
 }

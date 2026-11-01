@@ -159,6 +159,20 @@ impl DeviceRuntime {
         Ok(self.lock_trust()?.apply_record(&record, now_secs())?)
     }
 
+    /// Stores a trusted host's wake details from a `wake` capability (plan 17).
+    ///
+    /// Returns `false` when the host is not in this device's trust store: a
+    /// one-off or unauthenticated host leaves nothing behind. No unlock is
+    /// asked for, because this does not change who is trusted — the same rule
+    /// as receiving a signed record.
+    pub fn store_wake(
+        &self,
+        peer_key: &[u8; 32],
+        wake: oyna_core::WakeDetails,
+    ) -> Result<bool, DeviceError> {
+        Ok(self.lock_trust()?.set_wake(peer_key, wake)?)
+    }
+
     /// Headless host: asks the owner's devices to let an unknown device in.
     pub fn request_approval(
         &self,

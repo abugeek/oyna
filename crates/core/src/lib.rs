@@ -32,6 +32,7 @@ pub use session::{
 };
 pub use trust::{
     APPROVAL_LIFETIME, Approval, ApprovalRequest, DeviceEvent, DeviceKind, Permissions, Platform,
-    RecordBody, SignedRecord, StoreMode, TrustError, TrustStore, TrustedDevice,
+    RecordBody, SignedRecord, StoreMode, TrustError, TrustStore, TrustedDevice, WakeDetails,
+    WakeInterface,
 };
 pub use upgrade::{UpgradeChannel, UpgradeHello, UpgradeRole, certificate_fingerprint};

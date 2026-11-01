@@ -1782,6 +1782,201 @@ pub(crate) fn hardware_codecs() -> (bool, bool) {
 }
 
 // ---------------------------------------------------------------------------
+// Power assertions (plan 17, WK1)
+// ---------------------------------------------------------------------------
+
+/// The name `pmset -g assertions` shows for a host that is streaming.
+const ASSERTION_NAME: &str = "Oyna is serving a viewer";
+/// `kIOPMAssertionLevelOn`.
+const ASSERTION_LEVEL_ON: u32 = 255;
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    /// Creates an idle-sleep assertion and writes its id to `assertion_id`.
+    fn IOPMAssertionCreateWithName(
+        assertion_type: *const c_void,
+        assertion_level: u32,
+        assertion_name: *const c_void,
+        assertion_id: *mut u32,
+    ) -> i32;
+
+    /// Releases an assertion previously created by
+    /// `IOPMAssertionCreateWithName`.
+    fn IOPMAssertionRelease(assertion_id: u32) -> i32;
+}
+
+/// Creates `kIOPMAssertPreventUserIdleSystemSleep`, or the display variant.
+///
+/// # Errors
+///
+/// The IOKit status when the assertion cannot be created (for example on a
+/// machine that forbids it).
+pub(crate) fn create_power_assertion(display: bool) -> Result<u32, String> {
+    let assertion_type = if display {
+        "PreventUserIdleDisplaySleep"
+    } else {
+        "PreventUserIdleSystemSleep"
+    };
+    let kind = CFString::from_static_str(assertion_type);
+    let name = CFString::from_static_str(ASSERTION_NAME);
+    let mut id: u32 = 0;
+    // SAFETY: Both CFStrings are alive for the call and IOKit copies the name;
+    // `id` is a live u32 the function writes on success.
+    let status = unsafe {
+        IOPMAssertionCreateWithName(
+            CFRetained::as_ptr(&kind).as_ptr().cast(),
+            ASSERTION_LEVEL_ON,
+            CFRetained::as_ptr(&name).as_ptr().cast(),
+            &raw mut id,
+        )
+    };
+    if status == 0 {
+        Ok(id)
+    } else {
+        Err(format!(
+            "IOPMAssertionCreateWithName({assertion_type}) failed with 0x{status:x}"
+        ))
+    }
+}
+
+/// Releases an assertion from [`create_power_assertion`].
+///
+/// # Errors
+///
+/// The IOKit status when the id is not held.
+pub(crate) fn release_power_assertion(id: u32) -> Result<(), String> {
+    // SAFETY: IOKit accepts any id and reports an error instead of touching
+    // memory when it is unknown.
+    let status = unsafe { IOPMAssertionRelease(id) };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "IOPMAssertionRelease({id}) failed with 0x{status:x}"
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Network interfaces (plan 17, WK2)
+// ---------------------------------------------------------------------------
+
+/// One up, non-loopback IPv4 interface with a hardware address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InterfaceV4 {
+    /// BSD name, for logs only (`en0`, `en1`).
+    pub name: String,
+    /// The interface's six-byte hardware address.
+    pub mac: [u8; 6],
+    /// IPv4 address in network order.
+    pub address: [u8; 4],
+    /// IPv4 netmask in network order.
+    pub netmask: [u8; 4],
+}
+
+/// Enumerates the interfaces a magic packet can be sent from.
+///
+/// Loopback, interfaces that are down, interfaces without a six-byte hardware
+/// address (a `utun`, a bridge member) and interfaces without an IPv4 address
+/// are skipped. The list is sorted by name so two calls on the same machine
+/// produce the same document.
+pub(crate) fn ipv4_interfaces() -> Vec<InterfaceV4> {
+    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: `getifaddrs` writes an owned linked list into `head`; every node
+    // is read below before `freeifaddrs` releases the list.
+    if unsafe { libc::getifaddrs(&raw mut head) } != 0 || head.is_null() {
+        return Vec::new();
+    }
+
+    let mut macs: Vec<(String, [u8; 6])> = Vec::new();
+    let mut addresses: Vec<(String, [u8; 4], [u8; 4])> = Vec::new();
+    let mut cursor = head;
+    while !cursor.is_null() {
+        // SAFETY: every node returned by `getifaddrs` is valid until
+        // `freeifaddrs`.
+        let ifa = unsafe { &*cursor };
+        let flags = ifa.ifa_flags;
+        let up = flags & (libc::IFF_UP as u32) != 0;
+        let loopback = flags & (libc::IFF_LOOPBACK as u32) != 0;
+        if up && !loopback && !ifa.ifa_addr.is_null() && !ifa.ifa_name.is_null() {
+            // SAFETY: `ifa_name` is a NUL-terminated string in the list.
+            let name = unsafe { std::ffi::CStr::from_ptr(ifa.ifa_name) }
+                .to_string_lossy()
+                .into_owned();
+            // SAFETY: `ifa_addr` is non-null and points at a sockaddr whose
+            // family byte is valid.
+            let family = i32::from(unsafe { (*ifa.ifa_addr).sa_family });
+            if family == libc::AF_LINK {
+                if let Some(mac) = link_address(ifa) {
+                    macs.push((name, mac));
+                }
+            } else if family == libc::AF_INET {
+                // SAFETY: the family says this is a `sockaddr_in`.
+                let socket = unsafe { &*ifa.ifa_addr.cast::<libc::sockaddr_in>() };
+                let address = socket.sin_addr.s_addr.to_ne_bytes();
+                let netmask = if ifa.ifa_netmask.is_null() {
+                    [0u8; 4]
+                } else {
+                    // SAFETY: a netmask for an AF_INET address is a
+                    // `sockaddr_in`.
+                    unsafe { &*ifa.ifa_netmask.cast::<libc::sockaddr_in>() }
+                        .sin_addr
+                        .s_addr
+                        .to_ne_bytes()
+                };
+                if address != [0, 0, 0, 0] && netmask != [0, 0, 0, 0] {
+                    addresses.push((name, address, netmask));
+                }
+            }
+        }
+        cursor = ifa.ifa_next;
+    }
+    // SAFETY: the list came from `getifaddrs` and is no longer used.
+    unsafe { libc::freeifaddrs(head) };
+
+    let mut output: Vec<InterfaceV4> = addresses
+        .into_iter()
+        .filter_map(|(name, address, netmask)| {
+            let mac = macs
+                .iter()
+                .find(|(candidate, _)| *candidate == name)
+                .map(|(_, mac)| *mac)?;
+            Some(InterfaceV4 {
+                name,
+                mac,
+                address,
+                netmask,
+            })
+        })
+        .collect();
+    output.sort_by(|left, right| left.name.cmp(&right.name));
+    output.dedup_by(|left, right| left.mac == right.mac && left.address == right.address);
+    output
+}
+
+/// The six-byte hardware address of an `AF_LINK` interface, if it has one.
+///
+/// `sdl_data` is a variable-length tail (`LLADDR` is `sdl_data + sdl_nlen`),
+/// so the bytes are read from the raw sockaddr and bounded by `sa_len`.
+fn link_address(ifa: &libc::ifaddrs) -> Option<[u8; 6]> {
+    // SAFETY: the caller checked the family is `AF_LINK`.
+    let link = unsafe { &*ifa.ifa_addr.cast::<libc::sockaddr_dl>() };
+    let name_len = usize::from(link.sdl_nlen);
+    let address_len = usize::from(link.sdl_alen);
+    let offset = std::mem::offset_of!(libc::sockaddr_dl, sdl_data) + name_len;
+    if address_len != 6 || offset + address_len > usize::from(link.sdl_len) {
+        return None;
+    }
+    let mut mac = [0u8; 6];
+    // SAFETY: `sa_len` bounds the variable-length address, checked above, and
+    // the bytes are copied into an owned array.
+    unsafe {
+        std::ptr::copy_nonoverlapping(ifa.ifa_addr.cast::<u8>().add(offset), mac.as_mut_ptr(), 6);
+    }
+    if mac == [0; 6] { None } else { Some(mac) }
+}
+
+// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
