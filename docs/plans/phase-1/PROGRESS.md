@@ -176,6 +176,8 @@ the pairing failure that blocked it is understood and handled.
   10,000 encoded frames while the session ran. Idle ScreenCaptureKit content
   settles near 30 fps; moving the pointer pushed the host to 56.9 fps in the
   same second, so the capture rate is content-driven, not a viewer limit.
+  Real system audio arrived too: playing a macOS alert sound produced
+  `[audio] frames=9500 peak=6498 dropped=0` on the Windows side.
 - **Why pairing failed.** The Mac offer is two minutes and single-use. The
   prior attempt had already consumed it; the host answered
   `offer: the pairing offer was already used` and closed the connection, and
