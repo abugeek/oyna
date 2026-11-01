@@ -1,0 +1,286 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace Oyna.WinUI;
+
+/// <summary>
+/// The C ABI in <c>crates/oyna-win-ffi/include/oyna_win_ffi.h</c>.
+/// Nothing here speaks OYN1: discovery, identity, sessions and the native
+/// presenter are all in Rust. The layout tests in
+/// <c>crates/oyna-win-ffi/tests/header_layout.rs</c> pin the structs.
+/// </summary>
+internal static unsafe class Native
+{
+    internal const string Dll = "oyna_win_ffi";
+
+    internal const uint AbiVersionExpected = 2;
+
+    internal const int Ok = 0;
+    internal const int ErrorInvalidArgument = 1;
+    internal const int ErrorNotAvailable = 2;
+    internal const int ErrorNotConnected = 3;
+    internal const int ErrorInternal = 4;
+
+    internal const int StateConnecting = 1;
+    internal const int StateStreaming = 2;
+    internal const int StateClosed = 3;
+    internal const int StateFailed = 4;
+
+    internal const int AuthPlain = 0;
+    internal const int AuthDevice = 1;
+    internal const int AuthOneOff = 2;
+    internal const int AuthPinned = 3;
+
+    internal const byte TransportTcp = 0;
+    internal const byte TransportUdp = 1;
+
+    internal const byte CodecH264 = 1;
+    internal const byte CodecHevc = 2;
+    internal const byte CodecAv1 = 3;
+    internal const byte CodecMaskAll = 7;
+
+    internal const byte MouseMove = 0;
+    internal const byte MouseDown = 1;
+    internal const byte MouseUp = 2;
+    internal const byte MouseScroll = 3;
+    internal const byte MouseRelative = 4;
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern uint oyna_win_ffi_abi_version();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr oyna_last_error_message();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_win_ffi_init([MarshalAs(UnmanagedType.LPUTF8Str)] string logDir);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr oyna_discovery_start(IntPtr callback, void* userData, out int error);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_discovery_stop(IntPtr discovery);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_identity_open(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string dataDir,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string deviceName,
+        out IntPtr identity);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_identity_free(IntPtr identity);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr oyna_session_connect(
+        ConnectRequest* request,
+        IntPtr identity,
+        SessionCallbacks* callbacks,
+        out int error);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_disconnect(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_session_free(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_metrics(IntPtr session, out Metrics metrics);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_send_pointer(
+        IntPtr session, ushort x, ushort y, byte buttons, byte action, short scrollX, short scrollY);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_send_key(IntPtr session, int down, uint keysym);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_send_clipboard(
+        IntPtr session, [MarshalAs(UnmanagedType.LPUTF8Str)] string text);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_request_clipboard(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_set_audio(IntPtr session, int enabled, int opus);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_set_bitrate(IntPtr session, uint bitrateKbps);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_session_select_display(IntPtr session, uint displayId);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_session_bind_presenter(IntPtr session);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_supported();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr oyna_presenter_create(
+        IntPtr parentHwnd, int x, int y, int width, int height, int codec,
+        int streamWidth, int streamHeight, int fps);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_presenter_destroy(IntPtr presenter);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_set_frame(
+        IntPtr presenter, int x, int y, int width, int height);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_set_visible(IntPtr presenter, int visible);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_configure(
+        IntPtr presenter, int codec, int streamWidth, int streamHeight, int fps);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_reset(IntPtr presenter);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_push(
+        IntPtr presenter, byte* data, nuint len, ulong ptsUs, int keyframe);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_set_relative(IntPtr presenter, int enabled);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void oyna_presenter_set_log_callback(IntPtr callback);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int oyna_presenter_stats(IntPtr presenter, out PresenterStats stats);
+
+    internal static string LastError()
+    {
+        var pointer = oyna_last_error_message();
+        return pointer == IntPtr.Zero ? string.Empty : Marshal.PtrToStringUTF8(pointer) ?? string.Empty;
+    }
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct HostRecord
+{
+    public IntPtr Name;
+    public IntPtr Host;
+    public IntPtr Role;
+    public IntPtr Security;
+    public ushort Port;
+    public fixed byte Reserved[6];
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct ConnectRequest
+{
+    public IntPtr Host;
+    public IntPtr PairingCode;
+    public ushort Port;
+    public ushort Width;
+    public ushort Height;
+    public ushort Fps;
+    public uint BitrateKbps;
+    public int Auth;
+    public byte Quality;
+    public byte Transport;
+    public byte Codec;
+    public byte CodecMask;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct StreamInfo
+{
+    public uint DisplayId;
+    public ushort Width;
+    public ushort Height;
+    public ushort Fps;
+    public ushort UdpSourcePort;
+    public float PointWidth;
+    public float PointHeight;
+    public byte Codec;
+    public byte Encrypted;
+    public byte Transport;
+    public byte InputSpace;
+    public byte UplinkNack;
+    public fixed byte Reserved[3];
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct AccessUnit
+{
+    public ulong PtsUs;
+    public byte* Data;
+    public nuint Len;
+    public byte Keyframe;
+    public fixed byte Reserved[7];
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct AudioPacket
+{
+    public ulong PtsUs;
+    public byte* Data;
+    public nuint Len;
+    public uint SampleRate;
+    public uint LostBefore;
+    public ushort SamplesPerFrame;
+    public byte Channels;
+    public byte Encoding;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct Metrics
+{
+    public double RttMs;
+    public double EncodeMs;
+    public double TransitMs;
+    public double CaptureAgeMs;
+    public double RttP95Ms;
+    public double EncodeP95Ms;
+    public double TransitP95Ms;
+    public double CaptureAgeP95Ms;
+    public double PacketLossPct;
+    public double PacketLossP95Pct;
+    public ulong Pongs;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct SessionCallbacks
+{
+    public delegate* unmanaged[Cdecl]<void*, int, byte*, void> OnState;
+    public delegate* unmanaged[Cdecl]<void*, StreamInfo*, void> OnInfo;
+    public delegate* unmanaged[Cdecl]<void*, AccessUnit*, void> OnVideo;
+    public delegate* unmanaged[Cdecl]<void*, AudioPacket*, void> OnAudio;
+    public delegate* unmanaged[Cdecl]<void*, byte*, void> OnClipboard;
+    public delegate* unmanaged[Cdecl]<void*, byte*, void> OnNotice;
+    public void* UserData;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct PresenterStats
+{
+    public ulong Frames;
+    public ulong Decoded;
+    public ulong Presented;
+    public ulong Failures;
+    public int Status;
+    public byte NeedsKeyframe;
+    public fixed byte Reserved[3];
+}
+
+internal static class NativeStrings
+{
+    internal static IntPtr Utf8(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return IntPtr.Zero;
+        }
+        var bytes = System.Text.Encoding.UTF8.GetBytes(value + "\0");
+        var pointer = Marshal.AllocHGlobal(bytes.Length);
+        Marshal.Copy(bytes, 0, pointer, bytes.Length);
+        return pointer;
+    }
+
+    internal static string FromUtf8(IntPtr pointer)
+    {
+        return pointer == IntPtr.Zero ? string.Empty : Marshal.PtrToStringUTF8(pointer) ?? string.Empty;
+    }
+}

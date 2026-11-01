@@ -1,0 +1,255 @@
+using System.Collections.ObjectModel;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Windows.Graphics;
+
+namespace Oyna.WinUI;
+
+public sealed partial class MainWindow : Window
+{
+    private readonly ObservableCollection<HostItem> _hosts = [];
+    private readonly DispatcherTimer _refreshTimer;
+    private GCHandle _self;
+    private IntPtr _discovery;
+    private bool _refreshing;
+    private bool _quitting;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        Title = "Oyna";
+        AppWindow.Resize(new SizeInt32(560, 760));
+        HostsList.ItemsSource = _hosts;
+
+        _self = GCHandle.Alloc(this);
+        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(25) };
+        _refreshTimer.Tick += (_, _) => _ = RefreshHostsAsync();
+        AppWindow.Closing += OnClosing;
+        Closed += OnClosed;
+        RootGrid.Loaded += (_, _) =>
+        {
+            _refreshTimer.Start();
+            _ = RefreshHostsAsync();
+        };
+
+        TrayIcon.Install(ShowFromTray, Quit);
+        Log.Write("app", "main window created");
+    }
+
+    internal void ShowFromTray()
+    {
+        AppWindow.Show();
+        Activate();
+    }
+
+    private async Task RefreshHostsAsync()
+    {
+        if (_refreshing)
+        {
+            return;
+        }
+        _refreshing = true;
+        RefreshButton.IsEnabled = false;
+        StatusText.Text = "Looking for computers on your network…";
+        try
+        {
+            var previous = _discovery;
+            _discovery = IntPtr.Zero;
+            if (previous != IntPtr.Zero)
+            {
+                await Task.Run(() => Native.oyna_discovery_stop(previous));
+            }
+
+            _hosts.Clear();
+            var callback = (IntPtr)(delegate* unmanaged[Cdecl]<void*, HostRecord*, void>)&OnDiscovered;
+            var handle = Native.oyna_discovery_start(
+                callback,
+                (void*)GCHandle.ToIntPtr(_self),
+                out var error);
+            if (handle == IntPtr.Zero)
+            {
+                StatusText.Text = $"Could not search the network: {Native.LastError()}";
+                Log.Write("discovery", $"start failed ({error}): {Native.LastError()}");
+                return;
+            }
+            _discovery = handle;
+            await Task.Delay(TimeSpan.FromSeconds(4));
+            StatusText.Text = _hosts.Count == 0
+                ? "No computers found. Make sure Oyna is open on the other Mac and both are on the same network."
+                : $"{_hosts.Count} computer{(_hosts.Count == 1 ? string.Empty : "s")} found.";
+        }
+        catch (Exception error)
+        {
+            StatusText.Text = "The network search failed.";
+            Log.Write("discovery", error.ToString());
+        }
+        finally
+        {
+            RefreshButton.IsEnabled = true;
+            _refreshing = false;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnDiscovered(void* userData, HostRecord* record)
+    {
+        if (userData is null || record is null)
+        {
+            return;
+        }
+        if (GCHandle.FromIntPtr((IntPtr)userData).Target is not MainWindow window)
+        {
+            return;
+        }
+        var name = NativeStrings.FromUtf8(record->Name);
+        var host = NativeStrings.FromUtf8(record->Host);
+        var role = NativeStrings.FromUtf8(record->Role);
+        var security = NativeStrings.FromUtf8(record->Security);
+        var port = record->Port;
+        window.DispatcherQueue.TryEnqueue(() => window.AddHost(name, host, port, role, security));
+    }
+
+    private void AddHost(string name, string host, ushort port, string role, string security)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return;
+        }
+        var item = _hosts.FirstOrDefault(
+            candidate => candidate.Host == host && candidate.Port == port);
+        if (item is not null)
+        {
+            var index = _hosts.IndexOf(item);
+            _hosts[index] = new HostItem
+            {
+                Name = name,
+                Host = host,
+                Port = port,
+                Role = role,
+                Security = security,
+            };
+            return;
+        }
+        _hosts.Add(new HostItem
+        {
+            Name = name,
+            Host = host,
+            Port = port,
+            Role = role,
+            Security = security,
+        });
+        if (HostBox.Text.Length == 0 && _hosts.Count == 1)
+        {
+            HostBox.Text = host;
+            HostsList.SelectedIndex = 0;
+        }
+    }
+
+    private void Refresh_Click(object sender, RoutedEventArgs e)
+    {
+        _ = RefreshHostsAsync();
+    }
+
+    private void HostsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (HostsList.SelectedItem is HostItem item)
+        {
+            HostBox.Text = item.Host;
+        }
+    }
+
+    private void HostBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        // Typing an address is the fallback when mDNS is blocked. Do not clear
+        // the selection: the user may be editing a host they picked.
+    }
+
+    private void Connect_Click(object sender, RoutedEventArgs e)
+    {
+        var host = HostBox.Text.Trim();
+        if (host.Length == 0)
+        {
+            StatusText.Text = "Enter a computer's address or pick one from the list.";
+            return;
+        }
+
+        var selected = HostsList.SelectedItem as HostItem;
+        if (selected is not null && selected.LooksInsecure)
+        {
+            StatusText.Text = "That computer is running an old, insecure version. Update it.";
+            return;
+        }
+
+        var code = PairingCodeBox.Text.Trim();
+        var auth = AuthBox.SelectedIndex switch
+        {
+            1 => Native.AuthPinned,
+            2 => Native.AuthOneOff,
+            _ => code.Length > 0 ? Native.AuthPinned : Native.AuthDevice,
+        };
+        if (auth == Native.AuthPinned && code.Length == 0)
+        {
+            StatusText.Text = "Paste the pairing code shown in the host's Oyna menu.";
+            return;
+        }
+
+        var options = new SessionOptions
+        {
+            Host = host,
+            Port = selected?.Port ?? 5901,
+            Auth = auth,
+            PairingCode = auth == Native.AuthPinned ? code : string.Empty,
+            Width = 2560,
+            Height = 1440,
+            Fps = 60,
+            BitrateKbps = 20_000,
+        };
+        var window = new SessionWindow(options);
+        window.Activate();
+        window.Start();
+    }
+
+    private void OnClosing(object sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
+    {
+        if (_quitting)
+        {
+            return;
+        }
+        args.Cancel = true;
+        AppWindow.Hide();
+    }
+
+    private void Quit()
+    {
+        _quitting = true;
+        Close();
+    }
+
+    private void OnClosed(object sender, WindowEventArgs args)
+    {
+        _refreshTimer.Stop();
+        var discovery = _discovery;
+        _discovery = IntPtr.Zero;
+        if (discovery != IntPtr.Zero)
+        {
+            // Join the scan before freeing `_self`: its callback reads the
+            // handle, and a scan runs for at most the discovery window.
+            Native.oyna_discovery_stop(discovery);
+        }
+        if (_self.IsAllocated)
+        {
+            _self.Free();
+        }
+        TrayIcon.Uninstall();
+        if (App.Identity != IntPtr.Zero)
+        {
+            Native.oyna_identity_free(App.Identity);
+            App.Identity = IntPtr.Zero;
+        }
+        SingleInstance.Release();
+        Log.Write("app", "quit");
+        Application.Current.Exit();
+    }
+}
