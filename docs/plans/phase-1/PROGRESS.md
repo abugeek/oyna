@@ -66,7 +66,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [ ] | 03-M3 Tauri on crates/viewer | | |
 | [ ] | 03-M4 UniFFI C# | | |
 | [~] | 03-M5..M7 WinUI shell | | `windows-app/Oyna.WinUI` (unpackaged WinUI 3, .NET 8) has the tray icon, single instance, discovery list, pairing window (digits + emblem + Windows Hello) and a session window. Video is the native `oyna-win-presenter` popup through the FFI; the popup also takes pointer/key input and forwards it to the bound session. Rig: paired with a Mac host (Windows Hello verified), then `1280x720 · 60 fps · H.264 · TLS + UDP · 5 ms · 0.0% loss · 61 fps presented` against `oyna-host --mock-stream`, with `MOCK MOUSE`/`MOCK KEY` lines on the host. `dotnet build` 0 warnings; Rust `oyna-win-ffi` 11 header-layout tests. PCM audio plays through `AudioGraph` (`frames=500 peak=2000 dropped=0` for the mock tone; the host logged `client audio: pcm`). Two session windows also work: the presenter→session map routed a click and a key in one window only to its host. **Owed:** Opus decode (the C# sink takes PCM only; the eventual plan 04 player is native), a reconnect overlay, and a real Mac desktop (host-side pairing succeeded; the client's Windows Hello approval is the remaining step) |
-| [~] | 03-M8 Velopack | | `release-windows.ps1` builds `oyna-win-ffi.dll`, publishes the WinUI project self-contained and copies the DLL into the pack directory before `vpk pack`. **Executed on the PC** with `vpk 1.2.161`: `Oyna-beta-Setup.exe` and `SHA256SUMS` are produced in `dist/windows` (`-Unsigned`; the script marks the build), the setup name is discovered per channel, and the app icon is packed. `VelopackApp.Build().Run()` is in `Program.Main` and vpk verified it. **Owed:** install and update on a clean Windows VM, a signed build, and the actual feed upload |
+| [~] | 03-M8 Velopack | | `release-windows.ps1` builds `oyna-win-ffi.dll`, publishes the WinUI project self-contained and copies the DLL into the pack directory before `vpk pack`. **Executed on the PC** with `vpk 1.2.161`: `Oyna-beta-Setup.exe` and `SHA256SUMS` are produced in `dist/windows` (`-Unsigned`; the script marks the build), the setup name is discovered per channel, and the app icon is packed. `VelopackApp.Build().Run()` is in `Program.Main` and vpk verified it. **Installed on the PC** with `Setup.exe --silent`: Start Menu and Desktop shortcuts exist, and the installed `%LOCALAPPDATA%\Oyna\current\Oyna.WinUI.exe` launches and discovers the Mac. The first install failed in `InitializeComponent` because `dotnet publish -o` dropped the compiled XAML; `release-windows.ps1` now copies `*.xbf` and `Oyna.WinUI.pri` and fails the release if they are missing. **Owed:** install/update on a clean VM, a signed build, and the feed upload |
 
 ## Stage 6 — input, clipboard and file drop (06)
 
@@ -208,7 +208,11 @@ instance, with a Win32 tray icon and a device list fed by
   reached only host B (host A saw only the pointer moves as the cursor crossed
   its window). `vpk` was not installed before this
   session; it is now, and the packaging path produces `Oyna-beta-Setup.exe`
-  unsigned (see 03-M8). The real Mac host app (as opposed to the mock host) was
+  unsigned (see 03-M8), and the unsigned setup is now installed on the PC with
+  working Start Menu and Desktop shortcuts. The first install caught a real
+  packaging bug: `dotnet publish -o` omitted the compiled XAML, so the
+  installed app died in `InitializeComponent`; the release script copies
+  `*.xbf` and `Oyna.WinUI.pri` now. The real Mac host app (as opposed to the mock host) was
   started down the pairing path: the offer was opened, the WinUI window showed
   `248 634`, the Mac's alert was accepted, and the host logged `paired with
   peer#f873` (its Trusted devices now lists `ABUPC`). The client's trust-store

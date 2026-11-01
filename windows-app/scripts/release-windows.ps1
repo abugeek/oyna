@@ -161,6 +161,22 @@ if (-not $SkipBuild) {
         throw "dotnet publish failed with exit code $LASTEXITCODE"
     }
     Copy-Item -LiteralPath $FfiDll -Destination (Join-Path $PackDir 'oyna_win_ffi.dll') -Force
+
+    # WinUI 3's `dotnet publish -o` drops the compiled XAML (`.xbf`) and the
+    # app `.pri` in this project's configuration; without them the installed
+    # app dies in `InitializeComponent`. Copy them from the build output and
+    # fail the release if they are missing.
+    $BuildRoot = Join-Path $AppRoot 'Oyna.WinUI\bin\Release'
+    $xaml = @(Get-ChildItem -LiteralPath $BuildRoot -Recurse -File -Include '*.xbf','Oyna.WinUI.pri' -ErrorAction SilentlyContinue)
+    if ($xaml.Count -eq 0) {
+        throw "no compiled XAML under $BuildRoot; the app would not start"
+    }
+    foreach ($file in $xaml) {
+        Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $PackDir $file.Name) -Force
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $PackDir 'Oyna.WinUI.pri'))) {
+        throw "publish output has no Oyna.WinUI.pri after the XAML copy"
+    }
 }
 
 $MainExe = Join-Path $PackDir $Config.packaging.mainExe
