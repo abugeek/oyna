@@ -99,7 +99,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 | Status | Milestone | Note |
 |---|---|---|
-| [~] | S2 go/no-go | Harness ready, spike **not run**: `--login-window` mode (port 5902, root identity dir, no local prompts, `role=loginwindow` in TXT), `--print-public-key`, and install/uninstall scripts that write the `LimitLoadToSessionType=LoginWindow` LaunchAgent and create the 0700 root identity. 5 option tests. The procedure and result table live in `docs/verification/phase-1-spike-login-window.md`; running it needs someone to sign out. |
+| [~] | S2 go/no-go | Kit-level installer done: `LoginWindowInstaller` writes the `LimitLoadToSessionType=LoginWindow` plist, creates the root-owned 0700 identity directory, refuses a missing/non-executable binary, and keeps the identity on removal unless asked (4 tests). Harness ready, spike **not run**: `--login-window` mode (port 5902, root identity dir, no local prompts, `role=loginwindow` in TXT), `--print-public-key`, and install/uninstall scripts that write the `LimitLoadToSessionType=LoginWindow` LaunchAgent and create the 0700 root identity. 5 option tests. The procedure and result table live in `docs/verification/phase-1-spike-login-window.md`; running it needs someone to sign out. |
 | [ ] | Privilege split, privileged daemon, trust bootstrap | not started; the spike runs one root process serving TLS, which the plan forbids for shipping. |
 
 ## Plan 10 — input over UDP and local cursor
