@@ -83,8 +83,10 @@ actor StreamEngine {
                 mediaToken = secrets.mediaSecret
                 mediaNonce = secrets.nonce
             }
-            // Paired UDP is authenticated with a key from the TLS exporter;
-            // legacy UDP remains explicitly unauthenticated.
+            // Every path here is TLS: device sessions and long codes both
+            // provide the exporter key. Refuse an unauthenticated transport
+            // rather than send a plaintext hello or unsealed UDP (SEC1).
+            guard mediaToken != nil else { throw ClientError.insecureHost }
             if settings.udp {
                 let udp = try UDPTransport()
                 self.udp = udp

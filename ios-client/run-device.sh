@@ -6,7 +6,7 @@ DEVICE_ID="${1:?Usage: bash run-device.sh DEVICE_ID [HOST] [PORT] [h264|hevc|av1
 HOST_ADDRESS="${2:-192.168.1.5}"
 HOST_PORT="${3:-5901}"
 HOST_CODEC="${4:-hevc}"
-CONNECTION_ARGS=(--legacy)
+CONNECTION_ARGS=()
 xcrun devicectl device info lockState --device "$DEVICE_ID" --timeout 15
 xcodegen generate
 xcodebuild -project Oyna.xcodeproj -scheme Oyna \
@@ -24,7 +24,7 @@ elif [[ "${PAIR_DEVICE:-0}" == "1" ]]; then
   CONNECTION_ARGS=(--pair-device)
 fi
 APP_ARGS=(--host "$HOST_ADDRESS" --port "$HOST_PORT" \
-  --codec "$HOST_CODEC" "${CONNECTION_ARGS[@]}" --autoconnect)
+  --codec "$HOST_CODEC" ${CONNECTION_ARGS[@]+"${CONNECTION_ARGS[@]}"} --autoconnect)
 if [[ "${OYNA_UDP:-0}" == "1" ]]; then
   APP_ARGS+=(--udp)
 fi

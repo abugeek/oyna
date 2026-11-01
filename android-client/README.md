@@ -79,8 +79,9 @@ would add a composition layer without helping the video/IME path.
   use mutual TLS with no code. The compare dialog is opened from the `TLS`
   dialog with **Pair this device**; the host must have an offer open. Sessions
   and their media keys come from `oyna-core` through UniFFI, because
-  `SSLSocket` exposes no TLS exporter. Hosts without device pairing still use
-  the long code or plain transport.
+  `SSLSocket` exposes no TLS exporter. Hosts without device pairing use the
+  long code. There is no plaintext transport: a host that offers neither is
+  refused with "This host is running an old, insecure version. Update it."
 - Introductions and revocations travel over device sessions as signed OYN1 type
   17 packets. **Trusted devices / revoke** in the TLS dialog lists the group,
   shows devices added by another device, and can revoke one; the record reaches
@@ -295,7 +296,9 @@ never downgrade to plaintext if the certificate pin or token is wrong.
 - Two-finger drag: wheel scrolling in absolute or relative mode.
 - `TLS` / `TLS ON`: opens the pinned TLS pairing dialog. Applying a valid
   Base64 code reconnects over TLS and enables authenticated OYN2 if the host
-  advertises it; clearing it returns to legacy transport.
+  advertises it. Clearing it returns to the trusted-device session. The app
+  never falls back to plaintext; a host that offers no encrypted transport is
+  refused with "This host is running an old, insecure version. Update it."
 - `AUD`: mutes/unmutes host audio when the host advertises audio.
 - `CLIP`: sends the device clipboard, or fetches the host clipboard. Fetched
   text is copied to the Android clipboard automatically.

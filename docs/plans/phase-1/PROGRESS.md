@@ -132,6 +132,14 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [~] | Windows pipeline (config only) | `windows-app/packaging/velopack.json` plus `windows-app/scripts/release-windows.ps1`: refuses an unsigned release unless `-Unsigned`, then `dotnet publish`, `signtool`, `vpk pack`, checks `Setup.exe` and writes `SHA256SUMS`. **Never executed** — no Windows toolchain here, and `windows-app/Oyna.WinUI/` does not exist yet. The exact commands a Windows machine runs are in `docs/packaging.md`. |
 | [ ] | Publish + update feed | no feed host yet; Velopack channel URLs are placeholders in the config. |
 
+## Plan 13 — security hardening
+
+| Status | Milestone | Note |
+|---|---|---|
+| [~] | SEC1 remove plaintext in the viewers | **Code and unit tests are in; the old-plain-host rig check is still owed.** Tauri: `connect_plain` and its fallback are gone; `OpenFailure::HostTooOld` carries the exact message "This host is running an old, insecure version. Update it." and a handshake guard refuses any transport without a media key. A device-TLS failure that looks like a non-TLS peer (protocol/timeout/immediate close) maps to that refusal; a TLS alert or certificate error stays an authentication error. Tests drive the client against a mock listener and prove no TCP connection is opened. Android: the "trying the plain protocol" branch is gone; `selectViewerTransport` (pure Kotlin) has no plaintext case, `StreamFailure.HostTooOld` is a typed Flow value, the status line shows the exact message, the loop stops instead of retrying, and the saved host is untouched. JVM tests cover the mapping. iOS: `ViewerSecurity` in `apple-client-core` has only device TLS and pinned TLS; `HostTransport` refuses before TCP/hello when neither is available, `StreamEngine` refuses an unauthenticated media token before UDP/hello, the Compatibility picker is gone, and the long code still wins over a stale `paired=false`. Swift tests pin the refusal and the TLS-failure mapping. **Not verified:** an actual old plaintext host against each shipped app (no Android device, no manual simulator run), and the iOS `UITests` in `test-mock.sh` still point at plain Python mock hosts, so that manual harness needs a TLS fixture before it can pass again. SEC2 (host listeners) was deliberately not touched. |
+| [ ] | SEC2 remove plaintext in the hosts | not started in this branch; Windows and Swift hosts still have their legacy listeners |
+| [ ] | SEC3–SEC9 | not started |
+
 ## Open blockers
 
 - TCC is granted for `dev.oyna.hostapp` (one switch in Device Control and Data
@@ -154,6 +162,62 @@ hardware or the owner · `[-]` dropped by owner decision.
   cannot resolve it by name.
 
 ## Session log
+
+### 2026-11-02 (branch `m13-sec1`: SEC1, the viewers stop speaking plaintext)
+
+The viewers now refuse a host that offers neither a device session nor a long
+code, with one message: **"This host is running an old, insecure version.
+Update it."** The hosts' legacy listeners are untouched; that is SEC2.
+
+- **Tauri** (`src-tauri/src/stream_client.rs`): deleted `connect_plain` and the
+  `"no device session; trying the plain protocol"` branch. `OpenFailure` gained
+  a typed `HostTooOld`; `open_session` refuses before `connect_tcp` when there
+  is no device identity and no code; `run_handshake` refuses any transport
+  without a media key (defence in depth). `open_with_fallback` now returns the
+  typed failure to the command boundary. A device-TLS failure is classified:
+  protocol/timeout/immediate close becomes `HostTooOld`; a TLS alert or a
+  certificate error stays an authentication message, so a revoked device is not
+  told to update the host. `ui/src/lib/connectError.ts` maps the message to the
+  exact title and a non-retry hint; `connectError.test.ts` pins it.
+- **Android** (`StreamClient.kt`): the plain socket fallback is gone.
+  `StreamFailure.HostTooOld` is a typed `StateFlow` value, the loop breaks
+  instead of reconnecting, and `MainActivity` shows the string resource. The
+  pure `selectViewerTransport` policy (no plaintext case) is JVM-tested; the
+  saved host in `oyna_connect` prefs is never cleared. A device-TLS failure
+  that is not "unpaired" is a refusal; the unpaired case still says "pair this
+  device with the host first".
+- **iOS** (`HostTransport.swift`, `StreamEngine.swift`): `ViewerSecurity`
+  (`apple-client-core`) returns only `.deviceTLS` or `.pinnedTLS` and throws
+  `ViewerRefusal.hostTooOld` otherwise. `HostTransport.open` evaluates that
+  before `waitReady`, so no TCP connection or hello is made. A handshake that
+  fails like a non-TLS peer maps to the same message; alerts and certificate
+  errors stay authentication errors. `StreamEngine` refuses a nil media token
+  before creating the UDP receiver. The "Compatibility · unencrypted" picker and
+  copy are removed; a long code still wins over a stale `paired=false` saved
+  host, and `pair()` no longer requires that flag.
+- **Judgement calls:** a long TLS handshake timeout with no record is treated
+  as a plaintext/old host (the alternative was to leave the person with a
+  generic timeout); a local missing device identity also shows the old-host
+  message on Android because the shipped app has no separate local-identity
+  error. Old saved iOS hosts with `paired=false` and no long code now refuse
+  instead of streaming. The iOS manual `UITests` fixture (`test-mock.sh` plus
+  `scripts/mock-oyn1-host.py`) still starts plaintext hosts and therefore needs
+  a TLS fixture before that suite can pass; it was not run here.
+- **Verified:** `cargo fmt --all -- --check`; `cargo check -p oyna-tauri`
+  (14 pre-existing warnings, no errors); `cargo test -p oyna-tauri --bin
+  oyna-tauri stream_client::tests` (22 pass, including the mock-listener
+  refusal); `cargo test --workspace --exclude oyna-tauri --exclude
+  oyna-e2e-tests` (green); `cargo clippy --workspace --exclude oyna-tauri
+  --all-targets -- -D warnings`; `npm --prefix ui run typecheck`, `lint` and
+  `test` (28 tests); `bash scripts/build-android-native.sh` then `./gradlew
+  test` with the Android Studio JBR (BUILD SUCCESSFUL, `StreamFailureTest`
+  included); `bash ios-client/build-transport.sh`; `swift test --package-path
+  apple-client-core --filter ViewerSecurityTests` (5 pass); `xcodebuild
+  -project ios-client/Oyna.xcodeproj -scheme Oyna -sdk iphonesimulator
+  -configuration Debug -destination 'generic/platform=iOS Simulator' build`
+  (**BUILD SUCCEEDED**). **Not verified:** a live old plaintext host against
+  each app (no Android device attached, no person to drive the simulator), and
+  the iOS manual UI suite as described above.
 
 ### 2026-11-02 (plan 17 WK3 and SEC8: wake setting + a log-secret check that found four)
 

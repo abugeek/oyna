@@ -5,6 +5,10 @@ export interface FriendlyConnectError {
   hint: string;
 }
 
+/** Must match `HOST_TOO_OLD_MESSAGE` in `src-tauri/src/stream_client.rs`. */
+export const HOST_TOO_OLD_MESSAGE =
+  "This host is running an old, insecure version. Update it.";
+
 /**
  * Turns the raw error string from `connect_oyna_stream` into something a
  * first-time user can act on. Unknown errors keep their original text.
@@ -12,6 +16,14 @@ export interface FriendlyConnectError {
 export function explainConnectError(raw: string, host: string): FriendlyConnectError {
   const text = raw.toLowerCase();
 
+  // A policy refusal, not a transient error: say exactly what is wrong and
+  // never suggest retrying a plaintext host (plan 13 SEC1).
+  if (raw === HOST_TOO_OLD_MESSAGE || text.includes("old, insecure version")) {
+    return {
+      title: HOST_TOO_OLD_MESSAGE,
+      hint: "Install the latest Oyna on that computer, then start hosting again.",
+    };
+  }
   if (
     text.includes("pairing") &&
     (text.includes("tls") || text.includes("code") || text.includes("rejected"))

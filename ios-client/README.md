@@ -35,7 +35,8 @@ uses the repository's existing Rust OYN2 receiver. No third-party Swift framewor
   bounded queue, mute, explicit text clipboard transfer in both directions, and
   display switching on capable hosts.
 - OYN2 UDP with FEC, reordering, NACKs, and feedback, including AES-256-GCM
-  authenticated datagrams in paired mode and unencrypted legacy mode.
+  authenticated datagrams on device and long-code TLS sessions. There is no
+  unauthenticated UDP path.
 
 ## Host compatibility and pairing
 
@@ -43,10 +44,9 @@ The upgraded **macOS host** supplies pairing, audio, clipboard, and display
 selection. The updated **Windows NVENC host** supplies audio, clipboard, and a
 single display. Both hosts pair a device by comparing a six-digit code and a
 four-slot emblem: start pairing on the host, choose **Pair with this host** in
-the app, and confirm that both screens match. Without a device store the hosts
-fall back to trusted-LAN Compatibility mode; unavailable features are omitted
-from the viewer menu, and Compatibility traffic (including input and clipboard
-if offered) is unencrypted.
+the app, and confirm that both screens match. A host that offers neither a
+device session nor a long code is refused with "This host is running an old,
+insecure version. Update it."; Compatibility mode has been removed.
 
 Build the macOS host, then start it with a device store and an open offer:
 
@@ -69,9 +69,9 @@ desktop viewers still accept `--pairing-key-file`.
 
 Paired OYN2 media is authenticated and encrypted with AES-256-GCM, using keys
 derived from the TLS exporter for device sessions (or from the pairing token for
-legacy long-code sessions). Each datagram carries a sender counter; the header
-and counter are authenticated, and the receiver enforces a replay window.
-Legacy Compatibility mode keeps plaintext OYN2 for older hosts.
+long-code sessions). Each datagram carries a sender counter; the header and
+counter are authenticated, and the receiver enforces a replay window. Plaintext
+OYN2 is never sent or accepted.
 
 ## Simulator
 
@@ -137,12 +137,13 @@ PAIR_DEVICE=1 bash ios-client/run-device.sh DEVICE_ID 192.168.1.4 5901 h264
 PAIRING_FILE='/absolute/private/pairing.key' \
   bash ios-client/run-device.sh DEVICE_ID 192.168.1.4 5901 h264
 
-# Explicit compatibility connection to the existing Windows host:
-bash ios-client/run-device.sh DEVICE_ID 192.168.1.5 5901 hevc
+# Device TLS: open a pairing offer on the host first.
+PAIR_DEVICE=1 bash ios-client/run-device.sh DEVICE_ID 192.168.1.4 5901 hevc
 ```
 
-The helper uses Compatibility mode when neither `PAIR_DEVICE` nor `PAIRING_FILE`
-is set. The connection form itself defaults to paired mode. A long code only
+The helper has no plaintext mode: set `PAIR_DEVICE=1` or `PAIRING_FILE` for a
+connection. Without either, the app refuses with "This host is running an old,
+insecure version. Update it." A long code only
 upgrades on hosts that speak `OPA2` (Windows and Android); the macOS host's
 `--pairing-key-file` mode speaks `OPA1`, so use `--device-dir` there. Connections
 default to **automatic quality**: the shared policy chooses resolution, frame
@@ -151,7 +152,8 @@ rate, codec, and bitrate from the device and network, and the form exposes
 live under Advanced when Automatic quality is off.
 
 Launch flags for diagnostics/testing are `--host`, `--port`,
-`--codec h264|hevc|av1`, `--autoconnect`, `--legacy`, `--udp`, `--no-reconnect`,
+`--codec h264|hevc|av1`, `--autoconnect`, `--legacy` (forces the refusal test:
+no device or long-code identity), `--udp`, `--no-reconnect`,
 `--pairing-document NAME`, `--pairing-file PATH`, `--pair-device`, `--diagnostics`, `--intent saver|balanced|quality|latency`,
 `--policy-shadow`, `--policy-active`, and `--legacy-quality`. Any explicit
 `--width`, `--height`, `--fps`, `--bitrate`, or `--quality` argument also keeps

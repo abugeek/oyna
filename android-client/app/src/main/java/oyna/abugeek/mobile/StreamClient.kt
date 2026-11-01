@@ -65,7 +65,7 @@ class StreamClient(
     private val requestedHeight: Int = 720,
     @Volatile private var requestedBitrateKbps: Int = 6_000,
     private val requestedQualityPercent: Int = 72,
-    /** The shared device identity and trust store; null keeps the plain/legacy path. */
+    /** The shared device identity and trust store; null means no trusted-device session and no downgrade. */
     private val deviceCore: Core? = null,
     /** Request one-off access to an untrusted host; nothing is stored. */
     private val oneOff: Boolean = false,
@@ -248,9 +248,21 @@ class StreamClient(
     private class PairingRequiredException(message: String, cause: Throwable? = null) :
         IOException(message, cause)
 
+    /**
+     * The host offers no device session and this viewer has no long code, so
+     * the only remaining path would be the removed plaintext protocol.
+     * Terminal: no reconnect and no downgrade (plan 13 SEC1).
+     */
+    private class HostTooOldException(cause: Throwable? = null) :
+        IOException(StreamFailure.HostTooOld.message, cause)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _status = MutableStateFlow("connecting to $host:$port")
     val status: StateFlow<String> = _status.asStateFlow()
+    private val _failure = MutableStateFlow<StreamFailure?>(null)
+
+    /** Set once for a policy refusal; the UI maps it to a translated string. */
+    val failure: StateFlow<StreamFailure?> = _failure.asStateFlow()
     private val _videoSize = MutableStateFlow<VideoSize?>(null)
     val videoSize: StateFlow<VideoSize?> = _videoSize.asStateFlow()
     private val _features = MutableStateFlow(HostFeatures())
@@ -313,7 +325,7 @@ class StreamClient(
     @Volatile
     private var output: OutputStream? = null
 
-    /** The core TLS session for a trusted-device connection, or null for plain/long-code. */
+    /** The core TLS session for a trusted-device connection, or null for a long code. */
     @Volatile
     private var tlsSession: TlsSession? = null
 
@@ -398,6 +410,7 @@ class StreamClient(
         if (job?.isActive == true) {
             return
         }
+        _failure.value = null
         job = scope.launch {
             val writer = launch { writerLoop() }
             try {
@@ -687,6 +700,13 @@ class StreamClient(
                     _status.value = notPaired.message ?: "pair this device with the host"
                 }
                 break
+            } catch (tooOld: HostTooOldException) {
+                Log.w(TAG, "host offers no authenticated transport", tooOld)
+                if (currentCoroutineContext().isActive) {
+                    _failure.value = StreamFailure.HostTooOld
+                    _status.value = StreamFailure.HostTooOld.message
+                }
+                break
             } catch (busy: HostBusyException) {
                 Log.w(TAG, "host busy")
                 if (currentCoroutineContext().isActive) {
@@ -724,6 +744,13 @@ class StreamClient(
     private suspend fun connectOnce() {
         if (pairingInvalid) {
             throw IOException("invalid pairing code")
+        }
+        if (selectViewerTransport(oneOff, pairing != null, deviceCore != null) ==
+            ViewerTransport.REFUSED_HOST_TOO_OLD
+        ) {
+            // Neither a trusted-device session nor a long code. The removed
+            // plaintext protocol is the only thing left, so refuse (SEC1).
+            throw HostTooOldException()
         }
         val target = InetSocketAddress(host, port)
         val candidate: Socket
@@ -785,60 +812,49 @@ class StreamClient(
                 candidate = secure
             }
         } else {
-            var secure: TlsSession? = null
-            if (deviceCore != null) {
-                val raw = Socket().apply {
-                    tcpNoDelay = true
-                    connect(target, 4_000)
-                    soTimeout = 15_000
-                }
-                socket = raw
-                secure = try {
-                    CoreTls.connect(deviceCore, raw, pairing = false)
-                } catch (error: Exception) {
-                    runCatching { raw.close() }
-                    socket = null
-                    // An unpaired phone does not get a trust error: it fails
-                    // certificate verification, because the host's certificate
-                    // is only accepted once this device is in its trusted
-                    // group. `CoreTls` wraps that in an IOException, so the
-                    // text is what distinguishes it from "this host speaks the
-                    // old protocol". Both are terminal-ish, but only this one
-                    // is actionable, and retrying it produces the useless
-                    // plaintext handshake the host rejects.
-                    val unpaired = when (error) {
-                        is CoreException.Trust,
-                        is CoreException.Pairing,
-                        is CoreException.Offer -> true
-                        else -> error.message?.contains("invalid peer certificate") == true
-                    }
-                    if (unpaired) {
-                        throw PairingRequiredException(
-                            "pair this device with the host first",
-                            error,
-                        )
-                    }
-                    Log.i(TAG, "no trusted-device session; trying the plain protocol", error)
-                    null
-                }
+            // selectViewerTransport above guarantees an identity here.
+            val core = deviceCore ?: throw HostTooOldException()
+            val raw = Socket().apply {
+                tcpNoDelay = true
+                connect(target, 4_000)
+                soTimeout = 15_000
             }
-            if (secure != null) {
-                val keys = secure.sessionKeys()
-                deviceTls = secure
-                coreMediaSecret = keys.mediaSecret
-                coreMediaNonce = keys.nonce
-                hostIdentityKey = secure.peerPublicKey()
-                candidate = socket ?: throw IOException("stream closed during TLS setup")
-                input = DataInputStream(BufferedInputStream(TlsInput(candidate, secure)))
-            } else {
-                candidate = Socket().apply {
-                    tcpNoDelay = true
-                    connect(target, 4_000)
-                    soTimeout = 15_000
+            socket = raw
+            val secure = try {
+                CoreTls.connect(core, raw, pairing = false)
+            } catch (error: Exception) {
+                runCatching { raw.close() }
+                socket = null
+                // An unpaired phone does not get a trust error: it fails
+                // certificate verification, because the host's certificate
+                // is only accepted once this device is in its trusted
+                // group. `CoreTls` wraps that in an IOException, so the
+                // text is what distinguishes it from a host that cannot do
+                // device TLS at all. Both are terminal; only the first is
+                // actionable, and retrying it would put the useless
+                // plaintext handshake on the wire.
+                val unpaired = when (error) {
+                    is CoreException.Trust,
+                    is CoreException.Pairing,
+                    is CoreException.Offer -> true
+                    else -> error.message?.contains("invalid peer certificate") == true
                 }
-                socket = candidate
-                input = DataInputStream(BufferedInputStream(candidate.getInputStream()))
+                if (unpaired) {
+                    throw PairingRequiredException(
+                        "pair this device with the host first",
+                        error,
+                    )
+                }
+                Log.i(TAG, "host did not complete device TLS; refusing to downgrade", error)
+                throw HostTooOldException(error)
             }
+            val keys = secure.sessionKeys()
+            deviceTls = secure
+            coreMediaSecret = keys.mediaSecret
+            coreMediaNonce = keys.nonce
+            hostIdentityKey = secure.peerPublicKey()
+            candidate = socket ?: throw IOException("stream closed during TLS setup")
+            input = DataInputStream(BufferedInputStream(TlsInput(candidate, secure)))
         }
         val activeTls = deviceTls
         tlsSession = activeTls
@@ -854,7 +870,7 @@ class StreamClient(
             oneOff -> "connected $host:$port (one-off, view only)"
             pairing != null -> "connected $host:$port (pinned TLS 1.3)"
             activeTls != null -> "connected $host:$port (trusted device)"
-            else -> "connected $host:$port"
+            else -> "connected $host:$port (TLS)"
         }
         handshakeComplete = false
         waitingForKeyframe = false
