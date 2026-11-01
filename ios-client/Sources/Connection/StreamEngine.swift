@@ -34,6 +34,8 @@ actor StreamEngine {
     private var audioEnabled: Bool
     private var hostAudioCodecs: [String]?
     private var mediaToken: Data?
+    /// Per-session TLS exporter nonce; the host's UDP key depends on it.
+    private var mediaNonce: Data?
     /// Second copies of the previous tick's sealed UDP NACKs. Uplink loss is
     /// bursty, so each goes out twice 5-10 ms apart; the host drops whichever
     /// copy arrives second as a replay.
@@ -56,6 +58,7 @@ actor StreamEngine {
         policyTargetFPS = settings.fps
         policyTargetBitrateKbps = settings.bitrate
         mediaToken = nil
+        mediaNonce = nil
         if let policyCapabilities,
            policyActive || ProcessInfo.processInfo.arguments.contains("--policy-shadow"),
            let bridge = StreamPolicyBridge(
@@ -76,15 +79,16 @@ actor StreamEngine {
             var udpPort: UInt16 = 0
             let sessionID = UInt32.random(in: 1...UInt32.max)
             udpSessionID = sessionID
-            var mediaNonce: Data?
             if let token = await transport.legacyToken() {
                 mediaToken = token
             } else if let secrets = await transport.sessionSecrets() {
                 mediaToken = secrets.mediaSecret
                 mediaNonce = secrets.nonce
             }
-            // Paired UDP is authenticated with a key from the TLS exporter;
-            // legacy UDP remains explicitly unauthenticated.
+            // Every path here is TLS: device sessions and long codes both
+            // provide the exporter key. Refuse an unauthenticated transport
+            // rather than send a plaintext hello or unsealed UDP (SEC1).
+            guard mediaToken != nil else { throw ClientError.insecureHost }
             if settings.udp {
                 let udp = try UDPTransport()
                 self.udp = udp
@@ -204,7 +208,15 @@ actor StreamEngine {
             let stream = try StreamDescription(ack: packet.payload)
             guard stream.transport == 0 || receiver != nil else { throw WireError.malformed("UDP was not requested") }
             if reconfiguring, stream.transport == 1 {
-                receiver = try OYN2Receiver(sessionID: udpSessionID, token: mediaToken)
+                // The host restarts its UDP sender on a display switch with a
+                // new session nonce; a receiver without it derives the wrong
+                // key and every datagram is dropped, which looked like the
+                // video watchdog firing ~10 s after a display switch.
+                receiver = try OYN2Receiver(
+                    sessionID: udpSessionID,
+                    token: mediaToken,
+                    nonce: mediaNonce
+                )
                 uplinkResends.removeAll()
             }
             streamDescription = stream

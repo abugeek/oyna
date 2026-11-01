@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use oyna_device::{DeviceRuntime, connect_legacy, connect_once, connect_session};
+use oyna_device::{DeviceError, DeviceRuntime, connect_legacy, connect_once, connect_session};
 use oyna_mac_input_bridge::{MacInputBridge, MacSystemGesture};
 use oyna_pairing::{PairingKey, open_paired};
 use oyna_transport::codec::{self, Codec};
@@ -75,6 +75,12 @@ const UDP_REORDER_GRACE: Duration = Duration::from_millis(12);
 /// so each NACK goes out twice 5-10 ms apart; the host drops whichever copy
 /// arrives second as a replay.
 const UPLINK_RESEND_DELAY: Duration = Duration::from_millis(6);
+
+/// The one message a viewer shows when the only transport a host offers is the
+/// removed plaintext one. Kept byte-for-byte identical across the viewers so a
+/// person sees the same instruction everywhere (plan 13 SEC1).
+pub(crate) const HOST_TOO_OLD_MESSAGE: &str =
+    "This host is running an old, insecure version. Update it.";
 
 /// Messages handed to the webview share a one-byte kind tag.
 ///
@@ -391,7 +397,8 @@ impl StreamMetricsState {
 
 type MetricsHandle = Arc<StdMutex<StreamMetricsState>>;
 
-/// Runtime-selected transport: plain TCP for legacy hosts or pinned TLS 1.3.
+/// Runtime-selected transport: pinned or device TLS. Plaintext OYN1 is never
+/// one of the options (plan 13 SEC1).
 trait ClientStream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> ClientStream for T {}
 
@@ -846,6 +853,9 @@ struct StreamRequest {
 enum OpenFailure {
     /// The host answered `.unsupported`, so another codec may work.
     Unsupported,
+    /// The host only offers the removed plaintext protocol. Typed so the
+    /// command boundary keeps the refusal distinct from an I/O message.
+    HostTooOld,
     Message(String),
 }
 
@@ -853,6 +863,7 @@ impl OpenFailure {
     fn message(&self) -> String {
         match self {
             Self::Unsupported => "the host rejected the stream request".to_string(),
+            Self::HostTooOld => HOST_TOO_OLD_MESSAGE.to_string(),
             Self::Message(message) => message.clone(),
         }
     }
@@ -897,9 +908,13 @@ async fn connect_device(
 ) -> Result<ConnectedTransport, OpenFailure> {
     let stream = connect_tcp(address).await?;
     let peer_ip = stream.peer_addr().ok().map(|peer| peer.ip());
-    let (tls, secrets) = connect_session(stream, runtime)
-        .await
-        .map_err(|error| OpenFailure::Message(format!("device session with {address}: {error}")))?;
+    let (tls, secrets) = connect_session(stream, runtime).await.map_err(|error| {
+        if failure_means_host_is_too_old(&error) {
+            OpenFailure::HostTooOld
+        } else {
+            OpenFailure::Message(format!("device session with {address}: {error}"))
+        }
+    })?;
     Ok(ConnectedTransport {
         stream: Box::new(tls),
         peer_ip,
@@ -910,17 +925,31 @@ async fn connect_device(
     })
 }
 
-async fn connect_plain(address: &str) -> Result<ConnectedTransport, OpenFailure> {
-    let stream = connect_tcp(address).await?;
-    let peer_ip = stream.peer_addr().ok().map(|peer| peer.ip());
-    Ok(ConnectedTransport {
-        stream: Box::new(stream),
-        peer_ip,
-        media_token: None,
-        media_nonce: None,
-        host_key: None,
-        one_off: false,
-    })
+/// True when a device-TLS failure is the shape a plaintext-only host produces:
+/// a protocol/TLS error, an immediate close, or no TLS answer at all. A host
+/// that knows this device but refuses it sends a TLS alert, which must stay an
+/// authentication error so the person is told to pair or check the device.
+fn failure_means_host_is_too_old(error: &DeviceError) -> bool {
+    match error {
+        DeviceError::Io(error) => matches!(
+            error.kind(),
+            std::io::ErrorKind::UnexpectedEof
+                | std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::InvalidData
+        ),
+        DeviceError::Tls(error) => tls_error_means_too_old(&error.to_string()),
+        DeviceError::Protocol(_) | DeviceError::Timeout => true,
+        _ => false,
+    }
+}
+
+/// A TLS error that is not a trust decision or a server alert is what a
+/// plaintext-only host produces when it tries to parse a ClientHello.
+fn tls_error_means_too_old(text: &str) -> bool {
+    let text = text.to_lowercase();
+    !(text.contains("alert") || text.contains("certificate") || text.contains("unknown ca"))
 }
 
 /// Opens the long-code channel. With a device runtime, the `OPA2` exchange
@@ -975,7 +1004,9 @@ async fn connect_pinned(
 }
 
 /// Opens the best authentication the host and this device can agree on:
-/// an identity-bound TLS session, a long pairing code, or a plain host.
+/// an identity-bound TLS session or a pinned long-code TLS session. There is
+/// no plaintext fallback: a host that offers neither is refused with
+/// [`HOST_TOO_OLD_MESSAGE`] before any hello is sent (plan 13 SEC1).
 async fn open_session(
     address: &str,
     request: &StreamRequest,
@@ -1003,28 +1034,12 @@ async fn open_session(
     } else if let Some(key) = pairing_key {
         connect_pinned(address, key, device).await?
     } else if let Some(runtime) = device {
-        match connect_device(address, runtime).await {
-            Ok(connected) => connected,
-            Err(device_error) => {
-                tracing::debug!(
-                    %address,
-                    error = %device_error.message(),
-                    "no device session; trying the plain protocol"
-                );
-                match connect_plain(address).await {
-                    Ok(connected) => connected,
-                    Err(plain_error) => {
-                        return Err(OpenFailure::Message(format!(
-                            "{} ({})",
-                            plain_error.message(),
-                            device_error.message()
-                        )));
-                    }
-                }
-            }
-        }
+        connect_device(address, runtime).await?
     } else {
-        connect_plain(address).await?
+        // Neither a device identity nor a long code: the old code would have
+        // opened plaintext here. Refuse instead, before the TCP connection.
+        tracing::warn!(%address, "refusing a host without device or long-code TLS");
+        return Err(OpenFailure::HostTooOld);
     };
     run_handshake(address, request, connected).await
 }
@@ -1042,6 +1057,11 @@ async fn run_handshake(
         host_key,
         one_off,
     } = connected;
+    // Defence in depth: every transport this client can build is authenticated.
+    // An unauthenticated one would make the UDP path and the hello plaintext.
+    if media_token.is_none() {
+        return Err(OpenFailure::HostTooOld);
+    }
     let authenticated = media_token.is_some();
 
     let use_udp = request.udp;
@@ -1176,7 +1196,7 @@ async fn open_with_fallback(
     pairing_key: Option<&PairingKey>,
     device: Option<&Arc<DeviceRuntime>>,
     one_off: bool,
-) -> Result<OpenedSession, String> {
+) -> Result<OpenedSession, OpenFailure> {
     let mut attempt = *request;
     loop {
         match open_session(address, &attempt, pairing_key, device, one_off).await {
@@ -1187,7 +1207,9 @@ async fn open_with_fallback(
                     .unwrap_or_else(|| Codec::from_wire(attempt.codec).map_or(0, Codec::mask_bit));
                 let Some((codec, mask)) = codec::fallback_after_reject(offered, attempt.codec)
                 else {
-                    return Err("the host rejected the stream request".to_string());
+                    return Err(OpenFailure::Message(
+                        "the host rejected the stream request".to_string(),
+                    ));
                 };
                 tracing::info!(
                     %address,
@@ -1201,7 +1223,7 @@ async fn open_with_fallback(
                     ..attempt
                 };
             }
-            Err(OpenFailure::Message(message)) => return Err(message),
+            Err(failure) => return Err(failure),
         }
     }
 }
@@ -1711,8 +1733,9 @@ pub(crate) async fn connect_oyna_stream(
     )
     .await
     .map_err(|error| {
-        crate::app_log::append(&format!("connect failed: {error}"));
-        error
+        let message = error.message();
+        crate::app_log::append(&format!("connect refused/failed: {message}"));
+        message
     })?;
 
     tracing::info!(
@@ -2668,6 +2691,67 @@ mod tests {
         assert_eq!(
             u32::from_be_bytes([packet[18], packet[19], packet[20], packet[21]]),
             0xFFE1
+        );
+    }
+
+    #[test]
+    fn the_refusal_message_is_the_one_every_viewer_shows() {
+        assert_eq!(
+            HOST_TOO_OLD_MESSAGE,
+            "This host is running an old, insecure version. Update it."
+        );
+        assert_eq!(OpenFailure::HostTooOld.message(), HOST_TOO_OLD_MESSAGE);
+    }
+
+    #[test]
+    fn a_protocol_failure_means_a_plaintext_host() {
+        assert!(failure_means_host_is_too_old(&DeviceError::Io(
+            std::io::Error::from(std::io::ErrorKind::UnexpectedEof)
+        )));
+        assert!(failure_means_host_is_too_old(&DeviceError::Protocol(
+            "not TLS"
+        )));
+        assert!(failure_means_host_is_too_old(&DeviceError::Timeout));
+        assert!(!failure_means_host_is_too_old(&DeviceError::Declined));
+        assert!(tls_error_means_too_old("invalid message type"));
+        assert!(!tls_error_means_too_old(
+            "received fatal alert: certificate_required"
+        ));
+        assert!(!tls_error_means_too_old(
+            "invalid peer certificate: UnknownIssuer"
+        ));
+    }
+
+    /// A viewer with neither a device identity nor a long code used to fall
+    /// back to plaintext. It must now refuse without opening a connection, so
+    /// the mock plain host below never sees an accept (plan 13 SEC1).
+    #[tokio::test]
+    async fn refuses_a_host_without_device_or_long_code_before_connecting() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind a mock host");
+        let address = listener.local_addr().expect("mock address").to_string();
+        let request = StreamRequest {
+            width: 1280,
+            height: 720,
+            fps: 60,
+            bitrate_kbps: 8_000,
+            codec: 1,
+            codec_mask: Some(0b111),
+            quality_percent: 72,
+            flags: 0,
+            udp: true,
+        };
+        let Err(failure) = open_session(&address, &request, None, None, false).await else {
+            panic!("a host with no device session or long code must be refused");
+        };
+        assert!(matches!(failure, OpenFailure::HostTooOld));
+        assert_eq!(failure.message(), HOST_TOO_OLD_MESSAGE);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), listener.accept())
+                .await
+                .is_err(),
+            "the refusal must not open a TCP stream"
         );
     }
 }

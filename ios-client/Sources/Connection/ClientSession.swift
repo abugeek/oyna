@@ -164,7 +164,8 @@ final class ClientSession {
                     switch error {
                     // Busy or temporarily unavailable capture can recover after unlock.
                     case WireError.rejected(1), WireError.rejected(3): permanent = false
-                    case ClientError.pairing, ClientError.authentication, WireError.rejected:
+                    case ClientError.pairing, ClientError.authentication,
+                         ClientError.insecureHost, WireError.rejected:
                         permanent = true
                     default: permanent = false
                     }
@@ -313,10 +314,13 @@ final class ClientSession {
     /// this screen show the same code and emblem; the person confirms both.
     func pair() {
         disconnect()
-        guard settings.isValid, settings.paired else {
-            errorMessage = "Choose a paired connection first."
+        guard settings.isValid else {
+            errorMessage = "Enter a valid host and port first."
             return
         }
+        // Pairing is device TLS regardless of a stale saved-host flag, so an
+        // old Compatibility host can be upgraded from here.
+        settings.paired = true
         isConnecting = true
         status = "Pairing…"
         errorMessage = nil
@@ -466,11 +470,10 @@ final class ClientSession {
         settings.host = host.name
         settings.serviceName = host.serviceName
         settings.serviceDomain = host.domain
-        // Plan 14 PR2 removed the TXT `security` key, so a scan can no longer
-        // say "pinned-tls13". Default to the secure transport: an old host is
-        // then refused with the explicit "old, insecure version" message, and
-        // choosing Compatibility stays a deliberate act, never a fallback.
-        settings.paired = true
+        // A discovered host is reached with device TLS; if this device is not
+        // paired yet the TLS/pairing flow says so. There is no compatibility
+        // transport to select any more (plan 13 SEC1), and plan 14 removed the
+        // TXT key that used to hint at one.
         profileName = host.name
         pairingCode = ""
     }

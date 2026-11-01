@@ -664,6 +664,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
             launch {
+                stream.failure.filterNotNull().collect { failure ->
+                    // A typed refusal: show the exact message, keep the saved
+                    // host, and let the person fix the host (SEC1).
+                    val text = when (failure) {
+                        StreamFailure.HostTooOld -> getString(R.string.host_too_old)
+                    }
+                    statusView.text = getString(R.string.status_generic, text)
+                }
+            }
+            launch {
                 stream.videoSize.filterNotNull().collect { size ->
                     lastVideoSize = size
                     stats.configure(size.transport, size.fps)

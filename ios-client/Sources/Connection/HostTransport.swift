@@ -6,8 +6,9 @@ import OynaStreamCore
 /// only the required NWConnection adapter; callbacks never mutate actor state.
 ///
 /// A paired connection runs the core's mutual TLS over the raw TCP stream so
-/// the app can get the TLS exporter media keys. The compatibility path stays
-/// plain, exactly as before.
+/// the app can get the TLS exporter media keys. A long code runs the pinned
+/// TLS handshake. There is no plaintext path: a host that offers neither is
+/// refused before the TCP connection is opened (plan 13 SEC1).
 actor HostTransport {
     private let connection: NWConnection
     private var sequence: UInt32 = 0
@@ -33,40 +34,67 @@ actor HostTransport {
     }
 
     func open() async throws {
-        DebugLog.write("transport open host=\(legacyCode == nil ? "device" : "legacy")")
+        let transport: ViewerTransport
+        do {
+            transport = try ViewerSecurity.transport(
+                paired: paired,
+                hasLegacyCode: !(legacyCode ?? "").isEmpty
+            )
+        } catch {
+            DebugLog.write("transport refused: no authenticated path")
+            throw ClientError.insecureHost
+        }
+        DebugLog.write("transport open \(transport == .pinnedTLS ? "pinned" : "device")")
         try await waitReady()
-        if paired {
-            do {
-                if let legacyCode, !legacyCode.isEmpty {
-                    link = try await AsyncCoreTls.connectLegacy(
-                        code: legacyCode,
-                        core: CoreDevice.shared,
-                        readRecord: { [weak self] in
-                            guard let self else { throw CancellationError() }
-                            return try await self.receiveRecord()
-                        },
-                        writeRecord: { [weak self] data in
-                            guard let self else { throw CancellationError() }
-                            try await self.sendRaw(data)
-                        }
-                    )
-                } else {
-                    link = try await AsyncCoreTls.connect(
-                        core: CoreDevice.shared,
-                        readRecord: { [weak self] in
-                            guard let self else { throw CancellationError() }
-                            return try await self.receiveRecord()
-                        },
-                        writeRecord: { [weak self] data in
-                            guard let self else { throw CancellationError() }
-                            try await self.sendRaw(data)
-                        }
-                    )
+        do {
+            switch transport {
+            case .pinnedTLS:
+                guard let legacyCode, !legacyCode.isEmpty else {
+                    throw ClientError.insecureHost
                 }
-            } catch {
-                DebugLog.write("transport TLS failed: \(error)")
-                throw ClientError.authentication
+                link = try await AsyncCoreTls.connectLegacy(
+                    code: legacyCode,
+                    core: CoreDevice.shared,
+                    readRecord: { [weak self] in
+                        guard let self else { throw CancellationError() }
+                        return try await self.receiveRecord()
+                    },
+                    writeRecord: { [weak self] data in
+                        guard let self else { throw CancellationError() }
+                        try await self.sendRaw(data)
+                    }
+                )
+            case .deviceTLS:
+                link = try await AsyncCoreTls.connect(
+                    core: CoreDevice.shared,
+                    readRecord: { [weak self] in
+                        guard let self else { throw CancellationError() }
+                        return try await self.receiveRecord()
+                    },
+                    writeRecord: { [weak self] data in
+                        guard let self else { throw CancellationError() }
+                        try await self.sendRaw(data)
+                    }
+                )
+            @unknown default:
+                throw ClientError.insecureHost
             }
+        } catch let error as ClientError {
+            // A plaintext OYN1 listener reads the ClientHello as a bad header
+            // and closes; that is the removed transport, not a transient
+            // network error. Trust failures stay authentication errors.
+            if case .message(let text) = error,
+               text == "The host closed the stream." || text == "The host returned an empty read." {
+                throw ClientError.insecureHost
+            }
+            throw error
+        } catch {
+            if ViewerSecurity.failedForMissingTLS(error) {
+                DebugLog.write("transport TLS failed: no TLS record")
+                throw ClientError.insecureHost
+            }
+            DebugLog.write("transport TLS failed: \(error)")
+            throw ClientError.authentication
         }
         DebugLog.write("transport ready")
     }

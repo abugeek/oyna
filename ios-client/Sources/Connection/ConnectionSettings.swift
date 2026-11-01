@@ -13,6 +13,9 @@ struct ConnectionSettings: Sendable, Codable, Equatable {
     /// Constant-quality target passed in hello. The host uses the bitrate as a
     /// ceiling and spends up to that ceiling where the eye notices detail.
     var quality = 72
+    /// Legacy saved-host flag. New connections are always authenticated; a
+    /// stored `false` still refuses with the "old, insecure version" message,
+    /// and `--legacy` exists only to exercise that refusal (plan 13 SEC1).
     var paired = true
     var udp = false
     var automaticReconnect = true

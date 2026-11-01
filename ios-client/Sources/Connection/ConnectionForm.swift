@@ -21,22 +21,17 @@ struct ConnectionForm: View {
                         .onChange(of: session.settings.host) {
                             if session.settings.host != session.settings.serviceName { session.settings.serviceName = nil }
                         }
-                    if session.settings.paired {
-                        Button("Pair with this host", systemImage: "person.badge.key") {
-                            session.pair()
-                        }
-                        .disabled(session.isConnecting)
-                        .accessibilityIdentifier("pairDeviceButton")
-                        TextField("Long code from an older host", text: $session.pairingCode)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .accessibilityIdentifier("pairingCode")
-                        Text("Start “Add a device” on the host, then pair. Both screens show the same code and emblem. A long code from an older host is upgraded to a device identity when you connect.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("Compatibility connections have no encryption or host authentication. Use a trusted private network.")
-                            .foregroundStyle(.secondary)
+                    Button("Pair with this host", systemImage: "person.badge.key") {
+                        session.pair()
                     }
+                    .disabled(session.isConnecting)
+                    .accessibilityIdentifier("pairDeviceButton")
+                    TextField("Long code from an older host", text: $session.pairingCode)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("pairingCode")
+                    Text("Start “Add a device” on the host, then pair. Both screens show the same code and emblem. A long code from an older host is upgraded to a device identity when you connect.")
+                        .foregroundStyle(.secondary)
                     Button("Connect", systemImage: "play.fill", action: session.connect)
                         .disabled(!session.settings.isValid || session.isConnecting)
                         .accessibilityIdentifier(session.library.hosts.isEmpty ? "connectButton" : "addressConnectButton")
@@ -47,10 +42,6 @@ struct ConnectionForm: View {
                     if session.settings.serviceName == nil {
                         TextField("Port", value: $session.settings.port, format: .number.grouping(.never))
                             .keyboardType(.numberPad)
-                    }
-                    Picker("Connection security", selection: $session.settings.paired) {
-                        Text("Paired · encrypted").tag(true)
-                        Text("Compatibility · unencrypted").tag(false)
                     }
                     Toggle("Try UDP video", isOn: $session.settings.udp)
                     if session.settings.udp {

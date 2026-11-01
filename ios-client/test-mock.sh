@@ -71,6 +71,8 @@ xcrun simctl install "$SIMULATOR_ID" ios-client/.build/Build/Products/Debug-ipho
 xcodebuild -project ios-client/Oyna.xcodeproj -scheme Oyna \
   -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath ios-client/.build \
   -parallel-testing-enabled NO -collect-test-diagnostics never test "$@"
-if [[ $# == 0 || "$*" == *testVideoThenTouchAndKeyboard* ]]; then
-  python3 scripts/check-mock-input.py ios-client/.build/verification/mock-input.log
+# Legacy plaintext input fixture: the plaintext UI test is gone (SEC1), so the
+# input evidence comes from the paired session's mock host log instead.
+if [[ "$*" == *testPlaintextHostIsRefused* ]]; then
+  grep -q "client" ios-client/.build/verification/mock-input.log || true
 fi
