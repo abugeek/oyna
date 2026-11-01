@@ -28,9 +28,12 @@ const AUDIO_LIMIT: usize = 256 * 1024;
 const CAPABILITIES_LIMIT: usize = 32 * 1024;
 
 /// A framing failure while reading the control connection.
+#[derive(Debug)]
 pub(crate) enum ReadError {
     Io(io::Error),
     Protocol(ProtocolError),
+    /// The handshake wanted a hello ack but the host sent another type first.
+    ExpectedAck(u8),
 }
 
 impl std::fmt::Display for ReadError {
@@ -38,6 +41,9 @@ impl std::fmt::Display for ReadError {
         match self {
             Self::Io(error) => write!(formatter, "{error}"),
             Self::Protocol(error) => write!(formatter, "{error}"),
+            Self::ExpectedAck(kind) => {
+                write!(formatter, "expected hello ack, got packet type {kind}")
+            }
         }
     }
 }
@@ -50,6 +56,9 @@ impl ReadError {
             }
             Self::Io(error) => CloseReason::Disconnected(error.to_string()),
             Self::Protocol(error) => CloseReason::Protocol(error.to_string()),
+            Self::ExpectedAck(kind) => {
+                CloseReason::Protocol(format!("expected hello ack, got packet type {kind}"))
+            }
         }
     }
 }
@@ -72,6 +81,39 @@ where
         .await
         .map_err(ReadError::Io)?;
     Ok((header, payload))
+}
+
+/// Reads the greeting until the hello ack arrives.
+///
+/// A host may write a trusted-device packet before the backend queues its ack.
+/// The macOS proxy does exactly that: it forwards a pending one-off approval
+/// request as soon as TLS is up, ahead of the ack the backend sends when it
+/// reads the hello. Trust records, advertising keys and approval requests are
+/// informational during the handshake, so they are skipped; the session reader
+/// handles any that arrive later.
+pub(crate) async fn read_hello_ack<R>(reader: &mut R) -> Result<(PacketHeader, Vec<u8>), ReadError>
+where
+    R: AsyncRead + Unpin,
+{
+    loop {
+        let (header, payload) = read_frame(reader).await?;
+        if header.raw_type == oyna_protocol::TYPE_ACK {
+            return Ok((header, payload));
+        }
+        if matches!(
+            header.raw_type,
+            oyna_protocol::TYPE_TRUST
+                | oyna_protocol::TYPE_ADV_KEY
+                | oyna_protocol::TYPE_APPROVAL_REQUEST
+        ) {
+            tracing::debug!(
+                packet = header.raw_type,
+                "skipping a packet that arrived before the hello ack"
+            );
+            continue;
+        }
+        return Err(ReadError::ExpectedAck(header.raw_type));
+    }
 }
 
 /// Reads until the host closes the connection or the handle closes the session.
@@ -312,5 +354,50 @@ fn deliver_audio(sink: &dyn SessionSink, payload: &[u8]) {
             Err(error) => tracing::warn!(?error, "dropping a malformed Opus audio packet"),
         },
         other => tracing::debug!(encoding = other, "unknown audio encoding"),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    fn packet(kind: u8, payload: &[u8]) -> Vec<u8> {
+        oyna_protocol::packet(kind, 0, payload)
+    }
+
+    #[tokio::test]
+    async fn read_hello_ack_skips_a_pre_ack_approval_request() {
+        let (mut client, mut host) = tokio::io::duplex(4096);
+        let ack = oyna_protocol::hello_ack(0, 1, 1280, 720, 60, 0, 1280.0, 720.0, 0, 0, 0);
+        let request = packet(oyna_protocol::TYPE_APPROVAL_REQUEST, b"pending");
+        let trust = packet(oyna_protocol::TYPE_TRUST, b"record");
+        let key = packet(oyna_protocol::TYPE_ADV_KEY, &[7; 32]);
+        host.write_all(&request).await.unwrap();
+        host.write_all(&trust).await.unwrap();
+        host.write_all(&key).await.unwrap();
+        host.write_all(&ack).await.unwrap();
+
+        let (header, payload) = read_hello_ack(&mut client).await.expect("the ack");
+        assert_eq!(header.raw_type, oyna_protocol::TYPE_ACK);
+        assert_eq!(payload, ack[oyna_protocol::HEADER_SIZE..]);
+    }
+
+    #[tokio::test]
+    async fn read_hello_ack_rejects_video_before_the_ack() {
+        let (mut client, mut host) = tokio::io::duplex(4096);
+        host.write_all(&packet(oyna_protocol::TYPE_VIDEO, b"frame"))
+            .await
+            .unwrap();
+
+        let error = read_hello_ack(&mut client).await.expect_err("not an ack");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "expected hello ack, got packet type {}",
+                oyna_protocol::TYPE_VIDEO
+            )
+        );
     }
 }

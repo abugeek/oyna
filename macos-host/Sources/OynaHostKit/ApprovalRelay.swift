@@ -15,9 +15,18 @@ final class ApprovalRelay {
     }
 
     /// The request a session should send as soon as it becomes trusted.
+    ///
+    /// An expired request is dropped here. Otherwise a request that timed out
+    /// while no trusted device was connected would be replayed on every later
+    /// session for the life of the process.
     func currentRequest() -> Data? {
         lock.lock()
         defer { lock.unlock() }
+        guard let pending else { return nil }
+        if isExpired(pending) {
+            self.pending = nil
+            return nil
+        }
         return pending
     }
 
@@ -79,11 +88,29 @@ final class ApprovalRelay {
         repeat {
             lock.lock()
             let done = answered.contains(nonce)
+            let expired = pending.map(isExpired) ?? false
             lock.unlock()
             if done { return true }
+            if expired { break }
             Thread.sleep(forTimeInterval: 0.2)
         } while Date() < deadline
+        // Stop offering a request nobody answered, so it cannot leak into the
+        // next trusted-device session.
+        lock.lock()
+        if let waiting = pending, waiting.count >= 80,
+           waiting.subdata(in: 64..<80) == nonce {
+            pending = nil
+        }
+        lock.unlock()
         return false
+    }
+
+    /// `expires_at` is the big-endian `u64` at offset 80 of the request.
+    private func isExpired(_ request: Data) -> Bool {
+        guard request.count >= 88 else { return true }
+        let start = request.startIndex + 80
+        let seconds = request[start..<start + 8].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+        return Date().timeIntervalSince1970 >= Double(seconds)
     }
 
     private func nonce(of approval: Data) -> Data {

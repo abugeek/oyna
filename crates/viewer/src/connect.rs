@@ -26,7 +26,7 @@ use crate::error::{Rejection, ViewerError};
 use crate::resume::ResumePolicy;
 use crate::session::{self, BoxedStream, OpenedSession, SessionHandle, UdpSession};
 use crate::sink::{InputSpace, MediaTransport, SessionSink, StreamInfo};
-use crate::tcp_reader::read_frame;
+use crate::tcp_reader::read_hello_ack;
 
 /// How long a TCP connection may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -311,7 +311,7 @@ impl ViewerRuntime {
         } else {
             HANDSHAKE_TIMEOUT
         };
-        let (header, payload) = tokio::time::timeout(budget, read_frame(&mut read_half))
+        let (header, payload) = tokio::time::timeout(budget, read_hello_ack(&mut read_half))
             .await
             .map_err(|_| {
                 OpenError::Failed(ViewerError::Handshake {
@@ -325,12 +325,7 @@ impl ViewerRuntime {
                     detail: error.to_string(),
                 })
             })?;
-        if header.raw_type != TYPE_ACK {
-            return Err(OpenError::Failed(ViewerError::Handshake {
-                address,
-                detail: format!("expected hello ack, got packet type {}", header.raw_type),
-            }));
-        }
+        debug_assert_eq!(header.raw_type, TYPE_ACK);
         // The host answers `unsupported` before the acknowledgement is worth
         // parsing, so the ladder can try the next codec.
         if payload.first() == Some(&ACK_STATUS_UNSUPPORTED) {

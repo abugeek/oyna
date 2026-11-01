@@ -51,12 +51,18 @@ impl ApprovalHub {
     }
 
     /// The request a session should send as soon as it is trusted.
+    ///
+    /// An expired request is dropped instead of replayed on every later
+    /// session: `wait` returning false does not clear the state by itself.
     #[must_use]
     pub fn pending(&self) -> Option<Vec<u8>> {
-        self.state
-            .lock()
-            .ok()
-            .and_then(|state| state.pending.clone())
+        let mut state = self.state.lock().ok()?;
+        let bytes = state.pending.clone()?;
+        if !request_is_live(&bytes, now_secs()) {
+            state.pending = None;
+            return None;
+        }
+        Some(bytes)
     }
 
     /// Asks for approval for `requester`; returns the encoded request.
@@ -139,4 +145,31 @@ fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// Whether an encoded request is still worth sending to a trusted device.
+fn request_is_live(bytes: &[u8], now: u64) -> bool {
+    ApprovalRequest::decode(bytes).is_ok_and(|request| request.expires_at > now)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_expired_request_is_not_offered_to_the_next_session() {
+        let request = ApprovalRequest {
+            host_key: [1; 32],
+            requester_key: [2; 32],
+            requester_name: "Stranger".to_owned(),
+            requester_platform: Platform::Windows,
+            nonce: [3; 16],
+            expires_at: 100,
+        }
+        .encode();
+        assert!(request_is_live(&request, 99));
+        assert!(!request_is_live(&request, 100));
+        assert!(!request_is_live(b"not a request", 0));
+    }
 }
