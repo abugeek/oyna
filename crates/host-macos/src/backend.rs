@@ -43,6 +43,12 @@ pub fn mac_backends(
         input,
         audio: None,
         clipboard: Arc::new(MacClipboard),
+        // No mDNS yet: the shared `mdns-sd` responder registers without error
+        // on macOS but publishes nothing — neither the system responder
+        // (`dns-sd -B`) nor a second `mdns-sd` browse on the same machine ever
+        // sees the record, while the Swift host's Network.framework service is
+        // visible immediately. Advertising on the Mac needs DNSServiceRegister
+        // against the system responder; until then viewers connect by address.
         advertiser: None,
         clock: Arc::new(MacClock),
         prompter: Arc::new(CliPrompter::new(switches)) as Arc<dyn HostPrompter>,
