@@ -271,19 +271,26 @@ impl AbrController {
         self.previous_severe = severe;
         // iPhone Wi-Fi pings sit at 15-25 ms while idle (radio power save), so
         // a 15 ms bound kept the controller from ever climbing back.
+        // A healthy link at 30 fps still shows a p95 packet gap of about one
+        // frame interval (~33 ms), because a frame is sent as a burst. The old
+        // 12 ms bound could therefore never be met below 75 fps, "clean" was
+        // never true, and once the controller had decreased it stayed down
+        // (measured: 1.2 Mbps until the next session, 2026-11-01).
         let clean = has_media
             && loss_per_mille < 2
             && nack_per_mille < 5
             && report.rtt_ms < 30
-            && report.arrival_gap_p95_ms < 12
+            && report.arrival_gap_p95_ms < 50
             && report.decode_queue <= DECODE_QUEUE_CLEAN_MAX
             && report.playout_queue <= 4;
 
+        // Stress must stay clearly above the clean bound, or a 30 fps frame
+        // cadence counts as both. 120 ms is several missed frames.
         let stress = has_media
             && (loss_per_mille >= 50
                 || nack_per_mille >= 100
                 || rtt_floor_ms > 80
-                || report.arrival_gap_p95_ms > 40
+                || report.arrival_gap_p95_ms > 120
                 || report.decode_queue >= DECODE_QUEUE_STRESS_MIN);
 
         let previous_target = self.target_bitrate_bps;
@@ -592,7 +599,8 @@ mod tests {
         let mut controller = AbrController::new(config()).unwrap();
         let report = ReceiverReport {
             received_packets: 1000,
-            arrival_gap_p95_ms: 45,
+            // Several missed frames: above the 120 ms stress bound.
+            arrival_gap_p95_ms: 150,
             ..clean_report()
         };
         let start = Instant::now();
@@ -610,7 +618,7 @@ mod tests {
             lost_packets: 120,
             received_packets: 880,
             nack_requests: 40,
-            arrival_gap_p95_ms: 45,
+            arrival_gap_p95_ms: 150,
             ..clean_report()
         };
         let start = Instant::now();
