@@ -1,17 +1,24 @@
 //! The Rust Mac host CLI.
 //!
-//! Milestone M2 ships the three commands that exercise the capture and encode
-//! backend without a wire protocol:
+//! Commands:
 //!
 //! - `--list-displays` prints what ScreenCaptureKit reports;
 //! - `--encodetest` runs the real VideoToolbox path on a synthetic pattern, no
 //!   Screen Recording grant needed;
-//! - `--selftest` captures the display and writes an Annex-B file.
-//!
-//! Serving a viewer needs the input, clipboard, audio and advertiser backends
-//! from M3/M4, so every other invocation explains that instead of starting a
-//! host that would answer half a handshake.
+//! - `--selftest` captures the display and writes an Annex-B file;
+//! - `--list-devices` / `--revoke-device` manage the trusted-device group in
+//!   `--device-dir`;
+//! - anything else with `--port` serves viewers through `oyna-host-engine`, over
+//!   plain OYN1, device TLS (`--device-dir`), or the pinned-code identity
+//!   (`--pairing-key-file`);
+//! - `--mock-stream PATH` serves a clip from `--encodetest` instead of a display.
 
+// A binary crate's items are unreachable by definition; the lint would flag
+// every public flag and helper in `args`.
+#![allow(unreachable_pub)]
+
+#[cfg(target_os = "macos")]
+mod args;
 #[cfg(target_os = "macos")]
 mod mac;
 

@@ -1,76 +1,28 @@
 //! The macOS body of the CLI (see `main.rs` for the cross-platform entry).
+//!
+//! Every command the Swift host's CLI has that this build can serve is here:
+//! the M2 backend probes, the device group (`--list-devices`,
+//! `--revoke-device`) and — the reason this file exists — serving a viewer
+//! through `oyna-host-engine` with this Mac's backends.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use clap::Parser;
+use oyna_device::HostAcceptor;
 use oyna_host_engine::{EncodedFrame, FrameSink};
 use oyna_host_macos::annexb::WireCodec;
+use oyna_host_macos::displays;
+use oyna_host_macos::keystore::{self, KeyStoreChoice};
+use oyna_host_macos::mock::MockDisplaySource;
 use oyna_host_macos::testing::{
     EncodeTestOptions, SelfTestOptions, run_encode_test, run_self_test,
 };
-use oyna_host_macos::{RateControl, displays};
+use oyna_host_macos::{backend, ffi_host};
 
-/// Low-latency macOS screen streaming host (Rust engine).
-///
-/// The bools are independent command-line switches, not one state machine.
-#[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Parser)]
-#[command(name = "oyna-host", version, about, max_term_width = 100)]
-struct Args {
-    /// TCP port to listen on.
-    #[arg(long, default_value_t = 5901)]
-    port: u16,
-    /// Maximum capture/encode frame rate.
-    #[arg(long, default_value_t = 144)]
-    fps: u32,
-    /// Bitrate ceiling in kbps.
-    #[arg(long, default_value_t = 20_000)]
-    bitrate: u32,
-    /// Codec: auto, h264, or hevc.
-    #[arg(long, default_value = "auto")]
-    codec: String,
-    /// Rate control: quality (default) or vbr.
-    #[arg(long = "rc", default_value = "quality")]
-    rate_control: String,
-    /// Constant-quality target, 0.5 to 0.95.
-    #[arg(long, default_value_t = 0.72)]
-    quality: f64,
-    /// Clamp the streamed width (default: native display).
-    #[arg(long = "max-width", default_value_t = 0)]
-    max_width: u32,
-    /// Clamp the streamed height (default: native display).
-    #[arg(long = "max-height", default_value_t = 0)]
-    max_height: u32,
-    /// Raise the display refresh rate to the requested frame rate. Off by
-    /// default until the engine's display-selection hook exists (M3/M5).
-    #[arg(long = "match-refresh", default_value_t = false)]
-    match_refresh: bool,
-    /// Draw the pointer into the captured frames.
-    #[arg(long = "show-cursor", default_value_t = false)]
-    show_cursor: bool,
-    /// Display index: 0 is the main display, n is the nth listed display.
-    #[arg(long, default_value_t = 0)]
-    monitor: usize,
-    /// Print available displays and exit.
-    #[arg(long = "list-displays", default_value_t = false)]
-    list_displays: bool,
-    /// Capture and encode for --seconds, writing an Annex-B file.
-    #[arg(long, default_value_t = false)]
-    selftest: bool,
-    /// Encode a synthetic pattern (no capture permission needed) and write a
-    /// replayable clip.
-    #[arg(long, default_value_t = false)]
-    encodetest: bool,
-    /// Duration in seconds for --selftest and --encodetest.
-    #[arg(long, default_value_t = 5.0)]
-    seconds: f64,
-    /// Output file (default oyna-{selftest,encodetest}.{h264,h265}).
-    #[arg(long)]
-    out: Option<PathBuf>,
-}
+use crate::args::{Args, AuthMode};
 
 /// Parses the command line and runs the selected command.
 pub(super) fn run() -> std::process::ExitCode {
@@ -80,13 +32,7 @@ pub(super) fn run() -> std::process::ExitCode {
     let args = Args::parse();
 
     if args.list_displays {
-        return match list_displays() {
-            Ok(()) => std::process::ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("oyna-host: {error}");
-                std::process::ExitCode::FAILURE
-            }
-        };
+        return report(list_displays());
     }
     if args.selftest {
         return report(run_selftest(&args).map_err(|error| format!("selftest failed: {error}")));
@@ -96,13 +42,30 @@ pub(super) fn run() -> std::process::ExitCode {
             run_encode_test_cmd(&args).map_err(|error| format!("encodetest failed: {error}")),
         );
     }
-
-    eprintln!(
-        "oyna-host: this build carries the M2 capture/encode backend only.\n\
-         Use --list-displays, --encodetest or --selftest; serving a viewer needs the\n\
-         input, clipboard, audio and mDNS backends from plan milestones M3 and M4."
-    );
-    std::process::ExitCode::from(2)
+    if args.list_devices || args.revoke_device.is_some() {
+        return report(with_device_store(&args, |runtime| {
+            if let Some(name) = args.revoke_device.as_deref() {
+                let device = keystore::revoke_device(runtime, name)?;
+                println!("revoked {name} ({device})");
+                return Ok(());
+            }
+            let devices = keystore::list_devices(runtime)?;
+            if devices.is_empty() {
+                println!("no trusted devices");
+            }
+            for device in devices {
+                println!("{}", keystore::describe_device(&device));
+            }
+            Ok(())
+        }));
+    }
+    match serve(&args) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("oyna-host: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
 }
 
 fn report(result: Result<(), String>) -> std::process::ExitCode {
@@ -137,24 +100,43 @@ fn list_displays() -> Result<(), String> {
     Ok(())
 }
 
-/// The wire codec a `--codec` value selects; `auto` means H.264 for these
-/// commands, exactly like the Swift host's `options.codec ?? .h264`.
-fn wire_codec(name: &str) -> Result<WireCodec, String> {
-    match name.to_ascii_lowercase().as_str() {
-        "auto" | "h264" | "h.264" | "avc" => Ok(WireCodec::H264),
-        "hevc" | "h265" | "h.265" => Ok(WireCodec::Hevc),
-        other => Err(format!("invalid codec: {other} (use auto, h264 or hevc)")),
+/// Opens the device store for the commands that only read or revoke.
+fn with_device_store<T>(
+    args: &Args,
+    body: impl FnOnce(&oyna_device::DeviceRuntime) -> Result<T, String>,
+) -> Result<T, String> {
+    let mode = args
+        .auth_mode()
+        .map_err(|error| format!("{error}\n\n{}", args_help_hint()))?;
+    if mode != AuthMode::Device {
+        return Err(format!(
+            "--list-devices and --revoke-device need --device-dir (default {})",
+            keystore::default_device_dir().display()
+        ));
+    }
+    let directory = args.device_dir.clone().unwrap_or_default();
+    let name = args.name.clone().unwrap_or_else(ffi_host::hostname);
+    let (runtime, source) = keystore::open_runtime(&directory, &name, key_store_choice(args))?;
+    tracing::info!(
+        directory = %directory.display(),
+        identity = %runtime.identity().device_id(),
+        key = source.name(),
+        "opened the device store"
+    );
+    body(&runtime)
+}
+
+/// Where the wrapping key comes from, from `--file-keystore`.
+const fn key_store_choice(args: &Args) -> KeyStoreChoice {
+    if args.file_keystore {
+        KeyStoreChoice::File
+    } else {
+        KeyStoreChoice::Auto
     }
 }
 
-fn rate_control(name: &str) -> Result<RateControl, String> {
-    match name.to_ascii_lowercase().as_str() {
-        "quality" => Ok(RateControl::Quality),
-        "vbr" => Ok(RateControl::Vbr),
-        other => Err(format!(
-            "invalid rate control: {other} (use quality or vbr)"
-        )),
-    }
+fn args_help_hint() -> &'static str {
+    "run with --help for the full flag list"
 }
 
 fn output_path(args: &Args, codec: WireCodec, test: &str) -> PathBuf {
@@ -211,8 +193,8 @@ impl FrameSink for ClipSink {
 
 /// `--encodetest`: the real VideoToolbox path on a synthetic pattern.
 fn run_encode_test_cmd(args: &Args) -> Result<(), String> {
-    let codec = wire_codec(&args.codec)?;
-    let rate_control = rate_control(&args.rate_control)?;
+    let codec = args.file_codec()?;
+    let rate_control = args.rate_control()?;
     let path = output_path(args, codec, "encodetest");
     tracing::info!(
         codec = codec.label(),
@@ -223,7 +205,7 @@ fn run_encode_test_cmd(args: &Args) -> Result<(), String> {
         path = %path.display(),
         "encodetest"
     );
-    let sink: std::sync::Arc<dyn FrameSink> = std::sync::Arc::new(ClipSink {
+    let sink: Arc<dyn FrameSink> = Arc::new(ClipSink {
         file: Mutex::new(create_output(&path)?),
     });
     let options = EncodeTestOptions {
@@ -255,8 +237,8 @@ fn run_encode_test_cmd(args: &Args) -> Result<(), String> {
 
 /// `--selftest`: capture the display and write raw Annex-B.
 fn run_selftest(args: &Args) -> Result<(), String> {
-    let codec = wire_codec(&args.codec)?;
-    let rate_control = rate_control(&args.rate_control)?;
+    let codec = args.file_codec()?;
+    let rate_control = args.rate_control()?;
     let path = output_path(args, codec, "selftest");
     tracing::info!(
         codec = codec.label(),
@@ -268,7 +250,7 @@ fn run_selftest(args: &Args) -> Result<(), String> {
         path = %path.display(),
         "selftest"
     );
-    let sink: std::sync::Arc<dyn FrameSink> = std::sync::Arc::new(AnnexBSink {
+    let sink: Arc<dyn FrameSink> = Arc::new(AnnexBSink {
         file: Mutex::new(create_output(&path)?),
     });
     let options = SelfTestOptions {
@@ -306,4 +288,81 @@ fn run_selftest(args: &Args) -> Result<(), String> {
         path.display()
     );
     Ok(())
+}
+
+/// Serves viewers until the process is stopped.
+fn serve(args: &Args) -> Result<(), String> {
+    let auth = args.auth_mode()?;
+    let instance_name = args.name.clone().unwrap_or_else(ffi_host::hostname);
+    let codec = args.wire_codec()?;
+    if args.match_refresh {
+        tracing::warn!(
+            "--match-refresh applies to --selftest; the engine has no display-selection hook yet"
+        );
+    }
+
+    let display = match &args.mock_stream {
+        Some(path) => {
+            let mock = MockDisplaySource::load(path, codec.unwrap_or(WireCodec::H264), args.fps)?;
+            tracing::warn!(
+                path = %path.display(),
+                frames = mock.frame_count(),
+                "serving a mock stream: no screen is captured"
+            );
+            Arc::new(mock) as Arc<dyn oyna_host_engine::DisplaySource>
+        }
+        None => backend::real_display(args.show_cursor, args.quality),
+    };
+    let display = backend::limit_size(display, args.max_width, args.max_height);
+    let display = backend::restrict_codec(display, codec);
+
+    // The device store is opened before the listener so a broken identity is a
+    // startup error, not a viewer that never gets past the TLS handshake.
+    let device = match auth {
+        AuthMode::Device => {
+            let directory = args
+                .device_dir
+                .clone()
+                .ok_or_else(|| "--device-dir is missing".to_owned())?;
+            let (runtime, source) =
+                keystore::open_runtime(&directory, &instance_name, key_store_choice(args))?;
+            tracing::info!(
+                directory = %directory.display(),
+                identity = %runtime.identity().device_id(),
+                key = source.name(),
+                "device TLS enabled"
+            );
+            let acceptor = Arc::new(HostAcceptor::new(
+                Arc::new(runtime),
+                None,
+                Arc::new(oyna_host_macos::prompter::CliPrompter::new(
+                    args.prompt_switches(),
+                )),
+            ));
+            if args.pair_device {
+                acceptor.open_pairing_offer();
+                tracing::info!("pairing offer open for two minutes; pair the new device now");
+            }
+            Some(acceptor)
+        }
+        AuthMode::PinnedCode | AuthMode::Plain => None,
+    };
+
+    let config = args.engine_config(device, instance_name)?;
+    let backends = backend::mac_backends(
+        display,
+        backend::real_input(args.monitor),
+        args.prompt_switches(),
+    );
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|error| format!("tokio runtime: {error}"))?;
+    runtime.block_on(async move {
+        oyna_host_engine::run(config, backends)
+            .await
+            .map_err(|error| format!("host stopped: {error}"))
+    })
 }

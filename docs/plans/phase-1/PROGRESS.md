@@ -51,9 +51,9 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Milestone | Commit | Note |
 |---|---|---|---|
 | [x] | 09-M1 Windows host on crates/host | | `crates/host` (`oyna-host-engine`) owns admission, the OYN1 session, OYN2/ABR, capabilities and the parameter-set repair behind backend traits; `windows-host` is now `HostArgs` + Windows backends and is unchanged on the wire. 21 engine tests run on macOS and again on the Windows PC (`cargo test --release -p oyna-host-engine -p oyna-windows-host`: 21 + 18 pass), so the extraction is verified on the platform it came from. |
-| [~] | 09-M2 ingest + clock | | `crates/host-macos` implements `DisplaySource`/`CaptureHandle`/`HostClock` on ScreenCaptureKit + VideoToolbox behind the `crates/host` traits, with `--list-displays`, `--encodetest`, `--selftest`. 27 unit tests run without a display. On this Mac: `--selftest --seconds 5` gives 137/137 frames and 1 keyframe (Swift: identical), `--encodetest` gives 288 frames / 588523 bytes (same as Swift), and the VBR clips are byte-identical; quality-mode clips differ in one SPS byte. Not yet: input, clipboard, audio, mDNS, keystore, permission probes, the OYN1/OYN2 session wiring, and the engine's `--match-refresh` hook (M3/M4). |
-| [ ] | 09-M3 encode | | |
-| [ ] | 09-M4 transport | | |
+| [~] | 09-M2 ingest + clock | | `crates/host-macos` implements `DisplaySource`/`CaptureHandle`/`HostClock` on ScreenCaptureKit + VideoToolbox behind the `crates/host` traits, with `--list-displays`, `--encodetest`, `--selftest`. 27 unit tests run without a display. On this Mac: `--selftest --seconds 5` gives 137/137 frames and 1 keyframe (Swift: identical), `--encodetest` gives 288 frames / 588523 bytes (same as Swift), and the VBR clips are byte-identical; quality-mode clips differ in one SPS byte. The OYN1/OYN2 session wiring landed on `m4-host-serve` (see 09-M3/M4) and the engine's `--match-refresh` hook is still missing. |
+| [~] | 09-M3 input, clipboard, audio | | `oyna-host` serves a real viewer: `--port --fps --bitrate --codec --monitor --max-width/--max-height --view-only --require-consent --max-viewers --log-input --mock-stream` run the `crates/host` session loop over capture/encode. Input is done (CGEvent pointer/scroll/relative/keys through `crates/mac-input-bridge`'s keysym vocabulary, Swift `Input.swift` key table, modifier tracking, `release_all`, unicode fallback in `ffi_event.rs`) and so is the text clipboard (NSPasteboard). **Not done:** audio (ScreenCaptureKit → Opus/PCM) and display selection / refresh matching, so `--match-refresh` only acts in `--selftest`. Verified without a display by `tests/serve_loop.rs` (real engine + mock capture + a raw OYN1 client) and by `scripts/oyn1-probe.py` against the binary: ack 1280x720, 12 video packets, ping/pong, input reaching the backend. |
+| [~] | 09-M4 keystore, advertiser, CLI | | Device TLS is wired: `--device-dir` reuses `oyna_device::HostAcceptor` exactly as `windows-host` does, with `--pair-device`, `--pair-typed`, `--accept-pairing`, `--accept-one-off`, `--list-devices`, `--revoke-device`; `--pairing-key-file` keeps the `OPA1`/`OPA2` path. `keystore.rs` seals with the same Keychain item (`oyna.abugeek.device`/`wrap-v1`) and AES-256-GCM combined box as the Swift host, with the `wrapping.key` 0600 fallback and `--file-keystore` for rigs. `tests/device_tls.rs` proves pair → reconnect → restart from disk → revoke with two temporary identities. **Not done:** LocalAuthentication unlock (the CLI keystore answers `authenticate` with `Ok`, like the Swift file fallback), the dns-sd advertiser (viewers must use the IP), and the permission probes. **Open:** opening the Swift-created identity on this Mac needs one Keychain approval by a person; while the screen is locked the read times out after 15 s and says so, so the "already-paired viewer connects without re-pairing" rig check still has to be run at an unlocked Mac. |
 | [ ] | 09-M5 Mac parity | | |
 | [ ] | 09-M6 host-ffi | | |
 | [ ] | 09-M7 Swift host deleted | | |
@@ -87,6 +87,44 @@ hardware or the owner · `[-]` dropped by owner decision.
 - PC `gh` token invalid; source is synced from this Mac instead of GitHub.
 
 ## Session log
+
+### 2026-11-01 (branch `m4-host-serve`)
+
+`oyna-host` serves viewers. The Rust Mac host was M2-only: it listed displays and
+encoded files and refused everything else. It now runs `crates/host`'s engine
+over `crates/host-macos`' capture:
+
+- `--port N [--fps] [--bitrate] [--codec] [--monitor] [--max-width/--max-height]`
+  serve plain OYN1 (`Hello` → `helloAck` → capabilities → video, ping/pong,
+  input, clipboard);
+- `--device-dir PATH` adds device TLS through `oyna_device::HostAcceptor` (the
+  same wiring as `windows-host`), with `--pair-device`, `--pair-typed`,
+  `--accept-pairing`, `--accept-one-off`, `--list-devices`, `--revoke-device`;
+  `--pairing-key-file` keeps the pinned-code path for old viewers;
+- `--mock-stream PATH` serves an `--encodetest` clip, so the wire can be checked
+  with no display, no Screen Recording grant and no logged-in session.
+
+New modules, all behind the existing engine traits so `crates/host` and the
+Swift host are untouched: `keystore.rs` (Keychain item `oyna.abugeek.device` /
+`wrap-v1` with the `wrapping.key` 0600 fallback, AES-256-GCM in CryptoKit's
+combined layout, so a directory the Swift host wrote opens unchanged),
+`input.rs` + `ffi_event.rs` (CGEvent, the Swift key table, unicode fallback),
+`clipboard.rs` + `ffi_clipboard.rs` (NSPasteboard), `prompter.rs` (terminal
+consent/pairing with the rig switches), `mock.rs` (clip replayer) and
+`backend.rs` (the `Backends` value plus `--codec`/`--max-width` wrappers, which
+express those flags as the advertised codec set and display size instead of
+touching the engine).
+
+Not in this branch: audio (ScreenCaptureKit → Opus/PCM), mDNS advertising,
+LocalAuthentication unlock, permission probes, and the engine's display
+selection/refresh hook. The Swift-created identity on this Mac needs one
+Keychain approval by a person (the screen was locked throughout this run, so
+the read times out after 15 s with a message that says exactly that).
+
+Verified without a display: `tests/serve_loop.rs` (real engine, mock capture, a
+raw OYN1 client, recorder input) and `tests/device_tls.rs` (pair, reconnect,
+restart from disk, revoke); 68 tests in `oyna-host-macos`; and the binary itself
+driven by `scripts/oyn1-probe.py` (documented as a probe, not a viewer).
 
 ### 2026-11-01 (overnight, branch `phase-1`)
 
@@ -125,6 +163,11 @@ now granted. The app starts by `launchd`, captures, advertises and listens on
 | Rust formatting | `cargo fmt --all -- --check` | pass |
 | Rust tests | `cargo test --workspace --exclude oyna-tauri --exclude oyna-e2e-tests` | 32 suites pass |
 | Rust lints | `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | pass |
+| Mac host serving, no display | `cargo test -p oyna-host-macos` | 68 pass (54 lib + 11 CLI + 2 session loop + 1 device TLS) |
+| Mac host, wire probe | `oyna-host --port 5911 --mock-stream /tmp/oyn-clip.h264` + `scripts/oyn1-probe.py --port 5911 --frames 12` | ack `ok codec=1 1280x720@30`, 12 video packets (24148 B, 1 keyframe, first AU `000000012764001f`), pong 0.1 ms |
+| Sized stream | same, `--max-width 640 --max-height 360` | ack `640x360`, capabilities `640x360` |
+| Device TLS, no Keychain | `cargo test -p oyna-host-macos --test device_tls` | pair → session → restart → revoke pass |
+| Swift identity, locked screen | `oyna-host --device-dir <app dir> --list-devices` | fails in 15 s: needs one Keychain approval by a person |
 | Swift kit tests | `swift test --package-path macos-host` | 18 pass |
 | Menu-bar app | `macos-host/App/build.sh` | build + `codesign --verify --deep --strict` |
 | CLI smoke | `--help`, `--encodetest --seconds 2` | pass |
