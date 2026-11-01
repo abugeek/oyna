@@ -85,3 +85,30 @@ hardware or the owner · `[-]` dropped by owner decision.
   to be done with someone signed in.
 - `windows-app/` does not exist yet; WinUI work starts from the plan.
 - PC `gh` token invalid; source is synced from this Mac instead of GitHub.
+
+## Session log
+
+### 2026-11-01 (overnight, branch `phase-1`)
+
+Landed and pushed:
+
+- `01-A1` `OynaHostKit` split, `01-A3` menu-bar shell, `01-A4` onboarding +
+  start at login + `device.lock` + file log, `01-A6` login item verified.
+- `01-A5` implemented: pairing offer window, trusted devices with Revoke, the
+  floating session banner, `PauseGate` behind one notice per transition, and
+  `AppPrompter` replacing the `osascript` consent dialog. Rig check still open.
+- `03-M1` `oyna-protocol` crate with golden vectors (merged).
+- `07-M0` measurement harness (SSIM sharpness, present gaps, idle traffic) plus
+  `--dump-frame-on-idle` in the kit so the sharpness harness has a reference.
+- `09-M1` `crates/host` engine extracted from the Windows host; verified on the
+  Windows PC as well as macOS.
+- Repo hygiene that was blocking every build: CRLF normalisation, Windows-only
+  examples gated out of non-Windows builds, so `cargo test --workspace` is green
+  on macOS for the first time.
+- Mobile: Android debug APK builds, installs and launches on the Honor (JNI
+  symbols had not followed the package rename); iOS simulator app builds
+  (module map and receiver symbols had not followed the same rename).
+
+The one thing that needed the owner: the TCC toggle for `dev.oyna.hostapp`,
+now granted. The app starts by `launchd`, captures, advertises and listens on
+5901 with no terminal, and writes `~/Library/Logs/Oyna Host/host.log`.
