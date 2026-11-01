@@ -1,13 +1,12 @@
 //! The viewer side of a session, a pairing and an old pinned-code connection.
 
 use std::future::Future;
-use std::sync::Arc;
 use std::time::Duration;
 
 use oyna_core::{
-    DeviceKind, Message, PairedPeer, PairingSession, PeerPolicy, PeerVerification, Platform,
-    SESSION_NONCE_LEN, client_config, once_server_name, pairing_channel_binding,
-    pairing_server_name, peer_public_key, server_name, session_keys,
+    DeviceKind, Message, PairedPeer, PairingSession, PeerVerification, Platform, SESSION_NONCE_LEN,
+    client_config, once_server_name, pairing_channel_binding, pairing_server_name, peer_public_key,
+    server_name, session_keys,
 };
 use oyna_pairing::{PairingKey, UpgradeIdentity, open_paired_auto};
 use tokio::net::TcpStream;
@@ -39,6 +38,10 @@ impl std::fmt::Debug for SessionSecrets {
 
 /// Opens a session with a host this device trusts.
 ///
+/// The configuration is this runtime's one device-session configuration, so a
+/// reconnect after a blip resumes the TLS 1.3 session instead of running a full
+/// handshake (plan 18 SC1).
+///
 /// TLS 1.3 reports success to the client before the host has checked the
 /// client's certificate, so a host that does not know this device shows up as a
 /// failure on the first read, not here.
@@ -46,8 +49,8 @@ pub async fn connect_session(
     stream: TcpStream,
     runtime: &DeviceRuntime,
 ) -> Result<(TlsStream<TcpStream>, SessionSecrets), DeviceError> {
-    let policy: Arc<dyn PeerPolicy> = runtime.trust().clone();
-    let config = client_config(runtime.identity(), PeerVerification::Trusted(policy))?;
+    let peers = PeerVerification::Trusted(runtime.trust().clone());
+    let config = runtime.session_client_config()?;
     let tls = tokio::time::timeout(
         HANDSHAKE_TIMEOUT,
         TlsConnector::from(config).connect(server_name(), stream),
@@ -55,8 +58,9 @@ pub async fn connect_session(
     .await
     .map_err(|_| DeviceError::Timeout)??;
     let connection = tls.get_ref().1;
-    let host_key = peer_public_key(connection.peer_certificates())
-        .ok_or(DeviceError::Protocol("no device certificate"))?;
+    // Rustls does not re-run its certificate verifier on a resumed handshake,
+    // so the trust decision is made here, on every connection.
+    let host_key = oyna_core::verify_peer(connection, &peers)?;
     let secrets = session_keys(&**connection)?;
     Ok((
         tls,

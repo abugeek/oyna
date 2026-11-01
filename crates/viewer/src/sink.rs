@@ -260,6 +260,12 @@ pub enum CloseReason {
     HostClosed,
     /// The socket failed, or the host vanished mid-frame.
     Disconnected(String),
+    /// Nothing arrived for the stall window, so the link is treated as dead.
+    ///
+    /// This is the common shape of a Wi-Fi hop or a NAT rebinding: the socket
+    /// stays open and no read ever fails, so silence is the only signal. A
+    /// resumable drop, like `Disconnected`.
+    Stalled,
     /// The host sent bytes that are not OYN1.
     Protocol(String),
 }
@@ -276,8 +282,22 @@ impl CloseReason {
     pub fn detail(&self) -> Option<&str> {
         match self {
             Self::Disconnected(detail) | Self::Protocol(detail) => Some(detail),
-            Self::Closed | Self::HostClosed => None,
+            Self::Closed | Self::HostClosed | Self::Stalled => None,
         }
+    }
+
+    /// Whether the automatic resumer treats this as a network blip worth a
+    /// reconnect.
+    ///
+    /// A protocol break is not: the peer is misbehaving, so reopening the same
+    /// conversation would only repeat it. Everything else that is not a
+    /// deliberate close is retried by [`crate::resume`].
+    #[must_use]
+    pub const fn is_resumable(&self) -> bool {
+        matches!(
+            self,
+            Self::HostClosed | Self::Disconnected(_) | Self::Stalled
+        )
     }
 }
 
@@ -287,7 +307,40 @@ impl std::fmt::Display for CloseReason {
             Self::Closed => formatter.write_str("the session was closed"),
             Self::HostClosed => formatter.write_str("the host closed the session"),
             Self::Disconnected(detail) => write!(formatter, "the connection was lost: {detail}"),
+            Self::Stalled => formatter.write_str("the connection went silent"),
             Self::Protocol(detail) => write!(formatter, "the host broke the protocol: {detail}"),
+        }
+    }
+}
+
+/// Progress of the automatic resume after a drop (plan 18 part A).
+///
+/// The session is not closed while these arrive: the shell keeps the last
+/// frame and must not replace it until the first keyframe of the new link (the
+/// viewer asks for an IDR at once, so that is the first frame).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResumeProgress {
+    /// The next attempt is scheduled.
+    Resuming {
+        /// 1 for the first attempt after this drop.
+        attempt: u32,
+        /// How long the viewer waits before it dials.
+        delay_ms: u64,
+    },
+    /// The session is back.
+    Resumed {
+        /// Time since the drop was noticed, including the failed attempts.
+        downtime_ms: u64,
+    },
+}
+
+impl std::fmt::Display for ResumeProgress {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Resuming { attempt, delay_ms } => {
+                write!(formatter, "resuming in {delay_ms} ms (attempt {attempt})")
+            }
+            Self::Resumed { downtime_ms } => write!(formatter, "resumed after {downtime_ms} ms"),
         }
     }
 }
@@ -298,8 +351,12 @@ impl std::fmt::Display for CloseReason {
 /// consumes. They are called from the session's reader tasks; see the module
 /// documentation for the blocking rule.
 pub trait SessionSink: Send + Sync {
-    /// The session is open and the host's geometry is known. Called once,
-    /// before any video, audio or capabilities callback.
+    /// A connection is open and the host's geometry is known. Called before any
+    /// video, audio or capabilities callback of that connection.
+    ///
+    /// Called once for a session that never drops, and again after a resume
+    /// (the values are usually identical; a host that renegotiated a codec or
+    /// a display reports the new ones).
     fn on_info(&self, _info: &StreamInfo) {}
 
     /// One encoded access unit, in decode order.
@@ -318,6 +375,18 @@ pub trait SessionSink: Send + Sync {
     /// The host's capabilities document, once per request and once at connect.
     fn on_capabilities(&self, _features: &HostFeatures) {}
 
-    /// Called exactly once when the session ends, on the reader that noticed.
+    /// The automatic resume made progress after a network blip.
+    ///
+    /// Called on the resumer's task, before the session's tasks exist again, so
+    /// it must not block. `on_closed` is *not* called for a drop this recovers
+    /// from: the session never ended from the shell's point of view.
+    fn on_resume(&self, _progress: &ResumeProgress) {}
+
+    /// Called exactly once when the session really ends.
+    ///
+    /// A network blip that the resumer recovers from does not call this. When
+    /// the resume budget is spent, this carries the reason the link dropped;
+    /// when a resume is refused for a reason no retry can change, it carries a
+    /// [`CloseReason::Disconnected`] with the error's text.
     fn on_closed(&self, _reason: &CloseReason) {}
 }

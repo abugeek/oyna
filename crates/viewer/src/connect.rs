@@ -23,6 +23,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpStream, UdpSocket};
 
 use crate::error::{Rejection, ViewerError};
+use crate::resume::ResumePolicy;
 use crate::session::{self, BoxedStream, OpenedSession, SessionHandle, UdpSession};
 use crate::sink::{InputSpace, MediaTransport, SessionSink, StreamInfo};
 use crate::tcp_reader::read_frame;
@@ -131,6 +132,7 @@ impl ConnectRequest {
 #[derive(Debug, Clone, Default)]
 pub struct ViewerRuntime {
     device: Option<Arc<DeviceRuntime>>,
+    resume: ResumePolicy,
 }
 
 impl ViewerRuntime {
@@ -138,7 +140,10 @@ impl ViewerRuntime {
     /// [`Auth::Pinned`] are possible, and pinned codes cannot be upgraded.
     #[must_use]
     pub const fn new() -> Self {
-        Self { device: None }
+        Self {
+            device: None,
+            resume: ResumePolicy::PLAN_18,
+        }
     }
 
     /// A viewer with this device's identity and trust store.
@@ -146,15 +151,39 @@ impl ViewerRuntime {
     pub const fn with_device(device: Arc<DeviceRuntime>) -> Self {
         Self {
             device: Some(device),
+            resume: ResumePolicy::PLAN_18,
         }
+    }
+
+    /// The same runtime with another resume policy.
+    ///
+    /// The default is plan 18's: 250 ms → 2 s, for up to 30 s. A shell that
+    /// wants no automatic reconnect can pass a policy whose budget is shorter
+    /// than its first delay, so the first wait is already over budget and the
+    /// session closes on the drop.
+    #[must_use]
+    pub const fn with_resume_policy(mut self, resume: ResumePolicy) -> Self {
+        self.resume = resume;
+        self
+    }
+
+    /// How this runtime retries after a drop.
+    #[must_use]
+    pub const fn resume_policy(&self) -> ResumePolicy {
+        self.resume
     }
 
     /// Open a session, completing the handshake before returning.
     ///
     /// A host that rejects the codec is retried with the next codec both sides
     /// understand, so the returned handle always has a live session. Every
-    /// other refusal is an error; nothing is retried, and the shell decides
-    /// whether to try again.
+    /// other refusal is an error; nothing is retried here, and the shell
+    /// decides whether to try again — which is exactly what a *first* connect
+    /// failure is.
+    ///
+    /// Once the session is open, the handle resumes by itself after a network
+    /// blip (plan 18 part A): the request and the sink are kept, and
+    /// [`crate::SessionSink::on_resume`] reports progress.
     ///
     /// # Errors
     ///
@@ -165,10 +194,20 @@ impl ViewerRuntime {
         request: &ConnectRequest,
         sink: Arc<dyn SessionSink>,
     ) -> Result<SessionHandle, ViewerError> {
+        let opened = self.open_session(request).await?;
+        Ok(session::start(self.clone(), request.clone(), opened, sink))
+    }
+
+    /// The codec fallback ladder, once. The resumer calls it again on every
+    /// attempt, with the caller's original request.
+    pub(crate) async fn open_session(
+        &self,
+        request: &ConnectRequest,
+    ) -> Result<OpenedSession, ViewerError> {
         let mut codec = request.codec;
         loop {
             match self.open(request, codec).await {
-                Ok(opened) => return Ok(session::start(opened, sink)),
+                Ok(opened) => return Ok(opened),
                 Err(OpenError::Unsupported) => {
                     let (desired, mask) = codec.hello_codecs();
                     let offered = mask

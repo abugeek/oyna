@@ -22,8 +22,8 @@ use rustls::{ClientConfig, Connection, ServerConfig};
 use std::sync::Arc;
 
 use super::{
-    PAIRING_SERVER_NAME, PeerPolicy, PeerVerification, SessionError, SessionKeys,
-    pairing_channel_binding, peer_public_key, session_keys, upgrade_channel_binding,
+    PAIRING_SERVER_NAME, PeerPolicy, PeerVerification, Resumption, SessionError, SessionKeys,
+    pairing_channel_binding, peer_public_key, session_keys, upgrade_channel_binding, verify_peer,
 };
 use crate::identity::{Identity, PUBLIC_KEY_LEN};
 
@@ -50,6 +50,9 @@ pub struct StreamSession {
     pairing: bool,
     /// True when the connection is a one-off request from an unknown device.
     once: bool,
+    /// What the connection accepts, kept for the post-handshake re-check that
+    /// a resumed handshake skips in rustls.
+    peers: PeerVerification,
     plaintext: Vec<u8>,
 }
 
@@ -62,7 +65,19 @@ impl StreamSession {
         peers: PeerVerification,
         pairing: bool,
     ) -> Result<Self, SessionError> {
-        let config: Arc<ClientConfig> = super::client_config(identity, peers)?;
+        Self::client_with(identity, peers, pairing, &Resumption::new())
+    }
+
+    /// [`StreamSession::client`] with a resumption store, so a reconnect to the
+    /// same host can be a resumed handshake.
+    pub fn client_with(
+        identity: &Arc<Identity>,
+        peers: PeerVerification,
+        pairing: bool,
+        resumption: &Resumption,
+    ) -> Result<Self, SessionError> {
+        let config: Arc<ClientConfig> =
+            super::client_config_with(identity, peers.clone(), resumption)?;
         let name = if pairing {
             super::pairing_server_name()
         } else {
@@ -74,6 +89,7 @@ impl StreamSession {
             role: SessionRole::Client,
             pairing,
             once: false,
+            peers,
             plaintext: Vec::new(),
         })
     }
@@ -91,6 +107,7 @@ impl StreamSession {
             role: SessionRole::Client,
             pairing: false,
             once: false,
+            peers: PeerVerification::AnyKeyForPairing,
             plaintext: Vec::new(),
         })
     }
@@ -102,13 +119,14 @@ impl StreamSession {
         identity: &Arc<Identity>,
         peers: PeerVerification,
     ) -> Result<Self, SessionError> {
-        let config: Arc<ClientConfig> = super::client_config(identity, peers)?;
+        let config: Arc<ClientConfig> = super::client_config(identity, peers.clone())?;
         let connection = ClientConnection::new(config, super::once_server_name())?;
         Ok(Self {
             connection: Connection::Client(connection),
             role: SessionRole::Client,
             pairing: false,
             once: true,
+            peers,
             plaintext: Vec::new(),
         })
     }
@@ -123,6 +141,17 @@ impl StreamSession {
         identity: &Arc<Identity>,
         trusted: Arc<dyn PeerPolicy>,
         client_hello: &[u8],
+    ) -> Result<Option<Self>, SessionError> {
+        Self::server_with(identity, trusted, client_hello, &Resumption::new())
+    }
+
+    /// [`StreamSession::server`] with a resumption store, so a trusted device
+    /// that reconnects can resume instead of running the full handshake.
+    pub fn server_with(
+        identity: &Arc<Identity>,
+        trusted: Arc<dyn PeerPolicy>,
+        client_hello: &[u8],
+        resumption: &Resumption,
     ) -> Result<Option<Self>, SessionError> {
         let mut acceptor = Acceptor::default();
         let mut cursor = client_hello;
@@ -142,7 +171,8 @@ impl StreamSession {
         } else {
             PeerVerification::Trusted(trusted)
         };
-        let config: Arc<ServerConfig> = super::server_config(identity, peers)?;
+        let config: Arc<ServerConfig> =
+            super::server_config_with(identity, peers.clone(), resumption)?;
         let mut connection = accepted.into_connection(config).map_err(|(error, alert)| {
             let _ = alert;
             error
@@ -155,6 +185,7 @@ impl StreamSession {
             role: SessionRole::Server,
             pairing,
             once,
+            peers,
             plaintext: Vec::new(),
         }))
     }
@@ -244,6 +275,24 @@ impl StreamSession {
     pub fn read(&mut self, max: usize) -> Vec<u8> {
         let count = max.min(self.plaintext.len());
         self.plaintext.drain(..count).collect()
+    }
+
+    /// The identity key the peer proved it holds, re-checked against the
+    /// policy this session was built with.
+    ///
+    /// Rustls does not re-run its certificate verifier on a resumed handshake,
+    /// so an app must call this after every handshake before it trusts the
+    /// connection (see [`super::verify_peer`]). The key itself comes from the
+    /// ticket on a resumed session, so a revoked device is refused here.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`super::verify_peer`].
+    pub fn verify_peer(&self) -> Result<[u8; PUBLIC_KEY_LEN], SessionError> {
+        match &self.connection {
+            Connection::Client(connection) => verify_peer(connection, &self.peers),
+            Connection::Server(connection) => verify_peer(connection, &self.peers),
+        }
     }
 
     /// The identity key the peer proved it holds, once the handshake has

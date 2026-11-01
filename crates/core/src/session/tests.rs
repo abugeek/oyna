@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::sync::Mutex;
 
-use rustls::{ClientConnection, ConnectionCommon, ServerConnection, SideData};
+use rustls::{ClientConnection, ConnectionCommon, HandshakeKind, ServerConnection, SideData};
 
 use super::*;
 use crate::pairing::{Message, PairingError, PairingSession};
@@ -38,6 +38,11 @@ struct Keys(Mutex<HashSet<[u8; PUBLIC_KEY_LEN]>>);
 impl Keys {
     fn trusting(keys: &[[u8; PUBLIC_KEY_LEN]]) -> Arc<Self> {
         Arc::new(Self(Mutex::new(keys.iter().copied().collect())))
+    }
+
+    /// Forgets a key, as a revocation between two connections would.
+    fn revoke(&self, key: &[u8; PUBLIC_KEY_LEN]) {
+        self.0.lock().unwrap().remove(key);
     }
 }
 
@@ -74,11 +79,25 @@ fn connect(
     server: &Device,
     server_peers: PeerVerification,
 ) -> Result<(ClientConnection, ServerConnection), rustls::Error> {
-    let mut c = ClientConnection::new(
-        client_config(&client.identity, client_peers).unwrap(),
-        server_name(),
-    )?;
-    let mut s = ServerConnection::new(server_config(&server.identity, server_peers).unwrap())?;
+    let client_config =
+        client_config_with(&client.identity, client_peers, &Resumption::new()).unwrap();
+    let server_config =
+        server_config_with(&server.identity, server_peers, &Resumption::new()).unwrap();
+    handshake(client_config, server_config)
+}
+
+/// Runs one handshake with configurations that are reused across connections.
+///
+/// Reusing the `Arc<ClientConfig>`/`Arc<ServerConfig>` matters: rustls refuses
+/// to resume across different `ServerCertVerifier` or `ResolvesClientCert`
+/// instances, which is exactly why `DeviceRuntime` builds one client
+/// configuration and keeps it.
+fn handshake(
+    client: Arc<ClientConfig>,
+    server: Arc<ServerConfig>,
+) -> Result<(ClientConnection, ServerConnection), rustls::Error> {
+    let mut c = ClientConnection::new(client, server_name())?;
+    let mut s = ServerConnection::new(server)?;
     for _ in 0..20 {
         let a = move_bytes(&mut c, &mut s)?;
         let b = move_bytes(&mut s, &mut c)?;
@@ -520,4 +539,116 @@ fn stream_session_refuses_an_untrusted_peer_not_on_the_pairing_name() {
             || client.is_handshaking()
             || server.is_handshaking()
     );
+}
+/// Plan 18 SC1: a second connection between the same two devices resumes, and
+/// the resumed session reports the same peer keys as the first.
+#[test]
+fn a_second_connection_resumes_and_reports_the_same_peer_key() {
+    let (a, b) = (Device::new(), Device::new());
+    let client_resumption = Resumption::new();
+    let server_resumption = Resumption::new();
+    let a_trusts = trusted(&Keys::trusting(&[b.key()]));
+    let b_trusts = trusted(&Keys::trusting(&[a.key()]));
+    let client_config =
+        client_config_with(&a.identity, a_trusts.clone(), &client_resumption).unwrap();
+    let server_config =
+        server_config_with(&b.identity, b_trusts.clone(), &server_resumption).unwrap();
+
+    let (first_client, first_server) =
+        handshake(Arc::clone(&client_config), Arc::clone(&server_config)).unwrap();
+    assert_eq!(first_client.handshake_kind(), Some(HandshakeKind::Full));
+    assert_eq!(
+        verify_peer(&first_client, &a_trusts).unwrap(),
+        b.key(),
+        "the first connection reports the host's key"
+    );
+    assert_eq!(verify_peer(&first_server, &b_trusts).unwrap(), a.key());
+    // Both post-handshake tickets reached the client, and the host holds them.
+    assert_eq!(first_client.tls13_tickets_received(), 2);
+    assert_eq!(server_resumption.server_tickets(), 2);
+    drop((first_client, first_server));
+
+    // The sockets are gone; the configurations (and their resumption state)
+    // survive the blip.
+    let (client, server) = handshake(client_config, server_config).unwrap();
+    assert_eq!(
+        (client.handshake_kind(), server.handshake_kind()),
+        (Some(HandshakeKind::Resumed), Some(HandshakeKind::Resumed)),
+        "the second handshake resumes on both ends, not just one"
+    );
+    assert_eq!(
+        verify_peer(&client, &a_trusts).unwrap(),
+        b.key(),
+        "a resumed session still reports the host's identity key"
+    );
+    assert_eq!(
+        verify_peer(&server, &b_trusts).unwrap(),
+        a.key(),
+        "and the host still sees the viewer's identity key"
+    );
+    // One of the two tickets was taken for the resume (single use, pinned by
+    // the ticket-store unit test) and the resumed handshake issued new ones.
+    assert!(server_resumption.server_tickets() >= 2);
+}
+
+/// Plan 18 SC1: a viewer revoked between two connections must not keep
+/// resuming. Rustls skips its verifier on a resumed handshake, so the refusal
+/// comes from [`verify_peer`] — which is why it is called after every
+/// handshake.
+#[test]
+fn an_untrusted_key_is_refused_on_a_resumed_attempt() {
+    let (a, b) = (Device::new(), Device::new());
+    let client_resumption = Resumption::new();
+    let server_resumption = Resumption::new();
+    let a_trusts = trusted(&Keys::trusting(&[b.key()]));
+    let b_trusts = Keys::trusting(&[a.key()]);
+    let client_config =
+        client_config_with(&a.identity, a_trusts.clone(), &client_resumption).unwrap();
+    let server_config =
+        server_config_with(&b.identity, trusted(&b_trusts), &server_resumption).unwrap();
+
+    let (first_client, first_server) =
+        handshake(Arc::clone(&client_config), Arc::clone(&server_config)).unwrap();
+    assert_eq!(verify_peer(&first_client, &a_trusts).unwrap(), b.key());
+    drop((first_client, first_server));
+
+    // The host's person removed this viewer between the two connections.
+    b_trusts.revoke(&a.key());
+    let (client, server) = handshake(client_config, server_config).unwrap();
+    assert_eq!(
+        (client.handshake_kind(), server.handshake_kind()),
+        (Some(HandshakeKind::Resumed), Some(HandshakeKind::Resumed)),
+        "rustls resumes without re-running its verifier; the check has to be ours"
+    );
+    assert!(matches!(
+        verify_peer(&server, &trusted(&b_trusts)),
+        Err(SessionError::UntrustedPeer)
+    ));
+}
+
+/// The other direction: the viewer revoked the host and must refuse it, even
+/// though the host's certificate is replayed from the ticket and never
+/// re-verified by rustls.
+#[test]
+fn a_resumed_session_refuses_a_host_whose_key_is_no_longer_trusted() {
+    let (a, b) = (Device::new(), Device::new());
+    let client_resumption = Resumption::new();
+    let server_resumption = Resumption::new();
+    let a_trusts = Keys::trusting(&[b.key()]);
+    let b_trusts = trusted(&Keys::trusting(&[a.key()]));
+    let client_config =
+        client_config_with(&a.identity, trusted(&a_trusts), &client_resumption).unwrap();
+    let server_config = server_config_with(&b.identity, b_trusts, &server_resumption).unwrap();
+
+    let (first_client, first_server) =
+        handshake(Arc::clone(&client_config), Arc::clone(&server_config)).unwrap();
+    drop((first_client, first_server));
+
+    a_trusts.revoke(&b.key());
+    let (client, _server) = handshake(client_config, server_config).unwrap();
+    assert_eq!(client.handshake_kind(), Some(HandshakeKind::Resumed));
+    assert!(matches!(
+        verify_peer(&client, &trusted(&a_trusts)),
+        Err(SessionError::UntrustedPeer)
+    ));
 }

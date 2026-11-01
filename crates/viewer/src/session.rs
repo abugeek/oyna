@@ -1,24 +1,33 @@
 //! One session's tasks, and the handle a shell drives it with.
 //!
-//! A session is four tasks on the caller's tokio runtime:
+//! A session is a set of tasks on the caller's tokio runtime:
 //!
 //! ```text
 //! SessionHandle ─► queue ─► writer ─► socket
-//!                            clock  ─► ping every second
+//!                            clock  ─► ping every 250 ms
 //!              socket ─► reader ─► SessionSink (video/audio/text/capabilities)
 //!                      └─► udp    ─► OYN2 reassembly, NACK, feedback
+//!                     stall       ─► CloseReason::Stalled after 500 ms of silence
+//!                                        │
+//!                              resumer ──┴─► a new link, or the end
 //! ```
 //!
-//! The handle is the only thing the shell has to hold. Dropping it closes the
-//! session. Every task ends when the close signal flips, so a wedged host
-//! cannot keep the process alive; `on_closed` is emitted exactly once, by the
-//! reader that noticed, after which the handle reports itself closed.
+//! The handle is the only thing the shell has to hold, and it survives a
+//! reconnect: a drop replaces the *link* (socket, queues, watchdog) while the
+//! handle, the sink, the metrics and the negotiated audio stay. Plan 18 part A
+//! owns the retry schedule ([`crate::resume`]); this module owns the link and
+//! the hand-over between links.
+//!
+//! Every task of a link ends when that link's close signal flips, so a wedged
+//! host cannot keep the process alive. `on_closed` is emitted exactly once, and
+//! only when the session is really over: a network blip is a resume, not a
+//! close.
 
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use oyna_device::DeviceRuntime;
 use oyna_protocol::{
@@ -41,7 +50,15 @@ use crate::sink::{CloseReason, HostFeatures, HostFiles, MediaTransport, SessionS
 /// How many outgoing packets may wait for the socket before input is dropped.
 const WRITE_QUEUE: usize = 64;
 /// How often the clock task pings the host.
-const PING_INTERVAL: Duration = Duration::from_secs(1);
+///
+/// Half the stall window, so a session whose host has nothing to send (a paused
+/// screen, a static desktop) still answers inside the window: a pong is a
+/// packet, and the watchdog counts every packet of every kind.
+const PING_INTERVAL: Duration = Duration::from_millis(250);
+/// How long a session may go without a single packet before it is a drop.
+const STALL_TIMEOUT: Duration = Duration::from_millis(500);
+/// How often the stall watchdog looks at the clock.
+const STALL_TICK: Duration = Duration::from_millis(50);
 
 /// The control stream of a session, before it is split into tasks.
 pub(crate) trait LinkStream: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -71,36 +88,58 @@ pub(crate) struct OpenedSession {
     pub(crate) host_key: Option<[u8; 32]>,
 }
 
-/// State shared by every task and the handle.
-pub(crate) struct SessionShared {
+/// One connection's state: the socket's queues, its watchdog clock and the
+/// facts that only that handshake produced.
+///
+/// A drop replaces this whole value, which is why the handle can outlive it.
+pub(crate) struct SessionLink {
     pub(crate) tx: mpsc::Sender<Vec<u8>>,
     /// File data has its own queue so the writer can keep input ahead of it
     /// (plan 06 section C, "Fairness on the single TCP connection").
     file_tx: mpsc::Sender<Vec<u8>>,
-    pub(crate) clock: ClientClock,
-    metrics: Mutex<StreamMetrics>,
-    audio: Mutex<AudioNegotiation>,
+    /// Flips when this link ends for any reason.
     close: watch::Sender<bool>,
-    /// Why the UDP task stopped, when it stopped before the reader did.
-    udp_failure: Mutex<Option<CloseReason>>,
     info: StreamInfo,
     device: Option<Arc<DeviceRuntime>>,
     host_key: Option<[u8; 32]>,
-    /// The last capabilities document, for the file sender's limits.
-    features: Mutex<Option<HostFeatures>>,
-    /// The session's one file transfer at a time.
-    file_link: FileLink,
-    /// Transfer ids for this session, starting at one.
-    transfers: AtomicU32,
+    /// Why this link stopped, when a task (the watchdog, the UDP socket)
+    /// noticed rather than the reader.
+    failure: Mutex<Option<CloseReason>>,
+    /// When the last packet of any kind arrived.
+    last_rx: Mutex<Instant>,
+    /// Whether this link already reported its end to the session, so the reader
+    /// and the OYN2 task cannot report the same drop twice.
+    reported: AtomicBool,
 }
 
-impl SessionShared {
-    pub(crate) fn metrics(&self) -> MutexGuard<'_, StreamMetrics> {
-        self.metrics.lock().unwrap_or_else(PoisonError::into_inner)
+impl SessionLink {
+    /// A link nothing can reach, used only as the slot's value before the first
+    /// real link is installed.
+    fn placeholder(info: StreamInfo) -> Self {
+        let (close, _) = watch::channel(false);
+        Self {
+            tx: mpsc::channel(1).0,
+            file_tx: mpsc::channel(1).0,
+            close,
+            info,
+            device: None,
+            host_key: None,
+            failure: Mutex::new(None),
+            last_rx: Mutex::new(Instant::now()),
+            reported: AtomicBool::new(true),
+        }
     }
 
-    fn audio(&self) -> MutexGuard<'_, AudioNegotiation> {
-        self.audio.lock().unwrap_or_else(PoisonError::into_inner)
+    fn watch_close(&self) -> watch::Receiver<bool> {
+        self.close.subscribe()
+    }
+
+    fn is_closed(&self) -> bool {
+        *self.close.borrow()
+    }
+
+    fn close(&self) {
+        self.close.send_replace(true);
     }
 
     /// Queue one prepared OYN1 frame. A full queue drops it: input must never
@@ -111,23 +150,135 @@ impl SessionShared {
         }
     }
 
+    pub(crate) fn file_queue(&self) -> mpsc::Sender<Vec<u8>> {
+        self.file_tx.clone()
+    }
+
+    pub(crate) fn send_control(&self, command: u8, value: u32) {
+        self.enqueue(ControlEvent { command, value }.packet());
+    }
+
+    pub(crate) fn request_keyframe(&self) {
+        self.send_control(CONTROL_REQUEST_KEYFRAME, 0);
+    }
+
+    pub(crate) fn info(&self) -> StreamInfo {
+        self.info
+    }
+
+    pub(crate) fn media(&self) -> MediaTransport {
+        self.info.media
+    }
+
+    pub(crate) fn device(&self) -> Option<&Arc<DeviceRuntime>> {
+        self.device.as_ref()
+    }
+
+    pub(crate) fn host_key(&self) -> Option<&[u8; 32]> {
+        self.host_key.as_ref()
+    }
+
+    /// A packet arrived on this link, of any kind.
+    pub(crate) fn note_rx(&self) {
+        *self.last_rx.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+    }
+
+    fn silent_for(&self) -> Duration {
+        self.last_rx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .elapsed()
+    }
+
+    /// Record why this link stopped, then end it.
+    pub(crate) fn fail(&self, reason: CloseReason) {
+        *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason);
+        self.close();
+    }
+
+    fn take_failure(&self) -> Option<CloseReason> {
+        self.failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+}
+
+/// State shared by every task and the handle, and kept across a resume.
+pub(crate) struct SessionShared {
+    /// The live connection. Swapped by the resumer; every other task reads it.
+    link: RwLock<Arc<SessionLink>>,
+    pub(crate) clock: ClientClock,
+    metrics: Mutex<StreamMetrics>,
+    audio: Mutex<AudioNegotiation>,
+    /// The last capabilities document, for the file sender's limits.
+    features: Mutex<Option<HostFeatures>>,
+    /// The session's one file transfer at a time.
+    file_link: FileLink,
+    /// Transfer ids for this session, starting at one.
+    transfers: AtomicU32,
+    /// The shell's callbacks. Kept here so the resumer can pass it on and so
+    /// the one terminal `on_closed` has somewhere to go.
+    sink: Arc<dyn SessionSink>,
+    /// Set when the session is really over; `is_closed` reports it.
+    finished: AtomicBool,
+    /// Set when the shell closed the handle, which stops the resumer.
+    stop: watch::Sender<bool>,
+    /// A drop the resumer should act on.
+    drops: mpsc::Sender<CloseReason>,
+}
+
+impl SessionShared {
+    /// The live link.
+    pub(crate) fn link(&self) -> Arc<SessionLink> {
+        Arc::clone(&self.link.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn install(&self, link: Arc<SessionLink>) {
+        *self.link.write().unwrap_or_else(PoisonError::into_inner) = link;
+    }
+
+    pub(crate) fn sink(&self) -> &Arc<dyn SessionSink> {
+        &self.sink
+    }
+
+    pub(crate) fn metrics(&self) -> MutexGuard<'_, StreamMetrics> {
+        self.metrics.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn audio(&self) -> MutexGuard<'_, AudioNegotiation> {
+        self.audio.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Queue one prepared OYN1 frame on the live link.
+    pub(crate) fn enqueue(&self, packet: Vec<u8>) {
+        self.link().enqueue(packet);
+    }
+
     /// The control queue, for the file sender's offer.
-    pub(crate) fn control_queue(&self) -> &mpsc::Sender<Vec<u8>> {
-        &self.tx
+    pub(crate) fn control_queue(&self) -> mpsc::Sender<Vec<u8>> {
+        self.link().tx.clone()
     }
 
     /// The low-priority queue file data travels on.
-    pub(crate) fn file_queue(&self) -> &mpsc::Sender<Vec<u8>> {
-        &self.file_tx
+    pub(crate) fn file_queue(&self) -> mpsc::Sender<Vec<u8>> {
+        self.link().file_queue()
     }
 
     pub(crate) fn file_link(&self) -> &FileLink {
         &self.file_link
     }
 
-    /// A receiver that flips to `true` when the session closes.
+    /// A receiver that flips to `true` when the live link ends. A file transfer
+    /// does not survive a drop, so it watches the link it started on.
     pub(crate) fn watch_close(&self) -> watch::Receiver<bool> {
-        self.close.subscribe()
+        self.link().watch_close()
+    }
+
+    /// A receiver that flips to `true` when the session is over, not merely
+    /// between links.
+    pub(crate) fn watch_stop(&self) -> watch::Receiver<bool> {
+        self.stop.subscribe()
     }
 
     /// The last capabilities document, if one arrived.
@@ -165,44 +316,31 @@ impl SessionShared {
         }
     }
 
-    pub(crate) fn info(&self) -> &StreamInfo {
-        &self.info
-    }
-
-    pub(crate) const fn media(&self) -> MediaTransport {
-        self.info.media
-    }
-
-    pub(crate) fn device(&self) -> Option<&Arc<DeviceRuntime>> {
-        self.device.as_ref()
-    }
-
-    pub(crate) fn host_key(&self) -> Option<&[u8; 32]> {
-        self.host_key.as_ref()
+    /// What `helloAck` agreed to on the live link.
+    pub(crate) fn info(&self) -> StreamInfo {
+        self.link().info()
     }
 
     pub(crate) fn is_closed(&self) -> bool {
-        *self.close.borrow()
+        self.finished.load(Ordering::SeqCst)
     }
 
+    /// End the session for good: close the live link, stop the resumer and tell
+    /// the shell once.
+    pub(crate) fn finish(&self, reason: &CloseReason) {
+        if self.finished.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.stop.send_replace(true);
+        self.link().close();
+        tracing::info!(%reason, "session closed");
+        self.sink.on_closed(reason);
+    }
+
+    /// The shell asked to close. `on_closed(CloseReason::Closed)` follows at
+    /// once, so a shell never has to wait for a task to notice.
     pub(crate) fn close(&self) {
-        self.close.send_replace(true);
-    }
-
-    /// Record why the UDP task stopped, then close the session.
-    pub(crate) fn fail(&self, reason: CloseReason) {
-        *self
-            .udp_failure
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(reason);
-        self.close();
-    }
-
-    fn take_udp_failure(&self) -> Option<CloseReason> {
-        self.udp_failure
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+        self.finish(&CloseReason::Closed);
     }
 }
 
@@ -210,7 +348,8 @@ impl SessionShared {
 ///
 /// Cheap to hold and to call: every method either locks a short mutex or tries
 /// to push a packet into a bounded queue. Dropping the handle closes the
-/// session, so a shell does not have to remember.
+/// session, so a shell does not have to remember. The handle survives a network
+/// blip: plan 18's resumer replaces the link underneath it.
 pub struct SessionHandle {
     shared: Arc<SessionShared>,
 }
@@ -219,7 +358,7 @@ impl std::fmt::Debug for SessionHandle {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("SessionHandle")
-            .field("info", &self.shared.info)
+            .field("info", &self.shared.info())
             .field("closed", &self.shared.is_closed())
             .finish_non_exhaustive()
     }
@@ -232,9 +371,13 @@ impl Drop for SessionHandle {
 }
 
 impl SessionHandle {
-    /// What `helloAck` agreed to.
+    /// What `helloAck` agreed to on the live connection.
+    ///
+    /// A resume that negotiated something else (a different codec, another
+    /// display size) reports the new values here and repeats
+    /// [`SessionSink::on_info`].
     #[must_use]
-    pub fn info(&self) -> &StreamInfo {
+    pub fn info(&self) -> StreamInfo {
         self.shared.info()
     }
 
@@ -344,6 +487,9 @@ impl SessionHandle {
     /// progress and its outcome. [`FileTransfer::cancel`] stops it and the host
     /// deletes its partial file.
     ///
+    /// A network drop ends the transfer (plan 06 has no resume); the shell may
+    /// offer "Send again" once the session is back.
+    ///
     /// Must be called from a tokio runtime context (the same runtime the
     /// session runs on), like the rest of this handle.
     ///
@@ -387,20 +533,56 @@ impl SessionHandle {
         }
     }
 
-    /// Stop the session. `on_closed(CloseReason::Closed)` follows.
+    /// Stop the session. `on_closed(CloseReason::Closed)` follows, and no
+    /// resume is attempted.
     pub fn close(&self) {
         self.shared.close();
     }
 
-    /// Whether the session has stopped.
+    /// Whether the session has stopped. A session that is reconnecting is not
+    /// closed: the handle stays usable and the resumer owns the wait.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.shared.is_closed()
     }
 }
 
-/// Starts the session's tasks and hands the shell its handle.
-pub(crate) fn start(opened: OpenedSession, sink: Arc<dyn SessionSink>) -> SessionHandle {
+/// Starts a session's first link and its resumer.
+pub(crate) fn start(
+    runtime: crate::connect::ViewerRuntime,
+    request: crate::connect::ConnectRequest,
+    opened: OpenedSession,
+    sink: Arc<dyn SessionSink>,
+) -> SessionHandle {
+    let (stop, _) = watch::channel(false);
+    let (drops, drop_rx) = mpsc::channel::<CloseReason>(4);
+    let shared = Arc::new(SessionShared {
+        // A placeholder until `attach` installs the real link; nothing can
+        // observe it before `attach` returns.
+        link: RwLock::new(Arc::new(SessionLink::placeholder(opened.info))),
+        clock: ClientClock::new(),
+        metrics: Mutex::new(StreamMetrics::default()),
+        audio: Mutex::new(AudioNegotiation::default()),
+        features: Mutex::new(None),
+        file_link: FileLink::default(),
+        transfers: AtomicU32::new(1),
+        sink,
+        finished: AtomicBool::new(false),
+        stop,
+        drops,
+    });
+
+    attach(&shared, opened, false);
+    crate::resume::spawn(Arc::clone(&shared), runtime, request, drop_rx);
+    SessionHandle { shared }
+}
+
+/// Installs one connection and starts its tasks.
+///
+/// `resumed` is true for every link after the first: the shell keeps its last
+/// frame across the gap, so the host is asked for an IDR at once and the first
+/// frame after a resume is a keyframe a decoder can start on.
+pub(crate) fn attach(shared: &Arc<SessionShared>, opened: OpenedSession, resumed: bool) {
     let OpenedSession {
         info,
         read_half,
@@ -412,53 +594,99 @@ pub(crate) fn start(opened: OpenedSession, sink: Arc<dyn SessionSink>) -> Sessio
     let (tx, rx) = mpsc::channel(WRITE_QUEUE);
     let (file_tx, file_rx) = mpsc::channel(crate::files::FILE_QUEUE);
     let (close, close_rx) = watch::channel(false);
-    let shared = Arc::new(SessionShared {
+    let link = Arc::new(SessionLink {
         tx,
         file_tx,
-        clock: ClientClock::new(),
-        metrics: Mutex::new(StreamMetrics::default()),
-        audio: Mutex::new(AudioNegotiation::default()),
         close,
-        udp_failure: Mutex::new(None),
         info,
         device,
         host_key,
-        features: Mutex::new(None),
-        file_link: FileLink::default(),
-        transfers: AtomicU32::new(1),
+        failure: Mutex::new(None),
+        last_rx: Mutex::new(Instant::now()),
+        reported: AtomicBool::new(false),
     });
+    shared.install(Arc::clone(&link));
 
-    // The shell learns the geometry before any frame callback runs.
-    sink.on_info(&info);
+    // The shell learns the geometry of every connection before its frames.
+    shared.sink().on_info(&info);
 
-    tokio::spawn(writer_task(rx, file_rx, write_half, close_rx.clone()));
-    tokio::spawn(clock_task(Arc::clone(&shared), close_rx.clone()));
+    tokio::spawn(writer_task(
+        Arc::clone(&link),
+        rx,
+        file_rx,
+        write_half,
+        close_rx.clone(),
+    ));
+    tokio::spawn(clock_task(
+        Arc::clone(shared),
+        Arc::clone(&link),
+        close_rx.clone(),
+    ));
+    tokio::spawn(stall_task(Arc::clone(&link)));
     tokio::spawn(reader_task(
-        Arc::clone(&shared),
-        Arc::clone(&sink),
+        Arc::clone(shared),
+        Arc::clone(&link),
         close_rx.clone(),
         read_half,
     ));
     if let Some(udp) = udp {
-        tokio::spawn(udp_task(Arc::clone(&shared), sink, close_rx, udp));
+        tokio::spawn(udp_task(
+            Arc::clone(shared),
+            Arc::clone(&link),
+            close_rx,
+            udp,
+        ));
     }
 
     // The Mac host sends capabilities only on request while the Windows host
     // also sends them unprompted; asking once makes both behave the same and is
     // what the Tauri client does after every connect.
-    shared.send_control(CONTROL_REQUEST_CAPABILITIES, 0);
+    link.send_control(CONTROL_REQUEST_CAPABILITIES, 0);
+    if resumed {
+        link.request_keyframe();
+    }
+}
 
-    SessionHandle { shared }
+/// Records a link's end and either hands it to the resumer or finishes the
+/// session.
+///
+/// Only the first task to notice a given link reports it, so a dead socket and
+/// a silent one cannot both schedule a resume.
+fn end_link(shared: &Arc<SessionShared>, link: &Arc<SessionLink>, reason: CloseReason) {
+    if link.reported.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let reason = match reason {
+        CloseReason::Closed => link.take_failure().unwrap_or(CloseReason::Closed),
+        other => other,
+    };
+    link.close();
+    if shared.is_closed() {
+        // The shell closed the handle; `on_closed` already went out.
+        return;
+    }
+    match reason {
+        CloseReason::Closed => {}
+        // A host that breaks the protocol is not a network blip.
+        CloseReason::Protocol(_) => shared.finish(&reason),
+        resumable => {
+            if shared.drops.try_send(resumable.clone()).is_err() {
+                tracing::debug!("no resumer is listening; ending the session");
+                shared.finish(&resumable);
+            }
+        }
+    }
 }
 
 async fn writer_task(
+    link: Arc<SessionLink>,
     mut rx: mpsc::Receiver<Vec<u8>>,
     mut files: mpsc::Receiver<Vec<u8>>,
     mut write_half: BoxedWriteHalf,
     mut close: watch::Receiver<bool>,
 ) {
     loop {
-        if *close.borrow() {
+        if *close.borrow() || link.is_closed() {
             break;
         }
         tokio::select! {
@@ -479,7 +707,11 @@ async fn writer_task(
     }
 }
 
-async fn clock_task(shared: Arc<SessionShared>, mut close: watch::Receiver<bool>) {
+async fn clock_task(
+    shared: Arc<SessionShared>,
+    link: Arc<SessionLink>,
+    mut close: watch::Receiver<bool>,
+) {
     let mut tick = tokio::time::interval(PING_INTERVAL);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
@@ -495,8 +727,40 @@ async fn clock_task(shared: Arc<SessionShared>, mut close: watch::Receiver<bool>
             }
             _ = tick.tick() => {
                 let ping = ping_packet(shared.clock.now_us());
-                if let Err(error) = shared.tx.try_send(ping) {
+                if let Err(error) = link.tx.try_send(ping) {
                     tracing::debug!(?error, "ping dropped");
+                }
+            }
+        }
+    }
+}
+
+/// Ends the link after [`STALL_TIMEOUT`] without a single packet.
+///
+/// A network blip often leaves the socket open (a Wi-Fi hop, a NAT rebinding),
+/// so a dead peer does not always produce an I/O error. Silence is the signal.
+/// Video at any sane frame rate and the 250 ms ping keep a live session well
+/// inside the window; a paused host still answers pings.
+async fn stall_task(link: Arc<SessionLink>) {
+    let mut close = link.watch_close();
+    let mut tick = tokio::time::interval(STALL_TICK);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            biased;
+            changed = close.changed() => {
+                if changed.is_err() || *close.borrow() {
+                    return;
+                }
+            }
+            _ = tick.tick() => {
+                if link.silent_for() >= STALL_TIMEOUT {
+                    tracing::info!(
+                        silent_ms = link.silent_for().as_millis(),
+                        "no packet for the stall window; reconnecting"
+                    );
+                    link.fail(CloseReason::Stalled);
+                    return;
                 }
             }
         }
@@ -505,33 +769,25 @@ async fn clock_task(shared: Arc<SessionShared>, mut close: watch::Receiver<bool>
 
 async fn reader_task(
     shared: Arc<SessionShared>,
-    sink: Arc<dyn SessionSink>,
+    link: Arc<SessionLink>,
     close: watch::Receiver<bool>,
     read_half: BoxedReadHalf,
 ) {
     let reason =
-        crate::tcp_reader::run(read_half, Arc::clone(&shared), Arc::clone(&sink), close).await;
-    // A close that came from the UDP task carries that task's reason, so the
-    // shell hears about the real failure rather than a bare "closed".
-    let reason = match reason {
-        CloseReason::Closed => shared.take_udp_failure().unwrap_or(CloseReason::Closed),
-        other => other,
-    };
-    tracing::info!(%reason, "session closed");
-    shared.close();
-    sink.on_closed(&reason);
+        crate::tcp_reader::run(read_half, Arc::clone(&link), Arc::clone(&shared), close).await;
+    end_link(&shared, &link, reason);
 }
 
 async fn udp_task(
     shared: Arc<SessionShared>,
-    sink: Arc<dyn SessionSink>,
+    link: Arc<SessionLink>,
     close: watch::Receiver<bool>,
     udp: UdpSession,
 ) {
-    let reason = crate::udp_reader::run(udp, Arc::clone(&shared), Arc::clone(&sink), close).await;
+    let reason = crate::udp_reader::run(udp, Arc::clone(&shared), Arc::clone(&link), close).await;
     tracing::info!(%reason, "OYN2 receiver stopped");
     if !matches!(reason, CloseReason::Closed) {
-        shared.fail(reason);
+        end_link(&shared, &link, reason);
     }
 }
 
