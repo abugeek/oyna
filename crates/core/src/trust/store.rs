@@ -53,6 +53,11 @@ pub struct TrustStore {
     seen: BTreeMap<(Key, Key), u64>,
     /// Revocation records to pass on to devices that connect later.
     revocations: Vec<SignedRecord>,
+    /// Per peer, the fingerprint of the introduction set last sent to it in
+    /// this process. A viewer that reconnects gets the same records, and asking
+    /// for the unlock again for an unchanged set is both pointless and, on the
+    /// Mac, a modal password prompt in the middle of a session.
+    sent: BTreeMap<Key, u64>,
     pending: Vec<PendingApproval>,
 }
 
@@ -136,6 +141,7 @@ impl TrustStore {
             revoked: BTreeSet::new(),
             seen: BTreeMap::new(),
             revocations: Vec::new(),
+            sent: BTreeMap::new(),
             pending: Vec::new(),
         };
         if store.path.exists() {
@@ -389,6 +395,68 @@ impl TrustStore {
         identity: &Identity,
         now: u64,
     ) -> Result<Vec<SignedRecord>, TrustError> {
+        if !self.has_pending_introductions(peer)? {
+            return Ok(Vec::new());
+        }
+        self.keystore.authenticate("Introduce your devices")?;
+        self.records_for_without_prompt(peer, identity, now)
+    }
+
+    /// Whether [`records_for`](Self::records_for) would send anything this
+    /// peer has not already received in this process, without asking for an
+    /// unlock. A caller that holds a lock around the store uses this to decide
+    /// whether unlocking is needed *before* it blocks on a person; see
+    /// `Core::records_for` in `oyna-core-ffi`.
+    pub fn has_pending_introductions(&self, peer: &Key) -> Result<bool, TrustError> {
+        let Some(fingerprint) = self.introduction_fingerprint(peer)? else {
+            return Ok(false);
+        };
+        Ok(self.sent.get(peer) != Some(&fingerprint))
+    }
+
+    /// Stable over the *set* a peer would receive, not over the counters: two
+    /// reconnects with the same devices must produce the same number.
+    fn introduction_fingerprint(&self, peer: &Key) -> Result<Option<u64>, TrustError> {
+        if self.mode == StoreMode::Room {
+            return Err(TrustError::RoomStore);
+        }
+        self.personal_signer(peer)?;
+        let subjects: Vec<&Key> = self
+            .devices
+            .values()
+            .filter(|d| d.kind == DeviceKind::Personal && d.public_key != *peer)
+            .map(|d| &d.public_key)
+            .collect();
+        if subjects.is_empty() && self.revocations.is_empty() {
+            return Ok(None);
+        }
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for key in subjects {
+            hash = hash_bytes(hash, key);
+        }
+        for record in &self.revocations {
+            let subject = record.subject();
+            hash = hash_bytes(hash, &record.signer);
+            hash = hash_bytes(hash, &subject);
+            hash = hash_bytes(hash, &record.counter.to_le_bytes());
+        }
+        Ok(Some(hash))
+    }
+
+    /// Signs the introductions after the caller has already unlocked, mirroring
+    /// [`add_paired_without_prompt`](Self::add_paired_without_prompt).
+    ///
+    /// The unlock must happen outside the store lock: `records_for` runs at the
+    /// start of every session, and the platform unlock can block on a person
+    /// (Touch ID or a Keychain prompt) while a TLS handshake on another thread
+    /// needs the same lock to verify its peer. Holding it across the callback
+    /// deadlocked the host after the first session on 2026-11-01.
+    pub fn records_for_without_prompt(
+        &mut self,
+        peer: &Key,
+        identity: &Identity,
+        now: u64,
+    ) -> Result<Vec<SignedRecord>, TrustError> {
         if self.mode == StoreMode::Room {
             return Err(TrustError::RoomStore);
         }
@@ -402,7 +470,7 @@ impl TrustStore {
         if subjects.is_empty() && self.revocations.is_empty() {
             return Ok(Vec::new());
         }
-        self.keystore.authenticate("Introduce your devices")?;
+        let fingerprint = self.introduction_fingerprint(peer)?;
         let mut records = Vec::with_capacity(subjects.len() + self.revocations.len());
         for subject in subjects {
             let counter = self.next_counter();
@@ -419,7 +487,16 @@ impl TrustStore {
         }
         records.extend(self.revocations.iter().cloned());
         self.persist()?;
+        if let Some(fingerprint) = fingerprint {
+            self.sent.insert(*peer, fingerprint);
+        }
         Ok(records)
+    }
+
+    /// The platform keystore, so a caller can unlock before taking this store's
+    /// lock. Cloning the handle is cheap and touches no store state.
+    pub fn keystore(&self) -> Arc<dyn KeyStore> {
+        Arc::clone(&self.keystore)
     }
 
     /// Applies a record received from a peer.
@@ -718,3 +795,13 @@ impl TrustStore {
 
 #[cfg(test)]
 mod tests;
+
+/// FNV-1a over bytes, for the introduction fingerprint. Not a security
+/// boundary: it only answers "is this the same set we already sent?".
+fn hash_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}

@@ -746,8 +746,27 @@ impl Core {
     /// Signed introductions of this device's other devices for `peer_key`, plus
     /// the revocations it knows. Asks the person to unlock first.
     pub fn records_for(&self, peer_key: Vec<u8>) -> Result<Vec<Vec<u8>>, CoreError> {
+        let key = key32(&peer_key)?;
+        // Unlock before taking the trust lock. The platform callback can block
+        // on a person (Touch ID or a Keychain prompt), while a TLS handshake on
+        // another thread needs the same lock to check the peer's certificate.
+        // Holding it across the callback deadlocked the host after the first
+        // session: every later viewer hung in the handshake (rig, 2026-11-01).
+        let (pending, keystore) = {
+            let store = lock(&self.trust)?;
+            (
+                store.has_pending_introductions(&key).map_err(trust_error)?,
+                store.keystore(),
+            )
+        };
+        if !pending {
+            return Ok(Vec::new());
+        }
+        keystore
+            .authenticate("Introduce your devices")
+            .map_err(|error| CoreError::KeyStore(error.to_string()))?;
         let records = lock(&self.trust)?
-            .records_for(&key32(&peer_key)?, &self.identity, now_secs())
+            .records_for_without_prompt(&key, &self.identity, now_secs())
             .map_err(trust_error)?;
         Ok(records.iter().map(oc::SignedRecord::encode).collect())
     }
@@ -1149,6 +1168,134 @@ mod tests {
         let record = from.send(bytes).unwrap();
         assert_eq!(to.receive(record).unwrap(), Vec::<u8>::new());
         to.read(4096)
+    }
+
+    /// A keystore whose unlock blocks until the test releases it, standing in
+    /// for Touch ID or a Keychain sheet: the person may take seconds to answer.
+    struct SlowStore {
+        inner: oc::testing::MemoryKeyStore,
+        entered: std::sync::mpsc::Sender<()>,
+        release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl PlatformKeyStore for SlowStore {
+        fn seal(&self, plaintext: Vec<u8>) -> Result<Vec<u8>, KeyStoreFailure> {
+            use oc::KeyStore as _;
+            self.inner
+                .seal(&plaintext)
+                .map_err(|error| KeyStoreFailure::Unavailable {
+                    detail: error.to_string(),
+                })
+        }
+
+        fn unseal(&self, sealed: Vec<u8>) -> Result<Vec<u8>, KeyStoreFailure> {
+            use oc::KeyStore as _;
+            self.inner
+                .unseal(&sealed)
+                .map_err(|error| KeyStoreFailure::Unavailable {
+                    detail: error.to_string(),
+                })
+        }
+
+        fn authenticate(&self, _reason: String) -> Result<(), KeyStoreFailure> {
+            let _ = self.entered.send(());
+            self.release
+                .lock()
+                .expect("release lock")
+                .recv()
+                .map_err(|_| KeyStoreFailure::Denied)
+        }
+    }
+
+    /// Regression: `records_for` used to unlock while holding the trust lock.
+    /// The platform unlock can block on a person, and a TLS handshake on another
+    /// thread needs the same lock to verify its peer's certificate, so the host
+    /// deadlocked after its first session and refused every later viewer
+    /// (measured on the Honor, 2026-11-01).
+    #[test]
+    fn records_for_unlocks_without_holding_the_trust_lock() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let host = Arc::new(
+            Core::new(
+                Arc::new(SlowStore {
+                    inner: oc::testing::MemoryKeyStore::new(),
+                    entered: entered_tx,
+                    release: std::sync::Mutex::new(release_rx),
+                }),
+                dir.path().to_string_lossy().into_owned(),
+                StoreMode::Personal,
+                "Mac mini".to_string(),
+                Platform::MacOs,
+            )
+            .unwrap(),
+        );
+
+        let peer = oc::PairedPeer {
+            public_key: [7u8; 32],
+            device_id: oc::DeviceId::from_bytes([7u8; 16]),
+            name: "Phone".to_string(),
+            platform: oc::Platform::Android,
+        };
+        let other = oc::PairedPeer {
+            public_key: [9u8; 32],
+            device_id: oc::DeviceId::from_bytes([9u8; 16]),
+            name: "Laptop".to_string(),
+            platform: oc::Platform::Linux,
+        };
+        {
+            let mut trust = host.trust.lock().unwrap();
+            trust
+                .add_paired_without_prompt(
+                    &peer,
+                    oc::Platform::Android,
+                    oc::DeviceKind::Personal,
+                    1_000,
+                )
+                .unwrap();
+            trust
+                .add_paired_without_prompt(
+                    &other,
+                    oc::Platform::Linux,
+                    oc::DeviceKind::Personal,
+                    1_000,
+                )
+                .unwrap();
+        }
+
+        let worker = {
+            let host = Arc::clone(&host);
+            let peer_key = peer.public_key.to_vec();
+            std::thread::spawn(move || host.records_for(peer_key).map(|records| records.len()))
+        };
+
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("records_for should ask for an unlock");
+
+        // While the prompt is open, other threads must still be able to read
+        // the trust store. This is the exact wait the TLS verifier did.
+        let (devices_tx, devices_rx) = mpsc::channel();
+        {
+            let host = Arc::clone(&host);
+            std::thread::spawn(move || {
+                let _ = devices_tx.send(host.trusted_devices().map(|devices| devices.len()));
+            });
+        }
+        let devices = devices_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the trust lock must be free while the unlock prompt is open")
+            .expect("trusted_devices");
+        assert_eq!(devices, 2);
+
+        release_tx.send(()).expect("release the unlock");
+        let records = worker.join().unwrap().expect("records_for");
+        // One introduction: the laptop, for the phone that asked.
+        assert_eq!(records, 1);
     }
 
     #[test]

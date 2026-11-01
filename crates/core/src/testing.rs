@@ -1,7 +1,7 @@
 //! Helpers for tests, here and in the native bindings. Not for production:
 //! the wrapping key lives in ordinary memory.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -12,6 +12,7 @@ use crate::keystore::{KeyStore, KeyStoreError};
 pub struct MemoryKeyStore {
     key: LessSafeKey,
     deny_unlock: AtomicBool,
+    unlocks: AtomicUsize,
 }
 
 impl std::fmt::Debug for MemoryKeyStore {
@@ -36,12 +37,20 @@ impl MemoryKeyStore {
         Self {
             key: LessSafeKey::new(unbound),
             deny_unlock: AtomicBool::new(false),
+            unlocks: AtomicUsize::new(0),
         }
     }
 
     /// Makes [`KeyStore::authenticate`] fail, as if the person cancelled.
     pub fn set_unlock_denied(&self, denied: bool) {
         self.deny_unlock.store(denied, Ordering::SeqCst);
+    }
+
+    /// How many times a person was asked to unlock. A test uses this to prove a
+    /// reconnect does not produce a second prompt.
+    #[must_use]
+    pub fn unlock_count(&self) -> usize {
+        self.unlocks.load(Ordering::SeqCst)
     }
 }
 
@@ -86,6 +95,7 @@ impl KeyStore for MemoryKeyStore {
     }
 
     fn authenticate(&self, _reason: &str) -> Result<(), KeyStoreError> {
+        self.unlocks.fetch_add(1, Ordering::SeqCst);
         if self.deny_unlock.load(Ordering::SeqCst) {
             Err(KeyStoreError::Denied)
         } else {

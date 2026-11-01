@@ -197,6 +197,45 @@ fn adding_introducing_and_revoking_need_the_unlock() {
     assert!(a.store.device(&c.key()).is_some(), "still trusted");
 }
 
+/// A viewer reconnects every few seconds on a flaky link. The same set of
+/// introductions must not produce a password prompt each time: on the Mac that
+/// prompt is modal, and it used to block the TLS handshake (2026-11-01).
+#[test]
+fn a_reconnecting_viewer_is_not_asked_to_unlock_again() {
+    let (mut a, b, _c) = trio();
+    // Pairing in the fixture already asked twice; measure from here.
+    let before = a.keystore.unlock_count();
+    let first = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(a.keystore.unlock_count(), before + 1);
+
+    let second = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    assert!(second.is_empty(), "nothing new to send");
+    assert_eq!(
+        a.keystore.unlock_count(),
+        before + 1,
+        "and no second prompt"
+    );
+
+    // A new device in the group is news this viewer has not seen.
+    let d = Node::personal();
+    a.store
+        .add_paired(
+            &d.peer("Tablet"),
+            Platform::Android,
+            DeviceKind::Personal,
+            NOW,
+        )
+        .unwrap();
+    let after = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    assert_eq!(after.len(), 2, "both other devices are introduced");
+    assert_eq!(
+        a.keystore.unlock_count(),
+        before + 3,
+        "one prompt to add, one to introduce"
+    );
+}
+
 #[test]
 fn introduced_device_inherits_the_introducers_permissions_with_a_notice() {
     let (mut a, mut b, c) = trio();
@@ -254,12 +293,27 @@ fn records_from_untrusted_signers_or_altered_records_are_refused() {
 fn replayed_and_rolled_back_records_are_refused() {
     let (mut a, mut b, c) = trio();
     let first = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
+    // An unchanged set is not re-signed (that would prompt for the unlock on
+    // every reconnect), so the set changes between the two sends.
+    let d = Node::personal();
+    a.store
+        .add_paired(
+            &d.peer("Tablet"),
+            Platform::Android,
+            DeviceKind::Personal,
+            NOW,
+        )
+        .unwrap();
     let second = a.store.records_for(&b.key(), &a.identity, NOW).unwrap();
-    assert!(second[0].counter > first[0].counter);
+    let c_second = second
+        .iter()
+        .find(|record| record.subject() == c.key())
+        .expect("C is still introduced");
+    assert!(c_second.counter > first[0].counter);
 
-    b.store.apply_record(&second[0], NOW).unwrap();
+    b.store.apply_record(c_second, NOW).unwrap();
     assert!(matches!(
-        b.store.apply_record(&second[0], NOW),
+        b.store.apply_record(c_second, NOW),
         Err(TrustError::Replay)
     ));
     // An older record about the same device is a rollback.
