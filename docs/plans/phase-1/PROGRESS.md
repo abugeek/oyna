@@ -102,6 +102,11 @@ Landed and pushed:
   `--dump-frame-on-idle` in the kit so the sharpness harness has a reference.
 - `09-M1` `crates/host` engine extracted from the Windows host; verified on the
   Windows PC as well as macOS.
+- `09-M2` `crates/host-macos` capture + encode backend (ScreenCaptureKit +
+  VideoToolbox) behind those traits: `--list-displays`, `--encodetest` and
+  `--selftest` work, VBR output is byte-identical to the Swift host, 27 tests
+  run without a display. The session path (input, audio, device TLS, the wire
+  loop) is M3/M4 and still to come.
 - Repo hygiene that was blocking every build: CRLF normalisation, Windows-only
   examples gated out of non-Windows builds, so `cargo test --workspace` is green
   on macOS for the first time.
