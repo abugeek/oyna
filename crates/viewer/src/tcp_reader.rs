@@ -1,0 +1,248 @@
+//! The OYN1 read loop: one framed packet at a time, decoded through
+//! `oyna_protocol`, handed to the sink or the metrics.
+//!
+//! The framing rules are the protocol crate's: the header is validated before
+//! the payload is allocated, so a corrupt length cannot reserve 4 GiB, and an
+//! unassigned packet type is ignored rather than closing the connection. Audio,
+//! clipboard and notice payloads are size-capped exactly as the Tauri client
+//! caps them.
+
+use std::io;
+use std::sync::Arc;
+
+use oyna_protocol::{
+    AUDIO_ENCODING_OPUS, AUDIO_ENCODING_PCM, AUDIO_HEADER_SIZE, AudioEncoding, AudioHeader,
+    CLIPBOARD_LIMIT, HEADER_SIZE, NOTICE_LIMIT, PacketHeader, PacketType, ProtocolError,
+    TimingSample, VideoFrame, decode_header, opus_frames,
+};
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::sync::watch;
+
+use crate::session::{BoxedReadHalf, SessionShared};
+use crate::sink::{AccessUnit, AudioPacket, CloseReason, HostFeatures, SessionSink};
+
+/// Largest audio payload accepted: 20 ms of 48 kHz stereo float is ~7.7 KiB,
+/// so this only stops a hostile or confused host from allocating.
+const AUDIO_LIMIT: usize = 256 * 1024;
+/// Largest capabilities document accepted (the hosts send well under 1 KiB).
+const CAPABILITIES_LIMIT: usize = 32 * 1024;
+
+/// A framing failure while reading the control connection.
+pub(crate) enum ReadError {
+    Io(io::Error),
+    Protocol(ProtocolError),
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(error) => write!(formatter, "{error}"),
+            Self::Protocol(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
+impl ReadError {
+    pub(crate) fn into_close(self) -> CloseReason {
+        match self {
+            Self::Io(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+                CloseReason::HostClosed
+            }
+            Self::Io(error) => CloseReason::Disconnected(error.to_string()),
+            Self::Protocol(error) => CloseReason::Protocol(error.to_string()),
+        }
+    }
+}
+
+/// Read exactly one OYN1 frame from a stream.
+pub(crate) async fn read_frame<R>(reader: &mut R) -> Result<(PacketHeader, Vec<u8>), ReadError>
+where
+    R: AsyncRead + Unpin,
+{
+    let mut header = [0u8; HEADER_SIZE];
+    reader
+        .read_exact(&mut header)
+        .await
+        .map_err(ReadError::Io)?;
+    let header = decode_header(&header).map_err(ReadError::Protocol)?;
+    let length = header.payload_len_usize().map_err(ReadError::Protocol)?;
+    let mut payload = vec![0u8; length];
+    reader
+        .read_exact(&mut payload)
+        .await
+        .map_err(ReadError::Io)?;
+    Ok((header, payload))
+}
+
+/// Reads until the host closes the connection or the handle closes the session.
+pub(crate) async fn run(
+    mut read_half: BoxedReadHalf,
+    shared: Arc<SessionShared>,
+    sink: Arc<dyn SessionSink>,
+    mut close: watch::Receiver<bool>,
+) -> CloseReason {
+    loop {
+        if *close.borrow() {
+            return CloseReason::Closed;
+        }
+        let frame = tokio::select! {
+            biased;
+            changed = close.changed() => {
+                if changed.is_err() || *close.borrow() {
+                    return CloseReason::Closed;
+                }
+                continue;
+            }
+            frame = read_frame(&mut read_half) => frame,
+        };
+        match frame {
+            Ok((header, payload)) => dispatch(&shared, &*sink, header, &payload),
+            Err(error) => return error.into_close(),
+        }
+    }
+}
+
+fn dispatch(shared: &SessionShared, sink: &dyn SessionSink, header: PacketHeader, payload: &[u8]) {
+    let Some(kind) = PacketType::from_wire(header.raw_type) else {
+        // Forward compatibility: a packet type this build does not know is not
+        // a framing error and must not end the session.
+        tracing::debug!(raw = header.raw_type, "unknown OYN1 packet type");
+        return;
+    };
+    match kind {
+        PacketType::Pong => {
+            if let Ok(pong) = oyna_protocol::Pong::decode(payload) {
+                shared.metrics().record_pong(
+                    pong.client_send_us,
+                    pong.host_recv_us,
+                    pong.host_send_us,
+                    shared.clock.now_us(),
+                );
+            }
+        }
+        PacketType::Timing => {
+            if let Ok(sample) = TimingSample::decode(payload) {
+                shared.metrics().record_timing(sample);
+            }
+        }
+        PacketType::Video => {
+            // When the session moved video to OYN2, any OYN1 video is a stale
+            // duplicate; the Tauri client ignores it the same way.
+            if !shared.media().is_tcp() {
+                return;
+            }
+            match VideoFrame::decode(payload) {
+                Ok(frame) => sink.on_video(AccessUnit {
+                    pts_us: frame.header.pts_us,
+                    keyframe: frame.header.keyframe,
+                    data: frame.data,
+                }),
+                Err(error) => tracing::warn!(?error, "dropping a short video payload"),
+            }
+        }
+        PacketType::Audio => deliver_audio(sink, payload),
+        PacketType::Clipboard => {
+            if payload.len() > CLIPBOARD_LIMIT {
+                tracing::warn!(length = payload.len(), "ignoring an oversized clipboard");
+                return;
+            }
+            match std::str::from_utf8(payload) {
+                Ok(text) => sink.on_clipboard(text),
+                Err(error) => tracing::warn!(%error, "clipboard payload is not UTF-8"),
+            }
+        }
+        PacketType::Notice => {
+            if payload.len() > NOTICE_LIMIT {
+                tracing::warn!(length = payload.len(), "ignoring an oversized notice");
+                return;
+            }
+            match std::str::from_utf8(payload) {
+                Ok(text) => sink.on_notice(text),
+                Err(error) => tracing::warn!(%error, "notice payload is not UTF-8"),
+            }
+        }
+        PacketType::Capabilities => {
+            if payload.len() > CAPABILITIES_LIMIT {
+                tracing::warn!(
+                    length = payload.len(),
+                    "ignoring an oversized capabilities document"
+                );
+                return;
+            }
+            if let Some(features) = HostFeatures::parse(payload) {
+                shared.note_host_opus(features.supports_opus());
+                sink.on_capabilities(&features);
+            } else {
+                tracing::warn!("capabilities document is not JSON");
+            }
+        }
+        PacketType::Trust => {
+            let Some(device) = shared.device() else {
+                return;
+            };
+            match device.apply_record(payload) {
+                Ok(Some(event)) => tracing::info!(?event, "applied a signed trust record"),
+                Ok(None) => tracing::debug!("trust record applied without a change"),
+                Err(error) => tracing::warn!(%error, "refused a trust record"),
+            }
+        }
+        PacketType::ApprovalRequest => {
+            // A headless host asks a trusted device to approve a one-off
+            // viewer. Answering means signing with this device's identity and
+            // showing a person the request, which is the pairing UI's job
+            // (plan 03 M6); a library must not approve silently.
+            tracing::warn!(
+                bytes = payload.len(),
+                "ignoring a one-off approval request; approvals belong to the pairing UI"
+            );
+        }
+        _ => {}
+    }
+}
+
+fn deliver_audio(sink: &dyn SessionSink, payload: &[u8]) {
+    if payload.len() > AUDIO_LIMIT {
+        tracing::warn!(length = payload.len(), "ignoring an oversized audio packet");
+        return;
+    }
+    let header = match AudioHeader::decode(payload) {
+        Ok(header) => header,
+        Err(error) => {
+            tracing::warn!(?error, "dropping a short audio packet");
+            return;
+        }
+    };
+    match header.encoding {
+        AUDIO_ENCODING_PCM => {
+            let Some(body) = payload.get(AUDIO_HEADER_SIZE..) else {
+                return;
+            };
+            sink.on_audio(AudioPacket {
+                pts_us: header.pts_us,
+                sample_rate: header.sample_rate,
+                channels: header.channels,
+                encoding: AudioEncoding::Pcm,
+                samples_per_frame: header.parameter,
+                data: body,
+                lost_before: 0,
+            });
+        }
+        AUDIO_ENCODING_OPUS => match opus_frames(payload) {
+            Ok(frames) => {
+                for frame in frames {
+                    sink.on_audio(AudioPacket {
+                        pts_us: header.pts_us,
+                        sample_rate: header.sample_rate,
+                        channels: header.channels,
+                        encoding: AudioEncoding::Opus,
+                        samples_per_frame: header.parameter,
+                        data: frame,
+                        lost_before: 0,
+                    });
+                }
+            }
+            Err(error) => tracing::warn!(?error, "dropping a malformed Opus audio packet"),
+        },
+        other => tracing::debug!(encoding = other, "unknown audio encoding"),
+    }
+}

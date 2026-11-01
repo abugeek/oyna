@@ -3501,6 +3501,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "oyna-viewer"
+version = "1.0.0"
+dependencies = [
+ "oyna-core",
+ "oyna-device",
+ "oyna-host-engine",
+ "oyna-pairing",
+ "oyna-protocol",
+ "oyna-transport",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
 name = "oyna-windows-host"
 version = "1.0.0"
 dependencies = [

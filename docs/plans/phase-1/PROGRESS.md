@@ -62,7 +62,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 | Status | Milestone | Commit | Note |
 |---|---|---|---|
-| [ ] | 03-M2 viewer crate | | |
+| [~] | 03-M2 viewer crate | | `crates/viewer` (`oyna-viewer`) is the platform-neutral viewer: plain, device-TLS, pinned-code and one-off connects; the OYN1 hello with the codec fallback ladder; the session loop; video, audio, capabilities, clipboard and notice parsing through `crates/protocol`; OYN2 reassembly, NACK (sealed on the host's uplink when offered), receiver reports, reorder/keyframe recovery and audio jitter; ping, RTT and transit metrics; a typed `SessionSink` and `SessionHandle`. It goes past this milestone's part 1 and already covers 03-M3's transport work. Verified headless against the real `crates/host` engine on loopback with a clip-replaying display, recording input and a synthetic audio source: 19 unit tests + `tests/session.rs` (4: keyframe bytes and monotonic PTS over TCP and OYN2, Opus/PCM on control 21, codec fallback, input and control reaching the host, clipboard both ways), `tests/device_tls.rs` (2: two temporary identities over device TLS, and a pinned code), `tests/reconnect.rs` (1: a relay cut mid-session, then a fresh session). Also driven against the real `oyna-host --mock-stream` with `examples/probe`: TCP 85 frames/1 keyframe, OYN2 UDP 158/2, pinned TLS 56/1, and 152 Opus packets with audio on. **Not done:** Tauri still runs its own `stream_client.rs`, so the milestone's "Tauri uses it" half is the 03-M3 wiring; no automatic reconnect (plan 18); a headless host's one-off approval request is logged, not signed (pairing UI, M6). |
 | [ ] | 03-M3 Tauri on crates/viewer | | |
 | [ ] | 03-M4 UniFFI C# | | |
 | [ ] | 03-M5..M7 WinUI shell | | |
@@ -88,6 +88,59 @@ hardware or the owner · `[-]` dropped by owner decision.
 - PC `gh` token invalid; source is synced from this Mac instead of GitHub.
 
 ## Session log
+
+### 2026-11-01 (branch `m2-viewer`)
+
+`crates/viewer` exists. It is the viewer half of the session `crates/host`
+serves: connect, the OYN1 hello and codec fallback, the session loop, video and
+audio parsing through `crates/protocol`, OYN2 reassembly/NACK/feedback, ping and
+metrics. No Tauri, no window, no decoder.
+
+- **API:** `ViewerRuntime::connect(request, Arc<dyn SessionSink>) ->
+  SessionHandle`, with `send_pointer`, `send_key`, `send_clipboard`,
+  `request_clipboard`, `set_audio`, `set_bitrate`, `select_display`,
+  `request_keyframe`, `request_capabilities`, `metrics()` and `close()`. The
+  sink receives `on_info`, `on_video(AccessUnit)`, `on_audio(AudioPacket)`,
+  `on_clipboard`, `on_notice`, `on_capabilities(HostFeatures)` and
+  `on_closed(CloseReason)`.
+- **Wire:** unchanged. The hello is `oyna_protocol::Hello` (a unit test pins its
+  15-byte payload), OYN2 is `oyna_transport`, and the codec ladder is
+  `fallback_after_reject`; nothing new is written on the wire.
+- **Behaviour ported from `stream_client.rs`:** 64-packet outgoing queue that
+  drops rather than blocks, 1 s ping, 5 s/30 s/150 s/15 s timeouts, control 20
+  after connect, control 21 renegotiation when capabilities arrive, 2 ms NACK
+  tick, 100 ms receiver report, 12 ms reorder grace, 100 ms keyframe-request
+  throttle, PCM one callback per body and Opus one per length-prefixed frame,
+  256 KiB audio and 32 KiB capabilities caps, and the metrics window with p95s.
+- **Deliberate differences:** no automatic reconnect (plan 18 owns TLS
+  resumption and a resume token); a one-off approval request from a headless
+  host is logged and not signed, because approving needs a person and this
+  device's identity (M6); a transit sample below the clock-offset error is
+  clamped to zero and its encode time is kept, where the Tauri client drops the
+  whole sample — loopback samples are always inside that error.
+- **Headless verification:** the tests drive the real engine on loopback with a
+  clip-replaying display, a recording input backend and a synthetic 20 ms audio
+  source. 19 unit tests plus `tests/session.rs` (4), `tests/device_tls.rs` (2,
+  two temporary identities with the in-memory key store: one device TLS, one
+  pinned code) and `tests/reconnect.rs` (1, a relay cut mid-session).
+- **Real host, no display:** `oyna-host --port N --mock-stream
+  /tmp/oyn-clip.h264` served `examples/probe` on every path: TCP 85 frames / 1
+  keyframe / PTS 0..2,800,000 µs; OYN2 UDP 158 frames / 2 keyframes and a
+  0.648 ms transit sample; pinned TLS 56 frames / 1 keyframe; audio on 152 Opus
+  packets at 48 kHz stereo, 960 samples, 784 B, first PTS 60000 µs. The host
+  logged `client audio: pcm` then `opus` because the probe switched audio on
+  before the capabilities arrived, which is the renegotiation path the viewer
+  has.
+- **Not verified:** a Windows host (no Windows PC in this session) and the real
+  Mac host with a display (the screen is locked, so `--mock-stream` is the
+  capture path); the decoder, presenter and audio device (outside this crate);
+  TLS resumption/reconnect (plan 18); the pairing and approval UI (M6).
+- **Not done in this milestone:** `stream_client.rs` is untouched; moving Tauri
+  onto this crate is the rest of 03-M2/M3.
+- `cargo fmt --all -- --check`, `cargo test -p oyna-viewer` (19 + 5 + 2 + 1),
+  `cargo clippy -p oyna-viewer --all-targets -- -D warnings` and
+  `cargo test --workspace --exclude oyna-tauri --exclude oyna-e2e-tests` are
+  green on this Mac.
 
 ### 2026-11-01 (branch `m3-host-audio`)
 

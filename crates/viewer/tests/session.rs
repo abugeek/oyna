@@ -1,0 +1,347 @@
+//! A viewer against the real host engine, over the wire, with no display.
+//!
+//! `crates/host`'s engine, admission, session loop, framing, capabilities and
+//! OYN2 sender are the production code; only the operating-system backends are
+//! fake (see `support`). This is the check that a Mac host or the Windows host
+//! would serve this viewer unchanged: assert the bytes a viewer actually
+//! receives — a keyframe's Annex-B access unit, an Opus packet, a pong — and
+//! that the viewer's control messages reach the host.
+
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+mod support;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use oyna_transport::codec::Codec;
+use oyna_viewer::{
+    AudioEncoding, CloseReason, CodecRequest, ConnectRequest, MediaTransport, PointerEvent,
+    ViewerRuntime,
+};
+
+/// Polls until `predicate` holds, for state the sink does not observe.
+async fn eventually<F>(what: &str, mut predicate: F)
+where
+    F: FnMut() -> bool,
+{
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !predicate() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_plain_viewer_receives_video_and_can_control() {
+    let host = support::start_host(support::HostOptions {
+        clipboard: "from the host".to_owned(),
+        ..support::HostOptions::default()
+    })
+    .await;
+    let sink = Arc::new(support::RecordingSink::default());
+    let runtime = ViewerRuntime::new();
+
+    let mut request = ConnectRequest::new("127.0.0.1", host.port);
+    request.width = 640;
+    request.height = 360;
+    request.fps = 30;
+    request.bitrate_kbps = 4_000;
+
+    let handle = runtime
+        .connect(
+            &request,
+            Arc::clone(&sink) as Arc<dyn oyna_viewer::SessionSink>,
+        )
+        .await
+        .expect("the host accepts a plain viewer");
+
+    // The acknowledgement, before any frame callback.
+    assert_eq!(handle.info().codec, Codec::H264);
+    assert_eq!((handle.info().width, handle.info().height), (640, 360));
+    assert_eq!(handle.info().fps, 30);
+    assert_eq!(handle.info().media, MediaTransport::Tcp);
+    assert!(!handle.info().encrypted);
+    assert_eq!(handle.info().transport_name(), "tcp");
+    assert_eq!(
+        sink.snapshot().info,
+        Some(*handle.info()),
+        "on_info ran before connect returned"
+    );
+
+    // Video: a keyframe arrives whose bytes are the clip's, unchanged, and the
+    // presentation times only grow.
+    let collected = sink
+        .wait_for("five video access units", |seen| seen.video.len() >= 5)
+        .await;
+    let keyframe = collected
+        .video
+        .iter()
+        .find(|frame| frame.keyframe)
+        .expect("a keyframe arrived");
+    assert_eq!(
+        keyframe.data,
+        support::clip()[0].data,
+        "the engine forwarded the clip's Annex-B bytes verbatim"
+    );
+    assert!(
+        keyframe.data.starts_with(&[0, 0, 0, 1]),
+        "Annex-B start code"
+    );
+    let pts: Vec<u64> = collected.video.iter().map(|frame| frame.pts_us).collect();
+    assert!(
+        pts.windows(2).all(|pair| pair[0] < pair[1]),
+        "PTS must be monotonic: {pts:?}"
+    );
+    // The clip loops key, delta, delta.
+    let pattern: Vec<bool> = collected
+        .video
+        .iter()
+        .take(5)
+        .map(|frame| frame.keyframe)
+        .collect();
+    assert_eq!(pattern, [true, false, false, true, false]);
+
+    // The capabilities document: capability-gated features are typed.
+    let collected = sink
+        .wait_for("the host capabilities", |seen| seen.features.is_some())
+        .await;
+    let features = collected.features.expect("capabilities");
+    assert!(features.clipboard, "both hosts offer the text clipboard");
+    assert!(features.heartbeat);
+    assert!(!features.audio, "this host has no audio source");
+    assert_eq!(
+        features
+            .displays
+            .first()
+            .map(|display| (display.width, display.height)),
+        Some((1280, 720))
+    );
+
+    // Ping/pong: the clock task's first ping completes immediately.
+    eventually("a pong with round-trip timing", || {
+        handle.metrics().pongs > 0
+    })
+    .await;
+
+    // Input reaches the host's injector with the viewer's coordinates.
+    handle.send_pointer(PointerEvent::moved(10, 20));
+    handle.send_key(true, u32::from(b'a'));
+    handle.send_key(false, u32::from(b'a'));
+    eventually("pointer and key events at the host", || {
+        let events = host.input_events();
+        events.iter().any(|event| event == "pointer 0 10 20")
+            && events.iter().any(|event| event == "key true 0x61")
+            && events.iter().any(|event| event == "key false 0x61")
+    })
+    .await;
+
+    // Control 1 and control 2 reach the encoder.
+    handle.request_keyframe();
+    eventually("a keyframe request at the encoder", || {
+        host.state
+            .keyframes
+            .load(std::sync::atomic::Ordering::Relaxed)
+            >= 1
+    })
+    .await;
+    handle.set_bitrate(3_000);
+    eventually("a new bitrate at the encoder", || {
+        host.state
+            .bitrate_bps
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == 3_000_000
+    })
+    .await;
+
+    // Clipboard both ways: a read returns the host's text, a write replaces it,
+    // and something over the wire limit is refused before it is sent.
+    handle.request_clipboard();
+    let collected = sink
+        .wait_for("the host clipboard", |seen| !seen.clipboard.is_empty())
+        .await;
+    assert_eq!(
+        collected.clipboard.last().map(String::as_str),
+        Some("from the host")
+    );
+    let oversized = "a".repeat(oyna_protocol::CLIPBOARD_LIMIT + 1);
+    assert!(handle.send_clipboard(&oversized).is_err());
+    assert!(handle.send_clipboard("from the viewer").is_ok());
+    eventually("the host clipboard to change", || {
+        host.clipboard_text() == "from the viewer"
+    })
+    .await;
+
+    // Closing tells the shell once, cleanly.
+    handle.close();
+    let collected = sink
+        .wait_for("the close callback", |seen| seen.closed.is_some())
+        .await;
+    assert_eq!(collected.closed, Some(CloseReason::Closed));
+    assert!(handle.is_closed());
+
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn audio_is_negotiated_with_control_21() {
+    let host = support::start_host(support::HostOptions {
+        audio: true,
+        ..support::HostOptions::default()
+    })
+    .await;
+    let sink = Arc::new(support::RecordingSink::default());
+    let handle = ViewerRuntime::new()
+        .connect(
+            &ConnectRequest::new("127.0.0.1", host.port),
+            Arc::clone(&sink) as Arc<dyn oyna_viewer::SessionSink>,
+        )
+        .await
+        .expect("connect");
+
+    // The host advertises Opus because its audio backend encodes it.
+    sink.wait_for("capabilities offering Opus", |seen| {
+        seen.features
+            .as_ref()
+            .is_some_and(oyna_viewer::HostFeatures::supports_opus)
+    })
+    .await;
+
+    // Opus: one callback per length-prefixed frame, with the OYN1 header's
+    // rate, channel count and samples-per-frame.
+    handle.set_audio(true, true);
+    let collected = sink
+        .wait_for("an Opus packet", |seen| {
+            seen.audio
+                .iter()
+                .filter(|packet| packet.encoding == AudioEncoding::Opus)
+                .count()
+                >= 2
+        })
+        .await;
+    let opus: Vec<_> = collected
+        .audio
+        .iter()
+        .filter(|packet| packet.encoding == AudioEncoding::Opus)
+        .collect();
+    assert_eq!(opus[0].sample_rate, 48_000);
+    assert_eq!(opus[0].channels, 2);
+    assert_eq!(opus[0].samples_per_frame, 960);
+    assert_eq!(opus[0].data, support::OPUS_FRAMES[0]);
+    assert_eq!(
+        opus[1].data,
+        support::OPUS_FRAMES[1],
+        "the second length-prefixed frame follows"
+    );
+
+    // PCM: one callback with the whole body, which is 20 ms of 48 kHz stereo.
+    handle.set_audio(true, false);
+    let collected = sink
+        .wait_for("a PCM packet", |seen| {
+            seen.audio
+                .iter()
+                .any(|packet| packet.encoding == AudioEncoding::Pcm)
+        })
+        .await;
+    let pcm = collected
+        .audio
+        .iter()
+        .find(|packet| packet.encoding == AudioEncoding::Pcm)
+        .expect("PCM");
+    assert_eq!(pcm.sample_rate, 48_000);
+    assert_eq!(pcm.channels, 2);
+    assert_eq!(pcm.data.len(), 960 * 2 * 2, "960 frames, two channels, i16");
+
+    // Muting stops the stream; nothing new arrives after the switch settles.
+    handle.set_audio(false, false);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let before = sink.snapshot().audio.len();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        sink.snapshot().audio.len(),
+        before,
+        "a muted host must stop sending audio"
+    );
+
+    handle.close();
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn oyn2_video_uses_the_media_socket() {
+    let host = support::start_host(support::HostOptions::default()).await;
+    let sink = Arc::new(support::RecordingSink::default());
+    let mut request = ConnectRequest::new("127.0.0.1", host.port);
+    request.media = MediaTransport::Udp;
+    request.width = 1280;
+    request.height = 720;
+    request.fps = 60;
+
+    let handle = ViewerRuntime::new()
+        .connect(
+            &request,
+            Arc::clone(&sink) as Arc<dyn oyna_viewer::SessionSink>,
+        )
+        .await
+        .expect("connect with OYN2");
+
+    assert_eq!(handle.info().media, MediaTransport::Udp);
+    assert_eq!(handle.info().transport_name(), "udp");
+    assert_ne!(
+        handle.info().udp_source_port,
+        0,
+        "the host's sender port is in the acknowledgement"
+    );
+
+    let collected = sink
+        .wait_for("five OYN2 access units", |seen| seen.video.len() >= 5)
+        .await;
+    let keyframe = collected
+        .video
+        .iter()
+        .find(|frame| frame.keyframe)
+        .expect("an OYN2 keyframe arrived");
+    assert_eq!(keyframe.data, support::clip()[0].data);
+    let pts: Vec<u64> = collected.video.iter().map(|frame| frame.pts_us).collect();
+    assert!(
+        pts.windows(2).all(|pair| pair[0] < pair[1]),
+        "the reorderer emits PTS in order: {pts:?}"
+    );
+
+    // Timing samples are matched against frame receipts only on OYN2, so a
+    // non-zero encode time proves the host's `timing` packet reached the
+    // metrics after its frame.
+    eventually("a matched timing sample", || {
+        handle.metrics().encode_ms > 0.0
+    })
+    .await;
+
+    handle.close();
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn a_rejected_codec_falls_back_to_h264() {
+    let host = support::start_host(support::HostOptions::default()).await;
+    let sink = Arc::new(support::RecordingSink::default());
+    let mut request = ConnectRequest::new("127.0.0.1", host.port);
+    // The fake host encodes H.264 only, so this hello is answered
+    // `unsupported` and the ladder must retry with H.264.
+    request.codec = CodecRequest::Single(Codec::Hevc);
+
+    let handle = ViewerRuntime::new()
+        .connect(
+            &request,
+            Arc::clone(&sink) as Arc<dyn oyna_viewer::SessionSink>,
+        )
+        .await
+        .expect("the fallback finds H.264");
+    assert_eq!(handle.info().codec, Codec::H264);
+    sink.wait_for("a frame after the codec fallback", |seen| {
+        seen.video.iter().any(|frame| frame.keyframe)
+    })
+    .await;
+
+    handle.close();
+    host.stop().await;
+}

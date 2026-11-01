@@ -1,0 +1,33 @@
+[package]
+name = "oyna-viewer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Platform-neutral Oyna viewer engine: OYN1 sessions, OYN2 media and input"
+
+[lib]
+name = "oyna_viewer"
+path = "src/lib.rs"
+
+[dependencies]
+tokio.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+oyna-protocol = { path = "../protocol" }
+oyna-transport = { path = "../oyna-transport" }
+oyna-core = { path = "../core" }
+oyna-device = { path = "../device" }
+oyna-pairing = { path = "../pairing" }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+
+[dev-dependencies]
+# The real host engine, driven over loopback with fake backends: the session
+# tests need no display, no GPU and no Windows PC.
+oyna-host-engine = { path = "../host" }
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
+
+[lints]
+workspace = true
