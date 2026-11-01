@@ -22,11 +22,20 @@ const MIN_DWELL_MS: u64 = 3_000;
 const DOWN_COOLDOWN_MS: u64 = 30_000;
 /// A mode that just failed is not retried for this long. The block is cleared
 /// by an intent or capability change, or when this interval expires.
-const FAILED_MODE_BACKOFF_MS: u64 = 120_000;
+/// How long a mode that failed stays blocked from recovery.
+///
+/// Two minutes left a healthy link at a reduced mode long after a short bad
+/// patch, which is what the owner saw as "still 540p" (rig, 2026-11-01). The
+/// block still exists so a failing mode cannot be retried on every report, and
+/// the climb is still one rung at a time.
+const FAILED_MODE_BACKOFF_MS: u64 = 30_000;
 /// Consecutive stressed samples needed before a down-step.
 const STRESS_SAMPLES_TO_STEP: u8 = 2;
 /// Consecutive clean samples needed before an upward move.
-const CLEAN_SAMPLES_TO_STEP: u8 = 10;
+/// Clean samples before climbing one rung. At the one-second report cadence a
+/// recovered link regains full quality in about six seconds per rung instead of
+/// ten, without treating a single quiet second as evidence.
+const CLEAN_SAMPLES_TO_STEP: u8 = 6;
 /// Decoder queue depth that indicates the receiver cannot keep up.
 const MAX_DECODE_QUEUE: u16 = 12;
 /// Dropped frames in one sample interval that count as stress.
@@ -781,11 +790,17 @@ mod tests {
         assert_eq!(policy.mode().height, 1440);
         assert_eq!(policy.mode().fps, 30);
         assert_eq!(policy.mode().bitrate_cap_bps, 30_000_000);
-        let (_, decision) = feed_good(&mut policy, 1_000, 10);
+        // Six clean samples is one rung; the tenth is not a second climb.
+        let (_, decision) = feed_good(&mut policy, 1_000, 6);
         assert!(decision.changed);
         assert_eq!(decision.reason, Reason::Recover);
         assert_eq!(policy.mode().width, 2560);
         assert_eq!(policy.mode().fps, 60);
+        let (_, later) = feed_good(&mut policy, 7_000, 4);
+        assert!(
+            !later.changed,
+            "a second rung needs another six clean samples"
+        );
     }
 
     #[test]
@@ -854,8 +869,8 @@ mod tests {
             decode_p95_ms: 25,
             ..good()
         };
-        now += 1_000;
-        assert!(!policy.update(&overloaded, now).changed);
+        // One overloaded sample is a blip; the second consecutive one steps
+        // back down (plan 11's two-sample rule).
         now += 1_000;
         assert!(!policy.update(&overloaded, now).changed);
         now += 1_000;
@@ -865,8 +880,9 @@ mod tests {
         assert_eq!(policy.mode().fps, 60);
 
         // The failed 1440p mode must stay blocked instead of being retried
-        // every few seconds.
-        for _ in 0..30 {
+        // every few seconds. The block is 30 s from the step down; 25 s of
+        // clean samples must not lift it.
+        for _ in 0..25 {
             now += 1_000;
             assert!(!policy.update(&good(), now).changed);
         }
