@@ -460,7 +460,7 @@ const CAPABILITIES_GOLDEN: &str = r#"{"audio":true,"audioCodecs":["pcm","opus"],
 
 #[test]
 fn capabilities_json_is_the_windows_golden() {
-    let capabilities = Capabilities::new(1920, 1080, true, true);
+    let capabilities = Capabilities::new(1920, 1080, true, true, "Windows desktop");
     let payload = capabilities.payload();
     let text = String::from_utf8(payload.clone()).expect("UTF-8");
     assert_eq!(text, CAPABILITIES_GOLDEN);
@@ -479,7 +479,7 @@ fn capabilities_json_is_the_windows_golden() {
 #[test]
 fn capabilities_list_opus_only_when_the_encoder_exists() {
     let codecs = |audio, opus| {
-        let payload = Capabilities::new(1920, 1080, audio, opus).payload();
+        let payload = Capabilities::new(1920, 1080, audio, opus, "Windows desktop").payload();
         let json: serde_json::Value = serde_json::from_slice(&payload).expect("JSON");
         json["audioCodecs"].clone()
     };

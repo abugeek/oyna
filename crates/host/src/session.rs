@@ -505,6 +505,7 @@ where
         u16::try_from(height).unwrap_or(0),
         audio_available,
         opus_offered,
+        backends.display.display_name(),
     );
     if let Err(error) = packet_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "packet_tx.send failed");

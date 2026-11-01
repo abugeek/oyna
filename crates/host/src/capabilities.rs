@@ -5,7 +5,7 @@
 //! the exact JSON so a refactor cannot quietly change a key, an order or a
 //! value the viewers parse.
 
-use oyna_protocol::capabilities_packet;
+use oyna_protocol::capabilities_packet_with_display_name;
 
 /// Display name the Windows host advertises; the JSON key viewers read.
 pub const WINDOWS_DISPLAY_NAME: &str = "Windows desktop";
@@ -21,24 +21,41 @@ pub struct Capabilities {
     pub audio: bool,
     /// Whether Opus is offered alongside PCM.
     pub opus: bool,
+    /// The name the viewer's display picker shows. Passed in rather than
+    /// assumed, because it used to be hardcoded to the Windows wording and a
+    /// Mac viewer showed "Windows desktop".
+    pub display_name: &'static str,
 }
 
 impl Capabilities {
     /// Builds the capabilities for one session.
     #[must_use]
-    pub const fn new(width: u16, height: u16, audio: bool, opus: bool) -> Self {
+    pub const fn new(
+        width: u16,
+        height: u16,
+        audio: bool,
+        opus: bool,
+        display_name: &'static str,
+    ) -> Self {
         Self {
             width,
             height,
             audio,
             opus,
+            display_name,
         }
     }
 
     /// The complete OYN1 capabilities packet, header included.
     #[must_use]
     pub fn packet(self) -> Vec<u8> {
-        capabilities_packet(self.width, self.height, self.audio, self.opus)
+        capabilities_packet_with_display_name(
+            self.width,
+            self.height,
+            self.audio,
+            self.opus,
+            self.display_name,
+        )
     }
 
     /// The JSON payload without the OYN1 header.

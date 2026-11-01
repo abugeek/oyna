@@ -85,6 +85,12 @@ impl MacDisplaySource {
 }
 
 impl DisplaySource for MacDisplaySource {
+    fn display_name(&self) -> &'static str {
+        // The viewer's picker shows this; the engine used to send the Windows
+        // wording, which read as a bug on a Mac.
+        "This Mac's display"
+    }
+
     fn codecs(&self) -> CodecSet {
         *self.codecs.get_or_init(|| {
             let (h264, hevc) = sys::hardware_codecs();

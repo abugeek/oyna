@@ -128,6 +128,10 @@ impl DisplaySource for LimitedSize {
         self.display.codecs()
     }
 
+    fn display_name(&self) -> &'static str {
+        self.display.display_name()
+    }
+
     fn display(&self, index: usize) -> Result<DisplayInfo, String> {
         let native = self.display.display(index)?;
         let (width, height) =
@@ -164,6 +168,10 @@ impl std::fmt::Debug for FixedCodec {
 }
 
 impl DisplaySource for FixedCodec {
+    fn display_name(&self) -> &'static str {
+        self.display.display_name()
+    }
+
     fn codecs(&self) -> CodecSet {
         let codec = match self.codec {
             WireCodec::H264 => Codec::H264,

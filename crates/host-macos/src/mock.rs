@@ -97,6 +97,12 @@ impl MockDisplaySource {
 }
 
 impl DisplaySource for MockDisplaySource {
+    fn display_name(&self) -> &'static str {
+        // Says plainly that the pixels are a replay, so a probe transcript is
+        // never mistaken for a real capture.
+        "Mock replay"
+    }
+
     fn codecs(&self) -> CodecSet {
         let codec = match self.codec {
             WireCodec::H264 => Codec::H264,

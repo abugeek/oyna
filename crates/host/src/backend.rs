@@ -146,6 +146,12 @@ pub trait DisplaySource: Send + Sync {
     /// backend: the engine calls it once per session and once for mDNS.
     fn codecs(&self) -> CodecSet;
 
+    /// Name shown in a viewer's display picker. Backends override this; the
+    /// default keeps the Windows wording the viewers have always been sent.
+    fn display_name(&self) -> &'static str {
+        "Windows desktop"
+    }
+
     /// Native size of one display. `0` is the primary display.
     ///
     /// # Errors

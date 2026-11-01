@@ -156,6 +156,10 @@ The one thing that needed the owner: the TCC toggle for `dev.oyna.hostapp`,
 now granted. The app starts by `launchd`, captures, advertises and listens on
 5901 with no terminal, and writes `~/Library/Logs/Oyna Host/host.log`.
 
+- The capabilities display name is supplied by the backend (`DisplaySource::display_name`)
+  instead of being hardcoded Windows wording, so a Mac viewer's picker says
+  "This Mac's display" and a `--mock-stream` probe says "Mock replay".
+
 ## Verification matrix (macOS, 2026-11-01)
 
 | Check | Command | Result |
