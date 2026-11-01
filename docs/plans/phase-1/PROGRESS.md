@@ -143,8 +143,14 @@ Landed and pushed:
 - `09-M2` `crates/host-macos` capture + encode backend (ScreenCaptureKit +
   VideoToolbox) behind those traits: `--list-displays`, `--encodetest` and
   `--selftest` work, VBR output is byte-identical to the Swift host, 27 tests
-  run without a display. The session path (input, audio, device TLS, the wire
-  loop) is M3/M4 and still to come.
+  run without a display.
+- `09-M3/M4` the Rust `oyna-host` serves a viewer: plain OYN1, device TLS
+  through `oyna_device::HostAcceptor`, input via CGEvent, text clipboard, and
+  the Keychain/file keystore shared with the Swift host. Verified with the
+  engine's own session test plus `scripts/oyn1-probe.py` against the binary
+  (ack, capabilities, video with a keyframe, pong, input dispatch). Audio,
+  mDNS and the LocalAuthentication unlock are still missing, and opening the
+  Swift-created identity needs one Keychain approval from a signed-in person.
 - Repo hygiene that was blocking every build: CRLF normalisation, Windows-only
   examples gated out of non-Windows builds, so `cargo test --workspace` is green
   on macOS for the first time.
