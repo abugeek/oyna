@@ -14,17 +14,27 @@ name = "oyna-host"
 path = "src/bin/oyna-host/main.rs"
 
 [dependencies]
+oyna-core = { path = "../core" }
+oyna-device = { path = "../device" }
 oyna-host-engine = { path = "../host" }
+oyna-mac-input-bridge = { path = "../mac-input-bridge" }
+oyna-protocol = { path = "../protocol" }
 oyna-transport = { path = "../oyna-transport" }
+tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 clap = { version = "4.6", features = ["derive"] }
 
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "alloc", "NSError", "NSArray", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "alloc", "NSPasteboard"] }
 objc2-core-foundation = { version = "0.3", features = ["std", "alloc", "CFArray", "CFDictionary", "CFNumber", "CFString", "CFCGTypes"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "alloc", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "CGError", "CGWindow"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "alloc", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "CGError", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGWindow"] }
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "alloc", "CMSampleBuffer", "CMBlockBuffer", "CMFormatDescription", "CMTime", "objc2", "objc2-core-video"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "alloc", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn", "CVBase", "objc2"] }
 objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "alloc", "VTCompressionProperties", "VTCompressionSession", "VTErrors", "VTSession", "VTVideoEncoderList", "objc2-core-media", "objc2-core-video", "objc2", "block2"] }
@@ -32,6 +42,8 @@ objc2-screen-capture-kit = { version = "0.3", default-features = false, features
 block2 = "0.6"
 dispatch2 = { version = "0.3", features = ["std", "alloc", "objc2"] }
 libc = "0.2"
+ring = "0.17"
+security-framework = "3.7"
 
 [lints]
 workspace = true

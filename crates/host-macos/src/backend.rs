@@ -1,0 +1,250 @@
+//! The macOS implementations of the engine's backend traits.
+//!
+//! One adapter per trait, all thin: capture and encode are in [`crate::capture`]
+//! (ScreenCaptureKit + VideoToolbox), input in [`crate::input`] (CGEvent),
+//! clipboard in [`crate::clipboard`] (NSPasteboard), prompts in
+//! [`crate::prompter`]. The engine owns every protocol decision; nothing here
+//! chooses what to send.
+//!
+//! Two backends are deliberately absent in this build and the engine advertises
+//! them off instead of pretending:
+//!
+//! - **audio** (ScreenCaptureKit audio → Opus): milestone M3;
+//! - **mDNS advertising** (`DNSServiceRegister`): M4, so viewers connect by IP
+//!   or by the TTL-decayed records the Swift host published while it ran.
+
+use std::sync::Arc;
+
+use oyna_host_engine::{
+    Backends, CaptureConfig, CaptureHandle, DisplayInfo, DisplaySource, FrameSink, HostPrompter,
+    InputSource, NoopObserver,
+};
+use oyna_transport::codec::{Codec, CodecSet};
+
+use crate::annexb::WireCodec;
+use crate::capture::MacDisplaySource;
+use crate::clipboard::MacClipboard;
+use crate::clock::MacClock;
+use crate::input::MacInputSource;
+use crate::prompter::{CliPrompter, PromptSwitches};
+
+/// Everything the engine needs from this Mac.
+///
+/// `display` and `input` are parameters because `--mock-stream` replaces the
+/// display with a clip replayer and the tests replace input with a recorder;
+/// every other backend is the real one.
+pub fn mac_backends(
+    display: Arc<dyn DisplaySource>,
+    input: Arc<dyn InputSource>,
+    switches: PromptSwitches,
+) -> Backends {
+    Backends {
+        display,
+        input,
+        audio: None,
+        clipboard: Arc::new(MacClipboard),
+        advertiser: None,
+        clock: Arc::new(MacClock),
+        prompter: Arc::new(CliPrompter::new(switches)) as Arc<dyn HostPrompter>,
+        observer: Arc::new(NoopObserver),
+    }
+}
+
+/// The real ScreenCaptureKit + VideoToolbox backend.
+#[must_use]
+pub fn real_display(show_cursor: bool, quality_factor: f64) -> Arc<dyn DisplaySource> {
+    Arc::new(
+        MacDisplaySource::new()
+            .with_show_cursor(show_cursor)
+            .with_quality_factor(quality_factor),
+    )
+}
+
+/// The real CGEvent injector for the display the engine streams.
+#[must_use]
+pub fn real_input(display_index: usize) -> Arc<dyn InputSource> {
+    Arc::new(MacInputSource::new(display_index))
+}
+
+/// `--codec h264|hevc`: serve only that codec.
+///
+/// The engine negotiates from the viewer's hello, so the restriction is
+/// expressed where it belongs — in the host's advertised codec set. A viewer
+/// that cannot decode the codec then gets the protocol's "no common codec"
+/// reply instead of a stream it cannot play.
+#[must_use]
+pub fn restrict_codec(
+    display: Arc<dyn DisplaySource>,
+    codec: Option<WireCodec>,
+) -> Arc<dyn DisplaySource> {
+    match codec {
+        None => display,
+        Some(codec) => Arc::new(FixedCodec { display, codec }),
+    }
+}
+
+/// `--max-width` / `--max-height`: cap what the host reports as the display
+/// size.
+///
+/// The engine clamps a viewer's request to the size the backend reports, so
+/// shrinking the report here is how the operator's ceiling reaches the stream
+/// without a second negotiation. Aspect ratio is preserved and the result is
+/// even, exactly like `--selftest` uses [`crate::displays::fit_size`].
+#[must_use]
+pub fn limit_size(
+    display: Arc<dyn DisplaySource>,
+    max_width: u32,
+    max_height: u32,
+) -> Arc<dyn DisplaySource> {
+    if max_width == 0 && max_height == 0 {
+        return display;
+    }
+    Arc::new(LimitedSize {
+        display,
+        max_width,
+        max_height,
+    })
+}
+
+/// A [`DisplaySource`] that reports a capped display size.
+struct LimitedSize {
+    display: Arc<dyn DisplaySource>,
+    max_width: u32,
+    max_height: u32,
+}
+
+impl std::fmt::Debug for LimitedSize {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LimitedSize")
+            .field("max_width", &self.max_width)
+            .field("max_height", &self.max_height)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DisplaySource for LimitedSize {
+    fn codecs(&self) -> CodecSet {
+        self.display.codecs()
+    }
+
+    fn display(&self, index: usize) -> Result<DisplayInfo, String> {
+        let native = self.display.display(index)?;
+        let (width, height) =
+            crate::displays::fit_size(native.width, native.height, self.max_width, self.max_height);
+        Ok(DisplayInfo {
+            index,
+            width,
+            height,
+        })
+    }
+
+    fn open(
+        &self,
+        config: CaptureConfig,
+        sink: Arc<dyn FrameSink>,
+    ) -> Result<Box<dyn CaptureHandle>, String> {
+        self.display.open(config, sink)
+    }
+}
+
+/// A [`DisplaySource`] that advertises exactly one codec.
+struct FixedCodec {
+    display: Arc<dyn DisplaySource>,
+    codec: WireCodec,
+}
+
+impl std::fmt::Debug for FixedCodec {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FixedCodec")
+            .field("codec", &self.codec)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DisplaySource for FixedCodec {
+    fn codecs(&self) -> CodecSet {
+        let codec = match self.codec {
+            WireCodec::H264 => Codec::H264,
+            WireCodec::Hevc => Codec::Hevc,
+        };
+        if self.display.codecs().contains(codec) {
+            CodecSet::EMPTY.with(codec)
+        } else {
+            tracing::warn!(
+                requested = self.codec.wire_id(),
+                available = %self.display.codecs().txt_list(),
+                "--codec asks for a codec this Mac cannot encode"
+            );
+            CodecSet::EMPTY
+        }
+    }
+
+    fn display(&self, index: usize) -> Result<DisplayInfo, String> {
+        self.display.display(index)
+    }
+
+    fn open(
+        &self,
+        config: CaptureConfig,
+        sink: Arc<dyn FrameSink>,
+    ) -> Result<Box<dyn CaptureHandle>, String> {
+        self.display.open(config, sink)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::mock::{ClipFrame, MockDisplaySource};
+
+    fn mock(width: u32, height: u32) -> Arc<dyn DisplaySource> {
+        Arc::new(MockDisplaySource::from_frames(
+            vec![ClipFrame {
+                keyframe: true,
+                data: vec![0, 0, 0, 1, 0x67, 1],
+            }],
+            WireCodec::H264,
+            width,
+            height,
+            30,
+        ))
+    }
+
+    #[test]
+    fn a_size_cap_reaches_the_size_the_engine_streams() {
+        let capped = limit_size(mock(3840, 2160), 1920, 1080);
+        let info = capped.display(0).expect("display");
+        assert_eq!((info.width, info.height), (1920, 1080));
+        // A cap that only limits height still keeps the aspect ratio.
+        let capped = limit_size(mock(3840, 2160), 0, 1080);
+        let info = capped.display(0).expect("display");
+        assert_eq!((info.width, info.height), (1920, 1080));
+        // No cap is a no-op, not a wrapper.
+        let native = mock(1280, 720);
+        assert_eq!(
+            limit_size(Arc::clone(&native), 0, 0)
+                .display(0)
+                .expect("display"),
+            DisplayInfo {
+                index: 0,
+                width: 1280,
+                height: 720
+            }
+        );
+    }
+
+    #[test]
+    fn a_codec_restriction_is_the_advertised_set() {
+        let h264 = restrict_codec(mock(1280, 720), Some(WireCodec::H264));
+        assert_eq!(h264.codecs().txt_list(), "h264");
+        let hevc = restrict_codec(mock(1280, 720), Some(WireCodec::Hevc));
+        // The mock only encodes H.264, so asking for HEVC leaves nothing to
+        // negotiate rather than promising a codec that cannot start.
+        assert_eq!(hevc.codecs().txt_list(), "");
+        let auto = restrict_codec(mock(1280, 720), None);
+        assert_eq!(auto.codecs().txt_list(), "h264");
+    }
+}

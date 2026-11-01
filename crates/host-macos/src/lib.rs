@@ -20,13 +20,15 @@
 //!
 //! # Scope
 //!
-//! Milestone M2 of plan 09: capture, encode, display enumeration, refresh-rate
-//! matching and the clock. Input injection, clipboard, audio (M3), the mDNS
-//! advertiser, the Keychain keystore and the permission probes (M4) are not
-//! here yet, so `oyna-host` refuses to serve a viewer and offers only
-//! `--list-displays`, `--encodetest` and `--selftest`.
+//! Milestones M2 to M4 of plan 09: capture, encode, display enumeration,
+//! refresh-rate matching, the clock, pointer and keyboard injection, the text
+//! clipboard, the CLI prompts, the device keystore (Keychain with the mode-0600
+//! file fallback) and `oyna-device`'s pairing/trust acceptor, so `oyna-host`
+//! serves a real viewer on the wire. Audio (ScreenCaptureKit → Opus) and the
+//! dns-sd advertiser are still missing and are advertised off.
 //!
-//! `unsafe` lives only in `sys.rs`; every other module is safe Rust.
+//! `unsafe` lives only in `sys.rs` and the `ffi_*` modules; every other module
+//! is safe Rust.
 //!
 //! # Threading
 //!
@@ -39,13 +41,31 @@
 pub mod annexb;
 
 #[cfg(target_os = "macos")]
+pub mod backend;
+#[cfg(target_os = "macos")]
 mod capture;
+#[cfg(target_os = "macos")]
+pub mod clipboard;
 #[cfg(target_os = "macos")]
 mod clock;
 #[cfg(target_os = "macos")]
 pub mod displays;
 #[cfg(target_os = "macos")]
 mod encoder;
+#[cfg(target_os = "macos")]
+pub mod ffi_clipboard;
+#[cfg(target_os = "macos")]
+pub mod ffi_event;
+#[cfg(target_os = "macos")]
+pub mod ffi_host;
+#[cfg(target_os = "macos")]
+pub mod input;
+#[cfg(target_os = "macos")]
+pub mod keystore;
+#[cfg(target_os = "macos")]
+pub mod mock;
+#[cfg(target_os = "macos")]
+pub mod prompter;
 #[cfg(target_os = "macos")]
 mod sys;
 #[cfg(target_os = "macos")]
