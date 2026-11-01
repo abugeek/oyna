@@ -26,7 +26,9 @@ use oyna_host_engine::{
 };
 use oyna_protocol::{AudioEncoding, AudioMode, audio_packet, opus_audio_packet};
 use oyna_transport::codec::{Codec, CodecSet};
-use oyna_viewer::{AccessUnit, AudioPacket, CloseReason, HostFeatures, SessionSink, StreamInfo};
+use oyna_viewer::{
+    AccessUnit, AudioPacket, CloseReason, HostFeatures, ResumeProgress, SessionSink, StreamInfo,
+};
 use tokio::sync::watch;
 
 /// Two Opus-shaped frames; the viewer only splits and forwards them.
@@ -573,6 +575,8 @@ pub(crate) struct Collected {
     pub(crate) audio: Vec<AudioRecord>,
     pub(crate) clipboard: Vec<String>,
     pub(crate) notices: Vec<String>,
+    /// Resume progress, in the order the resumer reported it.
+    pub(crate) resume: Vec<ResumeProgress>,
     pub(crate) closed: Option<CloseReason>,
 }
 
@@ -596,7 +600,22 @@ impl RecordingSink {
     where
         F: Fn(&Collected) -> bool,
     {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        self.wait_for_within(what, Duration::from_secs(10), predicate)
+            .await
+    }
+
+    /// [`RecordingSink::wait_for`] with an explicit budget, for a test that
+    /// deliberately outlasts the resume window.
+    pub(crate) async fn wait_for_within<F>(
+        &self,
+        what: &str,
+        timeout: Duration,
+        predicate: F,
+    ) -> Collected
+    where
+        F: Fn(&Collected) -> bool,
+    {
+        let deadline = Instant::now() + timeout;
         loop {
             let snapshot = self.snapshot();
             if predicate(&snapshot) {
@@ -659,17 +678,37 @@ impl SessionSink for RecordingSink {
         }
     }
 
+    fn on_resume(&self, progress: &ResumeProgress) {
+        if let Ok(mut seen) = self.seen.lock() {
+            seen.resume.push(*progress);
+        }
+    }
+
     fn on_closed(&self, reason: &CloseReason) {
         if let Ok(mut seen) = self.seen.lock() {
+            // Exactly once: a second call is a bug the tests should see.
+            assert!(
+                seen.closed.is_none(),
+                "on_closed was called twice, second reason {reason}"
+            );
             seen.closed = Some(reason.clone());
         }
     }
 }
 
 /// A TCP relay the test can cut, to simulate a network drop.
+///
+/// `block` makes it accept and immediately drop new connections too, which is
+/// what an outage looks like to a viewer that keeps retrying: the address is
+/// reachable, nothing gets through. `cut` alone only kills the live
+/// connections, so the next retry reconnects — a 250 ms blip.
 pub(crate) struct Relay {
     pub(crate) port: u16,
     connections: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+    blocked: Arc<AtomicBool>,
+    /// When set, live connections stay open but nothing is forwarded: a
+    /// blackhole, the shape of a Wi-Fi hop that leaves the socket alive.
+    frozen: watch::Sender<bool>,
 }
 
 impl Relay {
@@ -681,21 +720,32 @@ impl Relay {
         let port = listener.local_addr().expect("relay addr").port();
         let connections = Arc::new(Mutex::new(Vec::new()));
         let handles = Arc::clone(&connections);
+        let blocked = Arc::new(AtomicBool::new(false));
+        let refuse = Arc::clone(&blocked);
+        let (frozen, frozen_rx) = watch::channel(false);
         tokio::spawn(async move {
             loop {
                 let Ok((mut client, _peer)) = listener.accept().await else {
                     break;
                 };
+                if refuse.load(Ordering::SeqCst) {
+                    // An outage: the connection is accepted and destroyed.
+                    drop(client);
+                    continue;
+                }
                 let target = format!("127.0.0.1:{target_port}");
+                let pause = frozen_rx.clone();
                 let handle = tokio::spawn(async move {
                     let Ok(mut upstream) = tokio::net::TcpStream::connect(&target).await else {
                         return;
                     };
-                    if let Err(error) =
-                        tokio::io::copy_bidirectional(&mut client, &mut upstream).await
-                    {
-                        tracing::debug!(%error, "relay connection ended");
-                    }
+                    let (client_read, client_write) = client.split();
+                    let (upstream_read, upstream_write) = upstream.split();
+                    let (left, right) = tokio::join!(
+                        pump(client_read, upstream_write, pause.clone()),
+                        pump(upstream_read, client_write, pause),
+                    );
+                    tracing::debug!(?left, ?right, "relay connection ended");
                 });
                 handles
                     .lock()
@@ -703,7 +753,12 @@ impl Relay {
                     .push(handle);
             }
         });
-        Self { port, connections }
+        Self {
+            port,
+            connections,
+            blocked,
+            frozen,
+        }
     }
 
     /// Drops every forwarded connection: the viewer and the host both see a
@@ -715,6 +770,74 @@ impl Relay {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for handle in connections.drain(..) {
             handle.abort();
+        }
+    }
+
+    /// Cuts every connection and refuses new ones, so retries fail.
+    pub(crate) fn cut_and_block(&self) {
+        // Block first: a retry that races the cut must not slip through.
+        self.block();
+        self.cut();
+    }
+
+    /// Stops forwarding on every live connection without closing it, so the
+    /// viewer sees silence (no `Stalled` socket error) rather than an end.
+    pub(crate) fn freeze(&self) {
+        self.frozen.send_replace(true);
+    }
+
+    /// Forwards again on the connections that survived.
+    pub(crate) fn thaw(&self) {
+        self.frozen.send_replace(false);
+    }
+
+    /// Refuses new connections.
+    pub(crate) fn block(&self) {
+        self.blocked.store(true, Ordering::SeqCst);
+    }
+
+    /// Lets connections through again.
+    pub(crate) fn unblock(&self) {
+        self.blocked.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Copies one direction, stopping while the relay is frozen.
+///
+/// A frozen pump does not read, so the sender's buffers fill and no packet
+/// reaches the other side: the socket stays open and only the viewer's stall
+/// watchdog can notice.
+async fn pump<R, W>(
+    mut read: R,
+    mut write: W,
+    mut frozen: watch::Receiver<bool>,
+) -> std::io::Result<()>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let mut buffer = vec![0u8; 16 * 1024];
+    loop {
+        if *frozen.borrow() {
+            if frozen.changed().await.is_err() {
+                return Ok(());
+            }
+            continue;
+        }
+        tokio::select! {
+            biased;
+            changed = frozen.changed() => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+            }
+            result = tokio::io::AsyncReadExt::read(&mut read, &mut buffer) => {
+                let read = result?;
+                if read == 0 {
+                    return Ok(());
+                }
+                tokio::io::AsyncWriteExt::write_all(&mut write, &buffer[..read]).await?;
+            }
         }
     }
 }

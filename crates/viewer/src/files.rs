@@ -1073,20 +1073,26 @@ impl Sender {
     }
 
     /// Queue one file frame, waiting for the writer if it is busy.
+    ///
+    /// The queue belongs to the link the transfer started on; a drop ends the
+    /// transfer rather than moving it to the resumed link (plan 06 has no
+    /// resume).
     async fn queue_file(&mut self, frame: Vec<u8>) -> bool {
+        let queue = self.shared.file_queue();
         tokio::select! {
             biased;
             _ = self.close.changed() => false,
-            queued = self.shared.file_queue().send(frame) => queued.is_ok(),
+            queued = queue.send(frame) => queued.is_ok(),
         }
     }
 
     /// Queue one control frame (the offer), waiting for room if needed.
     async fn queue_control(&mut self, frame: Vec<u8>) -> bool {
+        let queue = self.shared.control_queue();
         tokio::select! {
             biased;
             _ = self.close.changed() => false,
-            queued = self.shared.control_queue().send(frame) => queued.is_ok(),
+            queued = queue.send(frame) => queued.is_ok(),
         }
     }
 

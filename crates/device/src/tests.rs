@@ -226,6 +226,86 @@ async fn every_session_gets_its_own_media_secret() {
     assert_ne!(secrets[0], secrets[1]);
 }
 
+/// Plan 18 SC1: a reconnect after a blip is a resumed TLS 1.3 handshake, and
+/// the resumed session still reports the host's identity key on the viewer and
+/// the viewer's on the host.
+#[tokio::test]
+async fn a_reconnect_resumes_tls_and_still_reports_the_same_keys() {
+    use rustls::HandshakeKind;
+
+    let (host_dev, viewer) = (dev("Study PC"), dev("Laptop"));
+    let host = host_of(&host_dev, &Person::new(true));
+    pair(&host, &host_dev, &viewer, &Person::new(true)).await;
+
+    // The first session is a full handshake; reading from it lets the client
+    // process the host's post-handshake NewSessionTicket records.
+    let (listener, address) = listen().await;
+    let served = accept_one(&host, listener);
+    let (mut tls, first) =
+        connect_session(TcpStream::connect(address).await.unwrap(), &viewer.runtime)
+            .await
+            .unwrap();
+    let Accepted::Session(mut session) = served.await.unwrap().unwrap() else {
+        panic!("expected a session");
+    };
+    // The host writes once, so the client reads the post-handshake ticket
+    // records it issued (a real viewer reads continuously).
+    let mut buf = [0u8; 1];
+    for _ in 0..20 {
+        if tls.get_ref().1.tls13_tickets_received() > 0 {
+            break;
+        }
+        session.stream.write_all(b"b").await.unwrap();
+        tls.read_exact(&mut buf).await.unwrap();
+    }
+    assert_eq!(tls.get_ref().1.handshake_kind(), Some(HandshakeKind::Full));
+    assert!(
+        tls.get_ref().1.tls13_tickets_received() > 0,
+        "the host issued resumption tickets"
+    );
+    assert_eq!(
+        first.host_key.as_slice(),
+        host_dev.runtime.identity().public_key()
+    );
+    assert_eq!(session.peer.name, "Laptop");
+    drop((tls, session));
+
+    // The relay blip killed both sockets; the next connection resumes.
+    let (listener, address) = listen().await;
+    let served = accept_one(&host, listener);
+    let (tls, resumed) =
+        connect_session(TcpStream::connect(address).await.unwrap(), &viewer.runtime)
+            .await
+            .unwrap();
+    let Accepted::Session(session) = served.await.unwrap().unwrap() else {
+        panic!("expected a session");
+    };
+    assert_eq!(
+        tls.get_ref().1.handshake_kind(),
+        Some(HandshakeKind::Resumed),
+        "the viewer's second handshake resumes"
+    );
+    assert_eq!(
+        session.stream.get_ref().1.handshake_kind(),
+        Some(HandshakeKind::Resumed),
+        "the host's second handshake resumes too"
+    );
+    assert_eq!(
+        resumed.host_key.as_slice(),
+        host_dev.runtime.identity().public_key(),
+        "a resumed session still reports the same peer key"
+    );
+    assert_eq!(session.peer.name, "Laptop");
+    assert_eq!(
+        resumed.media_secret, session.media_secret,
+        "the exporter still agrees after resumption"
+    );
+    assert_ne!(
+        resumed.media_secret, first.media_secret,
+        "a resumed session derives fresh media keys"
+    );
+}
+
 #[tokio::test]
 async fn a_revoked_device_cannot_open_a_session() {
     let (host_dev, viewer) = (dev("Study PC"), dev("Laptop"));

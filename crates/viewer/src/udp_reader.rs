@@ -27,7 +27,7 @@ use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
 use crate::audio::UdpAudio;
-use crate::session::{SessionShared, UdpSession, emit_audio};
+use crate::session::{SessionLink, SessionShared, UdpSession, emit_audio};
 use crate::sink::{AccessUnit, CloseReason, SessionSink};
 
 /// Largest OYN2 datagram accepted (the hosts never exceed 1200 bytes).
@@ -126,9 +126,10 @@ impl UplinkNacks {
 pub(crate) async fn run(
     mut udp: UdpSession,
     shared: Arc<SessionShared>,
-    sink: Arc<dyn SessionSink>,
+    link: Arc<SessionLink>,
     mut close: watch::Receiver<bool>,
 ) -> CloseReason {
+    let sink = Arc::clone(shared.sink());
     let mut reorderer = FrameReorderer::with_grace(UDP_REORDER_GRACE);
     let mut unwrapper = PtsUnwrapper::default();
     let mut audio = UdpAudio::new();
@@ -161,6 +162,7 @@ pub(crate) async fn run(
                     }
                 };
                 let now = Instant::now();
+                link.note_rx();
                 let result = udp.receiver.ingest_datagram(&buffer[..length], now);
                 while let Some(datagram) = udp.receiver.take_audio() {
                     audio.push(&datagram, now);
@@ -203,10 +205,8 @@ pub(crate) async fn run(
                         }
                         None => false,
                     };
-                    if !sent
-                        && let Err(error) = shared.tx.try_send(packet(TYPE_NACK, 0, &payload))
-                    {
-                        tracing::debug!(%error, "TCP NACK dropped");
+                    if !sent {
+                        link.enqueue(packet(TYPE_NACK, 0, &payload));
                     }
                 }
                 let output = reorderer.flush(now);
@@ -217,9 +217,8 @@ pub(crate) async fn run(
                 emit_audio(&*sink, &mut audio, now);
                 if let Some(request) = audio.nack(now)
                     && let Ok(payload) = encode_nack(&request)
-                    && let Err(error) = shared.tx.try_send(packet(TYPE_NACK, 0, &payload))
                 {
-                    tracing::debug!(%error, "audio NACK dropped");
+                    link.enqueue(packet(TYPE_NACK, 0, &payload));
                 }
                 let stats = audio.stats();
                 if stats.received > 0 && audio_logged_at.elapsed() >= Duration::from_secs(10) {
@@ -241,9 +240,7 @@ pub(crate) async fn run(
                     .metrics()
                     .record_receiver_report(report.received_packets, report.lost_packets);
                 let payload = encode_feedback(&report);
-                if let Err(error) = shared.tx.try_send(packet(TYPE_FEEDBACK, 0, &payload)) {
-                    tracing::debug!(%error, "receiver report dropped");
-                }
+                link.enqueue(packet(TYPE_FEEDBACK, 0, &payload));
             }
         }
     }

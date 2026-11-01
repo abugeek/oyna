@@ -18,7 +18,7 @@ use oyna_protocol::{
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::watch;
 
-use crate::session::{BoxedReadHalf, SessionShared};
+use crate::session::{BoxedReadHalf, SessionLink, SessionShared};
 use crate::sink::{AccessUnit, AudioPacket, CloseReason, HostFeatures, SessionSink};
 
 /// Largest audio payload accepted: 20 ms of 48 kHz stereo float is ~7.7 KiB,
@@ -77,10 +77,11 @@ where
 /// Reads until the host closes the connection or the handle closes the session.
 pub(crate) async fn run(
     mut read_half: BoxedReadHalf,
+    link: Arc<SessionLink>,
     shared: Arc<SessionShared>,
-    sink: Arc<dyn SessionSink>,
     mut close: watch::Receiver<bool>,
 ) -> CloseReason {
+    let sink = Arc::clone(shared.sink());
     loop {
         if *close.borrow() {
             return CloseReason::Closed;
@@ -96,13 +97,23 @@ pub(crate) async fn run(
             frame = read_frame(&mut read_half) => frame,
         };
         match frame {
-            Ok((header, payload)) => dispatch(&shared, &*sink, header, &payload),
+            Ok((header, payload)) => {
+                // Even an unknown packet type proves the link is alive.
+                link.note_rx();
+                dispatch(&shared, &link, &*sink, header, &payload);
+            }
             Err(error) => return error.into_close(),
         }
     }
 }
 
-fn dispatch(shared: &SessionShared, sink: &dyn SessionSink, header: PacketHeader, payload: &[u8]) {
+fn dispatch(
+    shared: &SessionShared,
+    link: &SessionLink,
+    sink: &dyn SessionSink,
+    header: PacketHeader,
+    payload: &[u8],
+) {
     let Some(kind) = PacketType::from_wire(header.raw_type) else {
         // Forward compatibility: a packet type this build does not know is not
         // a framing error and must not end the session.
@@ -128,7 +139,7 @@ fn dispatch(shared: &SessionShared, sink: &dyn SessionSink, header: PacketHeader
         PacketType::Video => {
             // When the session moved video to OYN2, any OYN1 video is a stale
             // duplicate; the Tauri client ignores it the same way.
-            if !shared.media().is_tcp() {
+            if !link.media().is_tcp() {
                 return;
             }
             match VideoFrame::decode(payload) {
@@ -176,7 +187,7 @@ fn dispatch(shared: &SessionShared, sink: &dyn SessionSink, header: PacketHeader
                 // without a live session. One-off and unauthenticated sessions
                 // have no host key and store nothing.
                 if let Some(wake) = features.wake.as_ref()
-                    && let (Some(device), Some(host_key)) = (shared.device(), shared.host_key())
+                    && let (Some(device), Some(host_key)) = (link.device(), link.host_key())
                 {
                     let details = crate::wake::stored_details(wake);
                     match device.store_wake(host_key, details) {
@@ -209,7 +220,7 @@ fn dispatch(shared: &SessionShared, sink: &dyn SessionSink, header: PacketHeader
                     return;
                 }
             };
-            let (Some(device), Some(host_key)) = (shared.device(), shared.host_key()) else {
+            let (Some(device), Some(host_key)) = (link.device(), link.host_key()) else {
                 return;
             };
             match device.store_advertising_key(host_key, key) {
@@ -221,7 +232,7 @@ fn dispatch(shared: &SessionShared, sink: &dyn SessionSink, header: PacketHeader
             }
         }
         PacketType::Trust => {
-            let Some(device) = shared.device() else {
+            let Some(device) = link.device() else {
                 return;
             };
             match device.apply_record(payload) {

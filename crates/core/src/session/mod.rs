@@ -18,6 +18,7 @@
 
 mod der;
 mod legacy;
+mod resumption;
 mod stream;
 mod verify;
 
@@ -30,6 +31,7 @@ use rustls::{ClientConfig, ConnectionCommon, ServerConfig, SideData};
 
 use crate::identity::{Identity, PUBLIC_KEY_LEN};
 use crate::pairing::EXPORTER_LABEL;
+pub use resumption::{RESUMPTION_CAPACITY, Resumption, TICKET_LIFETIME};
 pub use stream::{SessionRole, StreamSession};
 pub use verify::{PeerPolicy, PeerVerification};
 
@@ -61,6 +63,16 @@ pub enum SessionError {
     Tls(#[from] rustls::Error),
     #[error("I/O: {0}")]
     Io(#[from] std::io::Error),
+    /// The peer presented no device certificate, or more than one.
+    #[error("the connection did not present one device identity")]
+    NoPeerIdentity,
+    /// [`verify_peer`] refused the key the peer proved it holds.
+    ///
+    /// This is also how a resumed connection fails when the peer was revoked
+    /// between the two connections: rustls does not re-run its verifier on
+    /// resumption, so the check has to be made here, after the handshake.
+    #[error("the peer's identity key is not trusted")]
+    UntrustedPeer,
 }
 
 /// Per-session secrets from the TLS exporter. Both ends get the same values for
@@ -80,28 +92,87 @@ impl fmt::Debug for SessionKeys {
 }
 
 /// The server side of a connection.
+///
+/// The configuration remembers no session state, so every connection is a full
+/// handshake. Use [`server_config_with`] to let trusted devices resume.
 pub fn server_config(
     identity: &Arc<Identity>,
     peers: PeerVerification,
 ) -> Result<Arc<ServerConfig>, SessionError> {
-    let config = ServerConfig::builder_with_provider(verify::provider())
+    server_config_with(identity, peers, &Resumption::new())
+}
+
+/// The server side of a connection, resuming with the tickets in `resumption`.
+///
+/// Only TLS 1.3 is offered, the tickets are stateful (so single use) and
+/// 0-RTT stays off (`ServerConfig::max_early_data_size` is left at zero).
+pub fn server_config_with(
+    identity: &Arc<Identity>,
+    peers: PeerVerification,
+    resumption: &Resumption,
+) -> Result<Arc<ServerConfig>, SessionError> {
+    let mut config = ServerConfig::builder_with_provider(verify::provider())
         .with_protocol_versions(&[&TLS13])?
         .with_client_cert_verifier(Arc::new(verify::Verifier::new(peers)))
         .with_cert_resolver(Arc::new(verify::Credentials::new(identity)));
+    config.session_storage = resumption.server();
     Ok(Arc::new(config))
 }
 
 /// The client side of a connection; connect with [`server_name`].
+///
+/// The configuration remembers no tickets, so every connection is a full
+/// handshake. Use [`client_config_with`] to resume a host's sessions.
 pub fn client_config(
     identity: &Arc<Identity>,
     peers: PeerVerification,
 ) -> Result<Arc<ClientConfig>, SessionError> {
-    let config = ClientConfig::builder_with_provider(verify::provider())
+    client_config_with(identity, peers, &Resumption::new())
+}
+
+/// The client side of a connection, resuming with the tickets in `resumption`.
+///
+/// Rustls offers `psk_dhe_ke` only and early data stays disabled, so a resumed
+/// session keeps forward secrecy and has no replayable 0-RTT flight.
+pub fn client_config_with(
+    identity: &Arc<Identity>,
+    peers: PeerVerification,
+    resumption: &Resumption,
+) -> Result<Arc<ClientConfig>, SessionError> {
+    let mut config = ClientConfig::builder_with_provider(verify::provider())
         .with_protocol_versions(&[&TLS13])?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verify::Verifier::new(peers)))
         .with_client_cert_resolver(Arc::new(verify::Credentials::new(identity)));
+    config.resumption = resumption.client();
     Ok(Arc::new(config))
+}
+
+/// The identity key the peer proved it holds, re-checked against `peers`.
+///
+/// Call it after **every** handshake, including a resumed one. Rustls re-runs
+/// its certificate verifier on a fresh handshake but deliberately not on a
+/// resumed one ("resumption is a continuation of the previous session in terms
+/// of security policy"), so a device revoked between two connections would
+/// otherwise keep resuming. The certificate chain itself is restored from the
+/// ticket on both sides, so the key is available either way.
+///
+/// # Errors
+///
+/// [`SessionError::NoPeerIdentity`] when the connection carries no single
+/// device certificate, and [`SessionError::UntrustedPeer`] when the policy does
+/// not trust the key it proves.
+pub fn verify_peer<D: SideData>(
+    connection: &ConnectionCommon<D>,
+    peers: &PeerVerification,
+) -> Result<[u8; PUBLIC_KEY_LEN], SessionError> {
+    let key =
+        peer_public_key(connection.peer_certificates()).ok_or(SessionError::NoPeerIdentity)?;
+    match peers {
+        PeerVerification::AnyKeyForPairing => Ok(key),
+        PeerVerification::Trusted(policy) if policy.is_trusted(&key) => Ok(key),
+        PeerVerification::Trusted(_) => Err(SessionError::UntrustedPeer),
+    }
 }
 
 /// The name to connect with for a session.

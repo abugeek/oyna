@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use oyna_core::{
     DeviceEvent, DeviceId, DeviceKind, EMBLEM_SEED_LEN, Identity, KeyStore, Message, PairedPeer,
-    PairingSession, Platform, StoreMode, TrustStore,
+    PairingSession, PeerPolicy, PeerVerification, Platform, Resumption, StoreMode, TrustStore,
+    client_config_with,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -20,6 +21,17 @@ pub struct DeviceRuntime {
     trust: Arc<Mutex<TrustStore>>,
     name: String,
     platform: Platform,
+    /// TLS 1.3 tickets this runtime keeps: the host side's issued sessions and
+    /// the viewer side's tickets for hosts it may resume (plan 18 SC1).
+    resumption: Resumption,
+    /// The device-session client configuration, built once.
+    ///
+    /// Rustls refuses to resume a session across a different
+    /// `ServerCertVerifier` or `ResolvesClientCert` instance, so a fresh
+    /// configuration per connect would never resume. The trust policy inside
+    /// it reads the live store, so caching the configuration does not cache the
+    /// trust decision.
+    client_config: Mutex<Option<Arc<rustls::ClientConfig>>>,
 }
 
 impl DeviceRuntime {
@@ -39,6 +51,8 @@ impl DeviceRuntime {
             trust: Arc::new(Mutex::new(trust)),
             name: name.to_owned(),
             platform,
+            resumption: Resumption::new(),
+            client_config: Mutex::new(None),
         })
     }
 
@@ -79,6 +93,38 @@ impl DeviceRuntime {
     #[must_use]
     pub fn advertising_key(&self) -> &oyna_core::AdvertisingKey {
         self.identity.advertising_key()
+    }
+
+    /// The TLS resumption state of this runtime: one client ticket cache and
+    /// one server ticket store, shared by every connection it opens or serves.
+    #[must_use]
+    pub fn resumption(&self) -> &Resumption {
+        &self.resumption
+    }
+
+    /// The client configuration every device session uses.
+    ///
+    /// Built on first use and reused after that, because TLS 1.3 resumption
+    /// only works when the verifier and certificate resolver are the same
+    /// instances the ticket was issued under. The peer policy inside it is the
+    /// shared trust store, not a snapshot, so a revocation between two
+    /// connections still applies.
+    pub(crate) fn session_client_config(&self) -> Result<Arc<rustls::ClientConfig>, DeviceError> {
+        let mut slot = self
+            .client_config
+            .lock()
+            .map_err(|_| DeviceError::Protocol("client configuration lock poisoned"))?;
+        if let Some(config) = slot.as_ref() {
+            return Ok(Arc::clone(config));
+        }
+        let policy: Arc<dyn PeerPolicy> = self.trust.clone();
+        let config = client_config_with(
+            &self.identity,
+            PeerVerification::Trusted(policy),
+            &self.resumption,
+        )?;
+        *slot = Some(Arc::clone(&config));
+        Ok(config)
     }
 
     fn lock_trust(&self) -> Result<std::sync::MutexGuard<'_, TrustStore>, DeviceError> {

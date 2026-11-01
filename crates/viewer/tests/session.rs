@@ -65,7 +65,7 @@ async fn a_plain_viewer_receives_video_and_can_control() {
     assert_eq!(handle.info().transport_name(), "tcp");
     assert_eq!(
         sink.snapshot().info,
-        Some(*handle.info()),
+        Some(handle.info()),
         "on_info ran before connect returned"
     );
 

@@ -32,10 +32,11 @@ pub use pairing::{
 };
 pub use session::{
     LEGACY_SERVER_NAME, ONCE_SERVER_NAME, PAIRING_SERVER_NAME, PeerPolicy, PeerVerification,
-    SERVER_NAME, SESSION_NONCE_LEN, SessionError, SessionKeys, SessionRole, StreamSession,
-    client_config, legacy_client_config, once_server_name, pairing_channel_binding,
-    pairing_server_name, peer_public_key, server_config, server_name, session_keys,
-    stream_session_keys, upgrade_channel_binding,
+    RESUMPTION_CAPACITY, Resumption, SERVER_NAME, SESSION_NONCE_LEN, SessionError, SessionKeys,
+    SessionRole, StreamSession, TICKET_LIFETIME, client_config, client_config_with,
+    legacy_client_config, once_server_name, pairing_channel_binding, pairing_server_name,
+    peer_public_key, server_config, server_config_with, server_name, session_keys,
+    stream_session_keys, upgrade_channel_binding, verify_peer,
 };
 pub use trust::{
     APPROVAL_LIFETIME, Approval, ApprovalRequest, DeviceEvent, DeviceKind, Permissions, Platform,

@@ -3,8 +3,9 @@
 //!
 //! Two kinds of sample feed it:
 //!
-//! - `pong` answers a `ping` the clock task sends once a second, which gives
-//!   RTT and the clock offset between the two machines;
+//! - `pong` answers a `ping` the clock task sends every 250 ms (the stall
+//!   window's half, plan 18), which gives RTT and the clock offset between the
+//!   two machines;
 //! - `timing` reports when the host captured and sent a frame, which is
 //!   matched against the moment the viewer received that frame to give encode
 //!   time, network transit and capture age.

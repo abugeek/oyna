@@ -1,11 +1,10 @@
-//! Reconnecting after the link drops.
+//! What a shell can do after the link drops.
 //!
-//! The crate deliberately has no automatic reconnect (plan 18 owns TLS
-//! resumption and a resume token), so the contract is: the shell hears one
-//! `on_closed` with the reason, and calling `connect` again works because the
-//! runtime holds no per-session state. This test cuts a relay in the middle of
-//! a running session — the host keeps running, the viewer sees a dead socket,
-//! and a second connect through the same relay produces frames again.
+//! Plan 18 gives the viewer an automatic resume (see `tests/resume.rs`), so a
+//! cut link is no longer an `on_closed`: the handle stays open and the session
+//! comes back on a new link by itself. What this file pins is the shell's other
+//! path — asking to close, hearing exactly one `on_closed(Closed)`, and opening
+//! a fresh session with the same runtime (which holds no per-session state).
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -14,10 +13,10 @@ mod support;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use oyna_viewer::{CloseReason, ConnectRequest, ViewerRuntime};
+use oyna_viewer::{CloseReason, ConnectRequest, ResumeProgress, SessionSink, ViewerRuntime};
 
 #[tokio::test]
-async fn a_viewer_reconnects_after_the_link_drops() {
+async fn a_closed_session_is_closed_once_and_the_runtime_reconnects() {
     let host = support::start_host(support::HostOptions::default()).await;
     let relay = support::Relay::start(host.port).await;
     let runtime = ViewerRuntime::new();
@@ -25,30 +24,35 @@ async fn a_viewer_reconnects_after_the_link_drops() {
 
     let first = Arc::new(support::RecordingSink::default());
     let handle = runtime
-        .connect(
-            &request,
-            Arc::clone(&first) as Arc<dyn oyna_viewer::SessionSink>,
-        )
+        .connect(&request, Arc::clone(&first) as Arc<dyn SessionSink>)
         .await
         .expect("the first session opens");
     first
-        .wait_for("frames before the drop", |seen| seen.video.len() >= 3)
+        .wait_for("frames before the close", |seen| seen.video.len() >= 3)
         .await;
 
-    // The network disappears between the viewer and the host.
+    // A cut link is a resume now, not a close. Without the block the next
+    // retry at 250 ms gets through, so the session never ends.
     relay.cut();
-    let collected = first
-        .wait_for("the drop", |seen| seen.closed.is_some())
+    let resuming = first
+        .wait_for_within("the resume", Duration::from_secs(10), |seen| {
+            seen.resume
+                .iter()
+                .any(|progress| matches!(progress, ResumeProgress::Resumed { .. }))
+        })
         .await;
-    let reason = collected.closed.expect("close reason");
     assert!(
-        matches!(
-            reason,
-            CloseReason::HostClosed | CloseReason::Disconnected(_)
-        ),
-        "a cut link is an end of stream, not a protocol error: {reason:?}"
+        resuming.closed.is_none(),
+        "a recovered blip does not close the session"
     );
-    assert!(reason.is_clean() || reason.detail().is_some());
+    assert!(!handle.is_closed());
+
+    // The shell ends it deliberately: one on_closed(Closed), and no resume.
+    handle.close();
+    let closed = first.snapshot().closed.expect("a close reason");
+    assert_eq!(closed, CloseReason::Closed);
+    assert!(closed.is_clean());
+    assert!(handle.is_closed());
 
     let deadline = Instant::now() + Duration::from_secs(5);
     while !handle.is_closed() {
@@ -57,13 +61,10 @@ async fn a_viewer_reconnects_after_the_link_drops() {
     }
     drop(handle);
 
-    // The same runtime, the same request, a fresh session.
+    // The same runtime and the same request open a fresh session.
     let second = Arc::new(support::RecordingSink::default());
     let handle = runtime
-        .connect(
-            &request,
-            Arc::clone(&second) as Arc<dyn oyna_viewer::SessionSink>,
-        )
+        .connect(&request, Arc::clone(&second) as Arc<dyn SessionSink>)
         .await
         .expect("the viewer reconnects");
     let collected = second
@@ -75,6 +76,7 @@ async fn a_viewer_reconnects_after_the_link_drops() {
         !collected.video.is_empty(),
         "frames flow again after the reconnect"
     );
+    assert!(collected.resume.is_empty(), "a new session starts fresh");
 
     handle.close();
     host.stop().await;

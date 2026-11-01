@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use oyna_core::{
     DeviceKind, Message, ONCE_SERVER_NAME, OfferGate, PAIRING_SERVER_NAME, PUBLIC_KEY_LEN,
-    PairedPeer, PairingSession, PeerPolicy, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN,
+    PairedPeer, PairingSession, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN,
     SessionKeys, TrustedDevice, pairing_channel_binding, peer_public_key, server_config,
-    session_keys, stream_session_keys, upgrade_channel_binding,
+    server_config_with, session_keys, stream_session_keys, upgrade_channel_binding, verify_peer,
 };
 use oyna_pairing::{HostIdentity, UpgradeIdentity, authenticate_upgradable_server};
 use rustls::server::Acceptor;
@@ -230,14 +230,23 @@ impl HostAcceptor {
         &self,
         start: StartHandshake<TcpStream>,
     ) -> Result<Accepted, DeviceError> {
-        let policy: Arc<dyn PeerPolicy> = self.runtime.trust().clone();
-        let config = server_config(self.runtime.identity(), PeerVerification::Trusted(policy))?;
+        let peers = PeerVerification::Trusted(self.runtime.trust().clone());
+        // The runtime's ticket store is shared by every connection, so a
+        // trusted device that reconnects after a blip resumes instead of
+        // running the full handshake (plan 18 SC1).
+        let config = server_config_with(
+            self.runtime.identity(),
+            peers.clone(),
+            self.runtime.resumption(),
+        )?;
         let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, start.into_stream(config))
             .await
             .map_err(|_| DeviceError::Timeout)??;
         let connection = tls.get_ref().1;
-        let key = peer_public_key(connection.peer_certificates())
-            .ok_or(DeviceError::Protocol("no device certificate"))?;
+        // Rustls skips its client-certificate verifier on a resumed handshake,
+        // so the key is checked again here; the certificate itself is restored
+        // from the ticket.
+        let key = verify_peer(connection, &peers)?;
         let secrets = session_keys(&**connection)?;
         // The key was trusted during the handshake; it may have been revoked
         // since, so look it up again.

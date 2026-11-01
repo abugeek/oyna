@@ -62,7 +62,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 | Status | Milestone | Commit | Note |
 |---|---|---|---|
-| [~] | 03-M2 viewer crate | | `crates/viewer` (`oyna-viewer`) is the platform-neutral viewer: plain, device-TLS, pinned-code and one-off connects; the OYN1 hello with the codec fallback ladder; the session loop; video, audio, capabilities, clipboard and notice parsing through `crates/protocol`; OYN2 reassembly, NACK (sealed on the host's uplink when offered), receiver reports, reorder/keyframe recovery and audio jitter; ping, RTT and transit metrics; a typed `SessionSink` and `SessionHandle`. It goes past this milestone's part 1 and already covers 03-M3's transport work. Verified headless against the real `crates/host` engine on loopback with a clip-replaying display, recording input and a synthetic audio source: 19 unit tests + `tests/session.rs` (4: keyframe bytes and monotonic PTS over TCP and OYN2, Opus/PCM on control 21, codec fallback, input and control reaching the host, clipboard both ways), `tests/device_tls.rs` (2: two temporary identities over device TLS, and a pinned code), `tests/reconnect.rs` (1: a relay cut mid-session, then a fresh session). Also driven against the real `oyna-host --mock-stream` with `examples/probe`: TCP 85 frames/1 keyframe, OYN2 UDP 158/2, pinned TLS 56/1, and 152 Opus packets with audio on. **Not done:** Tauri still runs its own `stream_client.rs`, so the milestone's "Tauri uses it" half is the 03-M3 wiring; no automatic reconnect (plan 18); a headless host's one-off approval request is logged, not signed (pairing UI, M6). |
+| [~] | 03-M2 viewer crate | | `crates/viewer` (`oyna-viewer`) is the platform-neutral viewer: plain, device-TLS, pinned-code and one-off connects; the OYN1 hello with the codec fallback ladder; the session loop; video, audio, capabilities, clipboard and notice parsing through `crates/protocol`; OYN2 reassembly, NACK (sealed on the host's uplink when offered), receiver reports, reorder/keyframe recovery and audio jitter; ping, RTT and transit metrics; a typed `SessionSink` and `SessionHandle`. It goes past this milestone's part 1 and already covers 03-M3's transport work. Verified headless against the real `crates/host` engine on loopback with a clip-replaying display, recording input and a synthetic audio source: 19 unit tests + `tests/session.rs` (4: keyframe bytes and monotonic PTS over TCP and OYN2, Opus/PCM on control 21, codec fallback, input and control reaching the host, clipboard both ways), `tests/device_tls.rs` (2: two temporary identities over device TLS, and a pinned code), `tests/reconnect.rs` (1: a relay cut mid-session, then a fresh session). Also driven against the real `oyna-host --mock-stream` with `examples/probe`: TCP 85 frames/1 keyframe, OYN2 UDP 158/2, pinned TLS 56/1, and 152 Opus packets with audio on. **Not done:** Tauri still runs its own `stream_client.rs`, so the milestone's "Tauri uses it" half is the 03-M3 wiring; a headless host's one-off approval request is logged, not signed (pairing UI, M6). Automatic resume landed in plan 18 A (see its section): the handle now recovers from a blip by itself. |
 | [ ] | 03-M3 Tauri on crates/viewer | | |
 | [ ] | 03-M4 UniFFI C# | | |
 | [ ] | 03-M5..M7 WinUI shell | | |
@@ -84,6 +84,13 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [x] | WK2 wake capability, trusted only | | A trusted device session (`Accepted::Session`, mutual TLS) gets `"wake":{"version":1,"interfaces":[{"broadcast":"192.168.1.255","mac":"3c:22:fb:12:34:56"}]}` after `version`; a one-off, a pinned-code client and an unauthenticated TCP viewer never do, even when the platform can enumerate interfaces. The object is byte-identical to the old document when absent (`crates/protocol` and `crates/host` pin both). macOS enumerates up interfaces with `getifaddrs` (AF_LINK MAC + AF_INET address/netmask, computed broadcast; loopback, down, no-MAC and no-IPv4 skipped). The viewer stores the details with the host's `TrustedDevice` record (`crates/core` `WakeDetails`, optional `wake` key; omitted when absent, so old files are byte-identical and `FORMAT_VERSION` stays 1) and a device-TLS test proves the round trip. "Forget everything" deletes the identity directory including `trust.sealed`; revoking one device removes its wake details too, both tested |
 | [ ] | WK3 energy settings + opt-in fix | | Not started: needs the privileged daemon from plan 02 (the third narrow XPC call). Deliberately not in this branch |
 | [~] | WK4 viewer wake module | | `crates/viewer/src/wake.rs`: `magic_packet` (6×`FF` + 16×MAC, pinned bytes), fan-out to each stored subnet broadcast and `255.255.255.255` on ports 9 and 7, three rounds 100 ms apart (fake socket + paused time: 12 datagrams for one interface, exact targets), `RetryPlan` backoff 250 ms → 4 s capped with a fake clock (attempts at 0, 0.25, 0.75, 1.75, 3.75, 7.75 … 27.75 s, none past 30 s), and `wake_and_connect` reporting typed `WakeProgress` (sending, sent, connecting, waiting, connected/refused/gave up). Fail-fast on a refusal no retry can change (busy, codec, identity). No UI. Rig checks owed: asleep Mac mini on Ethernet, and on Wi-Fi with/without a sleep proxy |
+
+## Plan 18 — session continuity, part A (fast resume)
+
+| Status | Milestone | Commit | Note |
+|---|---|---|---|
+| [~] | A fast resume (device, viewer) | | **Viewer detection.** 500 ms without a single packet (video, audio, heartbeat or pong) ends the link with the new typed `CloseReason::Stalled`; a socket error or EOF still ends it at once. The clock's ping moved from 1 s to 250 ms — half the stall window — so a paused or static host (nothing to encode, only pongs) stays inside it; that is four small pings a second of extra idle traffic, a judgement call recorded here. **Resume.** The session owns a resumer: on a drop it retries 250 ms → 500 ms → 1 s → 2 s, then every 2 s, and gives up after 30 s. A `ResumePolicy` on `ViewerRuntime` can change the budget (added for a shell that wants another one; the integration test runs the real 30 s). The caller's `ConnectRequest` and sink are kept, `SessionHandle` survives the gap (`is_closed()` is false while reconnecting), metrics and the audio negotiation carry over, and the new link asks the host for an IDR at once, so the first frame after a resume is a keyframe: a shell keeps its last frame until then. Typed progress through `SessionSink::on_resume`: `Resuming { attempt, delay_ms }`, `Resumed { downtime_ms }`. Each attempt is itself bounded by the smaller of the remaining budget and 5 s, so a blackhole that accepts TCP and then says nothing cannot eat the window. `on_closed` fires once, only when the session really ends — budget spent (with the drop's reason), a permanent refusal (with the error text), or `close()`. In-flight file transfers end with the link (plan 06 has no resume), as the plan says. **TLS 1.3 resumption.** `oyna_core` gained `Resumption`: a client ticket cache and a stateful server ticket store that is single use (rustls takes the ticket) and expires after 10 minutes; `client_config_with`/`server_config_with` wire it in, TLS 1.3 only, `psk_dhe_ke` only and 0-RTT off, so forward secrecy holds and nothing is replayable. `DeviceRuntime` holds one store per runtime and one cached client `ClientConfig` (rustls refuses to resume across different verifier/resolver instances, so a fresh config per connect never resumed — that was the first thing the new test caught). Because rustls deliberately does not re-run the certificate verifier on a resumed handshake, `verify_peer` re-checks the peer key after **every** handshake: on the viewer in `connect_session`, on the host in `accept_session` next to the existing trust-store lookup. The host's per-connection `ServerConfig` shares only the ticket store, which the device test proves is enough. **Tests.** `crates/core`: a second connection resumes on both ends and reports the same peer keys; a revoked viewer and a revoked host are refused on a resumed attempt (`SessionError::UntrustedPeer`); the ticket store's single use, expiry and capacity. `crates/device`: a real tokio-rustls reconnect resumes on both sides with fresh exporter keys and the same peer identity. `crates/viewer/tests/resume.rs` (5): a 1 s outage (downtime 1757 ms, attempts at 250/500/1000 ms, frames and a keyframe after), a silent link frozen for >500 ms (detected at 513 ms — no I/O error involved, it resumes after the thaw), the same silence outlasting a shortened budget (`on_closed(Stalled)` reaches the shell), an outage longer than 30 s (17 attempts, delays capped at 2 s, gives up with the drop's typed reason, no panic) and a failed first connect (typed error, no resume, no sink callbacks). `tests/reconnect.rs` was rewritten: a cut link is now a resume, and a deliberate `close()` is one `on_closed(Closed)` followed by a fresh connect. **Not done:** the OYN1 types 34/35 resume token and the host's retained session (the rest of SC2) — a resume opens a new session, so the host restarts its stream; OS network-change/sleep signals (macOS `NWPathMonitor`, Windows NLM); the shell's dim/"Reconnecting…" UI (no UI in this crate); `core-ffi` exposure (`StreamSession::client_with`/`server_with` exist, the FFI still builds a store per connection, so Apple/Android do not resume yet). **Not verified:** a real Wi-Fi hop or cable pull on the rig (the relay is loopback), the roadmap's ≤ 300 ms picture-back target, and resumption across a process restart (both stores are in memory by design). |
+| [ ] | SC2 resume token, SC3 take over, SC4 Mac mute | | not started; plan 18 B/C and the token half of A |
 
 ## Mobile clients (parallel, not part of a milestone)
 
@@ -837,6 +844,48 @@ which does not exist yet.
 - `cargo fmt --all -- --check`, `cargo test --workspace --exclude oyna-tauri
   --exclude oyna-e2e-tests` and `cargo clippy --workspace --exclude oyna-tauri
   --all-targets -- -D warnings` are green on this Mac.
+
+### 2026-11-02 (branch `m18-resume`, plan 18 part A)
+
+Fast resume after a network blip, viewer side and TLS side. No UI, no wire
+change: the OYN1 `RESUME_TOKEN`/`RESUME` pair (types 34/35) and the host's
+retained session are *not* in this branch, so a resume opens a new session with
+a short handshake instead of reattaching the old one.
+
+- **Drop detection.** 500 ms without any packet is `CloseReason::Stalled`; a
+  transport error still ends the link immediately. The ping interval is now
+  250 ms (was 1 s) so an idle-but-healthy session, including a paused host that
+  only answers pings, never sits inside the window for long. Cost: ~4 tiny
+  packets a second on an idle stream.
+- **Resume.** The handle owns a resumer task: 250 ms → 500 ms → 1 s → 2 s,
+  then every 2 s, up to 30 s. It keeps the caller's `ConnectRequest` and sink,
+  reports `Resuming { attempt, delay_ms }` / `Resumed { downtime_ms }`, and
+  requests an IDR on the new link so the first frame is a keyframe a shell can
+  swap in over its last one. An attempt is bounded by the smaller of the
+  remaining budget and 5 s (a silent blackhole can accept TCP and then say
+  nothing). `on_closed` fires once and only at the real end.
+- **TLS.** `oyna_core::Resumption`: client ticket cache plus a stateful,
+  single-use, 10-minute server ticket store (rustls' own memory cache never
+  expires, so this one does); TLS 1.3 only, `psk_dhe_ke` only, no 0-RTT.
+  `DeviceRuntime` keeps one store and one cached client configuration — rustls
+  refuses to resume across different verifier instances, so the first version
+  silently did full handshakes until the test caught it. `verify_peer` re-checks
+  the peer key after every handshake on both ends, because rustls skips its
+  verifier on resumption; a revoked device is refused on a resume.
+- **Measured in the tests.** A 1 s relay outage: downtime 1757 ms, attempts at
+  250/500/1000 ms, then frames and a keyframe. A frozen (not closed) link:
+  detected after 513 ms of silence. A 30 s outage: 17 attempts with the delays
+  capped at 2 s, then `on_closed` with the drop's reason. A refused first
+  connect: the usual `ViewerError::Connect`, nothing scheduled.
+- **Not done / not verified:** resume token and host retention (SC2's rest), OS
+  network/sleep signals, the shell's dimmed-frame UI, FFI exposure (no
+  Apple/Android resumption yet), a real cable pull or Wi-Fi hop, the ≤ 300 ms
+  roadmap target, and resumption across a process restart (the stores are in
+  memory).
+- `cargo fmt --all -- --check`, `cargo test -p oyna-viewer -p oyna-core
+  -p oyna-device` (61 + 89 + 14), `cargo clippy -p oyna-viewer -p oyna-core
+  -p oyna-device --all-targets -- -D warnings` and the workspace suite (50
+  suites, 666 tests, `--exclude oyna-tauri`) are green on this Mac.
 
 ## Accessibility (plan 15)
 

@@ -34,12 +34,28 @@
 //! same session loop against a host on the network, printing what arrives; it
 //! is the check to run against `oyna-host --mock-stream` or a real Mac.
 //!
+//! # Network blips
+//!
+//! A session resumes by itself (plan 18 part A). The viewer treats 500 ms
+//! without a single packet — video, audio, heartbeat or pong — as a drop, and a
+//! transport error ends the link at once. A [`SessionHandle`] then reconnects
+//! with the caller's [`ConnectRequest`] and sink, waiting 250 ms → 500 ms → 1 s
+//! → 2 s and every 2 s after that, for up to 30 s, reporting
+//! [`ResumeProgress::Resuming`] and [`ResumeProgress::Resumed`] through
+//! [`SessionSink::on_resume`]. `on_closed` fires only when the session really
+//! ends: the budget is spent, a refusal no retry can change arrives, or the
+//! shell closes the handle.
+//!
+//! A shell keeps its last frame across the gap and replaces it on the first
+//! keyframe of the new link; the viewer asks the host for an IDR as soon as the
+//! resumed handshake completes, so that is the first frame.
+//!
 //! # Boundaries
 //!
-//! - No automatic reconnect. Plan 18 (TLS resumption and a resume token) owns
-//!   that; today the shell hears [`CloseReason`] from `on_closed` and calls
-//!   [`ViewerRuntime::connect`] again. Nothing in the runtime is per-session
-//!   state, so a second connect is safe.
+//! - No resume *token*: plan 18's OYN1 types 34/35 and the host's retained
+//!   session state are not implemented here, so a resume opens a new session
+//!   (the host starts its stream again). TLS 1.3 session resumption is
+//!   implemented in `oyna-core`/`oyna-device`, so the handshake is short.
 //! - No pairing UI and no approval signing. A one-off approval request from a
 //!   headless host is logged and left unanswered; approving it needs the device
 //!   identity and a person, which is the pairing surface's job (plan 03 M6).
@@ -55,6 +71,7 @@ mod files;
 mod input;
 mod metrics;
 mod quality;
+pub mod resume;
 mod session;
 mod sink;
 mod tcp_reader;
@@ -71,10 +88,11 @@ pub use files::{
 pub use input::PointerEvent;
 pub use metrics::StreamMetricsSnapshot;
 pub use quality::QualityController;
+pub use resume::ResumePolicy;
 pub use session::SessionHandle;
 pub use sink::{
     AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, HostFiles, HostWake,
-    HostWakeInterface, InputSpace, MediaTransport, SessionSink, StreamInfo,
+    HostWakeInterface, InputSpace, MediaTransport, ResumeProgress, SessionSink, StreamInfo,
 };
 
 // Re-exported so a shell can talk about protocol values without a second
