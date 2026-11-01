@@ -73,7 +73,8 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Item | Note |
 |---|---|---|
 | [x] | Android debug APK builds | `scripts/build-android-native.sh` + `./gradlew assembleDebug`; JNI symbols now match the renamed Kotlin classes, so the app launches instead of dying on the first surface |
-| [~] | Android device TLS | the app already tries a trusted-device session and only falls back to plaintext when the device is not paired; against a device-TLS host that fallback is what produces `InvalidContentType`. Next step is to run the pairing offer with the host window open, not new client code |
+| [x] | Android pairing (comparison) | the Honor TFY-LX1 paired with the Rust host (`oyna-host --device-dir … --file-keystore --pair-device --accept-pairing`): the phone showed code 064 277 and four emblems, "They match" completed the exchange, and the host logged `device paired device=TFY-LX1`. The Rust host's device TLS works against a real Android client |
+| [~] | Android trusted-device reconnect | after pairing, the phone asks for its biometric unlock to read the stored identity; with nobody at the sensor the session stops at `unlock refused (5)`. Needs one unlocked run to confirm it reconnects and renders the Rust host's stream |
 | [x] | iOS simulator app builds | `docs/ios-client/build.sh`: module map and receiver symbols now match the Rust ABI |
 
 ## Open blockers
