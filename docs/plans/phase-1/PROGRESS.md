@@ -221,6 +221,26 @@ now granted. The app starts by `launchd`, captures, advertises and listens on
 | [x] | AX4 spoken emblem and digits | `EmblemSpeech` in the kit reads the six digits one at a time and names all four emblem slots from the design tables; the pairing prompt shows both the drawn emblem and the spoken sentence, so two people can pair by ear. 5 unit tests pin the design vector and the "short or unknown slot" behaviour |
 | [ ] | AX3 WinUI, AX5 text size / motion / contrast | not started; WinUI app does not exist yet |
 
+## Rig evidence (2026-11-01, unlocked Mac)
+
+- **Android ↔ Rust host, live.** The Honor paired by comparison (code 462 605,
+  screenshot `docs/verification/data/phase-1/rig/android-pairing-compare.jpg`)
+  and then rendered the Mac's real desktop from `oyna-host`:
+  `streaming source_width=2560 source_height=1440 width=1920 height=1080 fps=30
+  bitrate_kbps=8000 transport=1 codec=1`, `client audio: opus over OYN2 UDP`
+  (`docs/verification/data/phase-1/rig/android-rust-host-live.jpg`). That is
+  capture → encode → OYN2 → audio → a real Android client end to end.
+- **The Rust CLI opens the app's identity.** `oyna-host --device-dir …/dev.oyna.hostapp/device`
+  reported `opened the device store … identity 42d04437… key="login Keychain
+  (oyna.abugeek.device/wrap-v1)"`, so the Keychain item and sealed format match
+  the Swift host's. With `--file-keystore` it correctly refuses that identity
+  instead of replacing it.
+- **Live capture parity, same screen, same second:** Swift `--selftest` 171
+  frames in 3 s (57 fps, 1 101 kbps), Rust `--selftest` 103 frames (34.3 fps,
+  1 037 kbps). Bitrate matches; **the Rust capture cadence is 40% lower and is
+  the first concrete 09-M5 parity gap** — it needs a profile (SCK queue depth or
+  the 0.9 frame-interval rule) before the parity gate can pass.
+
 ## Verification matrix (macOS, 2026-11-01)
 
 | Check | Command | Result |
