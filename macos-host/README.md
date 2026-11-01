@@ -80,65 +80,6 @@ This mode supports both paired TCP and legacy OYN2 for repeatable iOS tests.
 
 ## Menu-bar app
 
-`App/` wraps the same library in a menu-bar app (`Oyna Host.app`) for daily use,
-so nothing needs a Terminal:
-
-```bash
-cd macos-host/App
-OYNA_CODESIGN_IDENTITY="Apple Development: you@example.com (TEAMID)" ./build.sh
-cp -R ".build/Build/Products/Release/Oyna Host.app" /Applications/
-```
-
-The app is the only thing that needs the two grants if you use it daily; grant
-them once in **System Settings → Privacy & Security → Device Control and Data
-Access** (one switch covers Screen Recording and Accessibility in macOS 27) and
-again under **Screen & System Audio Recording** if the row is listed separately.
-
-What it does, all from the menu bar:
-
-- **Start / Stop Sharing**, with the port editable before start.
-- **Pause Sharing** keeps every viewer connected and pins the last frame, and
-  sends them a notice saying why; Resume picks the stream back up.
-- **Pair a Device…** opens a two-minute offer and shows how long it stays open.
-  The comparison code appears in a window when the other device connects.
-- **Trusted Devices…** lists the group with Revoke, the same store as
-  `--list-devices` / `--revoke-device`.
-- A floating banner appears for the first viewer and leaves with the last one,
-  showing who it is, whether they can control, and Pause/Stop.
-- **Start when I sign in** uses `SMAppService.mainApp`; onboarding turns it on
-  after the first successful setup.
-- Onboarding asks for both permissions with an explanation before macOS does,
-  and polls them once a second so a grant is picked up without a relaunch.
-
-Diagnostics live in `~/Library/Logs/Oyna Host/host.log` (rotated at 1 MB), which
-is the log to read when the app was started by `launchd` and there is no
-terminal. The identity and trusted-device store is
-`~/Library/Application Support/dev.oyna.hostapp/device`, shared with the CLI, so
-a device paired with one is trusted by the other; `device.lock` stops both from
-serving the same identity at once.
-
-## Build
-
-```bash
-cd macos-host
-./build.sh
-```
-
-`build.sh` first builds the shared Rust OYN2 transport and the core library
-(`cargo build -p oyna-transport --release` and
-`cargo build -p oyna-core-ffi --release`), generates the UniFFI Swift
-bindings (not committed), and then links both into the Swift host. A Rust
-toolchain is required:
-
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-```
-
-The binary lands at `.build/release/oyna-host`. The host still works with
-the TCP/OYN1 path when a viewer does not request UDP.
-
-## The menu-bar app
-
 `App/build.sh` builds `Oyna Host.app`, the daily-use wrapper around the same
 kit: it starts and stops the host in-process, so the CLI flags below and the app
 serve identical streams.

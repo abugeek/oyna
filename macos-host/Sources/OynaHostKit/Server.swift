@@ -484,9 +484,9 @@ final class ClientSession {
     private let prompter: HostPrompter
     private let events: HostEvents?
     private let pauseGate: PauseGate
-    /// Last pause state this viewer was told about, so a transition sends one
-    /// notice rather than one per frame.
-    private var announcedPause: Bool?
+    /// Edge-triggers the pause notice so a transition sends one packet rather
+    /// than one per dropped frame.
+    private var pauseNotice = PauseNotice()
     /// The peer name reported to `HostEvents`, and whether it was announced at
     /// all, so a refused or failed handshake never produces a stray "ended".
     private var announcedPeer: String?
@@ -1444,15 +1444,9 @@ final class ClientSession {
     /// silently freezing.
     private func isPausedForViewer() -> Bool {
         let paused = pauseGate.isPaused
-        guard pauseChanged(to: paused) else { return paused }
+        guard pauseNotice.shouldAnnounce(paused) else { return paused }
         sendPacket(type: .notice, flags: 0,
                    payload: Data((paused ? "Sharing paused by the host" : "Sharing resumed").utf8))
         return paused
-    }
-
-    private func pauseChanged(to paused: Bool) -> Bool {
-        guard announcedPause != paused else { return false }
-        announcedPause = paused
-        return true
     }
 }
