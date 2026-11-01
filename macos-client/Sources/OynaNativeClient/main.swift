@@ -625,6 +625,8 @@ private final class VideoView: NSView {
     override func keyDown(with event: NSEvent) {
         guard let keysym = keysym(for: event) else { return }
         if keyLogCount < 8 {
+            // Local keyboard of the spike client, not remote input from a
+            // peer; capped at eight lines. // log-ok: local spike diagnostics
             log("key down keysym=\(String(format: "0x%04x", keysym))")
             keyLogCount += 1
         }

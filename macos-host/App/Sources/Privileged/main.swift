@@ -71,6 +71,10 @@ private final class Service: NSObject, OynaPrivilegedService {
                 try installer.remove(forgetIdentity: forget)
                 log.info("removed login-window agent (forget: \(forget, privacy: .public))")
                 answer(.removed)
+            case .setWakeForNetwork(let enabled):
+                let now = try EnergyChanger().setWakeForNetwork(enabled)
+                log.info("wake for network access is now \(now, privacy: .public)")
+                answer(.wakeForNetwork(enabled: now))
             }
         } catch {
             log.error("request failed: \(String(describing: error), privacy: .public)")

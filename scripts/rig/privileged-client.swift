@@ -9,13 +9,14 @@ import Foundation
 //     --identifier dev.oyna.hostapp /tmp/oyna-privileged-client
 //   /tmp/oyna-privileged-client "/Applications/Oyna Host.app/Contents/MacOS/Oyna Host"
 
-enum Kind: String, Codable { case installLoginWindow, removeLoginWindow, ping }
+enum Kind: String, Codable { case installLoginWindow, removeLoginWindow, setWakeForNetwork, ping }
 
 struct Request: Codable {
     var kind: Kind
     var hostPublicKey: Data?
     var advertisingKey: Data?
     var forgetIdentity: Bool?
+    var wakeEnabled: Bool?
 
     static func install(_ key: Data, advertising: Data) -> Request {
         Request(kind: .installLoginWindow, hostPublicKey: key, advertisingKey: advertising, forgetIdentity: nil)
@@ -23,17 +24,21 @@ struct Request: Codable {
     static func remove(_ forget: Bool) -> Request {
         Request(kind: .removeLoginWindow, hostPublicKey: nil, advertisingKey: nil, forgetIdentity: forget)
     }
-    static let ping = Request(kind: .ping, hostPublicKey: nil, advertisingKey: nil, forgetIdentity: nil)
+    static func wake(_ enabled: Bool) -> Request {
+        Request(kind: .setWakeForNetwork, hostPublicKey: nil, advertisingKey: nil, forgetIdentity: nil, wakeEnabled: enabled)
+    }
+    static let ping = Request(kind: .ping, hostPublicKey: nil, advertisingKey: nil, forgetIdentity: nil, wakeEnabled: nil)
 }
 
 enum Reply: Codable {
     case installed(helperPublicKey: Data, plistPath: String)
     case removed
+    case wakeForNetwork(enabled: Bool)
     case pong(version: String)
     case failed(message: String)
 
-    private enum CodingKeys: String, CodingKey { case kind, helperPublicKey, plistPath, version, message }
-    private enum Kind: String, Codable { case installed, removed, pong, failed }
+    private enum CodingKeys: String, CodingKey { case kind, helperPublicKey, plistPath, version, message, wakeEnabled }
+    private enum Kind: String, Codable { case installed, removed, wakeForNetwork, pong, failed }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -44,6 +49,8 @@ enum Reply: Codable {
                 plistPath: try container.decode(String.self, forKey: .plistPath)
             )
         case .removed: self = .removed
+        case .wakeForNetwork:
+            self = .wakeForNetwork(enabled: try container.decode(Bool.self, forKey: .wakeEnabled))
         case .pong: self = .pong(version: try container.decode(String.self, forKey: .version))
         case .failed: self = .failed(message: try container.decode(String.self, forKey: .message))
         }
@@ -57,6 +64,9 @@ enum Reply: Codable {
             try container.encode(key, forKey: .helperPublicKey)
             try container.encode(path, forKey: .plistPath)
         case .removed: try container.encode(Kind.removed, forKey: .kind)
+        case .wakeForNetwork(let enabled):
+            try container.encode(Kind.wakeForNetwork, forKey: .kind)
+            try container.encode(enabled, forKey: .wakeEnabled)
         case .pong(let version):
             try container.encode(Kind.pong, forKey: .kind)
             try container.encode(version, forKey: .version)
@@ -80,6 +90,7 @@ func describe(_ reply: Reply) -> String {
     case .installed(let key, let path):
         return "installed helper \(key.map { String(format: "%02x", $0) }.prefix(16))… at \(path)"
     case .removed: return "removed"
+    case .wakeForNetwork(let enabled): return "wake for network access is \(enabled ? "on" : "off")"
     case .pong(let version): return "pong version \(version)"
     case .failed(let message): return "FAILED \(message)"
     }
@@ -120,6 +131,10 @@ case "install":
     call(.install(Data(repeating: 0x11, count: 32), advertising: Data(repeating: 0x33, count: 32)), "install")
 case "remove":
     call(.remove(true), "remove")
+case "wake-off":
+    call(.wake(false), "wake-off")
+case "wake-on":
+    call(.wake(true), "wake-on")
 default:
     call(.ping, "ping")
     call(.install(Data(repeating: 0x11, count: 32), advertising: Data(repeating: 0x33, count: 32)), "install")

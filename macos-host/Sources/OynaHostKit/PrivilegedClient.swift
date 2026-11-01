@@ -24,7 +24,7 @@ public struct PrivilegedClient {
         switch installed {
         case .installed, .failed:
             return installed
-        case .removed, .pong:
+        case .removed, .pong, .wakeForNetwork:
             throw PrivilegedClientError.unexpectedReply
         }
     }
@@ -35,7 +35,18 @@ public struct PrivilegedClient {
         switch removed {
         case .removed, .failed:
             return removed
-        case .installed, .pong:
+        case .installed, .pong, .wakeForNetwork:
+            throw PrivilegedClientError.unexpectedReply
+        }
+    }
+
+    /// Turns "Wake for network access" on or off (plan 17 WK3).
+    public func setWakeForNetwork(_ enabled: Bool) throws -> PrivilegedReply {
+        let reply = try perform(.setWakeForNetwork(enabled: enabled))
+        switch reply {
+        case .wakeForNetwork, .failed:
+            return reply
+        case .installed, .removed, .pong:
             throw PrivilegedClientError.unexpectedReply
         }
     }

@@ -7,6 +7,7 @@ struct MenuContent: View {
 
     var body: some View {
         Text(model.status.label)
+            .onAppear { model.refreshEnergy() }
         Text(model.permissionsSummary)
         if !model.viewers.isEmpty {
             Text(model.viewerSummary)
@@ -53,6 +54,17 @@ struct MenuContent: View {
                 set: { model.setLoginWindowAccess($0) }
             ))
             .disabled(!model.isRunning || model.loginWindowBusy)
+        }
+
+        Divider()
+
+        // Plan 17 WK3: the energy check, read-only until the person clicks.
+        Text(model.energy?.summary ?? "Energy settings unavailable")
+        if model.energy?.wakeForNetworkOnAC == false {
+            Button(model.energyBusy ? "Turning on…" : "Allow waking from the network") {
+                model.enableWakeForNetwork()
+            }
+            .disabled(model.energyBusy)
         }
 
         Divider()

@@ -781,12 +781,9 @@ where
             TYPE_KEY => {
                 if let Some(event) = KeyEvent::parse(&payload) {
                     if log_input {
-                        tracing::info!(
-                            %peer,
-                            down = event.down,
-                            keysym = %format!("0x{:04x}", event.keysym),
-                            "input: key"
-                        );
+                        // The key itself is a secret (it may be a password);
+                        // only the fact and the direction are diagnostic.
+                        tracing::info!(%peer, down = event.down, "input: key");
                     }
                     if control {
                         lock_input(&input).0.key(event.down, event.keysym);

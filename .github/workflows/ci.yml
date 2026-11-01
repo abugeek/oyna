@@ -69,3 +69,7 @@ jobs:
         run: |
           python3 scripts/redact-rig-data.py --selftest
           python3 scripts/redact-rig-data.py docs/verification/data > /dev/null
+      # Plan 13 rule 8 / SEC8: no secret values in log calls.
+      - name: Check logs for secret values
+        working-directory: .
+        run: python3 scripts/check-log-secrets.py

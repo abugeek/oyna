@@ -82,7 +82,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 |---|---|---|---|
 | [~] | WK1 host power assertion | | `crates/host/src/power.rs` owns the session count (a `PowerHold` per served session; first takes, last releases, host shutdown calls `release_all`) and `crates/host-macos/src/power.rs` implements `IOPMAssertionCreateWithName`/`Release` through `crates/host-macos/src/sys.rs` (`PreventUserIdleSystemSleep` plus `PreventUserIdleDisplaySleep`, name "Oyna is serving a viewer"). Unit tests use a counting fake and prove one take/release pair per lifecycle, one pair shared by two concurrent sessions, release on an error after the hello, and idempotent shutdown. Not verified on the rig: the 1 h idle-session sleep test, and the IOKit calls themselves (no live session with a display on this Mac). `macos-host/README.md` replaces the `caffeinate -d -i -m` advice for the Rust host; the Swift kit binary still needs the wrapper |
 | [x] | WK2 wake capability, trusted only | | A trusted device session (`Accepted::Session`, mutual TLS) gets `"wake":{"version":1,"interfaces":[{"broadcast":"192.168.1.255","mac":"3c:22:fb:12:34:56"}]}` after `version`; a one-off, a pinned-code client and an unauthenticated TCP viewer never do, even when the platform can enumerate interfaces. The object is byte-identical to the old document when absent (`crates/protocol` and `crates/host` pin both). macOS enumerates up interfaces with `getifaddrs` (AF_LINK MAC + AF_INET address/netmask, computed broadcast; loopback, down, no-MAC and no-IPv4 skipped). The viewer stores the details with the host's `TrustedDevice` record (`crates/core` `WakeDetails`, optional `wake` key; omitted when absent, so old files are byte-identical and `FORMAT_VERSION` stays 1) and a device-TLS test proves the round trip. "Forget everything" deletes the identity directory including `trust.sealed`; revoking one device removes its wake details too, both tested |
-| [ ] | WK3 energy settings + opt-in fix | | Not started: needs the privileged daemon from plan 02 (the third narrow XPC call). Deliberately not in this branch |
+| [x] | WK3 energy settings + opt-in fix | | `EnergySettings` reads `pmset -g custom` (AC block: `womp`, `sleep`, `displaysleep`) without privileges; the menu shows "Wake for network access is on/off" and, when it is off, one button "Allow waking from the network". The button is the daemon's fourth narrow call (`setWakeForNetwork`), which runs `pmset -a womp 1` and reads the value back. Five kit tests (parse AC vs battery, unknown never reads as on, the command and read-back, wire round-trip). Rig on this Mac: `womp 1` → `wake-off` → `0` → `wake-on` → `1`. The UI path shows the row and the button; turning it off to see the button still needs a person's click |
 | [~] | WK4 viewer wake module | | `crates/viewer/src/wake.rs`: `magic_packet` (6×`FF` + 16×MAC, pinned bytes), fan-out to each stored subnet broadcast and `255.255.255.255` on ports 9 and 7, three rounds 100 ms apart (fake socket + paused time: 12 datagrams for one interface, exact targets), `RetryPlan` backoff 250 ms → 4 s capped with a fake clock (attempts at 0, 0.25, 0.75, 1.75, 3.75, 7.75 … 27.75 s, none past 30 s), and `wake_and_connect` reporting typed `WakeProgress` (sending, sent, connecting, waiting, connected/refused/gave up). Fail-fast on a refusal no retry can change (busy, codec, identity). No UI. Rig checks owed: asleep Mac mini on Ethernet, and on Wi-Fi with/without a sleep proxy |
 
 ## Plan 18 — session continuity, part A (fast resume)
@@ -154,6 +154,29 @@ hardware or the owner · `[-]` dropped by owner decision.
   cannot resolve it by name.
 
 ## Session log
+
+### 2026-11-02 (plan 17 WK3 and SEC8: wake setting + a log-secret check that found four)
+
+- **WK3.** `EnergySettings` reads `pmset -g custom` (the AC block) and the menu
+  shows whether the Mac can be woken from the network. When it is off, one
+  button turns it on through the daemon's fourth narrow call (`pmset -a womp
+  1`), then reads the value back. Rig: `womp 1` → request off → `pmset` says
+  `0` → request on → `1`. Five kit tests pin the parser (battery values do not
+  override AC, unknown never reads as enabled) and the command sequence.
+- **SEC8.** `scripts/check-log-secrets.py` refuses a logging call that carries a
+  secret as a value (a tracing field such as `pairing_code = %code` or
+  `keysym,`, or a Swift interpolation of `token`/`code`/…), while a message
+  that merely mentions a word is fine and `// log-ok: reason` is the explicit
+  exception. It found four real leaks, now fixed:
+  - `crates/host` logged the **pinned pairing code** in clear text; it now logs
+    the file path only.
+  - `crates/host` logged the **keysym** of every key under `--log-input`; only
+    the direction is logged now.
+  - `crates/host-macos` logged keysyms when a Unicode event failed.
+  - `macos-client` (spike) and the host's mock-stream diagnostics keep theirs
+    under an explicit `log-ok`, because the plan allows input logging only in
+    mock/debug runs.
+  The check runs in CI over the whole tree (431 files) and with `--selftest`.
 
 ### 2026-11-02 (plan 14 PR5: the rig redactor, and proof the committed data is clean)
 

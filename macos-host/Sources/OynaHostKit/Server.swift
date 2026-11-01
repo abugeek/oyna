@@ -768,6 +768,7 @@ final class ClientSession {
         // Which key the uplink opener got decides whether a viewer's sealed
         // NACKs authenticate. A mismatch is invisible in the UI (repairs just
         // never happen and the ABR collapses), so say it once per stream.
+        // Booleans, not the secrets themselves. // log-ok: presence flags only
         log("OYN2 uplink: sessionKeys=\(proxyMediaSecret != nil) token=\(mediaToken != nil) flags=\(udpUplinkFlags)")
         activeResolutionPercent = scale
         activeBitrateKbps = bitrate
@@ -920,6 +921,8 @@ final class ClientSession {
             case .key:
                 if canControl, let event = KeyEvent.parse(payload) {
                     injector?.postKey(event)
+                    // Explicit mock-stream diagnostics are the one place input
+                    // may be logged (plan 13 rule 8). // log-ok: mock stream only
                     if options.mockStream != nil { log("MOCK KEY down=\(event.down) keysym=\(event.keysym)") }
                 }
             case .control:

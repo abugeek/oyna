@@ -129,6 +129,11 @@ final class HostModel: ObservableObject {
     @Published private(set) var loginWindowBusy = false
     /// What the last login-window change said, shown in the menu.
     @Published private(set) var loginWindowStatus: String?
+    /// Energy settings for the wake check (plan 17 WK3); read-only until the
+    /// person presses the button.
+    @Published private(set) var energy = EnergySettings.read()
+    /// A wake-setting change is in flight.
+    @Published private(set) var energyBusy = false
     @Published var port: String = "5901" {
         didSet { port = port.filter(\.isNumber) }
     }
@@ -270,6 +275,52 @@ final class HostModel: ObservableObject {
     /// (which creates the helper identity), and trusts the helper's key on this
     /// Mac's live `CoreDevice`. Both halves need the person's unlock, so this
     /// runs off the main thread and reports what happened in the menu.
+    /// Re-reads `pmset` when the menu opens; never changes anything.
+    func refreshEnergy() {
+        energy = EnergySettings.read()
+    }
+
+    /// Applies "Wake for network access" through the daemon, after a click.
+    func enableWakeForNetwork() {
+        guard !energyBusy else { return }
+        energyBusy = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let outcome: Result<Bool, Error>
+            do {
+                let reply = try PrivilegedClient().setWakeForNetwork(true)
+                switch reply {
+                case .wakeForNetwork(let enabled):
+                    outcome = .success(enabled)
+                case .failed(let message):
+                    throw PrivilegedClientError.daemon(message)
+                default:
+                    throw PrivilegedClientError.unexpectedReply
+                }
+            } catch {
+                outcome = .failure(error)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.energyBusy = false
+                self.refreshEnergy()
+                switch outcome {
+                case .success(let enabled):
+                    Announce.say(enabled
+                        ? "This Mac can now be woken from the network"
+                        : "The Mac did not accept the wake setting")
+                case .failure(let error):
+                    log("app: wake setting failed: \(error)")
+                    let alert = NSAlert()
+                    alert.messageText = "Could not change the wake setting"
+                    alert.informativeText = "\(error)"
+                    alert.alertStyle = .warning
+                    alert.addButton(withTitle: "OK")
+                    alert.runModal()
+                }
+            }
+        }
+    }
+
     func setLoginWindowAccess(_ enabled: Bool) {
         guard !loginWindowBusy else { return }
         guard isRunning else {

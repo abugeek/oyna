@@ -35,6 +35,9 @@ public enum PrivilegedRequest: Codable, Equatable {
     /// Remove the agent. `forgetIdentity` also deletes the helper's key, which
     /// forces a new pairing.
     case removeLoginWindow(forgetIdentity: Bool)
+    /// Turn "Wake for network access" (`pmset -a womp`) on or off. Plan 17 WK3:
+    /// only ever after an explicit click, never silently.
+    case setWakeForNetwork(enabled: Bool)
     /// Ask whether the daemon is reachable and what it built.
     case ping
 
@@ -43,11 +46,13 @@ public enum PrivilegedRequest: Codable, Equatable {
         case hostPublicKey
         case advertisingKey
         case forgetIdentity
+        case wakeEnabled
     }
 
     private enum Kind: String, Codable {
         case installLoginWindow
         case removeLoginWindow
+        case setWakeForNetwork
         case ping
     }
 
@@ -62,6 +67,10 @@ public enum PrivilegedRequest: Codable, Equatable {
         case .removeLoginWindow:
             self = .removeLoginWindow(
                 forgetIdentity: try container.decode(Bool.self, forKey: .forgetIdentity)
+            )
+        case .setWakeForNetwork:
+            self = .setWakeForNetwork(
+                enabled: try container.decode(Bool.self, forKey: .wakeEnabled)
             )
         case .ping:
             self = .ping
@@ -78,6 +87,9 @@ public enum PrivilegedRequest: Codable, Equatable {
         case .removeLoginWindow(let forget):
             try container.encode(Kind.removeLoginWindow, forKey: .kind)
             try container.encode(forget, forKey: .forgetIdentity)
+        case .setWakeForNetwork(let enabled):
+            try container.encode(Kind.setWakeForNetwork, forKey: .kind)
+            try container.encode(enabled, forKey: .wakeEnabled)
         case .ping:
             try container.encode(Kind.ping, forKey: .kind)
         }
@@ -103,6 +115,8 @@ public enum PrivilegedReply: Codable, Equatable {
     /// launchd reads the job.
     case installed(helperPublicKey: Data, plistPath: String)
     case removed
+    /// The setting now has this value.
+    case wakeForNetwork(enabled: Bool)
     case pong(version: String)
     case failed(message: String)
 
@@ -112,11 +126,13 @@ public enum PrivilegedReply: Codable, Equatable {
         case plistPath
         case version
         case message
+        case wakeEnabled
     }
 
     private enum Kind: String, Codable {
         case installed
         case removed
+        case wakeForNetwork
         case pong
         case failed
     }
@@ -131,6 +147,10 @@ public enum PrivilegedReply: Codable, Equatable {
             )
         case .removed:
             self = .removed
+        case .wakeForNetwork:
+            self = .wakeForNetwork(
+                enabled: try container.decode(Bool.self, forKey: .wakeEnabled)
+            )
         case .pong:
             self = .pong(version: try container.decode(String.self, forKey: .version))
         case .failed:
@@ -147,6 +167,9 @@ public enum PrivilegedReply: Codable, Equatable {
             try container.encode(path, forKey: .plistPath)
         case .removed:
             try container.encode(Kind.removed, forKey: .kind)
+        case .wakeForNetwork(let enabled):
+            try container.encode(Kind.wakeForNetwork, forKey: .kind)
+            try container.encode(enabled, forKey: .wakeEnabled)
         case .pong(let version):
             try container.encode(Kind.pong, forKey: .kind)
             try container.encode(version, forKey: .version)
