@@ -95,6 +95,10 @@ fn windows_backends() -> Backends {
         input: Arc::new(WindowsInput),
         audio: Some(Arc::new(WindowsAudio)),
         clipboard: Arc::new(WindowsClipboard),
+        // Plan 06 M6: the shared receiver is ready, the Windows sink
+        // (`CREATE_NEW` + `FILE_FLAG_OPEN_REPARSE_POINT` + Mark of the Web) is
+        // not written yet, so this host advertises no `files`.
+        files: None,
         advertiser: Some(Arc::new(WindowsAdvertiser::new())),
         clock: Arc::new(WindowsClock),
         prompter: Arc::new(WindowsPrompter),

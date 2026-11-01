@@ -191,12 +191,78 @@ pub fn capabilities_packet_with_display_name(
     opus: bool,
     display_name: &str,
 ) -> alloc::vec::Vec<u8> {
+    capabilities_packet_with_files(width, height, audio, opus, display_name, None)
+}
+
+/// The `files` object a host adds when it accepts file transfers.
+///
+/// The numbers are the owner-approved limits from plan 06 section C; the field
+/// names are what a viewer reads (`"files": {"version": 1, ...}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FilesCapability {
+    /// File-transfer protocol version this host speaks.
+    pub version: u8,
+    /// Largest single file in bytes.
+    pub max_file_bytes: u64,
+    /// Largest sum of all files in one transfer.
+    pub max_transfer_bytes: u64,
+    /// Most files in one offer.
+    pub max_files: u16,
+    /// Largest `fileData` body.
+    pub chunk: u32,
+    /// Credit window: bytes the viewer may have in flight.
+    pub window: u32,
+}
+
+impl FilesCapability {
+    /// The capability matching a receiver's limits.
+    #[must_use]
+    pub const fn from_limits(limits: crate::files::FileLimits) -> Self {
+        Self {
+            version: 1,
+            max_file_bytes: limits.max_file_bytes,
+            max_transfer_bytes: limits.max_transfer_bytes,
+            max_files: limits.max_files,
+            chunk: limits.chunk,
+            window: limits.window,
+        }
+    }
+
+    /// The JSON object, with the key order the document has always used.
+    #[must_use]
+    pub fn json(self) -> serde_json::Value {
+        serde_json::json!({
+            "version": self.version,
+            "maxFileBytes": self.max_file_bytes,
+            "maxTransferBytes": self.max_transfer_bytes,
+            "maxFiles": self.max_files,
+            "chunk": self.chunk,
+            "window": self.window,
+        })
+    }
+}
+
+/// Capabilities JSON with an optional `files` object.
+///
+/// Without `files` the bytes are exactly [`capabilities_packet_with_display_name`]'s,
+/// so hosts that do not take files stay byte-identical. With it, one extra
+/// object appears between `displays` and `frameRateControl` (the document's
+/// keys are sorted), and every existing key keeps its value.
+#[must_use]
+pub fn capabilities_packet_with_files(
+    width: u16,
+    height: u16,
+    audio: bool,
+    opus: bool,
+    display_name: &str,
+    files: Option<FilesCapability>,
+) -> alloc::vec::Vec<u8> {
     let codecs: &[&str] = match (audio, opus) {
         (true, true) => &["pcm", "opus"],
         (true, false) => &["pcm"],
         (false, _) => &[],
     };
-    let features = serde_json::json!({
+    let mut features = serde_json::json!({
         "version": 1,
         "audio": audio,
         "audioCodecs": codecs,
@@ -210,6 +276,9 @@ pub fn capabilities_packet_with_display_name(
         "frameRateControl": true,
         "heartbeat": true,
     });
+    if let (Some(files), Some(map)) = (files, features.as_object_mut()) {
+        map.insert(alloc::string::String::from("files"), files.json());
+    }
     let payload = serde_json::to_vec(&features).unwrap_or_default();
     crate::header::packet(
         crate::header::PacketType::Capabilities.wire_id(),
@@ -300,5 +369,56 @@ mod tests {
         .expect("fits");
         assert_eq!(packet.len(), HEADER_SIZE + payload_len);
         assert!(payload_len < MAX_OYN1_PAYLOAD);
+    }
+
+    #[test]
+    fn the_files_object_is_added_only_when_offered() {
+        let without = capabilities_packet_with_display_name(1920, 1080, true, true, "Mac");
+        let with = capabilities_packet_with_files(
+            1920,
+            1080,
+            true,
+            true,
+            "Mac",
+            Some(FilesCapability::from_limits(
+                crate::files::FileLimits::default(),
+            )),
+        );
+        let text = String::from_utf8(with[HEADER_SIZE..].to_vec()).expect("UTF-8");
+        // The exact object a viewer parses, with the plan's numbers.
+        assert!(
+            text.contains(
+                "\"files\":{\"chunk\":16384,\"maxFileBytes\":4294967296,\"maxFiles\":256,\
+                 \"maxTransferBytes\":17179869184,\"version\":1,\"window\":1048576}"
+            ),
+            "{text}"
+        );
+        // The document's key order is sorted, so `files` sits after `displays`
+        // and before `frameRateControl`.
+        let files_at = text.find("\"files\"").expect("files key");
+        assert!(text[..files_at].ends_with("\"width\":1920}],"));
+        assert!(text[files_at..].contains("\"frameRateControl\":true"));
+
+        // Without the object the document is unchanged byte for byte.
+        let json: serde_json::Value =
+            serde_json::from_slice(&without[HEADER_SIZE..]).expect("JSON");
+        assert!(json.get("files").is_none());
+        assert_ne!(without, with, "the files object is the only difference");
+    }
+
+    #[test]
+    fn the_files_capability_mirrors_the_limits() {
+        let limits = crate::files::FileLimits {
+            max_files: 4,
+            window: 4096,
+            ..crate::files::FileLimits::default()
+        };
+        let capability = FilesCapability::from_limits(limits);
+        assert_eq!(capability.version, 1);
+        assert_eq!(capability.max_files, 4);
+        assert_eq!(capability.window, 4096);
+        assert_eq!(capability.chunk, limits.chunk);
+        assert_eq!(capability.max_file_bytes, limits.max_file_bytes);
+        assert_eq!(capability.max_transfer_bytes, limits.max_transfer_bytes);
     }
 }

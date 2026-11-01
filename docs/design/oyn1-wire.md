@@ -77,7 +77,22 @@ de-duplication. Non-zero values and wraparound are valid.
 | 14 | `clipboard` | either | section 3.13 |
 | 15 | `notice` | host → client | section 3.14 |
 | 16 | `gamepad` | client → host | section 3.15 |
+| 17 | `trust` | either | one signed trust record |
+| 18 | `approvalRequest` | host → device | one approval request |
+| 19 | `approval` | device → host | one signed approval |
+| 20 | `fileOffer` | viewer → host | section 3.16 |
+| 21 | `fileReply` | host → viewer | section 3.16 |
+| 22 | `fileData` | viewer → host | section 3.16 |
+| 23 | `fileCredit` | host → viewer | section 3.16 |
+| 24 | `fileCancel` | either | section 3.16 |
+| 25 | `fileDone` | host → viewer | section 3.16 |
 | other | unknown | — | section 2.3 |
+
+Types 17–19 carry signed trust records and approvals (plan 03); 20–25 are the
+file transfer of plan 06 section C. A host advertises 20–25 only by adding a
+`files` object to its capabilities document (section 3.11); a viewer that does
+not see that object MUST NOT send any of them. A host that receives one anyway
+ignores it, like any other unknown type.
 
 ### 2.3 Unknown types and forward compatibility
 
@@ -322,6 +337,21 @@ contains `version:1`, `audio:Bool`, `clipboard:Bool`,
 the display list to 32 entries. A receiver that sees more than 32 KiB drops the
 packet and keeps the connection.
 
+An optional `files` object enables the file transfer of section 3.16:
+
+```json
+"files": {"version": 1, "maxFileBytes": 4294967296,
+          "maxTransferBytes": 17179869184, "maxFiles": 256,
+          "chunk": 16384, "window": 1048576}
+```
+
+Every field is required inside the object; `version` is `1`. A host sends it
+only to a viewer it will actually accept files from — a mutually authenticated
+device whose trust record grants the `files` permission, and (once the host has
+that prompt) a one-off visitor already allowed control. It is never sent on an
+unauthenticated connection, and never when the session is watch-only. A viewer
+that does not see the object must not send types 20–25.
+
 ### 3.12 `audio` (type 13)
 
 Common 16-byte header:
@@ -378,6 +408,46 @@ Payload length is exactly 13; longer payloads are accepted and the tail ignored.
 A host that does not implement gamepads ignores the type, exactly like any other
 unknown type. It must not close the connection.
 
+### 3.16 `fileOffer`, `fileReply`, `fileData`, `fileCredit`, `fileCancel`, `fileDone` (types 20–25)
+
+Plan 06 section C. All integers are big-endian; every payload is behind the
+standard 16-byte header.
+
+| Type | Name | Direction | Payload |
+| --- | --- | --- | --- |
+| 20 | `fileOffer` | viewer → host | `transfer_id u32, file_count u16, total_bytes u64`, then `file_count` × (`size u64, name_len u16, name[name_len]`) |
+| 21 | `fileReply` | host → viewer | `transfer_id u32, status u8, credit u32` (exactly 9 bytes) |
+| 22 | `fileData` | viewer → host | `transfer_id u32, file_index u16, offset u64, bytes[1..=chunk]` |
+| 23 | `fileCredit` | host → viewer | `transfer_id u32, credit u32` (exactly 8 bytes) |
+| 24 | `fileCancel` | either | `transfer_id u32, reason u8` (exactly 5 bytes) |
+| 25 | `fileDone` | host → viewer | `transfer_id u32, status u8, saved_count u16` (exactly 7 bytes) |
+
+`fileReply.status`: `0` accepted, `1` declined, `2` no permission, `3` too
+large, `4` no space, `5` bad name, `6` busy. `fileCancel.reason`: `0` user,
+`1` error, `2` disconnect. `fileDone.status`: `0` ok, `1` partial, `2` failed.
+
+Rules:
+
+- One transfer at a time per session; a second `fileOffer` is answered `6`.
+- `name` is a plain basename in NFC: no `/`, `\\`, `:`, NUL or other control
+  character, no leading `.`, not `.` or `..`, at most 255 UTF-8 bytes. Names
+  that collide case-insensitively within one offer are refused (`5`).
+- `total_bytes` must be the sum of the per-file sizes and must not exceed
+  `maxTransferBytes`; one file must not exceed `maxFileBytes`; the offer must
+  not exceed `maxFiles`.
+- A host refuses a transfer that would leave its destination volume below 2 GiB.
+- `fileData` arrives in order: `file_index` is the next index, `offset` equals
+  the bytes already received for it, the body is at most `chunk` bytes and not
+  empty, and `offset + len` never passes the declared size or the outstanding
+  credit. Any violation is `fileCancel(1)` and the partial file is deleted.
+- A file is complete when `offset + len == size`; an empty file completes at
+  the offer.
+- The host grants `credit` in the reply and again in `fileCredit` after bytes
+  are written; the viewer must never have more than `window` bytes in flight.
+- Version 1 has **no checksum**: the control connection is TLS, so every byte
+  is authenticated and ordered end to end. The declared sizes are the
+  consistency check.
+
 ## 4. Limits summary
 
 | Item | Limit |
@@ -399,6 +469,15 @@ unknown type. It must not close the connection.
 | `clipboard` | 65,536 bytes |
 | `notice` | 2,048 bytes |
 | `gamepad` | 13 |
+| `fileOffer` | 14 + `file_count` × (10 + name) |
+| `fileReply` | 9 |
+| `fileData` | 14 + `1..=chunk` |
+| `fileCredit` | 8 |
+| `fileCancel` | 5 |
+| `fileDone` | 7 |
+| file transfer names | 255 UTF-8 bytes |
+| file transfer chunk | 16,384 bytes |
+| file transfer credit window | 1 MiB |
 
 ## 5. Error codes
 

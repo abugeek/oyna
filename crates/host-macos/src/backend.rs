@@ -30,6 +30,7 @@ use crate::audio::MacAudioSource;
 use crate::capture::MacDisplaySource;
 use crate::clipboard::MacClipboard;
 use crate::clock::MacClock;
+use crate::files::MacFileSinks;
 use crate::input::MacInputSource;
 use crate::prompter::{CliPrompter, PromptSwitches};
 use crate::timeline::MediaTimeline;
@@ -62,6 +63,10 @@ pub fn mac_backends_with_audio(
         input,
         audio,
         clipboard: Arc::new(MacClipboard),
+        // Incoming files land in ~/Downloads/Oyna. Advertised only when that
+        // folder can actually be prepared, so a viewer never sees a `files`
+        // capability this Mac cannot honour.
+        files: MacFileSinks::advertised(),
         // No mDNS yet: the shared `mdns-sd` responder registers without error
         // on macOS but publishes nothing — neither the system responder
         // (`dns-sd -B`) nor a second `mdns-sd` browse on the same machine ever

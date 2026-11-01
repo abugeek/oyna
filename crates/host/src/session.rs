@@ -15,9 +15,10 @@ use oyna_device::{ApprovalHub, DeviceRuntime};
 use oyna_protocol::{
     self as protocol, ACK_STATUS_BAD_REQUEST, ACK_STATUS_UNSUPPORTED, AudioMode, CONTROL_AUDIO,
     CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, ControlEvent, FeedbackEvent,
-    GamepadEvent, HEADER_SIZE, Hello, KeyEvent, MouseEvent, NackEvent, TYPE_APPROVAL,
-    TYPE_APPROVAL_REQUEST, TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_GAMEPAD, TYPE_HELLO,
-    TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING, TYPE_TRUST,
+    GamepadEvent, HEADER_SIZE, Hello, KeyEvent, MouseEvent, NackEvent, PacketType, TYPE_APPROVAL,
+    TYPE_APPROVAL_REQUEST, TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_FILE_CANCEL,
+    TYPE_FILE_DATA, TYPE_FILE_OFFER, TYPE_GAMEPAD, TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK,
+    TYPE_PING, TYPE_TRUST,
 };
 use oyna_transport::codec::{self, ClientRequest};
 use oyna_transport::{
@@ -34,6 +35,7 @@ use crate::backend::{
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
 use crate::engine::EngineConfig;
+use crate::files::{SessionFiles, refusal};
 use crate::parameter_sets::{ParameterSetCache, ensure_parameter_sets};
 
 /// The media keys one session may derive from.
@@ -500,13 +502,31 @@ where
             .audio
             .as_ref()
             .is_some_and(|audio| audio.opus_available());
+    // Incoming files: one sink per session, opened before the capabilities are
+    // sent so a destination this Mac cannot use is advertised as "no files"
+    // rather than failing halfway through a transfer.
+    let mut files = if access.files_allowed(Instant::now()) {
+        match backends.files.as_ref() {
+            Some(source) => match source.open() {
+                Ok(sink) => Some(SessionFiles::new(sink)),
+                Err(error) => {
+                    tracing::warn!(%error, "file receiving unavailable for this session");
+                    None
+                }
+            },
+            None => None,
+        }
+    } else {
+        None
+    };
     let capabilities = Capabilities::new(
         u16::try_from(width).unwrap_or(0),
         u16::try_from(height).unwrap_or(0),
         audio_available,
         opus_offered,
         backends.display.display_name(),
-    );
+    )
+    .with_files(files.as_ref().map(SessionFiles::capability));
     if let Err(error) = packet_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "packet_tx.send failed");
     }
@@ -726,6 +746,56 @@ where
                     }
                 }
             }
+            TYPE_FILE_OFFER | TYPE_FILE_DATA | TYPE_FILE_CANCEL => {
+                let allowed = access.files_allowed(Instant::now());
+                let packets = match files.as_mut() {
+                    Some(session) => session.handle(kind, &payload, allowed),
+                    None => refusal(kind, &payload),
+                };
+                for packet in packets {
+                    match packet.kind {
+                        PacketType::FileReply => {
+                            if let Ok(reply) = protocol::FileReply::decode(&packet.payload) {
+                                tracing::info!(
+                                    %peer,
+                                    transfer = reply.transfer_id,
+                                    status = reply.status,
+                                    credit = reply.credit,
+                                    "file offer answered"
+                                );
+                            }
+                        }
+                        PacketType::FileDone => {
+                            if let Ok(done) = protocol::FileDone::decode(&packet.payload) {
+                                let names = files
+                                    .as_ref()
+                                    .map(|session| session.saved_names().to_vec())
+                                    .unwrap_or_default();
+                                // Transfer id, status and counts only: names
+                                // never reach a log line (plan 06 security
+                                // checklist), but the observer is in-process.
+                                tracing::info!(
+                                    %peer,
+                                    transfer = done.transfer_id,
+                                    status = done.status,
+                                    saved = done.saved_count,
+                                    "file transfer finished"
+                                );
+                                backends
+                                    .observer
+                                    .files_received(peer, done.saved_count, &names);
+                            }
+                        }
+                        PacketType::FileCancel => {
+                            tracing::warn!(%peer, "file transfer cancelled");
+                        }
+                        _ => {}
+                    }
+                    if packet_tx.send(packet.frame()).await.is_err() {
+                        break;
+                    }
+                }
+            }
             TYPE_CLIPBOARD if control => {
                 if payload.len() <= protocol::CLIPBOARD_LIMIT {
                     match String::from_utf8(payload) {
@@ -861,6 +931,11 @@ where
     audio_stop.store(true, Ordering::Relaxed);
     if let Some(audio) = audio_capture {
         audio.stop();
+    }
+    // A transfer that was still running when the session ended: delete the
+    // partial file now, and again through the sink's `Drop` if this is skipped.
+    if let Some(files) = files.as_mut() {
+        files.abort();
     }
     input.release_all();
     writer.abort();

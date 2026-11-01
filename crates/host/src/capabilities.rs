@@ -5,7 +5,7 @@
 //! the exact JSON so a refactor cannot quietly change a key, an order or a
 //! value the viewers parse.
 
-use oyna_protocol::capabilities_packet_with_display_name;
+use oyna_protocol::{FilesCapability, capabilities_packet_with_files};
 
 /// Display name the Windows host advertises; the JSON key viewers read.
 pub const WINDOWS_DISPLAY_NAME: &str = "Windows desktop";
@@ -25,10 +25,13 @@ pub struct Capabilities {
     /// assumed, because it used to be hardcoded to the Windows wording and a
     /// Mac viewer showed "Windows desktop".
     pub display_name: &'static str,
+    /// The `files` object, when this viewer may send files. `None` means the
+    /// viewer must not send a single file packet.
+    pub files: Option<FilesCapability>,
 }
 
 impl Capabilities {
-    /// Builds the capabilities for one session.
+    /// Builds the capabilities for one session, without file receiving.
     #[must_use]
     pub const fn new(
         width: u16,
@@ -43,18 +46,30 @@ impl Capabilities {
             audio,
             opus,
             display_name,
+            files: None,
         }
+    }
+
+    /// Adds (or removes) the `files` object.
+    ///
+    /// A host only sets this for a viewer that passed the file-permission
+    /// check, so the capability is the same decision as the receiver.
+    #[must_use]
+    pub const fn with_files(mut self, files: Option<FilesCapability>) -> Self {
+        self.files = files;
+        self
     }
 
     /// The complete OYN1 capabilities packet, header included.
     #[must_use]
     pub fn packet(self) -> Vec<u8> {
-        capabilities_packet_with_display_name(
+        capabilities_packet_with_files(
             self.width,
             self.height,
             self.audio,
             self.opus,
             self.display_name,
+            self.files,
         )
     }
 

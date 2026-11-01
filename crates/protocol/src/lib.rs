@@ -14,13 +14,17 @@
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
-#[cfg(test)]
+// `std` is needed only by the Unix file sink (`files::fs_unix`) and by tests;
+// the codecs and the sans-IO receiver stay alloc-only. A host without std
+// builds this crate with `default-features = false`.
+#[cfg(any(test, feature = "std"))]
 extern crate std;
 
 pub mod audio;
 pub mod capabilities;
 pub mod clipboard;
 pub mod control;
+pub mod files;
 pub mod header;
 pub mod hello;
 pub mod input;
@@ -35,9 +39,9 @@ pub use audio::{
     AudioMode, audio_packet, opus_audio_packet, opus_frames,
 };
 pub use capabilities::{
-    AckUplinkFlags, HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_UDP, HELLO_SESSION_KEYS, HelloFlags,
-    MouseButtons, SESSION_KEYS, UPLINK_NACK, VIDEO_FLAG_KEYFRAME, VideoFlags, capabilities_packet,
-    capabilities_packet_with_display_name,
+    AckUplinkFlags, FilesCapability, HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_UDP, HELLO_SESSION_KEYS,
+    HelloFlags, MouseButtons, SESSION_KEYS, UPLINK_NACK, VIDEO_FLAG_KEYFRAME, VideoFlags,
+    capabilities_packet, capabilities_packet_with_display_name, capabilities_packet_with_files,
 };
 pub use clipboard::{CLIPBOARD_LIMIT, NOTICE_LIMIT, clipboard_packet, notice_packet};
 pub use control::{
@@ -46,12 +50,20 @@ pub use control::{
     ControlCommand, ControlEvent, FeedbackEvent, NackEvent, control_packet, feedback_packet,
     nack_packet, nack_payload,
 };
+pub use files::{
+    CancelReason, DEFAULT_CHUNK_BYTES, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_FILES,
+    DEFAULT_MAX_TRANSFER_BYTES, DEFAULT_WINDOW_BYTES, DoneStatus, FileData, FileDone, FileLimits,
+    FileOffer, FileReceiver, FileReply, FileSink, MAX_NAME_BYTES, MIN_FREE_AFTER_TRANSFER,
+    NameError, OfferedFile, OutPacket, ReplyStatus, SinkError,
+};
 pub use header::{
     Frame, HEADER_SIZE, MAGIC, MAX_OYN1_PAYLOAD, PacketHeader, PacketType, TYPE_ACK, TYPE_APPROVAL,
     TYPE_APPROVAL_REQUEST, TYPE_AUDIO, TYPE_CAPABILITIES, TYPE_CLIPBOARD, TYPE_CONTROL,
-    TYPE_FEEDBACK, TYPE_GAMEPAD, TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_NOTICE,
-    TYPE_PING, TYPE_PONG, TYPE_TIMING, TYPE_TRUST, TYPE_VIDEO, decode_frame, decode_frame_exact,
-    decode_header, encode_frame, encode_frame_raw, encode_frame_with_header, encode_into, packet,
+    TYPE_FEEDBACK, TYPE_FILE_CANCEL, TYPE_FILE_CREDIT, TYPE_FILE_DATA, TYPE_FILE_DONE,
+    TYPE_FILE_OFFER, TYPE_FILE_REPLY, TYPE_GAMEPAD, TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK,
+    TYPE_NOTICE, TYPE_PING, TYPE_PONG, TYPE_TIMING, TYPE_TRUST, TYPE_VIDEO, decode_frame,
+    decode_frame_exact, decode_header, encode_frame, encode_frame_raw, encode_frame_with_header,
+    encode_into, packet,
 };
 pub use hello::{
     ACK_STATUS_BAD_REQUEST, ACK_STATUS_BUSY, ACK_STATUS_UNSUPPORTED, HELLO_ACK_UPLINK_OFFSET,

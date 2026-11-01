@@ -68,6 +68,13 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [ ] | 03-M5..M7 WinUI shell | | |
 | [ ] | 03-M8 Velopack | | |
 
+## Stage 6 — input, clipboard and file drop (06)
+
+| Status | Milestone | Commit | Note |
+|---|---|---|---|
+| [~] | 06-M3 `crates/protocol::files` | | Codecs for OYN1 types 20–25 (`fileOffer`, `fileReply`, `fileData`, `fileCredit`, `fileCancel`, `fileDone`), name validation (basename only, NFC, 255 bytes, case-insensitive collisions), the sans-IO `FileReceiver` (ordering, credit window, zero-length files, cancel/abort) and the `UnixFileSink` (`openat` + `O_NOFOLLOW`, `linkat` so nothing is overwritten, `com.apple.quarantine`, `Drop` deletes a partial). `cargo test -p oyna-protocol`: 107 lib + 6 vectors. **Not done:** `FileSender` (viewer side, plan 06 M5), the fuzz target. |
+| [~] | 06-M4 Unix sink + host wiring | | The engine advertises `files` (only for a paired device whose trust record grants `Permissions::FILES`), drives `FileReceiver` in the session loop for types 20/22/24, answers `fileReply`/`fileCredit`/`fileDone`, refuses an offer from a watch-only or unentitled viewer with `noPermission`, and aborts the partial at session end. `Backends.files` is a `FileSinkSource` seam; the Mac implementation writes to `~/Downloads/Oyna` (`0700`) and `crates/host-macos/tests/file_drop.rs` proves byte-identical delivery over real device TLS into a tempdir, duplicate naming, hostile names, an interrupted transfer with no partial, `noPermission` for a device without `files`, and cancel. **Not done:** the Mac banner / notification UI (needs `host-ffi`, plan 06 M4's "banner + notification"), the one-off visitor prompt (see below), the Windows sink (M6, `files: None` on that host). |
+
 ## Mobile clients (parallel, not part of a milestone)
 
 | Status | Item | Note |
@@ -88,6 +95,82 @@ hardware or the owner · `[-]` dropped by owner decision.
 - PC `gh` token invalid; source is synced from this Mac instead of GitHub.
 
 ## Session log
+
+### 2026-11-01 (branch `m4-file-drop`)
+
+File drop, host side: OYN1 types 20–25 and the Mac destination. A viewer can now
+hand this Mac files, and a viewer that may not is refused before a single byte
+touches the disk.
+
+- **Protocol** (`crates/protocol/src/files/`): codecs for `fileOffer`,
+  `fileReply`, `fileData`, `fileCredit`, `fileCancel`, `fileDone` (all
+  big-endian behind the standard 16-byte header, fixed-length replies, trailing
+  bytes rejected); name validation (basename only, `.`/`..`, `/` `\` `:`, NUL
+  and control characters, leading `.`, 255 UTF-8 bytes, NFC, case-insensitive
+  duplicates within one offer); the sans-IO `FileReceiver` (one transfer per
+  session, strict index/offset order, chunk and credit limits, zero-length files
+  at the offer, credit returned after the write, cancel/abort —
+  `on_packet(type, payload, &mut dyn FileSink) -> Vec<OutPacket>`); and
+  `files::fs_unix` (`UnixFileSink` over `rustix`, no `unsafe`: directory fd,
+  `openat` + `O_NOFOLLOW` + `O_EXCL` + `0600`, `linkat` to the final name so
+  nothing is ever replaced, `fsync`, `com.apple.quarantine`, `Drop` deletes an
+  unfinished partial, `fstatvfs` for the free-space floor). The crate keeps its
+  `no_std` build: `--no-default-features` compiles without `std` or `rustix`.
+- **Host** (`crates/host/src/files.rs`, `session.rs`): the engine opens one sink
+  per session before the capabilities, advertises
+  `"files":{"version":1,"maxFileBytes":4294967296,"maxTransferBytes":17179869184,"maxFiles":256,"chunk":16384,"window":1048576}`
+  only when the viewer may write, drives the receiver for types 20/22/24,
+  answers with 21/23/25, and aborts the partial at session end. `HostObserver`
+  gained `files_received(peer, saved, names)` for the banner. Logs carry the
+  transfer id, status and counts, never a name or a path.
+- **Permission**: `ViewerAccess` gained `files`/`files_allowed`, set from
+  `Permissions::FILES` for a mutually authenticated device session only.
+  Legacy pairing, plain connections and one-off visitors get no `files`
+  capability, and an offer from a watch-only or unentitled viewer is answered
+  `noPermission` (status 2) with no sink opened. A device with `files` but
+  without `control` arrives watch-only and is refused too.
+- **Mac** (`crates/host-macos/src/files.rs`): `MacFileSinks` writes to
+  `~/Downloads/Oyna` (created `0700`), advertised only when that folder can be
+  prepared; `--mock-stream` and the rig tests point it at a tempdir instead.
+- **Judgement calls on plan gaps**: v1 carries **no checksum** — the plan's
+  "Integrity" line says TLS authenticates every byte, so the test compares an
+  FNV-1a of the sent and saved bytes instead (the report lists this); the final
+  name is taken with `linkat`+`unlinkat` rather than `renameat`, which is the
+  same result with the kernel, not a check, guaranteeing no overwrite; the
+  partial name truncates a 255-byte name on a character boundary so
+  `.<name>.oynapart-<id>` fits `NAME_MAX`; credit is returned when half the
+  window has been written (or at the end) instead of one packet per chunk; a
+  `fileData` for an unknown or stale `transfer_id` is ignored rather than
+  cancelled, because there is nothing to clean up; a malformed offer is answered
+  `declined`.
+- **Not done here**: one-off visitors are never offered files, because plan 06
+  requires a per-transfer prompt through `HostPrompter` ("<visitor> wants to
+  send 2 files…", 25 s then declined) that this branch does not implement — the
+  safe default is to refuse. The banner/notification UI needs `host-ffi`
+  (09-M6). No Windows sink (M6), no `FileSender`/viewer side (M5), no fuzz
+  target.
+
+Verified without a display: `cargo test -p oyna-protocol` (107 lib + 6
+vectors), `cargo test -p oyna-host-macos` (70 lib + 12 CLI + 3 audio + 1 device
+TLS + 1 file drop + 2 serve loop), `cargo test -p oyna-host-engine` (29, five of
+them new file-transfer session tests), and the whole workspace suite (39
+suites). The new `crates/host-macos/tests/file_drop.rs` pairs two temporary
+device identities over real TLS and proves: a 600 KB file lands byte-identical
+with credit flowing mid-transfer; the same name twice lands as
+`report (2).pdf`; `../../etc/passwd`, an absolute path and a 300-byte name are
+refused with `badName` with nothing created; a disconnect mid-transfer leaves
+neither a partial nor a final file; a device without `files` gets no capability
+and `noPermission`; and a viewer cancel deletes the partial.
+
+Not verified: a real Windows PC → Mac mini drop (needs the viewer side, M5),
+the Mac banner, Finder's display of the quarantine attribute on a signed app,
+and the Windows host (its sink is M6; it advertises `files: None`).
+
+One observation for the next viewer milestone: the host has a single writer
+queue, so a client that stops reading while it sends stalls the host's next
+credit `send` behind video and the drop pauses until it reads again. A real
+viewer's priority writer reads continuously (the test helper does too); if the
+viewer work finds it worth its own queue, that belongs with the M5 writer.
 
 ### 2026-11-01 (branch `m3-host-audio`)
 
@@ -220,6 +303,9 @@ now granted. The app starts by `launchd`, captures, advertises and listens on
 | Rust tests | `cargo test --workspace --exclude oyna-tauri --exclude oyna-e2e-tests` | 32 suites pass |
 | Rust lints | `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | pass |
 | Mac host serving, no display | `cargo test -p oyna-host-macos` | 86 pass (68 lib + 12 CLI + 3 audio wire + 2 session loop + 1 device TLS) |
+| File drop, protocol | `cargo test -p oyna-protocol` | 107 pass, including the codec goldens, the name table (traversal, NUL, RTL/leading dot, NFC/NFD, 255 bytes), ordering and credit violations, and the Unix sink (symlink destination, symlink at the target name, duplicate naming, abort and `Drop` leave no partial, quarantine xattr, `0700`/`0600`) |
+| File drop, host over TLS | `cargo test -p oyna-host-macos --test file_drop` | 600 KB byte-identical (FNV-1a) with mid-transfer credit; `report (2).pdf` on a duplicate; `badName` for traversal/absolute/300-byte names with nothing written; no partial after a disconnect; no `files` capability and `noPermission` for a device without the permission; cancel leaves nothing |
+| File drop, session | `cargo test -p oyna-host-engine` | 29 pass (five new: permitted transfer, watch-only refusal, missing permission, hostile names, busy, cancel) |
 | Mac host audio, no display | `cargo test -p oyna-host-macos --test audio_wire` | capabilities `"audio":true`/`["pcm","opus"]`; 25 Opus packets decode to 960-frame, non-silent tone packets on a 20 ms grid at 194 kbps; PCM bodies 3840 B, peak 9830/32767; mute stops audio and video continues; a failing audio source advertises `"audio":false` and still streams video |
 | Mac host audio, wire probe | `oyna-host --port 5917 --mock-stream /tmp/oyn-clip.h264` + `scripts/oyn1-probe.py --port 5917 --audio opus` (and `pcm`) | Opus 10 packets 470-790 B, rate 48000, 2 ch, parameter 960, step 20000 µs; PCM 20 packets, 3840 B each, peak 9830/32767; audio PTS 220 ms when video PTS was 166 ms, both from zero |
 | Mac host audio, real OS capture | `oyna-host --audiotest --seconds 3` | **not run:** `no displays found` — this Mac has no display attached, so ScreenCaptureKit has no content to filter. Needs one unlocked run on the Mac mini |
