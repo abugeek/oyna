@@ -1,7 +1,7 @@
 //! OynaStream host discovery (Bonjour mDNS + /24 port probe) with a local loopback guard.
 
 pub mod advertiser;
-pub use advertiser::HostAdvertiser;
+pub use advertiser::{Advertisement, HostAdvertiser, TXT_VERSION};
 
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream as StdTcpStream, UdpSocket};
@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mdns_sd::{ServiceDaemon, ServiceEvent};
+use oyna_core::{neutral_label, rid_from_hex};
 use serde::{Deserialize, Serialize};
 
 pub const OYNA_MDNS_SERVICE: &str = "_oyna._tcp.local.";
@@ -167,34 +168,107 @@ pub fn pick_primary_ip(addrs: &[IpAddr]) -> Option<IpAddr> {
     addrs.first().copied()
 }
 
-/// A Mac running the OynaStream host, as advertised over Bonjour.
+/// A host running OynaStream, as advertised over Bonjour.
+///
+/// Plan 14 section A trimmed the advertisement to what a stranger may know.
+/// The fields that used to come from TXT (`codecs`, `paired`, `features`) are
+/// kept so existing consumers compile, but a modern host advertises none of
+/// them and they stay empty; the handshake is where they are learned. `name`
+/// is the neutral label ("Computer · 7F2K") whenever the host publishes a
+/// `rid`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OynaHost {
+    /// A neutral label, never the owner's machine name.
     pub name: String,
     pub ip: String,
     pub port: u16,
+    /// Always empty from a plan 14 host: codecs come from the capabilities
+    /// document after the handshake.
     #[serde(default)]
     pub codecs: Vec<String>,
-    /// `pinned-tls13` for a paired host, `legacy` for a plaintext host.
+    /// `pinned-tls13` or `legacy` when an old host still advertises it;
+    /// `unknown` otherwise, because mDNS no longer says. The handshake decides.
     #[serde(default)]
     pub security: String,
     /// The TXT `role` value: `host` for an ordinary host, `loginwindow` for
     /// the login-window helper, `unknown` for a host found only by the TCP
-    /// fallback (which cannot read TXT). Plan 14 PR2 adds the key to the Swift
-    /// advertiser; until then every mDNS host reads as `host`.
+    /// fallback (which cannot read TXT).
     #[serde(default = "default_role")]
     pub role: String,
-    /// Convenience flag derived from `security`.
+    /// Convenience flag derived from `security`. Never set from a plan 14
+    /// advertisement; it no longer says whether pairing is required.
     #[serde(default)]
     pub paired: bool,
-    /// Advertised feature names such as `audio`, `clipboard`, and `displays`.
+    /// Always empty from a plan 14 host: capabilities are learned after the
+    /// handshake, and inventing them here would be a claim the scan cannot
+    /// support.
     #[serde(default)]
     pub features: Vec<String>,
+    /// Today's resolvable id as 16 lowercase hex characters (plan 14 A). A
+    /// trusted viewer compares it with today's and yesterday's value for every
+    /// device it trusts; a stranger can only see that it changes daily.
+    #[serde(default)]
+    pub rid: Option<String>,
+    /// The TXT `state` value: `ready` or `busy`. `None` from an old host or
+    /// the TCP fallback.
+    #[serde(default)]
+    pub state: Option<String>,
+    /// The trusted device behind this scan, as 32 hex characters, once
+    /// [`resolve_trusted_hosts`] has matched the `rid`. `None` for a stranger:
+    /// the map from an anonymous advertisement to a named device exists only
+    /// on a device that trusts the host and holds its advertising key.
+    ///
+    /// The advertising key itself is deliberately **not** on this value: it
+    /// must never reach a serialized scan, a log or another app's UI.
+    #[serde(default)]
+    pub device_id: Option<String>,
+}
+
+/// Turns anonymous scans into the names this device already knows (plan 14 A).
+///
+/// For every scan whose `rid` matches today's or yesterday's value for a
+/// trusted device, the neutral "Computer · 7F2K" name is replaced by the name
+/// the person chose for that device, `device_id` is filled for the emblem, and
+/// `paired` becomes true. A stranger's scan is left exactly as it was.
+///
+/// The viewer owns when to call this; the core stores the keys on the device
+/// records (type 29 `ADV_KEY`). Returns whether any scan was resolved.
+pub fn resolve_trusted_hosts(
+    hosts: &mut [OynaHost],
+    devices: &[oyna_core::TrustedDevice],
+    now: std::time::SystemTime,
+) -> bool {
+    let mut resolved = false;
+    for host in hosts {
+        let Some(rid) = host.rid.as_deref().and_then(rid_from_hex) else {
+            continue;
+        };
+        let Some(device) = oyna_core::advertising::resolve(devices, &rid, now) else {
+            continue;
+        };
+        host.name.clone_from(&device.name);
+        host.device_id = Some(device.device_id().to_string());
+        host.paired = true;
+        "trusted-device".clone_into(&mut host.security);
+        resolved = true;
+    }
+    resolved
 }
 
 /// The role of a host that advertises no `role` TXT key.
 fn default_role() -> String {
     "host".to_owned()
+}
+
+/// The name a stranger sees for this scan.
+///
+/// A host that publishes a `rid` gets the neutral "Computer · 7F2K" label:
+/// the scanner cannot know the platform from an anonymous advertisement, and
+/// guessing "Mac" from the role would be a lie. An old host has no `rid`, so
+/// its instance name is all there is (plan 14 calls that out: old builds leak).
+fn scanned_name(rid: Option<&[u8; oyna_core::RID_LEN]>, instance: &str) -> String {
+    rid.map_or_else(|| instance.to_owned(), |rid| neutral_label("Computer", rid))
 }
 
 /// Browses `_oyna._tcp`, the service OynaStream hosts advertise.
@@ -230,54 +304,41 @@ pub fn scan_oyna_hosts(timeout_ms: u64) -> Vec<OynaHost> {
                 continue;
             }
 
-            let name = info
-                .get_property_val_str("name")
-                .filter(|name| !name.is_empty())
-                .map_or_else(
-                    || clean_service_fullname(info.get_fullname()),
-                    str::to_string,
-                );
-            let codecs: Vec<String> = info
-                .get_property_val_str("codec")
-                .map(|value| {
-                    value
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|codec| !codec.is_empty())
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
+            // Plan 14 A: `rid` is the only identity an advertisement carries.
+            // The label is derived from it, so a stranger and the host agree
+            // on the code without a second TXT key.
+            let rid = info.get_property_val_str("rid").and_then(rid_from_hex);
+            let name = scanned_name(rid.as_ref(), &clean_service_fullname(info.get_fullname()));
+            // An old host may still advertise `security`; a plan 14 host does
+            // not, and the scan must not pretend to know. The handshake decides.
             let security = info
                 .get_property_val_str("security")
-                .unwrap_or("legacy")
+                .unwrap_or("unknown")
                 .to_string();
             let role = info
                 .get_property_val_str("role")
                 .filter(|role| !role.is_empty())
                 .unwrap_or("host")
                 .to_string();
-            let features = info
-                .get_property_val_str("features")
-                .map(|value| {
-                    value
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|feature| !feature.is_empty())
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
+            let state = info
+                .get_property_val_str("state")
+                .filter(|state| !state.is_empty())
+                .map(str::to_string);
 
             hosts.push(OynaHost {
                 name,
                 ip,
                 port,
-                codecs,
+                // Codecs and features are learned after the handshake; the
+                // advertisement no longer carries them.
+                codecs: Vec::new(),
                 paired: security == "pinned-tls13",
                 security,
                 role,
-                features,
+                features: Vec::new(),
+                rid: rid.map(|rid| oyna_core::rid_hex(&rid)),
+                state,
+                device_id: None,
             });
         }
     }
@@ -348,6 +409,9 @@ fn probe_oyna_ports(local_ips: &HashSet<IpAddr>, existing: &[OynaHost]) -> Vec<O
                             role: "unknown".to_string(),
                             paired: false,
                             features: Vec::new(),
+                            rid: None,
+                            state: None,
+                            device_id: None,
                         });
                     }
                 }
@@ -407,5 +471,82 @@ mod tests {
     fn a_host_without_a_txt_role_reads_as_host() {
         assert_eq!(default_role(), "host");
         assert_eq!(clean_service_fullname("Mac._oyna._tcp.local"), "Mac");
+    }
+
+    #[test]
+    fn a_scanned_host_with_a_rid_gets_a_neutral_name() {
+        let rid = [0xaa, 0xc3, 0xf0, 0, 0, 0, 0, 0];
+        // The instance name is ignored when the rid is present: a stranger
+        // cannot know the platform, so the label is "Computer", not "Mac".
+        assert_eq!(
+            scanned_name(Some(&rid), "abdullahs-mac-mini"),
+            "Computer \u{b7} NB1Z"
+        );
+        // An old host has no rid; its instance name is all there is.
+        assert_eq!(
+            scanned_name(None, "abdullahs-mac-mini"),
+            "abdullahs-mac-mini"
+        );
+    }
+
+    #[test]
+    fn a_trusted_rid_turns_a_neutral_scan_into_the_real_name() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let key = oyna_core::AdvertisingKey::from_bytes([9u8; oyna_core::ADVERTISING_KEY_LEN]);
+        let now = UNIX_EPOCH + Duration::from_hours(20_000 * 24);
+        let rid = key.today(now).bytes;
+        let device = oyna_core::TrustedDevice {
+            public_key: [7u8; oyna_core::PUBLIC_KEY_LEN],
+            name: "Mac mini".to_owned(),
+            platform: oyna_core::Platform::MacOs,
+            kind: oyna_core::DeviceKind::Personal,
+            permissions: oyna_core::Permissions::ALL_PERSONAL,
+            added_at: 0,
+            introduced_by: None,
+            wake: None,
+            adv_key: Some(*key.as_bytes()),
+        };
+        let neutral = OynaHost {
+            name: neutral_label("Computer", &rid),
+            ip: "192.0.2.10".to_owned(),
+            port: 5901,
+            codecs: Vec::new(),
+            security: "unknown".to_owned(),
+            role: "host".to_owned(),
+            paired: false,
+            features: Vec::new(),
+            rid: Some(oyna_core::rid_hex(&rid)),
+            state: Some("ready".to_owned()),
+            device_id: None,
+        };
+
+        // A viewer that does not trust the host keeps the neutral label.
+        let mut hosts = vec![neutral.clone()];
+        assert!(!resolve_trusted_hosts(&mut hosts, &[], now));
+        assert_eq!(hosts[0].name, neutral.name);
+        assert!(hosts[0].device_id.is_none());
+
+        // A viewer holding the host's advertising key shows the real name and
+        // the device id the emblem is drawn from.
+        assert!(resolve_trusted_hosts(
+            &mut hosts,
+            std::slice::from_ref(&device),
+            now
+        ));
+        assert_eq!(hosts[0].name, "Mac mini");
+        assert_eq!(
+            hosts[0].device_id.as_deref(),
+            Some(device.device_id().to_string().as_str())
+        );
+        assert!(hosts[0].paired);
+    }
+
+    #[test]
+    fn the_rid_hex_parses_the_way_the_advertiser_writes_it() {
+        let rid = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x7f];
+        assert_eq!(oyna_core::rid_hex(&rid), "001122334455667f");
+        assert_eq!(rid_from_hex("001122334455667f"), Some(rid));
+        assert_eq!(rid_from_hex("nope"), None);
     }
 }

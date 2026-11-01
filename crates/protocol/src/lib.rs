@@ -20,6 +20,7 @@ extern crate alloc;
 #[cfg(any(test, feature = "std"))]
 extern crate std;
 
+pub mod adv_key;
 pub mod audio;
 pub mod capabilities;
 pub mod clipboard;
@@ -46,6 +47,7 @@ pub use streams::{
     StreamCloseReason, StreamOpen, StreamStatus,
 };
 
+pub use adv_key::{ADV_KEY_LEN, adv_key_packet, decode_adv_key};
 pub use audio::{
     AUDIO_ENCODING_OPUS, AUDIO_ENCODING_PCM, AUDIO_HEADER_SIZE, AudioEncoding, AudioHeader,
     AudioMode, audio_packet, opus_audio_packet, opus_frames,
@@ -71,12 +73,12 @@ pub use files::{
     NameError, OfferedFile, OutPacket, ReplyStatus, SinkError,
 };
 pub use header::{
-    Frame, HEADER_SIZE, MAGIC, MAX_OYN1_PAYLOAD, PacketHeader, PacketType, TYPE_ACK, TYPE_APPROVAL,
-    TYPE_APPROVAL_REQUEST, TYPE_AUDIO, TYPE_CAPABILITIES, TYPE_CLIPBOARD, TYPE_CONTROL,
-    TYPE_FEEDBACK, TYPE_FILE_CANCEL, TYPE_FILE_CREDIT, TYPE_FILE_DATA, TYPE_FILE_DONE,
-    TYPE_FILE_OFFER, TYPE_FILE_REPLY, TYPE_GAMEPAD, TYPE_HELLO, TYPE_INPUT_SEQ, TYPE_KEY,
-    TYPE_MOUSE, TYPE_NACK, TYPE_NOTICE, TYPE_PING, TYPE_PONG, TYPE_TIMING, TYPE_TRUST, TYPE_VIDEO,
-    decode_frame, decode_frame_exact, decode_header, encode_frame, encode_frame_raw,
+    Frame, HEADER_SIZE, MAGIC, MAX_OYN1_PAYLOAD, PacketHeader, PacketType, TYPE_ACK, TYPE_ADV_KEY,
+    TYPE_APPROVAL, TYPE_APPROVAL_REQUEST, TYPE_AUDIO, TYPE_CAPABILITIES, TYPE_CLIPBOARD,
+    TYPE_CONTROL, TYPE_FEEDBACK, TYPE_FILE_CANCEL, TYPE_FILE_CREDIT, TYPE_FILE_DATA,
+    TYPE_FILE_DONE, TYPE_FILE_OFFER, TYPE_FILE_REPLY, TYPE_GAMEPAD, TYPE_HELLO, TYPE_INPUT_SEQ,
+    TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_NOTICE, TYPE_PING, TYPE_PONG, TYPE_TIMING, TYPE_TRUST,
+    TYPE_VIDEO, decode_frame, decode_frame_exact, decode_header, encode_frame, encode_frame_raw,
     encode_frame_with_header, encode_into, packet,
 };
 pub use hello::{

@@ -40,6 +40,9 @@ pub struct Capabilities {
     /// The `udpInput` object (plan 10). `None` keeps every input event on the
     /// reliable path.
     pub udp_input: Option<UdpInputCapability>,
+    /// Plan 14 PR2: this session will receive the host's advertising key.
+    /// Only a mutually authenticated device session sets it.
+    pub adv_key: bool,
 }
 
 impl Capabilities {
@@ -62,6 +65,7 @@ impl Capabilities {
             multi_display: None,
             wake: None,
             udp_input: None,
+            adv_key: false,
         }
     }
 
@@ -105,6 +109,16 @@ impl Capabilities {
         self
     }
 
+    /// Says this session will receive the advertising key (type 29).
+    ///
+    /// The engine sets this only for a trusted device session; a one-off,
+    /// pinned-code or plain session never sees the object or the packet.
+    #[must_use]
+    pub const fn with_adv_key(mut self, adv_key: bool) -> Self {
+        self.adv_key = adv_key;
+        self
+    }
+
     /// The complete OYN1 capabilities packet, header included.
     #[must_use]
     pub fn packet(&self) -> Vec<u8> {
@@ -119,6 +133,7 @@ impl Capabilities {
                 multi_display: self.multi_display,
                 wake: self.wake.as_deref(),
                 udp_input: self.udp_input,
+                adv_key: self.adv_key,
                 ..CapabilityExtras::default()
             },
         )

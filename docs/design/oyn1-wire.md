@@ -86,6 +86,7 @@ de-duplication. Non-zero values and wraparound are valid.
 | 23 | `fileCredit` | host → viewer | section 3.16 |
 | 24 | `fileCancel` | either | section 3.16 |
 | 25 | `fileDone` | host → viewer | section 3.16 |
+| 29 | `advKey` | host → trusted device | 32-byte advertising key (plan 14) |
 | 31 | `streamOpen` | viewer → host | section 3.17 |
 | 32 | `streamAck` | host → viewer | section 3.17 |
 | 33 | `streamClose` | either | section 3.17 |
@@ -96,6 +97,14 @@ file transfer of plan 06 section C. A host advertises 20–25 only by adding a
 `files` object to its capabilities document (section 3.11); a viewer that does
 not see that object MUST NOT send any of them. A host that receives one anyway
 ignores it, like any other unknown type.
+
+Type 29 `advKey` carries a host's 32-byte advertising key (plan 14 section A)
+to a device that already trusts it, after the signed trust records. Its payload
+is exactly the key; the TLS session is what seals it. A host advertises it by
+adding `{"version": 1}` under `advKey` to its capabilities document, and only
+for a mutually authenticated device session. A one-off, pinned-code or plain
+session never receives it, and a viewer that does not see the capability must
+not wait for it.
 
 Types 31–33 open and close extra display streams on one session (plan 16). A
 host advertises them by adding a `multiDisplay` object to its capabilities:

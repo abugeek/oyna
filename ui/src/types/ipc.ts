@@ -67,13 +67,23 @@ export interface OynaStreamInfo {
 }
 
 export interface OynaHostInfo {
+  /** Neutral label, e.g. "Computer · 7F2K"; never the owner's machine name. */
   name: string;
   ip: string;
   port: number;
+  /** Always empty from a plan 14 host; learned after the handshake. */
   codecs?: string[];
+  /** `unknown` means mDNS no longer says; the handshake decides. */
   security?: string;
   paired?: boolean;
+  /** Always empty from a plan 14 host; learned after the handshake. */
   features?: string[];
+  /** Today's anonymous resolver id, 16 hex characters (plan 14 A). */
+  rid?: string | null;
+  /** `ready` or `busy`; absent from an old host. */
+  state?: string | null;
+  /** Filled once a trusted rid resolves the host; drives the emblem. */
+  deviceId?: string | null;
 }
 
 export interface DisplayInfo {

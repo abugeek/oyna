@@ -300,6 +300,36 @@ public final class CoreDevice: @unchecked Sendable {
         (try? core.trustedDevices())?.first { $0.publicKey == key }
     }
 
+    /// This device's 32-byte advertising key (plan 14 A).
+    ///
+    /// Secret: a host sends it only inside an authenticated session (type 29
+    /// `ADV_KEY`), and the installer copies it to the login-window helper. It
+    /// must never be logged or put in a Bonjour record.
+    public func advertisingKey() -> Data {
+        core.advertisingKey()
+    }
+
+    /// Today's anonymous advertisement: the 8-byte `rid` and the neutral
+    /// label such as "Mac · 7F2K". Both rotate at midnight UTC.
+    public func advertisingCode(platformWord: String) -> AdvertisingCode? {
+        try? core.advertisingCode(platformWord: platformWord)
+    }
+
+    /// The trusted device behind a scanned `rid`, accepting today's and
+    /// yesterday's value.
+    public func resolveAdvertisingRid(_ rid: Data) -> TrustedDevice? {
+        try? core.resolveAdvertisingRid(rid: rid)
+    }
+
+    /// Stores the advertising key a trusted host sent over a session.
+    ///
+    /// Returns false when the host is not trusted; a one-off host leaves
+    /// nothing behind.
+    @discardableResult
+    public func storeAdvertisingKey(forKey key: Data, advertisingKey: Data) -> Bool {
+        (try? core.storeAdvertisingKey(publicKey: key, key: advertisingKey)) ?? false
+    }
+
     public func allows(_ key: Data, view: Bool, control: Bool) -> Bool {
         let permissions = Permissions(
             view: view,

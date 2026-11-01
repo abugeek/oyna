@@ -943,3 +943,59 @@ fn wake_details_round_trip_with_the_device_and_leave_with_it() {
     assert_eq!(a.store.wake_for(&host), None);
     assert_eq!(a.reload().wake_for(&host), None);
 }
+
+/// Plan 14 PR2: the advertising key a trusted host sends over the session
+/// belongs to that device record, survives a reload, and is what turns a scan's
+/// rid into a real name.
+#[test]
+fn advertising_keys_round_trip_and_resolve_rids() {
+    let mut a = Node::personal();
+    let mut b = Node::personal();
+    pair(&mut a, "A", &mut b, "B");
+    let host = b.key();
+    let now = std::time::UNIX_EPOCH + std::time::Duration::from_hours(20_000 * 24 + 1);
+
+    // A store that never received a key has no new field at all.
+    let sealed = std::fs::read(a.dir.path().join("trust.sealed")).unwrap();
+    let json = a.keystore.unseal(&sealed).unwrap();
+    assert!(
+        !String::from_utf8_lossy(&json).contains("\"adv_key\""),
+        "a store that never saw a key keeps the old schema"
+    );
+
+    let key = [0x5au8; crate::ADVERTISING_KEY_LEN];
+    assert!(a.store.set_advertising_key(&host, key).unwrap());
+    assert_eq!(a.store.advertising_key_for(&host), Some(key));
+    assert_eq!(a.reload().advertising_key_for(&host), Some(key));
+
+    let sealed = std::fs::read(a.dir.path().join("trust.sealed")).unwrap();
+    let json = a.keystore.unseal(&sealed).unwrap();
+    assert!(String::from_utf8_lossy(&json).contains("\"adv_key\""));
+
+    // Today's and yesterday's rids both resolve to the device that sent it.
+    let advertising = crate::AdvertisingKey::from_bytes(key);
+    let today = advertising.today(now);
+    let yesterday = advertising.expected_rids(now)[1];
+    assert_eq!(
+        a.store
+            .device_for_rid(&today.bytes, now)
+            .map(|d| d.public_key),
+        Some(host)
+    );
+    assert_eq!(
+        a.store
+            .device_for_rid(&yesterday.bytes, now)
+            .map(|d| d.public_key),
+        Some(host)
+    );
+    assert!(a.store.device_for_rid(&[0u8; 8], now).is_none());
+
+    // Only a known device's key is stored: a stranger leaves nothing behind.
+    let stranger = Node::personal();
+    assert!(!a.store.set_advertising_key(&stranger.key(), key).unwrap());
+
+    // Revoking the device removes its key with it.
+    a.store.revoke(&host, &a.identity, NOW).unwrap();
+    assert_eq!(a.store.advertising_key_for(&host), None);
+    assert!(a.store.device_for_rid(&today.bytes, now).is_none());
+}

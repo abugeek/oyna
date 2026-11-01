@@ -339,9 +339,8 @@ if options.mockStream == nil, !InputInjector.ensureAccessibility() {
 
 let advertiser = HostAdvertiser(
     port: options.port,
-    paired: options.pairingKeyFile != nil || options.deviceDir != nil,
-    name: options.serviceName,
-    role: options.loginWindow ? "loginwindow" : "host"
+    role: options.loginWindow ? "loginwindow" : "host",
+    deviceDirectory: options.deviceDir.map { URL(fileURLWithPath: $0) }
 )
 advertiser.start()
 

@@ -75,6 +75,8 @@ pub enum PacketType {
     CursorShape = 27,
     /// One input event mirrored on TCP with its UDP sequence (type 28).
     InputSeq = 28,
+    /// Host to trusted device: the 32-byte advertising key (plan 14, type 29).
+    AdvKey = 29,
 }
 
 impl PacketType {
@@ -118,6 +120,7 @@ impl PacketType {
             Self::StreamClose => "streamClose",
             Self::CursorShape => "cursorShape",
             Self::InputSeq => "inputSeq",
+            Self::AdvKey => "advKey",
         }
     }
 
@@ -155,6 +158,7 @@ impl PacketType {
             33 => Some(Self::StreamClose),
             27 => Some(Self::CursorShape),
             28 => Some(Self::InputSeq),
+            29 => Some(Self::AdvKey),
             _ => None,
         }
     }
@@ -210,6 +214,8 @@ pub const TYPE_FILE_CREDIT: u8 = PacketType::FileCredit.wire_id();
 pub const TYPE_FILE_CANCEL: u8 = PacketType::FileCancel.wire_id();
 /// File transfer, host → viewer: final status.
 pub const TYPE_FILE_DONE: u8 = PacketType::FileDone.wire_id();
+/// Plan 14: host → trusted device, the 32-byte advertising key.
+pub const TYPE_ADV_KEY: u8 = PacketType::AdvKey.wire_id();
 
 /// Decoded OYN1 header.
 ///
@@ -611,6 +617,20 @@ mod tests {
             assert_eq!(u8::from(kind), id);
             assert_eq!(PacketType::try_from(id).expect("known"), kind);
         }
+        for id in [27, 28, 29, 31, 32, 33] {
+            let kind = PacketType::from_wire(id).expect("known type");
+            assert_eq!(kind.wire_id(), id);
+            assert_eq!(u8::from(kind), id);
+            assert_eq!(PacketType::try_from(id).expect("known"), kind);
+        }
+    }
+
+    #[test]
+    fn type_29_is_the_advertising_key() {
+        assert_eq!(PacketType::AdvKey.wire_id(), 29);
+        assert_eq!(PacketType::AdvKey.name(), "advKey");
+        assert_eq!(PacketType::try_from(29), Ok(PacketType::AdvKey));
+        assert_eq!(TYPE_ADV_KEY, 29);
     }
 
     #[test]
@@ -641,6 +661,7 @@ mod tests {
             (TYPE_FILE_CREDIT, PacketType::FileCredit),
             (TYPE_FILE_CANCEL, PacketType::FileCancel),
             (TYPE_FILE_DONE, PacketType::FileDone),
+            (TYPE_ADV_KEY, PacketType::AdvKey),
         ];
         for (value, kind) in constants {
             assert_eq!(value, kind.wire_id(), "{kind:?}");

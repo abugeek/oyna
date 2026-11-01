@@ -54,9 +54,10 @@ public final class SwiftKitEngine: HostEngine, HostEvents {
         // The app answers pairing and consent with windows; nil would fall back
         // to the terminal prompts, which a menu-bar app cannot show.
         let server = StreamServer(options: options, prompter: AppPrompter.shared, events: self)
+        // Plan 14 A: the advertisement is the neutral label from the sealed
+        // advertising key, never `configuration.serviceName`.
         let advertiser = HostAdvertiser(port: configuration.port,
-                                        paired: true,
-                                        name: configuration.serviceName)
+                                        deviceDirectory: configuration.deviceDirectory)
         self.server = server
         self.advertiser = advertiser
         isRunning = true

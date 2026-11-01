@@ -3263,6 +3263,7 @@ version = "1.0.0"
 dependencies = [
  "if-addrs",
  "mdns-sd",
+ "oyna-core",
  "serde",
  "tokio",
  "tracing",

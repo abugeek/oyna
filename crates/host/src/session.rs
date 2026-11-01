@@ -462,6 +462,21 @@ where
             }
             Err(error) => tracing::warn!(%error, %peer, "could not build trust records"),
         }
+        // Plan 14 PR2: the advertising key goes right after the trust records,
+        // and only on a session whose peer passed the trust check. It is the
+        // key behind the daily mDNS rid; a stranger never sees it.
+        let advertising_key = trust.runtime.advertising_key();
+        if packet_tx
+            .send(protocol::packet(
+                protocol::TYPE_ADV_KEY,
+                0,
+                advertising_key.as_bytes(),
+            ))
+            .await
+            .is_err()
+        {
+            tracing::debug!(%peer, "could not send the advertising key");
+        }
         if let Some(hub) = trust.approvals.as_ref() {
             if let Some(pending) = hub.pending()
                 && packet_tx
@@ -558,7 +573,8 @@ where
     .with_files(files.as_ref().map(SessionFiles::capability))
     .with_multi_display(multi_offered)
     .with_wake(wake_interfaces(trust.is_some(), backends.wake.as_deref()))
-    .with_udp_input(udp_offered);
+    .with_udp_input(udp_offered)
+    .with_adv_key(trust.is_some());
     if let Err(error) = packet_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "packet_tx.send failed");
     }

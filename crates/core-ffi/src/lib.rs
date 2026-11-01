@@ -247,6 +247,16 @@ impl From<oc::Permissions> for Permissions {
     }
 }
 
+/// Today's anonymous advertisement for this device (plan 14 section A).
+///
+/// `rid` is the eight public bytes a scan carries; `label` is the full neutral
+/// service name ("Mac · 7F2K"). Both rotate at midnight UTC. Never log the key.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AdvertisingCode {
+    pub rid: Vec<u8>,
+    pub label: String,
+}
+
 /// This device.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct DeviceInfo {
@@ -588,6 +598,60 @@ impl Core {
     #[must_use]
     pub fn public_key(&self) -> Vec<u8> {
         self.identity.public_key().to_vec()
+    }
+
+    /// The 32-byte advertising key (plan 14 A).
+    ///
+    /// Secret: a host sends it only over an authenticated session (type 29),
+    /// and the privileged installer copies it to the login-window helper. It
+    /// must never reach a log, a TXT record or another app's UI.
+    #[must_use]
+    pub fn advertising_key(&self) -> Vec<u8> {
+        self.identity.advertising_key().as_bytes().to_vec()
+    }
+
+    /// Today's rid and neutral label, e.g. `"Mac \u{b7} 7F2K"`.
+    ///
+    /// `platform_word` is the local word for this machine ("Mac", "Windows");
+    /// it is not personal and is the same every day.
+    pub fn advertising_code(&self, platform_word: String) -> Result<AdvertisingCode, CoreError> {
+        let key = self.identity.advertising_key();
+        let today = key.today(SystemTime::now());
+        Ok(AdvertisingCode {
+            rid: today.bytes.to_vec(),
+            label: oc::neutral_label(&platform_word, &today.bytes),
+        })
+    }
+
+    /// Stores the advertising key a trusted host sent on a session (type 29).
+    ///
+    /// Returns `false` when the host is not in this device's trust store, so a
+    /// one-off or unauthenticated host leaves nothing behind.
+    pub fn store_advertising_key(
+        &self,
+        public_key: Vec<u8>,
+        key: Vec<u8>,
+    ) -> Result<bool, CoreError> {
+        let key: [u8; oc::ADVERTISING_KEY_LEN] = key
+            .try_into()
+            .map_err(|_| CoreError::InvalidArgument("an advertising key is 32 bytes".into()))?;
+        lock(&self.trust)?
+            .set_advertising_key(&key32(&public_key)?, key)
+            .map_err(trust_error)
+    }
+
+    /// The trusted device behind a scanned rid, checking today's and
+    /// yesterday's value. `None` means the scan is not one of this device's.
+    pub fn resolve_advertising_rid(
+        &self,
+        rid: Vec<u8>,
+    ) -> Result<Option<TrustedDevice>, CoreError> {
+        let rid: [u8; oc::RID_LEN] = rid
+            .try_into()
+            .map_err(|_| CoreError::InvalidArgument("a rid is 8 bytes".into()))?;
+        Ok(lock(&self.trust)?
+            .device_for_rid(&rid, SystemTime::now())
+            .map(TrustedDevice::from))
     }
 
     pub fn trusted_devices(&self) -> Result<Vec<TrustedDevice>, CoreError> {
@@ -1368,6 +1432,66 @@ mod tests {
             server.session_keys().unwrap().media_secret
         );
         assert_eq!(exchange(&client, &server, b"ping".to_vec()), b"ping");
+    }
+
+    #[test]
+    fn advertising_code_is_stable_and_resolves_a_trusted_device() {
+        let (core, _dir) = device("Mac mini");
+        let key = core.advertising_key();
+        assert_eq!(key.len(), 32);
+        assert_eq!(key, core.advertising_key(), "the key is created once");
+
+        let advertisement = core.advertising_code("Mac".to_string()).unwrap();
+        assert_eq!(advertisement.rid.len(), 8);
+        assert!(
+            advertisement.label.starts_with("Mac \u{b7} "),
+            "{}",
+            advertisement.label
+        );
+        assert_eq!(advertisement.label.len(), "Mac \u{b7} ".len() + 4);
+
+        // An unknown device's key is refused, and nothing resolves yet.
+        let peer = [9u8; 32];
+        assert!(
+            !core
+                .store_advertising_key(peer.to_vec(), key.clone())
+                .unwrap()
+        );
+        assert_eq!(
+            core.resolve_advertising_rid(advertisement.rid.clone())
+                .unwrap(),
+            None
+        );
+
+        // A remembered device can carry the key; today's and yesterday's rid
+        // both resolve to it.
+        core.remember_one_off(peer.to_vec(), "Phone".to_string(), Platform::Android)
+            .unwrap();
+        assert!(
+            core.store_advertising_key(peer.to_vec(), key.clone())
+                .unwrap()
+        );
+        let resolved = core
+            .resolve_advertising_rid(advertisement.rid.clone())
+            .unwrap()
+            .expect("today's rid resolves");
+        assert_eq!(resolved.public_key, peer.to_vec());
+        assert_eq!(resolved.name, "Phone");
+
+        let today = oc::utc_day(SystemTime::now());
+        let yesterday = oc::rid_for_key(&key.try_into().unwrap(), today.saturating_sub(1));
+        assert_eq!(
+            core.resolve_advertising_rid(yesterday.to_vec())
+                .unwrap()
+                .map(|device| device.public_key),
+            Some(peer.to_vec())
+        );
+
+        // The rid must be exactly eight bytes; a malformed one is refused.
+        assert!(matches!(
+            core.resolve_advertising_rid(vec![0u8; 7]),
+            Err(CoreError::InvalidArgument(_))
+        ));
     }
 
     #[test]

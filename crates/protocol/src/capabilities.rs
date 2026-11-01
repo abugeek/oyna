@@ -292,6 +292,7 @@ pub fn capabilities_packet_with_files(
         None,
         None,
         None,
+        false,
     )
 }
 
@@ -310,6 +311,8 @@ pub struct CapabilityExtras<'a> {
     pub udp_input: Option<crate::input_udp::UdpInputCapability>,
     /// Plan 10 local cursor.
     pub cursor: Option<crate::input_udp::CursorCapability>,
+    /// Plan 14 advertising key; trusted device sessions only.
+    pub adv_key: bool,
 }
 
 /// Capabilities JSON with an optional `files` object and `wake` details.
@@ -334,6 +337,7 @@ pub fn capabilities_packet_with_files_and_wake(
         wake,
         None,
         None,
+        false,
     )
 }
 
@@ -358,6 +362,7 @@ pub fn capabilities_packet_with_extras(
         extras.wake,
         extras.udp_input,
         extras.cursor,
+        extras.adv_key,
     )
 }
 
@@ -380,6 +385,7 @@ pub fn capabilities_packet_with_options(
     wake: Option<&[WakeInterface]>,
     udp_input: Option<crate::input_udp::UdpInputCapability>,
     cursor: Option<crate::input_udp::CursorCapability>,
+    adv_key: bool,
 ) -> alloc::vec::Vec<u8> {
     let codecs: &[&str] = match (audio, opus) {
         (true, true) => &["pcm", "opus"],
@@ -401,6 +407,12 @@ pub fn capabilities_packet_with_options(
         "heartbeat": true,
     });
     if let Some(map) = features.as_object_mut() {
+        if adv_key {
+            map.insert(
+                alloc::string::String::from("advKey"),
+                serde_json::json!({"version": 1}),
+            );
+        }
         if let Some(files) = files {
             map.insert(alloc::string::String::from("files"), files.json());
         }
@@ -613,6 +625,36 @@ mod tests {
         let plain =
             capabilities_packet_with_files_and_wake(1920, 1080, true, true, "Mac", None, None);
         assert_eq!(plain, without);
+    }
+
+    #[test]
+    fn the_adv_key_object_is_added_only_when_a_host_will_send_one() {
+        let without = capabilities_packet_with_display_name(1920, 1080, true, true, "Mac");
+        let with = capabilities_packet_with_extras(
+            1920,
+            1080,
+            true,
+            true,
+            "Mac",
+            CapabilityExtras {
+                adv_key: true,
+                ..CapabilityExtras::default()
+            },
+        );
+        let text = String::from_utf8(with[HEADER_SIZE..].to_vec()).expect("UTF-8");
+        assert!(
+            text.starts_with("{\"advKey\":{\"version\":1},"),
+            "a trusted session learns the capability: {text}"
+        );
+        let plain: serde_json::Value =
+            serde_json::from_slice(&without[HEADER_SIZE..]).expect("JSON");
+        assert!(plain.get("advKey").is_none());
+        // Every other key keeps its value.
+        let with_json: serde_json::Value =
+            serde_json::from_slice(&with[HEADER_SIZE..]).expect("JSON");
+        let mut stripped = with_json.clone();
+        stripped.as_object_mut().expect("object").remove("advKey");
+        assert_eq!(stripped, plain);
     }
 
     #[test]

@@ -1,48 +1,64 @@
 import Foundation
+import OynaStreamCore
 
-/// Advertises the OynaStream listener over Bonjour so the Windows app can
-/// list nearby Macs instead of requiring a manually typed IP address.
+/// Advertises the OynaStream listener over Bonjour so the person's other
+/// devices can list nearby hosts instead of requiring a typed IP address.
 ///
-/// The service type matches the Rust `bonjour-discovery` scanner
-/// (`_oyna._tcp`), which the existing RFB host already advertises.
+/// Plan 14 section A: the advertisement is anonymous. A stranger sees the
+/// neutral label ("Mac · 7F2K"), today's `rid`, the role, the state and the
+/// protocol version; never the owner's machine name, a permanent uuid, the OS
+/// tag, the codecs, the frame rate or the capability list. The label and `rid`
+/// come from the sealed advertising key the core keeps beside the identity.
+///
+/// The identity is normally opened inside `StreamServer.run()`, which happens
+/// after this advertiser starts. To keep the label ready without blocking
+/// startup, `start()` opens a second short-lived `CoreDevice` on the same
+/// directory: the identity and advertising key are sealed files that are only
+/// read, exactly what `TrustedDevices` already does. If that fails (for
+/// example the Keychain is locked) the host advertises the platform word alone
+/// and says so in the log; it never falls back to the machine's name.
 public final class HostAdvertiser: NSObject, NetServiceDelegate {
     private let port: UInt16
-    private let paired: Bool
-    private let explicitName: String?
     /// `host` for the user-session host, `loginwindow` for the plan 02 helper.
-    /// A viewer groups the two into one Mac by the advertised name today; the
-    /// plan's rotating `rid` replaces that in plan 14.
     private let role: String
+    /// The directory holding the sealed identity and advertising key.
+    private let deviceDirectory: URL?
+    /// "Mac" on this host; the only platform word a stranger ever sees.
+    private let platformWord: String
     private var service: NetService?
     private var thread: Thread?
 
-    public init(port: UInt16, paired: Bool = false, name: String? = nil, role: String = "host") {
+    public init(
+        port: UInt16,
+        role: String = "host",
+        deviceDirectory: URL? = nil,
+        platformWord: String = "Mac"
+    ) {
         self.port = port
-        self.paired = paired
-        self.explicitName = name
         self.role = role
+        self.deviceDirectory = deviceDirectory
+        self.platformWord = platformWord
     }
 
     public func start() {
-        let name = explicitName ?? Host.current().localizedName ?? "Oyna Host"
+        let (label, rid) = advertisement()
         let thread = Thread { [weak self] in
             guard let self else { return }
             let service = NetService(
                 domain: "local.",
                 type: "_oyna._tcp.",
-                name: name,
+                name: label,
                 port: Int32(self.port)
             )
             service.delegate = self
 
             var txt: [String: Data] = [:]
-            txt["name"] = Data(name.utf8)
-            txt["codec"] = Data("h264,hevc".utf8)
-            txt["ver"] = Data("1".utf8)
-            txt["path"] = Data("oynastream".utf8)
-            txt["security"] = Data((self.paired ? "pinned-tls13" : "legacy").utf8)
+            if let rid {
+                txt["rid"] = Data(rid.utf8)
+            }
             txt["role"] = Data(self.role.utf8)
-            txt["features"] = Data("audio,clipboard,displays".utf8)
+            txt["state"] = Data("ready".utf8)
+            txt["ver"] = Data("1".utf8)
             service.setTXTRecord(NetService.data(fromTXTRecord: txt))
 
             service.schedule(in: .current, forMode: .default)
@@ -53,7 +69,25 @@ public final class HostAdvertiser: NSObject, NetServiceDelegate {
         thread.name = "oyna.bonjour"
         thread.start()
         self.thread = thread
-        log("advertising \"\(name)\" on _oyna._tcp port \(port)")
+        log("advertising \"\(label)\" on _oyna._tcp port \(port)")
+    }
+
+    /// The neutral label and today's rid, read from the sealed advertising key.
+    private func advertisement() -> (label: String, rid: String?) {
+        guard let directory = deviceDirectory else {
+            return (platformWord, nil)
+        }
+        do {
+            let device = try CoreDevice(dataDir: directory)
+            let code = try device.core.advertisingCode(platformWord: platformWord)
+            let rid = code.rid.map { String(format: "%02x", $0) }.joined()
+            return (code.label, rid)
+        } catch {
+            // No identity yet, or the Keychain is locked. A neutral label is
+            // still safe; a machine name would not be.
+            log("advertising: no advertising key yet (\(error)); using \"\(platformWord)\"")
+            return (platformWord, nil)
+        }
     }
 
     public func stop() {
