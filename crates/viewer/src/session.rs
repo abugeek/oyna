@@ -15,6 +15,8 @@
 //! reader that noticed, after which the handle reports itself closed.
 
 use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -31,9 +33,10 @@ use tokio::time::MissedTickBehavior;
 
 use crate::audio::{AudioNegotiation, UdpAudio};
 use crate::error::ViewerError;
+use crate::files::{FileLink, FileSendOptions, FileTransfer, FileTransferListener, Outgoing};
 use crate::input::{PointerEvent, key_packet};
 use crate::metrics::{ClientClock, StreamMetrics, StreamMetricsSnapshot};
-use crate::sink::{CloseReason, MediaTransport, SessionSink, StreamInfo};
+use crate::sink::{CloseReason, HostFeatures, HostFiles, MediaTransport, SessionSink, StreamInfo};
 
 /// How many outgoing packets may wait for the socket before input is dropped.
 const WRITE_QUEUE: usize = 64;
@@ -71,6 +74,9 @@ pub(crate) struct OpenedSession {
 /// State shared by every task and the handle.
 pub(crate) struct SessionShared {
     pub(crate) tx: mpsc::Sender<Vec<u8>>,
+    /// File data has its own queue so the writer can keep input ahead of it
+    /// (plan 06 section C, "Fairness on the single TCP connection").
+    file_tx: mpsc::Sender<Vec<u8>>,
     pub(crate) clock: ClientClock,
     metrics: Mutex<StreamMetrics>,
     audio: Mutex<AudioNegotiation>,
@@ -80,6 +86,12 @@ pub(crate) struct SessionShared {
     info: StreamInfo,
     device: Option<Arc<DeviceRuntime>>,
     host_key: Option<[u8; 32]>,
+    /// The last capabilities document, for the file sender's limits.
+    features: Mutex<Option<HostFeatures>>,
+    /// The session's one file transfer at a time.
+    file_link: FileLink,
+    /// Transfer ids for this session, starting at one.
+    transfers: AtomicU32,
 }
 
 impl SessionShared {
@@ -97,6 +109,44 @@ impl SessionShared {
         if let Err(error) = self.tx.try_send(packet) {
             tracing::debug!(?error, "outgoing packet dropped");
         }
+    }
+
+    /// The control queue, for the file sender's offer.
+    pub(crate) fn control_queue(&self) -> &mpsc::Sender<Vec<u8>> {
+        &self.tx
+    }
+
+    /// The low-priority queue file data travels on.
+    pub(crate) fn file_queue(&self) -> &mpsc::Sender<Vec<u8>> {
+        &self.file_tx
+    }
+
+    pub(crate) fn file_link(&self) -> &FileLink {
+        &self.file_link
+    }
+
+    /// A receiver that flips to `true` when the session closes.
+    pub(crate) fn watch_close(&self) -> watch::Receiver<bool> {
+        self.close.subscribe()
+    }
+
+    /// The last capabilities document, if one arrived.
+    pub(crate) fn features(&self) -> Option<HostFeatures> {
+        self.features
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Remembers the host's capabilities for the file sender.
+    pub(crate) fn note_features(&self, features: &HostFeatures) {
+        *self.features.lock().unwrap_or_else(PoisonError::into_inner) = Some(features.clone());
+    }
+
+    /// The next transfer id for this session.
+    pub(crate) fn next_transfer_id(&self) -> u32 {
+        let id = self.transfers.fetch_add(1, Ordering::Relaxed);
+        if id == 0 { 1 } else { id }
     }
 
     pub(crate) fn send_control(&self, command: u8, value: u32) {
@@ -270,6 +320,66 @@ impl SessionHandle {
         }
     }
 
+    /// The host's file-transfer limits, or `None` when this viewer may not send
+    /// files (the host advertises `files` only for a device it trusts with
+    /// them).
+    ///
+    /// A WinUI drop target reads this to show a copy cursor only when it can
+    /// work, and "This Mac can't receive files" otherwise (plan 06 M5).
+    #[must_use]
+    pub fn files_capability(&self) -> Option<HostFiles> {
+        self.shared
+            .features()
+            .and_then(|features| features.files)
+            .filter(HostFiles::is_usable)
+    }
+
+    /// Send one or more files to the host.
+    ///
+    /// Every path is validated before anything is offered: a missing file, a
+    /// directory, a symbolic link, a name the host cannot use, or an offer over
+    /// the host's limits is refused here with a typed
+    /// [`ViewerError::FileTransfer`], and no byte of the transfer reaches the
+    /// wire. The transfer then runs on the session, and `listener` hears its
+    /// progress and its outcome. [`FileTransfer::cancel`] stops it and the host
+    /// deletes its partial file.
+    ///
+    /// Must be called from a tokio runtime context (the same runtime the
+    /// session runs on), like the rest of this handle.
+    ///
+    /// # Errors
+    ///
+    /// [`ViewerError::FileTransfer`] when the host does not take files from
+    /// this device, when a transfer is already running, when a path is unsafe
+    /// or unreadable, or when the offer is over the host's limits.
+    pub fn send_files<P>(
+        &self,
+        paths: impl IntoIterator<Item = P>,
+        listener: Arc<dyn FileTransferListener>,
+    ) -> Result<FileTransfer, ViewerError>
+    where
+        P: AsRef<Path>,
+    {
+        self.send_files_with(paths, listener, FileSendOptions::default())
+    }
+
+    /// [`SessionHandle::send_files`] with explicit options.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`SessionHandle::send_files`].
+    pub fn send_files_with<P>(
+        &self,
+        paths: impl IntoIterator<Item = P>,
+        listener: Arc<dyn FileTransferListener>,
+        options: FileSendOptions,
+    ) -> Result<FileTransfer, ViewerError>
+    where
+        P: AsRef<Path>,
+    {
+        crate::files::begin(&self.shared, paths, listener, options)
+    }
+
     /// Ask the host to resend its capabilities document.
     pub fn request_capabilities(&self) {
         if !self.shared.is_closed() {
@@ -300,9 +410,11 @@ pub(crate) fn start(opened: OpenedSession, sink: Arc<dyn SessionSink>) -> Sessio
         host_key,
     } = opened;
     let (tx, rx) = mpsc::channel(WRITE_QUEUE);
+    let (file_tx, file_rx) = mpsc::channel(crate::files::FILE_QUEUE);
     let (close, close_rx) = watch::channel(false);
     let shared = Arc::new(SessionShared {
         tx,
+        file_tx,
         clock: ClientClock::new(),
         metrics: Mutex::new(StreamMetrics::default()),
         audio: Mutex::new(AudioNegotiation::default()),
@@ -311,12 +423,15 @@ pub(crate) fn start(opened: OpenedSession, sink: Arc<dyn SessionSink>) -> Sessio
         info,
         device,
         host_key,
+        features: Mutex::new(None),
+        file_link: FileLink::default(),
+        transfers: AtomicU32::new(1),
     });
 
     // The shell learns the geometry before any frame callback runs.
     sink.on_info(&info);
 
-    tokio::spawn(writer_task(rx, write_half, close_rx.clone()));
+    tokio::spawn(writer_task(rx, file_rx, write_half, close_rx.clone()));
     tokio::spawn(clock_task(Arc::clone(&shared), close_rx.clone()));
     tokio::spawn(reader_task(
         Arc::clone(&shared),
@@ -338,6 +453,7 @@ pub(crate) fn start(opened: OpenedSession, sink: Arc<dyn SessionSink>) -> Sessio
 
 async fn writer_task(
     mut rx: mpsc::Receiver<Vec<u8>>,
+    mut files: mpsc::Receiver<Vec<u8>>,
     mut write_half: BoxedWriteHalf,
     mut close: watch::Receiver<bool>,
 ) {
@@ -352,9 +468,9 @@ async fn writer_task(
                     break;
                 }
             }
-            queued = rx.recv() => {
-                let Some(packet) = queued else { break };
-                if write_half.write_all(&packet).await.is_err() {
+            next = crate::files::next_outgoing(&mut rx, &mut files) => {
+                let Some(Outgoing::Control(frame) | Outgoing::File(frame)) = next else { break };
+                if write_half.write_all(&frame).await.is_err() {
                     // The reader sees the same broken socket and reports it.
                     break;
                 }

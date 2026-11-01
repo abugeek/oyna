@@ -187,11 +187,16 @@ fn dispatch(shared: &SessionShared, sink: &dyn SessionSink, header: PacketHeader
                         Err(error) => tracing::warn!(%error, "could not store wake details"),
                     }
                 }
+                shared.note_features(&features);
                 sink.on_capabilities(&features);
             } else {
                 tracing::warn!("capabilities document is not JSON");
             }
         }
+        PacketType::FileReply
+        | PacketType::FileCredit
+        | PacketType::FileCancel
+        | PacketType::FileDone => shared.file_link().deliver(kind, payload),
         PacketType::Trust => {
             let Some(device) = shared.device() else {
                 return;
