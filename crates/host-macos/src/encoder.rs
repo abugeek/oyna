@@ -12,6 +12,7 @@ use oyna_host_engine::{EncodedFrame, FrameSink};
 
 use crate::annexb::{self, ParameterSetCache, WireCodec};
 use crate::sys::{self, VtEncoder};
+use crate::timeline::MediaTimeline;
 
 /// How the encoder spends the negotiated bitrate.
 ///
@@ -44,8 +45,9 @@ pub struct EncoderCallback {
     /// Last parameter sets seen, used to repair a keyframe that arrives without
     /// them (a fresh session can report one before its configuration is set).
     parameter_sets: Mutex<ParameterSetCache>,
-    /// PTS of the first encoded frame; the wire timeline starts there.
-    base_pts_us: Mutex<Option<u64>>,
+    /// The media timeline; the first encoded frame fixes its origin, and the
+    /// audio thread rebases onto the same value.
+    timeline: Arc<MediaTimeline>,
     /// Capture timestamp per PTS, so `capture_host_us` survives the encoder's
     /// internal reordering even though no frame reordering is allowed.
     capture_host_by_pts: Mutex<HashMap<u64, u64>>,
@@ -63,14 +65,14 @@ impl std::fmt::Debug for EncoderCallback {
 }
 
 impl EncoderCallback {
-    /// A callback that forwards to `sink` for `codec`.
+    /// A callback that forwards to `sink` for `codec`, fixing `timeline`.
     #[must_use]
-    pub fn new(sink: Arc<dyn FrameSink>, codec: WireCodec) -> Self {
+    pub fn new(sink: Arc<dyn FrameSink>, codec: WireCodec, timeline: Arc<MediaTimeline>) -> Self {
         Self {
             sink,
             codec,
             parameter_sets: Mutex::new(ParameterSetCache::new()),
-            base_pts_us: Mutex::new(None),
+            timeline,
             capture_host_by_pts: Mutex::new(HashMap::new()),
             buffer: Mutex::new(Vec::new()),
         }
@@ -97,12 +99,11 @@ impl EncoderCallback {
     }
 
     /// The stream timeline value for one encoded frame.
+    ///
+    /// The first frame becomes PTS 0 and fixes the timeline the audio thread
+    /// stamps against.
     fn stream_pts(&self, pts_us: u64) -> u64 {
-        let Ok(mut base) = self.base_pts_us.lock() else {
-            return pts_us;
-        };
-        let base = *base.get_or_insert(pts_us);
-        pts_us.saturating_sub(base)
+        self.timeline.rebase_or_init(pts_us)
     }
 }
 
@@ -180,8 +181,9 @@ impl Encoder {
         quality: bool,
         quality_factor: f64,
         sink: Arc<dyn FrameSink>,
+        timeline: Arc<MediaTimeline>,
     ) -> Result<Self, String> {
-        let callback = Arc::new(EncoderCallback::new(sink, codec));
+        let callback = Arc::new(EncoderCallback::new(sink, codec, timeline));
         let encoder = VtEncoder::create(
             codec,
             width,

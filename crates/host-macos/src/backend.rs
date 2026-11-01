@@ -6,27 +6,33 @@
 //! [`crate::prompter`]. The engine owns every protocol decision; nothing here
 //! chooses what to send.
 //!
-//! Two backends are deliberately absent in this build and the engine advertises
-//! them off instead of pretending:
+//! One backend is deliberately absent in this build and the engine advertises
+//! it off instead of pretending: **mDNS advertising** (`DNSServiceRegister`, M4),
+//! so viewers connect by IP or by the TTL-decayed records the Swift host
+//! published while it ran.
 //!
-//! - **audio** (ScreenCaptureKit audio → Opus): milestone M3;
-//! - **mDNS advertising** (`DNSServiceRegister`): M4, so viewers connect by IP
-//!   or by the TTL-decayed records the Swift host published while it ran.
+//! System audio is real: [`MacAudioSource`] captures ScreenCaptureKit audio and
+//! sends 20 ms PCM or Opus frames. [`real_media`] builds it next to the display
+//! source that shares its media timeline; [`mac_backends`] itself takes the
+//! audio backend as a parameter, because a replayed clip has no live timeline
+//! and the wire tests need a session with audio off.
 
 use std::sync::Arc;
 
 use oyna_host_engine::{
-    Backends, CaptureConfig, CaptureHandle, DisplayInfo, DisplaySource, FrameSink, HostPrompter,
-    InputSource, NoopObserver,
+    AudioSource, Backends, CaptureConfig, CaptureHandle, DisplayInfo, DisplaySource, FrameSink,
+    HostPrompter, InputSource, NoopObserver,
 };
 use oyna_transport::codec::{Codec, CodecSet};
 
 use crate::annexb::WireCodec;
+use crate::audio::MacAudioSource;
 use crate::capture::MacDisplaySource;
 use crate::clipboard::MacClipboard;
 use crate::clock::MacClock;
 use crate::input::MacInputSource;
 use crate::prompter::{CliPrompter, PromptSwitches};
+use crate::timeline::MediaTimeline;
 
 /// Everything the engine needs from this Mac.
 ///
@@ -38,10 +44,23 @@ pub fn mac_backends(
     input: Arc<dyn InputSource>,
     switches: PromptSwitches,
 ) -> Backends {
+    mac_backends_with_audio(display, input, None, switches)
+}
+
+/// [`mac_backends`] with a chosen audio backend.
+///
+/// `None` serves video only, which is what a replayed clip with no live
+/// timeline uses and what the wire tests assert for the no-audio case.
+pub fn mac_backends_with_audio(
+    display: Arc<dyn DisplaySource>,
+    input: Arc<dyn InputSource>,
+    audio: Option<Arc<dyn AudioSource>>,
+    switches: PromptSwitches,
+) -> Backends {
     Backends {
         display,
         input,
-        audio: None,
+        audio,
         clipboard: Arc::new(MacClipboard),
         // No mDNS yet: the shared `mdns-sd` responder registers without error
         // on macOS but publishes nothing — neither the system responder
@@ -64,6 +83,29 @@ pub fn real_display(show_cursor: bool, quality_factor: f64) -> Arc<dyn DisplaySo
             .with_show_cursor(show_cursor)
             .with_quality_factor(quality_factor),
     )
+}
+
+/// The real capture and audio backends, sharing one media timeline.
+///
+/// They must be built together: the video encoder fixes the timeline's origin
+/// on its first frame and the audio thread stamps every packet against it, so a
+/// display and an audio source with different timelines would put sound and
+/// picture on two clocks.
+#[must_use]
+pub fn real_media(
+    show_cursor: bool,
+    quality_factor: f64,
+    display_index: usize,
+) -> (Arc<dyn DisplaySource>, Arc<dyn AudioSource>) {
+    let timeline = MediaTimeline::new();
+    let display: Arc<dyn DisplaySource> = Arc::new(
+        MacDisplaySource::new()
+            .with_show_cursor(show_cursor)
+            .with_quality_factor(quality_factor)
+            .with_timeline(Arc::clone(&timeline)),
+    );
+    let audio: Arc<dyn AudioSource> = Arc::new(MacAudioSource::new(display_index, timeline));
+    (display, audio)
 }
 
 /// The real CGEvent injector for the display the engine streams.

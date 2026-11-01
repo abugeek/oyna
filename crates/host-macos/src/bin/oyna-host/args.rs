@@ -4,12 +4,14 @@
 //! for everything this build serves, plus the engine's own switches, so rig
 //! scripts and the documentation keep working:
 //!
-//! - the M2 commands (`--list-displays`, `--encodetest`, `--selftest`);
+//! - the M2/M3 commands (`--list-displays`, `--encodetest`, `--selftest`,
+//!   `--audiotest`);
 //! - serving (`--port`, `--fps`, `--bitrate`, `--codec`, `--monitor`, ...);
 //! - the device group (`--device-dir`, `--pair-device`, `--accept-pairing`,
 //!   `--pair-typed`, `--accept-one-off`, `--list-devices`, `--revoke-device`);
 //! - `--pairing-key-file` for old long-code viewers;
-//! - `--mock-stream` to serve a clip when there is no display.
+//! - `--mock-stream` to serve a clip when there is no display;
+//! - audio (`--no-audio`, `--no-opus`, `--audio-bitrate`, `--audio-redundancy`).
 //!
 //! Parsing is separated from doing so the argument → engine-config mapping is
 //! unit-tested without a display, a Keychain or a socket.
@@ -116,15 +118,30 @@ pub struct Args {
     #[arg(long = "log-input", default_value_t = false)]
     pub log_input: bool,
     /// Serve a clip written by --encodetest instead of capturing a display
-    /// (mock displays; no Screen Recording grant needed).
+    /// (mock displays and a synthetic tone; no Screen Recording grant needed).
     #[arg(long = "mock-stream")]
     pub mock_stream: Option<PathBuf>,
+    /// Serve video without system audio.
+    #[arg(long = "no-audio", default_value_t = false)]
+    pub no_audio: bool,
+    /// Offer PCM only, even to viewers that can decode Opus.
+    #[arg(long = "no-opus", default_value_t = false)]
+    pub no_opus: bool,
+    /// Opus bitrate in kbps for viewers that negotiate Opus.
+    #[arg(long = "audio-bitrate", default_value_t = 192)]
+    pub audio_bitrate: u32,
+    /// Repeat the previous N Opus frames in each UDP audio datagram (0-3).
+    #[arg(long = "audio-redundancy", default_value_t = 0)]
+    pub audio_redundancy: u8,
     /// Print available displays and exit.
     #[arg(long = "list-displays", default_value_t = false)]
     pub list_displays: bool,
     /// Capture and encode for --seconds, writing an Annex-B file.
     #[arg(long, default_value_t = false)]
     pub selftest: bool,
+    /// Capture system audio for --seconds and print frame and bitrate counts.
+    #[arg(long, default_value_t = false)]
+    pub audiotest: bool,
     /// Encode a synthetic pattern (no capture permission needed) and write a
     /// replayable clip.
     #[arg(long, default_value_t = false)]
@@ -252,11 +269,13 @@ impl Args {
             max_viewers: self.max_viewers.clamp(1, 8),
             require_consent: self.require_consent,
             view_only: self.view_only,
-            // This build has no audio backend, so there is nothing to approve.
+            // A Mac with a screen has someone to approve a one-off visitor.
             headless: false,
-            opus: false,
-            audio_bitrate_kbps: 192,
-            audio_redundancy: 0,
+            // Opus is offered when this Mac can encode it; the engine still asks
+            // the source before advertising it.
+            opus: !self.no_opus,
+            audio_bitrate_kbps: self.audio_bitrate.max(6),
+            audio_redundancy: self.audio_redundancy.min(3),
             encode_quality,
             log_input: self.log_input,
             pairing_key_file: self.pairing_key_file.clone(),
@@ -293,6 +312,27 @@ mod tests {
         assert_eq!(args.file_codec().expect("codec"), WireCodec::H264);
         assert!(!args.require_consent);
         assert!(!args.view_only);
+        assert!(!args.no_audio);
+        assert_eq!(args.audio_bitrate, 192);
+        assert_eq!(args.audio_redundancy, 0);
+    }
+
+    #[test]
+    fn the_audio_flags_reach_the_engine_config() {
+        let args = parse(&[
+            "--no-opus",
+            "--audio-bitrate",
+            "96",
+            "--audio-redundancy",
+            "9",
+        ]);
+        let config = args
+            .engine_config(None, "Mac mini".to_owned())
+            .expect("config");
+        assert!(!config.opus, "--no-opus offers PCM only");
+        assert_eq!(config.audio_bitrate_kbps, 96);
+        assert_eq!(config.audio_redundancy, 3, "the protocol caps repeats at 3");
+        assert!(parse(&["--no-audio"]).no_audio);
     }
 
     #[test]
@@ -405,7 +445,7 @@ mod tests {
         assert!(config.view_only);
         assert!(config.log_input);
         assert!(!config.encode_quality, "--rc vbr selects VBR");
-        assert!(!config.opus, "this build has no audio backend");
+        assert!(config.opus, "Opus is offered unless --no-opus is given");
         assert_eq!(config.instance_name, "Mac mini");
         assert_eq!(config.platform, "macos");
         assert!(config.device.is_none());

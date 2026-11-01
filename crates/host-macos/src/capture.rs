@@ -20,6 +20,7 @@ use crate::annexb::WireCodec;
 use crate::displays;
 use crate::encoder::{DEFAULT_QUALITY_FACTOR, Encoder};
 use crate::sys;
+use crate::timeline::MediaTimeline;
 
 /// How long the capture thread waits between `CaptureConfig::stop` polls.
 const STOP_POLL: Duration = Duration::from_millis(50);
@@ -42,6 +43,9 @@ pub struct MacDisplaySource {
     codecs: OnceLock<CodecSet>,
     show_cursor: bool,
     quality_factor: f64,
+    /// Where the first encoded frame's PTS is published for the audio thread.
+    /// A standalone source (the self test) owns a private one.
+    timeline: Arc<MediaTimeline>,
 }
 
 impl Default for MacDisplaySource {
@@ -52,6 +56,7 @@ impl Default for MacDisplaySource {
             // The Swift CLI streams the cursor unless `--no-cursor` is given.
             show_cursor: true,
             quality_factor: DEFAULT_QUALITY_FACTOR,
+            timeline: MediaTimeline::new(),
         }
     }
 }
@@ -74,6 +79,13 @@ impl MacDisplaySource {
     #[must_use]
     pub fn with_quality_factor(mut self, quality_factor: f64) -> Self {
         self.quality_factor = quality_factor;
+        self
+    }
+
+    /// Publishes this stream's timeline, so audio can be scheduled on it.
+    #[must_use]
+    pub fn with_timeline(mut self, timeline: Arc<MediaTimeline>) -> Self {
+        self.timeline = timeline;
         self
     }
 
@@ -138,6 +150,7 @@ impl DisplaySource for MacDisplaySource {
             quality_factor: self.quality_factor,
             show_cursor: self.show_cursor,
         };
+        let timeline = Arc::clone(&self.timeline);
 
         let shared = Arc::new(SessionShared {
             encoder: Mutex::new(None),
@@ -153,7 +166,15 @@ impl DisplaySource for MacDisplaySource {
         let handle = std::thread::Builder::new()
             .name("oyna-capture".to_owned())
             .spawn(move || {
-                run_capture(session, config, thread_shared, sink, &ready_tx, &command_rx);
+                run_capture(
+                    session,
+                    config,
+                    thread_shared,
+                    timeline,
+                    sink,
+                    &ready_tx,
+                    &command_rx,
+                );
             })
             .map_err(|error| format!("could not start the capture thread: {error}"))?;
 
@@ -222,7 +243,11 @@ struct FrameDelegate {
 impl sys::CaptureDelegate for FrameDelegate {
     fn sample(&self, kind: sys::SCStreamOutputType, sample: &sys::CMSampleBuffer) {
         if kind != sys::SCStreamOutputType::Screen {
-            // Audio lands in milestone M3.
+            // System audio arrives on its own audio-only stream (see
+            // `crate::audio`), because the engine starts audio before capture
+            // and keeps it when capture restarts. This stream still asks
+            // ScreenCaptureKit for audio so its configuration stays the Swift
+            // host's; the buffers have no consumer and are dropped here.
             return;
         }
         if !sys::sample_is_valid(sample) {
@@ -277,6 +302,7 @@ fn run_capture(
     mut session: SessionConfig,
     config: CaptureConfig,
     shared: Arc<SessionShared>,
+    timeline: Arc<MediaTimeline>,
     sink: Arc<dyn FrameSink>,
     ready: &mpsc::Sender<Result<(), String>>,
     commands: &mpsc::Receiver<Command>,
@@ -292,7 +318,7 @@ fn run_capture(
             .store(sys::monotonic_now_us(), Ordering::Relaxed);
     }
 
-    let mut running = match start_session(session, &shared, sink) {
+    let mut running = match start_session(session, &shared, &timeline, sink) {
         Ok(running) => running,
         Err(error) => {
             let _ = ready.send(Err(error));
@@ -331,7 +357,7 @@ fn run_capture(
                 }
             }
             Ok(Command::Reconfigure(target)) => {
-                match reconfigure(session, &shared, &mut running, target) {
+                match reconfigure(session, &shared, &timeline, &mut running, target) {
                     Ok(next) => session = next,
                     Err(error) => {
                         tracing::error!(%error, "capture reconfigure failed; stopping capture");
@@ -366,6 +392,7 @@ impl Running {
 fn start_session(
     session: SessionConfig,
     shared: &Arc<SessionShared>,
+    timeline: &Arc<MediaTimeline>,
     sink: Arc<dyn FrameSink>,
 ) -> Result<Running, String> {
     let encoder = Arc::new(Encoder::start(
@@ -377,6 +404,7 @@ fn start_session(
         session.quality,
         session.quality_factor,
         Arc::clone(&sink),
+        Arc::clone(timeline),
     )?);
     if let Ok(mut slot) = shared.encoder.lock() {
         *slot = Some(Arc::clone(&encoder));
@@ -414,6 +442,7 @@ fn start_session(
 fn reconfigure(
     session: SessionConfig,
     shared: &Arc<SessionShared>,
+    timeline: &Arc<MediaTimeline>,
     running: &mut Running,
     target: CaptureTarget,
 ) -> Result<SessionConfig, String> {
@@ -434,6 +463,7 @@ fn reconfigure(
         next.quality,
         next.quality_factor,
         Arc::clone(&running.sink),
+        Arc::clone(timeline),
     )?);
     if let Some(stream) = running.stream.take() {
         stream.stop();

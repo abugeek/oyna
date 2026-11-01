@@ -23,6 +23,7 @@ use crate::displays::{self, fit_size, match_refresh};
 use crate::encoder::RateControl;
 use crate::encoder::{DEFAULT_QUALITY_FACTOR, Encoder};
 use crate::sys;
+use crate::timeline::MediaTimeline;
 
 /// How long the encode test waits for VideoToolbox to deliver buffered frames,
 /// as the Swift host does after invalidating the session.
@@ -77,6 +78,113 @@ pub struct EncodeTestReport {
     pub bytes: u64,
 }
 
+/// What the audio test should do.
+#[derive(Debug, Clone, Copy)]
+pub struct AudioTestOptions {
+    /// Display index whose audio is captured; system audio is machine-wide.
+    pub display_index: usize,
+    /// Capture duration in seconds.
+    pub seconds: f64,
+    /// Opus bitrate in bits per second.
+    pub bitrate_bps: i32,
+    /// Encode Opus; otherwise send PCM.
+    pub opus: bool,
+}
+
+impl Default for AudioTestOptions {
+    fn default() -> Self {
+        Self {
+            display_index: 0,
+            seconds: 5.0,
+            bitrate_bps: crate::opus::DEFAULT_BITRATE_BPS,
+            opus: true,
+        }
+    }
+}
+
+/// What an audio test captured and sent.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AudioTestReport {
+    /// 20 ms frames sent.
+    pub frames: u64,
+    /// Payload bytes sent (PCM body or Opus packets, headers excluded).
+    pub bytes: u64,
+    /// Packets whose payload was all zero bytes (PCM silence, or an Opus
+    /// packet with no payload; a decoded-silence check lives in the unit tests).
+    pub silent: u64,
+    /// Duration actually measured, in seconds.
+    pub seconds: f64,
+}
+
+/// Captures system audio and encodes it, without a viewer and without a wire.
+///
+/// This is `--audiotest`: the same `MacAudioSource` the engine uses, the same
+/// 20 ms chunking and the same Opus encoder, so "does audio capture work on this
+/// Mac?" is answered with numbers instead of a silent viewer. It needs the
+/// Screen Recording grant (ScreenCaptureKit audio rides on it) and a display,
+/// like `--selftest`.
+///
+/// # Errors
+///
+/// The audio source's own message: no output device, no Screen Recording
+/// grant, or a stream that started but delivered nothing.
+pub fn run_audio_test(options: &AudioTestOptions) -> Result<AudioTestReport, String> {
+    use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64};
+
+    use oyna_host_engine::AudioSource;
+    use oyna_protocol::AudioMode;
+
+    use crate::audio::MacAudioSource;
+    use crate::timeline::MediaTimeline;
+
+    let timeline = MediaTimeline::starting_now();
+    let source = MacAudioSource::new(options.display_index, timeline);
+    let (packet_tx, mut packet_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+    let stop = Arc::new(AtomicBool::new(false));
+    let handle = source.start(oyna_host_engine::AudioConfig {
+        output: oyna_host_engine::AudioOutput {
+            packet_tx,
+            sender: None,
+        },
+        mode: Arc::new(AtomicU8::new(if options.opus {
+            AudioMode::Opus as u8
+        } else {
+            AudioMode::Pcm as u8
+        })),
+        stop: Arc::clone(&stop),
+        epoch_us: Arc::new(AtomicU64::new(0)),
+        bitrate_bps: options.bitrate_bps,
+        redundancy: 0,
+    })?;
+
+    let started = std::time::Instant::now();
+    let deadline = started + Duration::from_secs_f64(options.seconds.max(0.1));
+    let mut report = AudioTestReport::default();
+    while std::time::Instant::now() < deadline {
+        match packet_rx.try_recv() {
+            Ok(packet) => {
+                report.frames += 1;
+                // The OYN1 header and the 16-byte audio header carry no media.
+                let payload = packet
+                    .get(oyna_protocol::HEADER_SIZE + oyna_protocol::AUDIO_HEADER_SIZE..)
+                    .unwrap_or_default();
+                report.bytes += payload.len() as u64;
+                if payload.iter().all(|byte| *byte == 0) {
+                    report.silent += 1;
+                }
+            }
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => break,
+        }
+    }
+    report.seconds = started.elapsed().as_secs_f64();
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    handle.stop();
+    Ok(report)
+}
+
 /// Encodes a synthetic moving pattern and hands the bytes to `sink`.
 ///
 /// # Errors
@@ -100,6 +208,7 @@ pub fn run_encode_test(
         options.rate_control == RateControl::Quality,
         options.quality_factor,
         counting.clone(),
+        MediaTimeline::new(),
     )?;
 
     // `--seconds` is validated by the CLI; the frame count is bounded by it.
