@@ -115,6 +115,14 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-01 (trusted-device list after the wipe)
+
+The phone's entry was revoked from the Mac's Trusted Devices window (fresh
+password confirmation, as designed), so the list now holds only the earlier
+`Abdullahs-Mac-mini.local` introduction. The phone must pair again before it can
+watch this Mac — the revoke dialog says exactly that, and the wipe dialog says
+the Mac keeps its entry until it is removed here. Both sides now agree.
+
 ### 2026-11-01 (plan 14 D on Android: forget everything)
 
 The phone now has the missing half of plan 14 D, and the rig check passed:
