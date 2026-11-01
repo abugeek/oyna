@@ -203,6 +203,31 @@ impl DisplaySource for LimitedSize {
         })
     }
 
+    fn displays(&self) -> Result<Vec<DisplayInfo>, String> {
+        Ok(self
+            .display
+            .displays()?
+            .into_iter()
+            .map(|native| {
+                let (width, height) = crate::displays::fit_size(
+                    native.width,
+                    native.height,
+                    self.max_width,
+                    self.max_height,
+                );
+                DisplayInfo {
+                    index: native.index,
+                    width,
+                    height,
+                }
+            })
+            .collect())
+    }
+
+    fn supports_multi_display(&self) -> bool {
+        self.display.supports_multi_display()
+    }
+
     fn open(
         &self,
         config: CaptureConfig,
@@ -251,6 +276,14 @@ impl DisplaySource for FixedCodec {
 
     fn display(&self, index: usize) -> Result<DisplayInfo, String> {
         self.display.display(index)
+    }
+
+    fn displays(&self) -> Result<Vec<DisplayInfo>, String> {
+        self.display.displays()
+    }
+
+    fn supports_multi_display(&self) -> bool {
+        self.display.supports_multi_display()
     }
 
     fn open(

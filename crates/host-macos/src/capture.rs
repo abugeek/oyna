@@ -127,6 +127,25 @@ impl DisplaySource for MacDisplaySource {
         displays::display_info(index)
     }
 
+    /// Plan 16 MD2: every ScreenCaptureKit display gets its own pipeline.
+    ///
+    /// The result uses the *engine* indices [`display_info`] resolves — `0` is
+    /// the main display and `n` is ScreenCaptureKit's `n - 1`th — and drops an
+    /// entry whose Core Graphics id was already listed, so the main display is
+    /// not offered twice under two indices. Indices can therefore have gaps
+    /// with several displays; the viewer opens one by id, not by position.
+    fn displays(&self) -> Result<Vec<DisplayInfo>, String> {
+        Ok(displays::engine_displays(&displays::list()?))
+    }
+
+    fn supports_multi_display(&self) -> bool {
+        // One `SCStream` and one `VTCompressionSession` per display; each
+        // `open` call owns its own thread and teardown. Whether a second
+        // display is attached is a separate question the capability offer
+        // checks before advertising.
+        true
+    }
+
     fn open(
         &self,
         config: CaptureConfig,

@@ -14,12 +14,13 @@ use std::time::{Duration, Instant};
 use oyna_device::{ApprovalHub, DeviceRuntime};
 use oyna_protocol::{
     self as protocol, ACK_STATUS_BAD_REQUEST, ACK_STATUS_UNSUPPORTED, AudioMode, CONTROL_AUDIO,
-    CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, ControlEvent, FeedbackEvent,
-    GamepadEvent, HEADER_SIZE, Hello, KeyEvent, MouseEvent, NackEvent, PacketType, TYPE_APPROVAL,
-    TYPE_APPROVAL_REQUEST, TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_FILE_CANCEL,
-    TYPE_FILE_DATA, TYPE_FILE_OFFER, TYPE_GAMEPAD, TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK,
-    TYPE_PING, TYPE_TRUST,
+    CONTROL_CLIPBOARD_READ, CONTROL_REQUEST_CAPABILITIES, CONTROL_SELECT_DISPLAY, ControlEvent,
+    FeedbackEvent, GamepadEvent, HEADER_SIZE, Hello, KeyEvent, MouseEvent, MultiDisplayCapability,
+    NackEvent, PacketType, StreamClose, StreamOpen, TYPE_APPROVAL, TYPE_APPROVAL_REQUEST,
+    TYPE_CLIPBOARD, TYPE_CONTROL, TYPE_FEEDBACK, TYPE_FILE_CANCEL, TYPE_FILE_DATA, TYPE_FILE_OFFER,
+    TYPE_GAMEPAD, TYPE_HELLO, TYPE_KEY, TYPE_MOUSE, TYPE_NACK, TYPE_PING, TYPE_TRUST,
 };
+
 use oyna_transport::codec::{self, ClientRequest};
 use oyna_transport::{
     MAX_DATAGRAM_SIZE, NackRequest, ReceiverReport, SenderConfig, ThreadedSender, UPLINK_NACK,
@@ -30,13 +31,20 @@ use tokio::sync::mpsc;
 use crate::admission::ViewerAccess;
 use crate::backend::{
     AudioConfig, AudioOutput, Backends, CaptureConfig, CaptureHandle, CaptureTarget,
-    DEFAULT_AUDIO_BITRATE_BPS, EncodedFrame, FrameSink,
+    DEFAULT_AUDIO_BITRATE_BPS, DisplaySource, EncodedFrame, FrameSink,
 };
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
 use crate::engine::EngineConfig;
 use crate::files::{SessionFiles, refusal};
 use crate::parameter_sets::{ParameterSetCache, ensure_parameter_sets};
+use crate::streams::{DISPLAY_CHECK_INTERVAL, SessionStreams, Share, StreamContext, StreamSecrets};
+
+/// Plan 16 types 31 and 33. `oyna_protocol` has the `PacketType` variants but
+/// no free `TYPE_*` constants for them yet; read them from the enum so the two
+/// spellings cannot drift apart.
+const TYPE_STREAM_OPEN: u8 = protocol::PacketType::StreamOpen as u8;
+const TYPE_STREAM_CLOSE: u8 = protocol::PacketType::StreamClose as u8;
 
 /// The media keys one session may derive from.
 ///
@@ -48,6 +56,11 @@ use crate::parameter_sets::{ParameterSetCache, ensure_parameter_sets};
 pub(crate) struct MediaKeys<'a> {
     pub(crate) token: Option<&'a [u8; 32]>,
     pub(crate) nonce: Option<&'a [u8; oyna_transport::SESSION_NONCE_LEN]>,
+    /// Per-stream exporter keys for extra display streams (plan 16 MD2).
+    /// `None` for a connection without a TLS exporter (plain TCP, the legacy
+    /// pinned channel) and for any session whose host does not serve extra
+    /// streams: such a session never sees `multiDisplay`.
+    pub(crate) streams: Option<&'a StreamSecrets>,
 }
 
 /// A trusted-device session and the store to sync signed records with.
@@ -527,6 +540,8 @@ where
     } else {
         None
     };
+    let multi_offered =
+        multi_display_offer(backends.display.as_ref(), keys.streams.is_some(), access);
     let capabilities = Capabilities::new(
         u16::try_from(width).unwrap_or(0),
         u16::try_from(height).unwrap_or(0),
@@ -535,6 +550,7 @@ where
         backends.display.display_name(),
     )
     .with_files(files.as_ref().map(SessionFiles::capability))
+    .with_multi_display(multi_offered)
     .with_wake(wake_interfaces(trust.is_some(), backends.wake.as_deref()));
     if let Err(error) = packet_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "packet_tx.send failed");
@@ -572,8 +588,15 @@ where
         bitrate_kbps,
         transport,
         codec,
+        multi_display = multi_offered.is_some(),
         "streaming"
     );
+
+    // Plan 16 MD2: the extra pipelines. The manager owns them; this loop owns
+    // the messages and stream 0, whose capture handle lives above.
+    let mut display_streams =
+        SessionStreams::new(config.monitor, fps, target_bitrate_bps, config.fps.max(1));
+    let mut last_display_check = Instant::now();
 
     let mut encoder_target =
         EncoderTarget::new(target_width, target_height, target_bitrate_bps, fps);
@@ -611,6 +634,37 @@ where
         let control = access.control_allowed(Instant::now());
         if log_input {
             tracing::debug!(%peer, kind, length = payload.len(), "input packet");
+        }
+        // Plan 16: a display can be unplugged while its stream runs. Checking
+        // here, after a packet, never cancels a half-read frame on the wire,
+        // and pings make this happen about once a second.
+        if !display_streams.is_empty() && last_display_check.elapsed() >= DISPLAY_CHECK_INTERVAL {
+            last_display_check = Instant::now();
+            match backends.display.displays() {
+                Ok(displays) => {
+                    let (closes, share) = display_streams.expire(&displays);
+                    for close in closes {
+                        if let Err(error) = packet_tx.send(close.packet()).await {
+                            tracing::debug!(?error, "packet_tx.send failed");
+                            break;
+                        }
+                    }
+                    if let Some(share) = share {
+                        apply_stream0_share(
+                            &mut encoder_target,
+                            &mut capture,
+                            sender.as_ref(),
+                            share,
+                        );
+                    }
+                }
+                Err(error) => {
+                    // Enumeration can fail transiently (a locked screen, a
+                    // permission flash). Silence is right: a failing probe is
+                    // not evidence that a display went away.
+                    tracing::debug!(%error, "display enumeration failed; keeping streams");
+                }
+            }
         }
         match kind {
             TYPE_MOUSE => {
@@ -742,6 +796,23 @@ where
                                 tracing::debug!(?error, "packet_tx.send failed");
                             }
                         }
+                        // Plan 16: until MD3 sends a dedicated focus message,
+                        // the existing display selection is the focus signal.
+                        // No new protocol bytes.
+                        CONTROL_SELECT_DISPLAY if control => {
+                            if let Some(share) = display_streams.focus_display(event.value) {
+                                tracing::info!(
+                                    display_id = event.value,
+                                    "viewer focused a display stream"
+                                );
+                                apply_stream0_share(
+                                    &mut encoder_target,
+                                    &mut capture,
+                                    sender.as_ref(),
+                                    share,
+                                );
+                            }
+                        }
                         _ => handle_control(
                             event,
                             capture.as_deref_mut(),
@@ -805,6 +876,66 @@ where
                     }
                 }
             }
+            TYPE_STREAM_OPEN => {
+                // Plan 16 MD2. A malformed request still gets an answer: the
+                // viewer must not be left waiting for a stream that will never
+                // start. A stream id the decoder refuses is echoed back so the
+                // refusal is about the stream the viewer asked for.
+                let outcome = match StreamOpen::decode(&payload) {
+                    Ok(request) if multi_offered.is_some() && control => match keys.streams {
+                        Some(secrets) => display_streams.open(
+                            request,
+                            &StreamContext {
+                                config,
+                                display: backends.display.as_ref(),
+                                write_tx: &packet_tx,
+                                peer_ip: peer.ip(),
+                                secrets,
+                                epoch_us: Arc::clone(&epoch_us),
+                            },
+                        ),
+                        // `multiDisplay` is only offered with real secrets, so
+                        // this is unreachable; refusing is still the safe read.
+                        None => crate::streams::refused(request.stream_id),
+                    },
+                    Ok(request) => {
+                        let status = if multi_offered.is_none() {
+                            "this session has no multiDisplay capability"
+                        } else {
+                            "the viewer may not control this host"
+                        };
+                        tracing::warn!(
+                            stream = request.stream_id,
+                            status,
+                            "refusing a display stream"
+                        );
+                        crate::streams::refused(request.stream_id)
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "malformed streamOpen");
+                        crate::streams::refused(payload.first().copied().unwrap_or(0))
+                    }
+                };
+                if let Err(error) = packet_tx.send(outcome.ack.packet()).await {
+                    tracing::debug!(?error, "packet_tx.send failed");
+                }
+                if let Some(share) = outcome.stream0 {
+                    apply_stream0_share(&mut encoder_target, &mut capture, sender.as_ref(), share);
+                }
+            }
+            TYPE_STREAM_CLOSE => match StreamClose::decode(&payload) {
+                Ok(close) => {
+                    if let Some(share) = display_streams.close(close.stream_id) {
+                        apply_stream0_share(
+                            &mut encoder_target,
+                            &mut capture,
+                            sender.as_ref(),
+                            share,
+                        );
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "malformed streamClose"),
+            },
             TYPE_CLIPBOARD if control => {
                 if payload.len() <= protocol::CLIPBOARD_LIMIT {
                     match String::from_utf8(payload) {
@@ -877,6 +1008,19 @@ where
                     };
                     match sender.feedback(report) {
                         Ok(decision) if decision.changed => {
+                            // Plan 16: with extra display streams open, stream
+                            // 0's share is a ceiling the ABR may go under but
+                            // not over. The controller's own set_bitrate has
+                            // already run, so latch the clamped value too.
+                            let ceiling = display_streams
+                                .stream0_share()
+                                .map_or(u32::MAX, |share| share.bitrate_bps);
+                            let clamped_bps = decision.target_bitrate_bps.min(ceiling);
+                            if clamped_bps != decision.target_bitrate_bps
+                                && let Err(error) = sender.set_bitrate(clamped_bps)
+                            {
+                                tracing::warn!(?error, "could not clamp the ABR bitrate");
+                            }
                             let width = scaled_dimension(target_width, decision.resolution_percent);
                             let height =
                                 scaled_dimension(target_height, decision.resolution_percent);
@@ -884,20 +1028,19 @@ where
                             // bitrate or size needs the encoder, and its
                             // restart sends the IDR; a parity-only change must
                             // not.
-                            let changed =
-                                encoder_target.store(width, height, decision.target_bitrate_bps);
+                            let changed = encoder_target.store(width, height, clamped_bps);
                             if changed {
                                 if let Some(handle) = capture.as_deref_mut() {
                                     handle.reconfigure(CaptureTarget {
                                         width,
                                         height,
-                                        bitrate_bps: decision.target_bitrate_bps,
+                                        bitrate_bps: clamped_bps,
                                     });
                                 }
                                 tracing::info!(
                                     width,
                                     height,
-                                    bitrate_bps = decision.target_bitrate_bps,
+                                    bitrate_bps = clamped_bps,
                                     parity = decision.fec_parity_shards,
                                     resolution_percent = decision.resolution_percent,
                                     reason = ?decision.reason,
@@ -933,6 +1076,8 @@ where
     if let Some(sender) = &sender {
         log_sender_stats(sender, "OYN2 sender stats at session end");
     }
+    // Plan 16: every extra pipeline stops with the session.
+    display_streams.stop_all();
     if let Some(handle) = capture.as_mut() {
         handle.stop();
     }
@@ -951,8 +1096,63 @@ where
     result
 }
 
-/// The `wake` interfaces a session may advertise.
+/// Latch the shared link budget on stream 0.
 ///
+/// Stream 0 is the session's own pipeline: its encoder and sender live in this
+/// module, not in [`SessionStreams`], so the manager hands its share back and
+/// the session loop applies it here. A bitrate change asks the encoder for an
+/// IDR (the capture backend does that), which a new or closed window wants
+/// anyway.
+fn apply_stream0_share(
+    target: &mut EncoderTarget,
+    capture: &mut Option<Box<dyn CaptureHandle>>,
+    sender: Option<&Arc<ThreadedSender>>,
+    share: Share,
+) {
+    if target.bitrate_bps() != share.bitrate_bps {
+        target.store_bitrate(share.bitrate_bps);
+        if let Some(sender) = sender
+            && let Err(error) = sender.set_bitrate(share.bitrate_bps)
+        {
+            tracing::warn!(?error, "could not latch stream 0's budget share");
+        }
+        if let Some(handle) = capture.as_deref_mut() {
+            handle.set_bitrate_bps(share.bitrate_bps);
+        }
+        tracing::info!(
+            bitrate_bps = share.bitrate_bps,
+            "stream 0 re-budgeted for extra display streams"
+        );
+    }
+    if target.fps() != share.fps {
+        target.store_fps(share.fps);
+        if let Some(handle) = capture.as_deref_mut() {
+            handle.set_fps(share.fps);
+        }
+        tracing::info!(fps = share.fps, "stream 0 frame rate re-budgeted");
+    }
+}
+
+/// What `multiDisplay` this session may advertise, if any (plan 16 MD2).
+///
+/// Three things must all hold: the backend can run a pipeline per display, the
+/// session has per-stream exporter keys (a plain TCP or legacy pinned session
+/// does not), and the viewer may control the host — opening a display is a
+/// control action. A single-display host advertises nothing, so the viewer's
+/// picker never offers a display that would be refused.
+pub(crate) fn multi_display_offer(
+    display: &dyn DisplaySource,
+    authenticated: bool,
+    access: ViewerAccess,
+) -> Option<MultiDisplayCapability> {
+    if !authenticated || access.view_only() || !display.supports_multi_display() {
+        return None;
+    }
+    let displays = display.displays().ok()?;
+    (displays.len() > 1).then(MultiDisplayCapability::current)
+}
+
+/// The `wake` interfaces a session may advertise.///
 /// Plan 17 WK2: only a mutually authenticated device session sees hardware
 /// addresses. A one-off visitor, a pinned-code client and an unauthenticated
 /// TCP viewer get `None` even when the platform can enumerate interfaces, so a

@@ -23,6 +23,7 @@ use crate::admission::{ONE_OFF_CONTROL_DELAY, ViewerSlot, admit_and_serve};
 use crate::backend::{AdvertiseInfo, Backends};
 use crate::prompter::OneOffDecision;
 use crate::session::{MediaKeys, TrustSync};
+use crate::streams::StreamSecrets;
 
 /// Everything the engine needs from the command line that is not a backend.
 #[derive(Clone)]
@@ -271,6 +272,36 @@ fn hex_fingerprint(bytes: &[u8]) -> String {
     output
 }
 
+/// The three per-stream media keys plan 16 MD2 needs, or `None`.
+///
+/// All three must derive, because a session either advertises `multiDisplay`
+/// and can seal every stream, or it does not advertise it. A derivation failure
+/// is logged and the capability is left out; it is never half-offered.
+fn per_stream_secrets(
+    mut derive: impl FnMut(u8) -> Result<oyna_core::SessionKeys, oyna_device::DeviceError>,
+) -> Option<StreamSecrets> {
+    let mut secret = [[0u8; 32]; 3];
+    let mut nonce = [[0u8; oyna_core::SESSION_NONCE_LEN]; 3];
+    for stream_id in 1..=3u8 {
+        let index = usize::from(stream_id - 1);
+        match derive(stream_id) {
+            Ok(keys) => {
+                secret[index] = keys.media_secret;
+                nonce[index] = keys.nonce;
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    stream = stream_id,
+                    "per-stream media keys unavailable; multiDisplay is off for this session"
+                );
+                return None;
+            }
+        }
+    }
+    Some(StreamSecrets::new(secret, nonce))
+}
+
 async fn handle_connection(
     stream: TcpStream,
     peer: SocketAddr,
@@ -305,6 +336,11 @@ async fn handle_connection(
                     peer_key: session.peer.public_key,
                     approvals: config.approvals.clone(),
                 };
+                // Plan 16 MD2: the extra display streams seal with keys from
+                // this connection's exporter. Deriving them now, while the
+                // TlsStream is still in hand, is why the engine can offer
+                // `multiDisplay` only to sessions that can actually use it.
+                let stream_secrets = per_stream_secrets(|stream_id| session.stream_keys(stream_id));
                 admit_and_serve(
                     session.stream,
                     peer,
@@ -314,6 +350,7 @@ async fn handle_connection(
                     MediaKeys {
                         token: Some(&session.media_secret),
                         nonce: Some(&session.media_nonce),
+                        streams: stream_secrets.as_ref(),
                     },
                     view_only,
                     files,
@@ -340,6 +377,10 @@ async fn handle_connection(
                     MediaKeys {
                         token: Some(&legacy.token),
                         nonce: None,
+                        // The legacy pinned channel has no per-stream key
+                        // agreement on the viewer side, so this session never
+                        // offers multiDisplay.
+                        streams: None,
                     },
                     false,
                     false,
@@ -354,6 +395,10 @@ async fn handle_connection(
             }
             Ok(Accepted::OneOff(one)) => {
                 tracing::info!(%peer, "one-off access request from an unknown device");
+                // A one-off visitor's connection has an exporter too, so its
+                // extra streams can be sealed the same way. It still needs
+                // control to open one, and that is checked per request.
+                let one_stream_secrets = per_stream_secrets(|stream_id| one.stream_keys(stream_id));
                 let mut allow_control = false;
                 let allowed = if config.headless {
                     let Some(hub) = config.approvals.clone() else {
@@ -421,6 +466,7 @@ async fn handle_connection(
                         MediaKeys {
                             token: Some(&one.media_secret),
                             nonce: Some(&one.media_nonce),
+                            streams: one_stream_secrets.as_ref(),
                         },
                         !allow_control,
                         // File sending for one-off visitors needs the per-transfer
@@ -464,6 +510,8 @@ async fn handle_connection(
             MediaKeys {
                 token: Some(identity.pairing_key().token()),
                 nonce: None,
+                // Pinned-code clients predate `multiDisplay`.
+                streams: None,
             },
             false,
             false,

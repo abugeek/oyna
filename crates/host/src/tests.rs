@@ -47,6 +47,11 @@ fn peer() -> SocketAddr {
     SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)), 5555)
 }
 
+/// A loopback peer, for tests that read the session's OYN2 datagrams.
+fn local_peer() -> SocketAddr {
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 5555)
+}
+
 fn test_config() -> EngineConfig {
     EngineConfig {
         bind: "127.0.0.1".to_string(),
@@ -1321,6 +1326,677 @@ async fn a_cancel_from_the_viewer_cleans_up() {
 
     drop(client);
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+// --- Multiple displays (plan 16, MD2) --------------------------------------
+
+/// The fixed secrets a test session uses for streams 1..3.
+const TEST_STREAM_SECRETS: crate::streams::StreamSecrets = crate::streams::StreamSecrets::new(
+    [[0x11; 32], [0x22; 32], [0x33; 32]],
+    [[0xA1; 16], [0xB2; 16], [0xC3; 16]],
+);
+
+/// What the fake pipeline backend saw.
+#[derive(Debug, Default)]
+struct PipelineState {
+    /// `(display, fps, bitrate)` for every `open`.
+    opened: Mutex<Vec<(usize, u32, u32)>>,
+    /// `(display, bitrate)` for every bitrate latch after open.
+    latched_bitrates: Mutex<Vec<(usize, u32)>>,
+    /// `(display, fps)` for every frame-rate latch after open.
+    latched_fps: Mutex<Vec<(usize, u32)>>,
+    /// How many displays are attached; lowering it makes one disappear.
+    alive: AtomicUsize,
+    stopped: AtomicUsize,
+}
+
+impl PipelineState {
+    /// Four displays: stream 0 can take 0 and three extras fit.
+    fn with_displays(alive: usize) -> Arc<Self> {
+        Arc::new(Self {
+            alive: AtomicUsize::new(alive),
+            ..Self::default()
+        })
+    }
+
+    fn opened_displays(&self) -> Vec<usize> {
+        self.opened
+            .lock()
+            .map(|opened| opened.iter().map(|(display, _, _)| *display).collect())
+            .unwrap_or_default()
+    }
+
+    fn last_fps(&self, display: usize) -> Option<u32> {
+        self.latched_fps
+            .lock()
+            .ok()
+            .and_then(|latch| {
+                latch
+                    .iter()
+                    .rev()
+                    .find(|(seen, _)| *seen == display)
+                    .map(|(_, fps)| *fps)
+            })
+            .or_else(|| {
+                self.opened.lock().ok().and_then(|opened| {
+                    opened
+                        .iter()
+                        .rev()
+                        .find(|(seen, _, _)| *seen == display)
+                        .map(|(_, fps, _)| *fps)
+                })
+            })
+    }
+
+    fn last_bitrate(&self, display: usize) -> Option<u32> {
+        self.latched_bitrates
+            .lock()
+            .ok()
+            .and_then(|latch| {
+                latch
+                    .iter()
+                    .rev()
+                    .find(|(seen, _)| *seen == display)
+                    .map(|(_, bitrate)| *bitrate)
+            })
+            .or_else(|| {
+                self.opened.lock().ok().and_then(|opened| {
+                    opened
+                        .iter()
+                        .rev()
+                        .find(|(seen, _, _)| *seen == display)
+                        .map(|(_, _, bitrate)| *bitrate)
+                })
+            })
+    }
+}
+
+/// A display source with several fake displays and a pipeline that emits
+/// frames, so a session test can see two independent streams on the wire.
+struct PipelineDisplay(Arc<PipelineState>);
+
+impl DisplaySource for PipelineDisplay {
+    fn codecs(&self) -> CodecSet {
+        CodecSet::EMPTY.with(Codec::H264)
+    }
+
+    fn display(&self, index: usize) -> Result<DisplayInfo, String> {
+        if index < self.0.alive.load(Ordering::Relaxed) {
+            Ok(DisplayInfo {
+                index,
+                width: 1280,
+                height: 720,
+            })
+        } else {
+            Err(format!("no display {index}"))
+        }
+    }
+
+    fn displays(&self) -> Result<Vec<DisplayInfo>, String> {
+        let alive = self.0.alive.load(Ordering::Relaxed);
+        Ok((0..alive)
+            .map(|index| DisplayInfo {
+                index,
+                width: 1280,
+                height: 720,
+            })
+            .collect())
+    }
+
+    fn supports_multi_display(&self) -> bool {
+        true
+    }
+
+    fn open(
+        &self,
+        config: CaptureConfig,
+        sink: Arc<dyn FrameSink>,
+    ) -> Result<Box<dyn CaptureHandle>, String> {
+        if let Ok(mut opened) = self.0.opened.lock() {
+            opened.push((config.display_index, config.fps, config.bitrate_bps));
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = Arc::clone(&stop);
+        let display = config.display_index;
+        let join = std::thread::spawn(move || {
+            let mut pts_us = 0u64;
+            let mut index = 0u64;
+            while !thread_stop.load(Ordering::Relaxed) && index < 100 {
+                let keyframe = index == 0;
+                sink.on_encoded(EncodedFrame {
+                    data: keyframe_bytes(keyframe),
+                    keyframe,
+                    pts_us,
+                    capture_host_us: pts_us,
+                    send_host_us: pts_us,
+                });
+                pts_us = pts_us.saturating_add(10_000);
+                index += 1;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        Ok(Box::new(PipelineCapture {
+            display,
+            state: Arc::clone(&self.0),
+            stop,
+            join: Some(join),
+        }))
+    }
+}
+
+/// The keyframe bytes with a fresh name so the borrow in `open` stays obvious.
+fn keyframe_bytes(keyframe: bool) -> &'static [u8] {
+    if keyframe {
+        &[0, 0, 0, 1, 0x65, 0x88, 0x84]
+    } else {
+        &[0, 0, 0, 1, 0x41, 0x9A]
+    }
+}
+
+struct PipelineCapture {
+    display: usize,
+    state: Arc<PipelineState>,
+    stop: Arc<AtomicBool>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl CaptureHandle for PipelineCapture {
+    fn reconfigure(&mut self, target: CaptureTarget) {
+        self.set_bitrate_bps(target.bitrate_bps);
+    }
+
+    fn set_bitrate_bps(&mut self, bitrate_bps: u32) {
+        if let Ok(mut latch) = self.state.latched_bitrates.lock() {
+            latch.push((self.display, bitrate_bps));
+        }
+    }
+
+    fn set_fps(&mut self, fps: u32) {
+        if let Ok(mut latch) = self.state.latched_fps.lock() {
+            latch.push((self.display, fps));
+        }
+    }
+
+    fn request_keyframe(&mut self) {}
+
+    fn stop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(join) = self.join.take() {
+            if join.join().is_err() {
+                // The fake thread has no fallible work; a panic is a test bug.
+            }
+            self.state.stopped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for PipelineCapture {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Starts a session with the multi-display backend.
+fn spawn_display_session(
+    state: &Arc<PipelineState>,
+    access: ViewerAccess,
+    config: EngineConfig,
+) -> (
+    tokio::io::DuplexStream,
+    tokio::task::JoinHandle<Result<(), String>>,
+    Arc<PipelineState>,
+) {
+    let backends = Arc::new(Backends {
+        display: Arc::new(PipelineDisplay(Arc::clone(state))),
+        input: Arc::new(FakeInput(Arc::new(FakeState::default()))),
+        audio: None,
+        clipboard: Arc::new(FakeClipboard(Arc::new(FakeState::default()))),
+        files: None,
+        advertiser: None,
+        clock: Arc::new(FakeClock::default()),
+        prompter: Arc::new(FakePrompter::control()),
+        observer: Arc::new(NoopObserver),
+        power: None,
+        wake: None,
+    });
+    let config = Arc::new(config);
+    let (client, host_side) = tokio::io::duplex(512 * 1_024);
+    let server = tokio::spawn(async move {
+        crate::session::serve_client(
+            host_side,
+            local_peer(),
+            &config,
+            &backends,
+            access,
+            MediaKeys {
+                token: None,
+                nonce: None,
+                streams: Some(&TEST_STREAM_SECRETS),
+            },
+            None,
+        )
+        .await
+    });
+    (client, server, Arc::clone(state))
+}
+
+/// A hello for a 1280x720@60 session at 8 Mbps.
+fn stream_hello() -> Vec<u8> {
+    let hello = Hello {
+        version: 1,
+        codec: Codec::H264.wire_id(),
+        flags: 0,
+        width: 1280,
+        height: 720,
+        fps: 60,
+        bitrate_kbps: 8_000,
+        quality: 0,
+        codec_mask: None,
+        udp_port: None,
+        udp_session: None,
+    };
+    packet(TYPE_HELLO, 0, &hello.encode_payload())
+}
+
+fn stream_config() -> EngineConfig {
+    let mut config = test_config();
+    config.bitrate_kbps = 12_000;
+    config.fps = 60;
+    config
+}
+
+fn stream_open(stream_id: u8, display_id: u32, udp_port: u16) -> Vec<u8> {
+    oyna_protocol::StreamOpen {
+        stream_id,
+        display_id,
+        width: 1280,
+        height: 720,
+        fps: 60,
+        bitrate_kbps: 4_000,
+        codec_mask: 1,
+        udp_port,
+    }
+    .packet()
+}
+
+fn stream_close(stream_id: u8, reason: u8) -> Vec<u8> {
+    oyna_protocol::StreamClose { stream_id, reason }.packet()
+}
+
+/// Reads packets until one of `kind` arrives, failing on a stall.
+async fn read_kind<S>(stream: &mut S, kind: u8) -> Vec<u8>
+where
+    S: AsyncRead + Unpin,
+{
+    loop {
+        let (seen, payload) = next_packet(stream).await;
+        if seen == kind {
+            return payload;
+        }
+    }
+}
+
+/// Reads one UDP frame on `socket` for the stream that `ack` announced.
+async fn next_udp_frame(
+    socket: &tokio::net::UdpSocket,
+    ack: &oyna_protocol::StreamAck,
+    stream_id: u8,
+) -> Option<oyna_transport::CompletedFrame> {
+    let (secret, nonce) = TEST_STREAM_SECRETS.get(stream_id).expect("test stream key");
+    let mut receiver =
+        oyna_transport::Receiver::with_session_keys(ack.opv2_session_id, secret, nonce)
+            .expect("stream receiver");
+    let mut buffer = vec![0u8; 65_536];
+    for _ in 0..200 {
+        let arrived = tokio::time::timeout(Duration::from_secs(2), socket.recv(&mut buffer)).await;
+        let Ok(Ok(length)) = arrived else {
+            return None;
+        };
+        match receiver.ingest_datagram(&buffer[..length], Instant::now()) {
+            Ok(Some(frame)) => return Some(frame),
+            Ok(None) => {}
+            Err(error) => panic!("stream datagram did not parse: {error}"),
+        }
+    }
+    None
+}
+
+#[tokio::test]
+async fn two_display_streams_are_independent_pipelines_with_their_own_session_ids() {
+    let state = PipelineState::with_displays(4);
+    let (mut client, server, state) = spawn_display_session(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+    );
+
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+    let capabilities = read_kind(&mut client, TYPE_CAPABILITIES).await;
+    let json: serde_json::Value = serde_json::from_slice(&capabilities).expect("JSON");
+    assert_eq!(
+        json["multiDisplay"],
+        serde_json::json!({"version": 1, "max": 3})
+    );
+
+    let socket_one = tokio::net::UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("udp one");
+    let socket_two = tokio::net::UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("udp two");
+    let port_one = socket_one.local_addr().expect("addr").port();
+    let port_two = socket_two.local_addr().expect("addr").port();
+
+    client
+        .write_all(&stream_open(1, 1, port_one))
+        .await
+        .expect("open 1");
+    let ack_one =
+        oyna_protocol::StreamAck::decode(&read_kind(&mut client, 32).await).expect("streamAck 1");
+    assert_eq!(ack_one.stream_id, 1);
+    assert_eq!(ack_one.status, 0);
+    assert_eq!(ack_one.codec, Codec::H264.wire_id());
+    assert_eq!((ack_one.width, ack_one.height), (1280, 720));
+    assert_ne!(ack_one.opv2_session_id, 0);
+
+    client
+        .write_all(&stream_open(2, 2, port_two))
+        .await
+        .expect("open 2");
+    let ack_two =
+        oyna_protocol::StreamAck::decode(&read_kind(&mut client, 32).await).expect("streamAck 2");
+    assert_eq!(ack_two.status, 0);
+    assert_ne!(
+        ack_one.opv2_session_id, ack_two.opv2_session_id,
+        "each stream gets its own OYN2 session"
+    );
+
+    // Each pipeline produces frames under its own session id, and a receiver
+    // for the other stream's id does not accept them.
+    let frame_one = next_udp_frame(&socket_one, &ack_one, 1)
+        .await
+        .expect("frames on stream 1");
+    assert_ne!(
+        frame_one.data,
+        Vec::<u8>::new(),
+        "stream 1 produced a frame"
+    );
+    let frame_two = next_udp_frame(&socket_two, &ack_two, 2)
+        .await
+        .expect("frames on stream 2");
+    assert_ne!(
+        frame_two.data,
+        Vec::<u8>::new(),
+        "stream 2 produced a frame"
+    );
+
+    // Two independent capture pipelines, on displays 1 and 2, plus stream 0.
+    assert_eq!(state.opened_displays(), vec![0, 1, 2]);
+
+    // The shared budget: stream 0 keeps half, the background stream is held at
+    // 30 fps, and the focused (newest) stream has the larger extra share.
+    let total = 8_000_000;
+    assert!(state.last_bitrate(0).expect("stream 0") >= total / 2);
+    assert_eq!(state.last_fps(1), Some(30));
+    assert!(
+        state.last_bitrate(1).expect("stream 1") < state.last_bitrate(2).expect("stream 2"),
+        "the focused stream gets more than the background one"
+    );
+
+    // Closing one display stream stops only that pipeline and gives its room
+    // to the rest.
+    client
+        .write_all(&stream_close(1, 0))
+        .await
+        .expect("close 1");
+    client.write_all(&ping_packet(9)).await.expect("ping");
+    sync(&mut client).await;
+    assert_eq!(state.stopped.load(Ordering::Relaxed), 1);
+    // The surviving extra stream got its room back: focused and no longer
+    // capped at the background rate.
+    assert_eq!(state.last_fps(2), Some(60));
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn stream_refusals_name_the_requested_stream_and_status() {
+    let state = PipelineState::with_displays(4);
+    let (mut client, server, state) = spawn_display_session(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+    read_kind(&mut client, TYPE_CAPABILITIES).await;
+
+    // Unknown display: the host has four, asks for 7.
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("udp");
+    let port = socket.local_addr().expect("addr").port();
+    client
+        .write_all(&stream_open(1, 7, port))
+        .await
+        .expect("unknown display");
+    let ack = oyna_protocol::StreamAck::decode(&read_kind(&mut client, 32).await).expect("ack");
+    assert_eq!(ack.stream_id, 1);
+    assert_eq!(ack.status, oyna_protocol::StreamStatus::NoDisplay as u8);
+    assert_eq!(ack.opv2_session_id, 0);
+
+    // A stream id the protocol refuses is still answered about that id.
+    let mut bad = stream_open(1, 1, port);
+    bad[oyna_protocol::HEADER_SIZE] = 0;
+    client.write_all(&bad).await.expect("bad id");
+    let payload = read_kind(&mut client, 32).await;
+    assert_eq!(payload[0], 0, "the refusal echoes the requested id");
+    assert_eq!(payload[1], oyna_protocol::StreamStatus::BadRequest as u8);
+
+    // Codec mask with nothing the host encodes.
+    let mut no_codec = stream_open(1, 1, port);
+    no_codec[oyna_protocol::HEADER_SIZE + 15] = 0;
+    client.write_all(&no_codec).await.expect("bad codec");
+    let ack = oyna_protocol::StreamAck::decode(&read_kind(&mut client, 32).await).expect("ack");
+    assert_eq!(ack.status, oyna_protocol::StreamStatus::BadRequest as u8);
+
+    // Fill every slot, then ask for one that is in use.
+    let mut ports = Vec::new();
+    for (stream_id, display_id) in [(1u8, 1u32), (2, 2), (3, 3)] {
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0")
+            .await
+            .expect("udp");
+        let port = socket.local_addr().expect("addr").port();
+        ports.push((socket, port));
+        client
+            .write_all(&stream_open(stream_id, display_id, port))
+            .await
+            .expect("open");
+        let ack = oyna_protocol::StreamAck::decode(&read_kind(&mut client, 32).await).expect("ack");
+        assert_eq!(ack.status, 0, "stream {stream_id} should start");
+    }
+    assert_eq!(state.opened_displays(), vec![0, 1, 2, 3]);
+    let reused = stream_open(2, 2, ports[1].1);
+    client.write_all(&reused).await.expect("reopen");
+    let ack = oyna_protocol::StreamAck::decode(&read_kind(&mut client, 32).await).expect("ack");
+    assert_eq!(ack.stream_id, 2);
+    assert_eq!(ack.status, oyna_protocol::StreamStatus::Busy as u8);
+    // The same display through a different stream id is busy too.
+    let duplicate = stream_open(1, 2, ports[0].1);
+    client
+        .write_all(&duplicate)
+        .await
+        .expect("duplicate display");
+    let ack = oyna_protocol::StreamAck::decode(&read_kind(&mut client, 32).await).expect("ack");
+    assert_eq!(ack.stream_id, 1);
+    assert_eq!(ack.status, oyna_protocol::StreamStatus::Busy as u8);
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_watch_only_viewer_is_never_offered_or_given_another_display() {
+    let state = PipelineState::with_displays(4);
+    let (mut client, server, state) = spawn_display_session(
+        &state,
+        ViewerAccess::new(true, Instant::now()),
+        stream_config(),
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+    let capabilities = read_kind(&mut client, TYPE_CAPABILITIES).await;
+    let json: serde_json::Value = serde_json::from_slice(&capabilities).expect("JSON");
+    assert!(
+        json.get("multiDisplay").is_none(),
+        "a watch-only viewer cannot open a stream, so the capability is absent"
+    );
+
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("udp");
+    let port = socket.local_addr().expect("addr").port();
+    client
+        .write_all(&stream_open(1, 1, port))
+        .await
+        .expect("open");
+    let ack = oyna_protocol::StreamAck::decode(&read_kind(&mut client, 32).await).expect("ack");
+    assert_eq!(ack.status, oyna_protocol::StreamStatus::BadRequest as u8);
+    assert_eq!(state.opened_displays(), vec![0], "only stream 0 captured");
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_display_that_disappears_closes_its_stream_as_gone() {
+    let state = PipelineState::with_displays(4);
+    let (mut client, server, state) = spawn_display_session(
+        &state,
+        ViewerAccess::new(false, Instant::now()),
+        stream_config(),
+    );
+    client.write_all(&stream_hello()).await.expect("hello");
+    assert_eq!(read_kind(&mut client, TYPE_ACK).await[0], 0);
+    read_kind(&mut client, TYPE_CAPABILITIES).await;
+
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("udp");
+    let port = socket.local_addr().expect("addr").port();
+    client
+        .write_all(&stream_open(1, 1, port))
+        .await
+        .expect("open 1");
+    let ack = oyna_protocol::StreamAck::decode(&read_kind(&mut client, 32).await).expect("ack");
+    assert_eq!(ack.status, 0);
+
+    // The display is unplugged; the session notices on its next check.
+    state.alive.store(1, Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    let payload = read_kind(&mut client, 33).await;
+    let close = oyna_protocol::StreamClose::decode(&payload).expect("streamClose");
+    assert_eq!(close.stream_id, 1);
+    assert_eq!(
+        close.reason,
+        oyna_protocol::StreamCloseReason::Gone as u8,
+        "an unplugged display is `gone`, not a viewer close"
+    );
+    assert_eq!(state.stopped.load(Ordering::Relaxed), 1);
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[test]
+fn a_single_display_is_not_advertised_as_multi_display() {
+    // The backend can do it, but there is nothing to open: no capability.
+    let single = PipelineState::with_displays(1);
+    let display = PipelineDisplay(Arc::clone(&single));
+    assert!(
+        crate::session::multi_display_offer(
+            &display,
+            true,
+            ViewerAccess::new(false, Instant::now())
+        )
+        .is_none()
+    );
+    let several = PipelineState::with_displays(2);
+    assert!(
+        crate::session::multi_display_offer(
+            &PipelineDisplay(several),
+            true,
+            ViewerAccess::new(false, Instant::now())
+        )
+        .is_some()
+    );
+    // A backend that cannot serve extra pipelines never advertises.
+    assert!(
+        crate::session::multi_display_offer(
+            &FakeDisplay(Arc::new(FakeState::default())),
+            true,
+            ViewerAccess::new(false, Instant::now())
+        )
+        .is_none()
+    );
+    // A plain session has no per-stream keys, so it is not offered either.
+    assert!(
+        crate::session::multi_display_offer(
+            &PipelineDisplay(PipelineState::with_displays(2)),
+            false,
+            ViewerAccess::new(false, Instant::now())
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn the_stream_manager_supports_minimise_and_hands_out_ids() {
+    let state = PipelineState::with_displays(2);
+    let display = PipelineDisplay(Arc::clone(&state));
+    let config = stream_config();
+    let (write_tx, mut write_rx) = mpsc::channel(8);
+    // Drain the session's writer so the fake backends never block.
+    let drain = std::thread::spawn(move || while write_rx.blocking_recv().is_some() {});
+    let context = crate::streams::StreamContext {
+        config: &config,
+        display: &display,
+        write_tx: &write_tx,
+        peer_ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        secrets: &TEST_STREAM_SECRETS,
+        epoch_us: Arc::new(AtomicU64::new(1)),
+    };
+    let mut streams = crate::streams::SessionStreams::new(0, 60, 8_000_000, 60);
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("udp");
+    let port = socket.local_addr().expect("addr").port();
+    let outcome = streams.open(
+        oyna_protocol::StreamOpen {
+            stream_id: 1,
+            display_id: 1,
+            width: 1280,
+            height: 720,
+            fps: 60,
+            bitrate_kbps: 8_000,
+            codec_mask: 1,
+            udp_port: port,
+        },
+        &context,
+    );
+    assert_eq!(outcome.ack.status, 0);
+    assert!(streams.session_id(1).is_some());
+    let before = streams.granted(1).expect("granted");
+    assert!(before.bitrate_bps > 0);
+    // Minimising stream 0 gives its floor to the extra stream.
+    let share0 = streams.set_stream0_minimised(true).expect("stream 0 share");
+    assert!(share0.bitrate_bps < 4_000_000);
+    let after = streams.granted(1).expect("granted");
+    assert!(after.bitrate_bps > before.bitrate_bps);
+    streams.stop_all();
+    drop(write_tx);
+    let _ = drain.join();
 }
 
 // --- Wake-on-LAN capability (plan 17, WK2) ---------------------------------

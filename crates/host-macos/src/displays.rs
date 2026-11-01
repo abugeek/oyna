@@ -182,6 +182,38 @@ pub struct DisplayRow {
     pub pixel_height: u32,
 }
 
+/// The displays the engine can stream, with the indices `display_info` resolves.
+///
+/// `0` is the main display and `n` is ScreenCaptureKit's `n - 1`th display, the
+/// same rule [`display_info`] and [`display_id`] use. An entry whose Core
+/// Graphics id was already listed is dropped, so the main display is not
+/// offered twice under two indices; the result can therefore have index gaps
+/// with several displays. Plan 16 opens a display by id, not by position.
+#[must_use]
+pub(crate) fn engine_displays(rows: &[DisplayRow]) -> Vec<DisplayInfo> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut listed = Vec::with_capacity(rows.len());
+    if let Some(row) = rows.iter().find(|row| row.main).or_else(|| rows.first())
+        && seen.insert(row.id)
+    {
+        listed.push(DisplayInfo {
+            index: 0,
+            width: row.pixel_width,
+            height: row.pixel_height,
+        });
+    }
+    for (position, row) in rows.iter().enumerate() {
+        if seen.insert(row.id) {
+            listed.push(DisplayInfo {
+                index: position + 1,
+                width: row.pixel_width,
+                height: row.pixel_height,
+            });
+        }
+    }
+    listed
+}
+
 /// Lists displays in ScreenCaptureKit's order.
 ///
 /// # Errors
@@ -368,5 +400,52 @@ mod tests {
         let modes = [mode(1920, 1920, 60.0)];
         assert!(choose_refresh_mode(&modes, 3024, 3024, 60).is_none());
         assert!(choose_refresh_mode(&[], 3024, 3024, 60).is_none());
+    }
+
+    fn row(index: usize, id: u32, main: bool, width: u32) -> DisplayRow {
+        DisplayRow {
+            index,
+            id,
+            main,
+            point_width: width,
+            point_height: width,
+            pixel_width: width,
+            pixel_height: width,
+        }
+    }
+
+    #[test]
+    fn a_single_display_is_listed_once_under_index_zero() {
+        let listed = super::engine_displays(&[row(0, 7, true, 1920)]);
+        assert_eq!(listed.len(), 1, "no duplicate under index 1");
+        assert_eq!(listed[0].index, 0);
+        assert_eq!((listed[0].width, listed[0].height), (1920, 1920));
+    }
+
+    #[test]
+    fn the_main_display_is_not_offered_twice() {
+        // ScreenCaptureKit lists the main display first: index 0 (main) and
+        // index 1 (`displays[0]`) would otherwise be the same physical screen.
+        let listed = super::engine_displays(&[row(0, 7, true, 1920), row(1, 9, false, 2560)]);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].index, 0, "main");
+        assert_eq!(
+            listed[1].index, 2,
+            "the second physical display, at engine index 2"
+        );
+        assert_eq!((listed[1].width, listed[1].height), (2560, 2560));
+    }
+
+    #[test]
+    fn a_main_display_that_is_not_first_still_gets_index_zero() {
+        // If ScreenCaptureKit ever orders another display first, `display_info`
+        // resolves index 0 through the `main` flag, so index 1 is that first
+        // display and the main one is not repeated.
+        let listed = super::engine_displays(&[row(0, 9, false, 2560), row(1, 7, true, 1920)]);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].index, 0);
+        assert_eq!(listed[0].width, 1920, "main display under index 0");
+        assert_eq!(listed[1].index, 1);
+        assert_eq!(listed[1].width, 2560);
     }
 }

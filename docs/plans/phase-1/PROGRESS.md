@@ -114,8 +114,65 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Milestone | Note |
 |---|---|---|
 | [x] | MD1 protocol | OYN1 types 31–33 (`streamOpen` 18 B, `streamAck` 11 B, `streamClose` 2 B) with vectors in `crates/protocol/src/streams.rs`; `multiDisplay {"version":1,"max":3}` through `capabilities_packet_full` (absent object keeps the golden bytes exact); per-stream media keys in `crates/core` (`stream_session_keys`, label `"oyna opv2 stream"` + id, stream 0 refused) with a test that all three streams and the session key are distinct on both ends. The host does **not** advertise the object yet, because MD2 pipelines do not exist. |
-| [ ] | MD2 host pipelines | not started: one capture/encode/send per display, shared ABR budget, focus control. |
+| [~] | MD2 host pipelines | The engine serves one capture + encode + OYN2 sender per display. `streamOpen` (31) is validated (id 1–3, host display id, duplicate display, codec mask, UDP port, sizes/fps/bitrate clamped), answered with `streamAck` (32, own random OYN2 session id), and each stream seals with its own exporter key (`oyna_device::SessionAccepted::stream_keys`, stream 1–3). `streamClose` (33) stops that pipeline; a display that vanishes from the backend's list closes its stream with `reason=gone` after the session's next 2 s check. The manager (`crates/host/src/streams.rs`) splits the negotiated bitrate: stream 0 keeps ≥ half unless minimised, background streams run at ≤ 30 fps with a small share, the focused stream takes the remainder; the split is latched on every encoder and sender and stream 0's ABR is clamped to its share. `multiDisplay` is advertised only for a session with per-stream keys, a backend whose `supports_multi_display` is true, more than one display, and a viewer that may control the host; the Windows backend keeps the default `false`. Mac `MacDisplaySource` reports every SC display, de-duplicated by Core Graphics id (engine index 0 is main, `n` is SC `n-1`, so a two-display Mac may use index 2), and its `open` already builds a fresh `SCStream` + `VTCompressionSession` per call. **Not verified:** two live `SCStream`s on the Mac mini with a display + virtual display (no display attached to this Mac); the MD3 rig check. **Gaps:** plan 10 has no focus/minimise message, so `selectDisplay` (control 22) is the focus signal and minimise is only modelled/tested in `split_budget`; the capabilities `displays` list still carries one entry (protocol frozen for this milestone), so MD3 cannot discover a second display id from the document. |
 | [ ] | MD3 WinUI windows | not started; needs the WinUI session window (03-M7). |
+
+### 2026-11-02 (branch `m16-md2`)
+
+Plan 16 MD2, the host half: a session can now run one capture → encode → OYN2
+send pipeline per display, with its own key and its own link share.
+
+- **Protocol use, no protocol change.** `streamOpen` (31) is handled only on a
+  session that was offered `multiDisplay`. The stream id must be 1–3 (the
+  decoder enforces it; a refused id is echoed in the ack), the display id must
+  be one the backend lists, the display must not already be captured (stream 0's
+  display counts), the codec mask must intersect the host's encoders, and the
+  UDP port must be non-zero. Sizes are clamped like the hello (even, never
+  upscaled, 320×180 floor); fps is clamped to `--fps`; bitrate to `--bitrate`.
+  Refusals are `streamAck` statuses — `busy` for an id or display already in
+  use, `noDisplay` for an absent display, `badRequest` for everything else —
+  never session errors.
+- **Keys.** `SessionAccepted::stream_keys` (and the one-off counterpart) call
+  `oyna_core::stream_session_keys` on the same `TlsStream` the session was
+  accepted on, so the host derives the three per-stream secrets before the
+  stream is served. A session without an exporter (plain TCP, the legacy pinned
+  channel) gets no keys, no capability, and a `badRequest` if it asks anyway.
+  One-off visitors do get keys; they still need control, which they gain after
+  the ten-second delay.
+- **Budget.** `streams::split_budget` is pure and pinned by unit tests with
+  three streams: stream 0 gets `max(demand, half)` unless minimised, every
+  extra stream gets `budget / 4n` capped by its request, the focused stream
+  takes what is left up to its request, and nothing is over-committed. Anything
+  not focused runs at ≤ 30 fps. The session latches the split on every capture
+  handle and sender and clamps stream 0's ABR decisions to its share.
+- **Focus and minimise.** The plan's focus message does not exist yet (plan 10
+  M2–M6 unbuilt) and no new protocol bytes were allowed, so the existing
+  `selectDisplay` control (22) doubles as the focus signal: the stream showing
+  that display becomes focused, anything else falls back to stream 0. Minimise
+  is implemented in the budget (`set_stream0_minimised`) and unit-tested, but
+  no wire message sets it; MD3 reports it. That is stated in the module docs
+  and here rather than pretended.
+- **Displays.** `DisplaySource` gained `displays()` (default: the one display)
+  and `supports_multi_display()` (default `false`). Only the Mac source returns
+  `true`. Its `displays()` mirrors `display_info`'s index rule and drops a
+  duplicate Core Graphics id, so one physical display is never offered twice;
+  with two displays the second can end up at index 2. A stream is closed with
+  `reason=gone` when its display id disappears from that list or changes native
+  size — indices are positional, so a renumbering reads as gone instead of
+  silently capturing a different screen.
+- **Not verified.** Real ScreenCaptureKit: this Mac has no display attached, so
+  the two-`SCStream` path, the TCC grant and a live second display are unproven;
+  the engine tests use a fake multi-display backend that emits frames from two
+  independent pipelines. The MD3 rig check (two windows, pointer and keys in
+  each, per-stream `MediaPathStats`) is still owed. Display discovery is also
+  incomplete for MD3: the capabilities `displays` array is protocol-owned and
+  still holds a single entry, so the viewer cannot learn that index 2 exists.
+- **Green:** `cargo fmt --all -- --check`, `cargo clippy --workspace --exclude
+  oyna-tauri --all-targets -- -D warnings`, and `cargo test --workspace
+  --exclude oyna-tauri --exclude oyna-e2e-tests` (47 suites; `oyna-host-engine`
+  50 tests, eleven new — six session/offer tests and five budget tests;
+  `oyna-host-macos` 74, three new display-index tests; `oyna-device` 13, with
+  the host/viewer per-stream key agreement added to the session test).
 
 ## Open blockers
 
