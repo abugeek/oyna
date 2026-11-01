@@ -28,11 +28,17 @@ pub mod files;
 pub mod header;
 pub mod hello;
 pub mod input;
+pub mod streams;
 pub mod timing;
 pub mod vectors;
 pub mod video;
 
 use thiserror::Error;
+
+pub use streams::{
+    FIRST_EXTRA_STREAM, MAX_EXTRA_STREAMS, MultiDisplayCapability, StreamAck, StreamClose,
+    StreamCloseReason, StreamOpen, StreamStatus,
+};
 
 pub use audio::{
     AUDIO_ENCODING_OPUS, AUDIO_ENCODING_PCM, AUDIO_HEADER_SIZE, AudioEncoding, AudioHeader,
@@ -41,7 +47,8 @@ pub use audio::{
 pub use capabilities::{
     AckUplinkFlags, FilesCapability, HELLO_FLAG_MATCH_REFRESH, HELLO_FLAG_UDP, HELLO_SESSION_KEYS,
     HelloFlags, MouseButtons, SESSION_KEYS, UPLINK_NACK, VIDEO_FLAG_KEYFRAME, VideoFlags,
-    capabilities_packet, capabilities_packet_with_display_name, capabilities_packet_with_files,
+    capabilities_packet, capabilities_packet_full, capabilities_packet_with_display_name,
+    capabilities_packet_with_files,
 };
 pub use clipboard::{CLIPBOARD_LIMIT, NOTICE_LIMIT, clipboard_packet, notice_packet};
 pub use control::{

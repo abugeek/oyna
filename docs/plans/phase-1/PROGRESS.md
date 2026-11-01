@@ -84,6 +84,14 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [~] | Android trusted-device reconnect | after pairing, the phone asks for its biometric unlock to read the stored identity; with nobody at the sensor the session stops at `unlock refused (5)`. Needs one unlocked run to confirm it reconnects and renders the Rust host's stream |
 | [x] | iOS simulator app builds | `docs/ios-client/build.sh`: module map and receiver symbols now match the Rust ABI |
 
+## Plan 16 — multiple displays
+
+| Status | Milestone | Note |
+|---|---|---|
+| [x] | MD1 protocol | OYN1 types 31–33 (`streamOpen` 18 B, `streamAck` 11 B, `streamClose` 2 B) with vectors in `crates/protocol/src/streams.rs`; `multiDisplay {"version":1,"max":3}` through `capabilities_packet_full` (absent object keeps the golden bytes exact); per-stream media keys in `crates/core` (`stream_session_keys`, label `"oyna opv2 stream"` + id, stream 0 refused) with a test that all three streams and the session key are distinct on both ends. The host does **not** advertise the object yet, because MD2 pipelines do not exist. |
+| [ ] | MD2 host pipelines | not started: one capture/encode/send per display, shared ABR budget, focus control. |
+| [ ] | MD3 WinUI windows | not started; needs the WinUI session window (03-M7). |
+
 ## Open blockers
 
 - TCC is granted for `dev.oyna.hostapp` (one switch in Device Control and Data

@@ -28,7 +28,7 @@ pub use session::{
     SERVER_NAME, SESSION_NONCE_LEN, SessionError, SessionKeys, SessionRole, StreamSession,
     client_config, legacy_client_config, once_server_name, pairing_channel_binding,
     pairing_server_name, peer_public_key, server_config, server_name, session_keys,
-    upgrade_channel_binding,
+    stream_session_keys, upgrade_channel_binding,
 };
 pub use trust::{
     APPROVAL_LIFETIME, Approval, ApprovalRequest, DeviceEvent, DeviceKind, Permissions, Platform,

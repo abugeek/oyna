@@ -191,6 +191,34 @@ fn session_keys_match_on_both_ends_and_differ_per_connection() {
     assert_ne!(pairing_channel_binding(&c1).unwrap(), kc1.media_secret);
 }
 
+/// Plan 16 MD1: every extra display stream gets its own secret from the same
+/// session, both ends agree, and no two streams share a nonce space.
+#[test]
+fn extra_stream_keys_are_per_stream_and_match_on_both_ends() {
+    let (a, b) = (Device::new(), Device::new());
+    let peers = |k: &Device| trusted(&Keys::trusting(&[k.key()]));
+    let (client, server) = connect(&a, peers(&b), &b, peers(&a)).unwrap();
+
+    let session = session_keys(&client).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(session.media_secret);
+    for stream_id in 1..=3u8 {
+        let kc = stream_session_keys(&client, stream_id).unwrap();
+        let ks = stream_session_keys(&server, stream_id).unwrap();
+        assert_eq!(kc, ks, "both ends derive the same stream keys");
+        assert_ne!(kc.media_secret, session.media_secret, "not the session key");
+        assert_ne!(kc.media_secret[..], kc.nonce[..]);
+        assert!(
+            seen.insert(kc.media_secret),
+            "stream {stream_id} reused another stream's secret"
+        );
+    }
+
+    // Stream 0 is the session itself and must not be derivable here.
+    assert!(stream_session_keys(&client, 0).is_err());
+    assert!(stream_session_keys(&client, 4).is_err());
+}
+
 #[test]
 fn pairing_runs_over_a_connection_between_strangers() {
     let (a, b) = (Device::new(), Device::new());

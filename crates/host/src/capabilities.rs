@@ -5,7 +5,7 @@
 //! the exact JSON so a refactor cannot quietly change a key, an order or a
 //! value the viewers parse.
 
-use oyna_protocol::{FilesCapability, capabilities_packet_with_files};
+use oyna_protocol::{FilesCapability, MultiDisplayCapability, capabilities_packet_full};
 
 /// Display name the Windows host advertises; the JSON key viewers read.
 pub const WINDOWS_DISPLAY_NAME: &str = "Windows desktop";
@@ -28,6 +28,10 @@ pub struct Capabilities {
     /// The `files` object, when this viewer may send files. `None` means the
     /// viewer must not send a single file packet.
     pub files: Option<FilesCapability>,
+    /// The `multiDisplay` object, when this host can serve one capture
+    /// pipeline per display (plan 16). `None` keeps the document
+    /// byte-identical to the pre-plan-16 JSON.
+    pub multi_display: Option<MultiDisplayCapability>,
 }
 
 impl Capabilities {
@@ -47,6 +51,7 @@ impl Capabilities {
             opus,
             display_name,
             files: None,
+            multi_display: None,
         }
     }
 
@@ -60,16 +65,27 @@ impl Capabilities {
         self
     }
 
+    /// Adds (or removes) the `multiDisplay` object.
+    #[must_use]
+    pub const fn with_multi_display(
+        mut self,
+        multi_display: Option<MultiDisplayCapability>,
+    ) -> Self {
+        self.multi_display = multi_display;
+        self
+    }
+
     /// The complete OYN1 capabilities packet, header included.
     #[must_use]
     pub fn packet(self) -> Vec<u8> {
-        capabilities_packet_with_files(
+        capabilities_packet_full(
             self.width,
             self.height,
             self.audio,
             self.opus,
             self.display_name,
             self.files,
+            self.multi_display,
         )
     }
 

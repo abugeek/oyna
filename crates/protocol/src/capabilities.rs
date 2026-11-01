@@ -257,6 +257,25 @@ pub fn capabilities_packet_with_files(
     display_name: &str,
     files: Option<FilesCapability>,
 ) -> alloc::vec::Vec<u8> {
+    capabilities_packet_full(width, height, audio, opus, display_name, files, None)
+}
+
+/// Capabilities JSON with every optional object this build knows.
+///
+/// Existing callers use the narrower functions above; this one exists so plan
+/// 16's `multiDisplay` (and any later object) can be added without growing the
+/// argument list of every call site. An absent object leaves the document
+/// byte-identical to the older functions' output.
+#[must_use]
+pub fn capabilities_packet_full(
+    width: u16,
+    height: u16,
+    audio: bool,
+    opus: bool,
+    display_name: &str,
+    files: Option<FilesCapability>,
+    multi_display: Option<crate::streams::MultiDisplayCapability>,
+) -> alloc::vec::Vec<u8> {
     let codecs: &[&str] = match (audio, opus) {
         (true, true) => &["pcm", "opus"],
         (true, false) => &["pcm"],
@@ -276,8 +295,16 @@ pub fn capabilities_packet_with_files(
         "frameRateControl": true,
         "heartbeat": true,
     });
-    if let (Some(files), Some(map)) = (files, features.as_object_mut()) {
-        map.insert(alloc::string::String::from("files"), files.json());
+    if let Some(map) = features.as_object_mut() {
+        if let Some(files) = files {
+            map.insert(alloc::string::String::from("files"), files.json());
+        }
+        if let Some(multi_display) = multi_display {
+            map.insert(
+                alloc::string::String::from("multiDisplay"),
+                multi_display.json(),
+            );
+        }
     }
     let payload = serde_json::to_vec(&features).unwrap_or_default();
     crate::header::packet(

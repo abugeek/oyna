@@ -48,6 +48,8 @@ pub const PAIRING_SERVER_NAME: &str = "oyna-pairing";
 pub const ONCE_SERVER_NAME: &str = "oyna-once";
 
 const MEDIA_LABEL: &str = "oyna-media-v1";
+/// Prefix for a per-stream media label; the stream id byte is appended.
+const STREAM_LABEL: &[u8] = b"oyna opv2 stream";
 const UPGRADE_LABEL: &str = "oyna-upgrade-v1";
 /// Length of the per-session nonce handed to the transport.
 pub const SESSION_NONCE_LEN: usize = 16;
@@ -141,6 +143,13 @@ fn export<D: SideData, const N: usize>(
     Ok(connection.export_keying_material([0u8; N], label.as_bytes(), None)?)
 }
 
+fn export_label<D: SideData, const N: usize>(
+    connection: &ConnectionCommon<D>,
+    label: &[u8],
+) -> Result<[u8; N], SessionError> {
+    Ok(connection.export_keying_material([0u8; N], label, None)?)
+}
+
 /// The value both ends feed to [`PairingSession`](crate::PairingSession) as
 /// the channel binding. Call it once the handshake is complete.
 pub fn pairing_channel_binding<D: SideData>(
@@ -163,6 +172,40 @@ pub fn session_keys<D: SideData>(
     connection: &ConnectionCommon<D>,
 ) -> Result<SessionKeys, SessionError> {
     let material: [u8; 32 + SESSION_NONCE_LEN] = export(connection, MEDIA_LABEL)?;
+    let mut media_secret = [0u8; 32];
+    let mut nonce = [0u8; SESSION_NONCE_LEN];
+    media_secret.copy_from_slice(&material[..32]);
+    nonce.copy_from_slice(&material[32..]);
+    Ok(SessionKeys {
+        media_secret,
+        nonce,
+    })
+}
+
+/// The media secret and nonce for one extra display stream (plan 16 MD1).
+///
+/// The label is `"oyna opv2 stream"` followed by the stream id byte, so stream
+/// 1 and stream 2 of the same session get unrelated secrets. Stream 0 must use
+/// [`session_keys`] (the session's own label); passing 0 here is refused.
+///
+/// # Errors
+///
+/// [`SessionError::Tls`] when the handshake is not complete, and
+/// [`SessionError::Io`] with an invalid stream id.
+pub fn stream_session_keys<D: SideData>(
+    connection: &ConnectionCommon<D>,
+    stream_id: u8,
+) -> Result<SessionKeys, SessionError> {
+    if !(1..=3).contains(&stream_id) {
+        return Err(SessionError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "extra stream id must be 1..=3; stream 0 is the session itself",
+        )));
+    }
+    let mut label = [0u8; STREAM_LABEL.len() + 1];
+    label[..STREAM_LABEL.len()].copy_from_slice(STREAM_LABEL);
+    label[STREAM_LABEL.len()] = stream_id;
+    let material: [u8; 32 + SESSION_NONCE_LEN] = export_label(connection, &label)?;
     let mut media_secret = [0u8; 32];
     let mut nonce = [0u8; SESSION_NONCE_LEN];
     media_secret.copy_from_slice(&material[..32]);

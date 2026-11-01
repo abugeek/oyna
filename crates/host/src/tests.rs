@@ -567,6 +567,35 @@ fn capabilities_json_is_the_windows_golden() {
     assert_eq!(full[5], 0, "capabilities carry no flags");
 }
 
+/// Plan 16 MD1: the object is additive. A host that does not serve extra
+/// display streams sends exactly the golden bytes above.
+#[test]
+fn capabilities_advertise_multi_display_only_when_available() {
+    use oyna_protocol::MultiDisplayCapability;
+
+    let plain = Capabilities::new(1920, 1080, true, true, "Windows desktop");
+    assert_eq!(
+        String::from_utf8(plain.payload()).expect("UTF-8"),
+        CAPABILITIES_GOLDEN
+    );
+
+    let multi = plain.with_multi_display(Some(MultiDisplayCapability::current()));
+    let json: serde_json::Value = serde_json::from_slice(&multi.payload()).expect("JSON");
+    assert_eq!(
+        json["multiDisplay"],
+        serde_json::json!({"version": 1, "max": 3})
+    );
+    // Nothing else moved.
+    let baseline: serde_json::Value =
+        serde_json::from_str(CAPABILITIES_GOLDEN).expect("golden JSON");
+    let mut without = json.clone();
+    without
+        .as_object_mut()
+        .expect("object")
+        .remove("multiDisplay");
+    assert_eq!(without, baseline);
+}
+
 #[test]
 fn capabilities_list_opus_only_when_the_encoder_exists() {
     let codecs = |audio, opus| {

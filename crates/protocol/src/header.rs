@@ -65,6 +65,12 @@ pub enum PacketType {
     FileCancel = 24,
     /// Host to viewer: the transfer ended (type 25).
     FileDone = 25,
+    /// Viewer opens one extra display stream (plan 16, type 31).
+    StreamOpen = 31,
+    /// Host answers an extra-stream request (type 32).
+    StreamAck = 32,
+    /// Either side closes one extra stream (type 33).
+    StreamClose = 33,
 }
 
 impl PacketType {
@@ -103,6 +109,9 @@ impl PacketType {
             Self::FileCredit => "fileCredit",
             Self::FileCancel => "fileCancel",
             Self::FileDone => "fileDone",
+            Self::StreamOpen => "streamOpen",
+            Self::StreamAck => "streamAck",
+            Self::StreamClose => "streamClose",
         }
     }
 
@@ -135,6 +144,9 @@ impl PacketType {
             23 => Some(Self::FileCredit),
             24 => Some(Self::FileCancel),
             25 => Some(Self::FileDone),
+            31 => Some(Self::StreamOpen),
+            32 => Some(Self::StreamAck),
+            33 => Some(Self::StreamClose),
             _ => None,
         }
     }

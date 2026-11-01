@@ -86,6 +86,9 @@ de-duplication. Non-zero values and wraparound are valid.
 | 23 | `fileCredit` | host → viewer | section 3.16 |
 | 24 | `fileCancel` | either | section 3.16 |
 | 25 | `fileDone` | host → viewer | section 3.16 |
+| 31 | `streamOpen` | viewer → host | section 3.17 |
+| 32 | `streamAck` | host → viewer | section 3.17 |
+| 33 | `streamClose` | either | section 3.17 |
 | other | unknown | — | section 2.3 |
 
 Types 17–19 carry signed trust records and approvals (plan 03); 20–25 are the
@@ -93,6 +96,12 @@ file transfer of plan 06 section C. A host advertises 20–25 only by adding a
 `files` object to its capabilities document (section 3.11); a viewer that does
 not see that object MUST NOT send any of them. A host that receives one anyway
 ignores it, like any other unknown type.
+
+Types 31–33 open and close extra display streams on one session (plan 16). A
+host advertises them by adding a `multiDisplay` object to its capabilities:
+`{"version": 1, "max": 3}`. Without that object a viewer MUST NOT send them.
+Stream 0 is the session itself and never appears in these packets; a stream id
+outside 1..=3 is a malformed packet.
 
 ### 2.3 Unknown types and forward compatibility
 
@@ -573,3 +582,21 @@ Next steps (separate workstreams): move the Swift framing in
 `OynaStreamCore`; move the Kotlin framing in `StreamClient.kt` and
 `ScreenHostService.kt` onto one `Opv1Protocol.kt`; run the JSON corpus in
 `swift test` and `./gradlew test`.
+
+### 3.17 `streamOpen`, `streamAck`, `streamClose` (types 31–33)
+
+One session may carry up to three extra display streams (plan 16). Each has its
+own capture pipeline, its own OYN2 session id and its own media keys, derived
+from the TLS exporter with the label `"oyna opv2 stream"` followed by the
+stream-id byte. Stream 0 uses the session's own label (`oyna-media-v1`), so no
+two streams can share a nonce space.
+
+| Type | Name | Direction | Payload |
+| --- | --- | --- | --- |
+| 31 | `streamOpen` | viewer → host | `stream_id u8`, `display_id u32`, `width u16`, `height u16`, `fps u16`, `bitrate_kbps u32`, `codec_mask u8`, `udp_port u16` (18 bytes) |
+| 32 | `streamAck` | host → viewer | `stream_id u8`, `status u8` (0 ok, 1 busy, 2 no display, 3 bad request), `codec u8`, `width u16`, `height u16`, `opv2_session_id u32` (11 bytes) |
+| 33 | `streamClose` | either | `stream_id u8`, `reason u8` (0 closed by the viewer, 1 display gone, 2 weak link, 3 error) (2 bytes) |
+
+A host that has no free slot answers `streamAck(status=1)`. A display that
+disappears later is closed with `streamClose(reason=1)`; the session itself
+stays up.
