@@ -172,7 +172,7 @@ refused trust record: trust: the device was revoked
   iOS can compute the upgrade binding. Android and iOS call it when a long code
   is supplied; a host without `OPA2` falls back to the old pinned connection on
   Android. A live long-code host was not available for the final pass.
-- **iOS adoption.** `docs/ios-client` now links the shared core for iOS
+- **iOS adoption.** `ios-client` now links the shared core for iOS
   (device slice and simulator slice) and uses it for device TLS, pairing,
   trust sync, approvals and the long-code upgrade. `xcodebuild` for
   `generic/platform=iOS Simulator` with `CODE_SIGNING_ALLOWED=NO` succeeds.
@@ -227,7 +227,7 @@ install is blocked by the Mac's locked login keychain over SSH (see below).
   ```
 
   The Honor then showed `H.264 1280x720@60 TCP media`.
-- **iOS adoption (simulator).** The `docs/ios-client` app against the Mac host
+- **iOS adoption (simulator).** The `ios-client` app against the Mac host
   paired by comparison, opened device TLS, synchronised trust and streamed:
   `OynaAvSync` lines reported audio/video offsets within about 6 ms and no
   dropped frames. The same app and `apple-client-core` code builds for the iOS

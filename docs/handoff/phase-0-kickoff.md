@@ -63,7 +63,7 @@ answers "who is this device, do I trust it, what may it do":
 - Mac mini at 192.168.1.3, ssh abugeek@ (default key works). Don't touch
   ~/projects/oyna; use a fresh folder per job (copy the tracked working
   tree with git ls-files | tar, strip CRLF). Xcode 27.2; simulator iPhone 18 Pro
-  97C8D60E-4E2D-4678-A96A-9D4B0F512D12. iOS UI tests: docs/ios-client/test-mock.sh
+  97C8D60E-4E2D-4678-A96A-9D4B0F512D12. iOS UI tests: ios-client/test-mock.sh
   (its apple-client-core step currently fails, see roadmap "Known issues").
 - Honor phone is on this PC's USB (adb in %LOCALAPPDATA%\Android\Sdk).
 - Codesigning over ssh needs a one-shot `launchctl submit` job; signing work is

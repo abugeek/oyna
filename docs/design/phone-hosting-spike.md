@@ -90,7 +90,7 @@ session and a TCP listener under 50 MB on a current device.
 
 ### iOS spike result (iPhone 15 Pro Max, iOS 27, 2026-10-26)
 
-`docs/ios-client/BroadcastSpike` is an app plus a Broadcast Upload Extension
+`ios-client/BroadcastSpike` is an app plus a Broadcast Upload Extension
 that encodes the screen with VideoToolbox H.264 (native 886x1918, 8 Mbps) and
 serves it from an `NWListener` on TCP 5905, advertised over Bonjour, with a
 stats line on 5906. Started from the system picker, it ran on a real device:

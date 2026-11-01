@@ -81,7 +81,7 @@ those files during Wave 1.
 | **06** | [Tauri shell & discovery](./ws06-tauri-shell-and-discovery.md) | `src-tauri/src/{main,session,stream_client,host,storage,app_log,win_keyboard_hook}.rs`, `crates/bonjour-discovery/**`, `crates/mac-input-bridge/**` | TAURI-01, 02, 03, RUST-11 (discovery) | M |
 | **07** | [Native video C++/ObjC++](./ws07-native-video-cpp-objc.md) | `src-tauri/native-video*/**`, `src-tauri/src/native_video*.rs`, `src-tauri/build.rs`, `crates/oyna-transport/include/**`, `macos-host/Sources/COYN2/**`, `.clang-format`, `.clang-tidy` | CPP-01..04, TOOL-04 | M |
 | **08** | [UI (React/TS) & IPC contract](./ws08-ui-react-and-ipc.md) | `ui/**`, `scripts/check-ipc.mjs` | UI-01..04, SCRIPT-01, TOOL-02 | M |
-| **09** | [Apple / Swift](./ws09-apple-swift.md) | `macos-host/**` except `COYN2`, `apple-client-core/**` except pairing files, `macos-client/**`, `docs/ios-client/**`, `.swiftlint.yml`, `.swift-format` | SWIFT-01..05 | M |
+| **09** | [Apple / Swift](./ws09-apple-swift.md) | `macos-host/**` except `COYN2`, `apple-client-core/**` except pairing files, `macos-client/**`, `ios-client/**`, `.swiftlint.yml`, `.swift-format` | SWIFT-01..05 | M |
 | **10** | [Android / Kotlin](./ws10-android-kotlin.md) | `android-client/**` except `PairingKey.kt`/`PairingStore.kt` | KOTLIN-01..04 | M |
 
 ### Wave 2: start once the listed Wave 1 branches have merged

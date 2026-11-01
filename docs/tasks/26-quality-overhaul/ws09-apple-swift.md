@@ -11,7 +11,7 @@ Swift 6 strict concurrency in a controlled way, and is linted.
 ## Owns
 
 `macos-host/**` except `Sources/COYN2/**` (WS-07), `apple-client-core/**` except
-`PairingCode.swift`/`TLSParameters.swift` (WS-03b), `macos-client/**`, `docs/ios-client/**`
+`PairingCode.swift`/`TLSParameters.swift` (WS-03b), `macos-client/**`, `ios-client/**`
 except `Transport/*.h` (WS-07), `.swiftlint.yml` (new), `.swift-format` (new; **don't run it
 repo-wide**, that's WS-14).
 
@@ -26,7 +26,7 @@ PERF-7 (macOS part).
 ### 1. Wire-input crashes (SWIFT-04), first
 Swift traps on an overflowing integer conversion, so any `Int64(x)`, `Int(x)` or
 `UInt32(x)` on a wire value is a remote crash.
-- Search: `rg -n "Int64\(|Int\(|UInt32\(|Int32\(" apple-client-core/Sources docs/ios-client/Sources macos-host/Sources macos-client/Sources`
+- Search: `rg -n "Int64\(|Int\(|UInt32\(|Int32\(" apple-client-core/Sources ios-client/Sources macos-host/Sources macos-client/Sources`
 - At packet decode boundaries (`OYN2Receiver`, `AudioPacket`, `OpusAudioPacket`,
   `OYN1Packet` parsing), validate the value, or use `Int64(exactly:)` /
   `clamping:` / `truncatingIfNeeded:` deliberately, and drop invalid packets with a log
@@ -36,7 +36,7 @@ Swift traps on an overflowing integer conversion, so any `Int64(x)`, `Int(x)` or
 
 ### 2. CMBlockBuffer reads (SWIFT-01)
 - `macos-host/.../Encoder.swift` (AVCC → Annex-B), `Protocol.swift:316`,
-  `docs/ios-client/.../VideoDecoder.swift`, `BroadcastSpike/.../SampleHandler.swift`:
+  `ios-client/.../VideoDecoder.swift`, `BroadcastSpike/.../SampleHandler.swift`:
   `CMBlockBufferGetDataPointer` returns `lengthAtOffset`, which can be shorter than
   `totalLength` for a non-contiguous buffer. Either check `lengthAtOffset == totalLength`
   (or `CMBlockBufferIsRangeContiguous`), and fall back to
@@ -83,7 +83,7 @@ Turn on strict concurrency one target at a time, with a green build each time:
    `Sendable` value types for messages. **Avoid `@unchecked Sendable`.** Each one that
    remains needs a comment explaining why it's safe.
 2. `macos-host`.
-3. `macos-client`, then `docs/ios-client` (the iOS app).
+3. `macos-client`, then `ios-client` (the iOS app).
 
 Check the Xcode and Swift version on the Mac and in CI (`macos-host.yml` uses
 `latest-stable`). Use the language-mode API that version supports. Note: the package

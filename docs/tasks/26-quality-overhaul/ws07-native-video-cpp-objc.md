@@ -15,7 +15,7 @@ build.
 `src-tauri/native-video-windows/**`, `src-tauri/native-video/**`,
 `src-tauri/src/native_video.rs`, `src-tauri/src/native_video_windows.rs`, `src-tauri/build.rs`,
 `crates/oyna-transport/include/**`, `macos-host/Sources/COYN2/**`,
-`docs/ios-client/Transport/*.h`, `.clang-format` (new, but not applied repo-wide until
+`ios-client/Transport/*.h`, `.clang-format` (new, but not applied repo-wide until
 WS-14), `.clang-tidy` (new).
 
 ## Findings
