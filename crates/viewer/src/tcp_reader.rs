@@ -181,6 +181,19 @@ fn dispatch(
                 return;
             }
             if let Some(features) = HostFeatures::parse(payload) {
+                // Plan 10: the host offered sequenced input over the OYN2
+                // socket. Without this object every event stays on OYN1 4/5.
+                if features
+                    .udp_input
+                    .as_ref()
+                    .is_some_and(crate::sink::HostUdpInput::is_usable)
+                {
+                    if link.enable_udp_input() {
+                        tracing::info!("input uses sequenced OYN2 datagrams");
+                    }
+                } else {
+                    link.disable_udp_input();
+                }
                 shared.note_host_opus(features.supports_opus());
                 // Plan 17 WK2: a trusted host's wake details belong with its
                 // device record, so the next "asleep" attempt can find them

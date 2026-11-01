@@ -1,4 +1,5 @@
-//! OYN2 over UDP: reassembly, NACK, receiver reports and the reorder buffer.
+//! OYN2 over UDP: reassembly, NACK, receiver reports and the reorder buffer,
+//! plus the plan 10 input path.
 //!
 //! Everything in here is the transport crate's state machine driven from one
 //! socket loop, the same arrangement the Tauri client uses:
@@ -10,23 +11,35 @@
 //!   undecodable inter-frame;
 //! - every 2 ms the receiver's NACK candidates are sent, sealed on the host's
 //!   UDP uplink when it offered one, over TCP otherwise;
-//! - every 100 ms a receiver report goes to the host, whose ABR decides what
-//!   to do with the loss it describes.
+//! - every 100 ms a receiver report goes to the host, whose ABR decides what to
+//!   do with the loss it describes;
+//! - input from the shell is sealed into `InputBatch` datagrams on the same
+//!   socket and uplink (one counter shared with the NACKs), mirrored on OYN1
+//!   type 28 after 40 ms, and abandoned for the legacy path if the host never
+//!   acknowledges it (plan 10 M2).
+//!
+//! The host's **InputAck (13)** arrives on this socket too. Its clear header
+//! names the type, so only such datagrams are decrypted; a malformed or
+//! unauthenticated one is counted and dropped.
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use oyna_protocol::{TYPE_FEEDBACK, TYPE_NACK, packet};
+use oyna_protocol::{TYPE_FEEDBACK, TYPE_INPUT_SEQ, TYPE_NACK, packet};
 use oyna_transport::{
     CompletedFrame, FrameReorderer, NackPolicy, Receiver, encode_feedback, encode_nack,
 };
 use tokio::net::UdpSocket;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::time::MissedTickBehavior;
 
 use crate::audio::UdpAudio;
+use crate::input::InputRequest;
+use crate::input_udp::{
+    Accepted, AckOpener, InputChannel, InputCounters, InputQueue, UDP_GIVE_UP_AFTER, legacy_packet,
+};
 use crate::session::{SessionLink, SessionShared, UdpSession, emit_audio};
 use crate::sink::{AccessUnit, CloseReason, SessionSink};
 
@@ -36,6 +49,10 @@ const UDP_RECEIVE_BUFFER: usize = 2_048;
 const NACK_TICK: Duration = Duration::from_millis(2);
 /// How often a receiver report goes to the host.
 const FEEDBACK_TICK: Duration = Duration::from_millis(100);
+/// How often the input coalescing and mirror timers are checked. One
+/// millisecond is the plan's pointer coalescing window and well inside the
+/// 40 ms mirror policy.
+const INPUT_TICK: Duration = Duration::from_millis(1);
 /// How long a frame may wait for a missing predecessor.
 const UDP_REORDER_GRACE: Duration = Duration::from_millis(12);
 /// Delay before a sealed NACK's second copy.
@@ -122,12 +139,206 @@ impl UplinkNacks {
     }
 }
 
+/// The plan 10 sender: the sequence window, the coalescing timer and the
+/// fallback decision, driven from this task so it shares the socket, the
+/// uplink sealer and the host's acks with the receiver.
+struct InputSender {
+    queue: InputQueue,
+    target: SocketAddr,
+    counters: Arc<InputCounters>,
+    /// When the first datagram left; the 300 ms give-up clock.
+    first_send: Option<Instant>,
+    /// Whether the host ever acknowledged a datagram.
+    got_ack: bool,
+    /// UDP input was given up: input is TCP-only and only the unmirrored run
+    /// is retried on OYN1 28 until it is queued.
+    fallback: bool,
+}
+
+impl InputSender {
+    fn new(target: SocketAddr, counters: Arc<InputCounters>) -> Self {
+        Self {
+            queue: InputQueue::new(),
+            target,
+            counters,
+            first_send: None,
+            got_ack: false,
+            fallback: false,
+        }
+    }
+
+    /// One shell event.
+    async fn accept(
+        &mut self,
+        request: InputRequest,
+        socket: &UdpSocket,
+        receiver: &mut Receiver,
+        link: &SessionLink,
+    ) {
+        if self.fallback {
+            link.enqueue(legacy_packet(request));
+            return;
+        }
+        let now = Instant::now();
+        let accepted = self.queue.accept(request, now);
+        self.deliver(accepted, now, socket, receiver, link).await;
+    }
+
+    /// After a state change: forced mirrors, then the datagram.
+    async fn deliver(
+        &mut self,
+        accepted: Accepted,
+        now: Instant,
+        socket: &UdpSocket,
+        receiver: &mut Receiver,
+        link: &SessionLink,
+    ) {
+        self.counters.sequenced.fetch_add(
+            u64::try_from(accepted.sequenced).unwrap_or(u64::MAX),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        for (seq, payload) in accepted.forced {
+            if !self.mirror(&payload, link) {
+                self.queue.unmirror(seq);
+            }
+        }
+        if let Some(payload) = accepted.datagram {
+            self.send_datagram(&payload, now, socket, receiver).await;
+        }
+        self.publish();
+    }
+
+    /// The 1 ms timer: a coalesced move, due mirrors, and the give-up clock.
+    async fn tick(&mut self, socket: &UdpSocket, receiver: &mut Receiver, link: &SessionLink) {
+        let now = Instant::now();
+        if !self.fallback {
+            if let Some(payload) = self.queue.flush_coalesced(now) {
+                self.send_datagram(&payload, now, socket, receiver).await;
+            }
+            for seq in self.queue.mirrors_due(now) {
+                if let Some(payload) = self.queue.mark_mirrored(seq)
+                    && !self.mirror(&payload, link)
+                {
+                    self.queue.unmirror(seq);
+                }
+            }
+            if !self.got_ack
+                && self
+                    .first_send
+                    .is_some_and(|sent| now.saturating_duration_since(sent) >= UDP_GIVE_UP_AFTER)
+            {
+                self.give_up(now, link);
+            }
+        }
+        // Retries anything whose mirror could not be queued, including the
+        // whole run when UDP was just abandoned.
+        if self.fallback {
+            self.mirror_all(link);
+        }
+        self.publish();
+    }
+
+    /// Queues one OYN1 type 28 copy. TCP is reliable, so one copy is enough;
+    /// the caller puts the sequence back if the local queue was full.
+    fn mirror(&mut self, payload: &[u8], link: &SessionLink) -> bool {
+        if link.try_enqueue(packet(TYPE_INPUT_SEQ, 0, payload)) {
+            self.counters
+                .mirrors
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn mirror_all(&mut self, link: &SessionLink) {
+        for seq in self.queue.unmirrored() {
+            if let Some(payload) = self.queue.mark_mirrored(seq)
+                && !self.mirror(&payload, link)
+            {
+                self.queue.unmirror(seq);
+            }
+        }
+    }
+
+    /// Gives the UDP path up for this link. Every outstanding sequence goes on
+    /// the reliable path at once, so the host's sequencer finishes the run and
+    /// new events can switch to OYN1 4/5 without leaving a gap.
+    fn give_up(&mut self, now: Instant, link: &SessionLink) {
+        self.queue.flush_move(now);
+        self.mirror_all(link);
+        self.fallback = true;
+        link.disable_udp_input();
+        self.counters
+            .fallback
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        tracing::info!(
+            sent = self
+                .counters
+                .datagrams
+                .load(std::sync::atomic::Ordering::Relaxed),
+            "no UDP input acknowledgement; input is TCP-only for this link"
+        );
+    }
+
+    fn acknowledge(&mut self, highest: u32) {
+        self.got_ack = true;
+        self.queue.acknowledge(highest);
+        self.counters.note_ack(highest);
+        self.publish();
+    }
+
+    async fn send_datagram(
+        &mut self,
+        payload: &[u8],
+        now: Instant,
+        socket: &UdpSocket,
+        receiver: &mut Receiver,
+    ) {
+        let Some(sealed) = receiver.seal_uplink_input(payload) else {
+            self.counters
+                .dropped
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return;
+        };
+        match socket.send_to(&sealed, self.target).await {
+            Ok(_) => {
+                self.counters
+                    .datagrams
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                self.first_send.get_or_insert(now);
+            }
+            Err(error) => {
+                self.counters
+                    .dropped
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                tracing::warn!(%error, target = %self.target, "OYN2 input datagram failed");
+            }
+        }
+    }
+
+    fn publish(&self) {
+        self.counters
+            .pending
+            .store(self.queue.pending(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The next shell event, or never when this link has no input queue.
+async fn next_command(commands: Option<&mut mpsc::Receiver<InputRequest>>) -> Option<InputRequest> {
+    match commands {
+        Some(commands) => commands.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Receives until the host ends the session or the handle closes it.
 pub(crate) async fn run(
     mut udp: UdpSession,
     shared: Arc<SessionShared>,
     link: Arc<SessionLink>,
     mut close: watch::Receiver<bool>,
+    input: Option<InputChannel>,
 ) -> CloseReason {
     let sink = Arc::clone(shared.sink());
     let mut reorderer = FrameReorderer::with_grace(UDP_REORDER_GRACE);
@@ -139,9 +350,22 @@ pub(crate) async fn run(
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut feedback = tokio::time::interval(FEEDBACK_TICK);
     feedback.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut input_tick = tokio::time::interval(INPUT_TICK);
+    input_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut uplink = udp.uplink_target.map(UplinkNacks::new);
     let mut last_keyframe_request: Option<Instant> = None;
     let mut audio_logged_at = Instant::now();
+
+    // Plan 10: the sequenced input sender shares this task's socket, receiver
+    // (its uplink sealer and counter) and acknowledgement datagrams.
+    let mut commands = input.map(|channel| channel.commands);
+    let mut sender = udp
+        .uplink_target
+        .map(|target| InputSender::new(target, Arc::clone(link.input_counters())));
+    if commands.is_some() && sender.is_none() {
+        // Defensive: the queue is only installed with an uplink target.
+        commands = None;
+    }
 
     loop {
         if *close.borrow() {
@@ -154,6 +378,20 @@ pub(crate) async fn run(
                     return CloseReason::Closed;
                 }
             }
+            command = next_command(commands.as_mut()) => {
+                match command {
+                    Some(request) => {
+                        if let Some(sender) = sender.as_mut() {
+                            sender
+                                .accept(request, &udp.socket, &mut udp.receiver, &link)
+                                .await;
+                        } else {
+                            link.enqueue(legacy_packet(request));
+                        }
+                    }
+                    None => commands = None,
+                }
+            }
             received = udp.socket.recv_from(&mut buffer) => {
                 let (length, _source) = match received {
                     Ok(value) => value,
@@ -163,7 +401,28 @@ pub(crate) async fn run(
                 };
                 let now = Instant::now();
                 link.note_rx();
-                let result = udp.receiver.ingest_datagram(&buffer[..length], now);
+                let datagram = buffer.get(..length).unwrap_or_default();
+                // Plan 10: an InputAck is not media. Its clear header names the
+                // type, so only acks are decrypted; a bad one is counted and
+                // dropped, never a session error.
+                if AckOpener::looks_like_ack(datagram) {
+                    if let Some(ack) = udp
+                        .ack_opener
+                        .as_ref()
+                        .and_then(|opener| opener.open(datagram))
+                    {
+                        if let Some(sender) = sender.as_mut() {
+                            sender.acknowledge(ack.highest_contiguous_seq);
+                        }
+                    } else {
+                        link.input_counters()
+                            .malformed_acks
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        tracing::debug!(length, "dropping an unauthenticated input ack");
+                    }
+                    continue;
+                }
+                let result = udp.receiver.ingest_datagram(datagram, now);
                 while let Some(datagram) = udp.receiver.take_audio() {
                     audio.push(&datagram, now);
                 }
@@ -241,6 +500,13 @@ pub(crate) async fn run(
                     .record_receiver_report(report.received_packets, report.lost_packets);
                 let payload = encode_feedback(&report);
                 link.enqueue(packet(TYPE_FEEDBACK, 0, &payload));
+            }
+            _ = input_tick.tick() => {
+                if let Some(sender) = sender.as_mut() {
+                    sender
+                        .tick(&udp.socket, &mut udp.receiver, &link)
+                        .await;
+                }
             }
         }
     }

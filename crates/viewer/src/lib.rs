@@ -69,6 +69,7 @@ mod connect;
 mod error;
 mod files;
 mod input;
+mod input_udp;
 mod metrics;
 mod quality;
 pub mod resume;
@@ -85,14 +86,15 @@ pub use files::{
     FileTransferError, FileTransferListener, FileTransferSnapshot, HostCancelReason,
     LocalPathError, TransferOutcome, TransferState,
 };
-pub use input::PointerEvent;
+pub use input::{InputMode, InputStats, PointerEvent};
 pub use metrics::StreamMetricsSnapshot;
 pub use quality::QualityController;
 pub use resume::ResumePolicy;
 pub use session::SessionHandle;
 pub use sink::{
-    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, HostFiles, HostWake,
-    HostWakeInterface, InputSpace, MediaTransport, ResumeProgress, SessionSink, StreamInfo,
+    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, HostFiles, HostUdpInput,
+    HostWake, HostWakeInterface, InputSpace, MediaTransport, ResumeProgress, SessionSink,
+    StreamInfo,
 };
 
 // Re-exported so a shell can talk about protocol values without a second

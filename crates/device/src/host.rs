@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use oyna_core::{
     DeviceKind, Message, ONCE_SERVER_NAME, OfferGate, PAIRING_SERVER_NAME, PUBLIC_KEY_LEN,
-    PairedPeer, PairingSession, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN,
-    SessionKeys, TrustedDevice, pairing_channel_binding, peer_public_key, server_config,
-    server_config_with, session_keys, stream_session_keys, upgrade_channel_binding, verify_peer,
+    PairedPeer, PairingSession, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN, SessionKeys,
+    TrustedDevice, pairing_channel_binding, peer_public_key, server_config, server_config_with,
+    session_keys, stream_session_keys, upgrade_channel_binding, verify_peer,
 };
 use oyna_pairing::{HostIdentity, UpgradeIdentity, authenticate_upgradable_server};
 use rustls::server::Acceptor;

@@ -14,6 +14,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use std::net::{SocketAddr, TcpListener};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,11 +25,16 @@ use oyna_host_engine::{
     HostClock, HostPrompter, InputSink, InputSource, NoopObserver, OneOffDecision, PromptFuture,
     ViewerDecision, WakeSource, run_with_shutdown,
 };
-use oyna_protocol::{AudioEncoding, AudioMode, audio_packet, opus_audio_packet};
+use oyna_pairing::{HostIdentity, accept_paired, open_paired};
+use oyna_protocol::{
+    AudioEncoding, AudioMode, HEADER_SIZE, Hello, TYPE_ACK, TYPE_HELLO, audio_packet,
+    decode_header, opus_audio_packet,
+};
 use oyna_transport::codec::{Codec, CodecSet};
 use oyna_viewer::{
     AccessUnit, AudioPacket, CloseReason, HostFeatures, ResumeProgress, SessionSink, StreamInfo,
 };
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
 /// Two Opus-shaped frames; the viewer only splits and forwards them.
@@ -837,6 +843,273 @@ where
                     return Ok(());
                 }
                 tokio::io::AsyncWriteExt::write_all(&mut write, &buffer[..read]).await?;
+            }
+        }
+    }
+}
+
+/// A pinned-TLS relay that puts a lossy UDP leg under a session's input.
+///
+/// The viewer's control connection ends at this relay, which terminates TLS
+/// with the host's own pairing identity and opens a second pinned session to
+/// the real host. That lets it rewrite two fields end to end — the hello's UDP
+/// port and the ack's host sender port — so both OYN2 directions pass through
+/// one relay socket:
+///
+/// - **downlink** (host → viewer) is forwarded losslessly by default, so video
+///   and input acknowledgements behave as they do on a healthy network;
+/// - **uplink** (viewer → host), where plan 10's input datagrams travel, may
+///   drop, reorder, or be frozen. `loss_downlink` does the same to the host's
+///   datagrams, which also stops `InputAck` from arriving.
+///
+/// The TCP frames are pumped one OYN1 packet at a time (not as raw bytes), so
+/// the relay sees the hello and the ack in the clear. Both TLS legs use the
+/// same pairing key, which is exactly what a test wants: the viewer still
+/// authenticates the host identity it paired with.
+pub(crate) struct LossyInputRelay {
+    /// The port the viewer connects to.
+    pub(crate) port: u16,
+    pub(crate) dropped_uplink: Arc<AtomicUsize>,
+    pub(crate) dropped_downlink: Arc<AtomicUsize>,
+    pub(crate) reordered: Arc<AtomicUsize>,
+    pub(crate) forwarded_uplink: Arc<AtomicUsize>,
+}
+
+/// Shared state of one relay.
+struct RelayState {
+    viewer_udp: Mutex<Option<u16>>,
+    host_udp: Mutex<Option<u16>>,
+    relay_udp: u16,
+    loss_uplink: u32,
+    loss_downlink: u32,
+    reorder_uplink: u32,
+    rng: Mutex<u32>,
+    dropped_uplink: Arc<AtomicUsize>,
+    dropped_downlink: Arc<AtomicUsize>,
+    reordered: Arc<AtomicUsize>,
+    forwarded_uplink: Arc<AtomicUsize>,
+}
+
+impl RelayState {
+    /// A small deterministic PRNG so a failing run can be repeated exactly.
+    fn roll(&self, percent: u32) -> bool {
+        if percent == 0 {
+            return false;
+        }
+        let mut seed = self
+            .rng
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (*seed >> 8) % 100 < percent
+    }
+}
+
+impl LossyInputRelay {
+    /// Starts a relay in front of `target_port`.
+    ///
+    /// `identity_path` is the host's `pairing.key`, so both TLS legs use the
+    /// identity the viewer pinned.
+    pub(crate) async fn start(
+        target_port: u16,
+        identity_path: PathBuf,
+        loss_uplink: u32,
+        reorder_uplink: u32,
+        loss_downlink: u32,
+    ) -> Self {
+        let identity = HostIdentity::load_or_create(&identity_path).expect("relay identity");
+        let acceptor = identity.acceptor().expect("relay acceptor");
+        let key = identity.pairing_key().clone();
+        let udp = tokio::net::UdpSocket::bind(("127.0.0.1", 0))
+            .await
+            .expect("relay udp bind");
+        let relay_udp = udp.local_addr().expect("relay udp addr").port();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("relay tcp bind");
+        let port = listener.local_addr().expect("relay tcp addr").port();
+        let dropped_uplink = Arc::new(AtomicUsize::new(0));
+        let dropped_downlink = Arc::new(AtomicUsize::new(0));
+        let reordered = Arc::new(AtomicUsize::new(0));
+        let forwarded_uplink = Arc::new(AtomicUsize::new(0));
+        let state = Arc::new(RelayState {
+            viewer_udp: Mutex::new(None),
+            host_udp: Mutex::new(None),
+            relay_udp,
+            loss_uplink,
+            loss_downlink,
+            reorder_uplink,
+            rng: Mutex::new(0x5eed_1234),
+            dropped_uplink: Arc::clone(&dropped_uplink),
+            dropped_downlink: Arc::clone(&dropped_downlink),
+            reordered: Arc::clone(&reordered),
+            forwarded_uplink: Arc::clone(&forwarded_uplink),
+        });
+
+        {
+            let state = Arc::clone(&state);
+            tokio::spawn(async move {
+                forward_udp(udp, state).await;
+            });
+        }
+
+        let accept_state = Arc::clone(&state);
+        tokio::spawn(async move {
+            loop {
+                let Ok((client, _peer)) = listener.accept().await else {
+                    break;
+                };
+                let acceptor = acceptor.clone();
+                let key = key.clone();
+                let state = Arc::clone(&accept_state);
+                tokio::spawn(async move {
+                    let Ok(downstream) = accept_paired(&acceptor, client, &key).await else {
+                        return;
+                    };
+                    let Ok(upstream_tcp) =
+                        tokio::net::TcpStream::connect(("127.0.0.1", target_port)).await
+                    else {
+                        return;
+                    };
+                    let Ok(upstream) = open_paired(upstream_tcp, &key).await else {
+                        return;
+                    };
+                    let (down_read, down_write) = tokio::io::split(downstream);
+                    let (up_read, up_write) = tokio::io::split(upstream);
+                    let _ = tokio::join!(
+                        pump_frames(down_read, up_write, true, Arc::clone(&state)),
+                        pump_frames(up_read, down_write, false, Arc::clone(&state)),
+                    );
+                });
+            }
+        });
+
+        Self {
+            port,
+            dropped_uplink,
+            dropped_downlink,
+            reordered,
+            forwarded_uplink,
+        }
+    }
+}
+
+/// Pumps OYN1 frames, rewriting the hello's UDP port and the ack's sender port.
+async fn pump_frames<R, W>(
+    mut read: R,
+    mut write: W,
+    to_host: bool,
+    state: Arc<RelayState>,
+) -> std::io::Result<()>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let mut header = [0u8; HEADER_SIZE];
+    loop {
+        if read.read_exact(&mut header).await.is_err() {
+            return Ok(());
+        }
+        let Ok(decoded) = decode_header(&header) else {
+            return Ok(());
+        };
+        let Ok(length) = decoded.payload_len_usize() else {
+            return Ok(());
+        };
+        let mut payload = vec![0u8; length];
+        if read.read_exact(&mut payload).await.is_err() {
+            return Ok(());
+        }
+        if to_host && decoded.raw_type == TYPE_HELLO {
+            if let Ok(hello) = Hello::decode(&payload)
+                && let Some(port) = hello.udp_port
+            {
+                *state
+                    .viewer_udp
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(port);
+                if let Some(bytes) = payload.get_mut(15..17) {
+                    bytes.copy_from_slice(&state.relay_udp.to_be_bytes());
+                }
+            }
+        } else if !to_host && decoded.raw_type == TYPE_ACK {
+            // transport byte 20 == 1 means OYN2 over UDP; the sender port is
+            // bytes 22..24 (HelloAck::decode reads it from there).
+            if payload.len() >= 24 && payload[20] == 1 {
+                let host = u16::from_be_bytes([payload[22], payload[23]]);
+                if host != 0 {
+                    *state
+                        .host_udp
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(host);
+                    payload[22..24].copy_from_slice(&state.relay_udp.to_be_bytes());
+                }
+            }
+        }
+        if write.write_all(&header).await.is_err() || write.write_all(&payload).await.is_err() {
+            return Ok(());
+        }
+    }
+}
+
+/// Forwards the relay socket in both directions, with loss and reordering on
+/// the viewer→host leg.
+async fn forward_udp(socket: tokio::net::UdpSocket, state: Arc<RelayState>) {
+    let mut buffer = vec![0u8; 2_048];
+    let mut delayed: Option<(Vec<u8>, SocketAddr)> = None;
+    loop {
+        let Ok((length, source)) = socket.recv_from(&mut buffer).await else {
+            return;
+        };
+        let data = buffer.get(..length).unwrap_or_default().to_vec();
+        let viewer = *state
+            .viewer_udp
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let host = {
+            let mut host = state
+                .host_udp
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if host.is_none() && Some(source.port()) != viewer {
+                *host = Some(source.port());
+            }
+            *host
+        };
+        let Some(host) = host else {
+            continue;
+        };
+        let target = SocketAddr::from(([127, 0, 0, 1], host));
+        if Some(source.port()) == viewer {
+            // Uplink: the leg input travels on.
+            if state.roll(state.loss_uplink) {
+                state.dropped_uplink.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
+            if state.roll(state.reorder_uplink) {
+                state.reordered.fetch_add(1, Ordering::Relaxed);
+                if let Some((older, older_target)) = delayed.take() {
+                    let _ = socket.send_to(&older, older_target).await;
+                }
+                delayed = Some((data, target));
+                continue;
+            }
+            if let Some((older, older_target)) = delayed.take() {
+                let _ = socket.send_to(&older, older_target).await;
+            }
+            if socket.send_to(&data, target).await.is_ok() {
+                state.forwarded_uplink.fetch_add(1, Ordering::Relaxed);
+            }
+        } else if source.port() == host {
+            // Downlink: video, audio and the input acknowledgements.
+            if state.roll(state.loss_downlink) {
+                state.dropped_downlink.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
+            if let Some(viewer) = viewer {
+                let _ = socket
+                    .send_to(&data, SocketAddr::from(([127, 0, 0, 1], viewer)))
+                    .await;
             }
         }
     }

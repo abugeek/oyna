@@ -114,7 +114,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Milestone | Note |
 |---|---|---|
 | [x] | M1 protocol | OYN2 types 12/13/14 (`input`, `inputAck`, `cursor`); OYN1 types 27 `cursorShape` (≤ 256×256 premultiplied BGRA, hotspot inside, position-only variant) and 28 `inputSeq`; codecs for pointer/button/scroll/key events with the shared `seq u32`; `udpInput {"version":1}` and `cursor {"version":1,"maxSide":256}` through `CapabilityExtras`. 6 vector tests (one pins every byte of a four-event batch). |
-| [~] | M2 host half | The host applies input from either path through one sequencer (`crates/host/src/input_udp.rs`): strictly in sequence order, once; a gap holds later events, and after one second it releases every held key/button and jumps to the oldest held event. `udpInput` is advertised only when the session has an authenticated OYN2 sender (an unsealed datagram is dropped by plan 13 rule 1); the UDP poll task drains `ThreadedSender::poll_input` every 1 ms and answers with a sealed OYN2 **InputAck (13)** at most every 5 ms (`Sender::input_ack`, new). OYN1 type 28 mirrors are decoded as one-event `InputBatch` payloads and feed the same sequencer, so whichever copy arrives first wins. Events for another display stream are counted and skipped until plan 16 MD3 routes them. 8 sequencer tests (order, duplicates on both paths, reordering, a held gap filled by TCP, the 1 s release, a viewer that starts at 5, button mask, foreign stream), a session test through the real loop, a transport test that the ack is sealed and carries the sequence, and a capability test. **Owed:** the viewer half (redundancy, 40 ms TCP mirroring, pointer coalescing) and the `clumsy` 3 % rig run. |
+| [~] | M2 both halves | **Host half merged** (see the 2026-11-02 log below). **Viewer half now sends what the host applies.** One `u32` counter per link starting at 0; `InputBatch` datagrams sealed with the uplink sealer on the media socket; each datagram carries every unacknowledged button/key/scroll event plus the newest pointer position, and older outstanding moves borrow that newest position (the host is strictly in-order, so dropping a sequence would stall everything behind it). Moves are coalesced to at most one per 1 ms; a button, key or scroll goes out immediately. Anything still unacknowledged after 40 ms is mirrored once on OYN1 type 28 with the same sequence, and an `InputAck` that covers it stops the work. Acks are authenticated statelessly on the media socket and a bad one is counted, never a session error. No ack within 300 ms of the first datagram (or no `udpInput` at all) mirrors the outstanding run at once and returns input to OYN1 types 4/5 for that link — input never blocks on UDP. `HostFeatures.udpInput` is typed, `SessionHandle::input_stats()` reports the mode and counters, and `Receiver::seal_uplink_input` (additive) shares the NACK sealer's counter, because the host keeps one replay window for both and two sealer counters would land outside it. 10 sender unit tests (counter sharing, redundancy, dedupe/ack, 1 ms coalescing, 40 ms mirror, the 64-event cap, scroll, ack tampering). **Integration against the real `crates/host` engine**: `tests/support::LossyInputRelay` terminates the pinned TLS with the host's own identity and re-opens a pinned session, so both UDP legs pass through it; 1,000 events through 3 % loss + 1 % reorder and through 10 % loss land exactly once and in order (ack `Some(999)`, no `release_all`), a plain host gets only 4/5 and no type 28, and a frozen uplink (100 % both ways) delivers all 60 events through the mirror in 44 ms then falls back and keeps working. **Owed:** the `clumsy` 3 % typing rig run — there is no Windows PC or real Wi-Fi here. |
 
 ## Plan 16 — multiple displays
 
@@ -154,6 +154,71 @@ hardware or the owner · `[-]` dropped by owner decision.
   cannot resolve it by name.
 
 ## Session log
+
+### 2026-11-02 (branch `m10-viewer`: plan 10 M2, the viewer sends over UDP)
+
+The host half was merged; this is the sender it expects. Input now gets a
+sequence number, rides the OYN2 media socket redundantly, and falls back to the
+reliable path when the datagrams do not get through.
+
+- **One counter per link, starting at 0.** `InputQueue` hands out the `u32` and
+  both paths use it. The counter lives with the link, not the session: a resume
+  opens a new host connection whose sequencer also starts at 0, so the new link
+  starts its own queue at 0.
+- **The datagram.** Sealed with the media socket's own uplink sealer
+  (`Receiver::seal_uplink_input`, additive) so input and NACKs share one
+  counter. The host keeps **one** replay window for both, and a second sealer
+  with its own random nonce base would be rejected as far outside the window.
+  Each datagram carries every unacknowledged button/key/scroll event plus the
+  newest pointer position; a button/key/scroll sends immediately, moves are
+  coalesced to one per millisecond.
+- **Pointer gaps: a judgement call.** The plan says old positions are dropped,
+  but the host applies strictly in sequence order. Omitting an outstanding
+  pointer sequence would hold every later event behind it until the one-second
+  release. So a dropped *position* never becomes a dropped *sequence*: every
+  outstanding move is encoded with the newest position (keeping its own button
+  mask, so a click or a drag is never replayed early or swallowed). No stale
+  coordinate is ever sent. The unit test `a_click_keeps_its_own_mask…` pins
+  this.
+- **Bounded window.** Events leave the UDP window when acknowledged or when the
+  mirror takes them; a window over the codec's 64-event cap forces the oldest
+  events onto TCP immediately (and puts them back if the control queue was
+  full). Mirrored events stop being repeated on UDP because TCP is reliable.
+- **Mirror and fallback.** Unacknowledged after 40 ms → one OYN1 type 28 packet
+  with the same sequence; acknowledged → forgotten. No `InputAck` within 300 ms
+  of the first datagram means UDP input is not working: the whole outstanding
+  run is mirrored at once, the flag drops, and new events use OYN1 types 4/5
+  for the rest of the link. A shell keeps typing either way.
+- **Acks.** The host's sealed **InputAck (13)** arrives on the media socket;
+  its clear header names the type, so only acks are decrypted. No replay window
+  is needed (an ack is only a highest-sequence number and the queue never moves
+  backwards); a tampered, plaintext or malformed ack increments
+  `InputStats::malformed_acks` and nothing else.
+- **Hosts without `udpInput`.** They never see a sequence number or a type 28:
+  the handle checks the capability before routing, and `input_stats().mode`
+  says `Tcp`. Relative pointer motion always stays on type 4 because the
+  sequenced codec has no relative kind (plan 10 leaves pointer lock to Phase 3).
+- **Tests.** 10 unit tests in `crates/viewer/src/input_udp.rs` and four
+  integration tests in `crates/viewer/tests/input_udp.rs`. The integration
+  tests needed a relay that is *inside* the pinned TLS, because only an
+  authenticated session is offered `udpInput`; `LossyInputRelay` terminates the
+  pinned TLS with the host's identity, opens a second pinned session to the
+  host, and rewrites the hello's UDP port and the ack's sender port so both UDP
+  legs pass through one socket. Exact numbers on this machine (the loss RNG is
+  seeded, so the drop/reorder counts repeat; the mirror count depends on
+  wall-clock timing and varies): 3 % loss + 1 % reorder — 1,000 sequenced,
+  1,000 applied, 1,000 datagrams, 33 dropped, 7 reordered, ack `Some(999)`,
+  46–113 mirrors; 10 % loss — 1,000 applied, 108 dropped, 7 reordered, ack
+  `Some(999)`, 18–91 mirrors. Frozen uplink (100 % loss both ways): all 60
+  events arrived through the mirror in 44 ms, then `UdpGivenUp`, and a later
+  key was applied on the legacy path.
+- **Not verified.** The `clumsy` 3 % typing run on the rig (no Windows PC and
+  no real Wi-Fi here), so input latency p95 against TCP is unmeasured. Input
+  across a resume is untested (the queue is per link by construction, and the
+  resumer's new link starts a fresh queue at 0). The Swift and Windows hosts do
+  not advertise `udpInput` yet, so this viewer keeps type 4/5 with them. A host
+  that advertises `udpInput` but never acknowledges (a watch-only session)
+  falls back after 300 ms by design; no real host was tried in that state.
 
 ### 2026-11-02 (plan 10 M2 host half: input over UDP, applied once)
 
