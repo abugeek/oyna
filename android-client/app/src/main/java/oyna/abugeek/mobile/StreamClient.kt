@@ -795,31 +795,30 @@ class StreamClient(
                 socket = raw
                 secure = try {
                     CoreTls.connect(deviceCore, raw, pairing = false)
-                } catch (error: CoreException) {
+                } catch (error: Exception) {
                     runCatching { raw.close() }
                     socket = null
-                    // A trust or pairing refusal means the host is a
-                    // device-TLS host that does not know this phone. Falling
-                    // back to plaintext here is what produced a bare
-                    // "corrupt message" on the host and a useless retry loop
-                    // on the phone, so stop and say what to do instead.
-                    when (error) {
+                    // An unpaired phone does not get a trust error: it fails
+                    // certificate verification, because the host's certificate
+                    // is only accepted once this device is in its trusted
+                    // group. `CoreTls` wraps that in an IOException, so the
+                    // text is what distinguishes it from "this host speaks the
+                    // old protocol". Both are terminal-ish, but only this one
+                    // is actionable, and retrying it produces the useless
+                    // plaintext handshake the host rejects.
+                    val unpaired = when (error) {
                         is CoreException.Trust,
                         is CoreException.Pairing,
-                        is CoreException.Offer ->
-                            throw PairingRequiredException(
-                                "pair this device with the host first",
-                                error,
-                            )
-                        else -> {
-                            Log.i(TAG, "no trusted-device session; trying the plain protocol", error)
-                            null
-                        }
+                        is CoreException.Offer -> true
+                        else -> error.message?.contains("invalid peer certificate") == true
                     }
-                } catch (error: Exception) {
+                    if (unpaired) {
+                        throw PairingRequiredException(
+                            "pair this device with the host first",
+                            error,
+                        )
+                    }
                     Log.i(TAG, "no trusted-device session; trying the plain protocol", error)
-                    runCatching { raw.close() }
-                    socket = null
                     null
                 }
             }
