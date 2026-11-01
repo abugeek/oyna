@@ -52,3 +52,29 @@ final class TrustedDevicesWindowController {
         NSApp.activate(ignoringOtherApps: true)
     }
 }
+
+/// "What Oyna stores on this Mac": the plan 14 D list and the erase button.
+///
+/// A separate window rather than a menu submenu: the list has sizes and paths,
+/// and the destructive action at the bottom needs room to explain itself.
+@MainActor
+final class StoredDataWindowController {
+    static let shared = StoredDataWindowController()
+    private var window: NSWindow?
+
+    func show() {
+        if let window {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let window = NSWindow(contentViewController: NSHostingController(rootView: StoredDataView()))
+        window.title = "What Oyna stores"
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        window.center()
+        self.window = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}

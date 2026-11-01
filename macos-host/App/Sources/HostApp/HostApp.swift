@@ -89,6 +89,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         model.showTrustedDevices()
     }
 
+    /// Plan 14 D: what is on disk, and the erase button.
+    func showStoredData() {
+        StoredDataWindowController.shared.show()
+    }
+
     /// Redraws the floating banner: shown for the first viewer, hidden when
     /// the last one leaves, and never while the host is stopped.
     private func refreshBanner() {

@@ -115,6 +115,16 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-01 (plan 14 D on the Mac: "What Oyna stores")
+
+The Swift app had `ForgetEverything` and `StoredDataView` from earlier work but
+no way to reach them. The menu now has **What Oyna Stores…**: identity, trusted
+devices and log with sizes and paths, "Reveal Folder", and "Forget Everything…"
+behind a confirmation and a device-owner unlock. Verified open on the rig
+(111 B identity, 778 B trust, 830 KB log). The destructive path was deliberately
+not exercised: it would erase this Mac's identity mid-session, and the Android
+counterpart already proves the same code shape.
+
 ### 2026-11-01 (trusted-device list after the wipe)
 
 The phone's entry was revoked from the Mac's Trusted Devices window (fresh

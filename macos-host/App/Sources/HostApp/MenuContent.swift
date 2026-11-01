@@ -47,6 +47,8 @@ struct MenuContent: View {
             set: { delegate.loginItem.setEnabled($0) }
         ))
         Button("Setup…") { delegate.showOnboarding() }
+        // Plan 14 D: the person can see and erase what is stored.
+        Button("What Oyna Stores…") { delegate.showStoredData() }
         Button("Open Identity Folder") {
             NSWorkspace.shared.activateFileViewerSelecting([HostIdentity.defaultDeviceDirectory()])
         }
