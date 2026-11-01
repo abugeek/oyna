@@ -91,17 +91,18 @@ impl InputEvent {
 
     /// Encoded length including the kind byte, excluding `seq`.
     #[must_use]
-    pub const fn body_len(&self) -> usize {
+    pub const fn body_len(self) -> usize {
         match self {
-            Self::Pointer { .. } => 1 + 1 + 2 + 2 + 1,
+            // Pointer and scroll share a layout width; keep them separate for
+            // readability but let clippy see one arm.
+            Self::Pointer { .. } | Self::Scroll { .. } => 1 + 1 + 2 + 2 + 1,
             Self::Button { .. } => 1 + 1 + 1 + 1,
-            Self::Scroll { .. } => 1 + 1 + 2 + 2 + 1,
             Self::Key { .. } => 1 + 4 + 2 + 1,
         }
     }
 
-    fn encode_into(&self, out: &mut Vec<u8>) {
-        match *self {
+    fn encode_into(self, out: &mut Vec<u8>) {
+        match self {
             Self::Pointer {
                 stream_id,
                 x,
@@ -149,7 +150,14 @@ impl InputEvent {
         }
     }
 
-    fn decode(kind: u8, payload: &[u8]) -> Result<Self, ProtocolError> {
+    /// Decodes one event: the kind byte followed by its body.
+    fn decode(kind_and_body: &[u8]) -> Result<Self, ProtocolError> {
+        let (&kind, payload) =
+            kind_and_body
+                .split_first()
+                .ok_or(ProtocolError::InvalidPayload {
+                    kind: "input event",
+                })?;
         match kind {
             Self::KIND_POINTER if payload.len() == 6 => Ok(Self::Pointer {
                 stream_id: payload[0],
@@ -240,9 +248,8 @@ impl InputBatch {
             let seq = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
             let kind = header[4];
             let body_len = match kind {
-                InputEvent::KIND_POINTER => 6,
+                InputEvent::KIND_POINTER | InputEvent::KIND_SCROLL => 6,
                 InputEvent::KIND_BUTTON => 3,
-                InputEvent::KIND_SCROLL => 6,
                 InputEvent::KIND_KEY => 7,
                 _ => {
                     return Err(ProtocolError::InvalidPayload {
@@ -250,12 +257,12 @@ impl InputBatch {
                     });
                 }
             };
-            let body = payload.get(offset + 5..offset + 5 + body_len).ok_or(
+            let event = payload.get(offset + 4..offset + 5 + body_len).ok_or(
                 ProtocolError::InvalidPayload {
                     kind: "input event body",
                 },
             )?;
-            events.push((seq, InputEvent::decode(kind, body)?));
+            events.push((seq, InputEvent::decode(event)?));
             offset += 5 + body_len;
         }
         if offset != payload.len() {
