@@ -39,6 +39,7 @@ mod parameter_sets;
 pub mod power;
 pub mod prompter;
 mod session;
+mod streams;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]

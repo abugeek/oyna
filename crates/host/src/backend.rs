@@ -160,6 +160,31 @@ pub trait DisplaySource: Send + Sync {
     /// A message naming the display when it is missing or cannot be queried.
     fn display(&self, index: usize) -> Result<DisplayInfo, String>;
 
+    /// Every display this backend can capture, in index order.
+    ///
+    /// Plan 16 uses this to validate `streamOpen`'s display id and to notice a
+    /// display that was unplugged. The default is the single display
+    /// [`DisplaySource::display`] reports, which is the truth for a backend
+    /// that only ever captures one.
+    ///
+    /// # Errors
+    ///
+    /// A message when the displays cannot be enumerated (no permission, no
+    /// display attached).
+    fn displays(&self) -> Result<Vec<DisplayInfo>, String> {
+        Ok(vec![self.display(0)?])
+    }
+
+    /// Whether this backend can run one capture pipeline per display.
+    ///
+    /// Only this flag makes the host advertise `multiDisplay` (plan 16 MD2).
+    /// The Windows host keeps the default `false` until it has a second
+    /// pipeline, so a Windows viewer is never told it can open a display the
+    /// host cannot serve.
+    fn supports_multi_display(&self) -> bool {
+        false
+    }
+
     /// Starts capture and encoding for one session.
     ///
     /// # Errors

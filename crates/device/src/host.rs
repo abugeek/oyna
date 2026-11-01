@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use oyna_core::{
     DeviceKind, Message, ONCE_SERVER_NAME, OfferGate, PAIRING_SERVER_NAME, PUBLIC_KEY_LEN,
     PairedPeer, PairingSession, PeerPolicy, PeerVerification, SERVER_NAME, SESSION_NONCE_LEN,
-    TrustedDevice, pairing_channel_binding, peer_public_key, server_config, session_keys,
-    upgrade_channel_binding,
+    SessionKeys, TrustedDevice, pairing_channel_binding, peer_public_key, server_config,
+    session_keys, stream_session_keys, upgrade_channel_binding,
 };
 use oyna_pairing::{HostIdentity, UpgradeIdentity, authenticate_upgradable_server};
 use rustls::server::Acceptor;
@@ -35,6 +35,23 @@ pub struct SessionAccepted {
     pub media_nonce: [u8; SESSION_NONCE_LEN],
 }
 
+impl SessionAccepted {
+    /// The media keys one extra display stream uses (plan 16 MD2).
+    ///
+    /// Derived from the same TLS exporter as [`SessionAccepted::media_secret`],
+    /// with the label `"oyna opv2 stream" || stream_id`, so two streams never
+    /// share a key or a nonce space. Stream ids are 1..=3; stream 0 is this
+    /// session itself and uses `media_secret`.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::Session`] when the handshake is not complete or the
+    /// stream id is outside 1..=3.
+    pub fn stream_keys(&self, stream_id: u8) -> Result<SessionKeys, DeviceError> {
+        Ok(stream_session_keys(&**self.stream.get_ref().1, stream_id)?)
+    }
+}
+
 /// An old pinned-code client passed the token check.
 #[derive(Debug)]
 pub struct LegacyAccepted {
@@ -52,6 +69,18 @@ pub struct OneOffAccepted {
     pub peer_key: [u8; PUBLIC_KEY_LEN],
     pub media_secret: [u8; 32],
     pub media_nonce: [u8; SESSION_NONCE_LEN],
+}
+
+impl OneOffAccepted {
+    /// [`SessionAccepted::stream_keys`] for a one-off visitor's connection.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::Session`] when the handshake is not complete or the
+    /// stream id is outside 1..=3.
+    pub fn stream_keys(&self, stream_id: u8) -> Result<SessionKeys, DeviceError> {
+        Ok(stream_session_keys(&**self.stream.get_ref().1, stream_id)?)
+    }
 }
 
 /// What an accepted connection turned out to be.

@@ -178,6 +178,21 @@ async fn two_devices_pair_by_comparing_then_open_sessions() {
     };
     assert_eq!(session.media_secret, secrets.media_secret);
     assert_eq!(session.media_nonce, secrets.media_nonce);
+    // Plan 16 MD2: both ends derive the same per-stream keys, and they differ
+    // from the session's own key and from each other.
+    let host_stream_one = session.stream_keys(1).unwrap();
+    let viewer_stream_one = oyna_core::stream_session_keys(&**tls.get_ref().1, 1).unwrap();
+    assert_eq!(host_stream_one.media_secret, viewer_stream_one.media_secret);
+    assert_eq!(host_stream_one.nonce, viewer_stream_one.nonce);
+    assert_ne!(host_stream_one.media_secret, session.media_secret);
+    assert_ne!(
+        host_stream_one.media_secret,
+        session.stream_keys(2).unwrap().media_secret
+    );
+    assert!(
+        session.stream_keys(0).is_err(),
+        "stream 0 is the session itself"
+    );
     assert_eq!(session.peer.name, "Laptop");
     assert!(session.peer.permissions.contains(Permissions::ALL_PERSONAL));
     assert_eq!(
