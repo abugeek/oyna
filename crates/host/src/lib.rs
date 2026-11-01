@@ -33,6 +33,7 @@ pub mod backend;
 pub mod capabilities;
 pub mod control;
 pub mod engine;
+pub mod files;
 pub mod observer;
 mod parameter_sets;
 pub mod prompter;
@@ -46,10 +47,11 @@ pub use admission::{AdmissionPolicy, ONE_OFF_CONTROL_DELAY, ViewerAccess, Viewer
 pub use backend::{
     AdvertiseInfo, Advertiser, AudioConfig, AudioHandle, AudioOutput, AudioSource, Backends,
     CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DEFAULT_AUDIO_BITRATE_BPS, DisplayInfo,
-    DisplaySource, EncodedFrame, FrameSink, HostClock, InputSink, InputSource,
+    DisplaySource, EncodedFrame, FileSinkSource, FrameSink, HostClock, InputSink, InputSource,
 };
 pub use capabilities::Capabilities;
 pub use control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
 pub use engine::{EngineConfig, run, run_with_shutdown};
+pub use files::SessionFiles;
 pub use observer::{HostObserver, NoopObserver};
 pub use prompter::{HostPrompter, OneOffDecision, PromptFuture, ViewerDecision};

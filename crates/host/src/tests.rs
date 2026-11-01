@@ -25,7 +25,7 @@ use crate::admission::{
 };
 use crate::backend::{
     Backends, CaptureConfig, CaptureHandle, CaptureTarget, Clipboard, DisplayInfo, DisplaySource,
-    EncodedFrame, FrameSink, HostClock, InputSink, InputSource,
+    EncodedFrame, FileSinkSource, FrameSink, HostClock, InputSink, InputSource,
 };
 use crate::capabilities::Capabilities;
 use crate::control::{ControlLimits, EncoderTarget, handle_control, rfb_buttons, scaled_dimension};
@@ -34,6 +34,13 @@ use crate::observer::NoopObserver;
 use crate::parameter_sets::ensure_parameter_sets;
 use crate::prompter::{HostPrompter, OneOffDecision, PromptFuture, ViewerDecision};
 use crate::session::{MediaKeys, MediaSink, read_packet, send_ack};
+use oyna_protocol::files::{
+    FileData, FileDone, FileOffer, FileReply, FileSink, OfferedFile, ReplyStatus, SinkError,
+};
+use oyna_protocol::{
+    TYPE_FILE_CANCEL, TYPE_FILE_CREDIT, TYPE_FILE_DATA, TYPE_FILE_DONE, TYPE_FILE_OFFER,
+    TYPE_FILE_REPLY,
+};
 
 fn peer() -> SocketAddr {
     SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)), 5555)
@@ -190,6 +197,70 @@ impl Clipboard for FakeClipboard {
     }
 }
 
+/// Files a fake sink saved, by final name.
+#[derive(Debug, Default)]
+struct FakeFiles {
+    files: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+    openings: AtomicUsize,
+    aborts: AtomicUsize,
+}
+
+/// A sink that keeps the bytes, so a session-level test can check them.
+struct MemoryFileSink(Arc<FakeFiles>, Option<(u16, String, Vec<u8>)>);
+
+impl FileSink for MemoryFileSink {
+    fn begin(&mut self, _transfer: u32, file_index: u16, name: &str) -> Result<(), SinkError> {
+        self.0.openings.fetch_add(1, Ordering::Relaxed);
+        self.1 = Some((file_index, name.to_string(), Vec::new()));
+        Ok(())
+    }
+
+    fn write(&mut self, _index: u16, bytes: &[u8]) -> Result<(), SinkError> {
+        if let Some((_, _, data)) = self.1.as_mut() {
+            data.extend_from_slice(bytes);
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, _index: u16, size: u64) -> Result<String, SinkError> {
+        let (_, name, data) = self.1.take().ok_or(SinkError::Io)?;
+        if data.len() as u64 != size {
+            return Err(SinkError::Io);
+        }
+        if let Ok(mut files) = self.0.files.lock() {
+            files.insert(name.clone(), data);
+        }
+        Ok(name)
+    }
+
+    fn abort(&mut self) {
+        self.0.aborts.fetch_add(1, Ordering::Relaxed);
+        self.1 = None;
+    }
+}
+
+struct MemoryFileSource(Arc<FakeFiles>);
+
+impl FileSinkSource for MemoryFileSource {
+    fn open(&self) -> Result<Box<dyn FileSink>, String> {
+        Ok(Box::new(MemoryFileSink(Arc::clone(&self.0), None)))
+    }
+}
+
+/// Records what the engine told a shell about received files.
+#[derive(Debug, Default)]
+struct RecordingObserver {
+    received: Mutex<Vec<(u16, Vec<String>)>>,
+}
+
+impl crate::observer::HostObserver for RecordingObserver {
+    fn files_received(&self, _peer: SocketAddr, saved: u16, names: &[String]) {
+        if let Ok(mut received) = self.received.lock() {
+            received.push((saved, names.to_vec()));
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct FakeClock(AtomicU64);
 
@@ -247,10 +318,30 @@ fn test_backends(state: &Arc<FakeState>, prompter: FakePrompter) -> Backends {
         input: Arc::new(FakeInput(Arc::clone(state))),
         audio: None,
         clipboard: Arc::new(FakeClipboard(Arc::clone(state))),
+        files: None,
         advertiser: None,
         clock: Arc::new(FakeClock::default()),
         prompter: Arc::new(prompter),
         observer: Arc::new(NoopObserver),
+    }
+}
+
+fn test_backends_with_files(
+    state: &Arc<FakeState>,
+    prompter: FakePrompter,
+    files: &Arc<FakeFiles>,
+    observer: Arc<dyn crate::observer::HostObserver>,
+) -> Backends {
+    Backends {
+        display: Arc::new(FakeDisplay(Arc::clone(state))),
+        input: Arc::new(FakeInput(Arc::clone(state))),
+        audio: None,
+        clipboard: Arc::new(FakeClipboard(Arc::clone(state))),
+        files: Some(Arc::new(MemoryFileSource(Arc::clone(files)))),
+        advertiser: None,
+        clock: Arc::new(FakeClock::default()),
+        prompter: Arc::new(prompter),
+        observer,
     }
 }
 
@@ -515,6 +606,7 @@ async fn full_host_answers_busy_without_serving_the_viewer() {
         false,
         MediaKeys::default(),
         false,
+        false,
         None,
         None,
     )
@@ -555,6 +647,7 @@ async fn a_declined_viewer_also_gets_the_busy_ack() {
         &backends,
         true,
         MediaKeys::default(),
+        false,
         false,
         None,
         None,
@@ -857,6 +950,321 @@ async fn a_view_only_session_ignores_input_and_clipboard() {
         state.clipboard.lock().expect("clipboard").is_empty(),
         "a watch-only viewer must not change the host clipboard"
     );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+// --- File transfer (plan 06, section C) ------------------------------------
+
+/// Starts a session and returns the client side plus the server task.
+fn spawn_file_session(
+    state: &Arc<FakeState>,
+    files: &Arc<FakeFiles>,
+    access: ViewerAccess,
+) -> (
+    tokio::io::DuplexStream,
+    tokio::task::JoinHandle<Result<(), String>>,
+) {
+    spawn_file_session_with(state, files, access, Arc::new(NoopObserver))
+}
+
+/// [`spawn_file_session`] with an observer that records the notification.
+fn spawn_file_session_with(
+    state: &Arc<FakeState>,
+    files: &Arc<FakeFiles>,
+    access: ViewerAccess,
+    observer: Arc<dyn crate::observer::HostObserver>,
+) -> (
+    tokio::io::DuplexStream,
+    tokio::task::JoinHandle<Result<(), String>>,
+) {
+    let config = Arc::new(test_config());
+    let backends = Arc::new(test_backends_with_files(
+        state,
+        FakePrompter::control(),
+        files,
+        observer,
+    ));
+    let (client, host_side) = tokio::io::duplex(256 * 1_024);
+    let server = tokio::spawn(async move {
+        crate::session::serve_client(
+            host_side,
+            peer(),
+            &config,
+            &backends,
+            access,
+            MediaKeys::default(),
+            None,
+        )
+        .await
+    });
+    (client, server)
+}
+
+fn permuted_offer(id: u32, files: &[(&str, u64)]) -> Vec<u8> {
+    let total = files.iter().map(|(_, size)| size).sum();
+    let offer = FileOffer {
+        transfer_id: id,
+        file_count: u16::try_from(files.len()).expect("fits"),
+        total_bytes: total,
+        files: files
+            .iter()
+            .map(|(name, size)| OfferedFile {
+                size: *size,
+                name: (*name).to_string(),
+            })
+            .collect(),
+    };
+    oyna_protocol::packet(TYPE_FILE_OFFER, 0, &offer.encode().expect("encode"))
+}
+
+/// Sends `bytes` as fixed-size chunks; the caller reads the host's answers.
+async fn send_file<S>(client: &mut S, id: u32, index: u16, bytes: &[u8])
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    for (n, chunk) in bytes.chunks(16_384).enumerate() {
+        let payload = FileData::encode(id, index, (n * 16_384) as u64, chunk).expect("encode");
+        client
+            .write_all(&oyna_protocol::packet(TYPE_FILE_DATA, 0, &payload))
+            .await
+            .expect("file data");
+    }
+}
+
+#[tokio::test]
+async fn a_permitted_viewer_sends_a_file_over_the_session() {
+    let state = Arc::new(FakeState::default());
+    let files = Arc::new(FakeFiles::default());
+    let observer = Arc::new(RecordingObserver::default());
+    let mut access = ViewerAccess::new(false, Instant::now());
+    access.grant_files();
+    let (mut client, server) =
+        spawn_file_session_with(&state, &files, access, Arc::clone(&observer) as Arc<_>);
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_CAPABILITIES);
+    let json: serde_json::Value = serde_json::from_slice(&payload).expect("JSON");
+    assert_eq!(json["files"]["version"], 1, "{json}");
+    assert_eq!(json["files"]["chunk"], 16_384);
+    assert_eq!(json["files"]["window"], 1_048_576);
+    assert_eq!(json["files"]["maxFiles"], 256);
+
+    let body = b"a whole file over the wire".to_vec();
+    client
+        .write_all(&permuted_offer(
+            0x0102_0304,
+            &[("notes.txt", body.len() as u64)],
+        ))
+        .await
+        .expect("offer");
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_FILE_REPLY);
+    let reply = FileReply::decode(&payload).expect("reply");
+    assert_eq!(reply.status, ReplyStatus::Accepted.wire_id());
+    assert_eq!(reply.credit, 1_048_576);
+
+    // One chunk, then the host answers with a credit and the completion.
+    send_file(&mut client, 0x0102_0304, 0, &body).await;
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_FILE_CREDIT, "credit returns the written bytes");
+    assert_eq!(
+        oyna_protocol::files::codec::decode_credit(&payload),
+        Ok((0x0102_0304, body.len() as u32))
+    );
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_FILE_DONE);
+    let done = FileDone::decode(&payload).expect("done");
+    assert_eq!(done.status, 0);
+    assert_eq!(done.saved_count, 1);
+
+    let saved = files
+        .files
+        .lock()
+        .expect("files")
+        .get("notes.txt")
+        .cloned()
+        .expect("saved");
+    assert_eq!(saved, body);
+    // The shell is told the saved names, so it can offer "Show in Finder".
+    assert_eq!(
+        observer.received.lock().expect("observer").as_slice(),
+        &[(1, vec!["notes.txt".to_string()])]
+    );
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_watch_only_viewer_is_not_offered_files_and_cannot_write() {
+    let state = Arc::new(FakeState::default());
+    let files = Arc::new(FakeFiles::default());
+    // Even with the device permission, watch-only wins.
+    let mut access = ViewerAccess::new(true, Instant::now());
+    access.grant_files();
+    let (mut client, server) = spawn_file_session(&state, &files, access);
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_CAPABILITIES);
+    let json: serde_json::Value = serde_json::from_slice(&payload).expect("JSON");
+    assert!(json.get("files").is_none(), "no files capability: {json}");
+
+    client
+        .write_all(&permuted_offer(7, &[("notes.txt", 5)]))
+        .await
+        .expect("offer");
+    let (kind, payload) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_FILE_REPLY);
+    let reply = FileReply::decode(&payload).expect("reply");
+    assert_eq!(reply.transfer_id, 7);
+    assert_eq!(reply.status, ReplyStatus::NoPermission.wire_id());
+
+    // Data sent anyway is ignored: nothing was opened and no reply comes back
+    // before the pong we use as a barrier.
+    let payload = FileData::encode(7, 0, 0, b"hello").expect("encode");
+    client
+        .write_all(&oyna_protocol::packet(TYPE_FILE_DATA, 0, &payload))
+        .await
+        .expect("file data");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    let (kind, _) = next_packet(&mut client).await;
+    assert_eq!(kind, TYPE_PONG, "no file packet is answered");
+
+    assert_eq!(files.openings.load(Ordering::Relaxed), 0);
+    assert!(files.files.lock().expect("files").is_empty());
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn a_viewer_without_the_file_permission_gets_no_capability() {
+    let state = Arc::new(FakeState::default());
+    let files = Arc::new(FakeFiles::default());
+    // The device session without `Permissions::FILES`: control, no files.
+    let (mut client, server) =
+        spawn_file_session(&state, &files, ViewerAccess::new(false, Instant::now()));
+
+    client.write_all(&hello_packet()).await.expect("hello");
+    assert_eq!(next_packet(&mut client).await.0, TYPE_ACK);
+    let (_, payload) = next_packet(&mut client).await;
+    let json: serde_json::Value = serde_json::from_slice(&payload).expect("JSON");
+    assert!(json.get("files").is_none(), "{json}");
+
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
+#[tokio::test]
+async fn hostile_names_are_refused_before_the_sink_sees_them() {
+    for name in [
+        "../../etc/passwd",
+        "/etc/passwd",
+        "C:\\Windows\\win.ini",
+        "..",
+        ".hidden",
+        "a\0b",
+    ] {
+        let state = Arc::new(FakeState::default());
+        let files = Arc::new(FakeFiles::default());
+        let mut access = ViewerAccess::new(false, Instant::now());
+        access.grant_files();
+        let (mut client, server) = spawn_file_session(&state, &files, access);
+        client.write_all(&hello_packet()).await.expect("hello");
+        let _ = next_packet(&mut client).await;
+        let _ = next_packet(&mut client).await;
+
+        client
+            .write_all(&permuted_offer(9, &[(name, 1)]))
+            .await
+            .expect("offer");
+        let (kind, payload) = next_packet(&mut client).await;
+        assert_eq!(kind, TYPE_FILE_REPLY, "{name:?}");
+        assert_eq!(
+            FileReply::decode(&payload).expect("reply").status,
+            ReplyStatus::BadName.wire_id(),
+            "{name:?}"
+        );
+        assert_eq!(files.openings.load(Ordering::Relaxed), 0, "{name:?}");
+        assert_eq!(files.aborts.load(Ordering::Relaxed), 0, "{name:?}");
+        assert!(files.files.lock().expect("files").is_empty(), "{name:?}");
+
+        drop(client);
+        let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+    }
+}
+
+#[tokio::test]
+async fn a_second_offer_while_receiving_is_busy() {
+    let state = Arc::new(FakeState::default());
+    let files = Arc::new(FakeFiles::default());
+    let mut access = ViewerAccess::new(false, Instant::now());
+    access.grant_files();
+    let (mut client, server) = spawn_file_session(&state, &files, access);
+    client.write_all(&hello_packet()).await.expect("hello");
+    let _ = next_packet(&mut client).await;
+    let _ = next_packet(&mut client).await;
+
+    client
+        .write_all(&permuted_offer(1, &[("a.bin", 20)]))
+        .await
+        .expect("offer");
+    let reply = FileReply::decode(&next_packet(&mut client).await.1).expect("reply");
+    assert_eq!(reply.status, ReplyStatus::Accepted.wire_id());
+
+    client
+        .write_all(&permuted_offer(2, &[("b.bin", 20)]))
+        .await
+        .expect("offer");
+    let reply = FileReply::decode(&next_packet(&mut client).await.1).expect("reply");
+    assert_eq!(reply.transfer_id, 2);
+    assert_eq!(reply.status, ReplyStatus::Busy.wire_id());
+
+    // The session ends mid-transfer: the partial is aborted.
+    drop(client);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+    assert_eq!(files.aborts.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn a_cancel_from_the_viewer_cleans_up() {
+    let state = Arc::new(FakeState::default());
+    let files = Arc::new(FakeFiles::default());
+    let mut access = ViewerAccess::new(false, Instant::now());
+    access.grant_files();
+    let (mut client, server) = spawn_file_session(&state, &files, access);
+    client.write_all(&hello_packet()).await.expect("hello");
+    let _ = next_packet(&mut client).await;
+    let _ = next_packet(&mut client).await;
+
+    client
+        .write_all(&permuted_offer(3, &[("a.bin", 20)]))
+        .await
+        .expect("offer");
+    let _ = next_packet(&mut client).await;
+    let payload = FileData::encode(3, 0, 0, b"abc").expect("encode");
+    client
+        .write_all(&oyna_protocol::packet(TYPE_FILE_DATA, 0, &payload))
+        .await
+        .expect("data");
+    client
+        .write_all(&oyna_protocol::packet(
+            TYPE_FILE_CANCEL,
+            0,
+            &oyna_protocol::files::codec::cancel_payload(3, oyna_protocol::CancelReason::User),
+        ))
+        .await
+        .expect("cancel");
+    client.write_all(&ping_packet(1)).await.expect("ping");
+    while next_packet(&mut client).await.0 != TYPE_PONG {}
+    assert_eq!(files.aborts.load(Ordering::Relaxed), 1);
+    assert!(files.files.lock().expect("files").is_empty());
 
     drop(client);
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;

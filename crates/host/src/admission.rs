@@ -54,6 +54,9 @@ pub struct ViewerAccess {
     view_only: bool,
     /// Input is ignored until this instant; one-off sessions get ten seconds.
     control_after: Instant,
+    /// The device record grants [`oyna_core::Permissions::FILES`] and the
+    /// session is mutually authenticated. Watch-only still overrides it.
+    files: bool,
 }
 
 impl ViewerAccess {
@@ -63,6 +66,7 @@ impl ViewerAccess {
         Self {
             view_only,
             control_after: now,
+            files: false,
         }
     }
 
@@ -76,6 +80,25 @@ impl ViewerAccess {
     #[must_use]
     pub const fn control_after(self) -> Instant {
         self.control_after
+    }
+
+    /// Allows file transfers, when the rest of the access allows it too.
+    ///
+    /// Only an authenticated device session with the `files` permission calls
+    /// this. Legacy pairing, plain connections and one-off visitors do not, so
+    /// they never see the `files` capability.
+    pub const fn grant_files(&mut self) {
+        self.files = true;
+    }
+
+    /// Whether this viewer may send files at `now`.
+    ///
+    /// Files are part of control: a watch-only session writes nothing, and the
+    /// one-off control delay applies here as it does to input. A device that
+    /// has `files` but not `control` arrives as watch-only and is refused.
+    #[must_use]
+    pub fn files_allowed(self, now: Instant) -> bool {
+        self.files && !self.view_only && now >= self.control_after
     }
 
     /// Takes control away, e.g. the device lacks the control permission.
@@ -165,6 +188,7 @@ pub(crate) async fn admit_and_serve<S>(
     has_slot: bool,
     keys: MediaKeys<'_>,
     force_view_only: bool,
+    files: bool,
     control_delay: Option<Duration>,
     trust: Option<&TrustSync>,
 ) -> Result<(), String>
@@ -185,6 +209,9 @@ where
     };
     if force_view_only {
         access.force_view_only();
+    }
+    if files {
+        access.grant_files();
     }
     if let Some(delay) = control_delay {
         access.delay_control(delay);

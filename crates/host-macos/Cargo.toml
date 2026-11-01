@@ -29,6 +29,7 @@ clap = { version = "4.6", features = ["derive"] }
 # Independent pure-Rust decoder, used only to check the encoder's output. The
 # Windows host's Opus tests use the same crate.
 opus-decoder = "0.1.1"
+serde_json.workspace = true
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
 

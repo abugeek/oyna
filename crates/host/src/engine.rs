@@ -273,6 +273,10 @@ async fn handle_connection(
                 }
                 tracing::info!(%peer, device = %session.peer.name, "trusted device authenticated");
                 let view_only = !permissions.contains(Permissions::CONTROL);
+                // File sending is its own permission, and only a mutually
+                // authenticated device session can ask for it. A device without
+                // `control` is watch-only here, which also blocks files.
+                let files = permissions.contains(Permissions::FILES);
                 let trust = TrustSync {
                     runtime: Arc::clone(device.runtime()),
                     peer_key: session.peer.public_key,
@@ -289,6 +293,7 @@ async fn handle_connection(
                         nonce: Some(&session.media_nonce),
                     },
                     view_only,
+                    files,
                     None,
                     Some(&trust),
                 )
@@ -313,6 +318,7 @@ async fn handle_connection(
                         token: Some(&legacy.token),
                         nonce: None,
                     },
+                    false,
                     false,
                     None,
                     None,
@@ -394,6 +400,10 @@ async fn handle_connection(
                             nonce: Some(&one.media_nonce),
                         },
                         !allow_control,
+                        // File sending for one-off visitors needs the per-transfer
+                        // prompt at the Mac (plan 06, owner decision), which this
+                        // build does not have yet: they are never offered files.
+                        false,
                         allow_control.then_some(ONE_OFF_CONTROL_DELAY),
                         None,
                     ),
@@ -433,6 +443,7 @@ async fn handle_connection(
                 nonce: None,
             },
             false,
+            false,
             None,
             None,
         )
@@ -445,6 +456,7 @@ async fn handle_connection(
             backends,
             slot.is_some(),
             MediaKeys::default(),
+            false,
             false,
             None,
             None,

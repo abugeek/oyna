@@ -66,6 +66,8 @@ pub mod ffi_event;
 #[cfg(target_os = "macos")]
 pub mod ffi_host;
 #[cfg(target_os = "macos")]
+pub mod files;
+#[cfg(target_os = "macos")]
 pub mod input;
 #[cfg(target_os = "macos")]
 pub mod keystore;
@@ -94,5 +96,7 @@ pub use displays::{
 };
 #[cfg(target_os = "macos")]
 pub use encoder::{DEFAULT_QUALITY_FACTOR, EncoderCallback, RateControl};
+#[cfg(target_os = "macos")]
+pub use files::MacFileSinks;
 #[cfg(target_os = "macos")]
 pub use timeline::MediaTimeline;

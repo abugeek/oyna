@@ -25,7 +25,9 @@ pub const MAX_OYN1_PAYLOAD: usize = 16 * 1024 * 1024;
 ///
 /// Keep this in sync with `docs/design/oyn1-wire.md` section 2.2. Types 17-19
 /// already exist in the Windows host and the Tauri viewer; they are not
-/// extensions invented by this crate.
+/// extensions invented by this crate. Types 20-25 are the Phase 1 file
+/// transfer (plan 06 section C) and only exist after a host advertises the
+/// `files` capability.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PacketType {
@@ -51,6 +53,18 @@ pub enum PacketType {
     ApprovalRequest = 18,
     /// Trusted device to headless host: the signed answer.
     Approval = 19,
+    /// Viewer to host: "I want to send these files" (plan 06 C, type 20).
+    FileOffer = 20,
+    /// Host to viewer: accept or refuse the offer (type 21).
+    FileReply = 21,
+    /// Viewer to host: one chunk of one file (type 22).
+    FileData = 22,
+    /// Host to viewer: bytes written since the last grant (type 23).
+    FileCredit = 23,
+    /// Either direction: stop the transfer (type 24).
+    FileCancel = 24,
+    /// Host to viewer: the transfer ended (type 25).
+    FileDone = 25,
 }
 
 impl PacketType {
@@ -83,6 +97,12 @@ impl PacketType {
             Self::Trust => "trust",
             Self::ApprovalRequest => "approvalRequest",
             Self::Approval => "approval",
+            Self::FileOffer => "fileOffer",
+            Self::FileReply => "fileReply",
+            Self::FileData => "fileData",
+            Self::FileCredit => "fileCredit",
+            Self::FileCancel => "fileCancel",
+            Self::FileDone => "fileDone",
         }
     }
 
@@ -109,6 +129,12 @@ impl PacketType {
             17 => Some(Self::Trust),
             18 => Some(Self::ApprovalRequest),
             19 => Some(Self::Approval),
+            20 => Some(Self::FileOffer),
+            21 => Some(Self::FileReply),
+            22 => Some(Self::FileData),
+            23 => Some(Self::FileCredit),
+            24 => Some(Self::FileCancel),
+            25 => Some(Self::FileDone),
             _ => None,
         }
     }
@@ -150,6 +176,18 @@ pub const TYPE_GAMEPAD: u8 = PacketType::Gamepad.wire_id();
 pub const TYPE_TRUST: u8 = PacketType::Trust.wire_id();
 pub const TYPE_APPROVAL_REQUEST: u8 = PacketType::ApprovalRequest.wire_id();
 pub const TYPE_APPROVAL: u8 = PacketType::Approval.wire_id();
+/// File transfer, viewer → host: the offer (plan 06, section C).
+pub const TYPE_FILE_OFFER: u8 = PacketType::FileOffer.wire_id();
+/// File transfer, host → viewer: the offer's answer and the first credit.
+pub const TYPE_FILE_REPLY: u8 = PacketType::FileReply.wire_id();
+/// File transfer, viewer → host: one chunk.
+pub const TYPE_FILE_DATA: u8 = PacketType::FileData.wire_id();
+/// File transfer, host → viewer: replacement credit.
+pub const TYPE_FILE_CREDIT: u8 = PacketType::FileCredit.wire_id();
+/// File transfer, either direction: stop.
+pub const TYPE_FILE_CANCEL: u8 = PacketType::FileCancel.wire_id();
+/// File transfer, host → viewer: final status.
+pub const TYPE_FILE_DONE: u8 = PacketType::FileDone.wire_id();
 
 /// Decoded OYN1 header.
 ///
@@ -545,7 +583,7 @@ mod tests {
 
     #[test]
     fn every_named_type_maps_both_ways() {
-        for id in 1..=19 {
+        for id in 1..=25 {
             let kind = PacketType::from_wire(id).expect("known type");
             assert_eq!(kind.wire_id(), id);
             assert_eq!(u8::from(kind), id);
@@ -575,6 +613,12 @@ mod tests {
             (TYPE_TRUST, PacketType::Trust),
             (TYPE_APPROVAL_REQUEST, PacketType::ApprovalRequest),
             (TYPE_APPROVAL, PacketType::Approval),
+            (TYPE_FILE_OFFER, PacketType::FileOffer),
+            (TYPE_FILE_REPLY, PacketType::FileReply),
+            (TYPE_FILE_DATA, PacketType::FileData),
+            (TYPE_FILE_CREDIT, PacketType::FileCredit),
+            (TYPE_FILE_CANCEL, PacketType::FileCancel),
+            (TYPE_FILE_DONE, PacketType::FileDone),
         ];
         for (value, kind) in constants {
             assert_eq!(value, kind.wire_id(), "{kind:?}");

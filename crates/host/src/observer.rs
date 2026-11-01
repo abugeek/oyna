@@ -13,6 +13,12 @@ pub trait HostObserver: Send + Sync {
     /// A viewer's session ended, for any reason.
     fn session_ended(&self, _peer: SocketAddr) {}
 
+    /// A file transfer finished: `names` are the files as saved on disk.
+    ///
+    /// The Mac shell turns this into the "Received 3 files" banner with "Show
+    /// in Finder". Nothing is opened, executed or revealed by the engine.
+    fn files_received(&self, _peer: SocketAddr, _saved: u16, _names: &[String]) {}
+
     /// The host cannot do something the person should know about, such as
     /// screen-recording or accessibility permission being missing.
     fn permission_problem(&self, _message: &str) {}

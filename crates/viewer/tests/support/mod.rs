@@ -453,6 +453,9 @@ fn backends(
             .audio
             .then(|| Arc::new(FakeAudio) as Arc<dyn AudioSource>),
         clipboard,
+        // The viewer never sends files in these tests; the host advertises no
+        // file capability, which is the shape a read-only rig has.
+        files: None,
         advertiser: None,
         clock,
         prompter: Arc::new(FakePrompter),

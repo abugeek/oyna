@@ -211,6 +211,21 @@ pub trait Clipboard: Send + Sync {
     fn write_text(&self, text: &str) -> bool;
 }
 
+/// Opens the destination one receiving file session writes into.
+///
+/// The engine asks once per session, before it sends the capabilities, so a
+/// destination that cannot be opened is advertised as "this host takes no
+/// files" instead of failing halfway through a transfer. The sink returned here
+/// owns the partial file and must delete it on drop.
+pub trait FileSinkSource: Send + Sync {
+    /// A fresh sink for one session (one transfer at a time).
+    ///
+    /// # Errors
+    ///
+    /// A message when the destination cannot be created or opened.
+    fn open(&self) -> Result<Box<dyn oyna_protocol::FileSink>, String>;
+}
+
 /// Where encoded audio leaves a session.
 ///
 /// Opus goes over the session's OYN2 sender when there is one and falls back
@@ -339,6 +354,8 @@ pub struct Backends {
     pub audio: Option<Arc<dyn AudioSource>>,
     /// Host clipboard.
     pub clipboard: Arc<dyn Clipboard>,
+    /// Incoming file transfers, when the platform can receive them.
+    pub files: Option<Arc<dyn FileSinkSource>>,
     /// mDNS registration, when the platform has a responder.
     pub advertiser: Option<Arc<dyn Advertiser>>,
     /// Monotonic clock shared with capture.
@@ -354,6 +371,7 @@ impl fmt::Debug for Backends {
         formatter
             .debug_struct("Backends")
             .field("audio", &self.audio.is_some())
+            .field("files", &self.files.is_some())
             .field("advertiser", &self.advertiser.is_some())
             .finish_non_exhaustive()
     }

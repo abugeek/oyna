@@ -5,14 +5,29 @@ edition.workspace = true
 license.workspace = true
 description = "Sans-IO OYN1 framing and Phase 1 message codecs"
 
+[features]
+# The Unix file sink (`files::fs_unix`) needs `std` and `rustix`. Codecs, the
+# capability document and the sans-IO file receiver stay alloc-only, so a host
+# without std builds with `default-features = false`.
+default = ["std"]
+std = ["dep:rustix"]
+
 [dependencies]
 # alloc-only builds keep the crate usable from hosts without std. The std
 # feature of serde_json is only enabled by dev-dependencies for the corpus.
 serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
 thiserror = { version = "2.0", default-features = false }
+# File names are normalised to NFC before they touch a filesystem (plan 06).
+unicode-normalization = { version = "0.1", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+# Safe wrappers for `openat`, `linkat`, `fstatvfs` and `fsetxattr`, so the Unix
+# file sink needs no `unsafe` and no `libc` types.
+rustix = { version = "1.1", default-features = false, features = ["fs", "std"], optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
+tempfile = "3"
 
 [lints]
 workspace = true
