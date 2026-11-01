@@ -76,6 +76,8 @@ pub mod mock;
 #[cfg(target_os = "macos")]
 pub mod opus;
 #[cfg(target_os = "macos")]
+pub mod power;
+#[cfg(target_os = "macos")]
 pub mod prompter;
 #[cfg(target_os = "macos")]
 mod sys;
@@ -83,6 +85,8 @@ mod sys;
 pub mod testing;
 #[cfg(target_os = "macos")]
 pub mod timeline;
+#[cfg(target_os = "macos")]
+pub mod wake;
 
 #[cfg(target_os = "macos")]
 pub use audio::{MacAudioHandle, MacAudioSource};
@@ -99,4 +103,8 @@ pub use encoder::{DEFAULT_QUALITY_FACTOR, EncoderCallback, RateControl};
 #[cfg(target_os = "macos")]
 pub use files::MacFileSinks;
 #[cfg(target_os = "macos")]
+pub use power::MacPower;
+#[cfg(target_os = "macos")]
 pub use timeline::MediaTimeline;
+#[cfg(target_os = "macos")]
+pub use wake::MacWake;

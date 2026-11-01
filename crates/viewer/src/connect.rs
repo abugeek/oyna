@@ -389,6 +389,7 @@ impl ViewerRuntime {
             write_half,
             udp,
             device: self.device.clone(),
+            host_key: connected.host_key,
         })
     }
 
@@ -415,6 +416,22 @@ impl ViewerRuntime {
                         );
                         match connect_plain(address).await {
                             Ok(connected) => Ok(connected),
+                            // A host that is asleep or unreachable fails both
+                            // paths with a transport error. Reporting
+                            // "authentication failed" would hide that, and
+                            // wake-then-connect would treat it as permanent.
+                            Err(plain_error)
+                                if matches!(
+                                    device_error,
+                                    ViewerError::Connect { .. } | ViewerError::Timeout { .. }
+                                ) =>
+                            {
+                                tracing::debug!(
+                                    %plain_error,
+                                    "the plain fallback failed too; reporting the transport error"
+                                );
+                                Err(device_error)
+                            }
                             Err(plain_error) => Err(ViewerError::Authentication {
                                 address: address.to_owned(),
                                 detail: format!(
@@ -442,6 +459,9 @@ impl ViewerRuntime {
                 Ok(Connected {
                     stream: Box::new(tls),
                     peer_ip,
+                    // A one-off host is not in the trust store, so its
+                    // capabilities are never stored against a device record.
+                    host_key: None,
                     media_token: Some(secrets.media_secret),
                     media_nonce: Some(secrets.media_nonce),
                     encrypted: true,
@@ -456,6 +476,9 @@ struct Connected {
     stream: BoxedStream,
     /// Peer address before TLS, for the OYN2 punch.
     peer_ip: Option<IpAddr>,
+    /// The host's device key, when this is a mutually authenticated device
+    /// session. It is what a `wake` capability is stored against.
+    host_key: Option<[u8; 32]>,
     /// Takes the pairing token's place in the media key derivation.
     media_token: Option<[u8; 32]>,
     /// The exporter nonce for a device session.
@@ -495,6 +518,7 @@ async fn connect_plain(address: &str) -> Result<Connected, ViewerError> {
     Ok(Connected {
         stream: Box::new(stream),
         peer_ip,
+        host_key: None,
         media_token: None,
         media_nonce: None,
         encrypted: false,
@@ -517,6 +541,7 @@ async fn connect_device(
     Ok(Connected {
         stream: Box::new(tls),
         peer_ip,
+        host_key: Some(secrets.host_key),
         media_token: Some(secrets.media_secret),
         media_nonce: Some(secrets.media_nonce),
         encrypted: true,
@@ -555,6 +580,7 @@ async fn connect_pinned(
         return Ok(Connected {
             stream: Box::new(tls),
             peer_ip,
+            host_key: None,
             media_token: Some(*key.token()),
             media_nonce: None,
             encrypted: true,
@@ -575,6 +601,7 @@ async fn connect_pinned(
     Ok(Connected {
         stream: Box::new(tls),
         peer_ip,
+        host_key: None,
         media_token: Some(*key.token()),
         media_nonce: None,
         encrypted: true,

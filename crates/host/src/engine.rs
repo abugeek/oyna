@@ -195,10 +195,13 @@ pub async fn run_with_shutdown(
     let config = Arc::new(config);
     let backends = Arc::new(backends);
     let active_viewers = Arc::new(AtomicUsize::new(0));
-    loop {
+    let result = loop {
         tokio::select! {
             accept_res = listener.accept() => {
-                let (stream, peer) = accept_res.map_err(|error| format!("accept: {error}"))?;
+                let (stream, peer) = match accept_res {
+                    Ok(accepted) => accepted,
+                    Err(error) => break Err(format!("accept: {error}")),
+                };
                 if let Err(error) = stream.set_nodelay(true) {
                     tracing::debug!(?error, "stream.set_nodelay failed");
                 }
@@ -228,15 +231,21 @@ pub async fn run_with_shutdown(
             change = shutdown_rx.changed() => {
                 if change.is_ok() && *shutdown_rx.borrow() {
                     tracing::info!("Host shutdown signal received; stopping listener");
-                    break;
+                    break Ok(());
                 }
             }
         }
-    }
+    };
     if let Some(advertiser) = &backends.advertiser {
         advertiser.unregister();
     }
-    Ok(())
+    // Plan 17 WK1: release every idle-sleep assertion before returning. Session
+    // tasks may still be unwinding; `release_all` is idempotent and their late
+    // `PowerHold` drops must not release again.
+    if let Some(power) = &backends.power {
+        power.release_all();
+    }
+    result
 }
 
 /// A short, stable tag for a device in logs: `dev#a1b2c3`.

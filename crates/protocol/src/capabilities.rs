@@ -242,6 +242,30 @@ impl FilesCapability {
     }
 }
 
+/// One interface a sleeping host can be woken on.
+///
+/// The MAC and the interface's IPv4 subnet broadcast are everything a viewer
+/// needs to build a magic packet (plan 17, WK2). The wire form is
+/// `{"broadcast":"192.168.1.255","mac":"3c:22:fb:12:34:56"}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WakeInterface {
+    /// The interface's hardware address, six bytes.
+    pub mac: [u8; 6],
+    /// IPv4 subnet broadcast address, four bytes in network order.
+    pub broadcast: [u8; 4],
+}
+
+impl WakeInterface {
+    /// The JSON object for one interface.
+    #[must_use]
+    pub fn json(self) -> serde_json::Value {
+        serde_json::json!({
+            "broadcast": format_ipv4(self.broadcast),
+            "mac": format_mac(self.mac),
+        })
+    }
+}
+
 /// Capabilities JSON with an optional `files` object.
 ///
 /// Without `files` the bytes are exactly [`capabilities_packet_with_display_name`]'s,
@@ -257,26 +281,63 @@ pub fn capabilities_packet_with_files(
     display_name: &str,
     files: Option<FilesCapability>,
 ) -> alloc::vec::Vec<u8> {
-    capabilities_packet_full(width, height, audio, opus, display_name, files, None)
+    capabilities_packet_with_options(
+        width,
+        height,
+        audio,
+        opus,
+        display_name,
+        files,
+        None,
+        None,
+        None,
+        None,
+    )
 }
 
 /// Every optional capabilities object, so call sites do not grow a parameter
 /// per plan. An absent field keeps the document byte-identical to the older
 /// functions' output.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CapabilityExtras {
+pub struct CapabilityExtras<'a> {
     /// Plan 06 file transfer.
     pub files: Option<FilesCapability>,
     /// Plan 16 extra display streams.
     pub multi_display: Option<crate::streams::MultiDisplayCapability>,
+    /// Plan 17 wake details; trusted devices only.
+    pub wake: Option<&'a [WakeInterface]>,
     /// Plan 10 input over UDP.
     pub udp_input: Option<crate::input_udp::UdpInputCapability>,
     /// Plan 10 local cursor.
     pub cursor: Option<crate::input_udp::CursorCapability>,
 }
 
-/// Capabilities JSON for the given extras. Keys appear in a fixed order so the
-/// golden test stays meaningful.
+/// Capabilities JSON with an optional `files` object and `wake` details.
+#[must_use]
+pub fn capabilities_packet_with_files_and_wake(
+    width: u16,
+    height: u16,
+    audio: bool,
+    opus: bool,
+    display_name: &str,
+    files: Option<FilesCapability>,
+    wake: Option<&[WakeInterface]>,
+) -> alloc::vec::Vec<u8> {
+    capabilities_packet_with_options(
+        width,
+        height,
+        audio,
+        opus,
+        display_name,
+        files,
+        None,
+        wake,
+        None,
+        None,
+    )
+}
+
+/// Capabilities JSON with every optional object this build knows.
 #[must_use]
 pub fn capabilities_packet_with_extras(
     width: u16,
@@ -284,9 +345,9 @@ pub fn capabilities_packet_with_extras(
     audio: bool,
     opus: bool,
     display_name: &str,
-    extras: CapabilityExtras,
+    extras: CapabilityExtras<'_>,
 ) -> alloc::vec::Vec<u8> {
-    let packet = capabilities_packet_full(
+    capabilities_packet_with_options(
         width,
         height,
         audio,
@@ -294,36 +355,21 @@ pub fn capabilities_packet_with_extras(
         display_name,
         extras.files,
         extras.multi_display,
-    );
-    if extras.udp_input.is_none() && extras.cursor.is_none() {
-        return packet;
-    }
-    let mut features: serde_json::Value =
-        serde_json::from_slice(&packet[crate::header::HEADER_SIZE..]).unwrap_or_default();
-    if let Some(map) = features.as_object_mut() {
-        if let Some(udp_input) = extras.udp_input {
-            map.insert(alloc::string::String::from("udpInput"), udp_input.json());
-        }
-        if let Some(cursor) = extras.cursor {
-            map.insert(alloc::string::String::from("cursor"), cursor.json());
-        }
-    }
-    let payload = serde_json::to_vec(&features).unwrap_or_default();
-    crate::header::packet(
-        crate::header::PacketType::Capabilities.wire_id(),
-        0,
-        &payload,
+        extras.wake,
+        extras.udp_input,
+        extras.cursor,
     )
 }
 
-/// Capabilities JSON with every optional object this build knows.
+/// The one place the capabilities document is assembled.
 ///
-/// Existing callers use the narrower functions above; this one exists so plan
-/// 16's `multiDisplay` (and any later object) can be added without growing the
-/// argument list of every call site. An absent object leaves the document
-/// byte-identical to the older functions' output.
+/// Keys are inserted in a fixed order and the document is serialised by
+/// `serde_json`, so the golden test stays meaningful. An option that is `None`
+/// (or an empty wake list) adds nothing: the bytes are identical to the
+/// document a host that knows none of these objects sends.
 #[must_use]
-pub fn capabilities_packet_full(
+#[allow(clippy::too_many_arguments)]
+pub fn capabilities_packet_with_options(
     width: u16,
     height: u16,
     audio: bool,
@@ -331,6 +377,9 @@ pub fn capabilities_packet_full(
     display_name: &str,
     files: Option<FilesCapability>,
     multi_display: Option<crate::streams::MultiDisplayCapability>,
+    wake: Option<&[WakeInterface]>,
+    udp_input: Option<crate::input_udp::UdpInputCapability>,
+    cursor: Option<crate::input_udp::CursorCapability>,
 ) -> alloc::vec::Vec<u8> {
     let codecs: &[&str] = match (audio, opus) {
         (true, true) => &["pcm", "opus"],
@@ -361,12 +410,47 @@ pub fn capabilities_packet_full(
                 multi_display.json(),
             );
         }
+        if let Some(udp_input) = udp_input {
+            map.insert(alloc::string::String::from("udpInput"), udp_input.json());
+        }
+        if let Some(cursor) = cursor {
+            map.insert(alloc::string::String::from("cursor"), cursor.json());
+        }
+        if let Some(interfaces) = wake.filter(|interfaces| !interfaces.is_empty()) {
+            let interfaces: alloc::vec::Vec<serde_json::Value> = interfaces
+                .iter()
+                .map(|interface| interface.json())
+                .collect();
+            map.insert(
+                alloc::string::String::from("wake"),
+                serde_json::json!({
+                    "version": 1,
+                    "interfaces": interfaces,
+                }),
+            );
+        }
     }
     let payload = serde_json::to_vec(&features).unwrap_or_default();
     crate::header::packet(
         crate::header::PacketType::Capabilities.wire_id(),
         0,
         &payload,
+    )
+}
+
+fn format_ipv4(octets: [u8; 4]) -> alloc::string::String {
+    alloc::format!("{}.{}.{}.{}", octets[0], octets[1], octets[2], octets[3])
+}
+
+fn format_mac(mac: [u8; 6]) -> alloc::string::String {
+    alloc::format!(
+        "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+        mac[0],
+        mac[1],
+        mac[2],
+        mac[3],
+        mac[4],
+        mac[5]
     )
 }
 
@@ -487,6 +571,48 @@ mod tests {
             serde_json::from_slice(&without[HEADER_SIZE..]).expect("JSON");
         assert!(json.get("files").is_none());
         assert_ne!(without, with, "the files object is the only difference");
+    }
+
+    #[test]
+    fn the_wake_object_is_added_only_when_offered_and_pins_its_bytes() {
+        let without = capabilities_packet_with_display_name(1920, 1080, true, true, "Mac");
+        let with_wake = capabilities_packet_with_files_and_wake(
+            1920,
+            1080,
+            true,
+            true,
+            "Mac",
+            None,
+            Some(&[
+                WakeInterface {
+                    mac: [0x3c, 0x22, 0xfb, 0x12, 0x34, 0x56],
+                    broadcast: [192, 168, 1, 255],
+                },
+                WakeInterface {
+                    mac: [0x00, 0x1b, 0x63, 0x00, 0x00, 0x01],
+                    broadcast: [10, 0, 255, 255],
+                },
+            ]),
+        );
+        let text = String::from_utf8(with_wake[HEADER_SIZE..].to_vec()).expect("UTF-8");
+        assert!(
+            text.contains(
+                "\"wake\":{\"interfaces\":[{\"broadcast\":\"192.168.1.255\",\
+                 \"mac\":\"3c:22:fb:12:34:56\"},{\"broadcast\":\"10.0.255.255\",\
+                 \"mac\":\"00:1b:63:00:00:01\"}],\"version\":1}"
+            ),
+            "{text}"
+        );
+        // The document's keys are sorted, so `wake` is the last key.
+        assert!(text.contains("\"heartbeat\":true,\"version\":1,\"wake\":{"));
+        // An empty slice is the same as offering nothing.
+        let empty =
+            capabilities_packet_with_files_and_wake(1920, 1080, true, true, "Mac", None, Some(&[]));
+        assert_eq!(empty, without, "an empty wake list adds no key");
+        // Without the object the document is unchanged byte for byte.
+        let plain =
+            capabilities_packet_with_files_and_wake(1920, 1080, true, true, "Mac", None, None);
+        assert_eq!(plain, without);
     }
 
     #[test]

@@ -160,6 +160,51 @@ pub enum DeviceKind {
     Room,
 }
 
+/// One way to wake a trusted device that is asleep on the same network.
+///
+/// Plan 17 stores these with the device record: a viewer that has paired with
+/// a Mac keeps its MAC and subnet broadcast so it can send a magic packet the
+/// next time the Mac is not answering. The strings are the capabilities wire
+/// form (`"3c:22:fb:12:34:56"`, `"192.168.1.255"`); [`WakeInterface::mac_bytes`]
+/// and [`WakeInterface::broadcast_v4`] parse them for the wake code.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WakeInterface {
+    /// Hardware address as six colon-separated hex octets.
+    pub mac: String,
+    /// IPv4 subnet broadcast address in dotted decimal.
+    pub broadcast: String,
+}
+
+impl WakeInterface {
+    /// Parses the MAC, accepting `:` or `-` separators.
+    #[must_use]
+    pub fn mac_bytes(&self) -> Option<[u8; 6]> {
+        let separator = if self.mac.contains(':') { ':' } else { '-' };
+        let mut mac = [0u8; 6];
+        let mut parts = self.mac.split(separator);
+        for byte in &mut mac {
+            *byte = u8::from_str_radix(parts.next()?, 16).ok()?;
+        }
+        if parts.next().is_some() || self.mac.matches(separator).count() != 5 {
+            return None;
+        }
+        Some(mac)
+    }
+
+    /// Parses the broadcast address.
+    #[must_use]
+    pub fn broadcast_v4(&self) -> Option<std::net::Ipv4Addr> {
+        self.broadcast.parse().ok()
+    }
+}
+
+/// Every interface a trusted device can be woken on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WakeDetails {
+    /// Reachable interfaces; an empty list is the same as no details.
+    pub interfaces: Vec<WakeInterface>,
+}
+
 /// A device this one trusts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrustedDevice {
@@ -172,6 +217,10 @@ pub struct TrustedDevice {
     pub added_at: u64,
     /// Public key of the device that introduced or approved this one.
     pub introduced_by: Option<[u8; PUBLIC_KEY_LEN]>,
+    /// How to wake this device (plan 17). `None` for a device that has not
+    /// reported wake details, and for every device on a host that is not
+    /// itself woken by this viewer.
+    pub wake: Option<WakeDetails>,
 }
 
 impl TrustedDevice {

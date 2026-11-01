@@ -853,3 +853,93 @@ fn approval_requests_round_trip_and_are_strict() {
     extra.push(0);
     assert!(ApprovalRequest::decode(&extra).is_err());
 }
+
+/// Plan 17 WK2: wake details live inside the sealed trust file, next to the
+/// device they wake, and go when the device goes.
+#[test]
+fn wake_details_round_trip_with_the_device_and_leave_with_it() {
+    let mut a = Node::personal();
+    let mut b = Node::personal();
+    pair(&mut a, "A", &mut b, "B");
+    let host = b.key();
+
+    // Without wake details the sealed document has no new key at all, so it is
+    // byte-identical to the version-1 format (`FORMAT_VERSION` stays 1).
+    let sealed = std::fs::read(a.dir.path().join("trust.sealed")).unwrap();
+    let json = a.keystore.unseal(&sealed).unwrap();
+    assert!(
+        !String::from_utf8_lossy(&json).contains("\"wake\""),
+        "a store that never saw wake details keeps the old schema"
+    );
+
+    let details = WakeDetails {
+        interfaces: vec![
+            crate::WakeInterface {
+                mac: "3c:22:fb:12:34:56".to_owned(),
+                broadcast: "192.168.1.255".to_owned(),
+            },
+            crate::WakeInterface {
+                mac: "00-1b-63-00-00-01".to_owned(),
+                broadcast: "10.0.255.255".to_owned(),
+            },
+        ],
+    };
+    assert!(a.store.set_wake(&host, details.clone()).unwrap());
+    assert_eq!(a.store.wake_for(&host), Some(&details));
+    assert_eq!(a.reload().wake_for(&host), Some(&details));
+
+    let sealed = std::fs::read(a.dir.path().join("trust.sealed")).unwrap();
+    let json = a.keystore.unseal(&sealed).unwrap();
+    let text = String::from_utf8(json).unwrap();
+    assert!(text.contains("\"wake\":{\"interfaces\":"), "{text}");
+
+    // Parsing helpers used by the viewer's magic packet.
+    let first = &details.interfaces[0];
+    assert_eq!(
+        first.mac_bytes(),
+        Some([0x3c, 0x22, 0xfb, 0x12, 0x34, 0x56])
+    );
+    assert_eq!(
+        details.interfaces[1].mac_bytes(),
+        Some([0x00, 0x1b, 0x63, 0x00, 0x00, 0x01]),
+        "hyphen-separated MACs parse too"
+    );
+    assert_eq!(
+        first.broadcast_v4(),
+        Some(std::net::Ipv4Addr::new(192, 168, 1, 255))
+    );
+    assert!(
+        crate::WakeInterface {
+            mac: "3c:22:fb:12:34".to_owned(),
+            broadcast: "192.168.1.255".to_owned(),
+        }
+        .mac_bytes()
+        .is_none()
+    );
+    assert!(
+        crate::WakeInterface {
+            mac: "3c:22:fb:12:34:56:78".to_owned(),
+            broadcast: "192.168.1.255".to_owned(),
+        }
+        .mac_bytes()
+        .is_none()
+    );
+    assert!(
+        crate::WakeInterface {
+            mac: "zz:22:fb:12:34:56".to_owned(),
+            broadcast: "192.168.1.255".to_owned(),
+        }
+        .mac_bytes()
+        .is_none()
+    );
+
+    // Only a known device takes details: an unknown key stores nothing.
+    let stranger = Node::personal();
+    assert!(!a.store.set_wake(&stranger.key(), details.clone()).unwrap());
+
+    // "Forget everything" deletes the whole identity directory, trust file
+    // included; revoking one device has to do the same for its wake details.
+    a.store.revoke(&host, &a.identity, NOW).unwrap();
+    assert_eq!(a.store.wake_for(&host), None);
+    assert_eq!(a.reload().wake_for(&host), None);
+}

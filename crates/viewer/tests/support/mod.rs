@@ -22,7 +22,7 @@ use oyna_host_engine::{
     AudioConfig, AudioHandle, AudioSource, Backends, CaptureConfig, CaptureHandle, CaptureTarget,
     Clipboard, DisplayInfo, DisplaySource, EncodedFrame, EngineConfig, FrameSink, HostClock,
     HostPrompter, InputSink, InputSource, NoopObserver, OneOffDecision, PromptFuture,
-    ViewerDecision, run_with_shutdown,
+    ViewerDecision, WakeSource, run_with_shutdown,
 };
 use oyna_protocol::{AudioEncoding, AudioMode, audio_packet, opus_audio_packet};
 use oyna_transport::codec::{Codec, CodecSet};
@@ -460,6 +460,25 @@ fn backends(
         clock,
         prompter: Arc::new(FakePrompter),
         observer: Arc::new(NoopObserver),
+        // The engine tests do not need assertions; the window between a
+        // session starting and stopping is microseconds of test time.
+        power: None,
+        // The platform can enumerate interfaces. Only a trusted device session
+        // may see them, which is what the device-TLS test asserts.
+        wake: Some(Arc::new(FakeWake)),
+    }
+}
+
+/// Two interfaces a fake Mac is wakeable on.
+#[derive(Debug)]
+pub(crate) struct FakeWake;
+
+impl WakeSource for FakeWake {
+    fn interfaces(&self) -> Vec<oyna_protocol::WakeInterface> {
+        vec![oyna_protocol::WakeInterface {
+            mac: [0x3c, 0x22, 0xfb, 0x12, 0x34, 0x56],
+            broadcast: [192, 168, 1, 255],
+        }]
     }
 }
 

@@ -171,6 +171,22 @@ fn dispatch(shared: &SessionShared, sink: &dyn SessionSink, header: PacketHeader
             }
             if let Some(features) = HostFeatures::parse(payload) {
                 shared.note_host_opus(features.supports_opus());
+                // Plan 17 WK2: a trusted host's wake details belong with its
+                // device record, so the next "asleep" attempt can find them
+                // without a live session. One-off and unauthenticated sessions
+                // have no host key and store nothing.
+                if let Some(wake) = features.wake.as_ref()
+                    && let (Some(device), Some(host_key)) = (shared.device(), shared.host_key())
+                {
+                    let details = crate::wake::stored_details(wake);
+                    match device.store_wake(host_key, details) {
+                        Ok(true) => tracing::info!("stored wake details for a trusted host"),
+                        Ok(false) => {
+                            tracing::debug!("the host offered wake details but is not trusted");
+                        }
+                        Err(error) => tracing::warn!(%error, "could not store wake details"),
+                    }
+                }
                 sink.on_capabilities(&features);
             } else {
                 tracing::warn!("capabilities document is not JSON");

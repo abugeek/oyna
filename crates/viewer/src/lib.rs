@@ -58,6 +58,7 @@ mod session;
 mod sink;
 mod tcp_reader;
 mod udp_reader;
+pub mod wake;
 
 pub use connect::{Auth, CodecRequest, ConnectRequest, ViewerRuntime};
 pub use error::{Rejection, ViewerError};
@@ -66,8 +67,8 @@ pub use metrics::StreamMetricsSnapshot;
 pub use quality::QualityController;
 pub use session::SessionHandle;
 pub use sink::{
-    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, InputSpace, MediaTransport,
-    SessionSink, StreamInfo,
+    AccessUnit, AudioPacket, CloseReason, HostDisplay, HostFeatures, HostWake, HostWakeInterface,
+    InputSpace, MediaTransport, SessionSink, StreamInfo,
 };
 
 // Re-exported so a shell can talk about protocol values without a second

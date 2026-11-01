@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use oyna_host_engine::{
     AudioSource, Backends, CaptureConfig, CaptureHandle, DisplayInfo, DisplaySource, FrameSink,
-    HostPrompter, InputSource, NoopObserver,
+    HostPrompter, InputSource, NoopObserver, SessionPower,
 };
 use oyna_transport::codec::{Codec, CodecSet};
 
@@ -32,8 +32,10 @@ use crate::clipboard::MacClipboard;
 use crate::clock::MacClock;
 use crate::files::MacFileSinks;
 use crate::input::MacInputSource;
+use crate::power::MacPower;
 use crate::prompter::{CliPrompter, PromptSwitches};
 use crate::timeline::MediaTimeline;
+use crate::wake::MacWake;
 
 /// Everything the engine needs from this Mac.
 ///
@@ -77,6 +79,11 @@ pub fn mac_backends_with_audio(
         clock: Arc::new(MacClock),
         prompter: Arc::new(CliPrompter::new(switches)) as Arc<dyn HostPrompter>,
         observer: Arc::new(NoopObserver),
+        // Plan 17 WK1: hold `IOPMAssertion`s while a session is served, and
+        // release them when the last one ends (the engine owns the count).
+        power: Some(SessionPower::new(Arc::new(MacPower::new()))),
+        // Plan 17 WK2: wake details are only ever sent to a trusted device.
+        wake: Some(Arc::new(MacWake)),
     }
 }
 

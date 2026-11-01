@@ -27,7 +27,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring"]
 # tests need no display, no GPU and no Windows PC.
 oyna-host-engine = { path = "../host" }
 tempfile = "3"
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "net", "io-util", "test-util"] }
 
 [lints]
 workspace = true

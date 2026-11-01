@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 
 use super::approval::{APPROVAL_LIFETIME, Approval, ApprovalRequest};
 use super::record::{RecordBody, SignedRecord};
-use super::{DeviceEvent, DeviceKind, Permissions, Platform, TrustError, TrustedDevice};
+use super::{
+    DeviceEvent, DeviceKind, Permissions, Platform, TrustError, TrustedDevice, WakeDetails,
+};
 use crate::identity::{DeviceId, Identity, PUBLIC_KEY_LEN, write_atomically};
 use crate::keystore::KeyStore;
 use crate::pairing::{PairedPeer, validate_name};
@@ -93,6 +95,12 @@ struct StoredDevice {
     permissions: u8,
     added_at: u64,
     introduced_by: Option<String>,
+    /// Plan 17. Optional and omitted when absent, so a store that never saw
+    /// wake details is byte-identical to the version-1 format and an older
+    /// build reads the new file unchanged (serde ignores the unknown key).
+    /// That is why `FORMAT_VERSION` does not change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wake: Option<WakeDetails>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -202,6 +210,7 @@ impl TrustStore {
                     permissions,
                     added_at: d.added_at,
                     introduced_by,
+                    wake: d.wake.clone(),
                 },
             );
         }
@@ -238,6 +247,7 @@ impl TrustStore {
                     permissions: d.permissions.bits(),
                     added_at: d.added_at,
                     introduced_by: d.introduced_by.as_ref().map(|k| enc(k)),
+                    wake: d.wake.clone(),
                 })
                 .collect(),
             revoked: self.revoked.iter().map(|k| enc(k)).collect(),
@@ -284,6 +294,49 @@ impl TrustStore {
     #[must_use]
     pub fn is_revoked(&self, public_key: &Key) -> bool {
         self.revoked.contains(public_key)
+    }
+
+    /// How to wake a trusted device, when it reported details on a session.
+    #[must_use]
+    pub fn wake_for(&self, public_key: &Key) -> Option<&WakeDetails> {
+        self.devices.get(public_key).and_then(|d| d.wake.as_ref())
+    }
+
+    /// Stores the wake details a trusted device sent after the handshake.
+    ///
+    /// Returns `false` when the device is not in this store: only a trusted
+    /// device's details are kept, so a one-off or introduced-but-unknown peer
+    /// leaves nothing behind. No unlock is needed, because receiving trusted
+    /// metadata is not a change to who is trusted.
+    ///
+    /// # Errors
+    ///
+    /// A storage failure from the sealed trust file.
+    pub fn set_wake(&mut self, public_key: &Key, wake: WakeDetails) -> Result<bool, TrustError> {
+        let Some(device) = self.devices.get_mut(public_key) else {
+            return Ok(false);
+        };
+        // An empty list is the same as "no details" and keeps the stored file
+        // in the old shape.
+        device.wake = (!wake.interfaces.is_empty()).then_some(wake);
+        self.persist()?;
+        Ok(true)
+    }
+
+    /// Forgets a device's wake details but keeps the device itself.
+    ///
+    /// # Errors
+    ///
+    /// A storage failure from the sealed trust file.
+    pub fn clear_wake(&mut self, public_key: &Key) -> Result<bool, TrustError> {
+        let Some(device) = self.devices.get_mut(public_key) else {
+            return Ok(false);
+        };
+        if device.wake.take().is_none() {
+            return Ok(false);
+        }
+        self.persist()?;
+        Ok(true)
     }
 
     // ---- adding and changing ----
@@ -347,6 +400,7 @@ impl TrustStore {
                 permissions,
                 added_at: now,
                 introduced_by: None,
+                wake: None,
             },
         );
         self.persist()?;
@@ -552,6 +606,7 @@ impl TrustStore {
                         permissions: inherited.intersect(Permissions::ALL_PERSONAL),
                         added_at: now,
                         introduced_by: Some(record.signer),
+                        wake: None,
                     },
                 );
                 self.seen.insert(seen_key, record.counter);
@@ -782,6 +837,7 @@ impl TrustStore {
                 permissions,
                 added_at: now,
                 introduced_by: Some(approval.approver),
+                wake: None,
             },
         );
         self.persist()?;

@@ -75,6 +75,15 @@ hardware or the owner · `[-]` dropped by owner decision.
 | [~] | 06-M3 `crates/protocol::files` | | Codecs for OYN1 types 20–25 (`fileOffer`, `fileReply`, `fileData`, `fileCredit`, `fileCancel`, `fileDone`), name validation (basename only, NFC, 255 bytes, case-insensitive collisions), the sans-IO `FileReceiver` (ordering, credit window, zero-length files, cancel/abort) and the `UnixFileSink` (`openat` + `O_NOFOLLOW`, `linkat` so nothing is overwritten, `com.apple.quarantine`, `Drop` deletes a partial). `cargo test -p oyna-protocol`: 107 lib + 6 vectors. **Not done:** `FileSender` (viewer side, plan 06 M5), the fuzz target. |
 | [~] | 06-M4 Unix sink + host wiring | | The engine advertises `files` (only for a paired device whose trust record grants `Permissions::FILES`), drives `FileReceiver` in the session loop for types 20/22/24, answers `fileReply`/`fileCredit`/`fileDone`, refuses an offer from a watch-only or unentitled viewer with `noPermission`, and aborts the partial at session end. `Backends.files` is a `FileSinkSource` seam; the Mac implementation writes to `~/Downloads/Oyna` (`0700`) and `crates/host-macos/tests/file_drop.rs` proves byte-identical delivery over real device TLS into a tempdir, duplicate naming, hostile names, an interrupted transfer with no partial, `noPermission` for a device without `files`, and cancel. **Not done:** the Mac banner / notification UI (needs `host-ffi`, plan 06 M4's "banner + notification"), the one-off visitor prompt (see below), the Windows sink (M6, `files: None` on that host). |
 
+## Stage 5b — waking a sleeping Mac (17)
+
+| Status | Milestone | Commit | Note |
+|---|---|---|---|
+| [~] | WK1 host power assertion | | `crates/host/src/power.rs` owns the session count (a `PowerHold` per served session; first takes, last releases, host shutdown calls `release_all`) and `crates/host-macos/src/power.rs` implements `IOPMAssertionCreateWithName`/`Release` through `crates/host-macos/src/sys.rs` (`PreventUserIdleSystemSleep` plus `PreventUserIdleDisplaySleep`, name "Oyna is serving a viewer"). Unit tests use a counting fake and prove one take/release pair per lifecycle, one pair shared by two concurrent sessions, release on an error after the hello, and idempotent shutdown. Not verified on the rig: the 1 h idle-session sleep test, and the IOKit calls themselves (no live session with a display on this Mac). `macos-host/README.md` replaces the `caffeinate -d -i -m` advice for the Rust host; the Swift kit binary still needs the wrapper |
+| [x] | WK2 wake capability, trusted only | | A trusted device session (`Accepted::Session`, mutual TLS) gets `"wake":{"version":1,"interfaces":[{"broadcast":"192.168.1.255","mac":"3c:22:fb:12:34:56"}]}` after `version`; a one-off, a pinned-code client and an unauthenticated TCP viewer never do, even when the platform can enumerate interfaces. The object is byte-identical to the old document when absent (`crates/protocol` and `crates/host` pin both). macOS enumerates up interfaces with `getifaddrs` (AF_LINK MAC + AF_INET address/netmask, computed broadcast; loopback, down, no-MAC and no-IPv4 skipped). The viewer stores the details with the host's `TrustedDevice` record (`crates/core` `WakeDetails`, optional `wake` key; omitted when absent, so old files are byte-identical and `FORMAT_VERSION` stays 1) and a device-TLS test proves the round trip. "Forget everything" deletes the identity directory including `trust.sealed`; revoking one device removes its wake details too, both tested |
+| [ ] | WK3 energy settings + opt-in fix | | Not started: needs the privileged daemon from plan 02 (the third narrow XPC call). Deliberately not in this branch |
+| [~] | WK4 viewer wake module | | `crates/viewer/src/wake.rs`: `magic_packet` (6×`FF` + 16×MAC, pinned bytes), fan-out to each stored subnet broadcast and `255.255.255.255` on ports 9 and 7, three rounds 100 ms apart (fake socket + paused time: 12 datagrams for one interface, exact targets), `RetryPlan` backoff 250 ms → 4 s capped with a fake clock (attempts at 0, 0.25, 0.75, 1.75, 3.75, 7.75 … 27.75 s, none past 30 s), and `wake_and_connect` reporting typed `WakeProgress` (sending, sent, connecting, waiting, connected/refused/gave up). Fail-fast on a refusal no retry can change (busy, codec, identity). No UI. Rig checks owed: asleep Mac mini on Ethernet, and on Wi-Fi with/without a sleep proxy |
+
 ## Mobile clients (parallel, not part of a milestone)
 
 | Status | Item | Note |
@@ -492,6 +501,51 @@ now granted. The app starts by `launchd`, captures, advertises and listens on
 - The capabilities display name is supplied by the backend (`DisplaySource::display_name`)
   instead of being hardcoded Windows wording, so a Mac viewer's picker says
   "This Mac's display" and a `--mock-stream` probe says "Mock replay".
+
+### 2026-11-02 (branch `m17-wake`)
+
+Plan 17 WK1, WK2 and WK4. WK3 is deliberately absent: the energy-settings
+check and the opt-in `pmset -a womp 1` fix need plan 02's privileged daemon,
+which does not exist yet.
+
+- **WK1** `crates/host/src/power.rs` is the engine half: `SessionPower` counts
+  served sessions, `PowerHold` releases one on drop (every return path,
+  including errors), the first hold takes both assertions and the last releases
+  them, and `run_with_shutdown` calls `release_all` before returning. The
+  platform half is `crates/host-macos/src/power.rs` over two IOKit calls in
+  `sys.rs` (`PreventUserIdleSystemSleep` and `PreventUserIdleDisplaySleep`, name
+  "Oyna is serving a viewer"). Tests use `CountingPower` and prove one
+  take/release pair per session, one pair shared by two concurrent sessions, a
+  release after an unsupported-codec error, and an idempotent shutdown.
+- **WK2** The capabilities document gains an optional `wake` object
+  (`{"version":1,"interfaces":[{"broadcast":"192.168.1.255","mac":"3c:22:fb:12:34:56"}]}`).
+  Only `trust.is_some()` (a mutually authenticated device session) passes
+  interfaces; one-off, pinned-code and plain sessions get nothing, tested both
+  at the helper and over a real engine session. Without interfaces the document
+  is byte-identical, pinned in `oyna-protocol` and `oyna-host-engine`. macOS
+  enumerates up, non-loopback interfaces with `getifaddrs` and computes the
+  subnet broadcast. `oyna-core` stores `WakeDetails` on `TrustedDevice`; the
+  key is omitted when absent, so old trust files are byte-identical and
+  `FORMAT_VERSION` stays 1; older builds ignore the unknown key. The viewer
+  stores what a trusted host sends (device-TLS test) and "Forget everything"
+  removes it with the identity directory; revoking one device removes its
+  details, tested.
+- **WK4** `crates/viewer/src/wake.rs` has the magic packet, the UDP fan-out to
+  both broadcasts and ports 9/7 three rounds 100 ms apart, `RetryPlan` (250 ms
+  doubling to a 4 s cap, no attempt past the budget) and `wake_and_connect`
+  with typed `WakeProgress`. Tests pin the packet bytes, the 12-datagram
+  fan-out with a fake socket and paused time, the retry offsets with a fake
+  clock, and the permanent/transient error split. No UI.
+- The device path's plain fallback now reports the transport error when both
+  device TLS and plain fail (a sleeping host used to surface as
+  "authentication failed", which wake-then-connect treated as permanent).
+- **Not verified:** the 1 h idle-session rig check and the IOKit assertions on a
+  live session (no display attached to this Mac); a real asleep Mac mini over
+  Ethernet or Wi-Fi with/without a sleep proxy; the `getifaddrs` MAC walk on a
+  machine other than this one.
+- `cargo fmt --all -- --check`, `cargo test --workspace --exclude oyna-tauri
+  --exclude oyna-e2e-tests` and `cargo clippy --workspace --exclude oyna-tauri
+  --all-targets -- -D warnings` are green on this Mac.
 
 ## Accessibility (plan 15)
 

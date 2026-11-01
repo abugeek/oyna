@@ -268,6 +268,14 @@ where
         return Err(format!("unsupported protocol version {}", hello.version));
     }
     let host_codecs = backends.display.codecs();
+    // Plan 17 WK1: a viewer is being served from here on, so this machine must
+    // not idle-sleep. The guard is created after the hello (an idle TCP socket
+    // that never speaks OYN1 must not keep a Mac awake) and dropped on every
+    // return path below, including the error ones.
+    let _power = backends
+        .power
+        .as_ref()
+        .map(crate::power::SessionPower::hold);
     let chosen = codec::select(
         ClientRequest {
             desired_wire: hello.codec,
@@ -526,7 +534,8 @@ where
         opus_offered,
         backends.display.display_name(),
     )
-    .with_files(files.as_ref().map(SessionFiles::capability));
+    .with_files(files.as_ref().map(SessionFiles::capability))
+    .with_wake(wake_interfaces(trust.is_some(), backends.wake.as_deref()));
     if let Err(error) = packet_tx.send(capabilities.packet()).await {
         tracing::debug!(?error, "packet_tx.send failed");
     }
@@ -940,6 +949,23 @@ where
     input.release_all();
     writer.abort();
     result
+}
+
+/// The `wake` interfaces a session may advertise.
+///
+/// Plan 17 WK2: only a mutually authenticated device session sees hardware
+/// addresses. A one-off visitor, a pinned-code client and an unauthenticated
+/// TCP viewer get `None` even when the platform can enumerate interfaces, so a
+/// stranger's scan never learns the MAC address of the machine it connects to.
+pub(crate) fn wake_interfaces(
+    trusted: bool,
+    source: Option<&dyn crate::backend::WakeSource>,
+) -> Option<Vec<oyna_protocol::WakeInterface>> {
+    if !trusted {
+        return None;
+    }
+    let interfaces = source.map(crate::backend::WakeSource::interfaces)?;
+    (!interfaces.is_empty()).then_some(interfaces)
 }
 
 fn log_sender_stats(sender: &ThreadedSender, message: &'static str) {

@@ -29,7 +29,7 @@
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oyna_core::Permissions;
 use oyna_device::{DeviceRuntime, HostAcceptor, connect_session, pair_with};
@@ -381,11 +381,21 @@ async fn a_permitted_device_sends_files_that_land_byte_identical() {
     .await
     .expect("pairing does not hang")
     .expect("pairing succeeds");
-    let paired_device = keystore::list_devices(acceptor.runtime())
-        .expect("trust store")
-        .into_iter()
-        .find(|device| device.name == "Windows test viewer")
-        .expect("the viewer is trusted");
+    // The viewer's pairing call returns before the host has necessarily
+    // finished storing it, so wait for the record instead of racing it (the
+    // same wait `tests/device_tls.rs` does).
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let paired_device = loop {
+        let found = keystore::list_devices(acceptor.runtime())
+            .expect("trust store")
+            .into_iter()
+            .find(|device| device.name == "Windows test viewer");
+        if let Some(device) = found {
+            break device;
+        }
+        assert!(Instant::now() < deadline, "the viewer is trusted");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
     assert!(
         paired_device.permissions.contains(Permissions::FILES),
         "a personal device is trusted with files by default"
