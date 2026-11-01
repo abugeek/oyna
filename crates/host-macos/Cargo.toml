@@ -26,16 +26,25 @@ tracing-subscriber.workspace = true
 clap = { version = "4.6", features = ["derive"] }
 
 [dev-dependencies]
+# Independent pure-Rust decoder, used only to check the encoder's output. The
+# Windows host's Opus tests use the same crate.
+opus-decoder = "0.1.1"
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# The Windows host's Opus encoder, so both platforms share one encoder path:
+# 48 kHz stereo CELT via `opus-rs`, a pure-Rust libopus port that needs no cmake
+# or C toolchain.
+opus-rs = "0.1.39"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "alloc", "NSError", "NSArray", "NSString"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "alloc", "NSPasteboard"] }
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware", "objc2-core-audio-types"] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "objc2"] }
 objc2-core-foundation = { version = "0.3", features = ["std", "alloc", "CFArray", "CFDictionary", "CFNumber", "CFString", "CFCGTypes"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "alloc", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "CGError", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGWindow"] }
-objc2-core-media = { version = "0.3", default-features = false, features = ["std", "alloc", "CMSampleBuffer", "CMBlockBuffer", "CMFormatDescription", "CMTime", "objc2", "objc2-core-video"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "alloc", "CMSampleBuffer", "CMBlockBuffer", "CMFormatDescription", "CMTime", "objc2", "objc2-core-audio-types", "objc2-core-video"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "alloc", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn", "CVBase", "objc2"] }
 objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "alloc", "VTCompressionProperties", "VTCompressionSession", "VTErrors", "VTSession", "VTVideoEncoderList", "objc2-core-media", "objc2-core-video", "objc2", "block2"] }
 objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "alloc", "SCShareableContent", "SCStream", "SCError", "block2", "dispatch2", "libc", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }

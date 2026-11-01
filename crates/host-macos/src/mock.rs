@@ -7,21 +7,24 @@
 //! (`[u32 length][u8 keyframe][Annex-B access unit]`), so a host can make its own
 //! fixture with `oyna-host --encodetest --seconds 5`.
 //!
-//! Only the pictures are synthetic. Encoding, transport, admission, input and
-//! audio are the real code paths.
+//! Only the pictures are synthetic (and, for `--mock-stream`, so is the audio:
+//! a 440 Hz tone standing in for system audio). Encoding, both transports,
+//! admission, input and the audio chunker are the real code paths.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use oyna_host_engine::{
-    CaptureConfig, CaptureHandle, CaptureTarget, DisplayInfo, DisplaySource, EncodedFrame,
-    FrameSink,
+    AudioConfig, AudioHandle, AudioSource, CaptureConfig, CaptureHandle, CaptureTarget,
+    DisplayInfo, DisplaySource, EncodedFrame, FrameSink,
 };
 use oyna_transport::codec::{Codec, CodecSet};
 
 use crate::annexb::WireCodec;
+use crate::audio::{AudioPipeline, MacAudioHandle};
 use crate::sys;
+use crate::timeline::MediaTimeline;
 
 /// One access unit of the clip.
 #[derive(Debug, Clone)]
@@ -230,6 +233,112 @@ impl Drop for MockCaptureHandle {
     }
 }
 
+/// A synthetic stereo tone, so `--mock-stream` also exercises the audio path.
+///
+/// The Swift host does the same in `--mock-stream` (`Server.mockAudio`): a
+/// replayed clip still answers control 21 and still sends audio packets, so the
+/// audio half of a session can be inspected on a locked screen or over SSH. Only
+/// the samples are synthetic — the chunker, the Opus encoder, the transport and
+/// the session loop are the real ones.
+#[derive(Debug)]
+pub struct MockAudioSource {
+    timeline: Arc<MediaTimeline>,
+    /// Whether `opus-rs` works here, probed once.
+    opus: OnceLock<bool>,
+}
+
+impl MockAudioSource {
+    /// A tone stamped on `timeline`, which the replay also uses for video.
+    ///
+    /// The replay's own PTS start at zero when capture opens, so the timeline
+    /// handed here should be zero-based (`MediaTimeline::with_base(0)`).
+    #[must_use]
+    pub fn new(timeline: Arc<MediaTimeline>) -> Self {
+        Self {
+            timeline,
+            opus: OnceLock::new(),
+        }
+    }
+}
+
+impl AudioSource for MockAudioSource {
+    fn opus_available(&self) -> bool {
+        *self.opus.get_or_init(crate::opus::available)
+    }
+
+    fn start(&self, config: AudioConfig) -> Result<Box<dyn AudioHandle>, String> {
+        let timeline = Arc::clone(&self.timeline);
+        let stop = Arc::clone(&config.stop);
+        let output = config.output;
+        let mode = config.mode;
+        let thread_stop = Arc::clone(&stop);
+        let thread = std::thread::Builder::new()
+            .name("oyna-mock-audio".to_owned())
+            .spawn(move || {
+                sys::set_user_interactive_qos();
+                let mut pipeline = AudioPipeline::new(&output, mode, timeline, config.bitrate_bps);
+                let mut block = vec![0f32; MOCK_AUDIO_FRAMES * 2];
+                // Emit on a clock, not on a tick count: a late wake-up must not
+                // shift the stream's timeline, it must send the frames that are
+                // due. `--mock-stream` runs on machines that are also encoding
+                // video, so it is late on purpose-built hardware too.
+                //
+                // The PTS start at zero, like the clip's, so a viewer sees sound
+                // and picture on one timeline whatever the process uptime is.
+                let started = std::time::Instant::now();
+                let mut next_pts_us = 0u64;
+                while !thread_stop.load(Ordering::Relaxed) {
+                    let elapsed_us =
+                        u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+                    // A long stall is a gap, not a backlog: never replay stale
+                    // audio as a burst the client would drop.
+                    if elapsed_us.saturating_sub(next_pts_us) > MAX_MOCK_CATCH_UP_US {
+                        next_pts_us = elapsed_us;
+                    }
+                    // Stay one 20 ms frame ahead so a scheduling delay of a few
+                    // milliseconds cannot starve the client.
+                    while next_pts_us <= elapsed_us.saturating_add(MOCK_AUDIO_DURATION_US) {
+                        fill_mock_tone(&mut block, next_pts_us);
+                        pipeline.push(&block, next_pts_us);
+                        next_pts_us = next_pts_us.saturating_add(MOCK_AUDIO_DURATION_US);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            })
+            .map_err(|error| format!("mock audio thread: {error}"))?;
+        Ok(Box::new(MacAudioHandle::new(stop, thread)))
+    }
+}
+
+/// Frames per synthetic audio buffer: 20 ms at 48 kHz.
+const MOCK_AUDIO_FRAMES: usize = 960;
+/// Duration of one synthetic audio buffer, in microseconds.
+const MOCK_AUDIO_DURATION_US: u64 = 20_000;
+/// A wake-up later than this is a capture gap, not jitter.
+const MAX_MOCK_CATCH_UP_US: u64 = 500_000;
+
+/// Fills `block` with a 440 Hz stereo sine at -10 dBFS.
+///
+/// The phase comes from the buffer's own PTS, so the tone is continuous across
+/// buffers however late the thread wakes. `f64` and a modulo of one period are
+/// both load-bearing: host uptime is around 10^9 µs, and `f32` only resolves
+/// ~60 µs there, which is a quarter of a 440 Hz cycle.
+fn fill_mock_tone(block: &mut [f32], pts_us: u64) {
+    // Sample indices and host microseconds are tiny next to `f64`'s mantissa.
+    #[allow(clippy::cast_precision_loss)]
+    {
+        const FREQUENCY_HZ: f64 = 440.0;
+        const PERIOD_US: f64 = 1_000_000.0 / FREQUENCY_HZ;
+        for (frame, pair) in block.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let offset_us = frame as f64 * 1_000_000.0 / 48_000.0;
+            let phase = ((pts_us as f64 + offset_us) % PERIOD_US) / PERIOD_US;
+            let value = 0.3 * (2.0 * std::f64::consts::PI * phase).sin();
+            pair[0] = value as f32;
+            pair[1] = value as f32;
+        }
+    }
+}
+
 /// Parses the `--encodetest` record format.
 ///
 /// # Errors
@@ -376,5 +485,51 @@ mod tests {
         assert_eq!(h264.codecs().txt_list(), "h264");
         let hevc = MockDisplaySource::from_frames(frames, WireCodec::Hevc, 320, 180, 30);
         assert_eq!(hevc.codecs().txt_list(), "hevc");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod audio_tests {
+    use super::*;
+    use oyna_host_engine::AudioOutput;
+    use oyna_protocol::AudioMode;
+    use std::sync::atomic::{AtomicU8, AtomicU64};
+
+    #[tokio::test]
+    async fn the_mock_tone_reaches_the_audio_output() {
+        let source = MockAudioSource::new(MediaTimeline::with_base(0));
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = source
+            .start(AudioConfig {
+                output: AudioOutput {
+                    packet_tx: tx,
+                    sender: None,
+                },
+                mode: Arc::new(AtomicU8::new(AudioMode::Opus as u8)),
+                stop: Arc::clone(&stop),
+                epoch_us: Arc::new(AtomicU64::new(0)),
+                bitrate_bps: 192_000,
+                redundancy: 0,
+            })
+            .expect("mock audio starts");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut packets = 0;
+        let mut pts = Vec::new();
+        while let Ok(packet) = rx.try_recv() {
+            packets += 1;
+            let header = oyna_protocol::AudioHeader::decode(&packet[oyna_protocol::HEADER_SIZE..])
+                .expect("audio header");
+            pts.push(header.pts_us);
+        }
+        stop.store(true, Ordering::Relaxed);
+        handle.stop();
+        assert!(packets >= 5, "only {packets} packets in 200 ms");
+        assert_eq!(pts[0], 0, "the tone starts at zero");
+        assert!(
+            pts.windows(2).all(|pair| pair[1] == pair[0] + 20_000),
+            "20 ms grid: {pts:?}"
+        );
     }
 }

@@ -19,6 +19,9 @@ What it checks:
 * that video packets arrive, that the first is a keyframe, and that the first
   packet's Annex-B bytes start with a start code, with sizes and PTS;
 * ping/pong round trip;
+* with `--audio`, control 21 followed by the audio packets it asked for: the
+  encoding, sample rate, channels, PTS grid and packet sizes, and (for PCM) a
+  peak sample so a silent stream is visible;
 * optionally (`--inject`) one pointer move and one key press, which move the
   real cursor and type on the host when it is not `--view-only`.
 
@@ -45,6 +48,10 @@ TYPE_KEY = 5
 TYPE_PING = 7
 TYPE_PONG = 8
 TYPE_CAPABILITIES = 12
+TYPE_CONTROL = 6
+TYPE_AUDIO = 13
+CONTROL_AUDIO = 21
+AUDIO_ENCODINGS = {1: "pcm", 2: "opus"}
 
 ACK_STATUS = {0: "ok", 1: "busy", 2: "unsupported", 3: "bad request"}
 
@@ -128,6 +135,9 @@ def main() -> int:
     parser.add_argument("--frames", type=int, default=10, help="video packets to read")
     parser.add_argument("--seconds", type=float, default=15.0, help="overall timeout")
     parser.add_argument("--inject", action="store_true", help="send one pointer move and one key")
+    parser.add_argument("--audio", choices=["pcm", "opus"], default=None,
+                        help="negotiate audio and read audio packets")
+    parser.add_argument("--audio-frames", type=int, default=10, help="audio packets to read")
     args = parser.parse_args()
 
     codec = 1 if args.codec == "h264" else 2
@@ -209,6 +219,9 @@ def main() -> int:
     log(f"probe: pts_us={pts_values[:6]}{'...' if len(pts_values) > 6 else ''} "
         f"monotonic={all(b >= a for a, b in zip(pts_values, pts_values[1:]))}")
 
+    if args.audio:
+        return check_audio(sock, args, deadline)
+
     if args.inject:
         # One move and one 'a' press/release. This moves the real pointer and
         # types on the host unless it was started with --view-only.
@@ -219,6 +232,52 @@ def main() -> int:
 
     sock.close()
     log(f"probe: OK in {time.monotonic() - started:.2f}s")
+    return 0
+
+
+def check_audio(sock: socket.socket, args: argparse.Namespace, deadline: float) -> int:
+    """Control 21 plus the audio packets it produces."""
+    value = 1 if args.audio == "pcm" else 2
+    sock.sendall(packet(TYPE_CONTROL, bytes([CONTROL_AUDIO]) + struct.pack(">I", value)))
+    log(f"probe: control 21 = {value} ({args.audio}) sent")
+    packets = []
+    while time.monotonic() < deadline and len(packets) < args.audio_frames:
+        try:
+            kind, payload, _flags, _pts = read_packet(sock)
+        except (socket.timeout, TimeoutError):
+            break
+        if kind != TYPE_AUDIO or len(payload) < 16:
+            continue
+        pts_us, sample_rate, channels, encoding, parameter = struct.unpack(">QIBBH", payload[:16])
+        body = payload[16:]
+        packets.append((pts_us, sample_rate, channels, encoding, parameter, body))
+    if not packets:
+        log("probe: no audio packets arrived after control 21")
+        return 8
+    pts = [entry[0] for entry in packets]
+    encodings = {entry[3] for entry in packets}
+    sizes = [len(entry[5]) for entry in packets]
+    log(f"probe: audio packets={len(packets)} encodings="
+        f"{sorted(AUDIO_ENCODINGS.get(code, str(code)) for code in encodings)} "
+        f"rate={packets[0][1]} channels={packets[0][2]} parameter={packets[0][4]} "
+        f"body[min/avg/max]={min(sizes)}/{sum(sizes) // len(sizes)}/{max(sizes)}")
+    log(f"probe: audio pts_us={pts[:6]}{'...' if len(pts) > 6 else ''} "
+        f"step_us={pts[1] - pts[0] if len(pts) > 1 else 0}")
+    if len(encodings) != 1:
+        log("probe: the encoding changed mid-collection (racy switch); rerun")
+        return 9
+    if args.audio == "pcm":
+        # 20 ms of stereo i16: 960 frames * 2 channels * 2 bytes.
+        if sizes[0] != 3840:
+            log(f"probe: PCM body is {sizes[0]} bytes, expected 3840")
+            return 10
+        # PCM is the one little-endian body on the wire.
+        samples = struct.unpack(f"<{len(packets[0][5]) // 2}h", packets[-1][5][:3840])
+        peak = max(abs(value) for value in samples)
+        log(f"probe: PCM peak={peak}/32767 on the last packet")
+        if peak == 0:
+            log("probe: the PCM stream is silent")
+            return 11
     return 0
 
 

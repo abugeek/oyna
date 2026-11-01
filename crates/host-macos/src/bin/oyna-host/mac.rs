@@ -12,13 +12,15 @@ use std::sync::{Arc, Mutex};
 
 use clap::Parser;
 use oyna_device::HostAcceptor;
-use oyna_host_engine::{EncodedFrame, FrameSink};
+use oyna_host_engine::{AudioSource, DisplaySource, EncodedFrame, FrameSink};
+use oyna_host_macos::MediaTimeline;
 use oyna_host_macos::annexb::WireCodec;
 use oyna_host_macos::displays;
 use oyna_host_macos::keystore::{self, KeyStoreChoice};
-use oyna_host_macos::mock::MockDisplaySource;
+use oyna_host_macos::mock::{MockAudioSource, MockDisplaySource};
 use oyna_host_macos::testing::{
-    EncodeTestOptions, SelfTestOptions, run_encode_test, run_self_test,
+    AudioTestOptions, EncodeTestOptions, SelfTestOptions, run_audio_test, run_encode_test,
+    run_self_test,
 };
 use oyna_host_macos::{backend, ffi_host};
 
@@ -40,6 +42,11 @@ pub(super) fn run() -> std::process::ExitCode {
     if args.encodetest {
         return report(
             run_encode_test_cmd(&args).map_err(|error| format!("encodetest failed: {error}")),
+        );
+    }
+    if args.audiotest {
+        return report(
+            run_audio_test_cmd(&args).map_err(|error| format!("audiotest failed: {error}")),
         );
     }
     if args.list_devices || args.revoke_device.is_some() {
@@ -290,6 +297,40 @@ fn run_selftest(args: &Args) -> Result<(), String> {
     Ok(())
 }
 
+/// `--audiotest`: the real ScreenCaptureKit audio path, counted.
+fn run_audio_test_cmd(args: &Args) -> Result<(), String> {
+    tracing::info!(
+        seconds = args.seconds,
+        bitrate_kbps = args.audio_bitrate,
+        opus = !args.no_opus,
+        monitor = args.monitor,
+        "audiotest"
+    );
+    let report = run_audio_test(&AudioTestOptions {
+        display_index: args.monitor,
+        seconds: args.seconds.max(0.1),
+        bitrate_bps: i32::try_from(args.audio_bitrate.saturating_mul(1_000))
+            .unwrap_or(oyna_host_macos::opus::DEFAULT_BITRATE_BPS),
+        opus: !args.no_opus,
+    })?;
+    // Byte counts and seconds in a one-line summary; f64 is what `println`
+    // formats and the precision is immaterial at these magnitudes.
+    #[allow(clippy::cast_precision_loss)]
+    let kbps = if report.seconds > 0.0 {
+        report.bytes as f64 * 8.0 / report.seconds / 1000.0
+    } else {
+        0.0
+    };
+    println!(
+        "audiotest: frames={} bytes={} silent={} seconds={:.2} kbps={kbps:.0}",
+        report.frames, report.bytes, report.silent, report.seconds
+    );
+    if report.frames == 0 {
+        return Err("no audio frames were captured".to_owned());
+    }
+    Ok(())
+}
+
 /// Serves viewers until the process is stopped.
 fn serve(args: &Args) -> Result<(), String> {
     let auth = args.auth_mode()?;
@@ -301,18 +342,29 @@ fn serve(args: &Args) -> Result<(), String> {
         );
     }
 
-    let display = match &args.mock_stream {
-        Some(path) => {
+    // Audio and video must share one media timeline, so the two real backends
+    // are built together; a replayed clip has no encoder to fix the origin
+    // either, so its tone starts from the replay's own zero instead.
+    let (display, audio): (Arc<dyn DisplaySource>, Option<Arc<dyn AudioSource>>) =
+        if let Some(path) = &args.mock_stream {
             let mock = MockDisplaySource::load(path, codec.unwrap_or(WireCodec::H264), args.fps)?;
             tracing::warn!(
                 path = %path.display(),
                 frames = mock.frame_count(),
-                "serving a mock stream: no screen is captured"
+                "serving a mock stream: no screen is captured, audio is a synthetic tone"
             );
-            Arc::new(mock) as Arc<dyn oyna_host_engine::DisplaySource>
-        }
-        None => backend::real_display(args.show_cursor, args.quality),
-    };
+            let audio: Option<Arc<dyn AudioSource>> = if args.no_audio {
+                None
+            } else {
+                Some(Arc::new(MockAudioSource::new(MediaTimeline::with_base(0))))
+            };
+            (Arc::new(mock), audio)
+        } else {
+            let (display, audio) =
+                backend::real_media(args.show_cursor, args.quality, args.monitor);
+            (display, (!args.no_audio).then_some(audio))
+        };
+
     let display = backend::limit_size(display, args.max_width, args.max_height);
     let display = backend::restrict_codec(display, codec);
 
@@ -349,9 +401,10 @@ fn serve(args: &Args) -> Result<(), String> {
     };
 
     let config = args.engine_config(device, instance_name)?;
-    let backends = backend::mac_backends(
+    let backends = backend::mac_backends_with_audio(
         display,
         backend::real_input(args.monitor),
+        audio,
         args.prompt_switches(),
     );
 

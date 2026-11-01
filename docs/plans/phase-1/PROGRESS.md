@@ -52,7 +52,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 |---|---|---|---|
 | [x] | 09-M1 Windows host on crates/host | | `crates/host` (`oyna-host-engine`) owns admission, the OYN1 session, OYN2/ABR, capabilities and the parameter-set repair behind backend traits; `windows-host` is now `HostArgs` + Windows backends and is unchanged on the wire. 21 engine tests run on macOS and again on the Windows PC (`cargo test --release -p oyna-host-engine -p oyna-windows-host`: 21 + 18 pass), so the extraction is verified on the platform it came from. |
 | [~] | 09-M2 ingest + clock | | `crates/host-macos` implements `DisplaySource`/`CaptureHandle`/`HostClock` on ScreenCaptureKit + VideoToolbox behind the `crates/host` traits, with `--list-displays`, `--encodetest`, `--selftest`. 27 unit tests run without a display. On this Mac: `--selftest --seconds 5` gives 137/137 frames and 1 keyframe (Swift: identical), `--encodetest` gives 288 frames / 588523 bytes (same as Swift), and the VBR clips are byte-identical; quality-mode clips differ in one SPS byte. The OYN1/OYN2 session wiring landed on `m4-host-serve` (see 09-M3/M4) and the engine's `--match-refresh` hook is still missing. |
-| [~] | 09-M3 input, clipboard, audio | | `oyna-host` serves a real viewer: `--port --fps --bitrate --codec --monitor --max-width/--max-height --view-only --require-consent --max-viewers --log-input --mock-stream` run the `crates/host` session loop over capture/encode. Input is done (CGEvent pointer/scroll/relative/keys through `crates/mac-input-bridge`'s keysym vocabulary, Swift `Input.swift` key table, modifier tracking, `release_all`, unicode fallback in `ffi_event.rs`) and so is the text clipboard (NSPasteboard). **Not done:** audio (ScreenCaptureKit → Opus/PCM) and display selection / refresh matching, so `--match-refresh` only acts in `--selftest`. Verified without a display by `tests/serve_loop.rs` (real engine + mock capture + a raw OYN1 client) and by `scripts/oyn1-probe.py` against the binary: ack 1280x720, 12 video packets, ping/pong, input reaching the backend. |
+| [~] | 09-M3 input, clipboard, audio | | `oyna-host` serves a real viewer: `--port --fps --bitrate --codec --monitor --max-width/--max-height --view-only --require-consent --max-viewers --log-input --mock-stream` run the `crates/host` session loop over capture/encode. Input is done (CGEvent pointer/scroll/relative/keys through `crates/mac-input-bridge`'s keysym vocabulary, Swift `Input.swift` key table, modifier tracking, `release_all`, unicode fallback in `ffi_event.rs`) and so is the text clipboard (NSPasteboard). Audio is done: ScreenCaptureKit 48 kHz stereo float on its own audio-only `SCStream`, cut into 20 ms frames on the session's video timeline (`MediaTimeline`, the origin the video encoder fixes on its first frame) and sent as PCM (control 21 = 1) or Opus via `opus-rs` at 192 kbps (control 21 = 2), Opus over the OYN2 sender when the session has one. `--mock-stream` now also carries a synthetic 440 Hz tone (`MockAudioSource`, as the Swift host does), `--audiotest` captures and encodes for N seconds and prints frame/bitrate counts, and `--no-audio`/`--no-opus`/`--audio-bitrate`/`--audio-redundancy` are wired to the engine. Audio is advertised only when it really starts: no output device, no display for the content filter, ScreenCaptureKit refusing to start, a non-48 kHz format, or no sample within 500 ms each mean `"audio": false` and video carries on. Verified without a display by `tests/serve_loop.rs` (real engine + mock capture + a raw OYN1 client), `tests/audio_wire.rs` (capabilities, control 21, PCM and Opus packets decoded with an independent decoder, mute, and a failing audio source still serving video) and `scripts/oyn1-probe.py --audio` against the binary. **Not done:** display selection / refresh matching, so `--match-refresh` only acts in `--selftest`. **Not verified:** real ScreenCaptureKit audio, because this Mac has no display attached (`--audiotest` says `no displays found`) — one unlocked run on the Mac mini is still owed, and the tone in `--mock-stream` proves the pipeline, not the OS capture. |
 | [~] | 09-M4 keystore, advertiser, CLI | | Device TLS is wired: `--device-dir` reuses `oyna_device::HostAcceptor` exactly as `windows-host` does, with `--pair-device`, `--pair-typed`, `--accept-pairing`, `--accept-one-off`, `--list-devices`, `--revoke-device`; `--pairing-key-file` keeps the `OPA1`/`OPA2` path. `keystore.rs` seals with the same Keychain item (`oyna.abugeek.device`/`wrap-v1`) and AES-256-GCM combined box as the Swift host, with the `wrapping.key` 0600 fallback and `--file-keystore` for rigs. `tests/device_tls.rs` proves pair → reconnect → restart from disk → revoke with two temporary identities. **Not done:** LocalAuthentication unlock (the CLI keystore answers `authenticate` with `Ok`, like the Swift file fallback) and the permission probes. The advertiser is blocked by a measurement, not by wiring: the shared `mdns-sd` responder returns Ok on macOS but publishes nothing — `dns-sd -B _oyna._tcp` and a second `mdns-sd` browse both see zero records while the Swift host's Network.framework service is visible instantly — so the Mac host needs DNSServiceRegister against the system responder. Viewers connect by address until then. Also worth knowing: `scan_oyna_hosts` deliberately filters out local IPs, so a browse on the host machine always returns nothing even when advertising works. **Open:** opening the Swift-created identity on this Mac needs one Keychain approval by a person; while the screen is locked the read times out after 15 s and says so, so the "already-paired viewer connects without re-pairing" rig check still has to be run at an unlocked Mac. |
 | [ ] | 09-M5 Mac parity | | |
 | [ ] | 09-M6 host-ffi | | |
@@ -87,6 +87,51 @@ hardware or the owner · `[-]` dropped by owner decision.
 - PC `gh` token invalid; source is synced from this Mac instead of GitHub.
 
 ## Session log
+
+### 2026-11-01 (branch `m3-host-audio`)
+
+System audio for the Rust Mac host (plan 09 M3, the audio half). Audio is no
+longer "absent and advertised off":
+
+- **Capture:** ScreenCaptureKit system audio on its own audio-only `SCStream`
+  (`capturesAudio`, 48 kHz stereo, `excludesCurrentProcessAudio`), not on the
+  video stream: the engine starts audio before capture and keeps it across a
+  capture restart, so the audio backend cannot ride on the video stream's
+  buffers. The video stream keeps the Swift host's audio configuration and its
+  buffers are still dropped (`capture.rs` says so).
+- **Frames and PTS:** buffers of any length are re-cut into 20 ms frames by
+  `SampleFifo` (restarting the timeline on a >40 ms gap, like the Swift
+  `OpusEncoder`), and every packet is stamped on `MediaTimeline` — the origin the
+  video encoder fixes on its first encoded frame, which is what the Swift host
+  passes into `handleAudio` as `encoder.streamPts`. Audio and picture therefore
+  share one playout clock; the video PTS arithmetic is unchanged.
+- **Encoding:** PCM (OYN1 type 13, encoding 1, 3840-byte bodies) or Opus
+  (encoding 2, 20 ms frames, `opus-rs` with the Windows host's settings and the
+  192 kbps target), chosen by control 21; Opus leaves on the OYN2 sender when the
+  session has one, exactly as the Windows host does. The wire format is
+  untouched.
+- **Honest degrade:** `MacAudioSource::start` fails — and the session advertises
+  `"audio": false` while video continues — with no default output device
+  (CoreAudio query), no display for the content filter, a refused stream, a
+  format other than 48 kHz, or no sample within 500 ms of the stream starting.
+- **Harness:** `--mock-stream` now also carries a synthetic 440 Hz tone through
+  the real chunker/encoder (as the Swift mock stream does), `--audiotest`
+  captures and encodes for `--seconds` and prints frames/bytes/kbps,
+  `--no-audio`/`--no-opus`/`--audio-bitrate`/`--audio-redundancy` reach the
+  engine, and `scripts/oyn1-probe.py --audio pcm|opus` reports what arrived.
+
+Verified without a display: `cargo test -p oyna-host-macos` (68 lib + 12 CLI + 3
+audio wire + 1 device TLS + 2 session loop), the workspace suite, and the binary
+under `--mock-stream` (probe: capabilities `"audio": true`,
+`audioCodecs: ["pcm","opus"]`, Opus 470-790 B packets at 194 kbps on a 20 ms
+grid, PCM 3840-byte bodies with a 9830/32767 peak). The video encoder's output is
+unchanged: `--encodetest --seconds 2` still gives 288 frames / 588523 bytes, the
+number recorded for the pre-audio build.
+
+Not verified: real ScreenCaptureKit audio. This Mac has no display attached
+(`--audiotest` stops with `no displays found`, and the same lookup is what the
+audio stream's content filter needs), so the OS capture path needs one unlocked
+run on the Mac mini with a viewer that negotiates audio.
 
 ### 2026-11-01 (branch `m4-host-serve`)
 
@@ -173,7 +218,10 @@ now granted. The app starts by `launchd`, captures, advertises and listens on
 | Rust formatting | `cargo fmt --all -- --check` | pass |
 | Rust tests | `cargo test --workspace --exclude oyna-tauri --exclude oyna-e2e-tests` | 32 suites pass |
 | Rust lints | `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | pass |
-| Mac host serving, no display | `cargo test -p oyna-host-macos` | 68 pass (54 lib + 11 CLI + 2 session loop + 1 device TLS) |
+| Mac host serving, no display | `cargo test -p oyna-host-macos` | 86 pass (68 lib + 12 CLI + 3 audio wire + 2 session loop + 1 device TLS) |
+| Mac host audio, no display | `cargo test -p oyna-host-macos --test audio_wire` | capabilities `"audio":true`/`["pcm","opus"]`; 25 Opus packets decode to 960-frame, non-silent tone packets on a 20 ms grid at 194 kbps; PCM bodies 3840 B, peak 9830/32767; mute stops audio and video continues; a failing audio source advertises `"audio":false` and still streams video |
+| Mac host audio, wire probe | `oyna-host --port 5917 --mock-stream /tmp/oyn-clip.h264` + `scripts/oyn1-probe.py --port 5917 --audio opus` (and `pcm`) | Opus 10 packets 470-790 B, rate 48000, 2 ch, parameter 960, step 20000 µs; PCM 20 packets, 3840 B each, peak 9830/32767; audio PTS 220 ms when video PTS was 166 ms, both from zero |
+| Mac host audio, real OS capture | `oyna-host --audiotest --seconds 3` | **not run:** `no displays found` — this Mac has no display attached, so ScreenCaptureKit has no content to filter. Needs one unlocked run on the Mac mini |
 | Mac host, wire probe | `oyna-host --port 5911 --mock-stream /tmp/oyn-clip.h264` + `scripts/oyn1-probe.py --port 5911 --frames 12` | ack `ok codec=1 1280x720@30`, 12 video packets (24148 B, 1 keyframe, first AU `000000012764001f`), pong 0.1 ms |
 | Sized stream | same, `--max-width 640 --max-height 360` | ack `640x360`, capabilities `640x360` |
 | Device TLS, no Keychain | `cargo test -p oyna-host-macos --test device_tls` | pair → session → restart → revoke pass |

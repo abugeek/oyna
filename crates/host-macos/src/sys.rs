@@ -562,6 +562,144 @@ impl CaptureStream {
     }
 }
 
+/// A running audio-only `SCStream`, owned by the thread that opened it.
+///
+/// Audio runs on its own stream rather than on the video stream for two
+/// reasons the engine's backend traits impose: audio starts before capture and
+/// must start even when capture fails, and the audio and video halves have
+/// separate lifetimes (a viewer can mute audio, an ABR restart rebuilds video).
+/// The configuration is otherwise the video stream's audio half: 48 kHz stereo
+/// float, the same rate and channel count the Swift host asks for.
+pub(crate) struct AudioStream {
+    stream: Retained<SCStream>,
+    output: Retained<CaptureOutput>,
+    _queue: dispatch2::DispatchRetained<DispatchQueue>,
+}
+
+impl AudioStream {
+    /// Starts capturing system audio for one display.
+    ///
+    /// # Errors
+    ///
+    /// A message naming the failing step; a missing Screen Recording grant
+    /// fails in `startCapture` with ScreenCaptureKit's own error, and a Mac with
+    /// no display fails in the content lookup.
+    pub(crate) fn start(
+        display_id: CGDirectDisplayID,
+        delegate: Arc<dyn CaptureDelegate>,
+    ) -> Result<Self, String> {
+        let content = shareable_content()?;
+        // SAFETY: The content object is alive for this function and the array
+        // it returns is retained for as long as `displays`.
+        let displays = unsafe { content.displays() };
+        let display = (0..displays.count())
+            .map(|index| displays.objectAtIndex(index))
+            // SAFETY: `display` is a live SCDisplay from the array above.
+            .find(|display| unsafe { display.displayID() } == display_id)
+            .ok_or_else(|| format!("display {display_id} is no longer available"))?;
+
+        // SAFETY: The configuration is created here and only touched by this
+        // thread until the stream retains it; every setter accepts its
+        // documented value range.
+        let configuration = unsafe { SCStreamConfiguration::new() };
+        // SAFETY: Every setter operates on the live configuration object above,
+        // accepts its documented value range, and runs on the thread that owns
+        // it. Screen output is not registered on this stream, so the size and
+        // frame interval only bound work ScreenCaptureKit would otherwise do
+        // for nobody.
+        unsafe {
+            configuration.setWidth(2);
+            configuration.setHeight(2);
+            configuration.setMinimumFrameInterval(CMTime::new(1, 1));
+            configuration.setShowsCursor(false);
+            configuration.setCapturesAudio(true);
+            configuration.setSampleRate(48_000);
+            configuration.setChannelCount(2);
+            configuration.setExcludesCurrentProcessAudio(true);
+            configuration.setQueueDepth(3);
+        }
+
+        let windows: Retained<NSArray<SCWindow>> = NSArray::new();
+        // SAFETY: Both objects are live, and the initializer retains its
+        // arguments for the lifetime of the filter.
+        let filter = unsafe {
+            SCContentFilter::initWithDisplay_excludingWindows(
+                SCContentFilter::alloc(),
+                &display,
+                &windows,
+            )
+        };
+
+        let output = CaptureOutput::new(delegate);
+        // SAFETY: `output` is retained by this struct for as long as the stream
+        // can call it.
+        let stream = unsafe {
+            SCStream::initWithFilter_configuration_delegate(
+                SCStream::alloc(),
+                &filter,
+                &configuration,
+                Some(ProtocolObject::from_ref(&*output)),
+            )
+        };
+
+        let target = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
+            DispatchQoS::UserInteractive,
+        ));
+        let queue =
+            DispatchQueue::new_with_target("oyna.audio", DispatchQueueAttr::SERIAL, Some(&target));
+
+        // SAFETY: `output` conforms to `SCStreamOutput` (it is the delegate
+        // class above) and `queue` is a live serial queue owned by this struct.
+        unsafe {
+            stream
+                .addStreamOutput_type_sampleHandlerQueue_error(
+                    ProtocolObject::from_ref(&*output),
+                    SCStreamOutputType::Audio,
+                    Some(&queue),
+                )
+                .map_err(|error| format!("add audio output: {}", nserror_text(&error)))?;
+        }
+
+        start_capture(&stream)?;
+
+        // `initWithFilter:configuration:delegate:` copies the configuration,
+        // and this stream never changes it, so the local one is dropped here.
+        Ok(Self {
+            stream,
+            output,
+            _queue: queue,
+        })
+    }
+
+    /// Stops audio capture (bounded to three seconds, as the video stream does).
+    pub(crate) fn stop(self) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let handler = block2::RcBlock::new(move |_error: *mut NSError| {
+            if let Err(error) = sender.send(()) {
+                tracing::debug!(?error, "audio stop signal dropped");
+            }
+        });
+        // SAFETY: The stream is live and the completion handler outlives the
+        // call.
+        unsafe {
+            self.stream.stopCaptureWithCompletionHandler(Some(&handler));
+        }
+        if let Err(error) = receiver.recv_timeout(Duration::from_secs(3)) {
+            tracing::warn!(%error, "audio stop did not complete");
+        }
+        // Removing the output after the stop completes means no sample callback
+        // can arrive once this function returns.
+        // SAFETY: The output and stream are live and the output is registered
+        // for audio.
+        unsafe {
+            let _ = self.stream.removeStreamOutput_type_error(
+                ProtocolObject::from_ref(&*self.output),
+                SCStreamOutputType::Audio,
+            );
+        }
+    }
+}
+
 /// Whether this ScreenCaptureKit reports `captureResolution` (macOS 14+).
 fn responds_to_capture_resolution(configuration: &SCStreamConfiguration) -> bool {
     // SAFETY: `respondsToSelector:` is safe to send to any object, and the
