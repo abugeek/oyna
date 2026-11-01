@@ -62,3 +62,10 @@ jobs:
       - name: Check IPC table against Rust commands
         working-directory: .
         run: node scripts/check-ipc.mjs
+      # Plan 14 PR5: the redactor refuses keys/tokens, and the committed rig
+      # data must still come out unchanged (already redacted on 2026-10-31).
+      - name: Redactor self-test
+        working-directory: .
+        run: |
+          python3 scripts/redact-rig-data.py --selftest
+          python3 scripts/redact-rig-data.py docs/verification/data > /dev/null

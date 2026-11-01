@@ -155,6 +155,23 @@ hardware or the owner · `[-]` dropped by owner decision.
 
 ## Session log
 
+### 2026-11-02 (plan 14 PR5: the rig redactor, and proof the committed data is clean)
+
+`scripts/redact-rig-data.py` rewrites rig/nightly text before it is committed:
+private IPv4 addresses become role placeholders (`MAC_HOST_IP`, `WIN_PC_IP`,
+`PHONE_IP`, or stable `LAN_IP_n` without a role map), machine and owner names
+become role names, `.local` host names become `HOST_n.local`, MAC addresses,
+emails and pairing codes are removed. A long hex value is accepted only in a
+named hash context (commit id, checksum); a key, JWT, PEM or long token stops
+the run with exit 2 and writes nothing. `127.0.0.0/8` and `0.0.0.0` are left
+alone because they say nothing about a person. `--selftest` covers all of it,
+including idempotency, and CI now runs the self-test and a dry run over
+`docs/verification/data`, which comes out **unchanged** — the 2026-10-31
+redaction still holds.
+
+Still owed from PR5: the debug-dump rules in each app (E) and the redactor in
+the nightly job, which does not exist yet (plan 08 M2).
+
 ### 2026-11-02 (plan 14 PR2 on iOS: a stranger's row is neutral, a trusted one resolves)
 
 The iOS viewer's Bonjour list showed whatever TXT said, including the old
