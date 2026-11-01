@@ -10,6 +10,19 @@ import OynaStreamCore
 /// prompter does, so the timeouts and the refusal paths are the same code that
 /// A2 tested; only the surface changed. Every call hops to the main thread
 /// because it creates windows, and returns on the caller's thread.
+///
+/// Two rules keep a security prompt honest, and both were learned from the A5
+/// rig check:
+///
+/// 1. **One question at a time.** A second request waits for the first to
+///    finish. Two stacked alerts let a person read the digits from one and
+///    press the button on the other.
+/// 2. **A timeout closes its window.** `runModal` keeps running when the
+///    session side gives up, so the alert used to stay on screen and the *next*
+///    pairing attempt showed the *previous* code — the Mac displayed `983 718`
+///    while the phone displayed `222 505` for the same exchange. On timeout the
+///    window is closed and the modal session aborted, so the next prompt is
+///    built from the new confirmation.
 public final class AppPrompter: HostPrompter {
     /// One prompter per process: the engine reads it when it starts, and a
     /// second instance would only mean two windows for one question.
@@ -22,6 +35,15 @@ public final class AppPrompter: HostPrompter {
     /// Called on the main thread when a question is about to be asked, so the
     /// app can raise itself in front of whatever is on screen.
     public var willPrompt: (() -> Void)?
+
+    /// Serialises questions. Held by the asking thread for the whole wait, so a
+    /// second pairing request blocks rather than stacking a second alert.
+    private let promptOrder = NSLock()
+
+    /// The alert on screen, and which request it belongs to. Main thread only.
+    private var activeAlert: NSAlert?
+    private var activeGeneration = 0
+    private var nextGeneration = 0
 
     public init(pairingTimeout: TimeInterval = 120,
                 consentTimeout: TimeInterval = 25,
@@ -36,67 +58,158 @@ public final class AppPrompter: HostPrompter {
             log("auto-accepting pairing from \(peer)")
             return .accept
         }
-        let answer: Bool? = ask(timeout: pairingTimeout) { (respond: @escaping (Bool) -> Void) in
-            self.willPrompt?()
-            let alert = NSAlert()
-            alert.messageText = "Pair with \(peer)?"
-            // Plan 15 AX4: the code and emblem have to be comparable by ear, so
-            // the body repeats them as spoken words underneath the visual ones.
-            alert.informativeText = """
-                Compare these with the other device. If they are the same, \
-                it is safe to pair.
-
-                Code  \(confirmation.groupedDigits)
-                Emblem  \(confirmation.emblemGlyphs)
-
-                \(EmblemSpeech.sentence(for: confirmation))
-                """
-            alert.addButton(withTitle: "Pair")
-            alert.addButton(withTitle: "Don't Pair")
-            alert.alertStyle = .informational
-            respond(alert.runModal() == .alertFirstButtonReturn)
-        }
-        return answer == true ? .accept : .reject
+        return ask(timeout: pairingTimeout) { self.willPrompt?(); return self.pairingAlert(confirmation, peer: peer) } == true
+            ? .accept : .reject
     }
 
     public func viewerRequest(peer: String) -> ViewerDecision {
-        let answer: ViewerDecision? = ask(timeout: consentTimeout) { respond in
-            self.willPrompt?()
-            let alert = NSAlert()
-            alert.messageText = "\(peer) wants to view this screen"
-            alert.informativeText = "You can allow control, allow watching only, or refuse."
-            alert.addButton(withTitle: "Allow Control")
-            alert.addButton(withTitle: "Watch Only")
-            alert.addButton(withTitle: "Refuse")
-            alert.alertStyle = .informational
-            switch alert.runModal() {
-            case .alertFirstButtonReturn: respond(.control)
-            case .alertSecondButtonReturn: respond(.watchOnly)
-            default: respond(.refuse)
-            }
-        }
-        guard let decision = answer else {
+        let decision = ask(timeout: consentTimeout) { self.willPrompt?(); return self.consentAlert(peer: peer) }
+        guard let decision else {
             log("consent prompt timed out; refusing viewer")
             return .refuse
         }
         return decision
     }
 
-    /// Runs `show` on the main thread and waits for `respond` up to `timeout`.
-    /// A timeout returns nil so each caller applies the same refusal the CLI
-    /// applies when nobody answers.
-    private func ask<T>(timeout: TimeInterval, _ show: @escaping (@escaping (T) -> Void) -> Void) -> T? {
+    // MARK: - The two dialogs
+
+    /// `true` when the person pressed Pair.
+    private func pairingAlert(_ confirmation: CoreConfirmation,
+                              peer: String) -> (NSAlert, (NSApplication.ModalResponse) -> Bool) {
+        let alert = NSAlert()
+        alert.messageText = "Pair with \(peer)?"
+        alert.informativeText = """
+            Compare these with the other device. If they are the same, \
+            it is safe to pair.
+
+            Code  \(confirmation.groupedDigits)
+
+            \(EmblemSpeech.sentence(for: confirmation))
+            """
+        alert.addButton(withTitle: "Pair")
+        alert.addButton(withTitle: "Don't Pair")
+        alert.alertStyle = .informational
+
+        // The emblem is drawn, not typed: the Unicode stand-ins came out black
+        // and differ between fonts on other platforms (plan 15 AX4).
+        let emblem = EmblemView(shapes: confirmation.shapes, colors: confirmation.colors)
+        let holder = NSView(frame: NSRect(x: 0, y: 0,
+                                          width: emblem.frame.width,
+                                          height: emblem.frame.height + 8))
+        emblem.setFrameOrigin(NSPoint(x: 0, y: 4))
+        holder.addSubview(emblem)
+        alert.accessoryView = holder
+
+        return (alert, { $0 == .alertFirstButtonReturn })
+    }
+
+    private func consentAlert(peer: String) -> (NSAlert, (NSApplication.ModalResponse) -> ViewerDecision) {
+        let alert = NSAlert()
+        alert.messageText = "\(peer) wants to view this screen"
+        alert.informativeText = "You can allow control, allow watching only, or refuse."
+        alert.addButton(withTitle: "Allow Control")
+        alert.addButton(withTitle: "Watch Only")
+        alert.addButton(withTitle: "Refuse")
+        alert.alertStyle = .informational
+        return (alert, { response in
+            switch response {
+            case .alertFirstButtonReturn: return .control
+            case .alertSecondButtonReturn: return .watchOnly
+            default: return .refuse
+            }
+        })
+    }
+
+    // MARK: - Prompt lifecycle
+
+    /// Runs one modal alert on the main thread and waits for it up to `timeout`.
+    ///
+    /// A timeout returns nil and *tears the window down*: the alert is closed
+    /// and the modal session aborted, so nothing from this request can survive
+    /// into the next one. A request that times out before its window has even
+    /// been built is marked cancelled and never shown at all.
+    private func ask<T>(timeout: TimeInterval,
+                        _ make: @escaping () -> (NSAlert, (NSApplication.ModalResponse) -> T)) -> T? {
+        promptOrder.lock()
+        defer { promptOrder.unlock() }
+
+        let generation = nextGenerationLocked()
         let semaphore = DispatchSemaphore(value: 0)
         let box = AnswerBox<T>()
-        DispatchQueue.main.async {
-            NSApp.activate(ignoringOtherApps: true)
-            show { value in
-                box.set(value)
+        let cancelled = CancelledPrompts()
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { semaphore.signal(); return }
+            guard !cancelled.contains(generation) else {
+                // The session gave up while this block was queued. Showing the
+                // window now is exactly the stale-prompt bug.
                 semaphore.signal()
+                return
             }
+            NSApp.activate(ignoringOtherApps: true)
+            let (alert, map) = make()
+            self.activeAlert = alert
+            self.activeGeneration = generation
+            let response = alert.runModal()
+            let wasCurrent = self.activeGeneration == generation
+            if wasCurrent {
+                self.activeAlert = nil
+                self.activeGeneration = 0
+            }
+            // `.abort` means we closed it ourselves on timeout; the answer is
+            // not the person's.
+            if response != .abort, !cancelled.contains(generation) {
+                box.set(map(response))
+            }
+            semaphore.signal()
         }
-        guard semaphore.wait(timeout: .now() + timeout) == .success else { return nil }
+
+        guard semaphore.wait(timeout: .now() + timeout) == .success else {
+            cancelled.insert(generation)
+            log("prompt timed out after \(Int(timeout))s; closing it so the next one is fresh")
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let alert = self.activeAlert,
+                      self.activeGeneration == generation else { return }
+                self.activeAlert = nil
+                self.activeGeneration = 0
+                alert.window.orderOut(nil)
+                alert.window.close()
+                NSApp.abortModal()
+            }
+            return nil
+        }
         return box.value
+    }
+
+    private func nextGenerationLocked() -> Int {
+        // Deliberately a monotonic counter rather than a Bool: a late callback
+        // from an abandoned prompt must not be mistaken for the current one.
+        let generation = generationCounter
+        generationCounter += 1
+        return generation
+    }
+
+    /// Guarded by `promptOrder`, so a plain `Int` is safe here.
+    private var generationCounter = 1
+}
+
+/// Generations whose window must not be shown, or whose answer must be
+/// ignored. Thread-safe because the asking thread sets it while the main
+/// thread reads it.
+private final class CancelledPrompts {
+    private let lock = NSLock()
+    private var values: Set<Int> = []
+
+    func insert(_ generation: Int) {
+        lock.lock()
+        values.insert(generation)
+        lock.unlock()
+    }
+
+    func contains(_ generation: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return values.contains(generation)
     }
 }
 

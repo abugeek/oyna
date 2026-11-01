@@ -481,6 +481,11 @@ final class ClientSession {
     private let device: CoreDevice?
     private let approvals: ApprovalRelay?
     private let peerKey: Data?
+    /// True when the connection arrived through the device layer, which has
+    /// already decided what this peer may do (trusted permissions, or an
+    /// approved one-off session). Asking again would be the same question
+    /// twice, and on a reconnecting viewer it asks on every attempt.
+    private let permissionsDecided: Bool
     private let prompter: HostPrompter
     private let events: HostEvents?
     private let pauseGate: PauseGate
@@ -521,6 +526,7 @@ final class ClientSession {
         self.proxyMediaSecret = override?.mediaSecret
         self.proxyMediaNonce = override?.mediaNonce
         self.peerKey = override?.peerKey
+        self.permissionsDecided = override?.peerKey?.contains(where: { $0 != 0 }) ?? false
         self.device = device
         self.viewOnly = options.viewOnly || (override != nil && !(override?.control ?? true))
         self.controlAfter = override?.controlDelay == true
@@ -563,7 +569,7 @@ final class ClientSession {
             return
         }
 
-        if options.requireConsent {
+        if options.requireConsent && !permissionsDecided {
             let peer = peerOverride ?? peerAddress(fd)
             switch prompter.viewerRequest(peer: peer) {
             case .refuse:
@@ -577,6 +583,11 @@ final class ClientSession {
             case .control:
                 break
             }
+        }
+        if permissionsDecided {
+            // Say it out loud in the log: a change in who may control this Mac
+            // must be greppable, and "no prompt appeared" is not evidence.
+            log("device permissions already decided by the trusted-device list; not asking again (control=\(!viewOnly))")
         }
         if viewOnly {
             log("viewer is watch-only; input and clipboard are ignored")
@@ -1444,6 +1455,13 @@ final class ClientSession {
     /// silently freezing.
     private func isPausedForViewer() -> Bool {
         let paused = pauseGate.isPaused
+        // The hello ack must be the first packet a viewer sees. A frame can be
+        // encoded while `startCaptureSync` is still running, and sending the
+        // initial "Sharing resumed" notice from that callback put 15 bytes in
+        // front of the handshake. A strict client then rejects the connection
+        // with "host did not acknowledge hello" and retries forever (measured
+        // on the Honor, plan 01 A5 rig check).
+        guard ready else { return paused }
         guard pauseNotice.shouldAnnounce(paused) else { return paused }
         sendPacket(type: .notice, flags: 0,
                    payload: Data((paused ? "Sharing paused by the host" : "Sharing resumed").utf8))
