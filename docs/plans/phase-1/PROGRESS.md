@@ -112,3 +112,27 @@ Landed and pushed:
 The one thing that needed the owner: the TCC toggle for `dev.oyna.hostapp`,
 now granted. The app starts by `launchd`, captures, advertises and listens on
 5901 with no terminal, and writes `~/Library/Logs/Oyna Host/host.log`.
+
+## Verification matrix (macOS, 2026-11-01)
+
+| Check | Command | Result |
+|---|---|---|
+| Rust formatting | `cargo fmt --all -- --check` | pass |
+| Rust tests | `cargo test --workspace --exclude oyna-tauri --exclude oyna-e2e-tests` | 32 suites pass |
+| Rust lints | `cargo clippy --workspace --exclude oyna-tauri --all-targets -- -D warnings` | pass |
+| Swift kit tests | `swift test --package-path macos-host` | 18 pass |
+| Menu-bar app | `macos-host/App/build.sh` | build + `codesign --verify --deep --strict` |
+| CLI smoke | `--help`, `--encodetest --seconds 2` | pass |
+| Live host | launchd launch of `Oyna Host.app` | captures, advertises, listens on 5901 |
+| IPC table | `node scripts/check-ipc.mjs` | 45 commands match |
+| Android | `./gradlew assembleDebug` + install on Honor | builds, installs, launches |
+| iOS | `docs/ios-client/build.sh` | simulator app builds |
+| Windows | `cargo test --release -p oyna-host-engine -p oyna-windows-host` on ABUPC | 21 + 18 pass |
+
+Known red, pre-existing, not caused by this branch:
+
+- `cargo clippy --workspace --all-targets` fails in `oyna-tauri` (23 errors:
+  imports and variables used only under `cfg(target_os = "windows")`). That
+  crate is already excluded from the test gate; the lints need their own pass.
+- `cargo test -p oyna-windows-host` on macOS runs zero tests because the whole
+  crate is Windows-gated; the Windows PC run above is the real gate.
