@@ -36,7 +36,16 @@ if [ ! -d "$APP" ]; then
 fi
 
 if [ -n "${OYNA_CODESIGN_IDENTITY:-}" ]; then
-  codesign --force --deep --sign "$OYNA_CODESIGN_IDENTITY" \
+  # Nested code is signed first with its own identifier, then the app signs
+  # over it (no --deep: --deep would give the daemon the app's identifier,
+  # which blurs "who called the daemon" in its own logs and in Login Items).
+  codesign --force --sign "$OYNA_CODESIGN_IDENTITY" \
+    --identifier dev.oyna.hostapp.privileged \
+    "$APP/Contents/MacOS/oyna-privileged"
+  codesign --force --sign "$OYNA_CODESIGN_IDENTITY" \
+    --identifier dev.oyna.hostapp.loginwindow-helper \
+    "$APP/Contents/MacOS/oyna-host"
+  codesign --force --sign "$OYNA_CODESIGN_IDENTITY" \
     --identifier dev.oyna.hostapp "$APP"
   codesign --verify --deep --strict "$APP"
 fi

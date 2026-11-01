@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Plan 02 M2: the privileged installer, registered by the app with
+  SMAppService.daemon(plistName:). launchd starts it on demand when the app
+  first connects to the Mach service, and stops it when it is idle.
+
+  It runs as root in the system domain, so keep this file to the minimum:
+  one Mach service, no arguments, no keep-alive loop.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.oyna.hostapp.privileged</string>
+	<key>BundleProgram</key>
+	<string>Contents/MacOS/oyna-privileged</string>
+	<key>MachServices</key>
+	<dict>
+		<key>dev.oyna.hostapp.privileged</key>
+		<true/>
+	</dict>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>KeepAlive</key>
+	<false/>
+	<key>ProcessType</key>
+	<string>Adaptive</string>
+	<key>StandardOutPath</key>
+	<string>/Library/Logs/Oyna/privileged.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/Logs/Oyna/privileged.log</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>dev.oyna.hostapp</string>
+	</array>
+</dict>
+</plist>

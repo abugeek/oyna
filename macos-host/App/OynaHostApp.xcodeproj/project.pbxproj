@@ -7,8 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		01CDBE94C529080FF75004B3 /* OynaHostKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7E48D66CE1C5241FD615DA76 /* OynaHostKit */; };
 		05E98507D9E74E9B7A4127D2 /* SessionBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72A645918D076818CB699BB8 /* SessionBanner.swift */; };
 		06C514D6D03D23D1A28ED9AD /* TrustedDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EDA37CA3B7B18EF3EFCBEC7 /* TrustedDevices.swift */; };
+		139AF72F284A6A88E5427BA9 /* OynaPrivileged in Resources */ = {isa = PBXBuildFile; fileRef = D5B55ED0D98E9802DF805594 /* OynaPrivileged */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		330174332CFF065DA5E339CE /* Announce.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A5663FC5168526E2553297 /* Announce.swift */; };
 		559201AB849158B940DEB1E7 /* AppPrompter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746B7EABD32A636DBCB50FA1 /* AppPrompter.swift */; };
 		66AEE74F0662EC459F8E1EF0 /* StoredDataView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44E277CD5331E46FAE08DDEF /* StoredDataView.swift */; };
@@ -20,6 +22,7 @@
 		8D42EA99C2D7CA5C553EA460 /* PermissionProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1075E702BECC7CDF36648715 /* PermissionProbe.swift */; };
 		962E809DEB0EE321EE5647F9 /* OynaHostKit in Frameworks */ = {isa = PBXBuildFile; productRef = 75B7F3499A3CF3A495D56DCC /* OynaHostKit */; };
 		9AB57F0B9FFCB57D08F8F656 /* LogFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92D0EC69AA4493728CDC1011 /* LogFile.swift */; };
+		9B88C943651D2DE82F59DF93 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 151039DB19B65DEFC8D6306F /* main.swift */; };
 		A728434C5BA3BD5DFA9E0E23 /* PairingWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7EE0FFB49DC3DC395A71A67 /* PairingWindow.swift */; };
 		CAD0F1C8E8B5AB515AFADEE5 /* SwiftKitEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57E976979ED0AAEF5D86138B /* SwiftKitEngine.swift */; };
 		CE1AA0759F247F9DC012744A /* MenuContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F2D206E9995F434741784A6 /* MenuContent.swift */; };
@@ -29,11 +32,22 @@
 		F8BF58339B524A7271FF9335 /* HostApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B8FA39B1C2FFEFEECCF76EE /* HostApp.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		DB9F0BF46F79FD756FD43F4C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = FEB2AFA9A10C701028A5EF7E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 06C71DE263612A16AFBA9E98;
+			remoteInfo = OynaPrivileged;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		0EDA37CA3B7B18EF3EFCBEC7 /* TrustedDevices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustedDevices.swift; sourceTree = "<group>"; };
 		1075E702BECC7CDF36648715 /* PermissionProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionProbe.swift; sourceTree = "<group>"; };
 		13376C399D677EEE366EC95D /* ForgetEverything.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForgetEverything.swift; sourceTree = "<group>"; };
 		142E4F8693141D8FDF6810BB /* TrustedDevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustedDevicesView.swift; sourceTree = "<group>"; };
+		151039DB19B65DEFC8D6306F /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		1E7F1824191C7B731C91E54A /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		2DBEE922064454CE02627F35 /* EmblemView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmblemView.swift; sourceTree = "<group>"; };
 		44E277CD5331E46FAE08DDEF /* StoredDataView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoredDataView.swift; sourceTree = "<group>"; };
@@ -47,6 +61,7 @@
 		92D0EC69AA4493728CDC1011 /* LogFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogFile.swift; sourceTree = "<group>"; };
 		985008D7340EAE30A8D53B5F /* LoginItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItem.swift; sourceTree = "<group>"; };
 		B7A5663FC5168526E2553297 /* Announce.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Announce.swift; sourceTree = "<group>"; };
+		D5B55ED0D98E9802DF805594 /* OynaPrivileged */ = {isa = PBXFileReference; includeInIndex = 0; path = OynaPrivileged; sourceTree = BUILT_PRODUCTS_DIR; };
 		E47F849F9169BA445D623D7B /* WindowControllers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowControllers.swift; sourceTree = "<group>"; };
 		E7E6A2256FE1E1414830A25F /* macos-host */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "macos-host"; path = ..; sourceTree = SOURCE_ROOT; };
 		EAA6F2D8DFE49F99DFE08369 /* DeviceStoreLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceStoreLock.swift; sourceTree = "<group>"; };
@@ -59,6 +74,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				962E809DEB0EE321EE5647F9 /* OynaHostKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		51F7C0D82CDCA5B64626AC84 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				01CDBE94C529080FF75004B3 /* OynaHostKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -102,6 +125,7 @@
 			isa = PBXGroup;
 			children = (
 				8B7DA467DEE5DA315EEADB5C /* OynaHostApp.app */,
+				D5B55ED0D98E9802DF805594 /* OynaPrivileged */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -110,8 +134,17 @@
 			isa = PBXGroup;
 			children = (
 				12B8846A8CD21E479ED3AE6B /* HostApp */,
+				7591F629D5D19744CFD87EF0 /* Privileged */,
 			);
 			path = Sources;
+			sourceTree = "<group>";
+		};
+		7591F629D5D19744CFD87EF0 /* Privileged */ = {
+			isa = PBXGroup;
+			children = (
+				151039DB19B65DEFC8D6306F /* main.swift */,
+			);
+			path = Privileged;
 			sourceTree = "<group>";
 		};
 		7F4EFCBAB79B1B73EB9661EC /* Engine */ = {
@@ -135,16 +168,38 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		06C71DE263612A16AFBA9E98 /* OynaPrivileged */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 16565B4DB5F0D2A64BAEA719 /* Build configuration list for PBXNativeTarget "OynaPrivileged" */;
+			buildPhases = (
+				84112D0673002AEB5EA9C741 /* Sources */,
+				51F7C0D82CDCA5B64626AC84 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OynaPrivileged;
+			packageProductDependencies = (
+				7E48D66CE1C5241FD615DA76 /* OynaHostKit */,
+			);
+			productName = OynaPrivileged;
+			productReference = D5B55ED0D98E9802DF805594 /* OynaPrivileged */;
+			productType = "com.apple.product-type.tool";
+		};
 		80A3EE8A1152D6B2292D0EA1 /* OynaHostApp */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = EE9F4925A096FDD7C53A9F2C /* Build configuration list for PBXNativeTarget "OynaHostApp" */;
 			buildPhases = (
 				D40DEBA7BEB2D4AE782C806A /* Sources */,
+				6A993AA03E09988E84663836 /* Resources */,
 				27F1BD8951B19795FDDB4F77 /* Frameworks */,
+				1FD1039AFA56BE2234D76A02 /* Embed the privileged daemon and its launchd job */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				629A941A98BCCAD6C441C9C7 /* PBXTargetDependency */,
 			);
 			name = OynaHostApp;
 			packageProductDependencies = (
@@ -182,12 +237,54 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				06C71DE263612A16AFBA9E98 /* OynaPrivileged */,
 				80A3EE8A1152D6B2292D0EA1 /* OynaHostApp */,
 			);
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		6A993AA03E09988E84663836 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				139AF72F284A6A88E5427BA9 /* OynaPrivileged in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		1FD1039AFA56BE2234D76A02 /* Embed the privileged daemon and its launchd job */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Embed the privileged daemon and its launchd job";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -euo pipefail\n# The tool target builds oyna-privileged; App/build.sh already built\n# the CLI host (macos-host/build.sh). The login-window helper is the\n# CLI, not the menu-bar app: only the CLI understands\n# --login-window and --print-public-key.\nTOOL=\"$BUILT_PRODUCTS_DIR/oyna-privileged\"\nCLI=\"$SRCROOT/../.build/release/oyna-host\"\ntest -x \"$TOOL\"\ntest -x \"$CLI\"\nmkdir -p \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS\" \\\n         \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons\"\ncp \"$TOOL\" \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/oyna-privileged\"\ncp \"$CLI\" \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/oyna-host\"\ncp \"$SRCROOT/Resources/LaunchDaemons/dev.oyna.hostapp.privileged.plist\" \\\n   \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons/\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
+		84112D0673002AEB5EA9C741 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9B88C943651D2DE82F59DF93 /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D40DEBA7BEB2D4AE782C806A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -216,7 +313,30 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		629A941A98BCCAD6C441C9C7 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 06C71DE263612A16AFBA9E98 /* OynaPrivileged */;
+			targetProxy = DB9F0BF46F79FD756FD43F4C /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		19D428F1951DDC03D80DFCD0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = NO;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.oyna.hostapp.privileged;
+				PRODUCT_NAME = "oyna-privileged";
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
 		1C5F25CC155DBD6566479F51 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -311,6 +431,21 @@
 				SDKROOT = macosx;
 			};
 			name = Debug;
+		};
+		B5FA072CBC9BB8F40E313F5F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = NO;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.oyna.hostapp.privileged;
+				PRODUCT_NAME = "oyna-privileged";
+				SDKROOT = macosx;
+			};
+			name = Release;
 		};
 		D0E26FD8E3A0B59BEABCCCA7 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -417,6 +552,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		16565B4DB5F0D2A64BAEA719 /* Build configuration list for PBXNativeTarget "OynaPrivileged" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				19D428F1951DDC03D80DFCD0 /* Debug */,
+				B5FA072CBC9BB8F40E313F5F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		EE9F4925A096FDD7C53A9F2C /* Build configuration list for PBXNativeTarget "OynaHostApp" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -446,6 +590,10 @@
 
 /* Begin XCSwiftPackageProductDependency section */
 		75B7F3499A3CF3A495D56DCC /* OynaHostKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = OynaHostKit;
+		};
+		7E48D66CE1C5241FD615DA76 /* OynaHostKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = OynaHostKit;
 		};

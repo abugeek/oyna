@@ -100,7 +100,7 @@ hardware or the owner · `[-]` dropped by owner decision.
 | Status | Milestone | Note |
 |---|---|---|
 | [~] | S2 go/no-go | Kit-level installer done: `LoginWindowInstaller` writes the `LimitLoadToSessionType=LoginWindow` plist, creates the root-owned 0700 identity directory, refuses a missing/non-executable binary, and keeps the identity on removal unless asked (4 tests). Harness ready, spike **not run**: `--login-window` mode (port 5902, root identity dir, no local prompts, `role=loginwindow` in TXT), `--print-public-key`, and install/uninstall scripts that write the `LimitLoadToSessionType=LoginWindow` LaunchAgent and create the 0700 root identity. 5 option tests. The procedure and result table live in `docs/verification/phase-1-spike-login-window.md`; running it needs someone to sign out. |
-| [ ] | Privilege split, privileged daemon, trust bootstrap | not started; the spike runs one root process serving TLS, which the plan forbids for shipping. |
+| [~] | Privilege split, privileged daemon, trust bootstrap | **M2's daemon is built and rig-proven.** `oyna-privileged` (new tool target, embedded at `Contents/MacOS/oyna-privileged` with `Contents/Library/LaunchDaemons/dev.oyna.hostapp.privileged.plist`) accepts one encoded request over XPC (`installLoginWindow`, `removeLoginWindow`, `ping`), refuses a peer that is not a signed `dev.oyna.hostapp` (`NSXPCConnection.setCodeSigningRequirement` on every message, plus a pid check and a log line), creates the helper identity by running `oyna-host --print-public-key` as root, installs the `LimitLoadToSessionType=LoginWindow` agent, and removes it keeping or forgetting the identity. Rig run (manual launchd job, root): ping → `pong 0.1.0`; install → plist present, root-owned 0700 identity + `identity.sealed`/`trust.sealed`, helper key returned; remove → plist gone, identity kept; install/remove a second time; `launchctl print` shows the daemon. 6 kit tests (wire round-trip, install order, refusals, keep/forget, key parsing, caller requirement). **Fixed a real error in the plan's assumption:** the helper cannot be the menu-bar app binary (it is the SwiftUI app and ignores `--login-window`/`--print-public-key`); the CLI `oyna-host` is now embedded in the bundle and the plist points at it. **Owed:** `add_local_sibling` trust bootstrap (blocked on the plan 14 PR2 branch touching `crates/core/src/trust`), the menu toggle + `SMAppService` approval path, and the S2 sign-out run (does the agent load and capture at the login window). |
 
 ## Plan 10 — input over UDP and local cursor
 
@@ -132,6 +132,64 @@ hardware or the owner · `[-]` dropped by owner decision.
   network is visible to anyone, which the plan calls out.
 
 ## Session log
+
+### 2026-11-02 (plan 02 M2: the privileged daemon, and a wrong assumption found)
+
+Built `oyna-privileged`, the fixed-call XPC daemon behind the login-window
+toggle, and proved it on this Mac.
+
+What it is: a separate signed tool in the app bundle, registered from
+`Contents/Library/LaunchDaemons/dev.oyna.hostapp.privileged.plist`. It accepts
+exactly three requests (install, remove, ping) as one encoded property list,
+lazily started by launchd. Before exporting anything it applies
+`setCodeSigningRequirement("identifier \"dev.oyna.hostapp\" and anchor apple
+generic")` to the connection, which the system checks on **every message** with
+the peer's audit token; a second pid check refuses and logs early. The request
+carries only the app's 32-byte public key — the daemon chooses the binary
+itself, so a request cannot become an arbitrary launchd job.
+
+Rig run, with the launcher registered as a system daemon and a separate client
+signed with the app identifier:
+
+```
+$ /tmp/oyna-privileged-client
+ping: pong version 0.1.0
+install: installed helper ["b6", "d2", "c1", "b1", …]… at /Library/LaunchAgents/dev.oyna.hostapp.loginwindow.plist
+remove: removed
+install2: installed helper ["d6", "02", "9b", "48", …]… at /Library/LaunchAgents/dev.oyna.hostapp.loginwindow.plist
+remove2: removed
+ping2: pong version 0.1.0
+```
+
+`plutil -p` of the installed job shows `LimitLoadToSessionType=LoginWindow`,
+`oyna-host --login-window --device-dir /Library/Application Support/Oyna/loginwindow`;
+the identity directory is root-owned `0700` and contains `identity.sealed`,
+`trust.sealed` and `sibling-host.key` (`0600`). Everything was removed again
+after the run.
+
+**The plan (and my first build) had the wrong binary.** It assumed
+`Oyna Host.app/Contents/MacOS/Oyna Host` is the login-window helper. That file
+is the SwiftUI menu-bar app: it ignores `--login-window`, `--device-dir` and
+`--print-public-key` and starts the UI instead — the first rig run hung with two
+menu-bar instances at the login-window identity. The CLI built by
+`macos-host/build.sh` is the engine; the app bundle now embeds it as
+`Contents/MacOS/oyna-host` (signed with its own identifier), and both the
+launchd job and the daemon point at it. Worth knowing for S2.
+
+Also fixed the app signing: `codesign --deep --identifier dev.oyna.hostapp`
+had given the daemon the app's identifier. Nested code is now signed first with
+its own identifier and the app signs over it without `--deep`; `codesign
+--verify --deep --strict` passes.
+
+Not verified: loading the agent in the actual `LoginWindow` session (needs a
+sign-out — S2), `SMAppService` registration from the app (needs the person to
+approve it in Login Items), and the trust bootstrap (`add_local_sibling`), which
+is queued behind the plan 14 PR2 branch because both edit `crates/core` trust.
+
+Also recorded: the WinUI shell reported by the `m5-winui` worker was never
+committed (only `crates/oyna-win-ffi` landed), and its worktree was removed with
+the untracked `windows-app/` inside. `windows-app/` is still empty; the shell
+has to be redone.
 
 ### 2026-11-02 (iOS viewer verified in the simulator)
 
