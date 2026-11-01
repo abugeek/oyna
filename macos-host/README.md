@@ -137,6 +137,37 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 The binary lands at `.build/release/oyna-host`. The host still works with
 the TCP/OYN1 path when a viewer does not request UDP.
 
+## The menu-bar app
+
+`App/build.sh` builds `Oyna Host.app`, the daily-use wrapper around the same
+kit: it starts and stops the host in-process, so the CLI flags below and the app
+serve identical streams.
+
+```bash
+cd macos-host/App
+OYNA_CODESIGN_IDENTITY="Apple Development: you@example.com (TEAMID)" ./build.sh
+cp -R ".build/Build/Products/Release/Oyna Host.app" /Applications/
+```
+
+- **One code signature.** Screen Recording is granted to the signature, not the
+  path, so rebuilds keep the grant only when the identity stays the same. An
+  ad-hoc signature silently loses it and capture fails with `SCStreamErrorDomain
+  -3801`.
+- **Two permissions.** macOS 27 shows both in Privacy & Security → **Device
+  Control and Data Access** (one switch per app). The onboarding window explains
+  why before the system asks, and polls so a grant is picked up immediately.
+- **Start at login** is `SMAppService.mainApp`, on after setup.
+- **One host per identity.** `device.lock` (`flock`) stops the app and the CLI
+  from serving the same identity at once; the second one exits with a message
+  instead of corrupting the trusted-device store.
+- **Logs** go to `~/Library/Logs/Oyna Host/host.log` (one previous generation
+  kept), because a host started by `launchd` has no terminal.
+- **Pause** keeps every viewer connected, stops sending frames and posts a
+  `notice`, so the viewer keeps the last picture instead of freezing silently.
+
+The app and the CLI share `~/Library/Application Support/dev.oyna.hostapp/device`,
+so a device paired through one is trusted by the other.
+
 ## First run
 
 ```bash
