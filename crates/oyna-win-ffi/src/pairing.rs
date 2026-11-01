@@ -300,12 +300,36 @@ async fn run_pairing(
             tracing::info!(%host, "the comparison was declined");
             shared.emit_result(OYNA_PAIRING_DECLINED, Some("the comparison was declined"));
         }
+        // The Mac closes the connection when it has no open offer, or when the
+        // offer was already used. Rustls reports that as an unexpected EOF, so
+        // show the rule the person needs instead of the TLS diagnostic.
+        Err(oyna_device::DeviceError::Io(error)) if is_closed(&error) => {
+            let detail = closed_pairing_detail();
+            tracing::info!(%host, %detail, "the host closed the pairing connection");
+            shared.emit_result(OYNA_PAIRING_DECLINED, Some(detail));
+        }
         Err(error) => {
             let detail = error.to_string();
             tracing::info!(%host, %detail, "pairing ended");
             shared.emit_result(OYNA_PAIRING_FAILED, Some(&detail));
         }
     }
+}
+
+/// Whether the host hung up instead of answering the pairing exchange.
+fn is_closed(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::UnexpectedEof
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::ConnectionReset
+    )
+}
+
+/// What to tell the person when the Mac closes a pairing attempt.
+fn closed_pairing_detail() -> &'static str {
+    "The Mac closed the pairing connection. On the Mac, choose Oyna → Pair a Device…, \
+     then try again within two minutes; each offer works once."
 }
 
 /// Answer the comparison window.
@@ -378,4 +402,32 @@ pub unsafe extern "C" fn oyna_pairing_free(pairing: *mut OynaPairing) {
     let pairing = unsafe { Box::from_raw(pairing) };
     pairing.shared.cancelled.store(true, Ordering::Release);
     pairing.shared.lock_prompt().take();
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_pairing_connection_is_explained() {
+        for kind in [
+            std::io::ErrorKind::UnexpectedEof,
+            std::io::ErrorKind::ConnectionAborted,
+            std::io::ErrorKind::ConnectionReset,
+        ] {
+            let error = std::io::Error::new(kind, "peer closed");
+            assert!(is_closed(&error), "{kind:?}");
+        }
+        let error = std::io::Error::new(std::io::ErrorKind::TimedOut, "slow");
+        assert!(!is_closed(&error));
+    }
+
+    #[test]
+    fn the_closed_pairing_detail_names_the_two_minute_rule() {
+        let detail = closed_pairing_detail();
+        assert!(detail.contains("Pair a Device"));
+        assert!(detail.contains("two minutes"));
+        assert!(detail.contains("once"));
+    }
 }
